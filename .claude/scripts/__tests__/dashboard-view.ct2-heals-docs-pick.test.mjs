@@ -72,36 +72,49 @@ test('Docs multi-select: rows checked in two projects disable File docs sweep ca
   assert.match(bar(w).querySelector('.sh-hint').textContent, /one project/);
 });
 
-// Bug it catches: the issue's proof. Staff check all 412 docs entries of an area, open the sheet and confirm Queue. The
-// Board sends the 412 ids, and the host refuses them (over 400, dashboard_server_control.py). The sheet must turn its
-// filing buttons off and say how many to leave out. With 12 left out, it files the 400.
-test('Docs multi-select: 412 entries checked open a sheet that files none until 12 are left out', async () => {
+// Bug it catches (#3668): opening a Docs sheet with > 400 entries disabled both File buttons and forced manual
+// unchecking instead of auto-chunking into sequential <= 400 waves and offering one-click Keep first 400.
+test('Docs multi-select: 412 entries auto-chunk into 2 sequential waves and offer one-click Keep first 400', async () => {
   const w = v2({ query: '?tab=selfheals&list=docs' }), d = full();
   d.panels.declined.data.heals = [LIST('sample', Array.from({ length: 412 }, (_, i) => ENTRY('sample', `d${i}`, 'area:docs')))];
   deliver(w, d);
-  await click(areaBox(w, 'area:docs'));
-  assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '412 selected');
+  // Docs smart selection bar: Select visible page (50), First 400 (1 wave), All matching (412), Clear.
+  assert.match($(w, '.sh-docs .sh-pick-bar .sh-pick').textContent, /Select visible page \(50\)/);
+  await click($(w, '.sh-docs .sh-pick-bar [data-act="pick-400"]'));
+  assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '400 selected', 'First 400 picks one wave');
+  await click($(w, '.sh-docs .sh-pick-bar [data-act="pick-matching"]'));
+  assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '412 selected', 'All matching picks every docs row');
   await click(bar(w).querySelector('button[data-act="heals-docs-pick"]'));
+
   const sheetBtn = (how) => $(w, `.sh-sheet [data-act="sheet-${how}"]`);
-  assert.equal(sheetBtn('queue').disabled, true, 'Queue is off with 412 kept');
-  assert.equal(sheetBtn('held').disabled, true, 'File held is off with 412 kept');
-  assert.match($(w, '.sh-sheet-over').textContent, /at most 400 entries\. Leave out 12 entries/);
+  assert.equal(sheetBtn('queue').disabled, false, 'Queue stays enabled with 412 kept');
+  assert.equal(sheetBtn('held').disabled, false, 'File held stays enabled with 412 kept');
+  assert.match($(w, '.sh-sheet-over').textContent, /files in 2 waves of up to 400/);
+  assert.equal($(w, '.sh-sheet [data-act="sheet-keep-wave"]').textContent, 'Keep first 400');
+
+  // Filing all 412 sends 2 sequential waves (400 + 12) and shows Wave progress.
   w.posts.splice(0);
+  let wave1, wave2;
+  w.replies = { control: new Promise((r) => { wave1 = r; }) };
   await click(sheetBtn('queue'));
   await click(sheetBtn('queue'));
-  assert.deepEqual(w.posts.splice(0).filter((p) => p.body.args && p.body.args[0] === 'docs'), [], 'no filing is sent');
-  for (let i = 0; i < 12; i += 1) {
-    const box = $(w, `.sh-sheet-row[data-key="sample:d${i}"] input.sh-check`);
-    box.checked = false; box.dispatchEvent(new w.Event('change'));
-  }
-  await settle();
-  assert.equal($(w, '.sh-sheet-over'), null, 'no hint at 400 kept');
-  assert.equal(sheetBtn('queue').disabled, false, 'Queue is on with 400 kept');
-  await click(sheetBtn('queue'));
-  await click(sheetBtn('queue'));
-  const sent = w.posts.splice(0).filter((p) => p.body.args && p.body.args[0] === 'docs' && !p.body.args.includes('--count'));
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].body.args.slice(7).length, 400, 'the 400 kept ids are sent');
+  assert.equal($(w, '.sh-sheet .sh-note').textContent, 'Wave 1 of 2…');
+  w.replies.control = new Promise((r) => { wave2 = r; });
+  wave1({ ok: true, status: 200, text: () => Promise.resolve('filed #201') });
+  await settle(); await settle();
+  assert.equal($(w, '.sh-sheet .sh-note').textContent, 'Wave 2 of 2…');
+  w.replies = {};
+  wave2({ ok: true, status: 200, text: () => Promise.resolve('filed #202') });
+  await settle(); await settle(); await settle();
+  const sent = w.posts.filter((p) => p.url === 'control' && p.body.args[0] === 'docs' && !p.body.args.includes('--count'));
+  assert.deepEqual(sent.map((p) => p.body.args.slice(7).length), [400, 12], '412 docs entries file in waves of 400 and 12');
+
+  // Re-open with 412 and click one-click Keep first 400 -> trims to 400 (1 wave) and removes over-400 hint.
+  await click($(w, '.sh-docs .sh-pick-bar [data-act="pick-matching"]'));
+  await click(bar(w).querySelector('button[data-act="heals-docs-pick"]'));
+  await click($(w, '.sh-sheet [data-act="sheet-keep-wave"]'));
+  assert.equal($(w, '.sh-sheet-over'), null, 'Keep first 400 clears the over-400 hint');
+  assert.match($(w, '.sh-sheet .sh-sheet-n').textContent, /Entries kept 400 of 412/);
 });
 
 // The rules of index.html's stylesheets at a width, whose selector names sel (a class, not one that only starts with it) and whose

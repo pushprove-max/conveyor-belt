@@ -49,7 +49,6 @@
     S.ctx.params({ view, list: null });
     if (S.drawnView !== view) S.ctx.redraw();
   }
-  const STACK_MAX = 900, SPLIT_MAX = 820;
   const OV = () => window.CT_OVERLAYS;
   const liveCtl = (el) => Boolean(el) && el.isConnected && !el.disabled && !el.closest('[hidden]');
   // The list's scroll as a drawer opens (the window's and each scrolled box the page is in), put back when it closes:
@@ -456,7 +455,7 @@
     li.addEventListener('click', (ev) => {
       if (ev.target === box || ev.target.closest('.sh-row-meta button')) return;
       S.sel = r.key;
-      if (isStacked() && OV()) S.detailOpen = true;
+      if (detail.isStacked() && OV()) S.detailOpen = true;
       drawEntries();
     });
     return li;
@@ -502,10 +501,11 @@
     p.entriesEmpty.hidden = !empty;
     p.entriesWork.hidden = empty;
     if (empty) {
-      if (S.detailOpen || detailShown()) closeDetail(true);
+      if (S.detailOpen || detail.detailShown()) detail.closeDetail(true);
       return;
     }
     const rs = shown(m);
+    S.shownRows = rs;
     drawAreaSelect(m);
     drawChips(m);
     // Each clear control has its key: one kept through a refresh is the control of the same filter, and reads S.
@@ -523,8 +523,6 @@
       return [`Showing: ${areaOf(S.pill.area).name}${m.many ? ` (${S.pill.repo})` : ''}, ${S.pill.kind ? NAMES[S.pill.kind] : `kind ${NOT_READ}`} `, x];
     });
     p.filter.hidden = !S.tile && !S.pill;
-    const lab = p.all.parentNode;
-    if (!rs.length) lab.remove(); else if (!lab.isConnected) p.pick.append(lab);
     // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon).
     // Only the first ROWS rows are drawn, with "Showing N of M", Show more and Show all above them (ctx.more, at 'before').
     const more = ctx.more('entries', rs, (part) => {
@@ -533,129 +531,65 @@
         if (r) fillRow(li, r, m.many);
         else ctx.setText(li, 'No entry matches this search, area, kind or tile.');
       });
-      p.all.checked = part.every((r) => S.checked.has(r.key));
-      ctx.setText(p.all.nextSibling, `Select all shown (${part.length})`);
+      p.pickBar.update(part.map((r) => r.key), rs.map((r) => r.key), S.checked.size);
     }, ROWS, p.more, 'before');
     if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.before(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
-    drawDetail(r);
+    detail.drawDetail(r);
     drawBar();
-    if (!detailShown() && !S.sheet) refocus(k);
+    if (!detail.detailShown() && !S.sheet) refocus(k);
   }
-  // Stacked narrow-viewport detail drawer: opens only on explicit row click when .sh-split is single-column (viewport
-  // <= 900px or narrowed .main-col <= 820px), updates in place on passive refreshes, and restores focus and list scroll.
-  let detailDrawer = null, detailKey = null, restoreScroll = null, resizeWired = false, splitObs = null, resizeQueued = false;
-  const detailShown = () => Boolean(detailDrawer && OV() && OV().shows(detailDrawer));
-  function isStacked() {
-    if (typeof window.matchMedia === 'function' && window.matchMedia(`(max-width: ${STACK_MAX}px)`).matches) return true;
-    const w = S.parts ? S.parts.split.getBoundingClientRect().width : 0;
-    return w > 0 && w <= SPLIT_MAX;
-  }
-  function putBackScroll() {
-    const fn = restoreScroll;
-    restoreScroll = null;
-    if (fn) fn();
-  }
-  function closeDetail(back = true) {
-    S.detailOpen = false;
-    const fn = restoreScroll;
-    restoreScroll = null;
-    if (detailShown()) OV().close(back, true);
-    if (fn) fn();
-  }
-  function detailOpener() {
-    const opens = Array.from(S.parts.rows.querySelectorAll('button.sh-open'));
-    const same = detailKey && opens.find((b) => b.dataset.focus === `open:${detailKey}`);
-    if (liveCtl(same)) return same;
-    const any = opens.find(liveCtl);
-    if (any) return any;
-    const live = Array.from(S.el.querySelectorAll('button, a[href]')).find(liveCtl);
-    if (live) return live;
-    const tab = document.querySelector('#subribbon [role="tab"][aria-selected="true"]');
-    return liveCtl(tab) ? tab : null;
-  }
-  function unwatchSplit() {
-    if (splitObs && typeof splitObs.disconnect === 'function') splitObs.disconnect();
-    splitObs = null;
-  }
-  function watchSplit(split) {
-    unwatchSplit();
-    if (typeof window.ResizeObserver !== 'function') return;
-    splitObs = new window.ResizeObserver(onSplitResize);
-    splitObs.observe(split);
-  }
-  function onSplitResize() {
-    if (resizeQueued) return;
-    resizeQueued = true;
-    const run = () => { resizeQueued = false; onResize(); };
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
-    else run();
-  }
-  function onResize() {
-    if (!S.m || !S.parts || !S.el || !S.el.contains(S.parts.root)) return;
-    if (S.parts.panes.entries.hidden || S.el.closest('[data-ct-off], [hidden]')) return;
-    if (isStacked()) return;
-    const was = S.detailOpen || detailShown();
-    if (was || (S.sel && S.parts.detail.dataset.sig !== S.sel)) drawDetail(S.m.es.find((x) => x.key === S.sel) || null);
-  }
-  function detailDrawerEl() {
-    if (detailDrawer) return detailDrawer;
-    const d = h('div', 'drawer sh-detail-drawer'), head = h('header', 'sheet-head'), title = h('h2', null, 'Entry detail'), back = h('button', 'btn btn-quiet', 'Back to list');
-    const body = h('div', 'sheet-body sh-detail');
-    d.hidden = true;
-    d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
-    title.id = 'sh-detail-drawer-title';
-    d.setAttribute('aria-labelledby', title.id);
-    back.type = 'button'; back.dataset.act = 'detail-close';
-    back.addEventListener('click', () => closeDetail(true));
-    head.append(title, back);
-    body.setAttribute('aria-label', 'The entry picked');
-    d.append(head, body);
-    document.getElementById('overlay-bg').addEventListener('click', (e) => { if (e.target === e.currentTarget && !d.hidden) closeDetail(true); });
-    new window.MutationObserver(() => {
-      if (!d.hidden) return;
-      S.detailOpen = false;
-      putBackScroll();
-    }).observe(d, { attributes: true, attributeFilter: ['hidden'] });
-    detailDrawer = d;
-    return d;
-  }
-  function drawDetail(r) {
-    const p = S.parts, stacked = isStacked();
-    if (S.detailOpen && OV() && r && stacked && !p.panes.entries.hidden && !S.sheet) {
-      const d = detailDrawerEl(), body = d.querySelector('.sh-detail'), wasShown = detailShown();
-      const hadFocus = wasShown && d.contains(document.activeElement);
-      detailKey = r.key;
-      redo(body, r.key, () => detailEl(r));
-      if (!wasShown) body.scrollTop = 0;
-      redo(p.detail, '', () => detailEl(null));
-      if (!wasShown) {
-        restoreScroll = holdScroll();
-        OV().dialog(d, 'drawer', d.querySelector('[data-act="detail-close"]'), detailOpener, true);
-      } else if (hadFocus && !d.contains(document.activeElement)) {
-        S.ctx.focusQuiet(d.querySelector('[data-act="detail-close"]'));
-      }
-      return;
+  // Smart selection bar shared by Entries and Docs (parts/heals-docs.js): visible-page checkbox plus First 400 (1 wave),
+  // All matching (N), and Clear quick-pick buttons, backed by heals-cards' visiblePageState() and pickKeys().
+  function makePickBar(prefix, { getVisible, getAll, getSet, setSet, onChange }) {
+    const bar = h('div', 'sh-pick-bar'), lab = h('label', 'rules-check sh-pick'), all = h('input', 'sh-check'), lbl = h('span', null);
+    const wave = h('button', 'btn btn-quiet'), match = h('button', 'btn btn-quiet'), clear = h('button', 'btn btn-quiet', 'Clear');
+    const run = (mode) => { setSet(cards.pickKeys(getSet(), getVisible(), getAll(), mode)); onChange(); };
+    all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = `${prefix}pick-all`;
+    all.addEventListener('change', () => run(all.checked ? 'page-on' : 'page-off'));
+    lab.append(all, lbl);
+    wave.type = 'button'; wave.dataset.act = 'pick-400'; wave.dataset.focus = `${prefix}pick-400`;
+    wave.addEventListener('click', () => run('first400'));
+    match.type = 'button'; match.dataset.act = 'pick-matching'; match.dataset.focus = `${prefix}pick-matching`;
+    match.addEventListener('click', () => run('all'));
+    clear.type = 'button'; clear.dataset.act = 'pick-clear'; clear.dataset.focus = `${prefix}pick-clear`;
+    clear.addEventListener('click', () => run('clear'));
+    bar.append(lab, wave, match, clear);
+    function update(visibleKeys, allKeys, selectedCount) {
+      const ctx = S.ctx, max = cards.most(), st = cards.visiblePageState(getSet(), visibleKeys);
+      bar.hidden = !allKeys.length;
+      all.checked = st.checked;
+      all.indeterminate = st.indeterminate;
+      ctx.setText(lbl, `Select visible page (${st.count})`);
+      ctx.setText(wave, `First ${max} (1 wave)`);
+      wave.disabled = !allKeys.length;
+      ctx.setText(match, `All matching (${allKeys.length})`);
+      match.disabled = !allKeys.length;
+      clear.disabled = selectedCount === 0;
     }
-    if (S.detailOpen || detailShown()) closeDetail(true);
-    const inline = r && (!stacked || !OV()) ? r : null;
-    redo(p.detail, inline ? inline.key : '', () => detailEl(inline));
+    return { el: bar, update };
   }
   // The entries checked that are still on the page, and the bar that acts on them: written in place (its buttons read
   // the entries checked when clicked).
   const checkedNow = () => S.m.es.filter((r) => S.checked.has(r.key));
+  const orderedCheckedKeys = () => {
+    const seen = new Set(), out = [];
+    for (const r of shown(S.m)) if (S.checked.has(r.key)) { seen.add(r.key); out.push(r.key); }
+    for (const r of S.m.es) if (S.checked.has(r.key) && !seen.has(r.key)) out.push(r.key);
+    return out;
+  };
   function drawBar() {
     const bar = S.parts.bar, rs = checkedNow();
     bar.hidden = !rs.length;
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
   }
   function barEl(rs) {
-    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind), plural)), clear = h('button', 'btn btn-quiet', 'Clear');
+    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', cards.upLabel(rs.map((r) => r.kind), plural));
+    const drop = h('button', 'btn btn-quiet', 'Drop selected'), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
-    // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so. up's label:
-    // upLabel; the project, area and keys: sheetOf (both parts/heals-cards.js).
-    const cards = window.DASH_APP.use('heals-cards'), many = cards.sheetOf(rs).repos > 1;
+    // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so.
+    const many = cards.sheetOf(rs).repos > 1, hg = cards.harmGuard(rs.length);
     batch.type = 'button'; batch.dataset.act = 'heals-batch'; batch.disabled = many;
     batch.addEventListener('click', () => {
       const s = cards.sheetOf(checkedNow());
@@ -664,89 +598,48 @@
     // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it, and its
     // data-focus gives the focus to the button put in its place (refocus). File a batch card and Clear keep their nodes
     // (patch() matches them by their place), so they need none.
-    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
-    S.ctx.twice(up, 'spend', `Click again to file ${plural(rs.length, 'follow-up card', 'follow-up cards')}`, () => { const now = checkedNow(); if (now.length) send(now, 'harm'); });
+    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy || hg.over;
+    S.ctx.twice(up, 'spend', `Click again to file ${plural(rs.length, 'follow-up card', 'follow-up cards')}`, () => { const now = checkedNow(); if (now.length && !cards.harmGuard(now.length).over) send(now, 'harm'); });
+    drop.type = 'button'; drop.dataset.act = 'drop'; drop.dataset.key = `drop:${rs.length}`; drop.dataset.focus = 'bar-drop'; drop.disabled = S.busy;
+    S.ctx.twice(drop, 'final', `Click again to drop ${plural(rs.length, 'entry', 'entries')}`, () => { const now = checkedNow(); if (now.length) send(now, 'drop'); });
     clear.type = 'button'; clear.dataset.act = 'clear';
     clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
-    bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up, clear);
-    if (many) bar.push(h('span', 'sh-hint','A batch card is for one project. Check the entries of one project only.'));
-    return bar;
-  }
-  // The judge's reason: for a Real bug it says why it is harm, or why it got no follow-up card, not why it self-heals.
-  function whyEl(e) {
-    const why = h('div', 'sh-why');
-    why.append(h('p', 'sh-label', 'The judge\'s reason'), said(h('p', null), e.why || 'The judge gave no reason.', e));
-    return why;
-  }
-  function detailEl(r) {
-    if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see the judge\'s reason, its proof and its history.')];
-    const ctx = S.ctx, e = r.e, out = [], top = h('div', 'sh-detail-top');
-    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
-    out.push(top, said(h('h4', 'sh-detail-title'), r.title, e));
-    const dl = h('dl', 'sh-facts'), fact = (k, ...v) => { dl.append(h('dt', null, k)); const dd = h('dd', null); dd.append(...v); dl.append(dd); };
-    fact('Area', e.area || 'No area');
-    // A card with no GitHub issue has no issue to link: its card is named.
-    const found = e.issue ? ctx.issueLink(e) : h('span', null);
-    found.textContent = `${fromOf(e)} review`;
-    fact('Found in', found);
-    fact('File', r.place ? window.DASH_APP.text.codeEl(e.repoUrl, r.place, new Set(), 'sh-file').el : `file ${NOT_READ}`);
-    fact('Seen again', r.seen ? `${r.seen}×, last ` : 'not seen again yet', ...(r.seen && e.seen ? [ctx.since(e.seen, ' ago')] : []));
-    out.push(dl);
-    out.push(whyEl(e), ...chk.detailEls(r), ...fix.detailEls(r));  // Last check and Last fix run, keyed as the guard below
-    if (r.kind === 'guarded') {
-      // Keyed: a refresh that puts it in or takes it out does not move the parts after it (patch() matches the others by
-      // their place), so the actions are kept, with the focus and an armed button.
-      const g = placeOf(e.why), box = h('div', 'sh-guard');
-      box.dataset.key = 'guard';
-      box.append(h('p', 'sh-label', 'Guarded by'), g ? window.DASH_APP.text.codeEl(e.repoUrl, g, new Set(), 'sh-file').el : h('span', null, `the guard is ${NOT_READ}`));
-      out.push(box);
+    bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up);
+    if (hg.over) {
+      const trim = h('button', 'btn btn-quiet', `Trim to ${hg.max}`);
+      trim.type = 'button'; trim.dataset.act = 'trim-harm'; trim.dataset.key = 'trim-harm'; trim.dataset.focus = 'bar-trim-harm'; trim.disabled = S.busy;
+      trim.addEventListener('click', () => { S.checked = cards.trimKeys(orderedCheckedKeys(), hg.max); drawEntries(); });
+      bar.push(trim);
     }
-    const proof = proofOf(e);
-    out.push(h('p', 'sh-label', 'Proof'), said(h('div', 'sh-proof'), proof || `Proof ${NOT_READ}`, e));
-    const hist = h('ol', 'sh-history'), step = (s, t) => { const li = h('li', null, s); if (t) li.append(' ', ctx.since(t, ' ago')); hist.append(li); };
-    step(`Found in the review of ${fromOf(e)}`, e.time);
-    step(`Judged ${r.kind ? NAMES[r.kind].toLowerCase() : e.effect || 'self-heals'}`);
-    step(r.seen ? `Seen again ${r.seen}×, last` : 'Not seen again yet', r.seen ? e.seen : null);
-    step(leavesStep(r));
-    out.push(h('p', 'sh-label', 'History'), hist);
-    const acts = h('div', 'sh-acts'), add = h('button', 'btn btn-primary', `Add to the ${areaOf(e.area).name} batch`);
-    const up = h('button', 'btn', r.kind === 'harm' ? 'Queue harm card' : 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop now');
-    // A refresh keeps these buttons (the detail is written in place): each reads the entry of its key as it is now.
-    const now = () => S.m.es.find((x) => x.key === r.key);
-    add.type = 'button'; add.dataset.act = 'heals-batch';
-    add.addEventListener('click', () => {
-      const c = now();
-      if (c) openSheet('batch', c.e.repo, c.e.area || null, S.m.es.filter((x) => x.e.repo === c.e.repo && (x.e.area || null) === (c.e.area || null)).sort(byLeft).map((x) => x.key));
-    });
-    up.type = 'button'; up.dataset.act = 'harm'; up.disabled = S.busy;
-    drop.type = 'button'; drop.dataset.act = 'drop'; drop.disabled = S.busy;
-    ctx.twice(up, 'spend', 'Click again to file its own follow-up card', () => { const c = now(); if (c) send([c], 'harm'); });
-    ctx.twice(drop, 'final', 'Click again to drop it now', () => { const c = now(); if (c) send([c], 'drop'); });
-    acts.append(add, up, drop);
-    out.push(acts, h('p', 'sh-hint', `${r.kind === 'harm' ? 'Queue its harm card' : 'Move up to harm'} when it shows up in real logs or records. It then gets its own follow-up card at once.`));
-    return out;
+    bar.push(drop, clear);
+    if (hg.over) bar.push(h('span', 'sh-hint sh-harm-hint', hg.hint));
+    if (many) bar.push(h('span', 'sh-hint', 'A batch card is for one project. Check the entries of one project only.'));
+    return bar;
   }
   // POST /control heals <harm | drop | fixed> <ids> (fixed: the Last check's Drop as fixed, parts/heals-check.js), a project at a time, at most healsMax (parts/heals-audit.js) ids a
   // request, one after another; the first refusal stops the rest. An entry the host took is gone from the page at once.
   // again: heals harm --again, an id a request (a harm row's Queue again, goneEl), whose row stays.
   function send(rs, act) {
-    const ctx = S.ctx, steps = [], by = new Map(), again = act === 'again', WORDS = { harm: ['Not moved up', 'Moved up to harm'], again: ['Not queued', 'Queued again'] }[act] || ['Not dropped', 'Dropped'];
-    rs.forEach((r) => by.set(r.e.repo, (by.get(r.e.repo) || []).concat(r)));
-    by.forEach((xs, repo) => { for (let i = 0, max = again ? 1 : window.DASH_APP.healsMax[act]; i < xs.length; i += max) steps.push([repo, xs.slice(i, i + max)]); });
-    S.busy = true; S.note = 'Sending…';
+    const ctx = S.ctx, again = act === 'again', WORDS = { harm: ['Not moved up', 'Moved up to harm'], again: ['Not queued', 'Queued again'] }[act] || ['Not dropped', 'Dropped'];
+    const steps = cards.actionWaves(rs, again ? 1 : window.DASH_APP.healsMax[act]);
+    S.busy = true; S.note = steps.length > 1 ? `Wave 1 of ${steps.length}…` : 'Sending…';
     noteTo(S.parts.note);
     if (!S.parts.panes.entries.hidden) drawEntries();
     S.parts.panes.dropped.querySelectorAll('button[data-act="harm-again"]').forEach((b) => { b.disabled = true; });
     const said = [];
     const go = (i) => {
       if (i >= steps.length) return Promise.resolve(true);
+      if (steps.length > 1) { S.note = `Wave ${i + 1} of ${steps.length}…`; noteTo(S.parts.note); }
       const [repo, xs] = steps[i];
       return ctx.post('control', { action: 'heals', args: (again ? ['harm', '--again'] : [act]).concat(xs.map((r) => r.e.id)), repo })
         .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
           () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
         .then((a) => {
+          if (!a.ok) {
+            S.note = i > 0 ? `${WORDS[1]} (${i} of ${steps.length} waves): ${said.join('; ')}. Wave ${i + 1} failed: ${a.said}` : `${WORDS[0]}: ${a.said}`;
+            return false;
+          }
           said.push(a.said);
-          if (!a.ok) { S.note = `${WORDS[0]}: ${a.said}`; return false; }
           if (!again) xs.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; });
           return go(i + 1);
         });
@@ -760,8 +653,8 @@
 
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
-  const openSheet = (list, repo, area, keys) => { S.detailOpen = false; putBackScroll(); sheet.open(list, repo, area, keys); };
-  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, dropped = null;
+  const openSheet = (list, repo, area, keys) => { S.detailOpen = false; detail.putBackScroll(); sheet.open(list, repo, area, keys); };
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, dropped = null, detail = null;
   function drawAreas(m) {
     const p = S.parts, ctx = S.ctx;
     drawTiles(m);
@@ -819,7 +712,7 @@
     if (!S.parts || !el.contains(S.parts.root)) frame(el);
     const p = S.parts;
     Object.entries(p.panes).forEach(([v, pane]) => { if (pane.hidden !== (v !== view)) pane.hidden = v !== view; });
-    if (view !== 'entries' && (S.detailOpen || detailShown())) closeDetail(true);
+    if (view !== 'entries' && (S.detailOpen || detail.detailShown())) detail.closeDetail(true);
     drawHead(m);
     noteTo(p.note);
     if (view === 'areas') drawAreas(m);
@@ -828,7 +721,7 @@
     if (view === 'tools') drawTools(m);
     dropped.draw(m, view === 'dropped');
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
-    if (!S.sheet && !detailShown()) refocus(k);
+    if (!S.sheet && !detail.detailShown()) refocus(k);
   }
   const emptyBox = (ctx) => ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.');
   function areaGroup(key, title) {
@@ -845,17 +738,19 @@
     const tools = toolbar(), filter = h('p', 'sh-filter'), bar = h('div', 'sh-bar'), rows = h('ul', 'sh-rows'), detail = h('aside', 'sh-detail');
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'The entries checked');
     detail.setAttribute('aria-label', 'The entry picked');
-    const pick = h('div'), all = h('input'), lab = h('label', 'rules-check sh-pick');
-    all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = 'pick-all';
-    all.addEventListener('change', () => { (S.drawn || []).forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
-    lab.append(all, h('span', null));
-    pick.append(lab);
-    side.append(bar, filter, pick, rows);
+    const pickBar = makePickBar('', {
+      getVisible: () => (S.drawn || []).map((r) => r.key),
+      getAll: () => (S.shownRows || []).map((r) => r.key),
+      getSet: () => S.checked,
+      setSet: (next) => { S.checked = next; },
+      onChange: drawEntries,
+    });
+    side.append(bar, filter, pickBar.el, rows);
     split.append(side, detail);
     entriesWork.append(tools, split);
     entries.append(entriesEmpty, entriesWork);
     pane.append(entries);
-    return { pane, parts: { entriesEmpty, entriesWork, areaSelect: tools.querySelector('.sh-area-filter'), chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, split, detail, bar } };
+    return { pane, parts: { entriesEmpty, entriesWork, areaSelect: tools.querySelector('.sh-area-filter'), chips: tools.querySelector('.sh-chips'), filter, pickBar, rows, split, detail, bar } };
   }
   function toolsPane() {
     const pane = h('div', 'sh-pane sh-pane-tools'), toolsSec = h('section', 'sh-tools-pane'), toolsBar = h('div', 'sh-tools-bar');
@@ -905,8 +800,8 @@
     const panes = { areas: paneAreas, entries: ep.pane, docs: paneDocs, ssot: paneSsot, tools: tp.pane, dropped: paneDropped };
     S.parts = { root: head, head, note, panes, tiles, areasEmpty, areasGroups, readySec: ready.sec, readyCount: ready.count, readyGrid: ready.grid,
       belowSec: below.sec, belowCount: below.count, belowGrid: below.grid, ...ep.parts, ...tp.parts, droppedUi: null };
-    if (!resizeWired) { resizeWired = true; window.addEventListener('resize', onResize); }
-    watchSplit(ep.parts.split);
+    detail.wireResize();
+    detail.watchSplit(ep.parts.split);
     el.replaceChildren(head, note, paneAreas, ep.pane, paneDocs, paneSsot, tp.pane, paneDropped);
   }
   // A part of a kept row or box shown as fresh shows it: put in its place only when it is drawn otherwise, so a part
@@ -967,9 +862,12 @@
     countFor.set(d, { gone, n });
     return n;
   }
-  window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'), sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
-    docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk }),
-    dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }), {
+  window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'),
+    sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled: (list, keys) => { if (list === 'docs' && docs) docs.clearFiled(keys); } }),
+    audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
+    docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar }),
+    dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
+    detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
     id: 'selfheals',
     title: 'Self-heals',
     size: 'full',
@@ -984,7 +882,7 @@
     // Per-view empty states live inside the areas and entries panes so docs, ssot, tools and dropped stay usable at 0 active entries.
     isEmpty: () => false,
     empty(el, ctx, d) { render(el, d, ctx); },
-    error(el, message, ctx) { delete el.dataset.healsView; S.drawnView = null; unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
+    error(el, message, ctx) { delete el.dataset.healsView; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,
   }));
 })();

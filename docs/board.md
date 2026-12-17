@@ -4089,16 +4089,20 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
   harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm** and **Clear**. With only Real bug rows checked, **Move up to harm** reads
-  **Queue N harm cards**. **Select all shown (N)**, above the rows, checks each
-  row on the page now: the rows that the search, the kind chip and the tile show, up to the last **Show more**. Clear
-  it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
+  **File a batch card**, **Move up to harm**, **Drop selected** and **Clear**. With only Real bug rows checked,
+  **Move up to harm** reads **Queue N harm cards**. When you select more than 10 rows, **Move up to harm** turns off
+  with a max 10 hint and a **Trim to 10** button that trims the selection to the first 10 rows. **Drop selected** asks
+  for a second click and drops checked entries in waves of up to 400. Above the rows, **Select visible page (N)**
+  checks or unchecks the rows drawn on the current page while keeping off-page checks. Beside it, **First 400
+  (1 wave)** picks the first 400 matching entries, **All matching (M)** picks every matching entry across pages, and
+  **Clear** unchecks all rows.
 - **Docs**: on the **Docs** view, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. A checked row has
   the same check chip as a Self-heals row. A **Fixed, file unchanged** row also shows **Last check** and its two
   buttons, **Drop as fixed** and **Keep (clear the mark)**, as the detail panel does. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
-  one that checks or clears all rows of that area. When an area has more than 50 rows, a line above its rows shows
+  one that checks or clears all rows of that area. Above the areas, **Select visible page (N)**, **First 400
+  (1 wave)**, **All matching (M)** and **Clear** pick rows across areas in the same way as on **Entries**. When an area has more than 50 rows, a line above its rows shows
   "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card** still act
   on all M entries of that area. With one row or more checked, a bar shows "N selected", **File docs
   sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
@@ -4129,16 +4133,19 @@ the bar says to check the entries of one project only.
   one time for each set of kept entries. New data from the Board asks again only when it changes that set, such as
   when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held**, **File N batch cards and queue** or **File N docs sweep cards and queue**.
-  One filing takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
-  buttons are off, the bar says how many entries to leave out, and the sheet does not ask for N.
+  When you keep more than 400 entries, the sheet groups kept entries by primary file and splits both `--count` and
+  filing into sequential waves of at most 400 entries, showing live wave progress. If a later wave fails, already
+  filed waves leave the sheet and only unfiled entries remain kept. A note at the bottom shows the wave count and a
+  **Keep first 400** button to trim kept entries to one wave.
   **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
 - **Entries**: "Entries kept N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
   shows no kind and no days left: each is docs drift, and the docs list never expires. Clear the checkbox to leave an entry out. The entry stays in
-  the sheet, dimmed. **Keep all** keeps each entry again. **Add from other areas** lists the entries of the
+  the sheet, dimmed. **Keep: First 100 / First 400 / All / None** picks how many entries to keep in one click. **Add from other areas** lists the entries of the
   project's other areas. **Add** puts one among the entries kept, and the focus goes to its checkbox. An entry you leave out stays on the list with its days left.
 - **The card**: its title, which you can edit. It starts as "Self-heals batch: <area> (N entries)", or "Docs sweep:
-  <area> (N entries)", and follows the count until you edit it. **Priority** is P3 or P2. The card gets the area's
+  <area> (N entries)", and follows the count until you edit it. When a filing splits into waves, each wave's title
+  names its wave and entry count, or adds the wave number to a title you edited. **Priority** is P3 or P2. The card gets the area's
   label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
   says when an entry is done, and a note says what happens when the card lands or you shut it. In a wide window, the
   card stays in view while you scroll the entries, and a card taller than the window scrolls in itself.

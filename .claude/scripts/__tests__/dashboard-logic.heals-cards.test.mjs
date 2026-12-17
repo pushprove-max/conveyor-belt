@@ -73,18 +73,6 @@ test('overBy: 0 up to the limit in DASH_APP.healsMax, the count past it above', 
   assert.equal(overBy(1), 0);
   assert.equal(overBy(9), 2);
 }));
-// Bug it catches: a sheet that kept more entries than the host takes still asked for its card count with all of them,
-// which the host refuses (dashboard_server_control.py): a wasted ask, and none again for that set.
-test('countOf: a set past the host\'s limit asks nothing; one at the limit asks once', () => withMax(5, () => {
-  const asks = [], post = (...a) => { asks.push(a); return new Promise(() => {}); };
-  const ids = (n) => Array.from({ length: n }, (_, i) => `h${i}`);
-  const sh = { repo: 'r', area: 'a' };
-  assert.equal(countOf(sh, ids(6), false, post, () => {}), null);
-  assert.equal(asks.length, 0);
-  assert.equal(countOf(sh, ids(5), false, post, () => {}), null);
-  assert.equal(asks.length, 1);
-  assert.equal(asks[0][1].args.length, 3 + 5);
-}));
 
 // Bug it catches (issue 3539): countOf hardcoded 'batch', so a Docs batch sheet could never ask `heals docs --count`.
 test('countOf: sends docs for a Docs sheet and batch for a Self-heals sheet', () => {

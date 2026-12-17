@@ -11,8 +11,14 @@
   'use strict';
   const ROWS = 50;  // the Docs rows drawn at first per area, and added by each Show more (drawDocs)
   // The Docs entries checked, by key: a set of their own, as the page keeps S.checked to the Self-heals list's entries.
-  const picks = new Set();
-  let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk;
+  const picks = new Set(), shownByArea = new Map();
+  let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar;
+  let pickBar = null, areaOrder = [], allKeys = [], visibleKeys = [];
+  const syncPick = () => {
+    visibleKeys = areaOrder.flatMap((k) => shownByArea.get(k) || []);
+    if (pickBar) pickBar.update(visibleKeys, allKeys, picks.size);
+  };
+  const clearFiled = (keys) => { (keys || []).forEach((k) => picks.delete(k)); };
   function draw(m, active) {
     if (picks.size) {
       const keys = new Set(m.docs.map((r) => r.key));
@@ -48,55 +54,80 @@
     return [h('strong', 'sh-bar-n', `${rs.length} selected`), file, clear,
       ...(many ?[h('span', 'sh-hint', 'A docs sweep card is for one project. Check the entries of one project only.')] : [])];
   }
+  function docsBoxEl() {
+    const box = h('section', 'sh-docs'), sel = h('div', 'sh-bar');
+    box.dataset.part = 'docs';
+    sel.setAttribute('role', 'region'); sel.setAttribute('aria-label', 'The docs entries checked');
+    pickBar = makePickBar('docs-', {
+      getVisible: () => visibleKeys,
+      getAll: () => allKeys,
+      getSet: () => picks,
+      setSet: (next) => { picks.clear(); next.forEach((k) => picks.add(k)); },
+      onChange: again,
+    });
+    box.append(h('h3', 'sh-sub'), h('p', 'sh-lede', 'Guides and READMEs that leave out or misdescribe what the code does. No entry expires.'), sel, pickBar.el, h('div', 'sh-docs-areas'));
+    return box;
+  }
+  function areaEl(m, a) {
+    const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('p', 'sh-docs-head');
+    sec.dataset.area = a.area || '';
+    const all = pickEl((on) => areaRows(S.m.docs, a.repo, a.area).forEach((r) => (on ? picks.add(r.key) : picks.delete(r.key))));
+    all.firstChild.setAttribute('aria-label', `Select all of ${place.name}`);
+    head.append(all, ...areaHead(place), h('span', 'sh-area-n'), ...(m.many ? [S.ctx.tag(a.repo)] : []));
+    const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
+    sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
+    sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(S.m.docs, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
+    head.append(sweep);
+    sec.append(head, h('ul', 'sh-rows'));
+    return sec;
+  }
+  function fillArea(sec, a) {
+    const ctx = S.ctx, all = sec.querySelector('.sh-docs-head .sh-check');
+    ctx.setText(sec.querySelector('.sh-area-n'), String(a.rs.length));
+    let n = 0;
+    for (const r of a.rs) if (picks.has(r.key)) n += 1;
+    if (all.checked !== (n === a.rs.length)) all.checked = n === a.rs.length;
+    all.indeterminate = n > 0 && n < a.rs.length;
+    const ul = sec.querySelector(':scope > .sh-rows'), prev = sec.querySelector(':scope > .show-more');
+    const ak = `${a.repo}|${a.area || ''}`, sorted = a.rs.slice().sort((x, y) => y.time - x.time);
+    const more = ctx.more(`docs:${ak}`, sorted, (part) => {
+      shownByArea.set(ak, part.map((r) => r.key));
+      ctx.list(ul, part, (r) => r.key, (r) => {
+        const li = h('li', 'sh-row sh-doc');
+        li.append(pickEl((on) => (on ? picks.add(r.key) : picks.delete(r.key))), h('div'));
+        return li;
+      }, fillRow);
+      syncPick();
+    }, ROWS, prev, 'before');
+    if (more !== prev) { if (prev) prev.replaceWith(more); else ul.before(more); }
+  }
   // The docs list, in the Docs pane; with no entry, a line that says so. Its areas (by project and area) and their rows
   // (by key) are kept; a row's text is put in anew only when it changed.
   function drawDocs(m, pane) {
     const ctx = S.ctx, was = pane.querySelector(':scope > .sh-docs'), none = pane.querySelector(':scope > .sh-docs-none');
-    if (!m.docs.length) { if (was) was.remove(); if (!none) pane.append(h('p', 'sh-docs-none', 'No docs entry is on the list now.')); return; }
-    if (none) none.remove();
-    let box = was;
-    if (!box) {
-      box = h('section', 'sh-docs');
-      box.dataset.part = 'docs';
-      const sel = h('div', 'sh-bar');
-      sel.setAttribute('role', 'region'); sel.setAttribute('aria-label', 'The docs entries checked');
-      box.append(h('h3', 'sh-sub'), h('p', 'sh-lede', 'Guides and READMEs that leave out or misdescribe what the code does. No entry expires.'), sel, h('div', 'sh-docs-areas'));
-      pane.append(box);
+    if (!m.docs.length) {
+      if (was) was.remove();
+      pickBar = null; shownByArea.clear(); areaOrder = []; allKeys = []; visibleKeys = [];
+      if (!none) pane.append(h('p', 'sh-docs-none', 'No docs entry is on the list now.'));
+      return;
     }
+    if (none) none.remove();
+    const box = was || docsBoxEl();
+    if (!was) pane.append(box);
     ctx.setText(box.firstChild, `Docs (${m.docs.length})`);
     const sel = box.querySelector(':scope > .sh-bar'), rs = checkedNow();
     patch(sel, barOf(rs));
     sel.hidden = !rs.length;
-    ctx.list(box.lastChild, areasOf(m.docs), (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => {
-      const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('p', 'sh-docs-head');
-      sec.dataset.area = a.area || '';
-      const all = pickEl((on) => areaRows(S.m.docs, a.repo, a.area).forEach((r) => (on ? picks.add(r.key) : picks.delete(r.key))));
-      all.firstChild.setAttribute('aria-label', `Select all of ${place.name}`);
-      head.append(all, ...areaHead(place), h('span', 'sh-area-n'), ...(m.many ? [S.ctx.tag(a.repo)] : []));
-      const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
-      sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
-      sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(S.m.docs, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
-      head.append(sweep);
-      sec.append(head, h('ul', 'sh-rows'));
-      return sec;
-    }, (sec, a) => {
-      ctx.setText(sec.querySelector('.sh-area-n'), String(a.rs.length));
-      const all = sec.querySelector('.sh-docs-head .sh-check');
-      let n = 0;
-      for (const r of a.rs) if (picks.has(r.key)) n += 1;
-      if (all.checked !== (n === a.rs.length)) all.checked = n === a.rs.length;
-      all.indeterminate = n > 0 && n < a.rs.length;
-      const ul = sec.querySelector(':scope > .sh-rows'), prev = sec.querySelector(':scope > .show-more');
-      const sorted = a.rs.slice().sort((x, y) => y.time - x.time);
-      const more = ctx.more(`docs:${a.repo}|${a.area || ''}`, sorted, (part) => {
-        ctx.list(ul, part, (r) => r.key, (r) => {
-          const li = h('li', 'sh-row sh-doc');
-          li.append(pickEl((on) => (on ? picks.add(r.key) : picks.delete(r.key))), h('div'));
-          return li;
-        }, fillRow);
-      }, ROWS, prev, 'before');
-      if (more !== prev) { if (prev) prev.replaceWith(more); else ul.before(more); }
+    const areas = areasOf(m.docs), liveAreas = new Set();
+    areaOrder = []; allKeys = [];
+    areas.forEach((a) => {
+      const ak = `${a.repo}|${a.area || ''}`;
+      liveAreas.add(ak); areaOrder.push(ak);
+      allKeys.push(...a.rs.slice().sort((x, y) => y.time - x.time).map((r) => r.key));
     });
+    shownByArea.forEach((_, ak) => { if (!liveAreas.has(ak)) shownByArea.delete(ak); });
+    ctx.list(box.lastChild, areas, (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => areaEl(m, a), fillArea);
+    syncPick();
   }
   // Content signature for a Docs row: every input that fillRow renders besides checkbox state, so toggling checkboxes
   // or redrawing unchanged Docs rows skips rebuilding titles, metadata, notes and Last check panels.
@@ -125,7 +156,7 @@
     li.dataset.rowSig = sig;
   }
   window.DASH_APP.part('heals-docs', (shared) => {
-    ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk } = shared);
-    return { draw };
+    ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar } = shared);
+    return { draw, clearFiled };
   });
 })();

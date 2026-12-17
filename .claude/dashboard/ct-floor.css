@@ -446,8 +446,11 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; flex: 1 1 auto; }
 .sh-list { min-width: 0; }
 .sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
-/* Select all shown, above the rows; on a phone one line with a 44px tap area. */
+/* Smart selection bar above the rows (Select visible page, First 400, All matching, Clear); on a phone 44px tap areas. */
+.sh-pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.sh-pick-bar[hidden] { display: none; }
 .sh-pick { margin-bottom: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
+.sh-pick-bar .sh-pick { margin-bottom: 0; }
 @media (max-width: 700px) { .sh-pick { min-height: 44px; white-space: nowrap; } }
 .sh-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; }
 .sh-row.is-selected { border-color: var(--accent); background: var(--info-bg); }
@@ -489,7 +492,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 /* An area head wraps on a phone: its check box, name, count and File docs sweep card. */
 .sh-docs-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
 .sh-doc { cursor: default; }
-/* A Docs row's and an area head's check box: the tap area of Select all shown (.sh-pick), with no space under it. */
+/* A Docs row's and an area head's check box: the tap area of Select visible page (.sh-pick), with no space under it. */
 .sh-doc-pick { display: inline-flex; align-items: center; margin-bottom: 0; }
 .sh-area-batch { align-self: flex-start; }
 .sh-docs-sweep { margin-left: auto; }
@@ -498,6 +501,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-sheet-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-4); }
 .sh-sheet-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .sh-sheet-n { margin-right: auto; }
+.sh-keep-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.sh-keep-label { font-size: var(--fs-xs); color: var(--muted); }
+.sh-sheet-over { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .sh-sheet-row { cursor: default; }
 /* A left-out row is marked by its edge, ground and title colour, never by opacity: opacity blends each tag's text
    into its badge, under the 4.5:1 that small text must meet (--muted on --surface-2 is held to it). */
