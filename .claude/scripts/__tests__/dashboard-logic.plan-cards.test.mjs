@@ -60,6 +60,18 @@ test('planCardMeta formats spend and seat summary and planIssueCount formats ope
   assert.equal(CT.planIssueCount(0, 1, true), 'Showing 0 of 1 open issue');
 });
 
+// Bug it catches (h738e495ce9b9): planCardMeta read only rec.spent and ignored live.usd, so a running plan's
+// Saved Plan card showed settled spend ($0.12) next to Running while Plan spend showed settled + live ($1.38 / $5.00).
+test('planCardMeta includes live planner spend during an active turn without double-counting settled or review runs', () => {
+  const money = (v) => `$${v.toFixed(2)}`;
+  const running = { spent: 0.12, state: 'running', run: 2, draftRun: 2, live: { kind: 'chat', run: 2, usd: 1.26 }, cli: 'claude', model: 'claude-opus-5-5' };
+  assert.equal(CT.planCardMeta(running, { money }).spend, '$1.38', 'active planner turn adds live.usd');
+  assert.equal(CT.planCardMeta({ ...running, spent: 1.38, state: 'done' }, { money }).spend, '$1.38', 'settled run does not double-count lingering live.usd');
+  assert.equal(CT.planCardMeta({ ...running, spent: 0.5, live: { kind: 'review', run: 2, usd: 0.4 } }, { money }).spend, '$0.50', 'review live.usd already includes settled seats');
+  assert.equal(CT.planCardMeta({ ...running, spent: 0.5, run: 3, live: { kind: 'chat', run: 2, usd: 0.4 } }, { money }).spend, '$0.50', 'stale live run is ignored');
+  assert.equal(CT.planCardMeta({ ...running, spent: null }, { money }).spend, null, 'unpriced settled spend stays null');
+});
+
 // Bug it catches (#3609 E6): workSnap() only included file approvals/preflight, mockup read state, and review drawer
 // state for stage 'document', so step 4 ('file') produced identical renderKey values and skipped redraws on changes.
 test('PLAN_PAGE.renderKey: step 4 (file) tracks preflight/wording approvals, mockup state, and review drawer', () => {

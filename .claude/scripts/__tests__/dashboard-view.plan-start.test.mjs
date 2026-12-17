@@ -1172,3 +1172,39 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
     assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
   }
 });
+
+// Bug it catches (h738e495ce9b9): Saved Plan cards showed only settled spent while running and patchLive only patched
+// open-plan Plan spend, so live polls on 1. Brief never updated .saved-card-spend until a structural redraw.
+test('Saved Plan card shows live planner spend and patches .saved-card-spend in place across polls', async () => {
+  const running = {
+    ...PLAN, name: 'Live draft', state: 'running', run: 2, draftRun: 2, spent: 0.12,
+    live: { kind: 'chat', run: 2, startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.26 },
+  };
+  const unpriced = { ...PLAN, id: 'fedcba987654', name: 'New plan', spent: null, shots: [{ name: 'a.png' }] };
+  let listNow = [running, unpriced];
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = () => reply(listNow)();
+  deliver(w, full());
+  await settle(); await settle();
+  const card = (id) => $(w, `#plan-title-${id}`)?.closest('.saved-card');
+  const studio = $(w, '.plan-studio');
+  assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $1.38', 'running card shows settled + live spend');
+  assert.equal(card(unpriced.id).querySelector('.saved-card-spend'), null, 'unpriced card omits spend');
+
+  // Live poll changes only live.usd / spent: patchLive updates .saved-card-spend in place without rebuilding .plan-studio.
+  listNow = [
+    { ...running, live: { ...running.live, usd: 1.88 } },
+    { ...unpriced, spent: 0.25 },
+  ];
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'live spend poll patches Saved plans in place');
+  assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $2.00', 'running card updates live spend in place');
+  assert.equal(card(unpriced.id).querySelector('.saved-card-spend')?.textContent, '· $0.25', 'newly priced card inserts spend in place');
+
+  // Settling the run keeps settled spend without double-counting a lingering live.usd.
+  listNow = [{ ...running, state: 'done', spent: 2.0, live: { ...running.live, alive: false } }, { ...unpriced, spent: 0.25 }];
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $2.00', 'settled card does not double-count');
+});

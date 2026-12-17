@@ -3,16 +3,8 @@
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  // The settled spend of plan plus live in-flight planner spend, or null when settled spend is not priced.
-  // Review live.usd already includes blind-reviewer spend from spend.jsonl, so only an in-flight planner turn adds live.usd.
-  function spendAmount(plan) {
-    if (!Number.isFinite(plan?.spent)) return null;
-    const live = plan.live;
-    if (plan.state === 'running' && live && typeof live === 'object' && live.kind !== 'review'
-      && Number.isInteger(plan.run) && live.run === plan.run
-      && Number.isFinite(live.usd) && live.usd > 0) return plan.spent + live.usd;
-    return plan.spent;
-  }
+  // The settled spend of plan plus live in-flight planner spend (CT_SHELL.planSpendAmount, shared with Saved Plan cards).
+  const spendAmount = (plan) => CT().planSpendAmount(plan);
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent (with live in-flight
   // spend) and planusd (its cap): "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with none.
   function spendOf(ctx, plan, sep = ' / ') {

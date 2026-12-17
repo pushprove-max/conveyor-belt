@@ -361,10 +361,22 @@
     if (Array.isArray(rec.batch) && rec.batch.length > 0 && rec.batchFresh !== false) return { text: 'Draft ready', tone: 'ok' };
     return planDecisionBadge(rec);
   }
+  // The settled spend of plan plus live in-flight planner spend, or null when settled spend is not priced.
+  // Review live.usd already includes blind-reviewer spend from spend.jsonl, so only an in-flight planner turn adds live.usd.
+  function planSpendAmount(p) {
+    const rec = obj(p);
+    if (!rec || !num(rec.spent)) return null;
+    const live = obj(rec.live);
+    if (rec.state === 'running' && live && live.kind !== 'review'
+      && Number.isInteger(rec.run) && live.run === rec.run
+      && num(live.usd) && live.usd > 0) return rec.spent + live.usd;
+    return rec.spent;
+  }
   function planCardMeta(p, opts) {
     const rec = obj(p) || {}, o = obj(opts) || {};
     const modelName = typeof o.modelName === 'function' ? o.modelName : (m) => m;
-    const spend = num(rec.spent) && typeof o.money === 'function' ? o.money(rec.spent) : null;
+    const amount = planSpendAmount(rec);
+    const spend = amount !== null && typeof o.money === 'function' ? o.money(amount) : null;
     const cli = typeof rec.cli === 'string' && rec.cli.trim() ? rec.cli.trim() : '';
     const rawModel = typeof rec.model === 'string' && rec.model.trim() ? bareModel(cli, rec.model.trim()) : '';
     const model = rawModel ? modelName(rawModel) : '';
@@ -811,5 +823,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
-    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();
