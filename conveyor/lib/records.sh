@@ -363,9 +363,9 @@ heldpick() { # <card>
   p=$(stdb ask card "$1" 2>/dev/null | jq -cs '[.[] | objects | .pick | objects] | last // empty' 2>/dev/null)
   [ -z "$p" ] || { PICK=$p; PICKCARD=$1; }
 }
-# The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
-# its Test or Land step; one of a lint run before the card's first review is marked before "review", and the Board keeps that card on the
-# step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
+# The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh, turnchecks()) names, for the Board, the fit or lint work a card runs before a
+# review (at the review gate, including after its lint fix) or between its review and its Test or Land step; one of a lint run before any review has
+# stood is marked before "review", and the Board keeps that card on the step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
 # shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
 # Of a card's lines (a jq array), the one that names its process: the last worktree line, or split judge's start line

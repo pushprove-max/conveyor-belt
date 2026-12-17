@@ -1382,7 +1382,7 @@ main. When a failed case is a fault of the machine, the line is `held`, not `fai
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
 again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
 again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
-limit of fix rounds. After the fix, the tests run again
+limit of fix rounds and repeat-failure block. After the fix, the tests run again
 before the review. When the change goes onto main as it is now, the checks before a review run again on the new tree:
 the parse check of merged files, the commit trailers and the persisted-contract check. When one of them fails, a fix
 session starts and no review runs on that pass, or the card blocks when the check cannot run or its fix attempt was
@@ -1427,8 +1427,10 @@ failure (`failfast`, above), it runs each failed file, and repeats the cases of 
 command cannot leave them out. Only when a case still does not pass does the
 card go to its fix session; a card whose re-run passes goes on with no fix session. A run where a test file that the
 card's change adds, edits, renames or deletes did not pass does not run again: the card goes to its fix session with
-that run's failures, so one lucky pass cannot land a new flaky test. A card gets 3 such fix sessions
-(fix rounds), and is blocked when a case still does not pass after the third. A fix session that leaves the
+that run's failures, so one lucky pass cannot land a new flaky test. A card gets up to 3 such fix sessions
+(fix rounds). It blocks earlier when a failed run repeats one from before an earlier test-fix round (same base commit,
+`main` commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), and blocks
+when a case still does not pass after the third. A fix session that leaves the
 card's staged change as it was is followed by a run of only the cases that had not passed, not the whole selection.
 A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
 last run (failed, killed or timed out) and the tests the command selects for the files the session changed: the files
@@ -1579,7 +1581,10 @@ failure gets a verdict:
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, when main moved since its commit, its change first goes onto
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
-  on to land. When it fails, its failure goes to a fix round, or the card blocks when it has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
+  on to land. When it fails, its failure goes to a fix round, unless the card has had its last test fix round or the run
+  repeats one from before an earlier test-fix round (same base commit, `main` commit, staged tree and failing cases and
+  output, with no flaky verdict, timeout or host failure), in which case the card blocks: also when a file of its run
+  did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
   with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit

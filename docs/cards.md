@@ -429,8 +429,9 @@ Conveyor removes the plan of an earlier session or try. A session that Conveyor 
 Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
 must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. A heading can
 also have a number before its name or a colon after it, such as `## 1. Design` or `## Cause:`. Each section must
-hold at least 20 characters of real text, with spaces not counted: a line that starts with a placeholder such as `TODO` or `TBD` does not
-count. A heading in a code block or a quote is not a section. The guard always lets the session write the plan file
+hold at least 20 characters of real text, with spaces not counted. A line that starts with a placeholder such as `TODO`,
+`TBD`, `FIXME` or `XXX` does not count, even after a list mark or wrapped in emphasis or code marks (such as
+`**TODO**: ...` or `_TBD_`). A line that holds only `n/a`, an ellipsis, `<...>` or `[...]` does not count either. A heading in a code block or a quote is not a section. The guard always lets the session write the plan file
 and the card's `.conveyor/decision.json`. It refuses a call that it cannot read, a plan that is a link, a plan with an
 HTML comment, and a path that a link takes out of the briefs folder. The refusal names each section that is missing or
 too short, with its line.
@@ -544,11 +545,12 @@ card's `Done when` line on the Board and the issue's close then use that new res
 example a marker that the fix session added and the reply does not name, the card is blocked with that item.
 The same check runs after a fix session for lint findings, the persisted-contract check, a change with no linked test,
 a split for its size, the commit trailers, a file that no longer parses, the project's checks at the Test step, or a
-merge onto main that changes more than the conflicts. The reply of such a session does not repeat the `D<n>` lines, so
-no Done-when fix session runs for it. A fix session that edits a file a `D<n>` line names, while each item still
-passes, starts no Done-when fix session. The fix session's own reply is checked in two cases: no earlier reply passed
-the Done-when check for the issue as it is now, or that earlier reply fails the check on the files that the fix
-session left, or names a file that is no longer in the worktree.
+merge onto main that changes more than the conflicts. While the earlier saved reply still passes the Done-when check on
+the files that the fix session left, with no missing cited file, no Done-when fix session runs. This holds even when
+the fix session edited a file that a `D<n>` line names. When no earlier reply passed the check for the issue as it is
+now, when that check cannot run, or when the earlier reply fails an item or names a file that is gone from the worktree
+(or moved to a slice by a size split), Conveyor checks the fix session's own reply instead. Because that reply does not
+repeat the `D<n>` lines, a Done-when fix session runs to state the evidence for the current files.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run and main did not move while they ran, the card ends as `closed` with no
@@ -1128,7 +1130,7 @@ After a `NO-GO`, a fix session fixes the findings, and the card goes to its next
 fixes review findings or failed tests, runs at the effort of its seat. The loop ends at the first of these:
 
 - `go`: a review says `GO`.
-- `max-reviews`: the card has had as many reviews as `reviewsmax` says (the rule, else the pack's `review.maxReviews`), three by default. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
+- `max-reviews`: the card has had as many reviews as `reviewsmax` says (the rule, else the pack's `review.maxReviews`), three by default. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P0 or P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
   the reviews of that card and of the cards whose kept patch it took. It does not count the reviews of other cards of
   the same issue. After an automatic port of one of those cards, it counts only the reviews after the review of the
   port.
@@ -1178,7 +1180,7 @@ follow-up. A finding with no kind counts as `harm`, and a finding with no level 
 
 A P0 or P1 also gets no extra fix session when the last fix before that review was a fix of lint findings, at the review
 gate or at the landing gate. The card lands, and the finding becomes a follow-up. A fix of review findings or of failed
-tests after the lint fix gives the finding its fix session again. A fix of lint findings does not reset the count of
+tests after the lint fix restores that extra fix session only if the card has not already spent it. A fix of lint findings does not reset the count of
 reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate then finds a lint finding, the card gets
 one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
 maximum number of reviews plus 1.
@@ -1383,7 +1385,9 @@ stop` stops it, and a stopped check changes nothing on either list ([Commands](c
 four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
 entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
-list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the default of the
+list as fixed, along with entries that the larger model calls `STALE`. Each other entry stays, with the mark `fix` and
+its reason. When either landing fails, no entry of the run leaves the list: every entry stays open with the mark `fix`
+and the reason. The pack's `heals.fix` sets the default of the
 three models (`fixer`, `judge` and `second`) and `heals.fix.estimate`, the dollars an entry is estimated to cost.
 Steps the pack leaves unset take their defaults from `control-defaults.json`
 ([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
@@ -1527,7 +1531,10 @@ third. So a finding that is held never shares a follow-up with a finding that is
 A follow-up holds 8 findings at most. When there are more, the next 8 go in the next follow-up, in the order of the
 review. The body has a `## Findings` section with one block for each finding, `### F1`, `### F2` and so on. Each
 block has the lines `Finding:`, `Where:` and `Kind:`, and a `Why:` line when the judge found the finding outside the
-card's change. The `Follow-up depth:` line comes once, after the section. A follow-up with one finding has that finding as its title,
+card's change. The `Follow-up depth:` line comes once, after the section. When the parent has an attempts record, an
+`Earlier attempts:` line follows it with the count of fix rounds on the parent and the last recorded approach
+(`none recorded` when none is on record). In a public repository, Conveyor masks parts that the privacy check flags, or
+leaves the line out if the check cannot run. A follow-up with one finding has that finding as its title,
 cut at 200 characters. When the cut falls inside a word, Conveyor drops that partial word unless it is the only word.
 When the cut leaves a backtick code span open, Conveyor closes it within the 200-character limit. It cuts the title
 shorter if needed so the closing backticks fit, or drops the opening backticks when no text of the span is left. The
@@ -1716,11 +1723,14 @@ raw output. A fix session that continues the card's last session gets the same t
 that session still holds the card's prompt in full. If that session was compacted, or it got a different card prompt,
 the fix session gets the card's prompt again too.
 
-A card gets 3 fix rounds for the failed tests of its change. Each round gets the failures of the test run before it.
-When the tests still fail after the third round, the card is blocked with the reason `the changed tests failed again
-after their 3 fix rounds`.
+A card gets up to 3 fix rounds for the failed tests of its change. Each round gets the failures of the test run before
+it. When a failed run repeats one from before an earlier test-fix round on the same base commit and `main`, with the
+same staged change and the same failing cases and output (and no flaky verdict, timeout or host failure), the card
+blocks at once with a reason that starts `the changed tests failed again the same way as before an earlier test-fix
+round`. When the tests still fail after the third round, the card is blocked with the reason `the changed tests failed
+again after their 3 fix rounds`.
 
-A retry of a card blocked in its test step (with that reason, or with `the changed tests gave no result 3 times in a
+A retry of a card blocked in its test step (with either of those reasons, or with `the changed tests gave no result 3 times in a
 row`) starts at the tests, from the kept patch. It runs no build session and no review before its first test run. A
 test that fails again gets a test fix session and a review, as in any card. The retry starts so only when the card's last
 review gave a verdict and the issue text is the text that review read. When the issue text has changed, the card runs one
@@ -1815,7 +1825,7 @@ conflict, and its tests run again.
 
 Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
 `failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
-`judge` (the fast resolver) or `session` (a fitting session). Its
+`judge` (the fast resolver) or `session` (a fitting session). Older records can also carry `union`. Its
 `sec` is the seconds the fit took. A fitting session that leaves a conflict-marker line (`<<<<<<< `, `=======` or
 `>>>>>>> `) in a file that conflicts fails: the `fit` line says `failed`, and the card is blocked with a reason that
 names the file, before lint.
@@ -1842,11 +1852,11 @@ alone does not show that main holds the change. A main-red fix card
 does not use these checks: its cases run again on main, as for a main-red fix card whose build session makes no
 change.
 
-Each fit starts with a `start` line with `of` `fit`, before its `fit` line. A lint run after the card's review
-starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate and in
-the landing turn. Each other lint run has such a line too. When the card has had no review yet, that line holds
-`before` `review`. These lines name what the card does between its review
-and its Test or Land step. The card stays in its step: `stop`, `shut` and the stuck check read past these lines. The
+Each fit starts with a `start` line with `of` `fit`, before its `fit` line. Each lint run starts with a `start` line
+with `of` `lint`, before its `lint` line: at the review gate (including the run after its lint fix), at the landing gate
+and in the landing turn. When no review has stood for the card yet, that line also holds `before` `review`. These lines
+name the fit or lint work the card runs before a review or between its review and its Test or Land step. The card stays
+in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.
 
