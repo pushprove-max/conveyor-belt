@@ -588,3 +588,12 @@ EOF
     done; done'
   [ "$RC" = 0 ] || fail "$(tail -n 5 "$T/$CASE/run.out")"
 }
+
+# Bug (#3683): a staged weakening edit to an existing test reaches reviewseen() while an unstaged edit does not.
+t_reviewpromptedits() {
+  setup '[]'; fx_wt ':' a.test.sh 't_a() { ok || fail "a"; }'
+  printf '%s\n' 't_a() { :; }' > "$FXWT/a.test.sh"
+  fx_in 'reviewseen "$FXWT" proof'; [ "$RC" = 0 ] && ! grep -qF 'Test edits (clues only).' "$T/$CASE/run.out" || fail "unstaged edit emitted summary: $(cat "$T/$CASE/run.out")"
+  git -C "$FXWT" add a.test.sh; fx_in 'reviewseen "$FXWT" proof'
+  [ "$RC" = 0 ] && grep -qF 'Test edits (clues only). Check for lost coverage in scope. Assertions removed 1, expected values changed 0, skips added 0, timeouts raised 0, cases deleted 0.' "$T/$CASE/run.out" || fail "staged edit omitted summary: $(cat "$T/$CASE/run.out")"
+}

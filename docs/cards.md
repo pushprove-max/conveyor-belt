@@ -1054,6 +1054,17 @@ item `not met`, adds an `Assumed:` line or asks the owner a question. The one re
 which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`. A
 review that checks an `ALREADY-DONE` or `DONE-OUTSIDE` claim has no `scope` either.
 
+When a card stages edits to existing test files that Conveyor can read, Conveyor adds a short advisory summary to the
+review and judge prompt. The summary gives the combined counts across those files for five signals, each capped at
+`999+`: assertions removed, expected values changed, skips added, timeouts raised, and cases deleted. It omits file
+paths, code snippets, test names, and issue text. Conveyor omits the summary when no counter is above zero, when the
+card adds only new test files, or when the edited test files are of a kind Conveyor cannot read. If the scan fails,
+Conveyor logs a note and omits the summary without blocking the card. The summary is part of what review reuse compares,
+and Conveyor refreshes it before a fresh review if pre-review tests move the base commit or change the staged tree. The
+summary is a clue for the reviewer and judge, never a hard landing block. Legitimate edits such as removing obsolete
+tests for a removed or redesigned behaviour, consolidating assertions, or renaming test files can raise these counts
+without losing coverage.
+
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
 write. Its shell refuses every other command that writes: `rm`, `touch`, `bash -c`, an ast-grep option that writes, a
