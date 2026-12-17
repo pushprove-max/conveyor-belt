@@ -17,8 +17,11 @@
   at its end. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
 - `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
-  and says what to type. It does not start the work. When Matt Pocock's skills are missing, it asks to install them,
-  and installs them on yes.
+  and says what to type. It does not start the work. When the skills or their router map are missing, it asks to
+  install them. On yes, it runs the install and checks for the map. If the map is there, it says the skills turn on in
+  a new session or after `/reload-plugins`, and stops. If the install fails and does not say the plugin is already
+  installed, it shows the install error word for word and stops. If the map is still missing while the install says the
+  plugin is already installed, it gives the uninstall and install commands to install it again, and stops.
 - `/conveyor-belt:auto on | narrow | off`, in the Foreman session ([Foreman](foreman.md)).
 
 ## Issues
@@ -86,11 +89,15 @@
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
-  the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
-  free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
-  After the turn starts a card with no GitHub issue, or the last issue that the check looked at, the turn continues
-  with the free slots. The check runs again only when the next card to start is an issue.
-  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
+  the same part of the same file. The first check of a turn covers every free slot: it asks about the queued issues
+  that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
+  that list. A card with no GitHub issue can take a lane and make another issue eligible. After the turn starts such a
+  card or the last issue that the check looked at, the turn continues if a slot is still free (for example, when
+  `control cap` opens another slot). In a normal turn, the check runs again only when the next card to start is an
+  issue. While a release run is under way, the check runs again before the next pick even when that pick starts a card
+  with no GitHub issue and no issue is next.
+  If an issue and card or issue #N change the same part of the same file, it adds `Depends on: #N` to the issue, with a
+  comment. The issue then waits on
   #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
   issue that a card on the belt waits on. To remove a wrong
@@ -154,8 +161,9 @@
   `retry` gives the card back, it names that line again as its last line of output, which the Board shows.
   `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
-  the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
-  card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
+  the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. Once the card has
+  recorded a pid, the refusal names the card's pid and, one per line, each running process under it with its pid and
+  its command line, cut to 120 characters. Before the card records a pid, it prints `no pid in its lines` for that card.
   `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
   held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
 - `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
@@ -164,12 +172,16 @@
   keeps its card ID, so the `Depends on:` line of another part still names it. A part that landed, ended
   `ALREADY-DONE` or was shut with `--done` is not given back, and neither is a part that is open or still waits in
   the queue. `retry` prints one line for each part that it gives back, followed by the lines that `retry <card id>`
-  prints for that part, then releases the umbrella if it is held. Each part starts from its kept work when it has
+  prints for that part. If the umbrella is held, it stays held by its split until each part lands, is done on main, or
+  has its current card shut by you (a part cut from a grown part must land), and `retry` says so. Each part starts from
+  its kept work when it has
   some. With `--fresh`, each part that it gives back builds from nothing, or from its branch's tip when you landed it
   by hand with `land-branch`.
   When no part is to be given back, `retry` says so and changes nothing.
-- `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It ends the card's processes, keeps
-  its work as `retry` keeps it, and closes the card with the reason "shut by the owner". When a git command in the
+- `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It kills the card's processes and
+  waits up to 30 s for them to exit. If a killed process is still there after 30 s, `shut` warns on stderr with its pid
+  and ends the card anyway. It keeps its work as `retry` keeps it, and closes the card with the reason "shut by the
+  owner". When a git command in the
   card's worktree does not end in 60 s, `shut` stops that command and leaves the card's work in its worktree, with no
   patch, and the card's blocked reason names the git command. It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
@@ -341,8 +353,10 @@ the project's checkout.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
-running loop. If the pack's commit or the loop's commit is not installed, the command changes nothing and names the
-two commits. If the pack has no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
+running loop. A plugin copy with no commit of its own counts as older than any commit. If the pack's commit or the
+loop's commit is not installed, the command changes nothing. An older installed copy names both commits. A plugin copy
+with no commit of its own names only the project's commit and tells you to run `/conveyor-belt:setup`. If the pack has
+no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
 command runs on the copy it was started from. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
 `machine-restart` and `state-dir` choose or start their engine themselves, so they always run on the copy they were
 started from. An older copy without this check runs its own code on the project's state, so start each command from
@@ -933,8 +947,9 @@ Findings that repeat:
 
 - `pitfalls` prints the kinds of mistake that the review finds again and again, with a rule line for each that you can
   add to the project's card rules. It reads the findings the judge accepted in the last 30 days, also on cards that
-  you gave back with `retry`. A finding that a later review of the same card gives again counts once. A finding that a
-  later review names by its id, such as `[E1]`, counts when its first report is older than 30 days or was declined. It groups them by
+  you gave back with `retry`. A finding that a later review of the same card gives again counts once. This includes a
+  repeat that a later review names by its id, such as `[E1]`, and an unmarked repeat at a line that a fix moved. Such a
+  repeat still counts when its first report is older than 30 days or was declined. It groups them by
   the area of the file each one names and by the judge's kind (`harm`, `self-heals`,
   `cleanup`, `already guarded` or `docs drift`). A `LIMIT CONFLICT:` finding is in the area of its own wrong output,
   not of the listed line that it quotes. The area is the one that `.conveyor/engine-areas.json` in the main checkout
@@ -1404,9 +1419,11 @@ GitHub and releases:
 - `release-prep <version> [--parallel | --serial]` prepares a release ([Releases](releases.md)). `--parallel` runs
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless
   set. `release-run [prep] <version>` takes the same choice at the end.
-- `release <version>` makes the release: the tag, the pinned marketplace entry and the GitHub release
-  ([Releases](releases.md)). Its release commit writes the notes draft `release/<version>.md` of the state folder as
-  `docs/releases/<version>.md`. Only the owner decides a release: the Foreman runs it only after the owner says yes in
+- `release <version>` makes the release: the tag, the GitHub release, and for a plugin the pinned marketplace entry
+  ([Releases](releases.md)). When the notes draft (`release/<version>.md` in the state folder), a plugin file,
+  `release.versionCommand` or a coverage map changes files in the checkout, it makes a release commit (writing the draft
+  as `docs/releases/<version>.md`). Otherwise it tags the commit that the suite checked with no release commit. Only the
+  owner decides a release: the Foreman runs it only after the owner says yes in
   chat. `release <version> --anyway --by <who>` releases over the failed suite of `release-prep` on the same commit
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
   `release <version> --allow-commit <sha> [--allow-commit <sha>...] --by <who>` lets the privacy check pass over the
