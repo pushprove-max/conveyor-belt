@@ -32,9 +32,12 @@
   an issue you released stays released. Release a held issue again to build it. A release of an issue that Split
   large issues cut into part cards keeps the issue held as their umbrella, and releases each part that the issue's
   hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
-  own, or a wait for your yes to a visible change) stays held, and its line says why. A hold of an issue that has a
-  card in flight does not stop that card: a line names the card and says that it runs on, and that the hold counts
-  for the next card of the issue. Split parts start held only if the split reads your hold before it queues them.
+  own, or a wait for your yes to a visible change) stays held, and its line says why. When you hold an issue with a
+  card in flight, a line names the card and says that the hold counts for the next card of the issue. If you released
+  the issue with a kept body and the card has not opened its worktree yet, the line warns that the hold drops your
+  release. Then the card blocks before the build and asks for another release if it has not read its brief yet, or
+  runs on if it has. Otherwise the hold does not stop the card, and the line says it runs on. Split parts start held
+  only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
@@ -109,11 +112,14 @@
   answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
   list again, writes the card's `filed` line and ends the card as landed. If the card still had review findings to file
   when it blocked, `retry` files them now as a landing does: as follow-ups, or on the self-heals list at the follow-up
-  depth limit. Its `filed` line then also names the follow-ups it filed. For a card that landed a branch, `retry`
-  changes nothing if git no longer has the branch commit that the card was picked at. If the list still cannot be read, `retry`
+  depth limit. Its `filed` line then also names the follow-ups it filed. When a card that landed a branch still has
+  review findings to file, `retry` changes nothing if git no longer has the branch commit that the card was picked at
+  or the commit it landed. A split part landed by hand reads its part entry instead, and a branch card blocked only on
+  the filed list skips that check. If the list still cannot be read, `retry`
   says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
-  If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
+  This filing-only retry leaves a held issue held.
+  When `retry` gives a blocked card back and the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
   when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
   you held the issue yourself or the retry has `--no-decision`. For a hold made by an older version of Conveyor, a hold
@@ -353,7 +359,7 @@ The loop:
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
   dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
-  has a card running ([Run](setup.md#run)).
+  has a card or release run in progress ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
@@ -468,8 +474,10 @@ Tests:
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
   nothing waits for a push but landed cards whose commits are on the remote's default branch have no pushed line (a
   push failed after the commit reached the remote, then the pull request was merged), it marks those cards pushed, with
-  no push, and says how many lines it wrote. When GitHub does not list the merged pull requests, it refuses and says
-  so, and no push starts until GitHub lists them. Use it for
+  no push, and says how many lines it wrote. In that case, if GitHub does not list the merged pull requests, `push-now`
+  refuses and says so. When a commit waits to push, `push-now` starts the push in the background and returns success at
+  once. If GitHub does not list the merged pull requests then, no push starts, and the background job writes that
+  refusal to `pushnow.log` and the last-push record. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
@@ -670,9 +678,11 @@ Tests:
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
-  Otherwise it files an issue and holds it. A body with a `Labels:` line gets the labels that line names and no
-  others. With no such line, the type label (`labels.type`) goes on only when the body has a `## What happens now`
-  section. A `--release` card always gets the type label.
+  Otherwise it files an issue and holds it. Each card or issue gets the last priority label and the area label of the
+  file its body or title names. For a Foreman order, a `Labels:` line outside a fenced code block controls only the
+  type label (`labels.type`) and the area label. It adds the type label only when the line names it, and replaces the
+  area label when the line names one. With no `Labels:` line, the type label goes on only when the body has a
+  `## What happens now` section. A `--release` card always gets the type label.
 - `mockup <issue> <file>` stores an HTML file as the approved mockup of one issue, as `mockups/<issue>.html` in the
   state folder (`conveyor.sh state-dir`). The file stays on the build machine and does not go to GitHub. A second
   store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
@@ -1083,7 +1093,8 @@ Plans:
   is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
   now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
   `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
-  when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
+  when the plan's last run started on a Claude account that can hold back the cards because every Claude account on the
+  host can, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none.
   While that round runs or if it stops or fails, `previousP0` counts open P0s in the last completed round. The
@@ -1131,8 +1142,8 @@ Plans:
 - `plan preflight <id> [--rev <planRev>]` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
-  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
-  a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
+  (an item of the plan in no body, a `Mockup lines:` range outside a fenced code block that is not `M<a>-<b>` or `M<a>`,
+  a `Mockup lines:` line outside a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
 - `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
@@ -1241,7 +1252,7 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)).
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
   track, as a card's Test step stops at that file when the step runs. It shows a `warning`
-  line when that rule is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
+  line when the rule Skip the Test step is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
   the note "The Spine takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
@@ -1341,8 +1352,9 @@ Reading the belt:
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
   loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each new line of that file has
   an `end` field that tells why the turn stopped picking (lines written before an upgrade have none): `full` (the belt got to the cap), `api` (a recent API-side
-  error), `wake` (a wake came after the turn read the issues, and no card the turn had chosen was left to start, or
-  an order changed the queue's order),
+  error), `wake` (a wake came after the turn read the issues and no card the turn had chosen was left to start, or
+  an order changed the queue's order after the turn saw a wake, while a pick already under way can still plan again
+  and start a card in the new order),
   `stale` (a pick found the loop's code stale), `judged`
   (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
   or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for

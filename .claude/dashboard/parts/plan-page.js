@@ -171,8 +171,8 @@
     opts.forEach(([v, t]) => { const o = h('option', null, t); o.value = v; o.selected = v === value; s.append(o); });
     return s;
   }
-  // The line under the planner of a plan whose newest run's start event has sharedAccount: that run spends the cards'
-  // Claude account, as the host has no other. Of a live run's start event read (readLog(), kept with its run) and the
+  // The line under the planner of a plan whose newest run's start event has sharedAccount: that run shares a Claude
+  // account with the cards because every account on the host can hold them back. Of a live run's start event read (readLog(), kept with its run) and the
   // plan list's sharedAccount (lib/planrun.sh planshared(), of the list's run), the newer run says it: the line stays
   // after a reload, and the event of a run that ended says nothing of a run started since.
   const sharedOnOf = (dr, plan) => {
