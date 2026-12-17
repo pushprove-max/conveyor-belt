@@ -204,15 +204,11 @@ def _agy_entries(groups, launcher):
     return True
 
 
-def _opencode_plugin():
-    folder = os.path.join(common._env("XDG_CONFIG_HOME", common._home() + "/.config"), "opencode")
-    if not os.path.isdir(folder) and not shutil.which("opencode"):
-        return True
+def install_opencode_plugin(plugins):
     _, error = common_claim.opencode_hook_launcher()
     if error:
         _err(error)
         return False
-    plugins = common._env("CONVEYOR_OPENCODE_PLUGINS", os.path.join(folder, "plugins"))
     path = os.path.join(plugins, "conveyor-foreman.js")
     try:
         with open(os.path.join(os.path.dirname(common.CODE), "hooks", "opencode-foreman.js"), encoding="utf-8") as f:
@@ -223,6 +219,14 @@ def _opencode_plugin():
         _err(str(exc))
     _err(f"foreman: could not write {path}")
     return False
+
+
+def _opencode_plugin():
+    folder = os.path.join(common._env("XDG_CONFIG_HOME", common._home() + "/.config"), "opencode")
+    if not os.path.isdir(folder) and not shutil.which("opencode"):
+        return True
+    plugins = common._env("CONVEYOR_OPENCODE_PLUGINS", os.path.join(folder, "plugins"))
+    return install_opencode_plugin(plugins)
 
 
 def _codex_hooks():

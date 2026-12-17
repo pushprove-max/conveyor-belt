@@ -68,3 +68,87 @@ t_researchmcp() {
   bash -c "$hook" <<<'{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"mail","ToolName":"send"}}}' |
     jq -e '.decision == "deny" and (.reason | contains("MCP call"))' >/dev/null || fail "agy allowed ambient mail: $hook"
 }
+
+# Bug caught (follow-up to #3676): `lane research create` for opencode left $ld/ochome empty with no
+# conveyor-foreman.js, no opencode-hook.sh launcher, and no link to conveyor/host.json, so starting OpenCode with the
+# printed command never ran researchlane(), left the worktree at its old commit, and injected no research lane rules.
+t_researchopencodestart() {
+  local pin=1234567890123456789012345678901234567890 ver out cmd w c1 c2 c3 short2 short3 res
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  ver=$XDG_DATA_HOME/conveyor/versions/$pin
+  mkdir -p "$ver/conveyor/lanes" "$XDG_CONFIG_HOME/conveyor" "$XDG_CONFIG_HOME/opencode/plugins"
+  ln -s "$SRC/../hooks" "$ver/hooks"
+  local p
+  for p in "$SRC"/*; do [ "${p##*/}" = lanes ] || ln -s "$p" "$ver/conveyor/"; done
+  for p in "$SRC"/lanes/*; do [ "${p##*/}" = research-bash ] || ln -s "$p" "$ver/conveyor/lanes/"; done
+  ln -s "$(type -P true)" "$ver/conveyor/lanes/research-bash"
+  printf '{"mcp":{"ambient":{"type":"local","command":["false"]}}}\n' > "$XDG_CONFIG_HOME/opencode/opencode.json"
+  printf 'export default { id: "user-other", async setup() {} }\n' > "$XDG_CONFIG_HOME/opencode/plugins/user-other.js"
+  jq -n --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .models.allowed.opencode = ["opencode:p/model"]
+    | .lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
+  # stub: load OpenCode plugins from $XDG_CONFIG_HOME/opencode/plugins and run session.created -> context end-to-end
+  cat > "$STUB/opencode" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "${OPENCODE_DISABLE_PROJECT_CONFIG:-}" = 1 ] && [ "${OPENCODE_DISABLE_CLAUDE_CODE:-}" = 1 ] || { echo "missing isolation env" >&2; exit 1; }
+jq -e '.mcp == {}' "${OPENCODE_CONFIG:?}" >/dev/null || { echo "mcp not empty" >&2; exit 1; }
+[ ! -e "$XDG_CONFIG_HOME/opencode/opencode.json" ] || { echo "leaked user opencode.json" >&2; exit 1; }
+node --input-type=module -e '
+import { existsSync, readdirSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+const dir = join(process.env.XDG_CONFIG_HOME || "", "opencode", "plugins")
+const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".js")).sort() : []
+const plugins = [], system = []
+for (const file of files) {
+  const { default: plugin } = await import(pathToFileURL(join(dir, file)))
+  plugins.push(plugin.id)
+  const hooks = {}
+  let done
+  const finished = new Promise(resolve => { done = resolve })
+  async function* subscribe() {
+    yield { type: "session.created", info: { id: "ses_res" } }
+    await hooks.context({ sessionID: "ses_res", system })
+    done()
+  }
+  await plugin.setup({ location: { directory: process.cwd() }, signal: AbortSignal.abort(), event: { subscribe }, session: { hook(k, v) { hooks[k] = v } } })
+  await finished
+}
+console.log(JSON.stringify({ plugins, system: system.map(x => x.text) }))
+'
+EOF
+  chmod +x "$STUB/opencode"
+
+  c1=$(git -C "$R" rev-parse HEAD)
+  out=$(loop lane research create 2>&1) || fail "create failed: $out"
+  cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
+  [ -n "$cmd" ] || fail "missing printed launch command: $out"
+  w=$R-research
+  echo v2 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm v2 && git -C "$R" push -q origin main
+  c2=$(git -C "$R" rev-parse HEAD); short2=$(git -C "$R" rev-parse --short HEAD)
+
+  res=$(PATH=$STUB:$PATH bash -c "$cmd") || fail "printed opencode command failed: $res"
+  [ "$(jq -c '.plugins' <<<"$res")" = '["conveyor-foreman"]' ] || fail "expected only conveyor-foreman loaded: $res"
+  [ "$(git -C "$w" rev-parse HEAD)" = "$c2" ] || fail "worktree stayed at $(git -C "$w" rev-parse HEAD), expected $c2 ($c1 was old): $res"
+  [ ! -w "$w/a.txt" ] || fail "tracked file a.txt became writable after main-follow"
+  jq -e --arg at "# Your code is main at $short2." '(.system | join("\n")) as $s
+    | ($s | contains("Research lane:")) and ($s | contains("Tracked files in this worktree are read-only; write only under reports/."))
+      and ($s | contains("reports/<today, YYYY-MM-DD>/<name>.md")) and ($s | contains("research-file --tell"))
+      and ($s | contains($at)) and ($s | contains("Bash runs in a sandbox") | not)
+      and ($s | contains("This session is now the Foreman") | not)' <<<"$res" >/dev/null \
+    || fail "missing research lane start rules: $res"
+
+  # Custom lanes.research.worktree in host.json must also work through the linked conveyor/ config under ochome.
+  w=$T/$CASE/custom-res
+  jq --arg w "$w" '.lanes.research.worktree = $w' "$XDG_CONFIG_HOME/conveyor/host.json" > "$XDG_CONFIG_HOME/conveyor/host.new" \
+    && mv "$XDG_CONFIG_HOME/conveyor/host.new" "$XDG_CONFIG_HOME/conveyor/host.json"
+  out=$(loop lane research create 2>&1) || fail "custom create failed: $out"
+  cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
+  echo v3 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm v3 && git -C "$R" push -q origin main
+  c3=$(git -C "$R" rev-parse HEAD); short3=$(git -C "$R" rev-parse --short HEAD)
+  res=$(PATH=$STUB:$PATH bash -c "$cmd") || fail "custom printed opencode command failed: $res"
+  [ "$(git -C "$w" rev-parse HEAD)" = "$c3" ] && jq -e --arg at "# Your code is main at $short3." '(.system | join("\n")) | contains($at)' <<<"$res" >/dev/null \
+    || fail "custom worktree did not follow main via linked host.json: $res"
+}

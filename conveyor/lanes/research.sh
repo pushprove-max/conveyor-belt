@@ -121,7 +121,7 @@ create() { # <models in force>
       codexmcpoff
       launch=(codex --sandbox read-only --model "$model" -c "model_reasoning_effort=$effort" "${CODEX_PX[@]}") ;;
     opencode)
-      mkdir -p "$ld/ochome" && printf '%s\n' '{"mcp":{},"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow"}}' > "$ld/opencode.json" || return 1
+      opencodesettings || return 1
       launch=(env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CLI_CONFIG_CONTENT -u OPENCODE_PERMISSION
         "XDG_CONFIG_HOME=$ld/ochome" "OPENCODE_CONFIG=$ld/opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
         opencode --model "$(ocmodel "$model" "$effort")") ;;
@@ -156,6 +156,29 @@ claudesettings() {
        PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}],
        PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}}' > "$w/.claude/settings.local.json.new" \
     && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || return 1
+}
+
+opencodesettings() {
+  local u=${XDG_CONFIG_HOME:-$HOME/.config} item
+  if [ -d "$u" ]; then u=$(cd "$u" && pwd -P) || return 1; fi
+  if [ ! -e "$ld/ochome" ] || [ ! "$u" -ef "$ld/ochome" ]; then
+    rm -rf "$ld/ochome" && mkdir -p "$ld/ochome" || return 1
+    if [ -d "$u" ]; then
+      for item in "$u"/* "$u"/.[!.]* "$u"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        [ "${item##*/}" = opencode ] || ln -s -- "$item" "$ld/ochome/" || return 1
+      done
+    fi
+  else
+    rm -rf "$ld/ochome/opencode" || return 1
+  fi
+  python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import main
+sys.exit(0 if main.install_opencode_plugin(sys.argv[2]) else 1)
+' "${HERE%/lanes}" "$ld/ochome/opencode/plugins" || return 1
+  printf '%s\n' '{"mcp":{},"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow"}}' > "$ld/opencode.json" || return 1
 }
 
 # Edit and Write run in Claude Code, out of the shell's sandbox: each file git tracks (but a link, whose target could
