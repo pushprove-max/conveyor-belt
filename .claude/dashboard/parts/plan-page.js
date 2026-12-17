@@ -789,7 +789,7 @@
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, screen, inFlight, repo, reread, refresh: () => redraw(repo), retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, screen, inFlight, repo, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -859,8 +859,14 @@
   function listSnap(dr, r, selected) {
     const shots = Array.isArray(dr.shots) ? dr.shots.map((s) => [s?.name || '', Boolean(s?.src)]) : [];
     const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
-    return [dr.last || null, dr.missing || null, dr.listNotice || null, dr.source || 'prompt', dr.record || '',
-      Boolean(dr.discardConfirm), issuesSnap(dr), shots, dr.shotError || '', listFilterSnap(dr.list || {}), selected?.id || null, list];
+    return { last: dr.last || null, missing: dr.missing || null, listNotice: dr.listNotice || null, source: dr.source || 'prompt',
+      record: dr.record || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
+      listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
+  }
+  function syncListFilter(repo) {
+    if (!view || view.repo !== repo || !shows(view.el, repo) || view.renderParts?.scr !== 'list') return;
+    view.renderParts.body.listFilter = listFilterSnap(draftOf(repo).list);
+    view.renderSig = JSON.stringify(view.renderParts);
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null] : null);
   const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.failed && r.busy)];
