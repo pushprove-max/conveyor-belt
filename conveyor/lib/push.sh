@@ -802,9 +802,9 @@ idlemerge() {
   idleone {lk}>&- {hk}>&-; rc=$?; exec {lk}>&- {hk}>&-; return $rc
 }
 # Merge PR idle holds now: the rule is idle, Land as pr, every card in the card records is closed (filed, landed,
-# closed or blocked), and no open issue waits to be picked (upnext(), lib/pick.sh: one released while the run before
-# the merge ran has no card yet). Open issues that cannot be read hold the merge too. The open issues read are kept in
-# IDLEOPEN, for the read again before the merge (mergecall()).
+# closed or blocked), and no open issue or no-issue card waits to be picked under the dry release limit (idlequeue():
+# one released while the run before the merge ran has no card yet). Open issues or queue state that cannot be read hold
+# the merge too. The open issues read are kept in IDLEOPEN, for the read again before the merge (mergecall()).
 idlenow() {
   idlerule || return 1
   IDLEOPEN=$(openissues "$FIELDS" 2>/dev/null) && idlequeue
@@ -815,8 +815,16 @@ idlerule() {
   stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
     | all(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")))' > /dev/null
 }
-# No issue of IDLEOPEN waits to be picked, as the control record has it now.
-idlequeue() { upnext "$IDLEOPEN" 2>/dev/null | jq -e 'length == 0' > /dev/null; }
+# No issue of IDLEOPEN or unheld no-issue card of TACARDS waits to be picked under the dry release limit, as the
+# control record has it now. Fails closed if the release limit, queue or no-issue cards cannot be read.
+idlequeue() {
+  local rel u tc='[]' k=''
+  [ -z "${TACARDS:-}" ] || [ ! -e "$TACARDS" ] || tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || return 1
+  rel=$(DRYPICK=1 rellimit "$IDLEOPEN" 2>/dev/null) || return 1
+  u=$(RELONLY=$rel upnext "$IDLEOPEN" 2>/dev/null) && jq -e 'length == 0' <<<"$u" > /dev/null || return 1
+  [ "$tc" = '[]' ] || { [ -n "$rel" ] && jq -e '.cards == []' <<<"$rel" > /dev/null 2>&1; } \
+    || { k=$(LOCKHELD='' NOWCARDS='' TCKEPT='' TCKEEP='' PICKPASS='' RELONLY=$rel TCPROBE=1 testpick "$IDLEOPEN" 2>/dev/null) && [ -z "$k" ]; }
+}
 idlecard() {
   stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
 }

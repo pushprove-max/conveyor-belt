@@ -125,3 +125,62 @@ t_relmergedesc() {
   grep -qF "moved origin/main to ${m:0:12}, and the release commits were made on ${e:0:12}, a commit after that merge" <<<"$out" \
     || fail "the push's refusal does not name ${e:0:12}, the commit after the merge the release commits were made on: $out"
 }
+
+# Issue 3685. Bugs it catches: (1) idlequeue() ignored the release limit (RELONLY), so under Land as pr + Merge PR idle
+# unrelated queued issue #5 stopped idlemerge() from merging #7 after all release-prep fixes landed, deadlocking
+# relfixes(); (2) idlequeue() ignored unheld ready no-issue cards in TACARDS under RELONLY, so idlemerge() merged while
+# a release fix card in TACARDS still waited to start; (3) idlequeue() must fail closed when rellimit() or TACARDS fails.
+t_relfixidlemerge() {
+  local run=$T/$CASE/cards/release/run.json c_other=c20261119T103000-p-0 c_fix=c20261119T113000-p-0 sha out go
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(issue 20 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0"'))"
+  la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "idle"'
+  mkdir -p "${run%/*}" "$ST/testactions" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" \
+    && jq -n --arg o "$c_other" --arg f "$c_fix" '{cards: [
+      {file: null, label: "Other", labels: [], parent: null, title: "Other", body: "Do other work.", time: "2026-11-19T10:30:00Z", id: $o, card: null, held: false},
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Fix card", body: "Fix it.\n\nRelease fix: 1.1.0", time: "2026-11-19T11:30:00Z", id: $f, card: null, held: false}]}' \
+      > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  la_land 20; la_eng push c20 20 > /dev/null 2>&1 || fail "push of fix #20 failed: $(tail -n 1 "$ST/cards.jsonl")"
+  # While unheld no-issue release fix card c_fix waits in TACARDS, idlemerge() must not merge #7.
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed while c_fix waited: $out"
+  [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
+    || fail "idlemerge merged #7 while unheld release fix card $c_fix waited in TACARDS: $(cat "$STUB/pr-calls")"
+  # Land c_fix and push it to #7; unrelated #5 and c_other stay queued.
+  echo fixcard > "$R/fc.txt"; git -C "$R" add -A; git -C "$R" commit -qm 'fix card'; sha=$(git -C "$R" rev-parse HEAD)
+  la_rec eval "l=\$(line $c_fix 0 picked ok '{\"title\":\"Fix card\",\"noIssue\":\"Release fix\",\"entry\":\"$c_fix\"}' &&
+    line $c_fix 0 landed ok '{\"sha\":\"$sha\",\"product\":false}') && locked append \"\$l\"" \
+    && jq -c --arg f "$c_fix" '.cards |= map(if .id == $f then .card = $f else . end)' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" \
+    && mv -f "$ST/testactions/cards.new" "$ST/testactions/cards.json" \
+    && la_eng push "$c_fix" 0 > /dev/null 2>&1 || fail "landing or push of $c_fix failed: $(tail -n 1 "$ST/cards.jsonl")"
+  # Capture the restart command instead of running a full release-prep suite.
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  out=$(la_eng eval "$go" 2>&1) || fail "relfixes failed before merge: $out"
+  [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .held.reason == "commit"' "$run" > /dev/null \
+    || fail "relfixes did not hold for commit before merge: $(cat "$run" "$STUB/release-run" 2>/dev/null); $out"
+  # Fail closed: bad fixesOwn makes rellimit() fail while idlerule() still succeeds; idlequeue() must fail even with an
+  # empty queue (not fall back to RELONLY='') and idlemerge() must not merge.
+  jq '.fixesOwn = "bad"' "$run" > "$run.new" && mv -f "$run.new" "$run" || fail "could not corrupt fixesOwn"
+  ! la_eng eval 'cd "$R" && IDLEOPEN="[]" TACARDS="" idlequeue' 2>/dev/null \
+    || fail "idlequeue did not fail closed on bad fixesOwn with an empty queue"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed on bad fixesOwn: $out"
+  [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
+    || fail "idlemerge merged #7 when rellimit() failed: $(cat "$STUB/pr-calls")"
+  jq '.fixesOwn = []' "$run" > "$run.new" && mv -f "$run.new" "$run" || fail "could not restore fixesOwn"
+  # Fail closed when TACARDS exists but does not parse (truncated JSON): idlequeue() fails and idlemerge() holds #7.
+  mv -f "$ST/testactions/cards.json" "$ST/testactions/cards.bak" && printf '{"cards":[' > "$ST/testactions/cards.json" || fail "could not truncate TACARDS"
+  ! la_eng eval 'cd "$R" && IDLEOPEN="[]" idlequeue' 2>/dev/null \
+    || fail "idlequeue did not fail closed on truncated TACARDS"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed on truncated TACARDS: $out"
+  [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
+    || fail "idlemerge merged #7 when TACARDS was truncated: $(cat "$STUB/pr-calls")"
+  mv -f "$ST/testactions/cards.bak" "$ST/testactions/cards.json" || fail "could not restore TACARDS"
+  # Now idlemerge() sees the release wait limit (no release work ready), merges #7 despite #5 and c_other, and relfixes() restarts release-prep.
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed after all fixes landed: $out"
+  [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
+    || fail "idlemerge did not merge #7 after all release fixes landed (with unrelated #5 and $c_other queued): $(cat "$STUB/pr-calls"); $out"
+  out=$(la_eng eval "$go" 2>&1) || fail "relfixes failed after merge: $out"
+  [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
+    || fail "relfixes did not restart release-prep 1.1.0 after idlemerge merged #7: $(cat "$run" "$STUB/release-run" 2>/dev/null); $out"
+}

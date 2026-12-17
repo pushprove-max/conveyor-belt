@@ -2094,7 +2094,7 @@ cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
 **Merge pull request** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
 leaves the merge to you, with **Merge the pull request** in **Push and tests** on **Live Floor** (**Push & Checks**). Release merges the pull request when you make a release.
-Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Batch pushes
+Idle merges it when no card is on the belt and no issue or card with no GitHub issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
 Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
