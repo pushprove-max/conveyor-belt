@@ -14,9 +14,15 @@
 #   pinned install in exec form (a command and its arguments, which Claude Code runs outside that shell): start at
 #   SessionStart; guard before a Bash, Edit, Write, MultiEdit or NotebookEdit call; and the Foreman's filing (before a
 #   Bash call) and filed (after it, failed or not), so an issue the lane files starts held (foreman/foreman.sh says
-#   how). The lane's own folder (`lanes/research` in the state folder) holds what filing keeps between the two. Last,
-#   it makes each file git tracks in the worktree, each folder holding one and the worktree read-only on disk, so the
-#   Edit tools, which run outside the lane's shell, cannot write them either.
+#   how). For Antigravity, OpenCode and Codex, create writes the same PreToolUse guard and filing schema to
+#   $cfg/research.settings (in lanes/research-config, beside lanes/research so the sandbox cannot write it):
+#   Antigravity runs it via agy/guard.mjs in .agents/hooks.json, OpenCode runs it via its opencode/v2 guard plugin in
+#   $cfg/research.opencode.json, and Codex runs it via codex/guard.mjs on -c hooks.PreToolUse (with --sandbox danger-full-access
+#   so research-bash runs its own sandbox and filer without requiring foreman setup). For all three, research.sh guard
+#   rewrites every allowed Bash command to run inside research-bash (same read-only, no-network OS sandbox and fd 7/6
+#   filer as Claude). The lane's own folder (`lanes/research` in the state folder) holds
+#   what filing keeps between the two. Last, it makes each file git tracks in the worktree, each folder holding one and
+#   the worktree read-only on disk, so the Edit tools, which run outside the lane's shell, cannot write them either.
 # start (SessionStart): first moves the lane to the project's current main (follow, below; the hook runs outside the
 #   sandbox, so the fetch has network), then the lane's rules: where reports go, and that work is filed by the lane's
 #   filing command (research-file, the one way out of the shell's sandbox to GitHub), where it starts held, that a
@@ -24,10 +30,14 @@
 # guard (PreToolUse): refuses a git command that can change what git tracks (a commit, a push; git by any path; a
 #   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
 #   program whose commands cannot be read: a program the session could have written (a file git does not track, run by
-#   its path or given to a shell or an interpreter), any interpreter run for more than its version or help (code
-#   inline, python -c, or on its input); any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when CLAUDE_CODE_SHELL names no program); and an edit or
-#   write by the Edit tools anywhere but the folders the lane's shell may write, or to a file git tracks or in a git
-#   folder there (a symbolic link is followed to the file it writes).
+#   its path or given to a shell or an interpreter; this engine's research-file is allowed), any interpreter run for
+#   more than its version or help (code inline, python -c, or on its input); for Claude (CONVEYOR_RESEARCH_CLI unset or
+#   claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
+#   CLAUDE_CODE_SHELL names no program); for Antigravity, Codex and OpenCode, any allowed Bash call is rewritten via
+#   updatedInput to run inside research-bash (refused if research-bash or its writable folders are missing); and an
+#   edit or write by the Edit tools anywhere but the folders the lane's shell may write (excluding lanes/research-config
+#   and legacy settings files in CONVEYOR_RESEARCH_DIR), or to a file git tracks or in a git folder
+#   there (a symbolic link is followed to the file it writes).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
@@ -64,7 +74,7 @@ lanenote() { # <main checkout> <the lane's folder>
 }
 
 create() { # <models in force>
-  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld f cli model effort settings='' launch=()
+  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld cfg f cli model effort settings='' launch=()
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   [ -n "$lane" ] || { echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2; return 1; }
@@ -101,6 +111,7 @@ create() { # <models in force>
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
   fi
   ld=${CONVEYOR_STATE_DIR:?}/lanes/research
+  cfg=${CONVEYOR_STATE_DIR:?}/lanes/research-config
   if [ "$cli" = antigravity ]; then
     f=$w/.agents/mcp_config.json
     local empty='{"mcpServers":{}}'
@@ -110,28 +121,7 @@ create() { # <models in force>
   fi
   chmod u+w "$w" && mkdir -p "$ld" "$w/reports" || return 1
   [ -e "$w/reports/.gitignore" ] || echo '*' > "$w/reports/.gitignore" || return 1
-  case $cli in
-    claude)
-      claudesettings || return 1
-      settings=$w/.claude/settings.local.json
-      launch=(claude --strict-mcp-config --mcp-config /dev/null) ;;
-    codex)
-      local CODEX_PX=()
-      cd "$w" || return 1
-      codexmcpoff
-      launch=(codex --sandbox read-only --model "$model" -c "model_reasoning_effort=$effort" "${CODEX_PX[@]}") ;;
-    opencode)
-      opencodesettings || return 1
-      launch=(env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CLI_CONFIG_CONTENT -u OPENCODE_PERMISSION
-        "XDG_CONFIG_HOME=$ld/ochome" "OPENCODE_CONFIG=$ld/opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
-        opencode --model "$(ocmodel "$model" "$effort")") ;;
-    antigravity)
-      [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
-      AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" readonly || return 1
-      [ -e "$f" ] || echo "$empty" > "$f" || return 1
-      settings=$w/.agents/hooks.json
-      launch=(agy --model "$model" --effort "$effort") ;;
-  esac
+  cliwire || return 1
   # Keep the pinned install while a lane hook names it (prune in lib/install.sh).
   if [ -n "$settings" ]; then
     grep -qxF "$settings" "$USES" 2>/dev/null || echo "$settings" >> "$USES" || return 1
@@ -143,42 +133,89 @@ create() { # <models in force>
   printf '\n'
 }
 
+cliwire() {
+  case $cli in
+    claude)
+      claudesettings || return 1
+      settings=$w/.claude/settings.local.json
+      launch=(claude --strict-mcp-config --mcp-config /dev/null) ;;
+    codex)
+      local CODEX_PX=() cxguard=${jail%/lanes/*}/codex/guard.mjs h
+      researchsettings codex || return 1
+      h=$(CX_GUARD=$cxguard cxready "$cfg/research") || { echo "conveyor: $h" >&2; return 1; }
+      h=$(jq -rn --arg c "node $(sq "$cxguard") $(sq "$cfg/research.settings") $(sq "$w")" \
+        '"[{matcher = \"*\", hooks = [{type = \"command\", command = \($c | @json), timeout = 600}]}]"') || return 1
+      settings=$cfg/research.settings
+      cd "$w" || return 1
+      codexmcpoff
+      launch=(env CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access --model "$model"
+        -c "model_reasoning_effort=$effort" --enable hooks --dangerously-bypass-hook-trust
+        --disable unified_exec_tty -c "hooks.PreToolUse=$h" "${CODEX_PX[@]}") ;;
+    opencode)
+      opencodesettings || return 1
+      settings=$cfg/research.settings
+      launch=(env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CLI_CONFIG_CONTENT -u OPENCODE_PERMISSION
+        "XDG_CONFIG_HOME=$cfg/research.ochome" "OPENCODE_CONFIG=$cfg/research.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
+        "CONVEYOR_GUARD_SETTINGS=$cfg/research.settings" "CONVEYOR_PROJECT_DIR=$w"
+        CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/reports" "CONVEYOR_RESEARCH_DIR=$ld"
+        opencode --model "$(ocmodel "$model" "$effort")") ;;
+    antigravity)
+      researchsettings antigravity || return 1
+      [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
+      AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" --settings "$cfg/research.settings" || return 1
+      [ -e "$f" ] || echo "$empty" > "$f" || return 1
+      settings=$w/.agents/hooks.json
+      launch=(agy --model "$model" --effort "$effort") ;;
+  esac
+}
+
+# Canonical PreToolUse hook schema shared by Claude (.claude/settings.local.json) and non-Claude CLIs ($cfg/research.settings).
+RESEARCH_PRETOOLUSE='def research_pretooluse:
+  [{matcher: "Bash", hooks: [hook(["conveyor/lanes/research.sh", "guard"]), hook(["conveyor/foreman/foreman.sh", "filing"])]},
+   {matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [hook(["conveyor/lanes/research.sh", "guard"])]}];'
+
 claudesettings() {
   mkdir -p "$w/.claude" && chmod u+w "$w/.claude" || return 1
   jq -n --argjson l "$lane" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/reports" '
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
+    '"$RESEARCH_PRETOOLUSE"'
     {model: $l.model, effortLevel: $l.effort, enableAllProjectMcpServers: false, mcpServers: {},
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
-       PreToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/lanes/research.sh", "guard"]), hook(["conveyor/foreman/foreman.sh", "filing"])]},
-         {matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [hook(["conveyor/lanes/research.sh", "guard"])]}],
+       PreToolUse: research_pretooluse,
        PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}],
        PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}}' > "$w/.claude/settings.local.json.new" \
     && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || return 1
 }
 
 opencodesettings() {
-  local u=${XDG_CONFIG_HOME:-$HOME/.config} item
-  if [ -d "$u" ]; then u=$(cd "$u" && pwd -P) || return 1; fi
-  if [ ! -e "$ld/ochome" ] || [ ! "$u" -ef "$ld/ochome" ]; then
-    rm -rf "$ld/ochome" && mkdir -p "$ld/ochome" || return 1
-    if [ -d "$u" ]; then
-      for item in "$u"/* "$u"/.[!.]* "$u"/..?*; do
-        [ -e "$item" ] || [ -L "$item" ] || continue
-        [ "${item##*/}" = opencode ] || ln -s -- "$item" "$ld/ochome/" || return 1
-      done
-    fi
-  else
-    rm -rf "$ld/ochome/opencode" || return 1
-  fi
+  local u=${XDG_CONFIG_HOME:-$HOME/.config} err
+  [ ! -e "$cfg/research.ochome" ] || [ ! "$u" -ef "$cfg/research.ochome" ] \
+    || { echo "conveyor: XDG_CONFIG_HOME ($u) is the research lane's own OpenCode config folder; unset it and run create again" >&2; return 1; }
+  researchsettings opencode || return 1
+  err=$(OC_PLUGIN=${jail%/lanes/*}/opencode/v2 ocready "$cfg/research") || { echo "conveyor: $err" >&2; return 1; }
+  (umask 077; jq '. + {mcp: {}}' "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
+    && mv "$cfg/research.opencode.json.new" "$cfg/research.opencode.json" \
+    || { rm -f "$cfg/research.opencode.json.new"; return 1; }
   python3 -IS -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 from pylib.foreman import main
 sys.exit(0 if main.install_opencode_plugin(sys.argv[2]) else 1)
-' "${HERE%/lanes}" "$ld/ochome/opencode/plugins" || return 1
-  printf '%s\n' '{"mcp":{},"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow"}}' > "$ld/opencode.json" || return 1
+' "${HERE%/lanes}" "$cfg/research.ochome/opencode/plugins" || return 1
+}
+
+researchsettings() { # <cli: antigravity | codex | opencode>
+  mkdir -p "$cfg" || return 1
+  jq -n --arg cli "$1" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg r "$w/reports" '
+    def hook($c): {type: "command", onFailure: "block",
+      command: (["/usr/bin/env", "CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)",
+        "CONVEYOR_RESEARCH_CLI=\($cli)", "CONVEYOR_RESEARCH_REPORTS=\($r)", "CONVEYOR_RESEARCH_DIR=\($ld)", $shim] + $c
+        | map(@sh) | join(" "))};
+    '"$RESEARCH_PRETOOLUSE"'
+    {hooks: {PreToolUse: research_pretooluse}}' > "$cfg/research.settings.new" \
+    && mv "$cfg/research.settings.new" "$cfg/research.settings" || return 1
 }
 
 # Edit and Write run in Claude Code, out of the shell's sandbox: each file git tracks (but a link, whose target could
@@ -276,7 +313,7 @@ writable() {
   [[ $p != "~/"* ]] || p=$HOME/${p#"~/"}
   for b in "$@"; do
     if [[ $p == /* ]]; then e=$p; else [[ $b != *['$`']* ]] || return 0; e=$b/$p; fi
-    { [ -e "$e" ] || [ -L "$e" ]; } && ! tracked "$e" / && return 0
+    { [ -e "$e" ] || [ -L "$e" ]; } && ! tracked "$e" / && ! { [ -x "$HERE/research-file" ] && [ "$e" -ef "$HERE/research-file" ]; } && return 0
   done
   return 1
 }
@@ -300,7 +337,7 @@ BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . 
 # lane's shell may write (the reports folder, the lane's folder or the temp folder) and is no file git tracks nor in a
 # git folder. A .. past where the path is there cannot be resolved here, so such a path is in none.
 writes() {
-  local e=$1 l x n=0 a
+  local e=$1 l x n=0 a rd=''
   [[ $e == /* ]] || e=$2/$e
   while [ -L "$e" ]; do
     [ $((n += 1)) -le 40 ] && l=$(readlink "$e") || return 1
@@ -310,10 +347,28 @@ writes() {
   x=$e; while [ ! -d "$x" ]; do x=$(dirname "$x"); done
   [[ ${e#"$x"}/ != */../* ]] || return 1
   e=$(cd "$x" && pwd -P)${e#"$x"}
+  if [ -n "${CONVEYOR_RESEARCH_DIR:-}" ] && [ -d "$CONVEYOR_RESEARCH_DIR" ]; then
+    rd=$(cd "$CONVEYOR_RESEARCH_DIR" && pwd -P)
+    case $e in
+      "$rd/research-settings.json" | "$rd/opencode.json" | "${rd%/*}/research-config" | "${rd%/*}/research-config/"*) return 1 ;;
+    esac
+  fi
   for a in "${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}" "${TMPDIR:-/tmp}"; do
     [ -n "$a" ] && [ -d "$a" ] && a=$(cd "$a" && pwd -P) && [[ $e == "$a"/* ]] && ! tracked "$e" / && return 0
   done
   return 1
+}
+
+# Wrap an allowed non-Claude Bash call in research-bash so shell commands run inside the same read-only, no-network
+# OS sandbox and fd 7/6 filer as Claude Code.
+wrapbash() { # <hook input json>
+  local orig wrapped
+  orig=$(jq -er '(.tool_input | objects | .command // "") | strings' <<<"$1" 2>/dev/null) || return 1
+  wrapped=$(jq -rn --arg r "$CONVEYOR_RESEARCH_REPORTS" --arg d "$CONVEYOR_RESEARCH_DIR" \
+    --arg j "$HERE/research-bash" --arg c "$orig" \
+    '"export CONVEYOR_RESEARCH_REPORTS=\($r | @sh) CONVEYOR_RESEARCH_DIR=\($d | @sh); exec \($j | @sh) -c -- \($c | @sh)"') || return 1
+  jq -cn --arg c "$wrapped" --argjson ti "$(jq -c '.tool_input | objects // {}' <<<"$1")" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: ($ti + {command: $c})}}'
 }
 
 guard() {
@@ -321,9 +376,15 @@ guard() {
   in=$(cat)
   d=$(jq -r '.cwd // empty' <<<"$in"); d=${d:-$PWD}
   if [ "$(jq -r '.tool_name // empty' <<<"$in")" = Bash ]; then
-    # Claude Code runs a Bash call in plain bash, out of the sandbox, when CLAUDE_CODE_SHELL names no program.
-    [ -x "${CLAUDE_CODE_SHELL:-}" ] && [ "$CLAUDE_CODE_SHELL" -ef "$HERE/research-bash" ] \
-      || { deny "a Bash call, as the lane's sandboxed shell ($HERE/research-bash) is not the one Claude Code runs here; run \`conveyor.sh lane research create\` again and restart the session"; return 0; }
+    case ${CONVEYOR_RESEARCH_CLI:-claude} in
+      antigravity | codex | opencode)
+        [ -x "$HERE/research-bash" ] && [ -n "${CONVEYOR_RESEARCH_REPORTS:-}" ] && [ -n "${CONVEYOR_RESEARCH_DIR:-}" ] \
+          || { deny "a Bash call, as the lane's sandboxed shell ($HERE/research-bash) or its writable folders are not configured; run \`conveyor.sh lane research create\` again and restart the session"; return 0; } ;;
+      *)
+        # Claude Code runs a Bash call in plain bash, out of the sandbox, when CLAUDE_CODE_SHELL names no program.
+        [ -x "${CLAUDE_CODE_SHELL:-}" ] && [ "$CLAUDE_CODE_SHELL" -ef "$HERE/research-bash" ] \
+          || { deny "a Bash call, as the lane's sandboxed shell ($HERE/research-bash) is not the one Claude Code runs here; run \`conveyor.sh lane research create\` again and restart the session"; return 0; } ;;
+    esac
     # Quotes and backslashes are dropped first, so `git 'commit'` is seen.
     c=$(jq -r '.tool_input.command // "" | gsub("\\$?[\"\u0027]|\\\\"; "")' <<<"$in")
     # A git run by any path (/usr/bin/git) whose subcommand, past its options (with the values of those that take
@@ -386,10 +447,15 @@ guard() {
         ! writable "$t" "${dirs[@]}" || { deny "a shell or interpreter given $t, which git does not track"; return 0; }
       done <<<"$words"
     fi
+    case ${CONVEYOR_RESEARCH_CLI:-claude} in
+      antigravity | codex | opencode)
+        wrapbash "$in" || deny "a Bash call, as it could not be wrapped in the lane's sandboxed shell ($HERE/research-bash)" ;;
+    esac
     return 0
   fi
-  t=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$in")
-  [ -z "$t" ] || writes "$t" "$d" || deny "an edit to $t, outside reports/, the lane's folder and the temp folder"
+  while IFS= read -r t; do
+    [ -z "$t" ] || writes "$t" "$d" || { deny "an edit to $t, outside reports/, the lane's folder and the temp folder"; return 0; }
+  done < <(jq -r '(.tool_input.file_path // .tool_input.notebook_path // empty), (.tool_input.edits? | arrays | .[] | objects | .file_path // empty) | strings' <<<"$in")
   return 0
 }
 

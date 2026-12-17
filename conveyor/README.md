@@ -1121,19 +1121,28 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-With Claude, the research lane uses `lanes/research-bash` for every Bash call. The shell runs in an
-operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's folder and
-the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the worktree
-(a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says
-why. `create` also makes each file git tracks in the worktree, and each folder holding one, read-only on disk, so the
-edit tools cannot write them either (as root, which that does not stop, it makes nothing). Beside it, a commit, a push,
-another git command that changes tracked files and an interpreter's inline code are refused, and the edit tools write only
-where the shell can; the worktree is never the main checkout. Reports go to the untracked
-`reports/<date>/`, each with a line in `reports/INDEX.md`. The shell has no network (its own network namespace on
-Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane files work with its
-filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the sandbox. An issue filed
-that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not the
-plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
+All four CLIs run shell commands through `lanes/research-bash` (Claude via `CLAUDE_CODE_SHELL`; Antigravity, OpenCode
+and Codex via `lanes/research.sh guard` rewriting each allowed Bash command into `lanes/research-bash`). The shell runs
+in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's
+folder and the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the
+worktree (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing
+and says why. `create` also makes each file git tracks in the worktree, and each folder holding one, read-only on disk,
+so the edit tools cannot write them either (as root, which that does not stop, it makes nothing). All four CLIs share
+the same `lanes/research.sh guard` and `foreman/foreman.sh filing` enforcement: Antigravity runs it through
+`agy/guard.mjs` on `lanes/research-config/research.settings`, OpenCode runs it through `opencode/v2` on the same
+settings file, and Codex passes `codex/guard.mjs` on `-c hooks.PreToolUse` (with `--sandbox danger-full-access` so
+`research-bash` runs its own sandbox and filer without requiring `foreman setup`, while `hooks/codex-hook.sh` still
+guards sessions started without the printed launch command). Keeping the settings under `lanes/research-config/`
+(outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit tools. Across all four
+CLIs, a commit, a push, another git command that changes tracked files, an untracked script and an interpreter's inline
+code are refused, and the edit tools write only where the lane allows; the worktree is never the main checkout. Reports
+go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`. The sandboxed shell has no network (its
+own network namespace on Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane
+files work with its filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the
+sandbox (and when invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
+filer flow under `filing.lock`). An issue
+filed that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not
+the plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
 ([Foreman](../docs/foreman.md)). When the check cannot read the issue's body (for example, a `<details>` block), the
 filing command refuses the issue before it is posted and gives the reason. When that check does not run for another
 cause, the filing command prints a note below the issue's link. The lane sends a message to

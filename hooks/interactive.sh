@@ -144,6 +144,7 @@ edit_guard_payload() {
     if (.tool_input | type) == "object" then
       .tool_input |= (
         (if .file_path != null then .file_path |= abs($d) else . end) |
+        (if .notebook_path != null then .notebook_path |= abs($d) else . end) |
         (if (.edits | type) == "array" then .edits |= map(if type == "object" and .file_path != null then .file_path |= abs($d) else . end) else . end)
       )
     else . end' <<<"$payload"
@@ -151,7 +152,7 @@ edit_guard_payload() {
 
 # Screen each file operation in a patch/apply_patch payload via conveyor/opencode/screen.mjs patchcalls().
 run_patch_guards() (
-  local payload=${1:-$hook} patch_calls item item_tool guard_out
+  local payload=${1:-$hook} extra=${2:-} patch_calls item item_tool guard_out
   patch_calls=$(node --input-type=module -e '
     import { readFileSync } from "node:fs"
     import { pathToFileURL } from "node:url"
@@ -186,6 +187,10 @@ run_patch_guards() (
     fi
     if [ -n "$guard_out" ]; then
       printf '%s\n' "conveyor: a shared guard rewrote a $item_tool in this patch call, and only a command's rewrite can be applied here: refused"
+      return 1
+    fi
+    if [ -n "$extra" ] && ! guard_out=$("$extra" "$item_tool" "$item"); then
+      printf '%s\n' "${guard_out:-Refused by Conveyor guard.}"
       return 1
     fi
   done <<<"$patch_calls"
