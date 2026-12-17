@@ -461,12 +461,13 @@ SSOT_FILED_STATES = frozenset({"Filed", "Landed", "Verified", "Still present", "
 
 
 def _ssot_cov(v):
-    """Normalized SSOT coverage/truncation stats from a store or action record, None when v is not an object."""
-    if not isinstance(v, dict):
+    """Normalized SSOT coverage/truncation stats from a store or action record, None when v is not an object
+    or lacks a numeric scannedFiles count."""
+    if not isinstance(v, dict) or not isnum(v.get("scannedFiles")):
         return None
     sk = v.get("skipped")
     return {
-        "scannedFiles": v["scannedFiles"] if isnum(v.get("scannedFiles")) else 0,
+        "scannedFiles": v["scannedFiles"],
         "skipped": {k: n for k, n in sk.items() if isinstance(k, str) and isnum(n)} if isinstance(sk, dict) else {},
         "candidateGroupsTotal": v["candidateGroupsTotal"] if isnum(v.get("candidateGroupsTotal")) else 0,
         "includedGroups": v["includedGroups"] if isnum(v.get("includedGroups")) else 0,
@@ -475,9 +476,15 @@ def _ssot_cov(v):
     }
 
 
-def _ssot_run(r):
-    """Compact ssot-audit run summary for selfheals.ssot.run."""
+def _ssot_run(r, acts):
+    """Compact ssot-audit run summary for selfheals.ssot.run, including this run's own coverage (from the record,
+    or for a running audit from $TESTACTS/ssot/<id>.facts once the pre-scanner writes it)."""
     out = {k: r.get(k) for k in SSOT_RUN_KEYS}
+    rid = r.get("id")
+    rcov = _ssot_cov(r.get("coverage"))
+    if rcov is None and r.get("state") == "running" and isinstance(rid, str) and re.fullmatch("[0-9a-f]{12}", rid):
+        rcov = _ssot_cov(readjson(os.path.join(acts, "ssot", f"{rid}.facts")))
+    out["coverage"] = rcov
     out["cards"] = [c for c in r["cards"] if isinstance(c, dict)] if isinstance(r.get("cards"), list) else []
     out["skipped"] = [s for s in r["skipped"] if isinstance(s, dict)] if isinstance(r.get("skipped"), list) else []
     out["filed"] = {k: v for k, v in r["filed"].items() if isinstance(k, str) and isinstance(v, str)} if isinstance(r.get("filed"), dict) else {}
@@ -518,7 +525,7 @@ def ssotpart(f):
             dismissed.append(item)
         elif st in SSOT_FILED_STATES:
             filed.append(item)
-    return {"run": None if raw_run is None else _ssot_run(raw_run), "coverage": cov,
+    return {"run": None if raw_run is None else _ssot_run(raw_run, acts), "coverage": cov,
             "open": opened, "dismissed": dismissed, "filed": filed}
 
 

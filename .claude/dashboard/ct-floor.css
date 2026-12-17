@@ -550,3 +550,42 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 }
 /* Entry detail drawer on stacked/narrow layouts (parts/heals-page.js): sits in #overlay-bg and scrolls inside itself. */
 .sh-detail-drawer > .sh-detail { position: static; max-height: none; overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 0; }
+/* SSOT Drift pane (parts/heals-ssot.js): top bar, truncated-coverage banner, condition filter pills, side-by-side
+   verified quotes with diff highlighting, inline card editor, dismiss bar, collapsible folds, and all-projects groups. */
+.sh-ssot-top { justify-content: space-between; align-items: center; }
+.sh-ssot-top-main { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; flex: 1 1 320px; }
+.sh-ssot-top-main .sh-sub { margin: 0; }
+.sh-ssot-top-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-ssot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-ssot-sha { font-family: var(--mono); font-size: var(--fs-xs); }
+.sh-ssot-trunc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-bg); font-size: var(--fs-sm); }
+.sh-ssot-trunc-text { flex: 1 1 260px; min-width: 0; }
+.sh-ssot-work { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sh-ssot-split { grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.3fr); }
+.sh-ssot-cond-all .sh-dot { background: var(--muted); }
+.sh-ssot-cond-diverged .sh-dot { background: var(--bad); }
+.sh-ssot-cond-bypass .sh-dot { background: var(--warn); }
+.sh-ssot-cond-exact .sh-dot { background: var(--quiet); }
+.sh-ssot-quotes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+.sh-ssot-quote-pane { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; }
+.sh-ssot-quote-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-xs); }
+.sh-ssot-code { margin: 0; padding: var(--sp-1) 0; list-style: none; font-family: var(--mono); font-size: var(--fs-xs); overflow-x: auto; }
+.sh-ssot-code-line { display: flex; gap: var(--sp-2); padding: 0 var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sh-ssot-code-line.is-diff { background: var(--bad-bg); }
+.sh-ssot-quote-pane[data-side="copy"] .sh-ssot-code-line.is-diff { background: var(--warn-bg); }
+.sh-ssot-ln { flex: none; min-width: 3ch; text-align: right; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums; }
+.sh-ssot-src { flex: 1; min-width: 0; }
+.sh-ssot-code-empty { padding: var(--sp-2); color: var(--muted); }
+.sh-ssot-editor, .sh-ssot-dismiss { display: flex; flex-direction: column; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--border); }
+.sh-ssot-body-in { min-height: 110px; font-family: var(--mono); font-size: var(--fs-xs); resize: vertical; }
+.sh-ssot-fold { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); background: var(--surface); }
+.sh-ssot-fold-sum { cursor: pointer; font-weight: 650; font-size: var(--fs-sm); }
+.sh-ssot-fold-list { margin-top: var(--sp-2); }
+.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.sh-ssot-group { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.sh-ssot-group > .sh-section-head { margin-top: 0; }
+@media (max-width: 900px) {
+  .sh-ssot-split, .sh-ssot-quotes { grid-template-columns: minmax(0, 1fr); }
+}

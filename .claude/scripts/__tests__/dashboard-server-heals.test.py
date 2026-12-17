@@ -893,6 +893,15 @@ class SsotAuditControls(unittest.TestCase):
             snap = heals.healssnap(fake_f(st))['ssot']
             self.assertEqual((snap['run']['id'], snap['run']['state'], snap['coverage'], len(snap['open']), snap['open'][0]['cardN'], len(snap['dismissed']), len(snap['filed'])),
                              (self.RUN, 'done', cov, 1, 2, 1, 2))
+            # E3: a running second audit exposes run.coverage=None during pre-scan (not store.lastCoverage), then reads <id>.facts.
+            live_id = 'cccccccccccc'
+            dh.write(os.path.join(ta, f'{live_id}.json'), json.dumps({'id': live_id, 'action': 'ssot-audit', 'state': 'running', 'start': '2026-12-17T10:30:00Z', 'pid': os.getpid()}))
+            pre = heals.healssnap(fake_f(st))['ssot']
+            self.assertEqual((pre['run']['id'], pre['run']['coverage'], pre['coverage']), (live_id, None, cov))
+            cov2 = {'scannedFiles': 18, 'skipped': {}, 'candidateGroupsTotal': 4, 'includedGroups': 4, 'truncated': False, 'truncationReason': None}
+            dh.write(os.path.join(ta, 'ssot', f'{live_id}.facts'), json.dumps(cov2))
+            self.assertEqual(heals.healssnap(fake_f(st))['ssot']['run']['coverage'], cov2)
+            os.remove(os.path.join(ta, f'{live_id}.json'))
             # Dead PID on a running audit normalizes to failed; malformed findings.json yields empty lists cleanly.
             dead = subprocess.Popen(['true'])
             dead.wait()
@@ -967,6 +976,19 @@ class SsotAuditControls(unittest.TestCase):
                 self.assertIn('only an admin', self.out.text)
         fresh_control()
         self.assertEqual((self.ctl(act('ssot-audit'), origin='https://evil.example'), calls()), (403, ''))
+
+    def test_ssot_file_partial_failure_keeps_stdout(self):
+        # Bug it catches (E2): on_host() dropped stdout on non-zero ssot-file exit, so partial-failure replies lost filed Card lines.
+        stub = os.path.join(HM, 'conveyor', 'conveyor.sh')
+        self.addCleanup(dh.control_setup)
+        dh.write(stub, "#!/usr/bin/env bash\necho 'Card 2, wave 1: https://github.com/example/sample/issues/95'\n"
+                       "echo 'conveyor: card 3 failed' >&2\necho 'conveyor: it and the cards after it were not filed' >&2\nexit 1\n", 0o755)
+        fresh_control()
+        self.assertEqual(self.ctl(act('ssot-file', self.RUN, '--cards', '2,3')), 409)
+        self.assertEqual(self.out.text, 'Card 2, wave 1: https://github.com/example/sample/issues/95\nconveyor: card 3 failed\nconveyor: it and the cards after it were not filed')
+        dh.write(stub, "#!/usr/bin/env bash\necho 'conveyor: first' >&2\necho 'conveyor: nothing filed' >&2\nexit 2\n", 0o755)
+        fresh_control()
+        self.assertEqual((self.ctl(act('ssot-file', self.RUN, '--cards', '2,3')), self.out.text), (409, 'conveyor: nothing filed'))
 
 
 if __name__ == '__main__':

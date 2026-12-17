@@ -8,7 +8,8 @@
 //   entries (Entries): dedicated full-height search, area and kind filters, sort, selection bar, paginated rows, and
 //     master-detail triage split (an overlay drawer on narrow viewports or columns, ct-floor.css);
 //   docs (Docs): existing area-grouped docs sweep queue in its own section pane (parts/heals-docs.js);
-//   ssot (SSOT Drift): placeholder container ready for the SSOT Drift audit view;
+//   ssot (SSOT Drift): bounded SSOT drift audit, side-by-side verified quotes, inline card editor, dismiss/restore,
+//     and landed verification folds (parts/heals-ssot.js);
 //   tools (Checks & Auto-Fix): Check which are fixed (parts/heals-check.js), Fix comments (parts/heals-fix.js),
 //     Audit self-heal patterns (parts/heals-audit.js), their run boxes, and the queued follow-up sort log;
 //   dropped (Dropped & Harm): promoted Moved up to harm (30d) with stuck harm cards (Queue again) first, above a
@@ -489,7 +490,7 @@
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
   // a chip, a tool action, or the summary or guide link of "What is a self-heal?" that the owner works from the
   // keyboard keeps the focus when the list or the page is drawn again.
-  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-about, .sh-tiles, .sh-areas, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
+  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-about, .sh-tiles, .sh-areas, .sh-pane-ssot, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
   const refocus = (k) => {
     const el = k && Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k && liveCtl(x));
     if (el && document.activeElement !== el) S.ctx.focusQuiet(el);
@@ -654,7 +655,7 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => { S.detailOpen = false; detail.putBackScroll(); sheet.open(list, repo, area, keys); };
-  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, dropped = null, detail = null;
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, ssot = null, dropped = null, detail = null;
   function drawAreas(m) {
     const p = S.parts, ctx = S.ctx;
     drawTiles(m);
@@ -718,6 +719,7 @@
     if (view === 'areas') drawAreas(m);
     if (view === 'entries') drawEntries();
     docs.draw(m, view === 'docs');
+    ssot.draw(m, view === 'ssot');
     if (view === 'tools') drawTools(m);
     dropped.draw(m, view === 'dropped');
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
@@ -782,13 +784,9 @@
     const paneDocs = h('div', 'sh-pane sh-pane-docs');
     paneDocs.dataset.view = 'docs';
 
-    // 4. SSOT Drift placeholder pane.
-    const paneSsot = h('div', 'sh-pane sh-pane-ssot'), ssotSec = h('section', 'sh-ssot');
+    // 4. SSOT Drift pane (parts/heals-ssot.js).
+    const paneSsot = h('div', 'sh-pane sh-pane-ssot');
     paneSsot.dataset.view = 'ssot';
-    ssotSec.dataset.part = 'ssot';
-    ssotSec.append(h('h3', 'sh-sub', 'SSOT Drift'), h('p', 'sh-lede', 'Compares repeated definitions, constants and rules against their single source of truth.'),
-      ctx.state('empty', 'SSOT Drift audit is not loaded yet', 'When an SSOT Drift audit runs for this project, its findings will show here.'));
-    paneSsot.append(ssotSec);
 
     // 5. Checks & Auto-Fix pane: Check which are fixed, Fix comments, Audit self-heal patterns, run boxes, sort log.
     const tp = toolsPane();
@@ -866,6 +864,7 @@
     sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled: (list, keys) => { if (list === 'docs' && docs) docs.clearFiled(keys); } }),
     audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar }),
+    ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, said, plural, audit, chk, NOT_READ }),
     dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
     detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
     id: 'selfheals',

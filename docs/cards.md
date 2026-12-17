@@ -1386,9 +1386,16 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
+The list is fixed in batches, by area. The Board's Self-heals tab splits into six subribbon sections with live counts:
+**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm**
+([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
+and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm**
+stay usable. **Overview & Areas** shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
-cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for the next batch card: the code it names is only in that
+cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
+(for a self-heals batch or a docs sweep), the Board groups kept entries by primary file and splits both card counting
+and filing into sequential waves of up to 400 entries. Each wave shows live progress and gets its own wave number in
+its title. If a later wave fails, entries from earlier waves leave the sheet and only unfiled entries remain kept. An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for the next batch card: the code it names is only in that
 card's change. After `conveyor.sh retry`, the issue's review entries wait until its next card lands or closes.
 Before Conveyor picks the issue again, the entries wait while the issue is open on GitHub or Conveyor cannot
 read the list of open issues. If the issue is closed on GitHub and has no open card, the entries are ready for a batch.
@@ -1469,6 +1476,25 @@ card" on the Board or to `conveyor.sh heals docs`. `conveyor.sh release-prep` fi
 card: it only shows the number of open entries in each area. A docs sweep card has no bug
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
 When a docs sweep card lands, its entries leave the docs list as a batch card's do.
+
+The **SSOT Drift** section on the Board's Self-heals tab runs a bounded, read-only audit
+(`conveyor.sh testaction ssot-audit`, [Commands](commands.md)) against a pinned commit SHA, even when the project has
+0 active self-heals entries. Click **Run SSOT audit** twice to start a scan. The pre-scanner checks tracked source
+files first and skips the model call when 0 open candidates remain. Every kept finding passes pinned-commit quote,
+non-overlap, production-file, privacy, and Done-when checks. While an audit runs, **Stop audit** (two-click confirm)
+stops it, step cards and a progress bar show its progress, and previous results stay visible below. When candidate
+groups or dossier bytes reach the scan limit, a truncated-coverage banner states how many candidate groups were judged
+out of the total and notes that the watermark did not advance.
+
+Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
+split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
+edit card** panel, edit **Title**, **Priority**, and **Body** and file a card with two-click **File held** or **File &
+queue**, or check rows and run two-click **File N selected cards**. On a partial failure, already filed cards leave the
+selection and the note names both what filed and what failed. **Dismiss as intentional** saves a one-line reason and
+moves the finding into the collapsible **Dismissed** fold, where **Restore** returns it to open. The collapsible
+**Filed and landed** fold lists filed and landed findings with their post-landing verification status (`Verified`,
+`Still present`, or `Could not verify` from `conveyor.sh ssot-audit verify`). When **Show** picks all projects,
+**SSOT Drift** shows a read-only grouped view for each project.
 
 `conveyor.sh heals sort` sorts the work that was filed before this rule, with the same judge. The loop runs it by
 itself, with `run` and `serve` alike, and picks no card until a sort has run. When the open issues cannot be read,

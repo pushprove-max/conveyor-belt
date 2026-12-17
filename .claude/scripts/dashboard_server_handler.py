@@ -156,7 +156,14 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             # lib/push.sh): it is done, so the Board takes Merge off, and its answer says what failed after it.
             if run.returncode != 0 and not merged_after(run):
                 # 412: an Undo refused as another save changed its setting since (exit 3, undokept()), which the Board then drops.
-                said = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
+                err_lines = run.stderr.strip().splitlines()
+                said = (err_lines or [f'{host} refused it (exit {run.returncode})'])[-1]
+                # ssot-file may exit non-zero after filing earlier cards (or filing without queueing): keep its stdout
+                # receipt lines alongside the stderr reason and drop cached reads so the Board knows which cards filed.
+                if action == 'ssot-file' and run.stdout.strip():
+                    g['drop_history_key'](self.directory)
+                    g['drop_reads']()
+                    said = '\n'.join([run.stdout.strip(), *(err_lines or [said])])
                 return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
             # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run

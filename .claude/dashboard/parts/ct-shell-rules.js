@@ -195,6 +195,14 @@
         const ls = healsLists(x);
         return ls ? ls.reduce((n, r) => n + (obj(r.docs) && Array.isArray(r.docs.entries) ? r.docs.entries.filter(obj).length : 0), 0) : null;
       },
+      ssot: (x) => {
+        const ls = healsLists(x);
+        if (!ls) return null;
+        const ssots = ls.map((r) => obj(r.ssot)).filter(Boolean);
+        if (!ssots.length) return null;
+        if (ssots.some((s) => obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'))) return 'LIVE';
+        return ssots.reduce((n, s) => n + (Array.isArray(s.open) ? s.open.filter(obj).length : 0), 0);
+      },
       tools: (x) => {
         const ls = healsLists(x);
         return ls && ls.some((r) => (obj(r.check) && r.check.state === 'running') || (obj(r.fix) && r.fix.state === 'running')) ? 'LIVE' : null;

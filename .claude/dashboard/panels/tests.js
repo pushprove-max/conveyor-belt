@@ -363,6 +363,7 @@
   const OTHER = '*other';  // the model list's Other…: a name typed in (no model starts with *)
   const ID = /^[0-9a-f]{12}$/;  // an action's id, as `conveyor.sh testaction` prints it
   const SAID_MAX = 300, TITLE_MAX = 200, BODY_MAX = 2500;  // as dashboard_server.py's said_ok and test-issue (TEST_ISSUE_TITLE, TEST_ISSUE_BODY) take them
+  window.DASH_APP.filingLimits = { title: TITLE_MAX, body: BODY_MAX, said: SAID_MAX };
   const NO_SEAT = 'Set the Tests model first.';
   const WAIT = 'Wait: the build machine did not answer the last change yet.';
   const SENDING = 'sent to the build machine, waiting for its answer.';

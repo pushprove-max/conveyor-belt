@@ -318,4 +318,15 @@ test('SUBS.selfheals: six views, ?list=docs -> ?view=docs routing, and scoped li
   const oneFigs = CT.subFigures('selfheals', { count: () => '1', read: (id) => (id === 'declined' ? declined : null), one: 'other' });
   assert.deepEqual(plain(oneFigs), { areas: '1', entries: '1', docs: '0', dropped: '2' });
   assert.deepEqual(plain(CT.subFigures('selfheals', { count: () => null, read: () => ({}), one: null })), {});
+
+  // SSOT Drift ribbon badge: open count across scoped projects, or LIVE when an ssot-audit run is running/queued.
+  const withSsot = {
+    heals: [
+      { ...declined.heals[0], ssot: { run: { state: 'done' }, open: [{ pairId: 'a' }, { pairId: 'b' }], dismissed: [], filed: [] } },
+      { ...declined.heals[1], ssot: { run: { state: 'running' }, open: [{ pairId: 'c' }], dismissed: [], filed: [] } },
+    ],
+  };
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: null }).ssot, 'LIVE');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'sample' }).ssot, '2');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'other' }).ssot, 'LIVE');
 });

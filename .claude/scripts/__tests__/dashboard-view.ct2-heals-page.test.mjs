@@ -628,3 +628,240 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
   doc.querySelector('.sh-dropped-more [data-act="dropped-more"]').click();
   assert.equal(droppedRows().length, 56, 'Dropped Show more reveals remaining rows');
 });
+
+const SSOT_RUN = '0123456789ab';
+const SSOT_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
+const SSOT_FINDING = (pairId, condition, extra = {}) => ({
+  pairId, condition, kind: 'Helper', fix: 'CONSOLIDATE', lintGuard: condition === 'Diverged',
+  summary: `Duplicate \`${pairId.split(':')[0]}\` helper`,
+  canonical: { path: 'src/canon.js', startLine: 10, endLine: 12, symbol: 'canonFn', quote: 'function canonFn(x) {\n  return x + 1;\n}' },
+  copy: { path: 'src/copy.js', startLine: 20, endLine: 22, symbol: 'copyFn', quote: condition === 'Exact copy' ? 'function canonFn(x) {\n  return x + 1;\n}' : 'function copyFn(x) {\n  return x + 2;\n}' },
+  scanId: SSOT_RUN, scanSha: SSOT_SHA, cardN: 1,
+  card: { title: `Consolidate ${pairId.split(':')[0]}`, body: '## Cause\nDuplicated helper.\n\n## Done when\n- Single source used.' },
+  status: 'Open', writtenAt: new Date(T0 - MIN).toISOString(), ...extra,
+});
+
+// Bug it catches (#3672): SSOT Drift failed to render open findings, update the ribbon badge, filter by condition,
+// highlight differing quote lines, edit/file cards with two-click spend confirm and partial-failure handling,
+// dismiss/restore findings, show truncated-coverage banner, or display Verified/Still present/Could not verify folds.
+test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card edit/file, batch partial failure, dismiss/restore, landed verification, and truncation banner', async () => {
+  const fDiv = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged', { cardN: 1 });
+  const fByp = SSOT_FINDING('wrapper-bypass:2222222222222222', 'Bypass', { cardN: 2, kind: 'Wrapper' });
+  const fEx = SSOT_FINDING('duplicate-helper:3333333333333333', 'Exact copy', { cardN: 3 });
+  const fDis = SSOT_FINDING('duplicate-helper:4444444444444444', 'Exact copy', { status: 'Dismissed', dismissReason: 'Test fixture parallel', dismissedAt: new Date(T0 - HOUR).toISOString() });
+  const fVer = SSOT_FINDING('duplicate-helper:5555555555555555', 'Diverged', { status: 'Verified', filedIssue: 81, landedSha: SSOT_SHA, verifiedSha: SSOT_SHA, verifyReason: 'pair is no longer detected' });
+  const fStill = SSOT_FINDING('wrapper-bypass:6666666666666666', 'Bypass', { status: 'Still present', filedIssue: 82, verifyReason: 'pair is still detected' });
+  const fUnk = SSOT_FINDING('diverged-contract:7777777777777777', 'Diverged', { status: 'Could not verify', filedIssue: 'c-ssot-83', verifyReason: 'scan was truncated' });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, [ENTRY('sample', 'a1', 'area:board', HOUR)]),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
+      coverage: { scannedFiles: 42, skipped: { vendored: 3 }, candidateGroupsTotal: 20, includedGroups: 10, truncated: true, truncationReason: 'max_groups' },
+      open: [fEx, fDiv, fByp],
+      dismissed: [fDis],
+      filed: [fVer, fStill, fUnk],
+    },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+
+  // Ribbon badge reflects open SSOT findings count; pinned SHA badge and honest truncated-coverage banner render.
+  assert.equal(doc.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, '3');
+  assert.match(doc.querySelector('.sh-ssot-sha-badge').textContent, /abcdef1/);
+  assert.match(doc.querySelector('.sh-ssot-trunc').textContent, /judged 10 of 20 candidate groups across 42 scanned files/);
+
+  // Rows order Diverged -> Bypass -> Exact copy; filter pills narrow the list cleanly.
+  const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
+  assert.deepEqual(rowPairs(), [fDiv.pairId, fByp.pairId, fEx.pairId]);
+  doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  assert.deepEqual(rowPairs(), [fByp.pairId]);
+  doc.querySelector('.sh-ssot-filters [data-cond="all"]').click();
+  assert.deepEqual(rowPairs(), [fDiv.pairId, fByp.pairId, fEx.pairId]);
+
+  // Verified side-by-side Canonical vs Copy code quotes highlight differing lines for Diverged and none for Exact copy.
+  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane[data-side="canonical"] .sh-ssot-code-line.is-diff').length, 2);
+  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane[data-side="copy"] .sh-ssot-code-line.is-diff').length, 2);
+  doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-open"]`).click();
+  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane .sh-ssot-code-line.is-diff').length, 0);
+
+  // Editor maxLength reads canonical DASH_APP.filingLimits from panels/tests.js (E1).
+  assert.deepEqual({ ...w.DASH_APP.filingLimits }, { title: 200, body: 2500, said: 300 });
+  const prevTitleLimit = w.DASH_APP.filingLimits.title;
+  try {
+    w.DASH_APP.filingLimits.title = 240;
+    doc.querySelector(`.sh-ssot-row[data-pair="${fDiv.pairId}"] [data-act="ssot-open"]`).click();
+    assert.equal(doc.querySelector('[data-act="ssot-edit-title"]').maxLength, 240, 'title input follows DASH_APP.filingLimits.title');
+  } finally {
+    w.DASH_APP.filingLimits.title = prevTitleLimit;
+  }
+
+  // Switch back to Diverged, edit Title/Priority/Body inline, and file with two-click spend confirmation.
+  doc.querySelector(`.sh-ssot-row[data-pair="${fDiv.pairId}"] [data-act="ssot-open"]`).click();
+  const titleIn = doc.querySelector('[data-act="ssot-edit-title"]');
+  const prioSel = doc.querySelector('[data-act="ssot-edit-prio"]');
+  const bodyIn = doc.querySelector('[data-act="ssot-edit-body"]');
+  titleIn.value = 'Consolidate canonFn and copyFn'; titleIn.dispatchEvent(new w.Event('input'));
+  prioSel.value = 'P0'; prioSel.dispatchEvent(new w.Event('change'));
+  bodyIn.value = '## Cause\nDiverged.\n\n## Done when\n- One helper remains.'; bodyIn.dispatchEvent(new w.Event('input'));
+  w.posts.splice(0);
+  const queueBtn = doc.querySelector('[data-act="ssot-file-queue"]');
+  queueBtn.click();
+  assert.equal(w.posts.length, 0, 'first click only arms two-click spend confirmation');
+  assert.match(queueBtn.textContent, /Click again/);
+  queueBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', {
+    action: 'ssot-file',
+    args: [SSOT_RUN, '--cards', '1', '--prio', 'P0', '--queue', '--edit', '1', 'Consolidate canonFn and copyFn', '## Cause\nDiverged.\n\n## Done when\n- One helper remains.'],
+    repo: 'sample',
+  }]]);
+  assert.deepEqual(rowPairs(), [fByp.pairId, fEx.pairId], 'filed finding leaves open list immediately');
+
+  // Batch filing honours Priority edited in Review & edit card (E4) and handles 409 partial failure keeping stdout+stderr (E2):
+  // set both remaining rows to P0 so they batch into one ssot-file request with --prio P0, Card 2 files and Card 3 fails.
+  for (const pid of [fByp.pairId, fEx.pairId]) {
+    doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-open"]`).click();
+    const selP = doc.querySelector('[data-act="ssot-edit-prio"]');
+    selP.value = 'P0'; selP.dispatchEvent(new w.Event('change'));
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  const origReply = w.reply;
+  w.reply = {
+    status: 409,
+    ok: false,
+    text: () => Promise.resolve('Card 2, wave 2: https://github.com/example/sample/issues/95\nconveyor: card 3 failed\nconveyor: it and the cards after it were not filed'),
+  };
+  w.posts.splice(0);
+  const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
+  assert.match(batchBtn.textContent, /File 2 selected cards/);
+  batchBtn.click(); batchBtn.click();
+  await settle(); await settle();
+  w.reply = origReply;
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
+    action: 'ssot-file',
+    args: [SSOT_RUN, '--cards', '2,3', '--prio', 'P0', '--held'],
+    repo: 'sample',
+  }]);
+  assert.deepEqual(rowPairs(), [fEx.pairId], 'partial failure removes filed card 2 and keeps unfiled card 3');
+  const noteText = doc.querySelector('.sh-ssot-note').textContent;
+  assert.match(noteText, /Partial failure: filed 1 card \(Card 2, wave 2:/);
+  assert.match(noteText, /Error:.*card 3 failed/);
+  assert.equal(doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-check"]`).checked, true);
+
+  // Dismiss as intentional with reason moves finding into collapsible Dismissed fold; Restore returns it to open.
+  const whyIn = doc.querySelector('[data-act="ssot-dismiss-why"]');
+  whyIn.value = 'Intentional per-module copy'; whyIn.dispatchEvent(new w.Event('input'));
+  w.posts.splice(0);
+  doc.querySelector('[data-act="ssot-dismiss"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-dismiss', args: [fEx.pairId, '--why', 'Intentional per-module copy'], repo: 'sample' }]);
+  const disFold = doc.querySelector('details[data-fold="dismissed"]');
+  assert.match(disFold.querySelector('summary').textContent, /Dismissed \(2\)/);
+  disFold.querySelector(`.sh-ssot-fold-row[data-pair="${fEx.pairId}"] [data-act="ssot-restore"]`).click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-restore', args: [fEx.pairId], repo: 'sample' }]);
+  assert.deepEqual(rowPairs(), [fEx.pairId], 'Restored finding returns to open list');
+
+  // Filed and landed fold displays Verified, Still present, and Could not verify statuses.
+  const filedText = doc.querySelector('details[data-fold="filed"]').textContent;
+  assert.match(filedText, /Verified/);
+  assert.match(filedText, /Still present/);
+  assert.match(filedText, /Could not verify/);
+});
+
+// Bug it catches (#3672): zero self-heals blocked first-audit Run SSOT audit, running audit wiped previous results or
+// lacked two-click Stop audit, or All projects exposed mutable controls instead of a read-only grouped view.
+test('SSOT Drift: zero-self-heals first audit, running audit with preserved results and Stop, and All projects read-only grouped view', async () => {
+  // 1. Zero self-heals first-audit state stays usable and sends ssot-audit on two-click spend confirm.
+  const dZero = two();
+  dZero.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: null, coverage: null, open: [], dismissed: [], filed: [] },
+  }];
+  const wZero = live({ query: '?tab=selfheals&view=ssot&project=sample' }, dZero);
+  assert.match(wZero.document.querySelector('.sh-ssot .state-empty').textContent, /Run your first SSOT Drift audit/);
+  const runBtn = wZero.document.querySelector('[data-act="ssot-run"]');
+  assert.equal(runBtn.disabled, false, 'Run SSOT audit is enabled at 0 self-heals');
+  wZero.posts.splice(0);
+  runBtn.click();
+  assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
+  runBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
+
+  // 2. Queued audit shows Queued chips in top bar and Queued audit box (E5), not Running, and ignores previous coverage.
+  const prevF = SSOT_FINDING('diverged-contract:8888888888888888', 'Diverged');
+  const prevCov = { scannedFiles: 42, skipped: {}, candidateGroupsTotal: 12, includedGroups: 6, truncated: false, truncationReason: null };
+  const dQueued = two();
+  dQueued.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'queued', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6', coverage: null, cards: [], skipped: [], filed: {} },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dQueued);
+  assert.equal(wZero.document.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, 'LIVE');
+  assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet').textContent, /^Queued$/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
+  assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '10');
+
+  // 3. Running audit during pre-scan (run.coverage null) ignores previous audit's ssot.coverage (E3); once run.coverage
+  // arrives, Step 1 marks Done with the active run's counts and Step 2 marks Running.
+  const dPre = two();
+  dPre.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6', coverage: null, cards: [], skipped: [], filed: {} },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dPre);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '30');
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"] .chip').textContent, /^Running$/);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Waiting$/);
+
+  const dRun = two();
+  dRun.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: {
+        id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6',
+        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 4, includedGroups: 4, truncated: false, truncationReason: null },
+        cards: [], skipped: [], filed: {},
+      },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dRun);
+  assert.equal(wZero.document.querySelectorAll('.sh-ssot-running .sh-chk-step').length, 3);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '60');
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Done.*Scanned 18 files/);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Running$/);
+  assert.equal(wZero.document.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row').length, 1, 'previous results preserved while running');
+  const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
+  wZero.posts.splice(0);
+  stopBtn.click();
+  assert.equal(wZero.posts.length, 0, 'Stop audit requires second click');
+  stopBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit-stop', args: [SSOT_RUN], repo: 'sample' }]);
+
+  // 4. All projects renders a read-only grouped view (including Queued chip) with no checkboxes, editors, or enabled Run button.
+  const dAll = two();
+  dAll.panels.declined.data.heals = [
+    { ...LIST('sample', 30, []), ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA }, coverage: null, open: [prevF], dismissed: [], filed: [] } },
+    { ...LIST('widgetshop', 30, []), ssot: { run: { id: SSOT_RUN, state: 'queued', commit: SSOT_SHA }, coverage: null, open: [], dismissed: [], filed: [] } },
+  ];
+  const wAll = v2({ query: '?tab=selfheals&view=ssot' });
+  deliver(wAll, dAll);
+  const allDoc = wAll.document;
+  assert.equal(allDoc.querySelectorAll('.sh-ssot-group').length, 2);
+  assert.match(allDoc.querySelector('.sh-ssot-group[data-repo="widgetshop"] .sh-section-head').textContent, /Queued/);
+  assert.equal(allDoc.querySelector('[data-act="ssot-run"]').disabled, true);
+  assert.equal(allDoc.querySelector('[data-act="ssot-check"]'), null, 'All projects is read-only (no checkboxes)');
+  assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');
+});
