@@ -369,7 +369,7 @@ t_privshut() {
   [ "$(cat "$T/$CASE/after1" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 last [] 2' ] && [ ! -e "$T/$CASE/blocked1" ] \
     || fail "a privacy hit (review: [P2] a.txt:3 flags \$HY/bench) that a second fix session takes out did not get two fix sessions and then land: $(cat "$T/$CASE/after1" "$T/$CASE/blocked1" 2>&1)"
   # Bug (#1436): the guide said a card has at most three reviews, but a fourth review follows the privacy fix round.
-  pagesays_review docs/cards.md 'at most three times, once more after each fix of a privacy hit on the last review' "review 4 and 5 came after the privacy fixes: $(cat "$T/$CASE/after1")"
+  pagesays_review docs/cards.md 'at most three times. One more review follows each fix of a privacy hit on the last review' "review 4 and 5 came after the privacy fixes: $(cat "$T/$CASE/after1")"
   [ "$(cat "$T/$CASE/after2" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 fix [next] 3\n6 priv [end] 3' ] \
     || fail "a privacy hit that no fix session takes out (review: [P2] a.txt:3 flags \$HY/bench; review 6 adds [P1] c.txt:9) did not get exactly 3 fix sessions and then shut the card: $(cat "$T/$CASE/after2" 2>&1)"
   [ "$(st 'select(.card == "c7") | .step' | tail -n 1)" = closed ] && [ "$(st 'select(.card == "c7" and .step == "closed") | .reason')" = 'shut by the engine' ] \
@@ -434,7 +434,7 @@ t_fixdiscipline() {
       || rev_die "a depth-3 card'\''s last review did not land with its findings listed, not filed: $AFTER"
     [ "$(jq -c "[.issue, .finding, .effect, .why]" "$ST/selfheals.jsonl")" = "[7,\"[P2] a.txt:12 wrong word\",\"harm\",\"its issue is a follow-up at the depth cap of 3, so no deeper follow-up is filed\"]" ] \
       && [ ! -e "$ST/declined.jsonl" ] || rev_die "the depth-3 card'\''s leftover finding is not on the self-heals list once, with why, and off the declined list: $(cat "$ST/selfheals.jsonl" "$ST/declined.jsonl" 2>&1)"'
-  pagesays_review docs/cards.md 'once more after each fix of a privacy hit on the last review and once more after the fix of a P1 on a last review' "review 4 held a P1 after the privacy fix and got a fix round: $(cat "$T/$CASE/pp1.4")"
+  pagesays_review docs/cards.md 'One more review follows each fix of a privacy hit on the last review, and one more follows the fix of a P0 or P1 on a last review' "review 4 held a P1 after the privacy fix and got a fix round: $(cat "$T/$CASE/pp1.4")"
 }
 
 # Bug: card() ignores capheals()'s failure after the landing: the depth-capped card ends landed and clean, and its review
