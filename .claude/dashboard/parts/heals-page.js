@@ -406,6 +406,8 @@
   }
   // The kind chips, each kept by its kind: its count and whether it is pressed are written in place.
   function drawChips(m) {
+    const by = new Map();
+    m.es.forEach((r) => { if (r.kind) by.set(r.kind, (by.get(r.kind) || 0) + 1); });
     S.ctx.list(S.parts.chips, [['all', 'All']].concat(KINDS.map(([k, name, chip]) => [k, chip || name])), ([k]) => k, ([k, label]) => {
       const b = h('button', `sh-chip sh-k-${k}`);
       b.type = 'button'; b.dataset.kind = k; b.dataset.focus = `chip:${k}`;
@@ -414,7 +416,7 @@
       return b;
     }, (b, [k]) => {
       S.ctx.setAttr(b, 'aria-pressed', String(S.kind === k));
-      S.ctx.setText(b.lastChild, String(k === 'all' ? m.es.length : m.es.filter((r) => r.kind === k).length));
+      S.ctx.setText(b.lastChild, String(k === 'all' ? m.es.length : by.get(k) || 0));
     });
   }
   // An entry's row, by its key (drawEntries' ctx.list): made once, and fillRow writes what it shows in place. Its
@@ -435,11 +437,20 @@
     });
     return li;
   }
+  // Content signature for an active row: every input that fillRow renders besides selection and checkbox state, so
+  // clicking a row or toggling a checkbox skips rebuilding unchanged titles, metadata, chips and SVG rings.
+  function rowSig(r, many) {
+    const e = r.e, c = e.check && typeof e.check === 'object' ? [e.check.verdict ?? null, e.check.time ?? null, window.DASH_APP.form()] : null;
+    const f = e.fix && typeof e.fix === 'object' && e.fix.result === 'open' ? fix.chipsOf(e.fix, fix.lineOf(e)) : null;
+    return JSON.stringify([text(e), r.kind, e.area || '', fromOf(e), many ? e.repo ?? '' : false, r.seen, r.left, r.days, r.kind === 'harm' ? S.busy : false, c, f]);
+  }
   function fillRow(li, r, many) {
     const ctx = S.ctx, [box, main, left] = li.children, open = main.firstChild, on = S.sel === r.key;
     ctx.toggle(li, 'is-selected', on);
     ctx.setAttr(open, 'aria-current', on ? 'true' : null);
     if (box.checked !== S.checked.has(r.key)) box.checked = S.checked.has(r.key);
+    const sig = rowSig(r, many);
+    if (li.dataset.rowSig === sig) return;
     ctx.setAttr(box, 'aria-label', `Select: ${r.title}`);
     ctx.setAttr(open, 'title', text(r.e).replace(/`/g, ''));
     swap(open.firstChild, pTag(r.level));
@@ -450,6 +461,7 @@
     if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm'); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
     if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
     swap(left, ring(r));
+    li.dataset.rowSig = sig;
   }
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
   // a chip, the Dropped button, or the summary or guide link of "What is a self-heal?" that the owner works from the
@@ -496,7 +508,6 @@
       });
       p.all.checked = part.every((r) => S.checked.has(r.key));
       ctx.setText(p.all.nextSibling, `Select all shown (${part.length})`);
-      drawFoot(m);
     }, ROWS, p.more, 'before');
     if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.before(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
@@ -766,6 +777,7 @@
     rs.forEach((r) => by.set(r.e.repo, (by.get(r.e.repo) || []).concat(r)));
     by.forEach((xs, repo) => { for (let i = 0, max = again ? 1 : window.DASH_APP.healsMax[act]; i < xs.length; i += max) steps.push([repo, xs.slice(i, i + max)]); });
     S.busy = true; S.note = 'Sending…'; drawEntries();
+    S.parts.foot.querySelectorAll('button[data-act="harm-again"]').forEach((b) => { b.disabled = true; });
     const said = [];
     const go = (i) => {
       if (i >= steps.length) return Promise.resolve(true);
@@ -801,8 +813,11 @@
     S.gone.forEach((k) => { if (!live.has(k)) S.gone.delete(k); });
     const now = ctx.now(), m = model(d, now);
     S.m = m;
-    S.checked.forEach((k) => { if (!m.es.some((r) => r.key === k)) S.checked.delete(k); });
-    if (S.sel !== null && !m.es.some((r) => r.key === S.sel)) S.sel = null;
+    if (S.checked.size || S.sel !== null) {
+      const keys = new Set(m.es.map((r) => r.key));
+      S.checked.forEach((k) => { if (!keys.has(k)) S.checked.delete(k); });
+      if (S.sel !== null && !keys.has(S.sel)) S.sel = null;
+    }
     // A pressed pill whose area card is not drawn now (another project picked in Show, or its entries gone) is ended:
     // it would hide every entry, with no pill left to press again.
     if (S.pill && !m.es.some((r) => pillId(r.e.repo, r.e.area, r.kind) === S.pill.id)) { S.pill = null; S.kind = 'all'; }
@@ -817,6 +832,7 @@
     ctx.list(S.parts.grid, areasOf(m.es), (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => areaCard(a, m.many), fillArea);
     docs.draw(m);  // the sub-tabs, the pane they show and the docs list (parts/heals-docs.js)
     drawEntries();
+    drawFoot(m);
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
     if (!S.sheet && !detailShown()) refocus(k);
   }

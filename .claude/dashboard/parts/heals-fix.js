@@ -264,6 +264,6 @@
   }
   window.DASH_APP.part('heals-fix', (shared) => {
     ({ S, h, said, plural, patch, audit, num, chk, goneEl } = shared || {});
-    return { ...logic, button, readEl, draw, boxEl, drawBox, rowChips, detailEls, gone };
+    return { ...logic, button, readEl, draw, boxEl, drawBox, rowChips, detailEls, gone, lineOf };
   });
 })();
