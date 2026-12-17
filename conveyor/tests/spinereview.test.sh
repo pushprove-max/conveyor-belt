@@ -64,6 +64,9 @@ t_spinereview() {
   # room (WILLCHECK_MAX) drop the review's findings from the brief, so with the Spine set it lists fewer than all 5.
   [ "$(grep -c '^- lib/a.sh:' "$d/off.wc")" = 5 ] && [ "$(grep '^- lib/a.sh:' "$d/on.wc")" = "$(grep '^- lib/a.sh:' "$d/off.wc")" ] \
     || fail "with test.cardSpine set the build brief's section does not list the 5 review findings it lists with no Spine: $(cat "$d/on.wc") @@ $(cat "$d/off.wc")"
+  # Bug it catches (#3662): the 5-finding Spine brief omitted the reuse rule line or exceeded WILLCHECK_MAX (2,400 chars).
+  grep -q '^- reuse: Search the repo for existing equivalents' "$d/on.wc" && [ "$(wc -m < "$d/on.wc")" -le 2400 ] \
+    || fail "with test.cardSpine set the build brief lacks the reuse rule or exceeds 2,400 chars ($(wc -m < "$d/on.wc")): $(cat "$d/on.wc")"
   for m in 'A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding' \
     'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (none), whether or not the issue names the path' \
     'A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding' \
@@ -130,4 +133,31 @@ t_spinecore() {
   fx_in 'cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$T/$CASE/none.rules"'
   [ "$RC" = 0 ] || fail "the card rules with no areas could not be made: $(cat "$d/run.out")"
   grep -qF -- "$m (none), whether" "$d/none.rules" || fail "with no areas the card rules name a core glob: $(grep -o 'first 10 lines ([^)]*)' "$d/none.rules")"
+}
+
+# Bug it catches (#3662): willcheck() omitted REUSECHECK for behaviour Done-when items, appended it when no behaviour
+# item existed, duplicated it for multiple behaviour items, or bypassed REVIEWT/reviewrule() by copying REUSECHECK text.
+t_willcheckreuse() {
+  local d rc
+  setup '[]'
+  d=$T/$CASE
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'd=$T/$CASE; export CONVEYOR_NOW=1782777600
+    r=$(reviewrule "$REUSECHECK") || exit 11
+    printf "%s\n" "$r" > "$d/rule"
+    willcheck c1 "{\"title\":\"t\",\"body\":\"## Done when\\n- A test runs it\\n- Docs note it\"}" > "$d/nobeh" || exit 12
+    willcheck c1 "{\"title\":\"t\",\"body\":\"## Done when\\n- A test runs it\\n- It keeps state\"}" > "$d/onebeh" || exit 13
+    willcheck c1 "{\"title\":\"t\",\"body\":\"## Done when\\n- It keeps state\\n- It logs errors\"}" > "$d/twobeh" || exit 14
+    REVIEWT=${REVIEWT/"- $REUSECHECK"/"- Custom reuse wording from REVIEWT. Extended in REVIEWT."} REUSECHECK="Custom reuse wording from REVIEWT." \
+      willcheck c1 "{\"title\":\"t\",\"body\":\"## Done when\\n- It keeps state\"}" > "$d/live" || exit 15
+    ! REVIEWT=${REVIEWT/"- $REUSECHECK"/""} willcheck c1 "{\"title\":\"t\",\"body\":\"## Done when\\n- It keeps state\"}" 2>"$d/missing.err" || exit 16
+    ! REUSECHECK="" willcheck c1 "{\"title\":\"t\",\"body\":\"## Done when\\n- It keeps state\"}" 2>"$d/empty.err" || exit 17'
+  [ "$RC" = 0 ] || fail "willcheck reuse checks failed (exit $RC): $(cat "$d/run.out")"
+  rc=$(cat "$d/rule")
+  ! grep -qF -- "- reuse:" "$d/nobeh" || fail "willcheck appended reuse rule with no behaviour item: $(cat "$d/nobeh")"
+  [ "$(grep -cxF -- "- reuse: $rc" "$d/onebeh")" = 1 ] || fail "willcheck did not append REUSECHECK once for one behaviour item: $(cat "$d/onebeh")"
+  [ "$(grep -cxF -- "- reuse: $rc" "$d/twobeh")" = 1 ] || fail "willcheck did not append REUSECHECK once for two behaviour items: $(cat "$d/twobeh")"
+  grep -qxF -- "- reuse: Custom reuse wording from REVIEWT. Extended in REVIEWT." "$d/live" || fail "willcheck did not read live REUSECHECK from REVIEWT via reviewrule(): $(cat "$d/live")"
+  grep -qF "has no reuse bullet" "$d/missing.err" && grep -qF "has no reuse bullet" "$d/empty.err" \
+    || fail "willcheck did not report missing reuse bullet cleanly: $(cat "$d/missing.err" "$d/empty.err")"
 }

@@ -47,6 +47,7 @@ t_promptbudget() {
       cardprompt c7 "$hdr" "$rules" "$brief" > "$dir/build-$step" || exit 1
     done
     fixprompt "$(<"$dir/build-false")" "E1 [P2] a:1 missing check" > "$dir/fix" &&
+    leanprompt "$(<"$dir/build-false")" c7 > "$dir/lean" &&
     printf "%s" "$REVIEWT" > "$dir/review" &&
     judgeprompt > "$dir/judge" || exit 1
 
@@ -74,6 +75,9 @@ t_promptbudget() {
 
   # Reviewed word and UTF-8 byte limits: measured sizes plus 10%, rounded up to a multiple of 512.
   promptbytes "$core" 13312
+  # Bug it catches (#3662): card-lean.md exceeded its 2,500-byte ceiling or leanprompt() omitted the SSOT reuse rule.
+  promptbytes "$SRC/rules/card-lean.md" 2500
+  promptcount "$dir/lean" 1 "find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source"
   promptbytes "$dir/build-false" 15872
   promptbytes "$dir/build-true" 15872
   promptbytes "$dir/review" 7168

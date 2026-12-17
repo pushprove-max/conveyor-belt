@@ -273,7 +273,8 @@ Use the list as a starting point. It can miss functions and stops at 2,000 chara
 
 The brief of a build session has a `# What the review will check` section. For each kind of Done-when item (test,
 docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
-names the items of that kind by number: `D1` is the first item of the issue's Done when. It then lists up to 5 review
+names the items of that kind by number: `D1` is the first item of the issue's Done when. When at least one item is of
+kind behaviour, it also appends the reuse rule from those instructions. It then lists up to 5 review
 findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
 accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
 on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.

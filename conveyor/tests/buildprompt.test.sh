@@ -197,6 +197,12 @@ t_buildpromptlean() {
   cmp -s "$T/$CASE/full.settings" "$T/$CASE/lean.settings" || fail "the card settings file differs with buildPrompt lean: $(diff "$T/$CASE/full.settings" "$T/$CASE/lean.settings" | head -n 5)"
   cmp -s "$T/$CASE/full.card" "$T/$CASE/lean.card" || fail "the card prompt a review reads changed with buildPrompt lean"
   [ "$(wc -c < "$SRC/rules/card-lean.md")" -le 2500 ] || fail "card-lean.md is over 2,500 bytes: $(wc -c < "$SRC/rules/card-lean.md")"
+  # Bug it catches (#3662): card-lean.md omitted the reuse rule or dropped required decision/reply markers or one-line Assumed form when tightened to fit 2,500 bytes.
+  grep -qF -- "find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source" "$T/$CASE/lean.brief" \
+    && grep -qF -- 'on one line `Assumed: <the reading>: <why>`' "$T/$CASE/lean.brief" \
+    && grep -qF -- 'WONT-FIX: ' "$T/$CASE/lean.brief" && grep -qF -- 'FILE: ' "$T/$CASE/lean.brief" \
+    && grep -qF -- '`filings`' "$T/$CASE/lean.brief" && grep -qF -- 'DONE-OUTSIDE:' "$T/$CASE/lean.brief" \
+    || fail "the lean build prompt lacks the reuse rule or a required decision/reply marker: $(cat "$T/$CASE/lean.brief")"
   [ "$(wc -c < "$SRC/rules/lean-system.md")" -le 2000 ] || fail "lean-system.md is over 2,000 bytes: $(wc -c < "$SRC/rules/lean-system.md")"
   # Bug it catches too: the keep-warm ping of the lean session (warmping(), lib/claudelast.sh) went with all tools, so
   # it missed that session's prompt cache (the tools are part of its key) and did not keep it warm for the fix.
