@@ -78,9 +78,9 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list,
   a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. An
   unfenced `Plan:` line in the body is refused next (PLAN_LINE); a fix
-  issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused next
-  (issue_no_cause); an issue with a `## What to build` section and no `## Design` section is refused next
-  (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never,
+  issue (a `## What happens now` section or a `bug` label) with no `## Cause` section holding at least 20 real
+  characters is refused next (issue_no_cause); an issue with a `## What to build` section and no `## Design` section
+  holding at least 20 real characters is refused next (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never,
   only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section
   (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>`
   (issue_no_benefit), then an issue with no `## Done when` section that holds a `- <text>` bullet

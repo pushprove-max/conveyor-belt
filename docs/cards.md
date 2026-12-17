@@ -187,7 +187,8 @@ six points: odd data (empty, missing, stale and two or more items), a test that 
 changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
 names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
 parser, formatter, style or data source the project already has and use it, and to read each fact from the file
-that owns it, never copy it. The review gives a P2 finding for a change that writes its own copy of one. A card adds
+that owns it, never copy it. The review gives a P1 `harm` finding for a copy of an existing helper, parser, formatter
+or fact, and a P2 `harm` finding for a style-only copy. A card adds
 a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one for each kind of
 input. The review does not give a finding for a missing case of that kind unless it shows an input the change gets
 wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a
@@ -222,14 +223,15 @@ card goes back to the queue. When `gh` cannot read that issue for another cause,
 
 The `buildPrompt` setting in the control record applies to Claude Code, Codex, OpenCode and Antigravity.
 Set it with `conveyor.sh control build-prompt full|lean` or the Build prompt row on the Board's Rules tab.
-The default is `full`. When Claude Code accepts `--append-system-prompt`, Conveyor adds the core rules and
-the pack's `.conveyor/card-rules.md` to the system prompt so cards can share a prompt cache. The area rules
+The default is `full`. When Claude Code accepts `--append-system-prompt`, Conveyor adds the core rules,
+the pack's `.conveyor/card-rules.md` and any `ruleFiles` to the system prompt so cards can share a prompt cache
+(keeping all rules in the user message if they exceed 65,536 bytes or drift from the card prompt). The area rules
 and the brief stay in the user message. If the system rules change, the next fix starts a new session.
 With older versions of Claude Code, all the rules stay in the user message.
 
 With `lean`, each build, fix and rebuild gets the short rules from
 `conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules, the pack's `.conveyor/card-rules.md`,
-the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
+`ruleFiles`, the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
 
 Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only, without
 Serena. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks
@@ -272,7 +274,8 @@ Use the list as a starting point. It can miss functions and stops at 2,000 chara
 
 The brief of a build session has a `# What the review will check` section. For each kind of Done-when item (test,
 docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
-names the items of that kind by number: `D1` is the first item of the issue's Done when. It then lists up to 5 review
+names the items of that kind by number: `D1` is the first item of the issue's Done when. When at least one item is of
+kind behaviour, it also appends the reuse rule from those instructions. It then lists up to 5 review
 findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
 accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
 on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.
@@ -424,16 +427,17 @@ To require a named profile for AWS CLI commands, set `guards.awsProfileFence` to
 `.conveyor/project.json`. For example, use `aws --profile dev sts get-caller-identity` or set
 `AWS_PROFILE`. Conveyor skips this check by default.
 
-The Edit and Write guard `plan-before-edit.sh` is on in the build session of a medium or large card, of a card whose
-issue names a path in `pipelineFiles`, and of a retried card. The size is that of the groups in
+The Edit and Write guard `plan-before-edit.sh` is on in the build session of any code card, any medium or large card,
+any card whose issue names a path in `pipelineFiles`, and any retried card. The size and kind come from the groups in
 [Pick settings](configuration.md#pick-settings), also when that rule is Off. Conveyor gives such a session
 `CONVEYOR_PLAN_REQUIRED=1`, and its brief tells it where to write the plan. Each other session gets
-`CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a small card on its first try, every fix, test fix
+`CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a `small docs` card on its first try, every fix, test fix
 and rebase session, and the repair after a weak mutation score. The guard changes no tool of the session. Each new
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
 Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses other Edit,
 Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
-must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. A heading can
+must have a `## Cause` or `## Design` section, a `## Invariants` section, a `## Reuse` section (the existing files and
+symbols to reuse, or the searches run and why none fit) and a `## Tests` section. A heading can
 also have a number before its name or a colon after it, such as `## 1. Design` or `## Cause:`. Each section must
 hold at least 20 characters of real text, with spaces not counted. A line that starts with a placeholder such as `TODO`,
 `TBD`, `FIXME` or `XXX` does not count, even after a list mark or wrapped in emphasis or code marks (such as
@@ -441,6 +445,15 @@ hold at least 20 characters of real text, with spaces not counted. A line that s
 and the card's `.conveyor/decision.json`. It refuses a call that it cannot read, a plan that is a link, a plan with an
 HTML comment, and a path that a link takes out of the briefs folder. The refusal names each section that is missing or
 too short, with its line.
+
+When the plan file holds a `## Reuse` section, Conveyor includes that excerpt in the review and judge prompt under
+`# The reuse plan the build wrote`. Conveyor quotes each line as untrusted builder testimony, caps the excerpt at 1,500
+characters, and omits the briefs folder path. The builder can edit the plan during the session, and a changed
+`## Reuse` excerpt causes a fresh review instead of reusing an earlier review. When the plan or its `## Reuse` section
+is absent, Conveyor omits the section. That covers `small docs` cards, kept-patch reviews, merge retries and fixes with
+no plan. If the plan file or briefs folder is unsafe, Conveyor blocks the card before review with the plan error. This
+covers a symlink, a FIFO or other special file, an oversized plan, a path escape, invalid Markdown or a second
+`## Reuse` heading.
 
 When the same guard fails a second time in one session, the session stops at once and the card blocks. The reason
 names the guard and the cause, for example `build: guard git-safety.sh is failing: it crashed with exit 1: <error>`. The card
@@ -1012,7 +1025,8 @@ The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop`
 `review.minorStop` holds ([Commands](commands.md#issues)). Each finding has a level:
 
 - P0: it breaks main, loses data or opens a security hole.
-- P1: the change does not do what the issue asks, or breaks behaviour the project uses today.
+- P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper,
+  parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet. While the rule `P3` is on, an
   accepted P3 is handled as a P2 is: fixed and filed, or put on its list when its kind is not `harm` (below). Off, the card only lists it.
@@ -1248,11 +1262,13 @@ then has `sameClass: true`, and the next fix session is told to name the one fac
 change that removes the whole kind, in place of one guard for each finding.
 
 A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real
-defect, not "only a test gap". A change that writes its own copy of a helper, parser, formatter, style or fact the
-project already has is a P2 finding for the judge too.
+defect, not "only a test gap". For the judge too, a copy of an existing helper, parser, formatter or fact is a P1 `harm`
+finding, and a style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the
+same contract. A thin wrapper that delegates to the canonical implementation is valid.
 
 Each decline has a kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case`,
-`not this change` or `other`. The judge rejects `rare case` and `other` for P0 and P1. If the reason does not start with a known kind and a colon, the finding stands. The declined list keeps the kind beside the reason. A finding that repeats a declined one is
+`not this change` or `other`. The judge rejects `rare case` and `other` for P0 and P1. When a fix makes an accepted
+finding untrue, the judge declines it with `claim wrong` and states what the fix changed. If the reason does not start with a known kind and a colon, the finding stands. The declined list keeps the kind beside the reason. A finding that repeats a declined one is
 declined as a repeat, with the earlier kind, when that kind is `claim wrong`, `cannot happen` or `fixed`, or when the
 defect is fixed on main now. A repeat is the same claim about the same code, with only a value in its proof different (a width,
 a count, a name, a time). The judge also sees the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of
@@ -1275,11 +1291,13 @@ about how likely the failure is:
 
 - `harm`: data is lost or written wrong (card records, issues, kept work). Wrong code lands or pushes, or a check
   passes that should fail. The belt or a card gets stuck, and only a person can free it. A step stops and nobody is
-  told. Private text is published, or a security hole opens.
+  told. Private text is published, or a security hole opens. A second copy of an existing helper, parser, formatter,
+  style or fact is also `harm`, never `cleanup`.
 - `self-heals`: the failure heals itself. A card waits longer, a step runs again, or a slot is over its cap for a short
   time. Wrong or missing text is corrected at the next poll or turn. Extra work or cost gives no wrong result.
 - `cleanup`: the fix changes nothing that the code does. Examples are an unused variable, a check that another check
-  repeats, a name that misleads, or a comment that is out of date.
+  repeats, a name that misleads, or a comment that is out of date. A copy of an existing helper, parser, formatter,
+  style or fact is never `cleanup`.
 - `already guarded`: the finding is real, but another check in the code already stops the bad result. The finding
   asks for a second guard, not for a fix of an open hole. The judge's reason names that check as `file:line`.
 - `docs drift`: a guide or README leaves out, or describes wrongly, what the code does correctly.
@@ -1585,7 +1603,8 @@ the filing fails. A card blocked because its filing failed stays on the list of 
 and when it is old, until the card lands again or is closed.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
-after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
+after its level, as `[P3][cleanup] file:line what`. A copy of an existing helper, parser, formatter, style or fact never
+gets `[cleanup]`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
 bug: it does not get the pack's type label (`labels.type`), and its body has a `Cleanup:` line. Its card skips the
 build check of a bug card, so no test must fail on main for it, and its review checks that the change keeps what the
 code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no

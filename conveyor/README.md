@@ -530,7 +530,7 @@ its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One s
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
-on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2 finding for the judge, as for the reviewer. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
+on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm` finding for the judge, as for the reviewer. A style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the same contract. A thin wrapper that delegates to the canonical implementation is valid. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. When a fix makes an accepted finding untrue, the judge declines it with `claim wrong` and states what the fix changed. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
@@ -567,9 +567,11 @@ When the pack stops listing the model, the judge judges every review again.
 
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
-or the belt or a card gets stuck and only a person can free it. `self-heals`: the failure heals itself (a longer wait,
+the belt or a card gets stuck and only a person can free it, or the change writes a second copy of an existing helper,
+parser, formatter, style or fact (never `cleanup`). `self-heals`: the failure heals itself (a longer wait,
 a step run again, a slot over its cap for a short time), text that the next poll or turn corrects, or extra work or cost
-with no wrong result. `cleanup`: the fix changes nothing that the code does. `already guarded`: another check, which
+with no wrong result. `cleanup`: the fix changes nothing that the code does, and never a second copy of an existing
+helper, parser, formatter, style or fact. `already guarded`: another check, which
 the reason names as `file:line`, already stops the bad result. `docs drift`: a guide or README leaves out, or
 describes wrongly, what the code does correctly. A finding whose Proof says that it was seen in real logs or records
 is `harm`, and so is a finding with no kind. For `already guarded`, the judge must cite a line of code.
@@ -1885,15 +1887,16 @@ command again.
 
 ### The plan before the first edit
 
-Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when the issue is medium or large, when it names a
-path in the pack's `pipelineFiles`, or when the card is a retry, also of a card with no GitHub issue. Medium and large are the sizes of the
-groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The rebuild of a bug card
-whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the session to write its
-plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses other edits until a
-complete plan (all required sections, each with at least 20 non-space characters) is in that file; writes to the plan
-file itself and to `.conveyor/decision.json` are always allowed ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first
-build of a small card that names no pipeline file, each fix, test fix, rebase, docs fix and check fix session, and
-the repair after a weak mutation score. Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
+Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when `cardgroup()` puts the issue in a `code` group, a
+`medium` or `large` group, or a `pipeline` group, or when the card is a retry, also of a card with no GitHub issue. The
+size and kind are the groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The
+rebuild of a bug card whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the
+session to write its plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses
+other edits until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
+least 20 non-space characters) is in that file. Writes to the plan file itself and to `.conveyor/decision.json` are always
+allowed ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first build of a
+`small docs` card, each fix, test fix, rebase, docs fix and check fix session, and the repair after a weak mutation
+score. Conveyor changes no `--tools` or `--disallowedTools` value for it, so the
 session keeps its prompt cache. Each new build session starts with no plan, and so does a try that starts again from
 nothing after an API refusal or a stall: Conveyor removes the plan of an earlier session or try first. A session that
 Conveyor resumes, after it was cut off or after your answer to its question, keeps its plan.
@@ -3217,6 +3220,15 @@ an `END CARD` line. The `RULE` line says what the card makes sessions do or not 
 The model gives a pattern only when it can propose a card that prevents it. A `PATTERN` that no kept card names in its
 `FOR` line is left out and goes in `skipped` with the reason `PATTERN <id> has no card`.
 
+The prompt (`PSASK` in `conveyor/lib/patternscan.sh`) also directs the model on recurring reuse and
+single-source-of-truth (SSOT) violations, such as code that bypasses or copies a canonical helper, parser, formatter or
+UI primitive. When commits or self-heals repeat one that a deterministic check can reliably detect, the model prefers a
+`LINT` pattern and card. The card proposes banning the raw or duplicate pattern through the project's linter config,
+`ast-grep` or a pack lint command, and names the canonical replacement. Patterns that a lint check cannot reliably
+detect keep the other tiers. Once filed (`pattern-scan file`) and implemented in the pack's `lint` commands
+([Promoting recurring SSOT findings to lint rules](../docs/configuration.md#promoting-recurring-ssot-findings-to-lint-rules)),
+the check runs on later cards before review and at the landing gate.
+
 When the session ends, `conveyor/tools/commitaudit.py --similar` compares each card's `RULE` with each paragraph and
 list item of the core card rules, `.conveyor/card-rules.md` and the area rule files of the pack's `areas` (in a card's
 brief, `cardrules()` matches each glob in `areas` against paths named in the issue's title or body as written or by
@@ -3682,8 +3694,10 @@ Thirteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test that the change
   deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for
   that test to change or go, is not.
-- A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2
-  finding that names the existing one by file and line.
+- A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm`
+  finding (a style-only copy is a P2 `harm` finding) that names the canonical file and line and proves it serves the
+  same contract. A thin wrapper that delegates to the canonical implementation is valid. Reviewers search the repo for
+  existing equivalents before approving new helpers, and leaving a duplicate behind after a fix still fails this check.
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - Unrequested placeholder UI is a P1 finding.
 - A smaller change that fully solves the issue is a finding.
@@ -3718,7 +3732,7 @@ The reviewer traces each changed branch in the diff before it reads what the iss
 is shown the `Assumed:` lines of the card's last build or fix reply that has any, under their own heading, beside the
 diff. Each later session is shown these lines too. The reply of a fix of review findings with none withdraws them all.
 The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
-its `Cause:` and `Assumed:` lines and the proof of a bug or speed card's tests.
+its `Cause:` and `Assumed:` lines, the quoted `## Reuse` excerpt from the pre-edit plan when present, and the proof of a bug or speed card's tests.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The

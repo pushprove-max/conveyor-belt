@@ -173,6 +173,7 @@ prvask() {
   printf '%s\n' "You are reviewer $2 of a plan of work. Other reviewers read it apart from you. Find the flaws of its architecture, its security (its CSP too) and its scope, and most of all those your lens names." \
     "Lens: $3" "This folder is the project at commit $4: read what you need of it. $PRVHOW" \
     'Give each flaw quotes that show it: a line of the project as {"file": "<path>", "line": <number>, "text": "<words of that line>"}, or words of a decision or mockup as {"artifact": "<decision or mockup>/<name>", "anchor": "<its words>"}.' \
+    'Flag duplication against existing repository helpers or data sources (with repository file/line quotes) or parallel implementations across proposed parts (with artifact anchors).' \
     'End your answer with one JSON object, with nothing after it: {"findings": [{"severity": "P0", "title": "...", "detail": "...", "quotes": [...]}]}, or {"findings": []} when you find no flaw.' ''
   prvpacket "$1"
 }

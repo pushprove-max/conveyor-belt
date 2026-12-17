@@ -465,7 +465,7 @@ class Turn(unittest.TestCase):
         parallel = f"other\t{common.FD}\t2\t{common.filing_now()}\n"
         (folder / "in").write_text(parallel)
         (folder / "kept-2").write_text("earlier\nproject\n")
-        body = "Benefit: See the error.\n## Cause\nMissing check.\n## Done when\n- An error appears."
+        body = "Benefit: See the error.\n## Cause\nThe display skips the error check.\n## Done when\n- An error appears."
         item = {"kind": "issue", "title": "Show errors", "body": body, "labels": ["bug", "area:server"]}
         act = {"project": "project", "verb": "file", "args": [item], "rulingId": "approved"}
         link = "https://github.com/example/project/issues/"
@@ -546,7 +546,7 @@ class Turn(unittest.TestCase):
     def test_file_kinds(self):
         """A test file or version must reach its own held helper and cannot supply extra flags."""
         item = {"kind": "card", "title": "Show errors",
-                "body": "Guards: Errors.\n## Cause\nMissing check.\n## Done when\n- An error appears."}
+                "body": "Guards: Errors.\n## Cause\nThe display skips the error check.\n## Done when\n- An error appears."}
         proposal = {"act": {"project": "project"}, "main": common.CONVEYOR_MAIN}
         for draft, argv in ((item, ["card"]), (dict(item, kind="testissue", parent="test.py"), ["testissue", "test.py"]),
                             (dict(item, kind="release-fix", version="1.0"), ["card", "--release", "1.0"])):

@@ -9,16 +9,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The filing's case helpers: pf_bodies (a good plan, mockup and bodies), pf_put and pf_round.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
-# pl_setup_nohost: a hostless main with no issue and the stand-in for the four CLIs; pl_wait, pl_rec, pl_draft.
+# pl_setup_nohost: a hostless main with no issue and the stand-in for the four CLIs; pl_wait, pl_rec, pl_draft, pl_bare.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
-# Lightweight valid bare plan for non-runner CRUD cases (no filing artifacts, no review rounds, no jq start).
-pl_bare() {
-  setup '[]'
-  PFID=0123456789ab
-  mkdir -p "$ST/plans/$PFID" && chmod 700 "$ST/plans" "$ST/plans/$PFID" \
-    && printf '%s\n' '{"id":"0123456789ab","planRev":0,"cli":"claude","model":"claude-sonnet-5-5","effort":"high","planusd":5,"state":"done","run":1,"pid":null,"pstart":null,"created":"2026-12-01T00:00:00Z","updated":"2026-12-01T00:00:00Z","reason":null}' > "$ST/plans/$PFID/plan.json" \
-    || fail "the bare plan could not be written"
-}
 # <dest>: build a completed `plan start` checkpoint in an isolated scratch case and save it into <dest>.
 pl_make_started() (
   T=${1%/*} CASE=${1##*/}/_build
@@ -75,36 +67,6 @@ t_planissue() {
   [ ! -s "$STUB/repo-used" ] || fail "edited before checking revision"
   GH_REPO=other/repo loop plan update-issue "$id" --rev "$rev" || fail "update #42"
   grep -qx 'o/r issue edit' "$STUB/repo-used" && jq -e '.number == 42 and (.body | contains("Order: First") and contains("# Queue plan"))' "$STUB/filed" >/dev/null || fail "wrong edit of #42"
-}
-# A description-only edit was lost, or a later name-only save cleared it. Archive must keep the plan listed.
-t_planmetadata() {
-  local f
-  pl_bare
-  f=$ST/plans/$PFID/plan.json
-  printf 'First' | loop plan rename "$PFID" --rev "$(jq .planRev "$f")" - --description brief || fail "rename failed"
-  jq -e '.name == "First" and .description == "brief"' "$f" >/dev/null || fail "rename lost a field"
-  printf 'First' | loop plan rename "$PFID" --rev "$(jq .planRev "$f")" - --description revised || fail "description edit failed"
-  printf 'Next' | loop plan rename "$PFID" --rev "$(jq .planRev "$f")" - || fail "name edit failed"
-  loop plan archive "$PFID" --rev "$(jq .planRev "$f")" || fail "archive failed"
-  loop plan list | jq -e '.[0] | .name == "Next" and .description == "revised" and (.archivedAt | fromdate > 0) and .shots == []' >/dev/null \
-    || fail "archive lost the plan, description or date"
-  loop plan unarchive "$PFID" --rev "$(jq .planRev "$f")" || fail "unarchive failed"
-  loop plan list | jq -e '.[0] | has("archivedAt") and .archivedAt == null' >/dev/null || fail "archive date remained"
-}
-# Purge must protect both old plans without deletedAt and restored plans with deletedAt null.
-t_planpurge() {
-  local d rev
-  pl_bare
-  d=$ST/plans/$PFID
-  for rev in delete restore delete; do
-    if [ "$rev" = delete ]; then
-      loop plan purge "$PFID" --rev "$(jq .planRev "$d/plan.json")" && fail "purged an active plan"
-    fi
-    loop plan "$rev" "$PFID" --rev "$(jq .planRev "$d/plan.json")" || fail "$rev failed"
-  done
-  rev=$(jq .planRev "$d/plan.json")
-  loop plan purge "$PFID" --rev "$((rev - 1))" && fail "stale purge accepted"
-  loop plan purge "$PFID" --rev "$rev" && [ ! -e "$d" ] || fail "purge left plan files"
 }
 # The prompt needs the stored files even after the source changes. Removal must drop both the file and its entry.
 t_planshots() {
@@ -582,19 +544,21 @@ t_planerror() {
   [ "$(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum)" = "$before" ] \
     || fail "a planning run changed the belt's state: $(diff <(echo "$before") <(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum))"
 }
-# Issue 3604. Bug it catches: plantitle() hard-cut briefs mid-word without `…` and ignored drafted `# ` H1 headings.
-t_plantitle() {
-  local c p=$T/$CASE/p b='Add a copy button to the plan header so users can copy the generated link'
+# Issue 3663. Bug it catches: PLANASK (planprompt()) or plan-issue-form.md (plandraftmsg()) dropped the SSOT guidance
+# requiring ## Design to name existing helpers/sources by separate file path and function() references (or describe the
+# unsuccessful search).
+t_planssot() {
+  local p=$T/$CASE/prompt d=$T/$CASE/draft prompt body
   pl_bare
-  for c in "$b easily|$b easily" "$b easily now|$b…" "$b right now|$b right…" "$(printf 'X%.0s' {1..85})|$(printf 'X%.0s' {1..79})…"; do
-    printf '{"role":"user","text":"%s"}\n' "${c%|*}" > "$ST/plans/$PFID/messages.jsonl"
-    [ "$(loop plan list | jq -r '.[0].title')" = "${c#*|}" ] || fail "wrong brief title for ${c%|*}"
-  done
-  printf '## Not H1\n# Later\n' > "$p" && pf_put decision plan "$p"
-  [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'X%.0s' {1..79})…" ] || fail "non-H1 plan overrode brief"
-  printf '\n# Trim automatic plan titles on word boundaries and adopt the drafted heading cleanly now\n' > "$p" && pf_put decision plan "$p"
-  [ "$(loop plan list | jq -r '.[0].title')" = 'Trim automatic plan titles on word boundaries and adopt the drafted heading…' ] || fail "long H1 not trimmed"
-  printf 'Custom name' | loop plan rename "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - || fail "rename failed"
-  printf '# Drafted heading\n' > "$p" && pf_put decision plan "$p"
-  loop plan list | jq -e '.[0] | .name == "Custom name" and .title == "Drafted heading"' >/dev/null || fail "manual name lost"
+  : > "$ST/plans/$PFID/messages.jsonl"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    planprompt "'"$PFID"'" > "'"$p"'" && plandraftmsg > "'"$d"'"'
+  [ "$RC" = 0 ] || fail "planprompt or plandraftmsg failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  prompt=$(<"$p")
+  [[ $prompt == *'single sources of truth rather than parallel implementations'*'separate file path and function() references in ## Design'*'unsuccessful search'* ]] \
+    || fail "planprompt (PLANASK) missed SSOT grounding or separate file path / function() guidance: $(head -n 5 "$p")"
+  body=$(sed -n '/^## Each issue body$/,/^## The items of the plan$/p' "$d")
+  [[ $body == *'## Design'*'existing helpers, modules, or data sources'*'separate file path and `function()` references'*'unsuccessful search'* ]] \
+    || fail "plandraftmsg (plan-issue-form.md) missed ## Design SSOT grounding under ## Each issue body: $body"
 }

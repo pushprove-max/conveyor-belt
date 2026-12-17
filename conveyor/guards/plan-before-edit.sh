@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # PreToolUse hook on Edit|Write|MultiEdit of a card session: plan before edit. With CONVEYOR_PLAN_REQUIRED=1 it refuses
 # each file write until the session has written its design plan to $CONVEYOR_BRIEFS/plan, a Markdown file with a
-# `## Cause` (or `## Design`), a `## Invariants` and a `## Tests` section, each of them holding at least 20 characters
+# `## Cause` (or `## Design`), a `## Invariants`, a `## Reuse` and a `## Tests` section, each of them holding at least 20 characters
 # that are not white space or a placeholder line (one that starts with TODO, TBD, FIXME or XXX, with or without
 # emphasis or code marks, or is only `...`, `<...>`, `[...]` or a fence). Unset, empty or 0, it lets every call
 # through; any other value is refused. It changes no tool list (--tools, --disallowedTools), so the session's prompt
@@ -32,7 +32,7 @@ esac
 hook_payload_loaded 2>/dev/null || block "could not load conveyor/guards/lib/edit-payload.sh, so it cannot read the paths of this call. Restore that file and retry."
 . "${BASH_SOURCE[0]%/*}/../lib/portable.sh" 2>/dev/null
 . "${BASH_SOURCE[0]%/*}/../lib/issueform.sh" 2>/dev/null
-type p_realpath p_fdis unfenced > /dev/null 2>&1 \
+type p_realpath p_fdis unfenced plansections > /dev/null 2>&1 \
   || block "could not load conveyor/lib/portable.sh or conveyor/lib/issueform.sh, so it cannot resolve a path or read the plan. Restore those files and retry."
 
 P64=$(hook_edit_paths "$INPUT") \
@@ -58,7 +58,7 @@ done <<<"$P64"
 [ -n "$first" ] || exit 0
 [ -n "$PLAN" ] || block "CONVEYOR_PLAN_REQUIRED=1 but CONVEYOR_BRIEFS is not set, so there is no plan file to read."
 
-need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '## Invariants' and a '## Tests' section, each with at least 20 characters of real content (spaces do not count)."
+need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '## Invariants', a '## Reuse' and a '## Tests' section, each with at least 20 characters of real content (spaces do not count)."
 { exec 3< "$PLAN"; } 2>/dev/null || block "there is no plan yet, so $first may not be written. $need"
 # Each check of the plan is made after the open, on what was opened: the descriptor is the file now at the plan's path
 # (p_fdis), which is no link and still resolves to itself. A check before the open would let a link put in the plan's
@@ -67,45 +67,36 @@ need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '#
   || block "$PLAN is a link, is not a plain file inside $BR, or changed after it was opened. $need"
 TEXT=$(cat <&3)
 exec 3<&-
-# With mark 1 the fence reader keeps each line (so line numbers hold): \001 before a line in a fenced block, \002
-# before its opening fence.
-MARKED=$(unfenced 0 '' "$TEXT" 1) || block "$PLAN cannot be read: $(unfenced 0 '' "$TEXT")" "$need"
-
-RE_HEAD='^ {0,3}##?([[:space:]]|$)' RE_NEED='^ {0,3}##[[:space:]]+([0-9]+\.[[:space:]]+)?(Cause|Design|Invariants|Tests):?[[:space:]]*$'
+# Shared heading parser (plansections(), conveyor/lib/issueform.sh) keeps unfenced()'s \001/\002 markers so fenced
+# lines still count as real content while opening fences (\002) and headings inside fences do not.
+declare -A PLAN_AT=() PLAN_BODY=() FILL=()
+PLAN_ERR=''
+plansections "$TEXT" '' 1 || block "$PLAN $PLAN_ERR" "$need"
 # A placeholder line, after any list mark and any emphasis or code marks (*, _, `, ~; compared in lower case): one that
 # starts with a placeholder word (closing marks after it allowed), or holds only an ellipsis, a <...> or [...]
 # stand-in, or a fence (a block's closing fence, which the reader leaves unmarked).
 RE_STUB='^[[:space:]]*([-*+]|[0-9]+[.)])?[[:space:]]*[*_`~]*((todo|tbd|fixme|xxx)[*_`~]*([^[:alnum:]_].*)?|n/a|\.\.\.|…|<[^>]*>|\[[^]]*\]|[`~]+)?[.:]?[[:space:]]*$'
-declare -A AT=() FILL=()
-sec='' ln=0
-while IFS= read -r line; do
-  ln=$((ln + 1))
-  case $line in
-    $'\002'*) continue ;;
-    $'\001'*) line=${line#$'\001'} ;;
-    *)
-      if [[ $line =~ $RE_HEAD ]]; then
-        sec=''
-        if [[ $line =~ $RE_NEED ]]; then
-          sec=${BASH_REMATCH[2]}
-          [ -z "${AT[$sec]:-}" ] || block "$PLAN line $ln: a second '## $sec' heading (the first is on line ${AT[$sec]}); keep one of each."
-          AT[$sec]=$ln FILL[$sec]=0
-        fi
-        continue
-      fi ;;
-  esac
-  [ -n "$sec" ] || continue
-  [[ ${line,,} =~ $RE_STUB ]] && continue
-  r=${line//[[:space:]]/}
-  FILL[$sec]=$((FILL[$sec] + ${#r}))
-done <<<"$MARKED"
+for s in Cause Design Invariants Reuse Tests; do
+  [ -n "${PLAN_AT[$s]:-}" ] || continue
+  FILL[$s]=0
+  while IFS= read -r line; do
+    case $line in
+      $'\002'*) continue ;;
+      $'\001'*) line=${line#$'\001'} ;;
+    esac
+    [[ ${line,,} =~ $RE_STUB ]] && continue
+    r=${line//[[:space:]]/}
+    FILL[$s]=$((FILL[$s] + ${#r}))
+  done <<<"${PLAN_BODY[$s]}"
+done
 
 bad=()
-[ -n "${AT[Cause]:-}${AT[Design]:-}" ] || bad+=("no '## Cause' or '## Design' heading")
-[ -n "${AT[Invariants]:-}" ] || bad+=("no '## Invariants' heading")
-[ -n "${AT[Tests]:-}" ] || bad+=("no '## Tests' heading")
-for s in Cause Design Invariants Tests; do
-  [ -z "${AT[$s]:-}" ] || [ "${FILL[$s]}" -ge 20 ] || bad+=("line ${AT[$s]}: '## $s' holds ${FILL[$s]} characters of real content, under 20")
+[ -n "${PLAN_AT[Cause]:-}${PLAN_AT[Design]:-}" ] || bad+=("no '## Cause' or '## Design' heading")
+[ -n "${PLAN_AT[Invariants]:-}" ] || bad+=("no '## Invariants' heading")
+[ -n "${PLAN_AT[Reuse]:-}" ] || bad+=("no '## Reuse' heading")
+[ -n "${PLAN_AT[Tests]:-}" ] || bad+=("no '## Tests' heading")
+for s in Cause Design Invariants Reuse Tests; do
+  [ -z "${PLAN_AT[$s]:-}" ] || [ "${FILL[$s]}" -ge 20 ] || bad+=("line ${PLAN_AT[$s]}: '## $s' holds ${FILL[$s]} characters of real content, under 20")
 done
 [ "${#bad[@]}" = 0 ] && exit 0
 block "$PLAN is not a full plan yet, so $first may not be written:" "${bad[@]/#/  - }" "$need"

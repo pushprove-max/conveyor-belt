@@ -47,6 +47,9 @@ leanprompt() { # <prompt> <card>
   r=$(cardrulesout "$r") || { printf '%s\n' "$r"; return 1; }
   printf '%s' "$h$r$m${1#*"$m"}"
 }
+# Bound the total --append-system-prompt argv argument safely below Linux MAX_ARG_STRLEN (128 KiB) and macOS ARG_MAX.
+SYSRULES_MAX=65536
+syssize() { local LC_ALL=C; (( ${#1} <= SYSRULES_MAX )); }
 # Prepare session1's arguments before it checks whether the fix can resume the build.
 # A lean session replaces the rules in both the prompt and the card prompt used by fixwarm.
 buildargs() { # <agent> <session1 arguments...>
@@ -62,7 +65,15 @@ buildargs() { # <agent> <session1 arguments...>
     claudedyn
     if [ "$CONVEYOR_CLAUDEAPPEND" = 1 ]; then
       SYSRULES=$(sysrules) || { echo "$SYSRULES"; return 1; }
-      BUILDARGS[1]=${2#"$SYSRULES"$'\n\n'}
+      if [[ $2 == $'# Rules\n\n'* ]]; then
+        if syssize "$SYSRULES" && [[ $2 == "$SYSRULES"$'\n\n'* ]]; then
+          BUILDARGS[1]=${2#"$SYSRULES"$'\n\n'}
+        else
+          SYSRULES=''
+        fi
+      elif [ -z "${ASKRESUME:-}" ] || ! syssize "$SYSRULES"; then
+        SYSRULES=''
+      fi
     fi
   fi
 }

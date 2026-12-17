@@ -24,6 +24,14 @@ pl_wait() {
 pl_draft() {
   { printf 'The plan and its issues.\n```plan\n'; cat "$T/$CASE/plan.md"; printf '```\n\n```issues\n%s\n```\n' "$1"; } > "${2:-$STUB/pl-answer}" || fail "the answer could not be written"
 }
+# Lightweight valid bare plan for non-runner CRUD cases (no filing artifacts, no review rounds, no jq start).
+pl_bare() {
+  setup '[]'
+  PFID=0123456789ab
+  mkdir -p "$ST/plans/$PFID" && chmod 700 "$ST/plans" "$ST/plans/$PFID" \
+    && printf '%s\n' '{"id":"0123456789ab","planRev":0,"cli":"claude","model":"claude-sonnet-5-5","effort":"high","planusd":5,"state":"done","run":1,"pid":null,"pstart":null,"created":"2026-12-01T00:00:00Z","updated":"2026-12-01T00:00:00Z","reason":null}' > "$ST/plans/$PFID/plan.json" \
+    || fail "the bare plan could not be written"
+}
 
 # The hostless setup of a plan case: a main with no issue and no host file (avoiding loop state-dir and keeping the
 # slot Zygote active for cases that do not test account routing), and one stand-in for the four CLIs (claude, codex,

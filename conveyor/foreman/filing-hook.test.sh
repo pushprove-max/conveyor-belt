@@ -244,7 +244,7 @@ plancase() {
   LAUNCHER=$T/data/conveyor/foreman.sh
   mkdir -p "$T/plans" && printf '# Plan\n## Done when\n- The list loads.\n**Done when:** the page shows.\n' > "$T/plans/plan.md" \
     && printf '## Cause\nThe list is slow.\nBenefit: the list loads fast.\n## Done when\n- The list loads in one second.\n' > "$M/feat.md" \
-    && printf '## What happens now\nThe list is empty.\n## Cause\nThe file is never read.\nBenefit: the list shows.\n## Done when\n- The list shows.\n' > "$M/fix.md" \
+    && printf '## What happens now\nThe list is empty.\n## Cause\nThe file is never loaded.\nBenefit: the list shows.\n## Done when\n- The list shows.\n' > "$M/fix.md" \
     || fail "the plan fixture was not made"
   FEAT=$(cat "$M/feat.md") FIX=$(cat "$M/fix.md") TR=$T/t.jsonl
   : > "$TR"

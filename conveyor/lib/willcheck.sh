@@ -9,7 +9,8 @@
 #   WILLCHECK_RULES names, read from there and never copied). An item is named by its number, never by a part of its
 #   text: its whole text is in the issue part of the same prompt, and the rules alone keep the section short. An item
 #   that names a test is of the kind test; else one that names docs, a README or a comment is of the kind docs; else of
-#   the kind behaviour.
+#   the kind behaviour. When at least one behaviour item exists, the reuse rule (REUSECHECK, also read from REVIEWT via
+#   reviewrule(), never copied) is appended as `- reuse: <rule>`.
 # - up to WILLCHECK_TOP review findings that were accepted (on the judge's accepted list; or a [P<n>] line of a review
 #   the judge made no ruling on (no judge record, or one with no accepted list: a failed judge) and did not decline; a
 #   reused review, which runs no judge, gives none, as the review it reuses does) in the last WILLCHECK_DAYS days
@@ -64,7 +65,8 @@ WILLCHECK_PATTERNS='['"$PSSTOREONE"'] | if . == [] then error("it is not one obj
 # colon, its <spine> place filled with SPINEBRIEF when names() set SPINE (lib/spine.sh); fails when REVIEWT has no such
 # bullet.
 reviewrule() { # <start>
-  awk -v p="$1" 'index($0, "- " p) == 1 { r = substr($0, 3); if (p ~ /:$/) r = substr(r, length(p) + 2); on = 1; next }
+  P=$1 awk 'BEGIN { p = ENVIRON["P"] }
+    index($0, "- " p) == 1 { r = substr($0, 3); if (p ~ /:$/) r = substr(r, length(p) + 2); on = 1; next }
     on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"${REVIEWT//'<spine>'/"${SPINE:+ $SPINEBRIEF}"}"
 }
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
@@ -89,6 +91,9 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
       || { echo "willcheck: the review prompt has no bullet that starts with \"$s\"" >&2; return 1; }
     rules=$(jq -c --arg k "$k" --arg r "$r" '. + {($k): $r}' <<<"$rules")
   done
+  [ -n "${REUSECHECK:-}" ] && r=$(reviewrule "$REUSECHECK") \
+    || { echo "willcheck: the review prompt has no reuse bullet" >&2; return 1; }
+  rules=$(jq -c --arg r "$r" '. + {reuse: $r}' <<<"$rules")
   now=${CONVEYOR_NOW:-$(date +%s)}; m=$(jq -rn --argjson t "$now" --argjson d "$WILLCHECK_DAYS" '$t - $d * 86400 | strftime("%Y-%m")') || return 1
   # The lock is held only for the reads: its subshell ends, and frees it, before the filter below runs. Its first line
   # is the clock as the lock was taken, so the wait for the lock (t0 to t1) and the scan (t1 to t2) are timed apart.
@@ -122,13 +127,14 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     | ([$dw[].k] | uniq) as $kinds
     | ([$head]
        + (if $dw == [] then [] else
-           ["The review holds each line of the issue'"'"'s Done when (D1 is its first line) to the reviewer'"'"'s rule for its kind, as the review prompt words it:"]
-           + [$kinds[] as $k | "- \([$dw[] | select(.k == $k) | "D\(.n)"] | join(", ")) (\($k)): \($rules[$k])"] end)) as $fixed
+           ["Done when (D1 first):"]
+           + [$kinds[] as $k | "- \([$dw[] | select(.k == $k) | "D\(.n)"] | join(", ")) (\($k)): \($rules[$k])"]
+           + (if any($kinds[]; . == "behaviour") then ["- reuse: \($rules.reuse)"] else [] end) end)) as $fixed
     | ($fixed | join("\n") | length) as $used
-    | (if $own == [] and $pats == [] then "Review findings accepted in the last \($days) days on the files this issue names, newest first:"
-       elif $pats == [] then "This review'"'"'s findings first, then review findings accepted in the last \($days) days on the files this issue names, newest first:"
-       elif $own == [] then "Active bug patterns of the files this issue names first, then review findings accepted in the last \($days) days on those files, newest first:"
-       else "This review'"'"'s findings first, then active bug patterns of the files this issue names, then review findings accepted in the last \($days) days on those files, newest first:" end) as $fh
+    | (if $own == [] and $pats == [] then "Accepted findings (\($days)d):"
+       elif $pats == [] then "This review, then accepted findings (\($days)d):"
+       elif $own == [] then "Active patterns, then accepted findings (\($days)d):"
+       else "This review, active patterns, then accepted findings (\($days)d):" end) as $fh
     | (reduce $found[] as $f ({n: ($used + 1 + ($fh | length)), l: [], full: false};
         if .full or .n + 1 + ($f | length) >= $max then .full = true else .n += 1 + ($f | length) | .l += [$f] end) | .l) as $fl
     | if $dw == [] and $fl == [] then empty

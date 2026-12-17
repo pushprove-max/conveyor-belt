@@ -687,8 +687,8 @@ body and name the line. Put that text in backticks or take it out. A fenced `# D
 the start of a line is refused as a second `Done when` heading when it changes the items read, for example before the
 section or before one of its bullets. If the items match the real section's, it passes. A code block in the
 `## Done when` section that changes its items is
-refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
-a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
+refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing or too short: a `## Cause` section with at least 20 real characters in
+a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section with at least 20 real characters when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
 body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls, and,
 when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
@@ -714,8 +714,11 @@ use: write the body to a temporary file, then run `gh issue create --title '<tit
 reads the body file as `check-issue` does, with the same limits. A relative path is read from the folder the command
 runs in.
 
-The Foreman files a fix issue only with a `## Cause` section. A fix issue is one with a `## What happens now` section
-or the `bug` label. If the section is missing, the filing command does not run, and the Foreman is told what the
+The Foreman files a fix issue only with a `## Cause` section that holds at least 20 characters of real content. Spaces,
+placeholder lines (`TODO`, `TBD`, `FIXME`, `XXX`, `N/A`, `...`, `<...>` or `[...]`) and filing metadata lines
+(`Benefit:`, `Guards:`, `Depends on:`, `Labels:`, `Mockup lines:`, `Plan:` or `Release fix:`) do not count. A fix issue
+is one with a `## What happens now` section or the `bug` label. If the section is missing or holds fewer than 20 real
+characters, the filing command does not run, and the Foreman is told what the
 section must hold: where the bad data or behaviour comes from and why it is there at all, a place in the code that
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
 When the check cannot read the body file, the filing command does not run, and the Foreman is told the path of that
@@ -725,12 +728,13 @@ command again; if it fails again, tell the owner.
 The check also covers `foreman.sh ask <project> testissue`. An issue for new work that you ordered, with neither the
 section nor the label, is not checked, and nor is an issue that the engine files itself, such as a follow-up.
 
-The Foreman also files an issue with a `## What to build` section only with a `## Design` section, for a fix issue and
-for new work. If the section is missing, the filing command does not run. The Foreman is told that the section must
-decide what `## What to build` leaves open: where each new piece of data is kept (the file or record) and its key, each
-limit as a number with its unit, the one place that reads it, and each choice made where the text says "for example" or
-"A or B". A fix issue with neither `## Cause` nor `## Design` is refused for the missing `## Cause` first. The text of
-the section is not judged.
+The Foreman also files an issue with a `## What to build` section only with a `## Design` section that holds at least 20
+characters of real content, for a fix issue and for new work. The same space, placeholder and metadata exclusions apply.
+If the section is missing or holds fewer than 20 real characters, the filing command does not run. The Foreman is told
+that the section must decide what `## What to build` leaves open: where each new piece of data is kept (the file or
+record) and its key, each limit as a number with its unit, the one place that reads it, and each choice made where the
+text says "for example" or "A or B". A fix issue with neither `## Cause` nor `## Design` is refused for `## Cause`
+first.
 
 A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
 `docs/`, `README`, `.md`, `brief`, `guide`, `help text` or `says`, and has a word such as `no`, `never`, `only`, `every`,

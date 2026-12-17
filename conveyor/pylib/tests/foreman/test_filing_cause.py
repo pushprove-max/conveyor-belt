@@ -395,7 +395,7 @@ class FencedDoneWhen(Base):
         # Each check is also asserted to read the body by common.sections (a spy on it): a check with a section reader
         # of its own fails there, even where its result agrees on this body. filing_target reads the command alone, so
         # it reads no section and its record is the same whatever the body holds.
-        body = ("## Cause\nThe cache is stale.\n## Design\nKept in notes.json.\nBenefit: the row shows.\n"
+        body = ("## Cause\nThe cached row stays stale.\n## Design\nKept in notes.json under rows.\nBenefit: the row shows.\n"
                 "```\n## Done when\n- docs/x.md says no tests run\n```")
         seen, real = [], common.sections
 
@@ -445,7 +445,7 @@ class FencedDoneWhen(Base):
         # Bug caught: the hook's Done-when check (issue_no_donewhen) gave issueform's generic "add the section" text for
         # a body with two Done-when headings, dropping the ISSUEFORM_TWICE text that names their lines, which
         # check-issue gives for the same body: the Foreman was told to add a section the body already has.
-        body = ("## Cause\nThe cache is stale.\nBenefit: the row shows.\n## Done when\n- The row shows.\n"
+        body = ("## Cause\nThe cached row stays stale.\nBenefit: the row shows.\n## Done when\n- The row shows.\n"
                 "## Done when\n- The list shows.\n")
         self.write(self.tmp + "/b.md", body)
         cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
@@ -460,7 +460,7 @@ class FencedDoneWhen(Base):
         # Bug caught too (review E4): with a fenced Done-when section before the real one, the reading up to `### Notes`
         # found `- x` in both, so the hook passed a body whose items DONEWHEN reads from the fenced section.
         # The first two bodies go through the filing hook itself, the caller a filing meets.
-        head = "## Cause\nThe cache is stale.\nBenefit: the row shows.\n"
+        head = "## Cause\nThe cached row stays stale.\nBenefit: the row shows.\n"
         for body, want in ((head + "## Done when\n- x\n```\n## Example\n```\n### Notes\n- y\n", ""),
                            (head + "~~~\n## Done when\n- x\n~~~\n## Done when\n- x\n### Notes\n- y\n",
                             filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "5, 8"))):
@@ -475,10 +475,133 @@ class FencedDoneWhen(Base):
         # Bug caught: a bullet `- <no-break space>` counted as text, so the hook passed a Done-when section with no
         # item DONEWHEN reads, a fenced `## Example`, `### Notes` and `- y` after it too. Through the filing hook;
         # IssueformTwin holds gh_write's issueform to the same verdict on this body.
-        body = "## Cause\nThe cache is stale.\nBenefit: the row shows.\n## Done when\n- \xa0\n```\n## Example\n```\n### Notes\n- y\n"
+        body = "## Cause\nThe cached row stays stale.\nBenefit: the row shows.\n## Done when\n- \xa0\n```\n## Example\n```\n### Notes\n- y\n"
         self.write(self.tmp + "/b.md", body)
         cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
         self.assertEqual(filing_cause.verdict(self.read(cmd)), filing_donewhen.ISSUEFORM_WHY, f"the hook's verdict of {body!r}")
+
+
+class SectionContent(Base):
+    """## Cause and ## Design must hold at least 20 real characters, excluding whitespace, metadata and placeholders."""
+
+    @staticmethod
+    def fix_body(cause_block):
+        return (f"## What happens now\nThe pane shows no board.\n{cause_block}"
+                "Benefit: the pane shows the board in the live case.\n## Done when\n- A test shows the board.\n")
+
+    @staticmethod
+    def build_body(design_block):
+        return (f"## What to build\nAdd a button to reload the list.\n{design_block}"
+                "Benefit: the owner can reload the list.\n## Done when\n- A test reloads the list.\n")
+
+    def verdict_of(self, body, extra=""):
+        self.write(self.tmp + "/sec.md", body)
+        cmd = f"gh issue create --title t{extra} --body-file {self.tmp}/sec.md"
+        return filing_cause.verdict(self.read(cmd))
+
+    def test_cause_missing_empty_metadata_length_placeholders_and_fenced(self):
+        # Bug caught: issue_no_cause only checked heading presence (has_heading), so empty, metadata-only,
+        # short (< 20 chars), placeholder (TODO/TBD/...), and fenced-heading ## Cause sections passed filing checks.
+        self.assertIn("20 characters", filing_cause.NO_CAUSE)
+        refused = (
+            ("missing", ""),
+            ("empty", "## Cause\n\n"),
+            ("spaces-only", "## Cause\n   \t \xa0  \n"),
+            ("metadata-only", ("## Cause\nBenefit: fixes the broken dashboard panel.\nGuards: blocks regressions.\n"
+                               "Depends on: #1234\nLabels: bug, area:foreman\nRelease fix: 1.0.0\n")),
+            ("19-chars", f"## Cause\n{'a' * 19}\n"),
+            ("19-chars-plus-spaces-and-meta", f"## Cause\n{'a' * 10}   {'b' * 9}\nGuards: long guard text here.\n"),
+            ("todo", "## Cause\nTODO\n"),
+            ("todo-long", "## Cause\n- **TODO:** fill in the root cause later\n"),
+            ("tbd", "## Cause\nTBD — investigate why this fails\n"),
+            ("fixme", "## Cause\nFIXME: trace the stale reader\n"),
+            ("xxx", "## Cause\nXXX replace this stub before filing\n"),
+            ("na", "## Cause\n- **N/A**.\n"),
+            ("ellipsis", "## Cause\n...\n"),
+            ("many-dots", "## Cause\n........................\n"),
+            ("angle-placeholder", "## Cause\n<...>\n"),
+            ("backtick-angle-placeholder", "## Cause\n`<explain the root cause here>`\n"),
+            ("bracket-placeholder", "## Cause\n[describe why the bug happens]\n"),
+            ("fenced-heading", "```\n## Cause\nThe file is never trimmed when rotated.\n```\n"),
+            ("fenced-content-only", "## Cause\n```\nThe file is never trimmed when rotated.\n```\n"),
+            ("wrong-case-heading", "## cause\nThe file is never trimmed when rotated.\n"),
+            ("numbered-heading", "## 1. Cause\nThe file is never trimmed when rotated.\n"),
+            ("colon-heading", "## Cause:\nThe file is never trimmed when rotated.\n"),
+        )
+        for name, block in refused:
+            with self.subTest(case=name):
+                body = self.fix_body(block)
+                self.assertTrue(filing_cause.issue_no_cause(common.unfenced(body), False), name)
+                self.assertEqual(self.verdict_of(body), filing_cause.NO_CAUSE, name)
+                self.assertEqual(check_issue.check(body, "fix"), [filing_cause.NO_CAUSE.removeprefix("Not run: ")], name)
+        passed = (
+            ("20-chars", f"## Cause\n{'a' * 20}\n"),
+            ("20-chars-split", f"## Cause\n{'a' * 10}  \n{'b' * 10}\n"),
+            ("real-prose-with-todo-word", "## Cause\nTodos are kept in state.json.\n"),
+            ("real-prose-with-na-prefix", "## Cause\nN/A values stay cached on reload.\n"),
+            ("real-prose-plus-meta", "## Cause\nThe file is never trimmed.\nDepends on: #12\n"),
+        )
+        for name, block in passed:
+            with self.subTest(case=name):
+                body = self.fix_body(block)
+                self.assertFalse(filing_cause.issue_no_cause(common.unfenced(body), False), name)
+                self.assertEqual(self.verdict_of(body), "", name)
+                self.assertEqual(check_issue.check(body, "fix"), [], name)
+        # Mockup lines: metadata alone in ## Cause also counts as 0 real chars.
+        self.assertTrue(filing_cause.issue_no_cause("## What happens now\nBroken.\n## Cause\nMockup lines: M1-10\n", False))
+        # Applicability preserved: non-fix body without ## What happens now needs no ## Cause; --label bug does.
+        feat = "Benefit: adds a feature.\n## Done when\n- A test shows it.\n"
+        self.assertEqual(self.verdict_of(feat), "")
+        self.assertEqual(self.verdict_of(feat, " --label bug"), filing_cause.NO_CAUSE)
+
+    def test_design_missing_empty_metadata_length_placeholders_and_fenced(self):
+        # Bug caught: issue_no_design only checked heading presence (has_heading), so empty, metadata-only,
+        # short (< 20 chars), placeholder (TODO/TBD/...), and fenced-heading ## Design sections passed filing checks.
+        self.assertIn("20 characters", filing_cause.NO_DESIGN)
+        refused = (
+            ("missing", ""),
+            ("empty", "## Design\n\n"),
+            ("spaces-only", "## Design\n   \t \xa0  \n"),
+            ("metadata-only", ("## Design\nBenefit: makes reloads explicit.\nGuards: keeps data fresh.\n"
+                               "Depends on: #1234\nLabels: area:foreman\n")),
+            ("19-chars", f"## Design\n{'a' * 19}\n"),
+            ("19-chars-plus-stub", f"## Design\n{'a' * 19}\nTODO: pick storage key later\n"),
+            ("todo", "## Design\nTODO\n"),
+            ("tbd", "## Design\nTBD: decide where the state lives\n"),
+            ("fixme", "## Design\nFIXME: pick the single reader\n"),
+            ("xxx", "## Design\nXXX fill in design choices here\n"),
+            ("na", "## Design\nN/A\n"),
+            ("ellipsis", "## Design\n...\n"),
+            ("unicode-ellipsis", "## Design\n…\n"),
+            ("angle-placeholder", "## Design\n<...>\n"),
+            ("backtick-angle-placeholder", "## Design\n`<specify the file and key here>`\n"),
+            ("bracket-placeholder", "## Design\n[describe the single reader here]\n"),
+            ("fenced-heading", "```\n## Design\nStore the state in notes.json under rows.\n```\n"),
+            ("wrong-case-heading", "## design\nStore the state in notes.json under rows.\n"),
+            ("numbered-heading", "## 1. Design\nStore the state in notes.json under rows.\n"),
+            ("colon-heading", "## Design:\nStore the state in notes.json under rows.\n"),
+        )
+        for name, block in refused:
+            with self.subTest(case=name):
+                body = self.build_body(block)
+                self.assertTrue(filing_cause.issue_no_design(common.unfenced(body)), name)
+                self.assertEqual(self.verdict_of(body), filing_cause.NO_DESIGN, name)
+                self.assertEqual(check_issue.check(body, "feat"), [filing_cause.NO_DESIGN.removeprefix("Not run: ")], name)
+        passed = (
+            ("20-chars", f"## Design\n{'a' * 20}\n"),
+            ("20-chars-split", f"## Design\n{'a' * 11}\n{'b' * 9}\n"),
+            ("real-prose-with-meta", "## Design\nStore the state in notes.json.\nLabels: area:foreman\n"),
+        )
+        for name, block in passed:
+            with self.subTest(case=name):
+                body = self.build_body(block)
+                self.assertFalse(filing_cause.issue_no_design(common.unfenced(body)), name)
+                self.assertEqual(self.verdict_of(body), "", name)
+                self.assertEqual(check_issue.check(body, "feat"), [], name)
+        # Applicability preserved: body without ## What to build needs no ## Design even if ## Design is empty.
+        plain = "## Design\nTODO\nBenefit: keeps docs current.\n## Done when\n- A test checks docs.\n"
+        self.assertFalse(filing_cause.issue_no_design(common.unfenced(plain)))
+        self.assertEqual(self.verdict_of(plain), "")
 
 
 class IssueformTwin(unittest.TestCase):

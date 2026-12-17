@@ -122,3 +122,150 @@ t_rulingtreenearby() {
   grep -qxF '    2: f2' <<<"$got" \
     || fail "earliest exact ruling at f.txt:2 from review 1 was not preserved when review 2 ruled f.txt:2 again: $(cat "$T/$CASE/earliest")"
 }
+
+# Bug it catches (#3659): judgeprompt() and HARMRULE omitted SSOT duplication from harm, kept REUSECHECK at P2, and
+# told judges to decline repeated findings made untrue by a fix with `other` (refused at P1 by JUDGELIMITS).
+t_reuseprompt() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'judgeprompt "[]" > "$T/$CASE/jp" && healsprompt > "$T/$CASE/hp" && printf "%s" "$REUSECHECK" > "$T/$CASE/rc"'
+  [ "$RC" = 0 ] || fail "judgeprompt or healsprompt failed: $(cat "$T/$CASE/run.out")"
+  local jp hp rc
+  jp=$(tr '\n' ' ' < "$T/$CASE/jp" | tr -s ' ')
+  hp=$(tr '\n' ' ' < "$T/$CASE/hp" | tr -s ' ')
+  rc=$(tr '\n' ' ' < "$T/$CASE/rc" | tr -s ' ')
+  grep -qF -- "$rc" <<<"$jp" \
+    && grep -qF 'is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract' <<<"$jp" \
+    && grep -qF 'thin wrapper that delegates to the canonical implementation is valid' <<<"$jp" \
+    || fail "judgeprompt() does not carry the single-reader P1/P2 harm REUSECHECK: $jp"
+  grep -qF 'a second copy of an existing helper, parser, formatter, style or fact (never cleanup)' <<<"$jp" \
+    && grep -qF '(never a second copy of an existing helper, parser, formatter, style or fact)' <<<"$jp" \
+    && grep -qF 'a second copy of an existing helper, parser, formatter, style or fact (never cleanup)' <<<"$hp" \
+    || fail "HARMRULE in judgeprompt() or healsprompt() does not classify duplication as harm and never cleanup"
+  grep -qF 'untrue: the reason starts with `claim wrong` and says what the fix changed' <<<"$jp" \
+    && ! grep -qF 'untrue: the reason starts with `other`' <<<"$jp" \
+    || fail "judgeprompt() repeated-finding decline instruction does not use claim wrong: $jp"
+}
+
+# Bug it catches: judged() sweeping an accepted P1 harm finding (round 1) or P2 harm finding (later review) to
+# selfheals.jsonl, or sweeping or dropping either finding when a later review mixes harm (P1 or P2) with P3 cleanup
+# instead of keeping NO-GO and both lines in the fix round. (Prompt P1/P2 harm wording is checked in t_reuseprompt.)
+t_reuseharm() {
+  local dup='[P1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2'
+  local sty='[P2] a.txt:2 copies style token from styles.css:10 with same contract. Proof: a.txt:2'
+  local cln='[P3] a.txt:2 unused local tmp. Proof: a.txt:2' is
+  is=$(issue 8 2026-01-01 P1 area:engine)
+  judging "[$is]"
+  # 1. Accepted P1 harm alone on first review stays NO-GO with harm effect and no round1/list entry.
+  printf '%s\n' "$dup" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: harm: duplicates canonical helper lib/a.sh:10. Cost to every card: none' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted | map([.n, .effect, .round1]) | tojson')" = '[[1,"harm",null]]' ] \
+    && grep -qxF "E1 $dup" "$T/$CASE/cards/c8.fix" && [ ! -s "$ST/selfheals.jsonl" ] \
+    || fail "accepted P1 harm duplication was not kept as NO-GO harm: $(jf 8 .judge) $(jr 8)"
+  jrecord 8; rm -f "$T/$CASE/cards/c8.fix"
+  # 2. Accepted P2 harm style copy on a later review is not swept to selfheals.
+  printf '%s\n' "$sty" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: harm: duplicates canonical style styles.css:10. Cost to every card: none' > "$STUB/judge.2"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted | map([.n, .effect]) | tojson')" = '[[1,"harm"]]' ] \
+    && [ ! -s "$ST/selfheals.jsonl" ] \
+    || fail "accepted P2 harm style copy on later review was swept or lost harm: $(jf 8 .judge) $(jr 8)"
+  rm -f "$T/$CASE/cards/c8.fix"
+  # 3. Mixed P1 harm + P3 cleanup on later review keeps both in the fix round, none on selfheals.
+  printf '%s\n' "$dup" "$cln" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: harm: duplicates canonical helper lib/a.sh:10. Cost to every card: none' \
+    'F2 ACCEPT: cleanup: unused variable changes no behaviour. Cost to every card: none' > "$STUB/judge.3"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted | map(.n) | tojson')" = '[1,2]' ] \
+    && [ "$(jf 8 '.judge.selfheals // [] | length')" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] \
+    && grep -qxF "E1 $dup" "$T/$CASE/cards/c8.fix" && grep -qxF "E2 $cln" "$T/$CASE/cards/c8.fix" \
+    || fail "mixed P1 harm + P3 cleanup swept a finding or dropped one from fix round: $(jf 8 .judge) $(jr 8)"
+  rm -f "$T/$CASE/cards/c8.fix"
+  # 4. Mixed P2 harm style copy + P3 cleanup on later review also keeps both in the fix round.
+  printf '%s\n' "$sty" "$cln" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: harm: duplicates canonical style styles.css:10. Cost to every card: none' \
+    'F2 ACCEPT: cleanup: unused variable changes no behaviour. Cost to every card: none' > "$STUB/judge.4"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted | map(.n) | tojson')" = '[1,2]' ] \
+    && [ "$(jf 8 '.judge.selfheals // [] | length')" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] \
+    && grep -qxF "E1 $sty" "$T/$CASE/cards/c8.fix" && grep -qxF "E2 $cln" "$T/$CASE/cards/c8.fix" \
+    || fail "mixed P2 harm + P3 cleanup swept a finding or dropped one from fix round: $(jf 8 .judge) $(jr 8)"
+}
+
+# Bug it catches: judged() allowing DECLINE: other at P1 or refusing DECLINE: claim wrong on a repeated [P1][E1]
+# finding, or afterreview() failing to end an accepted repeated P1 harm finding as repeat (after=last, hard set,
+# off selfheals.jsonl). (The judge prompt's repeat-decline rule is checked in t_reuseprompt.)
+t_reuserepeat() {
+  local base='[P1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2'
+  local rep='[P1] [E1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2' is
+  is=$(issue 8 2026-01-01 P1 area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1
+  printf '%s\n' "$rep" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 DECLINE: other: the fix now calls lib/a.sh:10' > "$STUB/judge.1"
+  echo 'F1 DECLINE: claim wrong: the fix now calls lib/a.sh:10' > "$STUB/judge.2"
+  echo 'F1 ACCEPT: harm: still duplicates lib/a.sh:10. Cost to every card: none' > "$STUB/judge.3"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review"
+  [ "$(jf 8 .verdict)" = NO-GO ] && [[ "$(jf 8 '.judge.accepted[0].reason')" == 'ruling not allowed at P1 here:'* ]] \
+    || fail "DECLINE: other on repeated P1 was not refused at P1: $(jf 8 .judge)"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review"
+  [ "$(jf 8 .verdict)" = GO ] && [ "$(jf 8 '.judge.accepted | length')" = 0 ] \
+    && [ "$(jf 8 '.judge.declined | map([.n, .kind]) | tojson')" = '[[1,"claim wrong"]]' ] \
+    || fail "DECLINE: claim wrong on repeated P1 did not decline to GO: $(jf 8 .judge) $(jr 8)"
+  mkdir -p "$T/$CASE/cards/c8.rounds" \
+    && jq -cn --arg f "$base" '{id: "E1", round: 1, line: $f, mkey: "x"}' > "$T/$CASE/cards/c8.rounds/findings.jsonl"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=2 rounds=1 \
+    rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1; afterreview; printf "%s\t%s\t%s\n" "$after" "$stop" "$hard"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out" | cut -f1,2)" = "$(printf 'last\trepeat')" ] \
+    && grep -qF 'copies helper foo()' <<<"$(tail -n 1 "$T/$CASE/run.out" | cut -f3)" && [ ! -s "$ST/selfheals.jsonl" ] \
+    || fail "repeated accepted P1 harm duplication did not end as repeat with hard set: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: afterreview() on a cold build session (fixcanresume fails) ending an accepted P1 harm finding as
+# new-p2 instead of starting a fix round (after=fix), or starting a fix round for an accepted P2 harm finding instead
+# of stopping as new-p2 (after=last). (The P1/P2 prompt ratings of copies are checked in t_reviewprompt and t_reuseprompt.)
+t_reusecold() {
+  local dup='[P1] a.txt:2 copies helper foo() from lib/a.sh:10 with same contract. Proof: a.txt:2'
+  local sty='[P2] a.txt:2 copies style token from styles.css:10 with same contract. Proof: a.txt:2' is
+  is=$(issue 8 2026-01-01 P1 area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  printf '%s\n' "$dup" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: harm: duplicates canonical helper lib/a.sh:10. Cost to every card: none' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=1 rounds=0 \
+    rebased="" tfix="" lfix="" mode="" privfix="" p1fix=""; fixcanresume() { return 1; }; afterreview; printf "%s\t%s\t%s\n" "$after" "$stop" "$p2warm"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'fix\t\t')" ] \
+    || fail "cold session did not get a fix round for P1 harm duplication: $(cat "$T/$CASE/run.out")"
+  printf '%s\n' "$sty" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: harm: duplicates canonical style styles.css:10. Cost to every card: none' > "$STUB/judge.2"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=1 rounds=0 \
+    rebased="" tfix="" lfix="" mode="" privfix="" p1fix=""; fixcanresume() { return 1; }; afterreview; printf "%s\t%s\t%s\n" "$after" "$stop" "$p2warm"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'last\tnew-p2\t')" ] \
+    || fail "cold session did not end as new-p2 for P2 harm style copy: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3662): conveyor/rules/review.md (# every pass) omitted the P1/P2 reuse rule or sibling-reuse check
+# (with its missing-test qualification), so `conveyor.sh wording` generated interactive review wording without SSOT
+# enforcement; or ignored a pack's review.wording override.
+t_wordingreuse() {
+  local mode out
+  setup '[]'
+  for mode in adversarial review; do
+    out=$(loop wording "$mode" 2>&1) || fail "wording $mode failed: $out"
+    grep -qF 'Reuse: search the repo for existing equivalents before approving new helpers.' <<<"$out" \
+      && grep -qF 'is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).' <<<"$out" \
+      && grep -qF 'Sibling reuse: a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.' <<<"$out" \
+      || fail "wording $mode lacks the P1/P2 reuse rule or sibling-reuse check: $out"
+  done
+  printf '# review\nCustom review pass.\n\n# every pass\nCustom every pass.\n' > "$R/custom-review.md"
+  out=$(tuned '.review.wording = "custom-review.md"' loop wording review 2>&1) \
+    || fail "wording review with custom review.wording failed: $out"
+  grep -qxF 'Custom review pass.' <<<"$out" && grep -qxF 'Custom every pass.' <<<"$out" \
+    && ! grep -qF 'Sibling reuse:' <<<"$out" \
+    || fail "pack review.wording override did not replace conveyor/rules/review.md: $out"
+}

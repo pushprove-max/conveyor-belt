@@ -197,6 +197,12 @@ t_buildpromptlean() {
   cmp -s "$T/$CASE/full.settings" "$T/$CASE/lean.settings" || fail "the card settings file differs with buildPrompt lean: $(diff "$T/$CASE/full.settings" "$T/$CASE/lean.settings" | head -n 5)"
   cmp -s "$T/$CASE/full.card" "$T/$CASE/lean.card" || fail "the card prompt a review reads changed with buildPrompt lean"
   [ "$(wc -c < "$SRC/rules/card-lean.md")" -le 2500 ] || fail "card-lean.md is over 2,500 bytes: $(wc -c < "$SRC/rules/card-lean.md")"
+  # Bug it catches (#3662): card-lean.md omitted the reuse rule or dropped required decision/reply markers or one-line Assumed form when tightened to fit 2,500 bytes.
+  grep -qF -- "find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source" "$T/$CASE/lean.brief" \
+    && grep -qF -- 'on one line `Assumed: <the reading>: <why>`' "$T/$CASE/lean.brief" \
+    && grep -qF -- 'WONT-FIX: ' "$T/$CASE/lean.brief" && grep -qF -- 'FILE: ' "$T/$CASE/lean.brief" \
+    && grep -qF -- '`filings`' "$T/$CASE/lean.brief" && grep -qF -- 'DONE-OUTSIDE:' "$T/$CASE/lean.brief" \
+    || fail "the lean build prompt lacks the reuse rule or a required decision/reply marker: $(cat "$T/$CASE/lean.brief")"
   [ "$(wc -c < "$SRC/rules/lean-system.md")" -le 2000 ] || fail "lean-system.md is over 2,000 bytes: $(wc -c < "$SRC/rules/lean-system.md")"
   # Bug it catches too: the keep-warm ping of the lean session (warmping(), lib/claudelast.sh) went with all tools, so
   # it missed that session's prompt cache (the tools are part of its key) and did not keep it warm for the fix.
@@ -321,4 +327,172 @@ t_bpwholerule() {
   [ -s "$g" ] || fail "the command guard $g is not there"
   ! grep -qF 'CONVEYOR_WHOLE=1' "$g" || grep -qF 'Use `CONVEYOR_WHOLE=1` only when needed.' "$SRC/rules/card-core.md" \
     || fail "the guard prints a CONVEYOR_WHOLE=1 command whole, but card-core.md does not say to use it only when needed"
+}
+
+# Bug it catches (#3665): pack.schema.json rejected valid 0-10 relative ruleFiles, lacked default [], or accepted
+# absolute paths, non-strings, empty strings, or > 10 entries.
+t_rulefilesschema() {
+  setup '[]'
+  local base=$R/.conveyor/project.json p=$T/$CASE/p.json out
+  fx_in 'packget ruleFiles f && [ "$f" = "[]" ]'
+  [ "$RC" = 0 ] || fail "omitted ruleFiles did not default to []: $(cat "$T/$CASE/run.out")"
+  jq '.ruleFiles = []' "$base" > "$p" && bash "$SRC/lib/pack.sh" check "$p" >/dev/null 2>&1 || fail "pack.sh check rejected empty ruleFiles"
+  jq '.ruleFiles = ["a.md","b.md","c.md","d.md","e.md","f.md","g.md","h.md","i.md","j.md"]' "$base" > "$p" \
+    && bash "$SRC/lib/pack.sh" check "$p" >/dev/null 2>&1 || fail "pack.sh check rejected 10 relative ruleFiles"
+  jq '.ruleFiles = ["/etc/passwd"]' "$base" > "$p"
+  out=$(bash "$SRC/lib/pack.sh" check "$p" 2>&1) && fail "pack.sh check accepted absolute ruleFiles path"
+  grep -qF '.ruleFiles[0]' <<<"$out" || fail "absolute path error did not name .ruleFiles[0]: $out"
+  jq '.ruleFiles = [123]' "$base" > "$p"
+  out=$(bash "$SRC/lib/pack.sh" check "$p" 2>&1) && fail "pack.sh check accepted non-string ruleFiles entry"
+  grep -qF '.ruleFiles[0]' <<<"$out" || fail "non-string error did not name .ruleFiles[0]: $out"
+  jq '.ruleFiles = [""]' "$base" > "$p"
+  out=$(bash "$SRC/lib/pack.sh" check "$p" 2>&1) && fail "pack.sh check accepted empty string ruleFiles entry"
+  grep -qF '.ruleFiles[0]' <<<"$out" || fail "empty string error did not name .ruleFiles[0]: $out"
+  jq '.ruleFiles = ["a","b","c","d","e","f","g","h","i","j","k"]' "$base" > "$p"
+  out=$(bash "$SRC/lib/pack.sh" check "$p" 2>&1) && fail "pack.sh check accepted 11 ruleFiles entries"
+  grep -qF 'more than 10 items' <<<"$out" || fail "> 10 entries error did not mention limit: $out"
+}
+
+# Bug it catches (#3665): cardstatic() silently skipped or hung on invalid ruleFiles (missing, traversal, empty part,
+# control chars, secret paths, symlink file/dir, FIFO, directory, > 32,768 bytes) instead of failing loud with path and reason.
+t_rulefilesreject() {
+  setup '[]'
+  mkdir -p "$R/docs/adir" "$R/tls" "$R/.ssh" "$R/.config/gh"
+  echo "outside secret" > "$T/$CASE/outside.md"
+  echo "inside" > "$R/docs/ok.md"
+  echo "project rule doc" > "$R/.conveyor/ssot.md"
+  ln -s "$T/$CASE/outside.md" "$R/docs/link.md"
+  ln -s "$T/$CASE" "$R/docs/linkdir"
+  mkfifo "$R/docs/pipe"
+  echo "SECRET=1" > "$R/.env"
+  echo "PRIVATE" > "$R/.ssh/id_rsa"
+  echo "KEY" > "$R/tls/private.key"
+  echo "oauth_token: x" > "$R/.config/gh/hosts.yml"
+  echo "{}" > "$R/settings.json"
+  echo "{}" > "$R/control.json"
+  python3 -c 'import sys; open(sys.argv[1], "wb").write(b"x" * 32768)' "$R/docs/exact.md"
+  python3 -c 'import sys; open(sys.argv[1], "wb").write(b"y" * 32769)' "$R/docs/over.md"
+  echo "z" > "$R/docs/one.md"
+  # .conveyor/ docs stay allowed for project rules; exact 32,768-byte deduplicated ruleFiles must succeed.
+  tune '.ruleFiles = [".conveyor/ssot.md"]'
+  fx_in 'cardstatic'
+  [ "$RC" = 0 ] && grep -qF 'project rule doc' "$T/$CASE/run.out" \
+    || fail ".conveyor/ ruleFile was rejected or omitted: $(cat "$T/$CASE/run.out")"
+  tune '.ruleFiles = ["docs/exact.md", "docs/exact.md"]'
+  fx_in 'cardstatic >/dev/null'
+  [ "$RC" = 0 ] || fail "exact 32,768-byte deduplicated ruleFiles failed: $(cat "$T/$CASE/run.out")"
+  # Check each violation fails loud naming path and reason.
+  local cases=(
+    '["docs/missing.md"]|docs/missing.md|missing'
+    '["../outside.md"]|../outside.md|traversal'
+    '["docs/../ok.md"]|docs/../ok.md|traversal'
+    '["./docs/ok.md"]|./docs/ok.md|traversal'
+    '["docs//ok.md"]|docs//ok.md|empty'
+    '["docs/a\nb.md"]|docs/a\nb.md|control'
+    '["docs/a\u0000b.md"]|docs/a\x00b.md|control'
+    '[".env"]|.env|secret'
+    '[".ssh/id_rsa"]|.ssh/id_rsa|secret'
+    '[".config/gh/hosts.yml"]|.config/gh/hosts.yml|secret'
+    '["settings.json"]|settings.json|secret'
+    '["control.json"]|control.json|secret'
+    '["tls/private.key"]|tls/private.key|secret'
+    '["docs/link.md"]|docs/link.md|symlink'
+    '["docs/linkdir/outside.md"]|docs/linkdir/outside.md|symlink'
+    '["docs/pipe"]|docs/pipe|FIFO'
+    '["docs/adir"]|docs/adir|regular'
+    '["docs/over.md"]|docs/over.md|32768'
+    '["docs/exact.md","docs/one.md"]|docs/one.md|32768'
+  )
+  local c rf wantp wantr out
+  for c in "${cases[@]}"; do
+    IFS='|' read -r rf wantp wantr <<<"$c"
+    tune ".ruleFiles = $rf" || fail "could not set ruleFiles=$rf"
+    fx_in 'cardstatic'
+    out=$(cat "$T/$CASE/run.out")
+    [ "$RC" != 0 ] && [[ $out == *"$wantp"* && $out == *"$wantr"* ]] \
+      || fail "ruleFiles=$rf did not fail naming '$wantp' and '$wantr' (rc=$RC): $out"
+  done
+}
+
+# Bug it catches (#3665): ruleFiles were dropped, duplicated, leaked into lean builds, missing from reviews, not fallen
+# back when static rules exceed SYSRULES_MAX or drift from cardrules(), or failed to invalidate warm Claude hashes.
+t_rulefilesprompt() {
+  bpsetup
+  mkdir -p "$R/docs"
+  printf 'SSOT_ALPHA rule\n' > "$R/docs/alpha.md"
+  printf 'SSOT_BETA rule\n' > "$R/docs/beta.md"
+  tune '.ruleFiles = ["docs/alpha.md", "docs/beta.md", "docs/alpha.md"]'
+  echo 'while [ $# -gt 1 ]; do if [ "$1" = --append-system-prompt ]; then printf "%s" "$2" > "$STUB/system"; break; fi; shift; done' > "$STUB/build"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-rf"}' \
+    '{"type":"assistant","session_id":"s-rf","message":{"model":"m","usage":{"input_tokens":3,"cache_read_input_tokens":50,"cache_creation_input_tokens":7}}}' \
+    '{"type":"result","session_id":"s-rf","is_error":false,"result":"done","usage":{"input_tokens":3,"output_tokens":1}}' > "$STUB/claude-usage"
+  # 1. Ordinary inclusion + deduplication + Claude append + hash invalidation on edit.
+  fx_in 'CONVEYOR_CLAUDEAPPEND=1
+    CARDCTL=$(ctl | jq -c ".buildPrompt = \"full\"")
+    issue=$(cat "$T/$CASE/issue7") vrule="" hdr="header"
+    rules=$(cardrules "$issue") && cardsettings "$FXWT.settings" || exit 3
+    p=$(cardprompt c7 "$hdr" "$rules" "private brief")
+    buildargs claude "$FXWT" "$p" || exit 4
+    sys=$SYSRULES
+    [[ $sys == *"SSOT_ALPHA rule"*"SSOT_BETA rule"* ]] || exit 5
+    [ "$(grep -cF "SSOT_ALPHA rule" <<<"$sys")" = 1 ] || exit 6
+    [[ ${BUILDARGS[1]} != *"SSOT_ALPHA rule"* && ${BUILDARGS[1]} == *"private brief"* ]] || exit 7
+    hash=$(printf "%s" "$sys" | p_sha256)
+    cat "$STUB/claude-usage" > "$FXWT.out"
+    claudelast "$FXWT" claude m "" build "${BUILDARGS[1]}" "" "$(cltools "$FXWT")"
+    jq -e --arg h "$hash" ".sysRulesHash == \$h" "$FXWT.claudelast" >/dev/null || exit 8
+    [[ $(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")") == s-rf ]] || exit 9
+    # Edit ruleFile without switchcode: drift falls back to stdin (no duplicate rules) and warmping/fixresume invalidate.
+    printf "SSOT_ALPHA v2\n" > "$MAIN/docs/alpha.md"
+    ! warmping "$FXWT" || exit 10
+    SYSRULES="" BUILDARGS=()
+    buildargs claude "$FXWT" "$p" || exit 11
+    [ -z "$SYSRULES" ] && [[ ${BUILDARGS[1]} == *"SSOT_ALPHA rule"* && ${BUILDARGS[1]} != *"SSOT_ALPHA v2"* ]] || exit 12
+    [ -z "$(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")")" ] || exit 13
+    # After switchcode + newtexts, SYSRULES gets v2 and warm session stays invalidated.
+    RAN=old OWN=1; noengine() { return 0; }; echo "{\"pid\":$$,\"commit\":\"new\"}" > "$SAYS"
+    switchcode c7 fix && newtexts p || exit 14
+    SYSRULES="" BUILDARGS=()
+    buildargs claude "$FXWT" "$p" && [[ $SYSRULES == *"SSOT_ALPHA v2"* && ${BUILDARGS[1]} != *"SSOT_ALPHA v2"* ]] || exit 15
+    [ -z "$(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")")" ] || exit 16
+    # 2. Fallback when total assembled static rules exceed SYSRULES_MAX: stays in stdin, no --append-system-prompt.
+    SYSRULES_MAX=100 SYSRULES="" BUILDARGS=()
+    buildargs claude "$FXWT" "$p" || exit 17
+    [ -z "$SYSRULES" ] && [[ ${BUILDARGS[1]} == *"SSOT_ALPHA v2"* ]] || exit 18
+    jq -e ".sysRulesHash == null" <<<"$(cltools "$FXWT")" >/dev/null || exit 19
+    # 3. Lean exclusion: lean builder omits ruleFiles and --append-system-prompt, while review card prompt keeps them.
+    CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"")
+    SYSRULES_MAX=65536 SYSRULES="" BUILDLEAN="" LEANSYS="" BUILDARGS=()
+    buildargs claude "$FXWT" "$p" || exit 20
+    [ "$BUILDLEAN" = 1 ] && [ -z "$SYSRULES" ] && [ -n "$LEANSYS" ] || exit 21
+    [[ ${BUILDARGS[1]} != *"SSOT_ALPHA"* && ${BUILDARGS[1]} == *"private brief"* ]] || exit 22
+    [[ $p == *"SSOT_ALPHA v2"* ]] || exit 23'
+  [ "$RC" = 0 ] || fail "ruleFiles prompt/fallback/lean/hash check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3665): agentfiles() failed to mention ruleFiles when card-rules.md was absent and ruleFiles was
+# empty, printed the note when card-rules.md existed or ruleFiles was set, or falsely claimed ruleFiles was empty when
+# the pack failed validation.
+t_rulefilesagent() {
+  setup '[]'
+  rm -f "$R/.conveyor/card-rules.md"
+  fx_in '. "$HERE/lib/setup.sh" && agentfiles'
+  grep -qF 'card-rules.md and ruleFiles' "$T/$CASE/run.out" \
+    || fail "agentfiles() omitted note when card-rules.md absent and ruleFiles empty: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$R/docs" && echo "rule" > "$R/docs/ssot.md"
+  tune '.ruleFiles = ["docs/ssot.md"]'
+  fx_in '. "$HERE/lib/setup.sh" && agentfiles'
+  ! grep -qF 'ruleFiles is empty' "$T/$CASE/run.out" \
+    || fail "agentfiles() printed empty-ruleFiles note when ruleFiles is set: $(cat "$T/$CASE/run.out")"
+  # Bug caught (E2): an unreadable/invalid pack must not print the false "ruleFiles is empty" note.
+  cp "$R/.conveyor/project.json" "$T/$CASE/good.json"
+  fx_in 'jq ".bogusField = 1" "$PACK" > "$PACK.tmp" && mv "$PACK.tmp" "$PACK" && . "$HERE/lib/setup.sh" && agentfiles'
+  ! grep -qF 'ruleFiles is empty' "$T/$CASE/run.out" && grep -qF 'not checked: ruleFiles' "$T/$CASE/run.out" \
+    || fail "agentfiles() hid pack read failure behind an empty-ruleFiles note: $(cat "$T/$CASE/run.out")"
+  mv "$T/$CASE/good.json" "$R/.conveyor/project.json"
+  tune '.ruleFiles = []'
+  echo "pack rule" > "$R/.conveyor/card-rules.md"
+  fx_in '. "$HERE/lib/setup.sh" && agentfiles'
+  ! grep -qF 'no .conveyor/card-rules.md' "$T/$CASE/run.out" \
+    || fail "agentfiles() printed missing card-rules note when card-rules.md exists: $(cat "$T/$CASE/run.out")"
 }

@@ -299,6 +299,7 @@ warmping() { # <worktree>
   # another one would resume the session across routes and miss its cache.
   if jq -e '.sysRulesHash != null' "$1.claudelast" >/dev/null; then
     SYSRULES=$(sysrules) || { echo "$SYSRULES" >&2; return 1; }
+    syssize "$SYSRULES" || SYSRULES=''
   fi
   if ! rt=$(SERENA_A=(); PROXY_ROLE=builder PROXY_NOW=$pn cltools "$1") ||
     ! jq -e --argjson t "$rt" '.route != null and .route == $t.route' "$1.claudelast" >/dev/null; then
