@@ -293,12 +293,12 @@ Compare those controls with the mockup's lines. With `--inert`, no script of eit
 with `note: the mockup's scripts did not run` when the mockup has a script.
 
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
-an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
-its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
-(`index.html?tab=plan`) with one plan. The key `plan/mockup` holds the text of each mockup version by its sha256, as
+an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query. For an
+`api/...` path, its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows
+the Plan page (`index.html?tab=plan`) with one plan. The one other key is `plan/mockup`, whose mockup source is served
+as plain text (`text/plain`). Its value maps each mockup version's sha256 to its source text, as
 `{"<sha256>": "<text>"}`. The page gets only the raw source (`source=1`) for each version it reads, and nothing for a
-cleaned page read. When `api/plans` has one mockup version, the key can
-hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
+cleaned page read. When `api/plans` has one mockup version, `plan/mockup` can hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
 Some views open only on a click, such as a tab on the Plan page or a sub-view of the Board. To compare such a view, add

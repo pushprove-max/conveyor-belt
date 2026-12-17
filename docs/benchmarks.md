@@ -540,4 +540,6 @@ under **Drift watch**. Each figure there shows one of these:
 - **Moved, better** or **Moved, worse**: the two means are more than two standard errors apart. A standard error
   counts only the cards that have the figure: for Minutes waited a card, the cards in `waited`.
 - **In its usual range**: the two means are closer than that.
-- **not kept**: a group has fewer than 5 cards, or no figure or no spread for it, so no figure is judged.
+- **not kept**: a group has fewer than 5 cards, or has no figure, no spread or no card count above zero for it, so the
+  figure is not judged. Minutes waited a card needs `waited` in both groups, so an older snapshot without `waited` shows
+  **not kept** even when both groups have 5 or more cards, a figure and a spread.

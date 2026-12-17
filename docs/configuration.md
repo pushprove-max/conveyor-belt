@@ -217,10 +217,10 @@ conventions: `__tests__/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py`, `*_
 `*_spec.rb`, `*Test.java`, `*Tests.cs`, `*Tests.swift`, `test-*.mjs`, `*.t` and `t/*.sh`.
 
 Some parts of Conveyor use a smaller list of test files: the Tests page, the flaky-test record, the search for the file
-that holds a failed case, and the record of the test files that a card changed. They use the files named `*.test.*`
-and the files that your `tests.patterns` match. When you do not set `tests.patterns`, they use only `*.test.*` files
-and Python `test_*.py` files. That list leaves out test runners and `test_*.py` files under fixture, helper, mock,
-stub, support, or testdata folders.
+that holds a failed case, and the record of the test files that a card changed. They always keep files named `*.test.*`
+(including a test runner whose path contains `.test.`), plus the non-runner files that your `tests.patterns` match.
+When you do not set `tests.patterns`, they use `*.test.*` files plus Python `test_*.py` files that are not test runners
+and do not sit under fixture, helper, mock, stub, support, or testdata folders.
 
 The record of the test files that a card changed counts the test cases that the card deleted. The hollow-case check
 uses the same forms to find the cases. Conveyor reads these forms of case:
@@ -991,8 +991,10 @@ Claude Code stops the session at that amount. With less than $1 left under any a
 session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
-never more. A build that ends with no reply and no change is resumed one time only, with that same amount. If the
-resumed build also ends with no reply and no change, the card is blocked. A main-red fix card is the exception: its
+never more. A build that ends with exit 0, zero output tokens, no reply and no change counts as a model API failure, so
+Conveyor retries it that way and does not resume it. Any other build that exits 0 with no reply and no change (and has a
+session to resume) is resumed one time only, with that same amount. If the resumed build also ends with no reply and no
+change, the card is blocked. A main-red fix card is the exception: its
 cases run again on main, and when they all pass and main did not move while they ran, the card closes as not needed. When the earlier tries left
 less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
 `its tries spent all that its dollar limit left`. To let the card go on,
@@ -2112,10 +2114,10 @@ Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry 
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
 `harmbatch` and `healbatch` are off, `mutwhen` is `off` with `mutmin` 70, `serena` and Never build are empty, and
 reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
-keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you click
-**Next** or **Finish** in the Board's Setup with **Factory defaults** picked on Step 0 (each click saves the rules of
-that step), or `/conveyor-belt:setup` writes the project's first control
-record. A project that applied version 1 keeps its values and shows "version 2 is ready".
+keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
+**Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
+and clicking **Next** or **Finish** saves the remaining rules of that step), or `/conveyor-belt:setup` writes the
+project's first control record. A project that applied version 1 keeps its values and shows "version 2 is ready".
 
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the
