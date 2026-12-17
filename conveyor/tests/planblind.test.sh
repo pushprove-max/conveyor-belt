@@ -46,3 +46,23 @@ t_planblindearly() {
   [ "$(tail -n 1 "$d/run.out")" = "rc=0 one=out-1/1 two=out-2/2" ] \
     || fail "a seat that ended before the review's wait began was lost: $(cat "$d/run.out")"
 }
+# Follow-up of 3237 (F1). Bug it catches: prvblind() kept each seat's output open in the review's shell until every
+# seat had ended, so a seat that still ran read an ended seat's output through /proc/<review>/fd/<n> (Linux). Seat 1
+# ends at once; seat 2 runs until the review's shell holds no descriptor that gives seat 1's output (blind), or for
+# the bound (seen). wait_until: the review's close of seat 1's descriptors has no event to wait on. With no /proc
+# (macOS) there is no such read to make.
+t_planreviewblindfds() {
+  local lim
+  [ -d /proc/self/fd ] || return 0
+  setup '[]'
+  lim=$(loadlimit 30)
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
+    me=$BASHPID prvstopped="" prvlive=()
+    peek() { local f v; v=$(for f in /proc/"$me"/fd/*; do [[ $(readlink "$f") != *conveyor-seat.* ]] || cat "$f"; done 2> /dev/null); [[ $v == *out-of-seat-1* ]]; }
+    prvseat() { [ "$2" = 2 ] || { echo out-of-seat-1; return 0; }; if WAIT_CEILING='"$lim"' wait_until "! peek" > /dev/null 2>&1; then echo blind; else echo seen; fi; }
+    prvblind s wt "{\"seat\":1,\"cli\":\"c\",\"model\":\"m\",\"effort\":\"e\"}" "{\"seat\":2,\"cli\":\"c\",\"model\":\"m\",\"effort\":\"e\"}"
+    echo "rc=$? one=${prvo[1]} two=${prvo[2]}"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "rc=0 one=out-of-seat-1 two=blind" ] \
+    || fail "seat 2 could read seat 1's output through the review's descriptors after seat 1 ended: $(cat "$T/$CASE/run.out")"
+}
