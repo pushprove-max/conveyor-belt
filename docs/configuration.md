@@ -11,7 +11,8 @@ engine the project runs (`plugin`, [Setup](setup.md#following-releases-or-main-o
 `conveyor/schema/pack.schema.json` describes every field. Every card reads the plugin's rules in
 `conveyor/rules/card-core.md`, with the self-check a session does before it ends
 ([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
-from it, after the plugin's rules. When the pack defines `areas` (mapping path globs to area rule files), a card also
+from it, after the plugin's rules. When the pack sets `ruleFiles`, every full card reads those repository files next.
+When the pack defines `areas` (mapping path globs to area rule files), a card also
 gets each area rule file whose glob matches a path named in the issue's title or body, either as written or by its
 trailing path segments (when the path's first folder is not at the repository root and the full path exists in the
 checkout), in the pack's order and each file once.
@@ -22,6 +23,17 @@ that field. It still checks the fields it knows and rejects names that neither s
 
 Some pack settings that this site names:
 
+- `ruleFiles`: an optional list of trusted repository-relative paths read into every full card's static rules after
+  `.conveyor/card-rules.md`. It is empty by default and takes at most 10 entries, deduplicated in order, with a total
+  cap of 32,768 bytes across all listed files. Each path must stay inside the repository: Conveyor refuses leading `/`,
+  `..`, `.`, empty path segments, backslashes, control characters, local secret paths (such as `.env*`, `.git`, `.ssh`,
+  `.aws`, `.pem`, `.key` and credential files), missing files, symlinks, FIFOs and non-regular files, and stops the
+  card naming the path and reason. Builders with `buildPrompt` set to `lean` leave out full static rules, `ruleFiles`
+  included, while reviews and the judge still get them. When Claude Code accepts `--append-system-prompt`, Conveyor
+  sends the core rules, `.conveyor/card-rules.md` and `ruleFiles` in the system prompt so cards share a prompt cache.
+  If those assembled static rules exceed 65,536 bytes or no longer match the card prompt, Conveyor keeps all rules in
+  the user message instead. Changing a file in `ruleFiles` changes the system-rule hash, so warm Claude sessions
+  invalidate and the next fix starts a new session.
 - `review.proof`: the proof a review finding needs. `any`, the default, takes any proof that can be reproduced. `real`
   asks for a proof with what the project really runs ([How a card goes](cards.md#review-and-the-judge)).
 - `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them

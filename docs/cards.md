@@ -223,14 +223,15 @@ card goes back to the queue. When `gh` cannot read that issue for another cause,
 
 The `buildPrompt` setting in the control record applies to Claude Code, Codex, OpenCode and Antigravity.
 Set it with `conveyor.sh control build-prompt full|lean` or the Build prompt row on the Board's Rules tab.
-The default is `full`. When Claude Code accepts `--append-system-prompt`, Conveyor adds the core rules and
-the pack's `.conveyor/card-rules.md` to the system prompt so cards can share a prompt cache. The area rules
+The default is `full`. When Claude Code accepts `--append-system-prompt`, Conveyor adds the core rules,
+the pack's `.conveyor/card-rules.md` and any `ruleFiles` to the system prompt so cards can share a prompt cache
+(keeping all rules in the user message if they exceed 65,536 bytes or drift from the card prompt). The area rules
 and the brief stay in the user message. If the system rules change, the next fix starts a new session.
 With older versions of Claude Code, all the rules stay in the user message.
 
 With `lean`, each build, fix and rebuild gets the short rules from
 `conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules, the pack's `.conveyor/card-rules.md`,
-the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
+`ruleFiles`, the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
 
 Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only, without
 Serena. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks

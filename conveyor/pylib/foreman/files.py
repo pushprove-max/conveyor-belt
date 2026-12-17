@@ -10,8 +10,11 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..nofollow import SECRET_EXTS, SECRET_PARTS
 from ..tables import flushed
 from . import client, common, picker, step
+
+FOREMAN_SECRET_PARTS = SECRET_PARTS | {".conveyor"}
 
 NOTES = {"state.md", "rules.md", "owner-way.md"}
 IMAGES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
@@ -70,7 +73,7 @@ def _project(root, path):
         raise ValueError
     path = path.removeprefix(checkout + "/")
     ext = Path(path).suffix.lower()
-    if os.path.isabs(path) or ext in {".pem", ".p12", ".pfx", ".key", ".env", ".kdbx"}:
+    if os.path.isabs(path) or ext in SECRET_EXTS:
         raise ValueError
     tracked = subprocess.run(
         ["git", "-C", checkout, "--literal-pathspecs", "ls-files", "-z", "--", path],
@@ -90,10 +93,7 @@ def read(history, value):
     if (not all(isinstance(x, str) and x and not SECRET.search(x) for x in (root, path))
             or type(offset) is not int or offset < 0 or type(length) is not int or length < 1
             or any(not p or p in (".", "..") or root != "manual" and (
-                   p.lower().startswith(".env") or p.lower() in {
-                       ".git", ".ssh", ".aws", ".config", ".netrc", ".npmrc", ".gnupg", ".conveyor", ".foreman",
-                       ".codex", ".opencode", ".antigravity", ".claude.json", "control", "host.json",
-                       "control.json", "auth.json", "settings.json", "id_rsa", "id_ed25519"})
+                   p.lower().startswith(".env") or p.lower() in FOREMAN_SECRET_PARTS)
                    for p in path.lstrip("/").split("/"))):
         return "Check the evidence path and byte range."
     try:

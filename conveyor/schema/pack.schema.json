@@ -404,6 +404,13 @@
         }
       }
     },
+    "ruleFiles": {
+      "description": "Trusted repository-relative files included in every full card's static rules after .conveyor/card-rules.md (docs/configuration.md, The pack): at most 10 relative paths, deduplicated in order, capped at 32,768 bytes in total across all entries; symlinks, FIFOs, non-regular files, traversal, control characters and local secret paths are refused. Excluded in lean build mode.",
+      "type": "array",
+      "maxItems": 10,
+      "default": [],
+      "items": { "type": "string", "minLength": 1, "pattern": "^[^/]" }
+    },
     "areas": {
       "description": "Area rule files a card is given, by path glob (plan section 10).",
       "type": "object",

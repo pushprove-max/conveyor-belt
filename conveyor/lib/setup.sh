@@ -534,14 +534,23 @@ heldline() { echo "$1 open issue$([ "$1" = 1 ] || echo s) held; release one with
 # rules instead) and AGENTS.md (the Codex reviewer). One `ok:` or `missing:` line for
 # each, printed by setup and by doctor. Only read: /conveyor-belt:setup asks the user whether to write a missing one,
 # and an existing one is never changed. A missing one is not counted as a fault: sessions run without it, with no
-# project context beyond the card rules.
+# project context beyond the card rules. When no .conveyor/card-rules.md exists and a readable pack has empty
+# ruleFiles, prints a note reminding the user that cards read .conveyor/card-rules.md and ruleFiles for project SSOT
+# docs; if the pack exists but cannot be read, prints a not-checked line instead of claiming ruleFiles is empty.
 agentfiles() {
-  local f w
+  local f w rf=''
   for f in CLAUDE.md AGENTS.md; do
     [ "$f" = CLAUDE.md ] && w="the Foreman and the lanes (card sessions, the builder and the fixer, read the card rules, not this file)" || w="the Codex reviewer"
     if [ -f "$MAIN/$f" ]; then echo "ok: $f, the project's instructions for $w"
     else echo "missing: $f at the root of $MAIN, the project's instructions for $w; fix: run /conveyor-belt:setup and answer yes when it asks to write it, or write it yourself"; fi
   done
+  if [ ! -e "$MAIN/.conveyor/card-rules.md" ] && [ -f "$PACK" ] && type -P jq >/dev/null; then
+    if packget ruleFiles rf 2>/dev/null; then
+      [ -n "$rf" ] && [ "$rf" != '[]' ] || echo "note: no .conveyor/card-rules.md and ruleFiles is empty. Card sessions read .conveyor/card-rules.md and ruleFiles in .conveyor/project.json for project SSOT docs."
+    else
+      echo "not checked: ruleFiles in $PACK: the pack could not be read"
+    fi
+  fi
 }
 # pinreads <commit> <new pack>: exit 0 when the project's commit (its install's pack.sh) reads the new pack. A field
 # this setup writes may not be in the schema of an older commit the project runs, whose engine would then refuse the

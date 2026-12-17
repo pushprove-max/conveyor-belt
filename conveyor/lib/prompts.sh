@@ -236,17 +236,24 @@ card after review when it needs the owner'"'"'s yes, and keeps the work.'
 # The rule Only the Test step runs tests (rules.teststeponly of the control record the card started on, CARDCTL, else
 # the one in force): off by default, and off when the record cannot be read.
 teststeponly() { [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
-# The card rules (plan section 10): the core rules, then the pack's card-rules.md, then each area rule file the pack's
+# The card rules (plan section 10): the core rules, then the pack's card-rules.md, then any trusted ruleFiles listed in
+# the pack (capped at RULEFILES_MAX bytes total, read via pylib/nofollow.py), then each area rule file the pack's
 # areas map, by path glob, to a path the issue's title or body names (as written, or by its tail: cardrulestail()), in the pack's order, each file once (seen_area)
 # when two globs map to it; then, with test.cardSpine set, its text (spinetext(), lib/spine.sh). The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
+RULEFILES_MAX=32768
 cardstatic() {
-  local r t
+  local r t files=''
   r=$(cat "$RULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the card rules file $RULES is missing or empty; a card never builds without it"; return 1; }
-  [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && r+=$'\n\n'$t; } \
+  [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && { [ -z "$t" ] || r+=$'\n\n'$t; }; } \
     || { echo "the pack's card rules $MAIN/.conveyor/card-rules.md could not be read"; return 1; }
+  packget ruleFiles files || { echo "the project pack $PACK could not be read"; return 1; }
+  if [ -n "$files" ] && [ "$files" != '[]' ]; then
+    t=$(python3 -S -I "$CODE/pylib/nofollow.py" --rules "$MAIN" "$RULEFILES_MAX" <<<"$files" 2>&1) || { echo "$t"; return 1; }
+    [ -z "$t" ] || r+=$'\n\n'$t
+  fi
   printf '%s' "$r"
 }
-# Only these two trusted files may enter Claude's system prompt.
+# Only core rules, .conveyor/card-rules.md and the pack's ruleFiles may enter Claude's system prompt.
 sysrules() {
   local r
   r=$(cardstatic) && r=$(cardrulesout "$r") || { echo "$r"; return 1; }
@@ -254,6 +261,7 @@ sysrules() {
 }
 cardrules() { # <issue json>
   local r t a g f x ps c; local -A seen_area=()
+  packok || { echo "the project pack $PACK could not be read"; return 1; }
   r=$(cardstatic) || { echo "$r"; return 1; }
   a=$(spineareas) && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
   mapfile -t ps < <(jq -r '[.title, .body] | map(strings) | join("\n") | scan("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")' <<<"$1")
