@@ -126,3 +126,28 @@ test('Docs multi-select at 390px: the sub-tabs and the bar wrap, and each contro
   assert.ok(Array.from(w.document.querySelectorAll('.sh-docs .sh-check')).every((b) => b.parentElement.classList.contains('sh-pick')), 'each check box is in a .sh-pick');
   assert.equal(ruleAt(1440, '.btn', 'min-height: 44px'), false, 'the 44px rule is the phone\'s only');
 });
+
+// Bug it catches (#3637): paginating Docs rows broke whole-area selection above the 50-row page cap, left newly
+// revealed rows unchecked, or miscomputed the area check box indeterminate state after unchecking a revealed row.
+test('Docs pagination: area check box selects all entries above the 50-row page cap and Show more reveals checked rows', async () => {
+  const w = v2({ query: '?tab=selfheals&list=docs' }), d = full();
+  d.panels.declined.data.heals = [LIST('sample', Array.from({ length: 60 }, (_, i) => ENTRY('sample', `d${i}`, 'area:docs')))];
+  deliver(w, d);
+  const area = $(w, '.sh-docs-area[data-area="area:docs"]');
+  assert.equal(area.querySelectorAll('.sh-doc').length, 50, 'renders first 50 of 60 entries');
+  assert.equal(area.querySelector('.show-more .show-more-count').textContent, 'Showing 50 of 60');
+  await click(areaBox(w, 'area:docs'));
+  assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '60 selected', 'whole-area box selects all 60 entries across pages');
+  assert.equal(checked(w).length, 50, 'all 50 rendered rows are checked');
+  assert.equal(areaBox(w, 'area:docs').checked, true);
+  assert.equal(areaBox(w, 'area:docs').indeterminate, false);
+  await click(area.querySelector('.show-more [data-act="list-more"]'));
+  assert.equal(area.querySelectorAll('.sh-doc').length, 60, 'Show 50 more reveals all 60 entries');
+  assert.equal(checked(w).length, 60, 'newly revealed rows render checked');
+  await click(rowBox(w, 'sample:d59'));
+  assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '59 selected');
+  assert.equal(areaBox(w, 'area:docs').checked, false);
+  assert.equal(areaBox(w, 'area:docs').indeterminate, true, 'unchecking one revealed row makes the area check box indeterminate');
+  await click(bar(w).querySelector('button[data-act="heals-docs-pick"]'));
+  assert.equal(w.history.state.sheetKeys.length, 59, 'sheet opens with all 59 selected keys');
+});

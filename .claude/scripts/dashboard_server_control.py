@@ -3,8 +3,11 @@
 # /control's and POST /machine's bodies, the host file, the plugin problem notes, the commands the host runs, the
 # answers and the ruling log, and run_script.
 
+import copy  # stdlib for host-cache copies; named here so ruff finds the names below
+import json  # already in the namespace run_part() gives; named here for ruff
 import os  # already in the namespace run_part() gives; named here so ruff finds the names the checks below use
 import re  # likewise
+import subprocess  # likewise
 
 
 def suite_word(x, first, extra, longest):
@@ -438,17 +441,28 @@ def machine_script(action, main, target, usd=None):
     return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}{f" {q(str(usd))}" if action == "daylimit" else ""}'
 
 
+_BOARD_MAIN_CACHE = globals()['HOSTCACHE'].StatCache(limit=16)
+_HOST_CACHE = globals()['HOSTCACHE'].StatCache(limit=64)
+
+
 def board_main():
     """This machine's checkout, by dashboard.sh's rule: CONVEYOR_MAIN, else git. ValueError when it cannot be found."""
     main = os.environ.get('CONVEYOR_MAIN')
     if main:
         return main
-    try:
-        common = subprocess.run(['git', '-C', HERE, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                                capture_output=True, text=True, timeout=10, check=True).stdout.strip()
-    except (OSError, subprocess.SubprocessError) as e:
-        raise ValueError('the main checkout could not be found') from e
-    return common[:-5] if common.endswith('/.git') else common
+    here = globals()['HERE']
+    hc = globals()['HOSTCACHE']
+
+    def load():
+        try:
+            common = subprocess.run(['git', '-C', here, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                    capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as e:
+            raise ValueError('the main checkout could not be found') from e
+        res = common.removesuffix('/.git')
+        return bool(res), res
+
+    return _BOARD_MAIN_CACHE.get_or_load(lambda: hc.board_main_key(here), lambda _k: here, load, lambda v: v)
 
 
 def host_path():
@@ -559,7 +573,7 @@ def privacy_hits(title, body):
             raise ValueError("the host file's terms file cannot be read")
     try:
         r = subprocess.run(['bash', os.path.join(PLUGIN_ROOT, 'conveyor', 'privacy', 'check.sh')] + (['--terms', terms] if terms else []),
-                           input=title + '\n' + body + '\n', capture_output=True, text=True, timeout=30)
+                           input=title + '\n' + body + '\n', capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as e:
         raise ValueError('the privacy check could not run') from e
     hits = [re.fullmatch(r'-:([0-9]+): (.+)', x) for x in r.stdout.splitlines()]
@@ -590,15 +604,23 @@ def conveyor_host():
 
 def read_host_file(main):
     """hostfile.sh's answer for the checkout main: {host, main, engine, target, records}. ValueError with its reason
-    when the host file does not say them."""
-    try:
-        run = subprocess.run(['bash', os.path.join(HERE, 'hostfile.sh'), main], capture_output=True, text=True, timeout=30)
-        got = json.loads(run.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        raise ValueError('conveyor/host.json could not be read: %s' % e) from e
-    if run.returncode != 0 or not isinstance(got, dict) or got.get('error') is not None:
-        raise ValueError(got.get('error') if isinstance(got, dict) and got.get('error') else 'conveyor/host.json could not be read')
-    return got
+    when the host file does not say them. Successful answers are cached by host file stat signatures."""
+    here = globals()['HERE']
+    hc = globals()['HOSTCACHE']
+
+    def load():
+        try:
+            run = subprocess.run(['bash', os.path.join(here, 'hostfile.sh'), main], capture_output=True, text=True, timeout=30, check=False)
+            got = json.loads(run.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            raise ValueError(f'conveyor/host.json could not be read: {e}') from e
+        if (run.returncode != 0 or not isinstance(got, dict) or got.get('error') is not None
+                or not all(k in got for k in ('host', 'main', 'engine', 'target', 'records'))
+                or not isinstance(got['records'], list)):
+            raise ValueError(got.get('error') if isinstance(got, dict) and got.get('error') else 'conveyor/host.json could not be read')
+        return True, got
+
+    return _HOST_CACHE.get_or_load(lambda: hc.host_cache_key(main, here), lambda k: k[:3], load, copy.deepcopy)
 
 
 def card_yes_script(action, card, said, conv, owner, main, today, user):
@@ -911,5 +933,8 @@ def run_script(args, timeout, env=None, stdin=None):
                 # A grandchild in its own process group (like GNU timeout) can still hold stdout/stderr open: keep what
                 # was drained so far without blocking until that grandchild's own limit ends.
                 e.output, e.stderr = _pipe_text(d.output), _pipe_text(d.stderr)
+            globals()['ssh_mux_clear'](args, probe=True, env=env)
             raise
+    if p.returncode == 255:
+        globals()['ssh_mux_clear'](args, probe=False, env=env)
     return sp.CompletedProcess(args, p.returncode, out, err)

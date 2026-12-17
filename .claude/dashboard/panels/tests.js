@@ -165,6 +165,8 @@
     searchSeq: 0,        // monotonic counter guarding debounced callbacks against stale timers
     searchDirty: false,  // true while S.query has an unflushed search edit awaiting a table redraw
     marksCache: null,    // per-draw Map<fileObj, mark[]> cache set by drawTests() and cleared after the pass
+    spineIndex: null,    // per-draw Set<file> of Card Spine files set by drawTests() and cleared after the pass
+    hollowIndex: null,   // per-draw Map<file, action> of first completed Judge action with array hollow, set by drawTests()
     held: false, late: false,  // the pointer is pressed in the panel; a snapshot came meanwhile, to draw on its release
     drafts: new Map(),   // the values typed and not yet saved, by dk(key)
     pending: new Map(),  // the values saved here, by dk(key): {key, v, was, at, read}, until a snapshot names them
@@ -202,7 +204,7 @@
   const pct = (x) => (num(x) === null ? '—' : `${x > 0 ? '+' : ''}${Math.round(x * 100)}%`);
   const tests = () => obj(S.d && S.d.tests);
   const settings = () => obj(tests() && tests().settings) || {};
-  const inSpine = (spine, file) => list((obj(spine) || {}).files).some((x) => obj(x) && x.file === file);  // the Card Spine spine (tests.spine) holds file
+  const inSpine = (spine, file) => (S.spineIndex || spineSet(spine)).has(file);  // the Card Spine spine (tests.spine) holds file
   const own = (file) => obj(obj(settings().files) && settings().files[file]) || {};
   const rules = () => obj(tests() && tests().rules) || {};
   // A setting's key: historyStart, mark:<file> (the project's); dk is the key with the project, so a value typed for
@@ -379,7 +381,7 @@
   // A file's hollow cases (#77), [{case, kind, reason}]: those of its newest Judge this test that ended, once one names
   // them (its record's hollow), else those of the engine's cheap check (the snapshot's hollow of the file).
   const hollowOf = (f) => {
-    const j = actions().find((a) => a.file === f.file && a.action === 'judge' && a.state === 'done' && Array.isArray(a.hollow));
+    const j = (S.hollowIndex || hollowIndex(ta().actions)).get(f.file);
     return list(j ? j.hollow : f.hollow).filter((x) => obj(x) && typeof x.case === 'string' && typeof x.kind === 'string');
   };
   // A file's proxy checks (#780), [{line, kind: runs | polls, text, why}]: the snapshot's proxy of the file.
@@ -462,8 +464,8 @@
         : 'Conveyor cannot tell whether a wrapper can give it.';
     return `${no} No action: ${why}`;
   }
-  // What ran a run, in words (#130), flaky Put back and the runner rule: parts/tests-runs.js.
-  const { runBy, putBack, runner: isRunner } = window.DASH_TESTS_RULES;
+  // What ran a run, in words (#130), flaky Put back, the runner rule and marks indexes: parts/tests-runs.js.
+  const { runBy, putBack, runner: isRunner, spineSet, hollowIndex } = window.DASH_TESTS_RULES;
   const asking = (kind, file) => S.ask && S.ask.repo === S.d.repo && S.ask.kind === kind && (file === undefined || S.ask.file === file);
   function field(act, label, value, set, o = {}) {
     const x = S.ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);

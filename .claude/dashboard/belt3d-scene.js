@@ -451,6 +451,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
         r.steps.forEach((s, j) => { row.pads[j].state = s; });
       });
       for (const [key, c] of crates) {
+        if (!c.show) { hang(c, 'tag', null); hang(c, 'badge', null); }
         if (c.px) {
           if (motion) {
             spring(c.px, c.target.x, 3.4, dt); spring(c.py, c.target.y, 3.4, dt); spring(c.pz, c.target.z, 3.4, dt);

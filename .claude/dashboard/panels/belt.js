@@ -306,8 +306,9 @@
       idle.hidden = !(ct && view === 'list' && d.cards.length === 0);
       if (!board.hidden) INSPECT.stages(ctx, board, d.cards, d.pushes, stageUi(ctx));
       // A panel drawn whole (ctx.whole: a new time format, project or model name) keeps no row as it was.
+      // Skip hidden list reconciliation while Stages view is active; toggling back to List triggers ctx.redraw() (ctx.whole).
       const again = ctx.whole;
-      ctx.list(el.firstChild, d.cards, (c) => `${c.repo}:${c.card}`, () => {
+      if (!el.firstChild.hidden) ctx.list(el.firstChild, d.cards, (c) => `${c.repo}:${c.card}`, () => {
         const li = h('li', 'row belt-card');
         // Only the head, one meta line, the track and the buttons: the live line, the reviews, the note chips, "Back to
         // Build" and every recorded step (its Steps & Timeline tab) are in the card's Inspector (inspectLines, INSPECT).

@@ -38,7 +38,7 @@
   // When the first of lines still in the panel at now leaves it (KEEP after its time), or null when none will: the clock
   // (tick) draws the panel again then, so its counts (its heading, Open ≤7d, Dismiss all) drop a line not drawn too.
   const nextLeave = (lines, now) => lines.reduce((m, x) => { const t = Date.parse(x.time) + KEEP; return t > now && (m === null || t < m) ? t : m; }, null);
-  window.DASH_APP.part('declined-rules', () => ({ expired, nextLeave }));
+  window.DASH_APP.part('declined-rules', () => ({ expired, nextLeave, indexOf, near, refSig, leadPlace }));
   const shown = (d, now) => d.lines.filter((x) => !gone.has(key(x)) && !expired(x, now));
   // Every line, newest first (kept together by project when the lists are sorted so); one of the rest, or one expired
   // since the snapshot, that is neither dismissed nor built is old (more than 7 days); one dismissed here carries that
@@ -58,13 +58,19 @@
   // Each pattern is made once, not once a row or a reference.
   const FIRST_RE = /^.*?[.!?](?=\s|$)/;
   const FREF_RE = /\bF([0-9]+)\b/g; // matchAll works on a copy, so its lastIndex is never shared
-  const SPECIAL_RE = /[.*+?^${}()|[\]\\]/g;
+  // Leading severity, optional tags ([E1], [cleanup]: HEAD_RE, parts/app-format.js), then a single `file:line` (not a range).
+  const LEAD_PLACE_RE = /^\[P[0-9]\](?:\s*\[(?:[A-Za-z]+[0-9]+|cleanup)\])*\s+((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+:[0-9]+)\b(?![-–])/;
+  const EMPTY = [], NONE = {}, noop = () => {};
   // A finding's first sentence: its level, file and line lead it.
   const first = (s) => { const m = FIRST_RE.exec(s); return m ? m[0] : s; };
+  const leadPlace = (s) => { const m = typeof s === 'string' ? LEAD_PLACE_RE.exec(s) : null; return m ? m[1] : null; };
+  const labelOf = (o) => (typeof o.name === 'string' && o.name ? o.name : `#${o.issue}`);
+  const isJudged = (x) => x.by === 'judge' && Number.isInteger(x.round) && Array.isArray(x.findings);
+  const whyText = (x) => (typeof x.why === 'string' && x.why ? x.why : 'no reason given');
   // The text formatting every panel shares (app.js, findingText): the sentences, the code spans and the links to a
   // file's line, in the line's repository (repoUrl: a main-red fix card has no issue url).
   const T = window.DASH_APP.text;
-  const { sentences, pathsIn, barePaths } = T;
+  const { sentences, barePaths } = T;
   const codeEl = (x, s, known, cls) => T.codeEl(x.repoUrl, s, known, `${cls}-at`);
   // A finding, as "[P<n>] <file>:<line> <claim>. <more> Proof: <proof>": a head line (the level as a coloured badge,
   // the file and line as code linked to that line), the claim in bold on its own line, then the proof under a "Proof"
@@ -92,106 +98,206 @@
   // of another review or card of the project starts with (pool: every line of the list) says that finding and its
   // card; when several findings start there, it says each of them. An F<n> whose finding is not found is left as written, with "finding not found" on hover. The text is never
   // changed.
-  // One index of the pool a render: each project's lines with a finding and a readable time, newest first (the pool's
-  // order kept between lines of one time), each with its time and the paths its finding names, parsed once; and the
-  // pattern of each `file:line` a reason names, made once (at).
-  const indexOf = (pool) => {
+  // Newest-first array: first index whose time is at or before `when`.
+  const atOrBefore = (es, when) => {
+    let lo = 0, hi = es.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (es[mid].t > when) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  // One repo's sorted index: entries newest-first (pool order kept between equal times), a Map<place, Entry[]> in that
+  // same order, and sorted unique paths with each path's oldest index (i1, key k1) and oldest other-key index (i2).
+  const buildRepoIndex = (es) => {
+    es.sort((a, b) => b.t - a.t);
+    const byPlace = new Map(), pathMap = new Map();
+    for (let i = 0; i < es.length; i += 1) {
+      const e = es[i];
+      if (!e.place) continue;
+      let list = byPlace.get(e.place);
+      if (!list) { list = []; byPlace.set(e.place, list); }
+      list.push(e);
+    }
+    for (let i = es.length - 1; i >= 0; i -= 1) {
+      const e = es[i];
+      for (let j = 0; j < e.paths.length; j += 1) {
+        const p = e.paths[j], cur = pathMap.get(p);
+        if (!cur) pathMap.set(p, { p, i1: i, k1: e.k, i2: -1 });
+        else if (cur.i2 === -1 && e.k !== cur.k1) cur.i2 = i;
+      }
+    }
+    const paths = Array.from(pathMap.values()).sort((a, b) => (a.p < b.p ? -1 : a.p > b.p ? 1 : 0));
+    return { es, byPlace, paths };
+  };
+  let ixLines = NONE, ixRest = NONE, ixCache = null;
+  // Memoized index of (d.lines, d.rest): each project's lines with a finding and a readable time, newest first,
+  // indexed by leading `file:line` and unique paths so redraws of the same part reuse it without rebuilding.
+  const indexOf = (lines, rest) => {
+    const ls = Array.isArray(lines) ? lines : EMPTY;
+    const rs = Array.isArray(rest) ? rest : EMPTY;
+    if (ixCache && ixLines === ls && ixRest === rs) return ixCache;
     const by = new Map();
-    pool.forEach((y) => {
+    const add = (y) => {
       if (!y || typeof y.finding !== 'string') return;
       const t = Date.parse(y.time);
       if (Number.isNaN(t)) return;
-      if (!by.has(y.repo)) by.set(y.repo, []);
-      by.get(y.repo).push({ y, t, k: key(y), paths: pathsIn(y.finding) });
-    });
-    by.forEach((es) => es.sort((a, b) => b.t - a.t));
-    const ats = new Map();
-    const at = (place) => {
-      // The level, then any of the tags a finding card's head takes ([E1], [cleanup]: HEAD_RE, parts/app-format.js), then the place.
-      if (!ats.has(place)) ats.set(place, new RegExp(`^\\[P[0-9]\\](?:\\s*\\[(?:[A-Za-z]+[0-9]+|cleanup)\\])*\\s+${place.replace(SPECIAL_RE, '\\$&')}\\b(?![-–])`));
-      return ats.get(place);
+      const place = leadPlace(y.finding);
+      let es = by.get(y.repo);
+      if (!es) { es = []; by.set(y.repo, es); }
+      es.push({ y, t, k: key(y), paths: T.pathsIn(y.finding), place, first: place ? first(y.finding) : '' });
     };
-    return { by, at };
+    for (let i = 0; i < ls.length; i += 1) add(ls[i]);
+    for (let i = 0; i < rs.length; i += 1) add(rs[i]);
+    const repos = new Map();
+    by.forEach((es, repo) => repos.set(repo, buildRepoIndex(es)));
+    ixLines = ls; ixRest = rs;
+    ixCache = { by: repos };
+    return ixCache;
   };
-  // The project's other lines declined by the time x's reason was written (kin), and the paths the line's findings and
-  // reasons name (known, for the links to a file's line), read from the render's index.
+  const mixPath = (h, p) => {
+    let h1 = h[0], h2 = h[1];
+    for (let j = 0; j < p.length; j += 1) {
+      const c = p.charCodeAt(j);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ c, 0x85ebca6b);
+    }
+    h[0] = Math.imul(h1 ^ 1, 0x01000193);
+    h[1] = Math.imul(h2 ^ 1, 0x85ebca6b);
+  };
+  // The paths known for line x (own + same-repo earlier/equal-time other findings), their compact digest, and a direct
+  // `file:line` lookup into the memoized repo index.
   const near = (x, ix) => {
     // Only a finding declined by the time the reason was written can be the one it names; a line with no readable
     // time is not known to be earlier.
-    const when = Date.parse(x.time), es = ix.by.get(x.repo) || [], k = key(x);
-    // Newest first: the first line at or before `when`, and every one after it.
-    let lo = 0, hi = es.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (es[mid].t > when) lo = mid + 1; else hi = mid; }
-    const ks = Number.isNaN(when) ? [] : es.slice(lo).filter((e) => e.k !== k);
-    const own = [x.finding, x.why].concat(Array.isArray(x.findings) ? x.findings.map((y) => y && y.finding) : []).flatMap(pathsIn);
-    return { kin: ks.map((e) => e.y), known: new Set(own.concat(...ks.map((e) => e.paths))), at: ix.at };
+    const when = Date.parse(x.time), repo = ix.by.get(x.repo), k = key(x);
+    const known = new Set();
+    const addOwn = (s) => { for (const p of T.pathsIn(s)) known.add(p); };
+    addOwn(x.finding);
+    addOwn(x.why);
+    if (Array.isArray(x.findings)) for (const y of x.findings) if (y) addOwn(y.finding);
+    const h = [0x811c9dc5, 0x9e3779b9];
+    let n = 0;
+    if (!Number.isNaN(when) && repo) {
+      const lo = atOrBefore(repo.es, when);
+      for (let i = 0; i < repo.paths.length; i += 1) {
+        const pe = repo.paths[i];
+        if ((k !== pe.k1 ? pe.i1 >= lo : pe.i2 >= lo) && !known.has(pe.p)) {
+          known.add(pe.p);
+          n += 1;
+          mixPath(h, pe.p);
+        }
+      }
+    }
+    const knownDigest = n ? `${n}:${(h[0] >>> 0).toString(36)}:${(h[1] >>> 0).toString(36)}` : '0';
+    const atPlace = (place) => {
+      if (Number.isNaN(when) || !repo) return EMPTY;
+      const list = repo.byPlace.get(place);
+      if (!list) return EMPTY;
+      const out = [];
+      for (let i = atOrBefore(list, when); i < list.length; i += 1) {
+        if (list[i].k !== k) out.push(list[i]);
+      }
+      return out;
+    };
+    return { known, knownDigest, atPlace };
   };
-  const why = (x, h, { kin, known, at: atOf }) => {
-    const text = x.why || 'no reason given';
+  // Every finding that starts at `place`, not only the first found: two findings can start at the same line, and the
+  // text alone does not say which one the reason means. Judged findings of x's own review take precedence over kin.
+  const matchesAt = (x, judged, ns, place) => {
+    const fs = judged ? x.findings.filter((y) => y && Number.isInteger(y.n) && typeof y.finding === 'string' && y.finding !== x.finding && leadPlace(y.finding) === place) : EMPTY;
+    const os = ns.atPlace(place).filter((e) => !fs.some((f) => f.finding === e.y.finding));
+    return { fs, os };
+  };
+  const citedPlaces = (x, known) => {
+    const text = whyText(x);
+    if (!text.includes(':')) return EMPTY;
+    const seen = new Set(), out = [];
+    const check = (s) => {
+      const to = T.lineUrl(x.repoUrl, s, known);
+      if (to && !seen.has(to.at)) { seen.add(to.at); out.push(to.at); }
+    };
+    for (const parts of sentences(text)) {
+      for (const part of parts) {
+        if ('code' in part) T.eachPlace(part.code, check, noop);
+        else barePaths(part.text, check, noop);
+      }
+    }
+    return out;
+  };
+  // Compact invalidation key for x's historical references: known-path digest plus only the matched referenced findings.
+  const refSig = (x, ns) => {
+    const judged = isJudged(x), refs = [];
+    for (const place of citedPlaces(x, ns.known)) {
+      const { os } = matchesAt(x, judged, ns, place);
+      if (os.length) refs.push([place, os.map((e) => [e.k, labelOf(e.y), e.first])]);
+    }
+    return [ns.knownDigest, refs];
+  };
+  // A button or link that opens what it names under the reason, on click; on hover its title says it.
+  // The explanation and the openers it acts on are those on the page: the row is drawn in place (ctx.patchRow), so it
+  // keeps its explanation node while a button drawn otherwise comes anew, and a kept link is an earlier draw's. A button
+  // drawn the same is kept with this draw's handler (ctx.patch): el is then its copy off the page, and the node clicked
+  // is e.currentTarget.
+  const addOpener = (refs, said, el, tell) => {
+    el.title = tell;
+    el.setAttribute('aria-expanded', 'false');
+    el.dataset.opens = '';
+    el.addEventListener('click', (e) => {
+      const at = el.closest('.why-block'), next = at && at.nextElementSibling, t = el.title || tell;
+      const s = next && next.matches('.finding-said') ? next : said;
+      const shut = !s.hidden && s.textContent === t;
+      s.textContent = t; s.hidden = shut;
+      (at ? Array.from(at.querySelectorAll('[data-opens]')) : refs).forEach((r) => r.setAttribute('aria-expanded', String((r === el || r === e.currentTarget) && !shut)));
+    });
+    refs.push(el);
+  };
+  const appendRefs = (x, judged, h, opener, line, s) => {
+    if (x.by !== 'judge') { line.append(s); return; }
+    let at = 0;
+    for (const m of s.matchAll(FREF_RE)) {
+      line.append(s.slice(at, m.index));
+      at = m.index + m[0].length;
+      const f = judged ? x.findings.find((y) => y && y.n === Number(m[1]) && typeof y.finding === 'string') : null;
+      if (!f) { const t = h('span', 'finding-ref is-missing', m[0]); t.title = 'finding not found'; line.append(t); continue; }
+      const b = h('button', 'btn btn-quiet judged-open finding-ref', m[0]);
+      b.type = 'button'; b.dataset.act = 'finding';
+      opener(b, `${m[0]}, review round ${x.round}: ${first(f.finding)}`);
+      line.append(b);
+    }
+    line.append(s.slice(at));
+  };
+  const why = (x, h, ns) => {
+    const text = whyText(x), judged = isJudged(x), { known } = ns;
     const box = h('div', 'reason why-block');
     box.dataset.by = WHO[x.by] ? x.by : 'none';
     const body = h('div', 'why-text');
     box.append(h('strong', 'why-label', WHO[x.by] ? `Why ${WHO[x.by]} declined it` : 'Why it was declined'), body);
-    const judged = x.by === 'judge' && Number.isInteger(x.round) && Array.isArray(x.findings);
     const said = h('p', 'row-meta finding-said');
     said.hidden = true;
-    const refs = [];
-    // A button or link that opens what it names under the reason, on click; on hover its title says it.
-    // The explanation and the openers it acts on are those on the page: the row is drawn in place (ctx.patchRow), so it
-    // keeps its explanation node while a button drawn otherwise comes anew, and a kept link is an earlier draw's. A button
-    // drawn the same is kept with this draw's handler (ctx.patch): el is then its copy off the page, and the node clicked
-    // is e.currentTarget.
-    const opener = (el, tell) => {
-      el.title = tell;
-      el.setAttribute('aria-expanded', 'false');
-      el.dataset.opens = '';
-      el.addEventListener('click', (e) => {
-        const at = el.closest('.why-block'), next = at && at.nextElementSibling, t = el.title || tell;
-        const s = next && next.matches('.finding-said') ? next : said;
-        const shut = !s.hidden && s.textContent === t;
-        s.textContent = t; s.hidden = shut;
-        (at ? Array.from(at.querySelectorAll('[data-opens]')) : refs).forEach((r) => r.setAttribute('aria-expanded', String((r === el || r === e.currentTarget) && !shut)));
-      });
-      refs.push(el);
-    };
-    const refsIn = (line, s) => {
-      if (x.by !== 'judge') { line.append(s); return; }
-      let at = 0;
-      for (const m of s.matchAll(FREF_RE)) {
-        line.append(s.slice(at, m.index));
-        at = m.index + m[0].length;
-        const f = judged ? x.findings.find((y) => y && y.n === Number(m[1]) && typeof y.finding === 'string') : null;
-        if (!f) { const t = h('span', 'finding-ref is-missing', m[0]); t.title = 'finding not found'; line.append(t); continue; }
-        const b = h('button', 'btn btn-quiet judged-open finding-ref', m[0]);
-        b.type = 'button'; b.dataset.act = 'finding';
-        opener(b, `${m[0]}, review round ${x.round}: ${first(f.finding)}`);
-        line.append(b);
-      }
-      line.append(s.slice(at));
-    };
+    const refs = [], opener = (el, tell) => addOpener(refs, said, el, tell);
     for (const parts of sentences(text)) {
       const line = h('span', 'why-line');
       const code = (s) => {
         const { el: a, to } = codeEl(x, s, known, 'why');
         if (!to) { line.append(a); return; }
-        const at = atOf(to.at);
-        // Every finding that starts there, not only the first found: two findings can start at the same line, and the
-        // text alone does not say which one the reason means.
-        const fs = judged ? x.findings.filter((y) => y && Number.isInteger(y.n) && typeof y.finding === 'string' && y.finding !== x.finding && at.test(y.finding)) : [];
-        const os = kin.filter((y) => at.test(y.finding) && !fs.some((f) => f.finding === y.finding));
+        const { fs, os } = matchesAt(x, judged, ns, to.at);
         const tells = fs.map((f) => `F${f.n}, review round ${x.round}: ${first(f.finding)}`)
-          .concat(os.map((o) => `Declined on ${typeof o.name === 'string' && o.name ? o.name : `#${o.issue}`}: ${first(o.finding)}`));
+          .concat(os.map((e) => `Declined on ${labelOf(e.y)}: ${e.first}`));
         if (tells.length === 1) opener(a, tells[0]);
         else if (tells.length) opener(a, `${tells.length} findings start at ${to.at}: ${tells.join(' ')}`);
         line.append(a);
       };
       for (const part of parts) {
         if ('code' in part) T.eachPlace(part.code, code, (q) => line.append(q));
-        else barePaths(part.text, code, (q) => refsIn(line, q));
+        else barePaths(part.text, code, (q) => appendRefs(x, judged, h, opener, line, q));
       }
       body.append(line);
     }
     return refs.length ? [box, said] : [box];
+  };
+  let olderLive = NONE, olderHist = NONE, olderRest;
+  const joinRest = (live, hist) => {
+    if (olderLive === live && olderHist === hist) return olderRest;
+    olderLive = live; olderHist = hist;
+    return (olderRest = window.DASH_APP.joined(live, hist, key));
   };
   const answer = (r) => r.text().then((t) => ({ ok: r.ok, said: String(t).trim() || `the build machine answered ${r.status}` }));
   const noAnswer = () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' });
@@ -207,7 +313,7 @@
     declinedOf: 'declined',
     rows: 5, // the step of its list (ctx.more)
     // The live part's rest holds the newest lines the snapshot keeps; the others come from the history.
-    older: (d, o) => Object.assign({}, d, { rest: window.DASH_APP.joined(d.rest, o.rest, key) }),
+    older: (d, o) => Object.assign({}, d, { rest: joinRest(d.rest, o.rest) }),
     count: (d) => shown(d, Date.now()).length,
     isEmpty: (d) => d.lines.length === 0 && (d.rest || []).length === 0,
     empty(el, ctx) { el.append(ctx.state('empty', 'No declined finding', 'A review finding that Conveyor did not build shows here with who declined it and why.')); },
@@ -223,8 +329,8 @@
       // The list and its Show more box stay in the panel; what is around them, and each row kept, is drawn in place
       // (#1940, ctx.patch): a row keeps its node and an open F-number explanation, and shows its new text.
       const ul = el.querySelector(':scope > ul.rows') || h('ul', 'rows');
-      // Every line, for a reason that names a finding of another card: indexed once a render, read by each row (near).
-      const ix = indexOf(d.lines.concat(d.rest || []));
+      // Every line, for a reason that names a finding of another card: memoized by (d.lines, d.rest), read by each row (near).
+      const ix = indexOf(d.lines, d.rest);
       // Marks lines dismissed on the host, one request a project of at most DISMISS_MAX lines (more lines, more
       // requests); then the panel is drawn again without them.
       const dismiss = (xs, done) => {
@@ -240,35 +346,7 @@
             return r;
           }))).then((rs) => { done(rs.filter((r) => !r.ok).map((r) => r.said)); ctx.redraw(); });
       };
-      const row = (x) => {
-        const k = key(x);
-        // A line done with (dismissed, built or more than 7 days old) is greyed, and tagged so beside its issue.
-        const done = x.dismissed ? 'Dismissed' : typeof x.built === 'number' ? 'Built' : x.old ? 'Expired' : '';
-        const li = h('li', done ? 'row is-done' : 'row');
-        const head = h('div', 'row-main');
-        head.append(ctx.issueLink(x));
-        if (done) head.append(h('span', 'chip chip-quiet done-tag', done));
-        const ns = near(x, ix);
-        head.append(findingEl(x, ns.known));
-        const meta = h('p', 'row-meta');
-        meta.append(ctx.tag(x.repo), h('span', null, `declined by ${WHO[x.by] || 'no one named'}`), ctx.since(x.time, ' ago'));
-        li.append(head, meta, ...why(x, h, ns));
-        if (x.dismissed) {
-          const m = h('p', 'row-meta mark');
-          m.append(h('span', null, `Dismissed by ${x.dismissed.by || 'no one named'}`), ctx.since(x.dismissed.time, ' ago'));
-          li.append(m);
-        }
-        if (x.old) li.append(h('p', 'row-meta mark', 'More than 7 days old'));
-        // An open line about to leave the panel says when, before it goes; tick (below) brings the note in and counts it
-        // down, as a line stays the same in the snapshot until it leaves.
-        const leaves = Date.parse(x.time) + KEEP;
-        if (!done && Number.isFinite(leaves)) {
-          li.dataset.leaves = String(leaves);
-          const left = leaves - ctx.now();
-          if (left > 0 && left <= WARN) li.append(h('p', 'row-meta mark expires', `Expires in ${ctx.dur(left / 1000)}`));
-        }
-        if (typeof x.built === 'number') { li.append(h('p', 'row-meta mark', `Filed as #${x.built}`)); return li; }
-        if (x.dismissed) return li;
+      const rowActions = (x, k, li) => {
         const box = h('div', 'answer'), note = h('p', 'answer-note');
         note.setAttribute('aria-live', 'polite');
         // "Build this finding (costs a build)" files it as an issue, so it costs a build: it asks for a second click (ctx.twice: the first click arms it for 5 s). Dismiss
@@ -305,6 +383,36 @@
         draw();
         box.append(b, off);
         li.append(box, note);
+      };
+      const row = (x, ns) => {
+        const k = key(x);
+        // A line done with (dismissed, built or more than 7 days old) is greyed, and tagged so beside its issue.
+        const done = x.dismissed ? 'Dismissed' : typeof x.built === 'number' ? 'Built' : x.old ? 'Expired' : '';
+        const li = h('li', done ? 'row is-done' : 'row');
+        const head = h('div', 'row-main');
+        head.append(ctx.issueLink(x));
+        if (done) head.append(h('span', 'chip chip-quiet done-tag', done));
+        head.append(findingEl(x, ns.known));
+        const meta = h('p', 'row-meta');
+        meta.append(ctx.tag(x.repo), h('span', null, `declined by ${WHO[x.by] || 'no one named'}`), ctx.since(x.time, ' ago'));
+        li.append(head, meta, ...why(x, h, ns));
+        if (x.dismissed) {
+          const m = h('p', 'row-meta mark');
+          m.append(h('span', null, `Dismissed by ${x.dismissed.by || 'no one named'}`), ctx.since(x.dismissed.time, ' ago'));
+          li.append(m);
+        }
+        if (x.old) li.append(h('p', 'row-meta mark', 'More than 7 days old'));
+        // An open line about to leave the panel says when, before it goes; tick (below) brings the note in and counts it
+        // down, as a line stays the same in the snapshot until it leaves.
+        const leaves = Date.parse(x.time) + KEEP;
+        if (!done && Number.isFinite(leaves)) {
+          li.dataset.leaves = String(leaves);
+          const left = leaves - ctx.now();
+          if (left > 0 && left <= WARN) li.append(h('p', 'row-meta mark expires', `Expires in ${ctx.dur(left / 1000)}`));
+        }
+        if (typeof x.built === 'number') { li.append(h('p', 'row-meta mark', `Filed as #${x.built}`)); return li; }
+        if (x.dismissed) return li;
+        rowActions(x, k, li);
         return li;
       };
       const view = ctx.param('declined');
@@ -375,10 +483,14 @@
       // changed shows it as drawn now (ctx.patchRow); an unchanged one is left as it is, so the F-number explanation the
       // owner opened stays open.
       const soon = (x) => { const left = Date.parse(x.time) + KEEP - ctx.now(); return left > 0 && left <= WARN; };
-      const sig = (x) => { const k = key(x); return JSON.stringify([x, near(x, ix).kin.map((y) => [key(y), y.finding, y.why]), busy.has(k), filed.has(k), said.get(k) || '', soon(x)]); };
-      const rows = (ls) => ctx.list(ul, ls, key, (x) => Object.assign(row(x), { sig: sig(x) }), (li, x) => {
-        const s = sig(x);
-        if (li.sig !== s) { li.sig = s; ctx.patchRow(li, row(x)); }
+      const sig = (x, ns) => { const k = key(x); return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), said.get(k) || '', soon(x)]); };
+      const rows = (ls) => ctx.list(ul, ls, key, (x) => {
+        const ns = near(x, ix);
+        return Object.assign(row(x, ns), { sig: sig(x, ns), fresh: true });
+      }, (li, x) => {
+        if (li.fresh) { li.fresh = false; return; }
+        const ns = near(x, ix), s = sig(x, ns);
+        if (li.sig !== s) { li.sig = s; ctx.patchRow(li, row(x, ns)); }
       });
       const listKey = view ? `declined:${view}` : 'declined';
       const kept = el.querySelector(`:scope > .show-more[data-list="declined:${listKey}"]`);

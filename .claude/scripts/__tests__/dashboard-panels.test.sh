@@ -384,4 +384,39 @@ echo colliding > "$LDIR/fast/notes.md"
 [ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,true]' ] \
   || fail "untracked notes.md tracked on main must mark resetBlocked true: $(lane_of "$LDIR/fast")"
 
+# Bug it catches (#3649): sourcing dashboard_panels.sh eagerly ran awk on heals.sh and built PANELS_JQ on every
+# non-panel dashboard.sh invocation; lazy initialization must skip awk/HEALOFJQ for --work and --check while keeping
+# Health functions intact and still failing render, republish, and --history on malformed HEALOFJQ.
+LZ=$T/lazy
+mkdir -p "$LZ/.claude/scripts" "$LZ/conveyor/lib" "$LZ/cfg/conveyor" "$LZ/main" "$LZ/out/cache" "$LZ/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$LZ/.claude/scripts/"
+cp "$SOURCE/conveyor/lib/ghremote.sh" "$LZ/conveyor/lib/"
+printf '# malformed heals.sh with no HEALOFJQ\n' > "$LZ/conveyor/lib/heals.sh"
+printf '%s\n' '{"host":"devbox","main":"/srv/p0","ssh":"devbox","records":[{"repo":"p0","main":"/srv/p0"}]}' > "$LZ/cfg/conveyor/host.json"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/awk-calls"\nexit 99\n' "$LZ" > "$LZ/bin/awk"
+snap > "$LZ/snap.json"
+cat > "$LZ/bin/ssh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *" date +%s && "*) date +%s ;; esac
+if [[ "\$*" == *"work --json"* ]]; then echo '{"groups":[],"other":[]}'; else cat "$LZ/snap.json"; printf '\n0\n@@end\n'; fi
+EOF
+chmod +x "$LZ/bin/awk" "$LZ/bin/ssh"
+lazy_run() { env -u CONVEYOR_HOOK_FIRE_LOG XDG_CONFIG_HOME="$LZ/cfg" CONVEYOR_MAIN="$LZ/main" CONVEYOR_DASHBOARD_DIR="$LZ/out" PATH="$LZ/bin:$PATH" bash "$LZ/.claude/scripts/dashboard.sh" "$@"; }
+lz_work=$(lazy_run --work) || fail "dashboard.sh --work ran awk or failed on malformed HEALOFJQ"
+[ "$(jq -c '[.host, .groups, .other]' <<<"$lz_work")" = '["devbox",[],[]]' ] || fail "Health work() broke under lazy panels init: $lz_work"
+lz_chk=$(lazy_run --check) || fail "dashboard.sh --check ran awk or failed on malformed HEALOFJQ"
+[[ $lz_chk == *"devbox"* ]] || fail "dashboard.sh --check output wrong under lazy panels init: $lz_chk"
+[ ! -s "$LZ/awk-calls" ] || fail "non-panel dashboard.sh invoked awk eagerly: $(cat "$LZ/awk-calls")"
+# Direct source leaves HEALOFJQ/PANELS_* empty; history mode initializes only PANELS_HISTORY_JQ, leaving PANELS_JQ empty.
+lz_vars=$(HERE=$HERE bash -c 'set -euo pipefail; . "$HERE/dashboard_panels.sh"; printf "%d:%d:%d\n" "${#HEALOFJQ}" "${#PANELS_HISTORY_JQ}" "${#PANELS_JQ}"; panels_jq_init history; printf "%d:%d:%d\n" "$([ -n "$HEALOFJQ" ] && echo 1 || echo 0)" "$([ -n "$PANELS_HISTORY_JQ" ] && echo 1 || echo 0)" "${#PANELS_JQ}"') \
+  || fail "panels_jq_init history check failed"
+[ "$lz_vars" = $'0:0:0\n1:1:0' ] || fail "lazy panels_jq_init populated unexpected vars: $lz_vars"
+# With real awk restored, malformed HEALOFJQ still fails render, republish (--publish), and --history with the same error.
+rm -f "$LZ/bin/awk"
+for sub in "" "--publish" "--history"; do
+  rc=0; err=$(lazy_run ${sub:+"$sub"} 2>&1 >/dev/null) || rc=$?
+  [ "$rc" -ne 0 ] && [[ $err == *"dashboard: HEALOFJQ not found in $LZ/conveyor/lib/heals.sh"* ]] \
+    || fail "malformed HEALOFJQ did not fail dashboard.sh ${sub:-<render>} with expected error: rc=$rc err=$err"
+done
+
 echo "dashboard-panels: ok"

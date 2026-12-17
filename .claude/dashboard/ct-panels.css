@@ -288,6 +288,9 @@
 @media (max-width: 700px) {
   .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "meta meta meta" "lane lane lane"; }
 }
+@container panel-col (max-width: 700px) {
+  .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "meta meta meta" "lane lane lane"; }
+}
 .tl-item:hover, .tl-item:focus-visible { background: var(--surface-2); }
 .tl-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .tl-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); font-weight: 600; min-width: 0; }
@@ -537,7 +540,7 @@ strong.text-pill { font-weight: 700; }
 /* The wall-clock bar (.segbar with its .legend), the lens's charts (.chart-svg) and the top consumers
    (.metrics-table). Each chart's line and points take its lens's series colour; a tuning mark is dashed in --warn. */
 .perf-wall .legend { margin-top: var(--sp-1); }
-/* The mockup's two columns of charts; one on a narrow window (the @media block after .metric-charts below). */
+/* The mockup's two columns of charts; one in a narrow panel or window (the @media and @container rules below). */
 .metric-charts.perf-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
 .perf-chart { --perf: var(--series-1); margin: 0; }
 .perf-chart[data-lens="ai"] { --perf: var(--series-2); }
@@ -626,6 +629,7 @@ strong.text-pill { font-weight: 700; }
 .metric-charts.two { grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); }
 .metric-charts.three { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 @media (max-width: 700px) { .metric-charts.perf-charts { grid-template-columns: minmax(0, 1fr); } }
+@container panel-col (max-width: 700px) { .metric-charts.perf-charts { grid-template-columns: minmax(0, 1fr); } }
 .chart { min-width: 0; }
 .chart-svg .gridl { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; }
 .fill-paused, .chart-svg .paused { fill: var(--border); background: var(--border); opacity: .6; }
@@ -657,6 +661,15 @@ strong.text-pill { font-weight: 700; }
    its column on a 320px phone. */
 .metrics-reviewers tbody th { width: auto; }
 @media (max-width: 700px) {
+  .metrics-reviewers thead, .tests-files .tests-table thead { display: none; }
+  .metrics-reviewers tr, .tests-files .tests-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+  .metrics-reviewers th, .metrics-reviewers td, .tests-files .tests-table td { border: 0; padding: 0; }
+  .metrics-reviewers tbody th, .metrics-reviewers td.rr-kinds, .metrics-reviewers td[colspan],
+  .tests-files .tests-table .tests-file, .tests-files .tests-table .tests-status, .tests-files .tests-table td[colspan] { grid-column: 1 / -1; }
+  .metrics-reviewers td.r, .tests-files .tests-table .tests-num { text-align: left; }
+  .metrics-reviewers td[data-label]::before, .tests-files .tests-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-xs); white-space: normal; }
+}
+@container panel-col (max-width: 700px) {
   .metrics-reviewers thead, .tests-files .tests-table thead { display: none; }
   .metrics-reviewers tr, .tests-files .tests-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
   .metrics-reviewers th, .metrics-reviewers td, .tests-files .tests-table td { border: 0; padding: 0; }

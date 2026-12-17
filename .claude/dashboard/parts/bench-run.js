@@ -100,7 +100,7 @@
   function cellGrid(data, cols) {
     const g = h('div', 'bench-cellgrid'), r = data.run, rid = r && typeof r.id === 'string' ? r.id : '';
     g.dataset.key = `cellgrid:${rid}`;
-    g.style.gridTemplateColumns = `minmax(10rem, 16rem) repeat(${cols.length}, minmax(4rem, 1fr))`;
+    g.style.gridTemplateColumns = cols.length ? `var(--bench-task-col, minmax(10rem, 16rem)) repeat(${cols.length}, minmax(4rem, 1fr))` : 'var(--bench-task-col, minmax(10rem, 16rem))';
     g.append(keyed(h('div', 'bench-gh'), `gh:${rid}|`), ...cols.map((c) => keyed(K.add(h('div', 'bench-gh'), [K.dot(c.s), K.colName(c)]), `gh:${rid}|${c.arm}`)));
     K.list(data.tasks).filter(K.obj).forEach((t) => {
       g.append(keyed(h('div', 'bench-gt mono', t.id), `gt:${rid}|${t.id}`));
@@ -259,6 +259,20 @@
     (reviews.length ? reviews : [{}]).forEach((s) => f.append(h('p', 'bench-small', String(s.tail || s.reason || K.NOT_KEPT))));
     return [h('h3', 'bench-h', 'Conveyor\'s card, step by step'), h('p', 'bench-hsub', `From the real run ${(a.from.get(id) || a.run).id} (${a.label}). Width is time${sw.timed ? '' : `: ${K.NOT_KEPT}`}.`), sw.d, sw.facts, f];
   }
+  // One arm's cell for task id in a single run's show payload, matching armOf() without building a full task Map:
+  // the first graded cell for that task/arm, else the first matching cell found, or null when absent.
+  function taskCell(data, arm, id) {
+    let found = null;
+    for (const t of K.list(data && data.tasks)) {
+      if (!K.obj(t) || t.id !== id) continue;
+      const c = K.list(t.cells).find((x) => K.obj(x) && x.arm === arm);
+      if (c && (!found || (!K.graded(found) && K.graded(c)))) {
+        found = c;
+        if (K.graded(found)) return found;
+      }
+    }
+    return found;
+  }
   // This task in the runs of the Conveyor arm read that graded it, oldest first: the newest 12 of them, and the newest of
   // each other version, so an older version's one run is not pushed out by newer runs. A run whose Conveyor arm did no
   // task (one refused before it graded any) can add no dot, so it is not read.
@@ -266,7 +280,7 @@
   function overTime(id) {
     const row = h('div', 'bench-row bench-dots'), seen = new Set();
     const graded = K.runsOf().map((r) => ({ r, col: K.colsOf(r).find((c) => c.arm === 'conveyor') })).filter((x) => x.col && (K.num(x.col.done) || 0) > 0).map(({ r, col }) => {
-      const o = K.readRun(r.id), c = o && o.data ? K.armOf(r, col, o.data).cells.get(id) : null;
+      const o = K.readRun(r.id), c = o && o.data ? taskCell(o.data, col.arm, id) : null;
       return { r, col, c };
     }).filter((x) => K.graded(x.c));
     graded.filter((x, i) => { const v = K.verOf(x.col), keep = i < OVER_TIME || !seen.has(v); seen.add(v); return keep; }).reverse().forEach(({ r, col, c }) => {
@@ -472,6 +486,6 @@
   }
   window.DASH_APP.part('bench-run', function (shared) {
     K = shared;
-    return { run: liveRun, task, map: taskMap, stepSaid, reachable };
+    return { run: liveRun, task, map: taskMap, stepSaid, reachable, taskCell };
   });
 })();

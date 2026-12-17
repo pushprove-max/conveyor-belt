@@ -10,7 +10,7 @@ Foreman, and a filter and a sort by project on every list.
 Pulse shows the belt in a narrow pane you can put beside your CLI.
 On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** in the top strip.
 It looks like a window with a shaded pane on the right.
-At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
+At 1380 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason until that part updates.
@@ -738,10 +738,10 @@ On the right of the strip:
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
-On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items. On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
-between the name and the buttons on the right, and fade on each edge that has hidden items. **Show** gives only the project's
-name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
-**Preferences**, **Open Pulse**, **Keys** and **User Guide** are in **Menu**.
+On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
+At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**.
+On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
 line of tiles under the strip has no **Needs you** tile, so you see the count one time.
@@ -775,7 +775,7 @@ to the button that opened it. When you open an overlay from inside one that it r
 the button that opened the earlier overlay. For example, when you open **Live Activity** from the Card Inspector's
 **now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
 
-On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+At 1380 pixels wide or less, **Menu** holds the command palette, **Account and security**,
 **Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
@@ -866,8 +866,8 @@ When a card offers **Always do this**, choose it to save a standing rule for thi
 The drawer opens. You still choose what to do on the current card.
 Choose **Close**, press **Escape** or click outside the drawer to close it.
 
-On a phone or a narrow window, the dock is over the page. It fills the width when it shows only failed pushes
-or shut dependencies. Otherwise it is at most 440 pixels wide.
+On a tablet or a phone (1100 pixels wide or less), the dock is over the page. When it shows only failed pushes
+or shut dependencies, it is at most 680 pixels wide (full width on a phone). Otherwise it is at most 440 pixels wide.
 Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
@@ -881,7 +881,7 @@ and **Trash** lists show **No archived plans** and **Trash is empty**.
 
 Each card shows the name, description, a labeled stage badge (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**), total spend, CLI and model, and time of the last change. It also shows the issue number
 and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
-Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your search and filter.
+Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
@@ -998,7 +998,7 @@ When undecided questions have a recommended option, **Pick all Recommended** app
 Click it to save each recommended option without changing decisions you already picked.
 
 Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
-In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
+In a narrow window, the cards and each card's tradeoffs form one column. A card can show a visual preview, when the option works well and what to watch for.
 The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
@@ -3698,7 +3698,7 @@ The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the pro
 at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions & Drift**, **Compare**, **Live Run**, **Task**, **Task Map** and
 **Plan a Run**. On the Control Tower page, the view ribbon under the destinations opens these pages, in
 place of that row. Each page starts with the question that it answers, then a verdict: one sentence that answers the
-question from the figures, and the reason. The tab reads the runs from the build machine when you open it, and again
+question from the figures, and the reason. On a narrow phone, the rows of four figures and the fact lists stack in one column. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or
 deleted, or a button of the Board changes something, it shows them again at once. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
 a member. The answer to **Archive**, **Restore** and **Delete** shows in the run history, and stays there until you
@@ -3826,7 +3826,7 @@ reuses takes no time and costs nothing: the time left and the estimate count onl
 with `--again` reuses no result, so they count each of its tasks. Four figures give the same: the task runs done, the
 time left at this pace, the cost spent so far, and **Not run**, the number of task runs that did not run. When there are
 some, **Not run** has a chip for each cause and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
-the step and minutes of the work now. **Score so far** gives each arm's resolved count on the tasks that every arm
+the step and minutes of the work now. The task-ID column stays in place when you scroll the grid sideways. **Score so far** gives each arm's resolved count on the tasks that every arm
 graded, with its 95% range. A task that an arm did not run is left out for every arm. With no such task, the range has
 no point. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. When a new event comes, the box stays where you scrolled it. **Stop the run** stops the
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
@@ -3875,7 +3875,7 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 
 **Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. Each repository's name has count tiles for its tasks and for the tasks that ran. A square is
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
-has not run yet. Point at a square to see the task. Click a square to open the task on **Task**. When the build
+has not run yet. Point at a square to see the task. Click a square to open the task on **Task**. On a phone or touch screen, the task squares are larger. When the build
 machine has no task list for the default task set, the map shows only the tasks of the runs, and its heading says so.
 
 **Plan a Run** starts with the plan: the number of tasks and arms, and the smallest difference that the tasks can show.
@@ -4065,7 +4065,9 @@ With no entry, the tab says what the list is for.
   the comment lines before the change, struck through, and **Now** gives them after it.
 - **Detail panel**: click a list row to show it beside the list. Rows under the **Moved up to harm** tile and rows in
   **Dropped entries** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
-  list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
+  list, and a panel taller than the window scrolls in itself. In a narrow window or column, clicking a row opens the
+  detail in a drawer over the list. **Back to list** or **Esc** closes it and returns focus to that row without moving
+  your place in the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
@@ -4090,7 +4092,9 @@ With no entry, the tab says what the list is for.
   the same check chip as a Self-heals row. A **Fixed, file unchanged** row also shows **Last check** and its two
   buttons, **Drop as fixed** and **Keep (clear the mark)**, as the detail panel does. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
-  one that checks or clears all rows of that area. With one row or more checked, a bar shows "N selected", **File docs
+  one that checks or clears all rows of that area. When an area has more than 50 rows, a line above its rows shows
+  "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card** still act
+  on all M entries of that area. With one row or more checked, a bar shows "N selected", **File docs
   sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
   after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
   turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the sub-tabs

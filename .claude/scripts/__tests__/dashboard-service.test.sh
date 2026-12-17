@@ -26,7 +26,7 @@ CUR_DASH='window.DASH = {"updatedAt":"2026-12-09T11:00:00Z","panels":{"board":{"
 mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/dashboard/parts" \
   "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
   "$SW/data/conveyor/board-venv/bin"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$SW/versions/$INST_V/.claude/scripts/"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SW/versions/$INST_V/.claude/scripts/"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SW/versions/$INST_V/conveyor/lib/"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
@@ -101,5 +101,74 @@ run_loop_once
 sw_kept=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/served-data.js")
 [ "$(jq -c '[.panels.health.data.update.install, .panels.board.data.ok]' <<<"$sw_kept")" = '["bbbbbbbbbbbb",true]' ] \
   || fail "--loop scrubbed this Board's own release row from data.js: $sw_kept"
+
+# Bug it catches (#3649): dashboard.sh --loop launched dashboard_server.py, dashboard_stream.py, and child dashboard.sh
+# cycles without exporting resolved CONVEYOR_MAIN and CONVEYOR_DASHBOARD_DIR, forcing every subprocess to re-run git and
+# state-dir; exporting them must preserve installed-Board vs checkout/worktree selection at dashboard.sh:131-142.
+LP=$T/loop-env
+mkdir -p "$LP/main/.claude/scripts" "$LP/main/.claude/dashboard" "$LP/main/conveyor/lib" \
+  "$LP/inst/.claude/scripts" "$LP/inst/.claude/dashboard" "$LP/inst/conveyor/lib" \
+  "$LP/home" "$LP/bin" "$LP/data/conveyor/board-venv/bin"
+git init -q -b main "$LP/main"
+git -C "$LP/main" config user.name test && git -C "$LP/main" config user.email test@example.com
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/main/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$LP/main/conveyor/lib/"
+printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LP" > "$LP/main/conveyor/conveyor.sh"
+chmod +x "$LP/main/conveyor/conveyor.sh"
+printf '<html></html>\n' > "$LP/main/.claude/dashboard/index.html"
+git -C "$LP/main" add . && git -C "$LP/main" commit -qm init
+git -C "$LP/main" worktree add -q --detach "$LP/wt"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/inst/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$LP/inst/conveyor/lib/"
+mkfifo "$LP/srv.fifo" "$LP/stm.fifo" "$LP/cyc.fifo"
+cat > "$LP/data/conveyor/board-venv/bin/python3" <<EOF
+#!/usr/bin/env bash
+case "\${2:-}" in
+  make-cert) echo "certificate kept: stub"; exit 0 ;;
+esac
+if [ ! -e "$LP/srv.env" ]; then
+  printf '%s\t%s\n' "\${CONVEYOR_MAIN:-}" "\${CONVEYOR_DASHBOARD_DIR:-}" > "$LP/srv.env"
+  printf 'ok\n' > "$LP/srv.fifo"
+fi
+exit 0
+EOF
+cat > "$LP/bin/python3" <<EOF
+#!/usr/bin/env bash
+if [ ! -e "$LP/stm.env" ]; then
+  printf '%s\t%s\n' "\${CONVEYOR_MAIN:-}" "\${CONVEYOR_DASHBOARD_DIR:-}" > "$LP/stm.env"
+  printf 'ok\n' > "$LP/stm.fifo"
+fi
+exit 0
+EOF
+cat > "$LP/bin/timeout" <<EOF
+#!/usr/bin/env bash
+if [ ! -e "$LP/cyc.env" ]; then
+  printf '%s\t%s\n' "\${CONVEYOR_MAIN:-}" "\${CONVEYOR_DASHBOARD_DIR:-}" > "$LP/cyc.env"
+  printf 'ok\n' > "$LP/cyc.fifo"
+fi
+exit 0
+EOF
+chmod +x "$LP/data/conveyor/board-venv/bin/python3" "$LP/bin/python3" "$LP/bin/timeout"
+python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_MAIN -u CONVEYOR_DASHBOARD_DIR HOME="$LP/home" XDG_DATA_HOME="$LP/data" PATH="$LP/bin:$PATH" CONVEYOR_HOST_OS=Linux \
+  bash "$LP/main/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$LP/loop.err" &
+LOOP_PID=$!
+lp_s=$(timeout "$(loadlimit 15)" head -n 1 "$LP/srv.fifo" 2>/dev/null) || true
+lp_f=$(timeout "$(loadlimit 15)" head -n 1 "$LP/stm.fifo" 2>/dev/null) || true
+lp_c=$(timeout "$(loadlimit 15)" head -n 1 "$LP/cyc.fifo" 2>/dev/null) || true
+kill -TERM "$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+kill -TERM -- -"$LOOP_PID" 2>/dev/null || true
+LOOP_PID=''
+[ "$lp_s:$lp_f:$lp_c" = ok:ok:ok ] || fail "--loop did not launch server, stream, and cycle (got $lp_s:$lp_f:$lp_c; err: $(cat "$LP/loop.err"))"
+want_env="$LP/main"$'\t'"$LP/state/dashboard"
+for role in srv stm cyc; do
+  [ "$(cat "$LP/$role.env")" = "$want_env" ] || fail "--loop did not export resolved CONVEYOR_MAIN/CONVEYOR_DASHBOARD_DIR to $role: $(cat "$LP/$role.env") != $want_env"
+done
+# With exported CONVEYOR_MAIN/CONVEYOR_DASHBOARD_DIR, ensure_board preserves checkout, worktree, and installed-Board selection.
+board_of() { CONVEYOR_MAIN=$LP/main CONVEYOR_DASHBOARD_DIR=$LP/state/dashboard bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); ensure_board; printf "%s\t%s\n" "$BOARD" "$VIEW_SRC"' "$1"; }
+[ "$(board_of "$LP/main/.claude/scripts/dashboard.sh")" = "$LP/main/.claude"$'\t'"$LP/main/.claude/dashboard" ] || fail "checkout ensure_board mismatch"
+[ "$(board_of "$LP/wt/.claude/scripts/dashboard.sh")" = "$LP/main/.claude"$'\t'"$LP/main/.claude/dashboard" ] || fail "worktree ensure_board mismatch"
+[ "$(board_of "$LP/inst/.claude/scripts/dashboard.sh")" = "$LP/inst/.claude"$'\t'"$LP/inst/.claude/dashboard" ] || fail "installed-Board ensure_board mismatch"
 
 echo "dashboard-service: ok"

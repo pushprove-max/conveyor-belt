@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw;
+  let MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw;
 
   // Model prices (pricesSection, redesign B, #1886): every model the built-in table or the pack prices, from the part's
   // prices: builtIn (the built-in rows), aliases (the built-in aliases: {alias: model}), overrides (the pack's entries:
@@ -622,8 +622,9 @@
       hint.hidden = !hint.textContent;
     };
     // The panel is drawn again in place (parts/rules-place.js), from the prices now: not this draw's list, which a
-    // later draw leaves off the page, and whose rows the next draw could not match.
-    find.addEventListener('input', () => { S.priceFind = find.value; draw(); });
+    // later draw leaves off the page, and whose rows the next draw could not match. Only Model prices redraws, with no
+    // views-bar pass (views false), as typing a filter changes no other panel or view count.
+    find.addEventListener('input', () => { S.priceFind = find.value; draw(`${PART}-prices`, false); });
     top.append(find, button('+ Add model', 'btn-quiet', 'price-add', 'Add a model the table has not got', () => { S.priceAdd = S.priceAdd || addDraft(''); S.priceOpen.add('rest'); draw(); }));
     d.append(h('summary', null, `${plural(rest.length, 'other model', 'other models')}, not in use`), top, ...(S.priceAdd ? [addForm(P)] : []), out, hint);
     fill();
@@ -682,7 +683,7 @@
   // which panels/rules.js gives this part as it loads.
   window.RULES_PRICES = { priceFacts, pricesShown, priceOf, seatPrice, usd };
   window.DASH_APP.part('rules-prices', function (shared) {
-    ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
+    ({ MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw } = shared);
     return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
   });
 })();

@@ -731,6 +731,8 @@ test('PLAN_PAGE.renderKey: stable across idle/live ticks and spend updates, dist
   assert.equal(renderKey({ ...listBase, dr: { ...listBase.dr, brief: 'Typing a brief' } }), kList, 'typing brief keeps list structural key');
   assert.equal(renderKey({ ...listBase, r: { list: [plan, { ...p2, live: { ...live, usd: 0.99 } }] } }), kList, 'second plan live usd tick keeps list structural key');
   assert.notEqual(renderKey({ ...listBase, r: { list: [plan, { ...p2, planRev: 2 }] } }), kList, 'second plan rev change updates list structural key');
+  assert.notEqual(renderKey({ ...listBase, dr: { ...listBase.dr, list: { q: 'alp', filter: 'Active', edits: new Map() } } }), kList, 'saved-list query change updates list structural key');
+  assert.notEqual(renderKey({ ...listBase, dr: { ...listBase.dr, list: { q: '', filter: 'Archived', edits: new Map() } } }), kList, 'saved-list filter change updates list structural key');
   assert.notEqual(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-01', custom: {}, stale: false, pendingPick: { id: 'D-01', option: 'B' } } } } }), k0, 'optimistic pendingPick changes structural key');
 });
 

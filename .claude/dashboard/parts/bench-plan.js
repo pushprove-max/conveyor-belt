@@ -63,17 +63,29 @@
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     return q;
   }
+  const keptText = (a, n) => { const k = keptOf(a, n); return a.kind === 'conveyor' && !k ? '0 (new engine)' : String(k); };
   function armRow(a, n) {
-    const box = h('input'), [word, tone] = ARM_STATE[a.state] || [K.NOT_KEPT, 'quiet'], k = keptOf(a, n), p = K.obj(a.perTask);
+    const box = h('input'), [word, tone] = ARM_STATE[a.state] || [K.NOT_KEPT, 'quiet'], p = K.obj(a.perTask);
     box.type = 'checkbox'; box.checked = planOf().arms.has(a.name); box.dataset.act = `arm-${a.name}`; box.setAttribute('aria-label', a.label);
     box.disabled = a.state === 'not offered'; // listed as the mockup does, but no run can use it: it stays unticked
     box.addEventListener('change', () => { if (box.checked) planOf().arms.add(a.name); else planOf().arms.delete(a.name); planOf().check = null; K.draw(); });
     return [box, K.armSaid({ s: a.s, label: a.label }), K.chip(word, tone), { v: K.sub(K.usd(perTask(a)), p && p.estimate === true && perTask(a) !== null ? 'estimate, list rate' : ''), c: 'r' },
-      { v: p && K.num(p.minutes) !== null ? String(p.minutes) : K.NOT_KEPT, c: 'r' }, { v: a.kind === 'conveyor' && !k ? '0 (new engine)' : String(k), c: 'r' }];
+      { v: p && K.num(p.minutes) !== null ? String(p.minutes) : K.NOT_KEPT, c: 'r' }, { v: keptText(a, n), c: 'r' }];
   }
   function armsTable(n) {
     const arms = K.paint(K.armsOf().map((a) => ({ ...a, arm: a.name })));
     return K.table(['', 'Arm', 'State', ['$ / task', 'r'], ['Min / task', 'r'], ['Kept results', 'r']], arms.map((a) => armRow(a, n)), 'bench-planarms', (tr, i) => { tr.dataset.arm = arms[i].name; });
+  }
+  // Update each arm row's Kept results cell in place on slider input so checkboxes and focus stay intact.
+  function updateKept(pg, v) {
+    const table = pg.querySelector('.bench-planarms');
+    if (!table) return;
+    const arms = K.armsOf(), rows = Array.from(table.querySelectorAll('tbody tr'));
+    if (rows.length !== arms.length || rows.some((tr, i) => tr.dataset.arm !== arms[i].name || !tr.lastElementChild)) {
+      table.replaceWith(armsTable(v));
+      return;
+    }
+    rows.forEach((tr, i) => { K.B.ctx.setText(tr.lastElementChild, keptText(arms[i], v)); });
   }
   function armsBox(n) {
     const s = K.box('Arms', 'Ready arms can start now. The others need a check first (1 small task each).');
@@ -111,19 +123,26 @@
   // The smallest and the largest gap between neighbouring Conveyor versions in the last study, each on the tasks both
   // graded (not told of fewer than 3), as {pts, need}: its points and the tasks that show it (2 / gap², as Compare says);
   // null when no two versions are read with a gap.
-  function versionGaps() {
-    const vs = K.versionsOf(), g = vs.slice(1).map((v, i) => K.moved(vs[i], v)).filter((m) => m && !m.few && m.pts !== 0).map((m) => ({ pts: Math.abs(m.pts), r: Math.abs(m.d) / m.shared }));
+  function versionGaps(vs) {
+    const g = vs.slice(1).map((v, i) => K.moved(vs[i], v)).filter((m) => m && !m.few && m.pts !== 0).map((m) => ({ pts: Math.abs(m.pts), r: Math.abs(m.d) / m.shared }));
     if (!g.length) return null;
     const of = (x) => ({ pts: x.pts, need: Math.ceil(2 / (x.r ** 2)) });
     return { min: of(g.reduce((a, b) => (b.r < a.r ? b : a))), max: of(g.reduce((a, b) => (b.r > a.r ? b : a))) };
   }
-  // What the run can tell, for the question picked.
-  function sizeSaid(q, n, arms) {
-    const det = K.noised(n) / n, st = K.studyOf(), c = st.arms && st.arms.find((a) => a.arm === 'conveyor'), s = st.arms && st.arms.find((a) => a.arm === 'solo');
+  // Historical aggregates for one planner draw: Conveyor vs Claude alone points from the last study and neighbouring
+  // Conveyor version gaps. Computed once per draw (skipped for works/value, which read neither) and reused across slider ticks.
+  function planAgg(q) {
+    if (q === 'works' || q === 'value') return { pts: null, gaps: null };
+    const st = K.studyOf(), c = st.arms && st.arms.find((a) => a.arm === 'conveyor'), s = st.arms && st.arms.find((a) => a.arm === 'solo');
     const pts = c && s && st.n >= 3 ? Math.round((K.figsOf(c, st.shared).k - K.figsOf(s, st.shared).k) / st.n * 100) : null;
+    return { pts, gaps: versionGaps(K.versionsOf()) };
+  }
+  // What the run can tell, for the question picked.
+  function sizeSaid(q, n, arms, agg) {
     if (q === 'works') return n <= 10 ? ['Right size: enough to see a break, cheap.', 'ok'] : ['More than you need to see a break.', 'warn'];
     if (q === 'value') return arms.length < 3 ? ['Pick at least 3 arms to compare value.', 'warn'] : [`Ranks ${arms.length} arms. Arms closer than ${K.noisePct(n, true)} share a tier.`, 'ok'];
-    const g = versionGaps(), vers = !g ? ' A 10-point gap needs 200 tasks.' : ` Two Conveyor versions differ by ${g.min.pts === g.max.pts ? `${g.min.pts} points` : `${g.min.pts} to ${g.max.pts} points`}: a ${g.max.pts}-point gap needs ${g.max.need} tasks.`;
+    const det = K.noised(n) / n, { pts, gaps: g } = agg;
+    const vers = !g ? ' A 10-point gap needs 200 tasks.' : ` Two Conveyor versions differ by ${g.min.pts === g.max.pts ? `${g.min.pts} points` : `${g.min.pts} to ${g.max.pts} points`}: a ${g.max.pts}-point gap needs ${g.max.need} tasks.`;
     return det <= 0.2 ? [`Good for arms: a gap of ${K.noisePct(n)} or more shows${pts === null ? '' : `, and Conveyor against Claude alone was ${pts} points in the last study`}.${vers}`, 'ok']
       : [`Too small: only a gap of ${K.noisePct(n)} or more shows.${pts === null ? '' : ` Conveyor against Claude alone was ${pts} points.`} Try 50 tasks or more.`, 'warn'];
   }
@@ -243,8 +262,8 @@
     if (fits.includes(null)) return K.chip(K.NOT_KEPT, 'quiet');
     return fits.every(Boolean) ? K.chip('fits in the week left', 'ok') : K.chip('would reach the guard; the run stops there', 'bad');
   }
-  function before(n) {
-    const arms = picked(), parts = arms.map((a) => costOf(a, n)), q = planOf().q, [said, tone] = sizeSaid(q, n, arms);
+  function before(n, agg) {
+    const arms = picked(), parts = arms.map((a) => costOf(a, n)), q = planOf().q, [said, tone] = sizeSaid(q, n, arms, agg);
     const lim = K.obj(K.hist().limits) || {};
     const usd = parts.some((p) => p.usd === null) ? null : K.sum(parts.map((p) => p.usd)), mins = K.sum(parts.map((p) => p.minutes)), g = K.obj(K.hist().guard) || {};
     const held = arms.some((a) => a.guard && g[a.guard] === true), b = startButton(n, arms, usd);
@@ -281,18 +300,18 @@
   function plan() {
     const top = K.answers('Which run answers my question, and what will it cost?', 'Pick the question first. The planner sets the tasks and arms, and shows the cost before you start.');
     if (!K.hist()) return [top, K.reading('the arms')];
-    const p = planOf(), n = Math.max(1, Math.min(K.setSize(), Math.round(K.num(p.n) || 1)));
+    const p = planOf(), n = Math.max(1, Math.min(K.setSize(), Math.round(K.num(p.n) || 1))), agg = planAgg(p.q);
     p.n = n;
     // The figures the slider moves, on the page (pg: the slider's box's parent), not this draw's copies.
     const moved = (v, pg) => {
       pg.querySelector(':scope > .bench-verdict').replaceWith(planVerdict(v, picked()));
-      pg.querySelector('.bench-planarms').replaceWith(armsTable(v));
-      pg.querySelector(':scope > .bench-before').replaceWith(before(v));
+      updateKept(pg, v);
+      pg.querySelector(':scope > .bench-before').replaceWith(before(v, agg));
     };
-    return [top, planVerdict(n, picked()), K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), armsBox(n), tasksBox(n, moved), before(n)];
+    return [top, planVerdict(n, picked()), K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), armsBox(n), tasksBox(n, moved), before(n, agg)];
   }
   window.DASH_APP.part('bench-plan', function (shared) {
     K = shared;
-    return { plan, checkSaid };
+    return { plan, checkSaid, planAgg, sizeSaid };
   });
 })();

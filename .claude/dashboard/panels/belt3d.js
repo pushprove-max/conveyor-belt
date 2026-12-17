@@ -51,7 +51,7 @@
 
   // One panel on the page: its elements and its scene live from one refresh to the next.
   const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', listRows: new Map(), counts: {}, steps: [], tip: null, tipParts: null, detail: null, close: null, detailSig: '', note: null, heads: [], bayHeads: [],
-    rows: [], rowOf: new Map(), laneCards: [], tags: new Map(), inBay: new Map(), landedShown: [], badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
+    rows: [], rowOf: new Map(), laneCards: [], tags: new Map(), landedShown: [], badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
     ctx: null, scene: null, loading: false, failed: false, raf: null, last: 0, still: false, seenAt: 0, resized: false, roomed: false, inView: true, filled: null, deck: null, ro: null };
 
   // ---- the cards: one flat list, each with its kind (run, blocked, queued, waiting, held, landed) ----
@@ -331,22 +331,24 @@
     });
   }
   // ---- the round badge a crate carries ("2", "3", …) once its card is past its first round in a step ----
-  function drawBadges() {
-    const live = new Set(view.cards.map((c) => c.key));
-    view.badges.forEach((el, k) => { if (!live.has(k)) { el.remove(); view.badges.delete(k); } });
-    view.cards.forEach((c) => {
-      let el = view.badges.get(c.key);
-      if (!el) { el = view.ctx.h('div', 'b3-lb b3-rd off'); view.labels.append(el); view.badges.set(c.key, el); }
+  function drawBadges(list) {
+    const shown = new Set();
+    list.forEach((c) => {
       const n = roundShown(c);
-      cls(el, `b3-lb b3-rd${n ? '' : ' off'}`);
-      txt(el, n ? String(n) : '');
+      if (!n) return;
+      shown.add(c.key);
+      let el = view.badges.get(c.key);
+      if (!el) { el = view.ctx.h('div', 'b3-lb b3-rd'); view.labels.append(el); view.badges.set(c.key, el); }
+      cls(el, 'b3-lb b3-rd');
+      txt(el, String(n));
     });
+    view.badges.forEach((el, k) => { if (!shown.has(k)) { el.remove(); view.badges.delete(k); } });
   }
   // ---- the bays: the first three cards of each, and how many there are ----
   function bayTag(c) {
     let t = view.tags.get(c.key);
     if (!t) {
-      const h = view.ctx.h, el = h('div', 'b3-lb b3-bc off'), top = h('div', 'b3-t');
+      const h = view.ctx.h, el = h('div', 'b3-lb b3-bc'), top = h('div', 'b3-t');
       top.append(h('b'), h('span'));
       el.append(top, h('div', 'b3-s'));
       view.labels.append(el);
@@ -356,29 +358,26 @@
     return t;
   }
   function drawBays() {
-    const live = new Set(view.cards.map((c) => c.key));
-    view.tags.forEach((t, k) => { if (!live.has(k)) { t.el.remove(); view.tags.delete(k); } });
     const inBay = new Map();
     view.landedShown = [];
     BAYS.forEach(([kind], j) => {
       const list = of(kind), head = view.bayHeads[j];
       txt(head.count, tally(kind));
       txt(head.more, list.length > SHOWN ? `${SHOWN} shown` : '');
-      list.forEach((c, i) => {
-        if (i < SHOWN) {
-          inBay.set(c.key, { bay: j, slot: i, line: bayLine(c, i) });
-          if (kind === 'landed' && !Number.isNaN(c.since)) view.landedShown.push(c);
-        }
-      });
+      for (let i = 0; i < Math.min(SHOWN, list.length); i += 1) {
+        const c = list[i];
+        inBay.set(c.key, { card: c, bay: j, slot: i, line: bayLine(c, i) });
+        if (kind === 'landed' && !Number.isNaN(c.since)) view.landedShown.push(c);
+      }
     });
-    view.inBay = inBay;
-    view.cards.forEach((c) => {
-      const t = bayTag(c), b = inBay.get(c.key), hot = c.key === view.hover || c.key === view.pin;
-      cls(t.el, `b3-lb b3-bc${b ? '' : ' off'}${b && hot ? ' hot' : ''}`);
+    view.tags.forEach((t, k) => { if (!inBay.has(k)) { t.el.remove(); view.tags.delete(k); } });
+    inBay.forEach((b, key) => {
+      const c = b.card, t = bayTag(c), hot = key === view.hover || key === view.pin;
+      cls(t.el, `b3-lb b3-bc${hot ? ' hot' : ''}`);
       attr(t.el, 'data-issue', String(c.issue));
       txt(t.no, no(c));
       txt(t.title, c.title || 'untitled');
-      txt(t.sub, b ? b.line : '');
+      txt(t.sub, b.line);
     });
     return inBay;
   }
@@ -452,9 +451,8 @@
       if (r) cls(r.name, `b3-lb b3-nm${c.kind === 'blocked' ? ' bad' : ''}${hot ? ' hot' : ''}`);
       if (view.state && view.state.rows[i]) view.state.rows[i].hot = hot;
     });
-    view.cards.forEach((c) => {
-      const t = view.tags.get(c.key), b = view.inBay.get(c.key);
-      if (t && b) cls(t.el, `b3-lb b3-bc${c.key === view.hover || c.key === view.pin ? ' hot' : ''}`);
+    view.tags.forEach((t, key) => {
+      cls(t.el, `b3-lb b3-bc${key === view.hover || key === view.pin ? ' hot' : ''}`);
     });
   }
   function tip(key, x, y) {
@@ -570,21 +568,21 @@
     drawRows(list);
     drawList(list);
     const inBay = drawBays();
-    drawBadges();
+    drawBadges(list);
     drawSum();
     drawDeck();
     details();
     if (view.hover && !view.tip.hidden) { const c = view.byKey.get(view.hover); if (c) drawTip(c); }
-    const rowOf = new Map(list.map((c, i) => [c.key, i]));
+    const cards = [
+      ...list.map((c, i) => ({ key: c.key, from: c.from, kind: c.kind, row: i, at: c.at, bay: null, slot: null, tag: null, badge: view.badges.get(c.key) || null })),
+      ...Array.from(inBay.values(), ({ card: c, bay, slot }) => ({ key: c.key, from: c.from, kind: c.kind, row: null, at: c.at, bay, slot, tag: view.tags.get(c.key).el, badge: null })),
+    ];
     view.state = {
       open: view.pin !== null, heads: view.heads, bays: view.bayHeads.map((b) => b.el),
       rows: list.map((c, i) => ({ key: c.key, stuck: c.kind === 'blocked', live: c.kind === 'run', hot: c.key === view.hover || c.key === view.pin, at: c.at,
         steps: c.steps.map((s) => s.state), name: view.rows[i].name, now: view.rows[i].now, marks: view.rows[i].marks,
         back: backWay(c) ? { from: c.back.from, to: c.back.to } : null, label: view.rows[i].back })),
-      cards: view.cards.map((c) => {
-        const b = inBay.get(c.key), r = rowOf.has(c.key) ? rowOf.get(c.key) : null;
-        return { key: c.key, from: c.from, kind: c.kind, row: r, at: c.at, bay: b ? b.bay : null, slot: b ? b.slot : null, tag: view.tags.get(c.key).el, badge: view.badges.get(c.key) };
-      }),
+      cards,
     };
   }
 

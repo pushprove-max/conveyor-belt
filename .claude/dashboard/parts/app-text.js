@@ -289,7 +289,7 @@
   // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
   const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -714,6 +714,16 @@
     });
     return copy;
   }
+  const sinceCache = new WeakMap();
+  // Parsed ms for a time[data-since] element, cached against its current data-since string so 1 Hz ticks skip Date.parse.
+  function sinceMs(el) {
+    const raw = el.dataset.since;
+    const hit = sinceCache.get(el);
+    if (hit && hit.raw === raw) return hit.ms;
+    const ms = Date.parse(raw);
+    sinceCache.set(el, { raw, ms });
+    return ms;
+  }
   // A time that keeps counting between refreshes: the ticker rewrites its text, so no panel is redrawn for it.
   // offset (seconds) is added: a card's overall time is the earlier cards' seconds and the time since its pick-up.
   function since(iso, suffix, offset) {
@@ -723,6 +733,7 @@
     const off = num(offset) ? offset : 0;
     el.dateTime = iso; el.dataset.since = iso; el.dataset.suffix = suffix || '';
     if (off) el.dataset.offset = String(off);
+    sinceCache.set(el, { raw: iso, ms: t });
     el.textContent = ago(now() - t + off * 1000) + (suffix || '');
     el.title = stamp(t, { date: true, seconds: true }); el.dataset.form = form();
     return el;
@@ -732,7 +743,7 @@
   function retitle(root) {
     const f = form();
     root.querySelectorAll('time[data-since]').forEach((el) => {
-      if (el.dataset.form !== f) { el.title = stamp(Date.parse(el.dataset.since), { date: true, seconds: true }); el.dataset.form = f; }
+      if (el.dataset.form !== f) { el.title = stamp(sinceMs(el), { date: true, seconds: true }); el.dataset.form = f; }
     });
     // A kept "Every step" (Needs you's) has clock times in its steps' tips, its line and its earlier attempts' lines:
     // one drawn in another Time or Date is drawn again from its own data, and keeps what was open in it.
@@ -880,7 +891,7 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
+    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, sinceMs, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLabel, issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

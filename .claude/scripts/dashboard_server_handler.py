@@ -6,6 +6,20 @@
 import concurrent.futures  # the files of a Tests page list action run at the same time (control())
 
 
+def dash_env(directory):
+    """Environment for dashboard.sh subprocesses: propagate CONVEYOR_MAIN (resolved via board_main() when unset) and
+    CONVEYOR_DASHBOARD_DIR (the served directory) so child calls skip git rev-parse and state-dir."""
+    g = globals()
+    env = dict(g['os'].environ)
+    if not env.get('CONVEYOR_MAIN'):
+        try:
+            env['CONVEYOR_MAIN'] = g['board_main']()
+        except ValueError:
+            pass
+    env['CONVEYOR_DASHBOARD_DIR'] = directory
+    return env
+
+
 class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.SimpleHTTPRequestHandler):  # Plans: /api/plans
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
@@ -121,7 +135,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             HTTP code and text of the answer, None)."""
             g = globals()
             sp = g['subprocess']
-            argv = g['host_argv'](target, script)  # the pages part's, run in this namespace
+            argv = g['host_argv'](target, script)  # the ssh part's, run in this namespace
             try:
                 # (run_script and control_timeout come from other parts, run in this namespace: globals() names them
                 # where a linter reads this file alone.)
@@ -263,11 +277,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
 
     def json_reply(self, code, data, headers=None):
-        Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
+        Handler.send_json(self, code, globals()['json'].dumps(data, separators=(',', ':')).encode(), headers)
 
     def send_json(self, code, body, headers=None, kept=None):
         """A reply of the JSON bytes body, its status and headers by reply_head() (the pages part's): kept, a (path,
-        version) pair, keeps the compressed copy for the next reply of that version."""
+        version) pair or a compress(body) callable, keeps the compressed copy for the next reply of that version."""
         self.wfile.write(self.reply_head(code, 'application/json', body, headers, kept))
 
     def json_body(self, limit):
@@ -455,7 +469,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 if kept is None:
                     drops = history_lock(self.directory)[1]
                     try:
-                        run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--history'], HISTORY_LIMIT)
+                        run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--history'], g['HISTORY_LIMIT'],
+                                              env=dash_env(self.directory))
                     except subprocess.TimeoutExpired:
                         return self.reply(502, 'the history did not come in %d s' % HISTORY_LIMIT)
                     except OSError as e:
@@ -475,9 +490,18 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # older Board drops a body it cannot apply and asks again with the same ETag, so it gets the whole copy.
         since = globals()['history_since'](self.headers)  # the history part's, run in this namespace
         reply = globals()['history_reply'](self.directory, body, self.tag, since)  # the history part's, run in this namespace
-        # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
-        # A patch is not the copy, so it is not kept under the copy's tag.
-        Handler.send_json(self, 200, reply, kept=(g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag) if self.tag and reply is body else None)
+        # The compressed copy is kept by its tag in GZIPPED; a compressed patch is kept inside HISTORY_PATCHES so it is
+        # evicted alongside its uncompressed patch when the copy's tag changes.
+        Handler.send_json(self, 200, reply, kept=Handler._history_gzip_kept(self, reply, body, since))
+
+    def _history_gzip_kept(self, reply, body, since):
+        """Gzip cache target for GET /history: GZIPPED for a full copy, HISTORY_PATCHES for a patch, None when untagged."""
+        if not self.tag:
+            return None
+        g = globals()
+        if reply is body:
+            return (g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag)
+        return g['functools'].partial(g['history_patch_gzip'], self.directory, self.tag, since)
 
     def work(self):
         """GET /work: the Health panel's Work now, what keeps the Conveyor host busy now: dashboard.sh --work's JSON,
@@ -548,7 +572,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         It writes nothing to the page: kept_read() runs it in the background too."""
         try:
             g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
-            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit,
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return 502, late
         except OSError as e:
@@ -576,8 +601,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         repo, file = (q.get('repo') or [''])[0], (q.get('file') or [''])[0]
         if not REPO.fullmatch(repo) or not TEST_FILE.fullmatch(file):
             return self.reply(400, 'no repo or test file of the shape the Board names')
+        g = globals()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--older', repo, file], OLDER_LIMIT)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--older', repo, file], g['OLDER_LIMIT'],
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the older runs did not come in %d s' % OLDER_LIMIT)
         except OSError as e:
@@ -620,8 +647,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         repo, card = (q.get('repo') or [''])[0], (q.get(key) or [''])[0]
         if not globals()['REPO'].fullmatch(repo) or not (shape or globals()['CARD']).fullmatch(card):
             return self.reply(400, f'no repo or {key} of the shape the Board names')
+        g = globals()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), flag, repo, card], DONEWHEN_LIMIT)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), flag, repo, card], g['DONEWHEN_LIMIT'],
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, '%s did not come in %d s' % (what, DONEWHEN_LIMIT))
         except OSError as e:
@@ -642,8 +671,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         m = SHOT.fullmatch(file)
         if not REPO.fullmatch(repo) or not CARD.fullmatch(card) or not m:
             return self.reply(400, 'no repo, card or screenshot of the shape the Board names')
+        g = globals()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--shot', repo, card, file], SHOT_LIMIT)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--shot', repo, card, file], g['SHOT_LIMIT'],
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the screenshot did not come in %d s' % SHOT_LIMIT)
         except OSError as e:
@@ -700,14 +731,14 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         if feed is None:
             return self.reply(503, 'the live feed is not running')
         feed.look()  # data.js as it is now, as a new /events page reads it
-        data = feed.wait(None, 0)[1]
-        if data is None:
+        events = feed.wait(None, 0)[3]
+        if events is None:
             return self.reply(503, 'the Board has read no data yet')
-        parts = g['part_of'](data['panels'], repo, tab)
-        if parts is None:
+        body = events.part(repo, tab)
+        if body is None:
             return self.reply(404, f'the Board holds no project {repo}')
-        self.json_reply(200, {'panels': parts, 'updatedAt': data.get('updatedAt')},
-                        {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))})
+        headers = {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))}
+        Handler.send_json(self, 200, body, headers, kept=lambda _b: events.part(repo, tab, True))
 
     def events(self):
         """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot and each

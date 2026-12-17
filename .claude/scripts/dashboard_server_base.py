@@ -557,16 +557,28 @@ def ledger_key(directory):
     return [dict(r) for r in key]
 
 
+def _history_hit(directory, prefix, st, inm, zipped):
+    """ETag for st under prefix and any 304 or cached-bytes hit in HISTORY_SENT, else (None, tag)."""
+    tag = f'"{prefix}-{etag(st, zipped)[1:]}'
+    if etag_matches(inm, tag):  # the copy (tens of MB) is not read
+        return (None, tag), tag
+    cached = globals()['history_cached'](directory, tag, f'"{prefix}-{etag(st, not zipped)[1:]}')
+    return ((cached, tag) if cached is not None else None), tag
+
+
 def kept_history(directory, inm=None, zipped=False):
     """dashboard.sh --history's kept copy (cache/history.json) and its ETag, while that script would print it with no
     host read: its kept key (cache/history.key) is the live feed's ledger key, or, with no key, the copy is under
-    HISTORY_TTL seconds old. Else None. An If-None-Match inm that names the ETag: (None, tag), with no read of the copy."""
+    HISTORY_TTL seconds old. Else None. An If-None-Match inm that names the ETag: (None, tag), with no read of the copy.
+    Validated bytes already in HISTORY_SENT for this folder and copy stat are reused with no disk read or json.loads."""
     copy = os.path.join(directory, 'cache', 'history.json')
     key = ledger_key(directory)
+    g = globals()
     try:
         if key is None:
             kept = b''
-            if time.time() - os.stat(copy).st_mtime >= HISTORY_TTL:
+            st = os.stat(copy)
+            if time.time() - st.st_mtime >= HISTORY_TTL:
                 return None
         else:
             # The key before the copy: dashboard.sh writes the copy, then its key, and a drop removes the key first,
@@ -575,13 +587,23 @@ def kept_history(directory, inm=None, zipped=False):
                 kept = f.read()
             if json.loads(kept) != key:
                 return None
+            st = os.stat(copy)
+        prefix = g['hashlib'].sha256(kept).hexdigest()[:16]
+        found, tag = _history_hit(directory, prefix, st, inm, zipped)
+        if found is not None:
+            return found
         with open(copy, 'rb') as f:  # the key and the etag() of the bytes read: each copy is moved in, with a new one
-            tag = f'"{globals()["hashlib"].sha256(kept).hexdigest()[:16]}-{etag(os.fstat(f.fileno()), zipped)[1:]}'
-            if etag_matches(inm, tag):  # the copy (tens of MB) is not read
-                return None, tag
+            fst = os.fstat(f.fileno())
+            if (fst.st_mtime_ns, fst.st_size, fst.st_ino) != (st.st_mtime_ns, st.st_size, st.st_ino):
+                if key is None and time.time() - fst.st_mtime >= HISTORY_TTL:
+                    return None
+                found, tag = _history_hit(directory, prefix, fst, inm, zipped)
+                if found is not None:
+                    return found
             body = f.read()
         if not isinstance(json.loads(body), dict):
             return None
+        g['history_remember'](directory, tag, body)
     except (OSError, ValueError):
         return None
     return body, tag

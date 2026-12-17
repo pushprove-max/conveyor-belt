@@ -4,11 +4,14 @@
 // the runner runs the two side by side. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { VIEW, read, css, LIST, TAB, family, titleOf, state, deliver, full, cases, caseNames, moreText, act, key, next, recordFocus } from './dashboard-view.helpers.mjs';
 import { v2, shown, $, panelState, PANEL_STATES, PANEL_DRAWN } from './dashboard-view.ct2-helpers.mjs';
+
+const { JSDOM } = createRequire(import.meta.url)('jsdom');
 
 const test = cases(import.meta.url);
 // A panel of extra's own, drawn by v2 in the first view of its tab (ct-shell-rules.js shownPanels(): no view names it).
@@ -252,6 +255,197 @@ test('v2 page: a test file run with CONVEYOR_TEST_LINES succeeds and writes the 
     assert.ok(heads.some((n) => /\S/.test(text[n]) && !app.lines.includes(n + 1)), 'the body of a function that no case called is not');
     assert.equal(rec['panels/index.js'], null, 'a script that was not run as the page runs it has no lines');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- startup bundles and individual-file fallback (boot.js, issue #3630) ----
+// Minimal simulated loader for boot.js tests: drives newly appended <script> tags in document order, running each
+// file's script body and firing load or error until no new scripts are queued.
+function driveBoot(w, files, failing = new Set()) {
+  const ran = [], counts = Object.create(null);
+  const seen = new Set(w.document.querySelectorAll('script'));
+  w.eval(read('boot.js'));
+  for (;;) {
+    const added = Array.from(w.document.querySelectorAll('script')).filter((s) => !seen.has(s));
+    if (!added.length) break;
+    for (const s of added) {
+      seen.add(s);
+      const src = s.getAttribute('src'), ok = !failing.has(src) && Object.prototype.hasOwnProperty.call(files, src);
+      if (ok) {
+        ran.push(src);
+        counts[src] = (counts[src] || 0) + 1;
+        w.eval(files[src]);
+      }
+      s.dispatchEvent(new w.Event(ok ? 'load' : 'error'));
+    }
+  }
+  return { ran, counts };
+}
+
+// Bug it catches (#3630): over HTTP, boot.js re-fetched scripts already executed by bundle/core.js and bundle/panels.js
+// (double-executing modules), or over file:// it failed to load individual files in exact manifest order.
+test('v2 page: boot.js starts immediately when HTTP bundles loaded and loads individual files in order on file://', () => {
+  const bootSrc = '<!doctype html><html><head>'
+    + '<link rel="stylesheet" href="bundle/styles.css" data-fallback="ct-base.css,ct-panels.css">'
+    + '</head><body><div id="grid"></div>'
+    + '<script src="bundle/core.js"></script><script src="bundle/panels.js"></script>'
+    + '<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,panels/index.js"></script></body></html>';
+  const httpWin = new JSDOM(bootSrc, { url: 'https://dash.test/', runScripts: 'outside-only' }).window;
+  Object.defineProperty(httpWin.document.querySelector('link[data-fallback]'), 'sheet', { value: {} });
+  let starts = 0;
+  httpWin.DASH_APP = { parts: ['parts/app-a.js', 'parts/app-b.js'], start() { starts += 1; } };
+  httpWin.DASH_PARTS = ['parts/p-1.js'];
+  httpWin.DASH_PANELS = ['alpha', 'beta'];
+  httpWin.__DASH_CORE_OK = true;
+  httpWin.__DASH_LOADED = Object.assign(Object.create(null), {
+    'focus.js': true, 'app.js': true, 'panels/index.js': true,
+    'parts/app-a.js': true, 'parts/app-b.js': true, 'parts/p-1.js': true,
+    'panels/alpha.js': true, 'panels/beta.js': true,
+  });
+  const httpRes = driveBoot(httpWin, {});
+  assert.deepEqual(httpRes.ran, [], 'HTTP bundled boot appends zero individual scripts');
+  assert.equal(starts, 1, 'DASH_APP.start() runs once');
+  assert.deepEqual(Array.from(httpWin.document.querySelectorAll('link[rel="stylesheet"]'), (l) => l.getAttribute('href')),
+    ['bundle/styles.css'], 'loaded CSS bundle stays in place');
+
+  // file:// opening: unmodified index.html has no data-bundles/data-init; boot.js loads individual files in exact order.
+  const fileWin = new JSDOM('<!doctype html><html><head><link rel="stylesheet" href="ct-base.css"></head><body><div id="grid"></div><script src="boot.js"></script></body></html>',
+    { url: 'file:///board/index.html', runScripts: 'outside-only' }).window;
+  let fileStarts = 0;
+  const order = [];
+  fileWin.__log = (name) => order.push(name);
+  fileWin.DASH_APP = { parts: ['parts/app-a.js', 'parts/app-b.js'], start() { fileStarts += 1; } };
+  fileWin.DASH_PARTS = ['parts/p-1.js'];
+  fileWin.DASH_PANELS = ['alpha', 'beta'];
+  const fileRes = driveBoot(fileWin, {
+    'parts/app-a.js': 'window.__log("parts/app-a.js");',
+    'parts/app-b.js': 'window.__log("parts/app-b.js");',
+    'parts/p-1.js': 'window.__log("parts/p-1.js");',
+    'panels/alpha.js': 'window.__log("panels/alpha.js");',
+    'panels/beta.js': 'window.__log("panels/beta.js");',
+  });
+  const want = ['parts/app-a.js', 'parts/app-b.js', 'parts/p-1.js', 'panels/alpha.js', 'panels/beta.js'];
+  assert.deepEqual(fileRes.ran, want, 'file:// loads every individual script in manifest order');
+  assert.deepEqual(order, want, 'file:// executes scripts in exact manifest order');
+  assert.equal(fileStarts, 1);
+});
+
+// Builds a real server bundle using dashboard_server_bundle.py's _bundle_format so jsdom tests exercise the actual
+// wrapper code the server sends (not a hand-written copy).
+function formatBundle(route, items) {
+  const bundlePy = path.join(VIEW, '..', 'scripts', 'dashboard_server_bundle.py');
+  return execFileSync('python3', [
+    '-c',
+    'import json, os, sys\n'
+    + "ns = {'HERE': os.path.dirname(os.path.abspath(sys.argv[1]))}\n"
+    + "with open(sys.argv[1], encoding='utf-8') as f:\n"
+    + "    exec(compile(f.read(), sys.argv[1], 'exec'), ns)\n"
+    + "items = [(rel, raw.encode('utf-8')) for rel, raw in json.loads(sys.stdin.read())]\n"
+    + "sys.stdout.buffer.write(ns['_bundle_format'](sys.argv[2], items))\n",
+    bundlePy, route,
+  ], { input: JSON.stringify(items), encoding: 'utf8' });
+}
+
+// Bug it catches (#3630): missing/404 bundle/panels.js, bundle/core.js, or bundle/styles.css over HTTP either failed to
+// start the Board or double-executed scripts that had already loaded.
+test('v2 page: boot.js falls back cleanly on missing bundles without double-executing loaded modules', () => {
+  const htmlDoc = '<!doctype html><html><head>'
+    + '<link rel="stylesheet" href="bundle/styles.css" data-fallback="ct-base.css,ct-panels.css">'
+    + '</head><body><div id="grid"></div><p id="banner" hidden></p>'
+    + '<script src="bundle/core.js"></script><script src="bundle/panels.js"></script>'
+    + '<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,panels/index.js"></script></body></html>';
+
+  // Case A: bundle/core.js ran, bundle/panels.js 404ed, and bundle/styles.css 404ed (link.sheet is null).
+  const wA = new JSDOM(htmlDoc, { url: 'https://dash.test/', runScripts: 'outside-only' }).window;
+  const execA = {};
+  wA.__hit = (name) => { execA[name] = (execA[name] || 0) + 1; };
+  wA.DASH_APP = { parts: ['parts/app-a.js'], start() { execA.start = (execA.start || 0) + 1; } };
+  wA.DASH_PARTS = ['parts/p-1.js'];
+  wA.DASH_PANELS = ['alpha', 'beta'];
+  wA.__DASH_CORE_OK = true;
+  wA.__DASH_LOADED = Object.assign(Object.create(null), {
+    'focus.js': true, 'app.js': true, 'panels/index.js': true, 'parts/app-a.js': true,
+  });
+  for (const k of Object.keys(wA.__DASH_LOADED)) wA.__hit(k);
+  const resA = driveBoot(wA, {
+    'focus.js': 'window.__hit("focus.js");',
+    'app.js': 'window.__hit("app.js");',
+    'panels/index.js': 'window.__hit("panels/index.js");',
+    'parts/app-a.js': 'window.__hit("parts/app-a.js");',
+    'parts/p-1.js': 'window.__hit("parts/p-1.js");',
+    'panels/alpha.js': 'window.__hit("panels/alpha.js");',
+    'panels/beta.js': 'window.__hit("panels/beta.js");',
+  });
+  assert.deepEqual(resA.ran, ['parts/p-1.js', 'panels/alpha.js', 'panels/beta.js'], 'missing panels bundle loads only panel parts and panels');
+  assert.deepEqual(execA, {
+    'focus.js': 1, 'app.js': 1, 'panels/index.js': 1, 'parts/app-a.js': 1,
+    'parts/p-1.js': 1, 'panels/alpha.js': 1, 'panels/beta.js': 1, start: 1,
+  }, 'zero double-execution when falling back from missing panels bundle');
+  assert.deepEqual(Array.from(wA.document.querySelectorAll('link[rel="stylesheet"]'), (l) => l.getAttribute('href')),
+    ['ct-base.css', 'ct-panels.css'], 'failed CSS bundle falls back to individual stylesheets in order');
+
+  // Case B: bundle/core.js 404ed, so the server's real bundle/panels.js wrapper must no-op on !window.__DASH_CORE_OK
+  // and boot.js recovers from data-init.
+  const wB = new JSDOM(htmlDoc, { url: 'https://dash.test/', runScripts: 'outside-only' }).window;
+  const orderB = [], execB = Object.create(null);
+  wB.__hit = (name) => { orderB.push(name); execB[name] = (execB[name] || 0) + 1; };
+  wB.eval(formatBundle('/bundle/panels.js', [['panels/alpha.js', 'window.__hit("should-not-run");']]));
+  driveBoot(wB, {
+    'focus.js': 'window.__hit("focus.js");',
+    'app.js': 'window.__hit("app.js"); window.DASH_APP = { parts: ["parts/app-a.js"], start() { window.__hit("start"); } };',
+    'panels/index.js': 'window.__hit("panels/index.js"); window.DASH_PARTS = ["parts/p-1.js"]; window.DASH_PANELS = ["alpha"];',
+    'parts/app-a.js': 'window.__hit("parts/app-a.js");',
+    'parts/p-1.js': 'window.__hit("parts/p-1.js");',
+    'panels/alpha.js': 'window.__hit("panels/alpha.js");',
+  });
+  assert.deepEqual(orderB, ['focus.js', 'app.js', 'panels/index.js', 'parts/app-a.js', 'parts/p-1.js', 'panels/alpha.js', 'start'],
+    'missing core bundle recovers init, app parts, panel parts and panels in exact order');
+  for (const [k, n] of Object.entries(execB)) assert.equal(n, 1, `${k} ran once`);
+});
+
+// Bug it catches (#3630): a broken optional panel throwing inside the server's real bundle/panels.js wrapper stopped
+// later panels from executing/registering or caused boot.js to re-execute panels during fallback.
+test('v2 page: a throwing optional panel inside bundle/panels.js isolates to its own missing card without blocking others', () => {
+  const panelsBundle = formatBundle('/bundle/panels.js', [
+    ['panels/belt.js', read('panels/belt.js')],
+    ['panels/broken.js', "window.__brokenRuns += 1;\nthrow new Error('broken optional panel');\n"],
+    ['panels/health.js', read('panels/health.js')],
+  ]);
+  const w = v2({
+    tab: 'overview',
+    // list: [] ensures boot() loads zero panels itself; belt, broken and health run only through the server's real bundle.
+    list: [],
+    before: `window.DASH_PANELS = ['belt', 'broken', 'health'];
+      window.__DASH_CORE_OK = true;
+      window.__DASH_LOADED = Object.create(null);
+      window.DASH_APP.parts.forEach((f) => { window.__DASH_LOADED[f] = true; });
+      (window.DASH_PARTS || []).forEach((f) => { window.__DASH_LOADED[f] = true; });`,
+    extra: `
+      const origErr = console.error;
+      window.__bundleErrors = [];
+      window.__brokenRuns = 0;
+      console.error = (...a) => window.__bundleErrors.push(a.map((x) => (x && x.message) || String(x)).join(' '));
+      ${panelsBundle}
+      console.error = origErr;`,
+  });
+  // Running boot.js after the bundled panels must not append fallback scripts or re-run panels/broken.js.
+  const beforeScripts = w.document.querySelectorAll('script').length;
+  const origStart = w.DASH_APP.start;
+  let bootStarts = 0;
+  w.DASH_APP.start = () => { bootStarts += 1; };
+  w.eval(read('boot.js'));
+  const afterBootScripts = w.document.querySelectorAll('script').length;
+  w.DASH_APP.start = origStart;
+  deliver(w, full());
+  assert.equal(afterBootScripts, beforeScripts, 'no fallback script tags appended for already-attempted broken panel');
+  assert.equal(bootStarts, 1, 'boot.js proceeds directly to start()');
+  assert.equal(w.__brokenRuns, 1, 'broken panel ran exactly once');
+  assert.equal(w.__DASH_LOADED['panels/belt.js'], true, 'belt marked loaded by real panels bundle');
+  assert.equal(w.__DASH_LOADED['panels/broken.js'], true, 'broken panel marked loaded by real panels bundle finally block');
+  assert.equal(w.__DASH_LOADED['panels/health.js'], true, 'health panel after throwing panel still ran and marked loaded');
+  assert.ok(w.__bundleErrors.some((m) => m.includes('panels/broken.js') && m.includes('broken optional panel')), `bundle logged isolated error: ${w.__bundleErrors}`);
+  assert.equal(state(w, 'belt'), 'ready', 'belt panel before throwing panel starts and renders');
+  assert.equal(shown(w, 'health').dataset.state, 'ready', 'health panel after throwing panel still starts and renders');
+  assert.match(shown(w, 'broken').textContent, /This panel is missing/, 'broken optional panel shows its missing-panel card');
 });
 
 // ---- each panel: data, empty, failed to load; the second half is in dashboard-view.ct2-page-states ----

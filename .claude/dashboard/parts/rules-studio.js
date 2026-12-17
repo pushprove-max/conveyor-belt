@@ -8,8 +8,8 @@
 // tab's panels not in it (but All projects, ALL, the machine's, in Projects) has data-view-off, and ct-base.css shows only the view's panel (the setup's box, #onboard, for
 // setup); the layout packs only the panels shown (app-layout.js). The setup view opens the setup, by its button or the address,
 // or with none to show, the Setup complete card (a project set up; else a line); the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
-// rule's group (a link in the page sets ?view= with it: panels/needs.js); ?group= at load the same, at that group. The bar is drawn again after each draw of
-// the Rules panels (panels/rules.js draw()), so its counts and preset follow a change made here. While the tab shows
+// rule's group (a link in the page sets ?view= with it: panels/needs.js); ?group= at load the same, at that group. The bar is drawn again after draws of
+// the Rules panels (panels/rules.js draw(), unless views is false on a filter-only redraw), so its counts and preset follow a change made here. While the tab shows
 // the project choice (All projects), the bar hides and every panel shows, the choice with them. Under the buttons, the
 // bar's summary strip (tiles()) shows Presets or a group of Rules; under #grid, the Undo bar (undoBar()).
 (() => {
@@ -94,7 +94,7 @@
   // search here leaves Modified from preset, as a group picked does); a collapsed Rules panel takes the text at its next draw.
   function search(q) {
     sh.S.ruleFind = q; sh.S.ruleModified = false;
-    go('rules');
+    if (N.shown !== 'rules') go('rules');
     const f = document.querySelector('#panel-rules [data-act="rules-find"]');
     if (f) { f.value = q; f.dispatchEvent(new window.Event('input')); }
   }
@@ -235,7 +235,7 @@
       const v = VIEWS.find(([, , id]) => { const p = id && document.getElementById(`panel-${id}`); return p && !p.hidden; });
       go(v ? v[0] : 'rules');
     };
-    sh.paintViews = paint;  // after each draw of the Rules panels (panels/rules.js draw())
+    sh.paintViews = paint;  // after draws of the Rules panels unless views is false (panels/rules.js draw())
     // The command palette's Rules groups (parts/ct-overlays.js): each by its key and name, and show(k).
     window.DASH_APP.ruleGroups = Object.freeze({ list: sh.SETS.map(([key, name]) => ({ key, name })), show: showGroup });
     window.DASH_APP.overlay({ part: 'rules', draw(d, ctx) { N.d = d; N.ctx = ctx; paint(); } });

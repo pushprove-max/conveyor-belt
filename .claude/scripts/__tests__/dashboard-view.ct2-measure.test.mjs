@@ -7,8 +7,8 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, T0 } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, live, aliveBeat } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, live, aliveBeat, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -576,4 +576,421 @@ test('leaving Telemetry Performance for another view on the same tab stops live 
   assert.equal(signals[0].aborted, false, 'read is in flight while on Performance');
   $(w, '#nav-live').click();
   assert.equal(signals[0].aborted, true, 'leaving Performance for Live Floor aborts the in-flight perf read immediately');
+});
+
+// Bug it catches: arrange() only filtered data-view-off and omitted data-ct-off, so hidden shell panels still ran
+// clipPlan() row scans and clipMeasure() (whose zero rect on display:none overwrote maxHeight with the 48px floor).
+test('arrange() skips data-ct-off panels without scanning rows or writing zero-rect heights, and re-measures on reopen', () => {
+  const w = v2({ feed: true, reducedMotion: true, query: '?tab=overview&view=active' });
+  let rowH = 40;
+  const rectCalls = [];
+  w.Element.prototype.getBoundingClientRect = function () {
+    rectCalls.push(this);
+    if (this.closest && this.closest('[data-ct-off]')) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const beltBody = this.closest && this.closest('#panel-belt .panel-body');
+    if (beltBody && this.matches('.rows > li')) {
+      const i = Array.from(beltBody.querySelectorAll('.rows > li')).indexOf(this);
+      return { left: 0, right: 300, width: 300, top: i * rowH, bottom: (i + 1) * rowH, height: rowH };
+    }
+    return { left: 0, top: 0, right: 300, bottom: 90, width: 300, height: 90 };
+  };
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', longBelt());
+  frame(w);
+
+  const beltPanel = w.document.getElementById('panel-belt');
+  const beltBody = beltPanel.querySelector('.panel-body');
+  const healthBody = w.document.getElementById('panel-health').querySelector('.panel-body');
+  assert.equal(beltBody.classList.contains('scrolls'), true, 'visible On the Belt is cut at its default length');
+  assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'cut height reflects visible row geometry');
+
+  // Switching to Queue hides On the Belt behind data-ct-off: arrange() must not overwrite maxHeight with 48px.
+  $(w, '#nav-queue').click();
+  frame(w);
+  assert.equal(beltPanel.hasAttribute('data-ct-off'), true, 'On the Belt is hidden behind data-ct-off');
+  assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'hidden panel keeps its prior height instead of a 48px zero-rect floor');
+
+  // While hidden under data-ct-off, arrange() runs zero row scans and zero rect reads on belt or hidden health.
+  let beltScans = 0, healthScans = 0;
+  const origBeltQsa = beltBody.querySelectorAll.bind(beltBody);
+  beltBody.querySelectorAll = (sel) => { beltScans += 1; return origBeltQsa(sel); };
+  const origHealthQsa = healthBody.querySelectorAll.bind(healthBody);
+  healthBody.querySelectorAll = (sel) => { healthScans += 1; return origHealthQsa(sel); };
+  rectCalls.length = 0;
+  coreOf(w).arrange();
+  assert.equal(beltScans, 0, 'arrange() skips row scans on hidden data-ct-off belt panel');
+  assert.equal(healthScans, 0, 'arrange() skips row scans on hidden data-ct-off health panel');
+  assert.equal(rectCalls.filter((el) => beltPanel.contains(el)).length, 0, 'arrange() skips getBoundingClientRect on hidden data-ct-off panel');
+  assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'hidden panel height remains untouched');
+
+  // Reopening Live Floor removes data-ct-off and re-measures On the Belt cleanly at its new visible height.
+  rowH = 50;
+  $(w, '#nav-live').click();
+  frame(w);
+  assert.equal(beltPanel.hasAttribute('data-ct-off'), false, 'On the Belt is visible again');
+  assert.equal(beltBody.style.maxHeight, `${5 * 50 + 16}px`, 'reopened panel re-measures to updated visible row height');
+});
+
+// Bug it catches: findingTitle() called el.cloneNode(true) on every title even when !plain (already formatted), and a
+// naive text-only guard would break fill()-drawn titles whose [P1] was already turned into a .chip[data-tag="P1"] chip.
+test('findingTitle() skips cloneNode(true) on non-plain titles while preserving preformatted priority chips', () => {
+  const w = v2({ list: [] }), core = coreOf(w);
+  let deepClones = 0;
+  const origClone = w.Node.prototype.cloneNode;
+  w.Node.prototype.cloneNode = function (deep) {
+    if (deep) deepClones += 1;
+    return origClone.call(this, deep);
+  };
+
+  // Preformatted priority + ID chips produced by fill() have no literal "[P" text but still format identically.
+  const title = core.h('span', 'title');
+  core.fill(title, '[P1] [E2] src/app.js:42 fix `code` bug', 'https://github.com/example/sample', new Set(['src/app.js']), 'title');
+  assert.equal(title.textContent.includes('[P'), false, 'fill() replaces [P1] with a chip carrying no literal brackets');
+  assert.ok(title.querySelector('.chip[data-tag="P1"]'), 'preformatted title carries data-tag chip');
+  core.findingTitle(title);
+  assert.deepEqual(Array.from(title.querySelectorAll('.chip'), (c) => c.textContent), ['P1', 'E2'], 'preformatted chips format into level and ID chips');
+  assert.equal(title.querySelector('.chip').classList.contains('chip-warn'), true, 'P1 chip keeps warn style');
+  assert.equal(title.querySelector('.title-said').textContent, 'fix code bug', 'sentence text is preserved');
+  assert.ok(title.querySelector('.title-said code'), 'inline code span is preserved');
+  assert.equal(title.querySelector('a > code.title-at').textContent, 'src/app.js:42', 'file link keeps linked code.title-at');
+
+  // Re-running textParts() on already-formatted non-plain titles and custom titles performs zero deep clones.
+  const box = core.h('div'), head = core.h('div', 'row-main');
+  head.append(title);
+  const custom = core.h('span', 'board-title');
+  custom.append(core.h('em', null, 'Custom'), ' title');
+  box.append(head, custom);
+  const beforeHtml = title.innerHTML;
+  deepClones = 0;
+  core.textParts(box);
+  assert.equal(deepClones, 0, 'already-formatted and non-plain titles skip cloneNode(true)');
+  assert.equal(title.innerHTML, beforeHtml, 'already-formatted finding title stays unchanged');
+
+  // Plain text titles (non-finding and finding) without tag chips also skip cloneNode(true).
+  const plainNormal = core.h('span', 'title', 'Add dark mode');
+  const plainFinding = core.h('span', 'title', '[P2] src/a.js:7 plain finding');
+  deepClones = 0;
+  core.findingTitle(plainNormal);
+  core.findingTitle(plainFinding);
+  assert.equal(deepClones, 0, 'plain text titles without tag chips skip cloneNode(true)');
+  assert.equal(plainNormal.textContent, 'Add dark mode', 'non-finding plain title stays unchanged');
+  assert.equal(plainFinding.querySelector('.chip.chip-quiet').textContent, 'P2', 'plain finding formats P2 chip');
+  assert.equal(plainFinding.querySelector('code.title-at').textContent, 'src/a.js:7', 'plain finding formats place');
+});
+
+// Bug it catches: mark(n) deep-cloned every row part with n.cloneNode(true) even when neither n nor any descendant was
+// a <time> or <details> element; a broken fast path would keep cloning or mutate live <time>/<details> nodes in place.
+test('mark() skips cloneNode(true) on time/details-free nodes while normalizing time and details without mutating live DOM', () => {
+  const w = v2({ list: [] }), core = coreOf(w);
+  let deepClones = 0;
+  const origClone = w.Node.prototype.cloneNode;
+  w.Node.prototype.cloneNode = function (deep) {
+    if (deep) deepClones += 1;
+    return origClone.call(this, deep);
+  };
+
+  const box = core.h('div');
+  const title = core.h('span', 'title', 'Card title');
+  const tags = core.h('div', 'board-tags');
+  tags.append(core.h('span', 'chip', 'P2'), core.h('span', 'chip', 'UI'));
+  box.append(title, tags);
+  deepClones = 0;
+  core.marked(box);
+  assert.equal(deepClones, 0, 'mark() skips cloneNode(true) for nodes with no time or details');
+  assert.equal(title.made, '<span class="title">Card title</span>', 'leaf made matches outerHTML');
+  assert.equal(title.shell, '<span class="title"></span>', 'leaf shell excludes children');
+  assert.equal(tags.made, tags.outerHTML, 'nested time/details-free made matches outerHTML');
+
+  // Direct <time>, direct <details>, and containers with <time>/<details> normalize on a clone without mutating live DOM.
+  const box2 = core.h('div');
+  const tEl = core.h('time', 'ago', '5m ago');
+  tEl.setAttribute('datetime', '2026-12-17T00:00:00Z');
+  tEl.setAttribute('title', '12:00 AM');
+  const dEl = core.h('details', 'fold');
+  dEl.open = true;
+  const innerTime = core.h('time', null, '1m ago');
+  innerTime.setAttribute('title', '11:59 PM');
+  dEl.append(core.h('summary', null, 'More'), innerTime);
+  const meta = core.h('div', 'meta');
+  const metaTime = core.h('time', null, '2m ago');
+  metaTime.setAttribute('title', '11:58 PM');
+  const metaDet = core.h('details', null);
+  metaDet.open = true;
+  metaDet.append(core.h('summary', null, 'Details'));
+  meta.append(metaTime, metaDet);
+  box2.append(tEl, dEl, meta);
+  core.marked(box2);
+
+  assert.equal(tEl.made, '<time class="ago" datetime="2026-12-17T00:00:00Z"></time>', 'direct <time> strips text and title in made');
+  assert.equal(tEl.shell, '<time class="ago" datetime="2026-12-17T00:00:00Z"></time>', 'direct <time> strips title in shell');
+  assert.equal(dEl.made, '<details class="fold"><summary>More</summary><time></time></details>', 'direct <details> strips open and nested <time>');
+  assert.equal(dEl.shell, '<details class="fold"></details>', 'direct <details> strips open in shell');
+  assert.equal(meta.made, '<div class="meta"><time></time><details><summary>Details</summary></details></div>', 'container strips descendant <time> and <details> open');
+  assert.equal(tEl.textContent, '5m ago', 'live <time> keeps its text');
+  assert.equal(tEl.getAttribute('title'), '12:00 AM', 'live <time> keeps its title');
+  assert.equal(dEl.open, true, 'live <details> stays open');
+  assert.equal(innerTime.textContent, '1m ago', 'live nested <time> keeps its text');
+  assert.equal(innerTime.getAttribute('title'), '11:59 PM', 'live nested <time> keeps its title');
+  assert.equal(metaTime.textContent, '2m ago', 'live container <time> keeps its text');
+  assert.equal(metaDet.open, true, 'live container <details> stays open');
+
+  // renew() keeps all three nodes in place when only <time> text/title or <details open> differ.
+  const fresh = core.h('div');
+  const tFresh = core.h('time', 'ago', '6m ago');
+  tFresh.setAttribute('datetime', '2026-12-17T00:00:00Z');
+  tFresh.setAttribute('title', '12:01 AM');
+  const dFresh = core.h('details', 'fold');
+  dFresh.append(core.h('summary', null, 'More'), core.h('time', null, '2m ago'));
+  const metaFresh = core.h('div', 'meta');
+  const mfDet = core.h('details', null);
+  mfDet.append(core.h('summary', null, 'Details'));
+  metaFresh.append(core.h('time', null, '3m ago'), mfDet);
+  fresh.append(tFresh, dFresh, metaFresh);
+  core.renew(box2, fresh);
+  assert.equal(box2.children[0], tEl, 'renew keeps <time> node when only text/title changed');
+  assert.equal(box2.children[1], dEl, 'renew keeps <details> node when only open and nested <time> changed');
+  assert.equal(box2.children[2], meta, 'renew keeps container when only descendant <time>/<details> changed');
+  assert.equal(dEl.open, true, 'open <details> stays open across renew');
+});
+
+// Bug it catches: place() called heldFocus(n) twice for a focused replaced node (once in old.find() and once to capture
+// held), doubling DOM walks (querySelectorAll('*') and contains()) on every focused control replacement.
+test('place() calls heldFocus() once per focused replacement and preserves focus and caret', () => {
+  const w = v2({ list: [] }), core = coreOf(w), d = w.document;
+  const box = core.h('div');
+  d.body.append(box);
+  const makeBtn = (label) => {
+    const b = core.h('button', 'btn', label);
+    b.dataset.key = 'act';
+    return b;
+  };
+  core.patch(box, [makeBtn('Run One')]);
+  const oldBtn = box.firstElementChild;
+  oldBtn.focus();
+  assert.equal(d.activeElement, oldBtn);
+  let qsaStar = 0, containsCalls = 0;
+  const origQsa = oldBtn.querySelectorAll.bind(oldBtn);
+  oldBtn.querySelectorAll = (sel) => { if (sel === '*') qsaStar += 1; return origQsa(sel); };
+  const origContains = oldBtn.contains.bind(oldBtn);
+  oldBtn.contains = (x) => { containsCalls += 1; return origContains(x); };
+
+  core.patch(box, [makeBtn('Run Two')]);
+  const newBtn = box.firstElementChild;
+  assert.notEqual(newBtn, oldBtn, 'changed button is replaced');
+  assert.equal(newBtn.textContent, 'Run Two');
+  assert.equal(d.activeElement, newBtn, 'focus moves to replacement button');
+  assert.equal(qsaStar, 1, 'heldFocus/focusAt scans the replaced focused node once, not twice');
+  assert.equal(containsCalls, 1, 'heldFocus checks contains() on the replaced focused node once, not twice');
+
+  // Focused input inside a replaced container keeps both focus and caret range while scanning once.
+  const wrap1 = core.h('div', 'wrap');
+  wrap1.dataset.key = 'field-wrap';
+  const inp1 = core.h('input', 'field');
+  inp1.type = 'text'; inp1.setAttribute('value', 'hello'); inp1.value = 'hello';
+  wrap1.append(inp1);
+  core.patch(box, [wrap1]);
+  inp1.focus();
+  inp1.setSelectionRange(2, 4);
+  let wrapQsaStar = 0;
+  const origWrapQsa = wrap1.querySelectorAll.bind(wrap1);
+  wrap1.querySelectorAll = (sel) => { if (sel === '*') wrapQsaStar += 1; return origWrapQsa(sel); };
+  const wrap2 = core.h('section', 'wrap');
+  wrap2.dataset.key = 'field-wrap';
+  const inp2 = core.h('input', 'field');
+  inp2.type = 'text'; inp2.setAttribute('value', 'hello'); inp2.value = 'hello';
+  wrap2.append(inp2);
+  core.patch(box, [wrap2]);
+  assert.equal(box.firstElementChild, wrap2, 'wrapper with different tag is replaced');
+  assert.equal(d.activeElement, inp2, 'focus moves to replacement input');
+  assert.deepEqual([inp2.selectionStart, inp2.selectionEnd], [2, 4], 'caret range is preserved on replacement input');
+  assert.equal(wrapQsaStar, 1, 'heldFocus/focusAt runs once on replaced focused wrapper');
+});
+
+// Bug it catches (#3633 D1): idle 1 s ticks on desktop serialized #alert-strip.innerHTML in dockStateKey() and read
+// #top-nav geometry on every tick even when destination, badges, density and viewport were unchanged; and a #top-nav
+// ResizeObserver only refreshed fades instead of re-centering the active button while the strip stayed at navSet.
+test('desktop idle 1 s ticks skip dock innerHTML serialization and redundant nav geometry reads while preserving fades and ResizeObserver centering', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 1280, extra: STUB_RO });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+
+  const alerts = w.document.getElementById('alert-strip');
+  const htmlDesc = Object.getOwnPropertyDescriptor(w.Element.prototype, 'innerHTML');
+  let alertHtmlReads = 0;
+  Object.defineProperty(alerts, 'innerHTML', {
+    configurable: true,
+    get() { alertHtmlReads += 1; return htmlDesc.get.call(this); },
+    set(v) { return htmlDesc.set.call(this, v); },
+  });
+
+  const nav = w.document.getElementById('top-nav');
+  const liveBtn = w.document.getElementById('nav-live');
+  const testsBtn = w.document.getElementById('nav-tests');
+  let scrollLeft = 0, clientWidth = 340, scrollWidth = 720, navGeoReads = 0;
+  Object.defineProperty(nav, 'scrollLeft', { configurable: true, get() { navGeoReads += 1; return scrollLeft; }, set(v) { scrollLeft = v; } });
+  Object.defineProperty(nav, 'clientWidth', { configurable: true, get() { navGeoReads += 1; return clientWidth; } });
+  Object.defineProperty(nav, 'scrollWidth', { configurable: true, get() { navGeoReads += 1; return scrollWidth; } });
+  const asked = [];
+  w.Element.prototype.getBoundingClientRect = function () {
+    asked.push(this);
+    if (this === nav) return { left: 0, top: 0, right: clientWidth, bottom: 40, width: clientWidth, height: 40 };
+    if (this === liveBtn) return { left: 10 - scrollLeft, top: 0, right: 90 - scrollLeft, bottom: 40, width: 80, height: 40 };
+    if (this === testsBtn) return { left: 400 - scrollLeft, top: 0, right: 480 - scrollLeft, bottom: 40, width: 80, height: 40 };
+    return { left: 0, top: 0, right: 300, bottom: 90, width: 300, height: 90 };
+  };
+  const navRectReads = () => asked.filter((el) => el === nav || nav.contains(el)).length;
+
+  // Establish initial overflow layout via ResizeObserver (as a browser does on observe), then reset counters before idle 1 s ticks.
+  const navObs = w.observers.find((o) => o.on.includes(nav));
+  assert.ok(navObs, '#top-nav is observed by ResizeObserver');
+  navObs.fn([]);
+  assert.equal(nav.getAttribute('data-fade'), 'right', 'initial overflow layout sets right fade');
+  alertHtmlReads = 0; navGeoReads = 0; asked.length = 0;
+
+  tick(w, 1000);
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(alertHtmlReads, 0, 'desktop idle ticks never read #alert-strip.innerHTML');
+  assert.equal(navGeoReads, 0, 'desktop idle ticks skip #top-nav scroll/width geometry reads');
+  assert.equal(navRectReads(), 0, 'desktop idle ticks skip #top-nav getBoundingClientRect reads');
+  assert.equal(nav.getAttribute('data-fade'), 'right', 'idle ticks preserve existing overflow fade');
+
+  // User scroll updates edge fades immediately and badge changes preserve that scroll position.
+  scrollLeft = 120;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'scroll updates fade to both');
+  navGeoReads = 0; asked.length = 0;
+  const dFault = full(w.clock + 1000);
+  dFault.panels.health.data.host.reachable = false;
+  dFault.panels.health.data.host.error = 'host offline';
+  es.emit('panel', { id: 'health', part: clone(dFault.panels.health), updatedAt: iso(w.clock + 1000) });
+  frame(w);
+  assert.ok(navGeoReads > 0, 'badge change re-checks nav overflow fade');
+  assert.equal(scrollLeft, 120, 'badge change preserves user-controlled scroll position');
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'badge change refreshes overflow fade');
+
+  // Destination switch centers the active button and sets navSet.
+  navGeoReads = 0; asked.length = 0;
+  $(w, '#nav-tests').click();
+  assert.ok(navGeoReads > 0 && navRectReads() > 0, 'destination change centers active button and updates fade');
+  assert.equal(scrollLeft, 270, 'destination change centers #nav-tests in the 340px strip');
+
+  // ResizeObserver on #top-nav re-centers the active button when the strip narrows at navSet, keeps user scroll otherwise, and clears fade when it fits.
+  clientWidth = 280;
+  navObs.fn([]);
+  assert.equal(scrollLeft, 300, 'ResizeObserver re-centers active button when #top-nav narrows while at navSet');
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'ResizeObserver keeps overflow fade accurate after re-centering');
+  scrollLeft = 120;
+  clientWidth = 260;
+  navObs.fn([]);
+  assert.equal(scrollLeft, 120, 'ResizeObserver preserves user-controlled scroll position');
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'ResizeObserver still refreshes fade on user-scrolled strip');
+  scrollWidth = 260; scrollLeft = 0;
+  navObs.fn([]);
+  assert.equal(nav.getAttribute('data-fade'), null, 'ResizeObserver clears fade when nav fits');
+
+  navGeoReads = 0;
+  $(w, '#customize-open').click();
+  const compact = $(w, '#customize input[name="choice-density"][value="compact"]');
+  compact.checked = true;
+  compact.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.ok(navGeoReads > 0, 'density change re-checks nav geometry');
+  assert.equal(alertHtmlReads, 0, 'desktop updates never read #alert-strip.innerHTML');
+});
+
+// Bug it catches (#3633 D1): at phone width (<=559px), dockStateKey() serialized #alert-strip.innerHTML on every 1 s
+// tick instead of using a lightweight alert signature, or failed to invalidate and synchronously measure #kpi-strip
+// when alert text, inner visibility, or scroll changed.
+test('phone idle ticks and alert updates skip #alert-strip.innerHTML serialization while measuring #kpi-strip synchronously', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+  tick(w, 1000); // settle initial Loading -> Live status text before testing idle ticks
+  const alerts = w.document.getElementById('alert-strip');
+  const htmlDesc = Object.getOwnPropertyDescriptor(w.Element.prototype, 'innerHTML');
+  let htmlReads = 0;
+  Object.defineProperty(alerts, 'innerHTML', {
+    configurable: true,
+    get() { htmlReads += 1; return htmlDesc.get.call(this); },
+    set(v) { return htmlDesc.set.call(this, v); },
+  });
+  const asked = counted(w);
+  const kpiReads = () => asked.filter((el) => el.id === 'kpi-strip').length;
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(htmlReads, 0, 'phone idle ticks never read #alert-strip.innerHTML');
+  assert.equal(kpiReads(), 0, 'phone idle ticks skip #kpi-strip measurement');
+  w.document.getElementById('restart-note').textContent = 'Restarting.';
+  tick(w, 1000);
+  assert.equal(htmlReads, 0, 'phone restart note update never reads #alert-strip.innerHTML');
+  assert.equal(kpiReads(), 1, 'phone restart note synchronously measures #kpi-strip');
+  w.document.getElementById('new-view').hidden = false;
+  tick(w, 1000);
+  assert.equal(htmlReads, 0, 'phone visibility change inside visible alert strip never reads innerHTML');
+  assert.equal(kpiReads(), 2, 'visibility change inside visible alert strip invalidates dock key and measures #kpi-strip');
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(kpiReads(), 3, 'phone scroll still measures #kpi-strip synchronously');
+});
+
+// Bug it catches (#3633 D2): tick() called Date.parse(el.dataset.since) on every time[data-since] element every second
+// instead of caching parsed ms against el.dataset.since, or a stale cache ignored mutated data-since / data-offset / minutes.
+test('time[data-since] caches parsed timestamps per data-since value and updates promptly on minutes, data-offset, and data-since changes', () => {
+  const w = v2({ feed: true, reducedMotion: true });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+
+  const el = shown(w, 'belt').querySelector('time[data-since]');
+  assert.ok(el, 'On the Belt renders at least one time[data-since] element');
+  const origParse = w.Date.parse;
+  let parseCalls = 0;
+  w.Date.parse = (...args) => { parseCalls += 1; return origParse(...args); };
+
+  const clock0 = w.document.getElementById('clock').textContent;
+  tick(w, 1000);
+  const clock1 = w.document.getElementById('clock').textContent;
+  assert.notEqual(clock1, clock0, '1 s tick still updates #clock');
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(parseCalls, 0, 'idle 1 s ticks perform zero Date.parse calls for rendered time[data-since] elements');
+
+  // Crossing a minute boundary updates text promptly without re-parsing data-since.
+  const beforeMin = el.textContent;
+  tick(w, 60000);
+  assert.equal(parseCalls, 0, 'elapsed minute update reuses cached timestamp');
+  assert.notEqual(el.textContent, beforeMin, 'time[data-since] text advances when elapsed minutes change');
+
+  // Changing data-offset updates text immediately without re-parsing data-since.
+  const beforeOff = el.textContent;
+  el.dataset.offset = String((Number(el.dataset.offset) || 0) + 120);
+  tick(w, 1000);
+  assert.equal(parseCalls, 0, 'data-offset change reuses cached timestamp');
+  assert.notEqual(el.textContent, beforeOff, 'time[data-since] reflects updated data-offset immediately');
+
+  // Mutating data-since re-parses exactly once and caches the new timestamp for subsequent ticks.
+  const shifted = iso(origParse(el.dataset.since) - 10 * 60000);
+  const beforeMut = el.textContent;
+  el.dataset.since = shifted;
+  tick(w, 1000);
+  assert.equal(parseCalls, 1, 'mutated data-since re-parses exactly once');
+  assert.notEqual(el.textContent, beforeMut, 'mutated data-since updates rendered text promptly');
+  tick(w, 1000);
+  assert.equal(parseCalls, 1, 'subsequent tick hits cache for mutated data-since');
+
+  // A standalone time[data-since] element not created via since() parses once on first tick and caches thereafter.
+  const manual = w.document.createElement('time');
+  manual.dataset.since = iso(w.clock - 125000);
+  manual.dataset.suffix = ' elapsed';
+  w.document.body.append(manual);
+  tick(w, 1000);
+  assert.equal(parseCalls, 2, 'unseeded time[data-since] parses once on first tick');
+  assert.equal(manual.textContent, '2 min elapsed', 'unseeded time[data-since] preserves data-suffix');
+  tick(w, 1000);
+  assert.equal(parseCalls, 2, 'unseeded time[data-since] reuses cached timestamp on next tick');
 });

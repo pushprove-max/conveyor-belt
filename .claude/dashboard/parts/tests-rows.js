@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/tests.js, set when tests.js asks for the part (DASH_APP.part, at the end).
   let NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
-    clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
+    clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
@@ -154,13 +154,25 @@
       .then((x) => { if (obj(x)) o.data = x; else o.error = 'the answer did not read'; }, (e) => { o.error = e && e.message ? e.message : 'no answer'; })
       .then(() => { o.busy = false; if (S.older.get(key) === o) draw(); });
   }
-  function events(f) {
+  function eventParts(f) {
     const od = obj((S.older.get(dk(f.file)) || {}).data) || {};
-    return list(f.runs).concat(list(od.olderRuns)).filter(obj).map((r) => ({ kind: 'runs', t: r.time, r }))
-      .concat(optsOf(f).map((o) => ({ kind: 'optimize', t: o.state === 'landed' && o.landed ? o.landed : o.time, o })),
-        editsOf().filter((e) => e.file === f.file).concat(list(od.olderEdits).filter((e) => obj(e) && e.file === f.file))
-          .map((e) => ({ kind: 'edits', t: e.time, e })),
-        actions().filter((a) => a.file === f.file && judged(a)).map((a) => ({ kind: 'judge', t: a.end || a.start, a })))
+    return {
+      runs: list(f.runs).concat(list(od.olderRuns)).filter(obj),
+      opts: optsOf(f),
+      edits: editsOf().filter((e) => e.file === f.file).concat(list(od.olderEdits).filter((e) => obj(e) && e.file === f.file)),
+      judges: actions().filter((a) => a.file === f.file && judged(a)),
+    };
+  }
+  function eventCount(f) {
+    const p = eventParts(f);
+    return p.runs.length + p.opts.length + p.edits.length + p.judges.length;
+  }
+  function events(f) {
+    const p = eventParts(f);
+    return p.runs.map((r) => ({ kind: 'runs', t: r.time, r }))
+      .concat(p.opts.map((o) => ({ kind: 'optimize', t: o.state === 'landed' && o.landed ? o.landed : o.time, o })),
+        p.edits.map((e) => ({ kind: 'edits', t: e.time, e })),
+        p.judges.map((a) => ({ kind: 'judge', t: a.end || a.start, a })))
       .sort((x, y) => (Date.parse(y.t) || 0) - (Date.parse(x.t) || 0));
   }
   // One event: when, its kind and what it was. A run: its CPU and clock time and what ran it, marked when it is the
@@ -280,14 +292,12 @@
     el.append(ul, ...(readOnly ? [] : [debugBox(f.file, 'failures')].filter(Boolean)));
     return el;
   }
-  function more(f, readOnly = false) {
-    if (tabOf(f.file) === 'timeline') readOlder(f);
-    const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the failure note in the row: noteEl; ct-board.css),
-    // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
-    // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
-    // its Debug run and the 3 latest events. Historical deleted files render read-only without actions, editors or debuggers.
-    const ov = h('div', 'tests-overview'), acts = readOnly ? null : rowActions(f), fl = failures(f, readOnly), notes = h('div', 'tests-notes-whole'), state = stateOf(f);
+  // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the failure note in the row: noteEl; ct-board.css),
+  // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
+  // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
+  // its Debug run and the 3 latest events. Historical deleted files render read-only without actions, editors or debuggers.
+  function overviewPane(f, readOnly, all, opt, any) {
+    const h = S.ctx.h, file = f.file, ov = h('div', 'tests-overview'), acts = readOnly ? null : rowActions(f), fl = failures(f, readOnly), notes = h('div', 'tests-notes-whole'), state = stateOf(f);
     notesOf(f).filter((n) => n[0] !== 'tests-wall-why' || !state.includes(n[1])).forEach((n) => notes.append(noteEl(n, true)));
     ov.append(diagnosis(f, readOnly));
     if (notes.childNodes.length) ov.append(notes);
@@ -303,15 +313,26 @@
     latest.append(h('p', 'board-head', 'Latest'), all.length ? ul : h('p', 'board-from', 'No event on record.'),
       button(`Timeline (${all.length})`, 'btn-quiet tests-act', 'timeline-all', `Every event of ${file}: Timeline (${all.length})`, () => showTab(file, 'timeline')));
     ov.append(latest);
-    const mut = mutationPane(f, readOnly);
+    return ov;
+  }
+  function more(f, readOnly = false) {
+    const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file);
+    if (on === 'timeline') readOlder(f);
+    // Construct only the active tab pane; inactive panes stay empty hidden placeholders until showTab() redraws them.
+    const needEvents = on === 'overview' || on === 'timeline';
+    const all = needEvents ? events(f) : null, opt = needEvents ? optRuns(f) : null, any = needEvents ? anyIssueUrl([f]) : null;
+    const tlCount = all ? all.length : eventCount(f);
+    const activePane = on === 'overview' ? overviewPane(f, readOnly, all, opt, any)
+      : on === 'timeline' ? timeline(f, all, opt, any)
+      : on === 'judge' ? judgePane(f, readOnly)
+      : mutationPane(f, readOnly);
     // The tabs, each tied to its pane; only the open one's pane shows. Left and right arrows move between them.
-    const panes = { overview: ov, timeline: timeline(f, all, opt, any), judge: judgePane(f, readOnly), mutation: mut };
     if (!S.uid.has(dk(file))) S.uid.set(dk(file), `tests-row-${S.uid.size + 1}`);
     const bar = h('div', 'tests-tabs'), id = S.uid.get(dk(file));
     bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', `${file}: views`);
     el.append(bar);
     TABS.forEach(([k, words], i) => {
-      const t = button(k === 'timeline' ? `${words} (${all.length})` : words, 'btn-quiet tests-tab', `tab-${k}`, null, () => showTab(file, k));
+      const t = button(k === 'timeline' ? `${words} (${tlCount})` : words, 'btn-quiet tests-tab', `tab-${k}`, null, () => showTab(file, k));
       t.id = `${id}-tab-${k}`; t.tabIndex = k === on ? 0 : -1;
       t.setAttribute('role', 'tab'); t.setAttribute('aria-selected', String(k === on)); t.setAttribute('aria-controls', `${id}-${k}`);
       t.addEventListener('keydown', (e) => {
@@ -322,7 +343,7 @@
       const p = h('section', 'tests-pane');
       p.id = `${id}-${k}`; p.dataset.pane = k; p.hidden = k !== on;
       p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', t.id);
-      p.append(panes[k]);
+      if (k === on) p.append(activePane);
       el.append(p);
     });
     return el;
@@ -795,9 +816,11 @@
       if (has('table') || has('map') || has('history')) parts.push(S.ctx.h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
       return parts;
     }
-    const counts = countsOf(files);
-    if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
-    if (has('table')) parts.push(figures(files, counts), files.length ? table(files, counts) : noTimes());
+    if (has('table')) {
+      const counts = countsOf(files);
+      if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
+      parts.push(figures(files, counts), files.length ? table(files, counts) : noTimes());
+    }
     if (has('history')) parts.push(editsSection(every), ...(gone.length ? [removed(gone)] : []), ...(deleted.length ? [historicalSection(deleted, every)] : []));
     if (has('table') && S.sel.size) parts.push(selBar(files));
     if (has('history')) parts.push(recent(files, deleted.concat(gone)));
@@ -829,12 +852,14 @@
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
     const root = rootOf(el, 'tests');
     S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0 && has('table'));
-    const prevMarks = S.marksCache;
+    const prevMarks = S.marksCache, prevSpine = S.spineIndex, prevHollow = S.hollowIndex;
     S.marksCache = new Map();
+    S.spineIndex = window.DASH_TESTS_RULES.spineSet(t && t.spine);
+    S.hollowIndex = window.DASH_TESTS_RULES.hollowIndex(ta().actions);
     try {
       placed(root, () => testsParts(has, t, every, files, deleted, gone), still, S.ctx, PLACE);
     } finally {
-      S.marksCache = prevMarks;
+      S.marksCache = prevMarks; S.spineIndex = prevSpine; S.hollowIndex = prevHollow;
     }
     const wide = root.querySelector('.tests-scroll');
     if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
@@ -842,7 +867,7 @@
   }
   window.DASH_APP.part('tests-rows', function (shared) {
     ({ NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
-      clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
+      clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
       proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
       failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,

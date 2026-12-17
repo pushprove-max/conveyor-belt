@@ -16,12 +16,12 @@
   const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
   // The Inspector: its drawer (el), the card it shows (key, card: its project and card id, which a retry's new card
   // lists among its earlier attempts: R().sameCard), its tab, the ctx of the panel that opened it and
-  // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
-  // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
+  // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); sumSig/tabsSig/tabSig:
+  // the last drawn signatures of the summary, tab strip and active tab so volatile ticks patch only what changed; dwShut: the owner closed the card's Done-when line;
   // dwFresh: the Done when tab is not drawn yet since the Inspector opened or its tab changed (own(): it reads again
   // items whose read failed); judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
-  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, sumSig: null, tabsSig: null, tabSig: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -204,7 +204,7 @@
     // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
     if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, ctx, acts, lines, json: null, gone: false, belt, dwFresh: true });
+    Object.assign(S, { key: k, card: c, ctx, acts, lines, sumSig: null, tabsSig: null, tabSig: null, gone: false, belt, dwFresh: true });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
@@ -227,7 +227,7 @@
     const was = S.tab;
     S.tab = tab;
     if ((was === 'donewhen' || was === 'seats') && tab !== 'donewhen' && tab !== 'seats') window.DASH_APP.pruneStale?.();
-    S.json = null;
+    S.tabSig = null;
     S.dwFresh = true;
     draw();
     const b = S.el.querySelector(`.insp-tabs [data-tab="${tab}"]`);
@@ -242,22 +242,45 @@
     e.preventDefault();
     pick(all[(to + all.length) % all.length].dataset.tab);
   }
-  // The Inspector drawn for S.card, the keyboard's place in its panel kept: drawn only when the card or the tab changed.
-  function draw() {
-    const c = S.card, ctx = S.ctx, h = ctx.h, el = S.el, json = JSON.stringify([c, S.tab, S.gone]);
-    if (json === S.json) return;
-    S.json = json;
-    el.querySelector('#card-inspect-title').textContent = `Card Inspector: ${refOf(c)} (${c.repo})`;
+  // Summary signature (header, .insp-card, footer): includes volatile live/cost/token fields so .insp-card patches in
+  // place as SSE ticks arrive without triggering unchanged tab redraws.
+  function summarySig(c) {
+    return JSON.stringify([
+      c.repo, c.card, c.issue, c.name, c.part, c.url, c.repoUrl, c.parent, c.lane, c.landed, c.title,
+      c.stalls, c.gaveWay, c.gaveWayFixing, c.beyond, c.split,
+      c.step, c.review, c.of, c.stepAt, c.waitsOn, c.track, c.live,
+      c.model, c.effort, c.usd, c.reading, c.estimate, c.tokens,
+      S.gone, Boolean(S.lines),
+    ]);
+  }
+  // Active-tab signature: keyed only on the card fields that tab actually renders (excluding volatile tokens/usd/live
+  // on donewhen and seats so live SSE ticks never detach open <select> menus or Done-when checklists).
+  function tabSig(c) {
+    if (S.tab === 'donewhen') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.landed, c.doneWhen, c.step, c.stepAt, c.time]);
+    if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), c.repo, c.card, c.issue, c.landed, c.acts, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
+    if (S.tab === 'reviews') return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.landed, c.reviews, c.track, c.earlier]);
+    return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
+  }
+  function drawSummary(ctx, c, el, card) {
+    const head = el.querySelector('#card-inspect-title'), headText = `Card Inspector: ${refOf(c)} (${c.repo})`;
+    if (head.textContent !== headText) head.textContent = headText;
     // The summary's focused control (its `now:` on a live update) is found again after the draw, as in the tab's panel;
     // one the draw removed (no command reported) gives the focus to the selected tab, below.
-    const card = el.querySelector('.insp-card'), keepTop = window.DASH_APP.use('belt-reviews', {}).place(card);
+    const keepTop = window.DASH_APP.use('belt-reviews', {}).place(card);
     const hadTop = card.contains(document.activeElement);
-    card.replaceChildren(...summary(ctx, c));
+    const out = summary(ctx, c);
+    if (typeof ctx.patch === 'function') ctx.patch(card, out);
+    else card.replaceChildren(...out);
     keepTop();
-    // The tabs stay the same buttons (a focused one keeps the focus); only their labels and which is selected change.
-    const tabs = el.querySelector('.insp-tabs'), want = R().tabs(c);
+    const foot = el.querySelector('.sheet-foot');
+    const footText = `${c.card}${c.model ? ` · ${ctx.modelName(c.model, c.repo)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`;
+    if (!foot.firstChild || foot.firstChild.textContent !== footText) foot.replaceChildren(ctx.h('span', 'ct-mono ct-muted', footText));
+    return hadTop;
+  }
+  // The tabs stay the same buttons (a focused one keeps the focus); only their labels and which is selected change.
+  function drawTabs(ctx, tabs, want) {
     if (tabs.children.length !== want.length) tabs.replaceChildren(...want.map(([k]) => {
-      const b = h('button', 'sub-tab');
+      const b = ctx.h('button', 'sub-tab');
       b.type = 'button';
       b.dataset.tab = k;
       b.setAttribute('role', 'tab');
@@ -272,9 +295,8 @@
       b.tabIndex = k === S.tab ? 0 : -1;
       b.setAttribute('aria-selected', String(k === S.tab));
     });
-    // The Inspector's first focus when it opens (open: OV.dialog), so the keyboard stays in the Inspector.
-    if (hadTop && !card.contains(document.activeElement)) { const sel = tabs.querySelector('[aria-selected="true"]'); ctx.focusQuiet(sel); }
-    const panel = el.querySelector('.insp-body');
+  }
+  function drawTabPanel(ctx, c, panel) {
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     // Steps & Timeline patches its track and timeline in place (ctx.patch), so step transitions keep the container.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
@@ -289,8 +311,20 @@
     }
     else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
     panel.dataset.tab = S.tab;
-    const foot = el.querySelector('.sheet-foot');
-    foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model, c.repo)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
+  }
+  // The Inspector drawn for S.card, the keyboard's place in its panel kept: each part (summary, tab strip, active tab)
+  // draws again only when its own signature changed.
+  function draw() {
+    const c = S.card, ctx = S.ctx, el = S.el, want = R().tabs(c);
+    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c);
+    if (sumSig === S.sumSig && tabsSig === S.tabsSig && tSig === S.tabSig) return;
+    const card = el.querySelector('.insp-card'), tabs = el.querySelector('.insp-tabs');
+    let hadTop = false;
+    if (sumSig !== S.sumSig) { S.sumSig = sumSig; hadTop = drawSummary(ctx, c, el, card); }
+    if (tabsSig !== S.tabsSig) { S.tabsSig = tabsSig; drawTabs(ctx, tabs, want); }
+    // The Inspector's first focus when it opens (open: OV.dialog), so the keyboard stays in the Inspector.
+    if (hadTop && !card.contains(document.activeElement)) { const sel = tabs.querySelector('[aria-selected="true"]'); ctx.focusQuiet(sel); }
+    if (tSig !== S.tabSig) { S.tabSig = tSig; drawTabPanel(ctx, c, el.querySelector('.insp-body')); }
   }
   // A step's bar or a lint command's name that holds the keyboard keeps it when the timeline is drawn again, as place()
   // keeps a link, a button or a fold's summary: the same one by its place among its kind. A lint command's tip stays as
@@ -411,7 +445,7 @@
   function own(ctx, c, tab) {
     const h = ctx.h, holder = h('div');
     const fold = dwFold(tab);
-    if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx, fold);
+    if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { if (S.tab === 'donewhen' || S.tab === 'seats') { S.tabSig = null; if (shown()) draw(); } }, !c.landed && !S.gone, ctx, fold);
     const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
     const reading = foot && foot.querySelector(':scope > .board-reading');
     if (tab === 'donewhen') {

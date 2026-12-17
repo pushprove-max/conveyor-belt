@@ -5,10 +5,13 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+  let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
     fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind;
+  // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
+  // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
+  let findCache = new WeakMap();
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -153,7 +156,7 @@
     effort.dataset.act = `${key}-effort`; effort.setAttribute('aria-label', `${name} effort`);
     const fill = (m, now) => { effort.replaceChildren(); opt(effort, '', effortDefault(s, key, cli), now === ''); list(ownEfforts(s, cli, m) || (of ? of.efforts : s.efforts)).forEach((e) => opt(effort, e, e, e === now)); };
     fill(v.model.trim(), v.effort); effort.disabled = !cli;
-    M.refill = (m) => { const own = ownEfforts(s, cli, m), drop = !!own && !own.includes(effort.value); if (drop && effort.value) modelEdit(M, { effort: '' }, false); fill(m, drop ? '' : effort.value); };
+    M.refill = (m) => { const own = ownEfforts(s, cli, m), drop = !!own && !own.includes(effort.value); if (drop && effort.value) modelEdit(M, { effort: '' }, false); fill(m, drop ? '' : effort.value); const r = effort.closest('.rules-row'); if (r) findCache.delete(r); };
     effort.addEventListener('change', () => modelEdit(M, { effort: effort.value }, true));
     return effort;
   }
@@ -221,6 +224,7 @@
     return sel;
   }
   function rules() {
+    findCache = new WeakMap();
     const h = S.ctx.h, d = S.d, c = ctl(), el = h('section', 'rules-side');
     el.append(h('h3', 'board-head', 'Rules'));
     // The machine answered (one it cannot reach gives the panel its error state), but the settings it holds do not
@@ -711,7 +715,7 @@
     find.setAttribute('aria-label', 'Search the rules by group, name, description, choice or key');
     // The panel on the page, not el: el is this draw's copy, which a later draw puts in place and leaves off the page.
     const shown = () => find.closest('.rules-side') || el;
-    find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(); });
+    find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(PART); });
     const mod = modifiedToggle(Array.from(byRule.values()), shown);
     // The groups as pills in a line, each with a dot while a rule of it differs from the preset in force (data-drift).
     const nav = h('nav', 'rules-index');
@@ -719,7 +723,7 @@
     nav.append(...SETS.map(([k, name, , keys]) => {
       const n = keys.flatMap((x) => (Array.isArray(x) ? x.slice(2) : [x])).filter((x) => byRule.has(x) && byRule.get(x).dataset.drift === 'true').length;
       const b = button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules${n ? `: ${plural(n, 'rule differs', 'rules differ')} from the preset in force` : ''}`, () => {
-        S.ruleSet = k; S.ruleFind = ''; S.ruleModified = false; find.value = ''; index(shown()); relength();
+        S.ruleSet = k; S.ruleFind = ''; S.ruleModified = false; find.value = ''; index(shown()); relength(PART);
       });
       if (n) { const dot = h('span', 'rules-dot'); dot.setAttribute('aria-hidden', 'true'); b.append(dot); }
       return b;
@@ -758,19 +762,23 @@
   function modifiedToggle(rows, shown) {
     const drifted = rows.filter((x) => x.dataset.drift === 'true').length;
     const mod = button(`Modified from preset (${drifted})`, 'btn-quiet rules-modified', 'rules-modified', `Show only the ${drifted} rules that differ from the preset in force`, () => {
-      S.ruleModified = !S.ruleModified; index(shown()); relength();
+      S.ruleModified = !S.ruleModified; index(shown()); relength(PART);
     });
     return mod;
   }
   // The words of row r that a search reads: its group's name, the heading of its part, its key, its name and help
   // (.rules-what), its choices (a segmented part, a menu item or a suggestion list's value, a box's label) and its own search words (data-find:
-  // ROWFIND, rules-moves.js, and the Split large issues limits).
+  // ROWFIND, rules-moves.js, and the Split large issues limits). Cached per row in findCache until the next rules() build.
   function findText(r, name) {
+    const hit = findCache.get(r);
+    if (hit && hit.name === name) return hit.text;
     const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent : '';
     const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label'), (x) => x.textContent || x.value || '');
     const what = r.querySelector('.rules-key > .rules-what');
-    return [name, gname, r.dataset.rule, r.querySelector('.board-label').textContent, what ? what.textContent : '',
+    const text = [name, gname, r.dataset.rule, r.querySelector('.board-label').textContent, what ? what.textContent : '',
       ...choices, r.dataset.find || ''].join('\n').toLowerCase();
+    findCache.set(r, { name, text });
+    return text;
   }
   // The Rules panel shows the group picked, or, with search text, each rule whose words (findText) hold it (any case),
   // and each group with such a rule; with Modified from preset on (S.ruleModified), only the rules that differ from the
@@ -814,7 +822,7 @@
     return { sections: counts.map(String), head: setCount(counts.filter((_, i) => groups[i].shown), repo) };
   }
   window.DASH_APP.part('rules-rows', function (shared) {
-    ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+    ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,

@@ -221,21 +221,8 @@ hostof() {
       (.error // ""), "\u0000", (if .local == false then "1" else "" end), "\u0000"' <<<"$r" 2>/dev/null)
   [ "$rc" = 0 ] || { why=${why:-the host file could not be read}; return 1; }
 }
-# onhost <command> -- runs one read's command where Conveyor runs: over ssh to target, or here when there is none,
-# under the same time limit. The keepalive ends a host that stops answering mid-command; the time limit one that
-# stalls before its command starts.
-onhost() {
-  if [ -n "$target" ]; then
-    timeout -k 2 "$SSH_LIMIT" ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$target" "$1"
-  else timeout -k 2 "$SSH_LIMIT" bash -c "$1"; fi
-}
-# hostwhy <error file> <exit> -- why an onhost read failed, for its message: the last line of its errors, cut to 200
-# characters, or, when the time limit ended it before it wrote one (exit 124 or 137), that it gave no answer in time.
-hostwhy() {
-  local w; w=$(tail -n 1 "$1" 2>/dev/null | tr -d '\r' | cut -c1-200)
-  case $w:$2 in :124|:137) w="no answer in $SSH_LIMIT s" ;; esac
-  printf '%s' "$w"
-}
+# shellcheck source=.claude/scripts/dashboard_ssh.sh
+. "$HERE/dashboard_ssh.sh" || exit 1
 
 # --check, for doctor (conveyor/lib/setup.sh): whether the Board reads the project where the host file says Conveyor
 # runs (hostof), by the read every panel takes: the snapshot of every record (conveyor). Prints where, or why it
@@ -332,8 +319,7 @@ decisions() {
 hostaccounts() {
   local host main engine target recs why remote
   hostof && [ -n "$target" ] || { echo "no Conveyor host is named" >&2; return 1; }
-  timeout -k 2 "$SSH_LIMIT" ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
-    "$target" "python3 $(jq -rn --arg p "$main" '$p | @sh')/.claude/scripts/dashboard_limit.py accounts \"\${XDG_CACHE_HOME:-\$HOME/.cache}/conveyor/accounts\"" | jq -ce 'arrays'
+  onhost "python3 $(jq -rn --arg p "$main" '$p | @sh')/.claude/scripts/dashboard_limit.py accounts \"\${XDG_CACHE_HOME:-\$HOME/.cache}/conveyor/accounts\"" | jq -ce 'arrays'
 }
 # Every Claude account the Board can read, each with its own usage: this machine's (dashboard_limit.py accounts, the
 # account in use from claude-usage, which limit() has just read) and the
@@ -686,6 +672,7 @@ ledger_key() {
   jq -ce '[.records[] | {repo, h: .snap.historySum, day: .snap.day}] | select(all(.[]; .h | type == "string"))' "$1"
 }
 history() {
+  panels_jq_init history || return 1
   local host main engine target recs why remote cmd f=$CACHE/history.json k=$CACHE/history.key at key='' live=''
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   stream_conv > "$RUN/conveyor.json" && live=1 && key=$(ledger_key "$RUN/conveyor.json") || key=''
@@ -891,6 +878,7 @@ case "${1:-}" in
             mkdir -p "$OUT" || exit 1
             update || exit 1 ;;
   --loop) ensure_board; ensure_out
+          export CONVEYOR_MAIN=$PP_MAIN CONVEYOR_DASHBOARD_DIR=$OUT
           mkdir -p "$OUT" || exit 1
           rm -f "$OUT/.cycle"
           scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2

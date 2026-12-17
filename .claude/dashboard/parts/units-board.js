@@ -7,11 +7,18 @@
     return {};
   });
   const { text } = window.DASH_APP;
-  const { id, join } = window.UNITS;
+  const { id, join, formatAge, stepWarn } = window.UNITS;
   const open = new Set();
   let selected, bugs = false;
+  const EMPTY_PATHS = new Set();
+  function isRich(s) {
+    return (s.includes('`') && s.search(text.CODE) >= 0) || s.includes('[') || s.search(text.BARE) >= 0;
+  }
   function part(cls, value) {
-    return text.fill(h('span', cls), String(value ?? ''), null, new Set(), 'title');
+    const s = String(value ?? '');
+    if (!s) return h('span', cls);
+    if (!isRich(s)) return h('span', cls, s);
+    return text.fill(h('span', cls), s, null, EMPTY_PATHS, 'title');
   }
   function line(cls, ...children) {
     const el = h('div', cls);
@@ -24,12 +31,51 @@
   const cost = c => part('mono cost', c.push || (Number.isFinite(c.usd) ? money(c.usd, c.estimate) : '–'));
   const label = c => part('mono ident', (c.followup ? 'fu ' : '') + id(c));
   const title = c => part('grow', c.title || c.name);
-  function meter(done, of, caption) {
+  function ageSpan(cls, iso, { offset = 0, suffix = '', mode = 'took' } = {}) {
+    const el = h('span', cls);
+    if (!Number.isFinite(Date.parse(iso))) {
+      el.textContent = '—';
+      return el;
+    }
+    el.dataset.ageIso = iso;
+    if (offset) el.dataset.ageOffset = String(offset);
+    if (suffix) el.dataset.ageSuffix = suffix;
+    if (mode !== 'took') el.dataset.ageMode = mode;
+    el.textContent = formatAge(iso, { offset, mode, suffix });
+    return el;
+  }
+  function tickTimes(root) {
+    for (const el of root.querySelectorAll('[data-age-iso]')) {
+      const next = formatAge(el.dataset.ageIso, {
+        offset: Number(el.dataset.ageOffset) || 0,
+        mode: el.dataset.ageMode || 'took',
+        suffix: el.dataset.ageSuffix || '',
+      });
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-warn-since]')) {
+      if (!Number.isFinite(Date.parse(el.dataset.warnSince))) continue;
+      el.classList.toggle(el.dataset.warnClass || 'accent-warn', stepWarn(el.dataset.warnSince));
+    }
+  }
+  function meter(done, of, caption, ariaLabel = caption) {
     const el = h('progress');
     el.max = of;
     el.value = done;
-    el.setAttribute('aria-label', caption);
-    return line('inline grow', el, part('mono', caption));
+    el.setAttribute('aria-label', ariaLabel);
+    return line('inline grow', el, typeof caption === 'string' ? part('mono', caption) : caption);
+  }
+  function weeklyMeter(l) {
+    if (!Number.isFinite(l?.usedPct)) return dim('Not read');
+    const reset = l.resetsAt ? formatAge(l.resetsAt, { mode: 'left' })
+      : Number.isFinite(l.timeLeftSec) ? ago(l.timeLeftSec * 1000) : '—';
+    const labelText = join(l.usedPct + '%', reset);
+    if (l.resetsAt && Number.isFinite(Date.parse(l.resetsAt))) {
+      const cap = h('span', 'mono');
+      cap.append(l.usedPct + '% · ', ageSpan('', l.resetsAt, { mode: 'left' }));
+      return meter(l.usedPct, 100, cap, labelText);
+    }
+    return meter(l.usedPct, 100, labelText);
   }
   function machineDetails(machine, v) {
     machine.replaceChildren();
@@ -45,14 +91,8 @@
         ? part('bad', join(v.groups.length > 1 && g.repo, 'Fault: ' + g.testsFault))
         : part('', join(v.groups.length > 1 && g.repo, g.map || 'Not read')));
     }
-    const l = v.limit;
-    const left = l?.resetsAt ? secondsLeft(l.resetsAt) : l?.timeLeftSec;
-    const reset = Number.isFinite(left) ? ago(left * 1000) : '—';
-    field('Weekly', Number.isFinite(l?.usedPct) ? meter(l.usedPct, 100, join(l.usedPct + '%', reset)) : dim('Not read'));
+    field('Weekly', weeklyMeter(v.limit));
     machine.title = v.details;
-  }
-  function secondsLeft(iso) {
-    return Math.max(0, Math.floor((Date.parse(iso) - Date.now()) / 1000));
   }
   function status(out, v) {
     const strip = line('row strip');
@@ -92,7 +132,7 @@
     out.append(drawer);
   }
 
-  Object.assign(window.UNITS, { h, part, line, band, label, title, dim });
+  Object.assign(window.UNITS, { h, part, line, band, label, title, dim, ageSpan, machine: machineDetails, tickTimes });
   const collapsed = new Set();
   function needs(out, v, select, summary) {
     out.append(summary ? band('Needs you', v.needs.length + ' open') :
@@ -107,8 +147,9 @@
       };
       const tag = part('tag ' + c.tone, summary ? c.label : c.kind);
       const note = join(v.groups.length > 1 && c.repo, c.note);
-      if (summary) head.append(line('inline', tag, label(c), title(c), dim(c.age)), dim(note));
-      else head.append(line('inline', tag, label(c), dim(c.age)), title(c), part(c.tone === 'bad' ? 'bad' : 'muted', note));
+      const ageEl = c.since ? ageSpan('muted', c.since) : dim(c.age);
+      if (summary) head.append(line('inline', tag, label(c), title(c), ageEl), dim(note));
+      else head.append(line('inline', tag, label(c), ageEl), title(c), part(c.tone === 'bad' ? 'bad' : 'muted', note));
       if (!summary) {
         box.dataset.needCard = c.key;
         box.tabIndex = 0;
@@ -130,7 +171,7 @@
     }
     const has = v.groups.flatMap(g => g.has);
     if (has.length) out.append(band('Foreman has it', has.length));
-    for (const c of has) out.append(line('row owned', label(c), part('grow', c.note), dim(c.age)));
+    for (const c of has) out.append(line('row owned', label(c), part('grow', c.note), c.since ? ageSpan('muted', c.since) : dim(c.age)));
   }
 
   function bars(card) {
@@ -157,10 +198,26 @@
   }
   function detail(c, belt) {
     const box = line(belt ? 'stack' : 'mx-detail');
-    if (c.warning) box.classList.add('accent-warn');
+    const hasSince = Number.isFinite(Date.parse(c.since));
+    const warn = hasSince ? stepWarn(c.since) : c.warning;
+    if (warn) box.classList.add('accent-warn');
+    if (hasSince) box.dataset.warnSince = c.since;
     if (belt) box.append(line('inline', label(c), title(c), cost(c)));
-    const start = dim(c.start && 'started ' + clock(c.start) + (belt ? ' (' + c.age + ')' : ''));
-    box.append(line('inline', part(c.warning ? 'warn grow' : 'grow', c.stepText), belt ? bars(c) : start));
+    const ageIso = c.pickedAt || c.start;
+    let start;
+    if (belt && c.start && Number.isFinite(Date.parse(ageIso))) {
+      start = h('span', 'muted');
+      start.append('started ' + clock(c.start) + ' (', ageSpan('', ageIso, { offset: c.priorSec || 0 }), ')');
+    } else start = dim(c.start && 'started ' + clock(c.start) + (belt ? ' (' + c.age + ')' : ''));
+    let stepEl;
+    if (hasSince) {
+      stepEl = h('span', warn ? 'warn grow' : 'grow');
+      stepEl.dataset.warnSince = c.since;
+      stepEl.dataset.warnClass = 'warn';
+      if (c.stepPrefix) stepEl.append(part('', c.stepPrefix), ' · ');
+      stepEl.append(ageSpan('', c.since));
+    } else stepEl = part(warn ? 'warn grow' : 'grow', c.stepText);
+    box.append(line('inline', stepEl, belt ? bars(c) : start));
     box.append(belt ? line('inline', activity(c), start) : activity(c));
     return box;
   }
@@ -169,11 +226,13 @@
     out.append(line('mx-row head', dim('ID'), header, part('col-age', 'Age'), dim('Cost'), dim('Title')));
     for (const c of g.belt) {
       const entry = h('label', 'mx-row' + (c.warning ? ' accent-warn' : ''));
+      if (Number.isFinite(Date.parse(c.since))) entry.dataset.warnSince = c.since;
       const toggle = h('input');
       toggle.type = 'checkbox';
       toggle.checked = open.has(c.key);
       toggle.setAttribute('aria-label', 'Show live step detail for ' + id(c));
-      entry.append(label(c), bars(c), part('mono muted col-age', c.age), cost(c), title(c), toggle);
+      const ageEl = ageSpan('mono muted col-age', c.pickedAt || c.start, { offset: c.priorSec || 0 });
+      entry.append(label(c), bars(c), ageEl, cost(c), title(c), toggle);
       toggle.onchange = () => {
         if (toggle.checked) {
           open.add(c.key);
@@ -208,6 +267,14 @@
     for (const c of v.belt) out.append(row(label(c), activity(c, true), part('tag subdued', c.tool), dim(c.since && clock(c.since))));
   }
 
+  function pushRow(g) {
+    if (!g.pushInfo?.at) return g.push ? row(part('mono', g.push)) : null;
+    const span = h('span', 'mono');
+    if (g.pushInfo.head) span.append(part('', g.pushInfo.head), ' · ');
+    span.append(ageSpan('', g.pushInfo.at, { suffix: ' ago' }));
+    if (g.pushInfo.tail) span.append(' · ', part('', g.pushInfo.tail));
+    return row(span);
+  }
   function picks(out, v) {
     for (const g of v.groups) {
       const head = band('Pick order', join(v.groups.length > 1 && g.repo, g.queueCount));
@@ -223,13 +290,14 @@
         part('grow', '← ' + (c.waitsFor?.map(n => '#' + n).join(', ') || c.title || '—'))));
       const info = join(g.follow.total && 'follow-ups: ' + g.follow.next + ' next · ' + g.follow.held + ' held', g.held && 'held back: ' + g.held);
       if (info) out.append(row(dim(info)));
-      if (g.push) out.append(row(part('mono', g.push)));
+      const pr = pushRow(g);
+      if (pr) out.append(pr);
     }
   }
   function landings(out, v, full) {
     const list = full ? v.landed : v.landed.slice(0, 5);
     out.append(band('Landed today · ' + v.total, full ? v.spend : list.length + ' of ' + v.total));
-    for (const c of list) out.append(row(dim(c.time && clock(c.time)), part('ok', '✓'), label(c), title(c),
+    for (const c of list) out.append(line('row landed-row', dim(c.time && clock(c.time)), part('ok', '✓'), label(c), title(c),
       part(c.verdict.startsWith('NO-GO') ? 'tag warn' : 'tag ok', c.verdict), cost(c)));
     if (full && v.total > list.length) out.append(row(dim('+' + (v.total - list.length) + ' more landed earlier today')));
   }
@@ -259,7 +327,15 @@
   function lanes(out, v) {
     for (const g of v.groups) {
       out.append(band('Lanes', v.groups.length > 1 ? g.repo : ''));
-      for (const [name, value] of g.lanes) out.append(row(part(name === 'Fast' ? 'tag info' : 'tag ok', name), part('grow', value)));
+      for (const [name, value, at, head] of g.lanes) {
+        let content;
+        if (at) {
+          content = h('span', 'grow');
+          if (head) content.append(part('', head), ' · ');
+          content.append(ageSpan('', at, { suffix: ' ago' }));
+        } else content = part('grow', value);
+        out.append(row(part(name === 'Fast' ? 'tag info' : 'tag ok', name), content));
+      }
     }
   }
 })();

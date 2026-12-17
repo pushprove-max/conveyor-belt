@@ -19,7 +19,7 @@ SEND_GAP = 1.0
 # list (heals) in favor of its compact active summary (healsSummary). GET /part gives the rest, one project's parts of
 # one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
-PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
+PART_TABS = {'overview': ('board', 'rules'), 'board': ('board',), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
 # The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
 # the Rules part's cores (the machine's reserved cores and test slots). Each project's data carries them.
 HOST_FIELDS = ('repos', 'cores')
@@ -155,11 +155,12 @@ def scope_texts(key, part):
 
 
 class Events:
-    """One feed version's events as the bytes sent: each is encoded by the first follower that sends it and kept for
-    every other follower of that version."""
+    """One feed version's events and GET /part replies as the bytes sent: each is encoded once per distinct payload
+    and kept for every other caller of that version."""
 
     def __init__(self, data, revs, run=None, part_revs=None):
-        self.data, self.revs, self.run, self.part_revs, self.done, self.lock = data, revs, run, part_revs or {}, {}, threading.Lock()
+        self.data, self.revs, self.run, self.part_revs = data, revs, run, part_revs or {}
+        self.done, self.parts, self.lock, self.part_lock = {}, {}, threading.Lock(), threading.Lock()
 
     def event(self, kind, key=None, repo=None):
         """The snapshot, a panel's event (key: its id, repo: the project the page shows or None) or the updated event,
@@ -184,6 +185,27 @@ class Events:
                     body = {'updatedAt': d.get('updatedAt')}
                 self.done[cache] = f'event: {kind}\ndata: {json.dumps(body, separators=(",", ":"))}\n\n'.encode()
             return self.done[cache]
+
+    def part(self, repo, tab, zipped=False):
+        """GET /part's compact JSON bytes for (repo, tab), gzip-compressed when zipped is True, cached per (repo, tab,
+        zipped) for this feed version. Returns None without caching when part_of() finds no such project."""
+        key = (repo, tab, bool(zipped))
+        with self.part_lock:
+            hit = self.parts.get(key)
+            if hit is not None:
+                return hit
+            plain = self.parts.get((repo, tab, False))
+            if plain is None:
+                parts = part_of(self.data['panels'], repo, tab)
+                if parts is None:
+                    return None
+                plain = json.dumps({'panels': parts, 'updatedAt': self.data.get('updatedAt')}, separators=(',', ':')).encode()
+                self.parts[(repo, tab, False)] = plain
+            if not zipped:
+                return plain
+            gz = globals()['gzipped'](None, None, plain)  # the base part's: this part runs in the server's namespace
+            self.parts[key] = gz
+            return gz
 
 
 class Feed:

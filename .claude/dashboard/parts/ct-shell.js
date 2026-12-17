@@ -278,10 +278,25 @@
     const { left, right } = CT.navOverflow(nav.scrollLeft, nav.clientWidth, nav.scrollWidth);
     app.setAttr(nav, 'data-fade', left && right ? 'both' : left ? 'left' : right ? 'right' : null);
   }
+  // When the strip overflows (on a tablet, phone or compact desktop), center the active button: at the first draw, a
+  // new destination, and a draw or #top-nav resize while the strip is where the Board put it (navSet); the user's own scroll stays.
+  function navFit(isNarrow = narrow(1100)) {
+    const nav = byId('top-nav');
+    if (!nav) return;
+    const on = byId(`nav-${cur.dest}`);
+    if (on && (isNarrow || nav.scrollWidth > nav.clientWidth + 1) && (navAt !== cur.dest || nav.scrollLeft === navSet)) {
+      navAt = cur.dest;
+      nav.scrollLeft = CT.navLeft(nav.getBoundingClientRect(), on.getBoundingClientRect(), nav.scrollLeft);
+      navSet = nav.scrollLeft;
+    }
+    navFade();
+  }
   function drawNav() {
-    const m = app.machinePart(), t = read('tests');
+    const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
     const got = CT.badges({ projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
       files: t && t.tests && t.tests.files, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
+    const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
+    if (!keyed(nav, [cur.dest, got, density, isNarrow, window.innerWidth])) return;
     DESTS.forEach(([k, name, tab]) => {
       const b = byId(`nav-${k}`), badge = b.querySelector('.nav-badge'), [n, tone] = got[k] || [0, 'warn'];
       b.classList.toggle('active', k === cur.dest);
@@ -291,14 +306,7 @@
       app.setHidden(badge, !n);
       app.setAttr(b, 'aria-label', n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
     });
-    // When the strip overflows (on a tablet, phone or compact desktop), center the active button: at the first draw, a new destination, and a draw whose badges moved it while the strip is where the Board put it (navSet); the user's own scroll stays.
-    const nav = byId('top-nav'), on = byId(`nav-${cur.dest}`);
-    if (on && (narrow(1100) || nav.scrollWidth > nav.clientWidth + 1) && (navAt !== cur.dest || nav.scrollLeft === navSet)) {
-      navAt = cur.dest;
-      nav.scrollLeft = CT.navLeft(nav.getBoundingClientRect(), on.getBoundingClientRect(), nav.scrollLeft);
-      navSet = nav.scrollLeft;
-    }
-    navFade();
+    navFit(isNarrow);
   }
   // A tile of the KPI ribbon read as head.js reads it ({value, fmt, left, ...}), or null.
   function tileRead(key) {
@@ -823,11 +831,13 @@
     app.applyLayout();
   }
   function wire() {
-    byId('top-nav').addEventListener('click', onNav);
-    byId('top-nav').addEventListener('scroll', navFade, { passive: true });
+    const nav = byId('top-nav');
+    nav.addEventListener('click', onNav);
+    nav.addEventListener('scroll', navFade, { passive: true });
+    if (typeof window.ResizeObserver === 'function') new window.ResizeObserver(() => navFit()).observe(nav);
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
-    window.addEventListener('resize', () => { drawScope(); navFade(); });  // Scope's words for the width, before TOP.start's resize places it
+    window.addEventListener('resize', () => { drawScope(); drawNav(); });  // Scope's words for the width, before TOP.start's resize places it
     TOP.start(app, { before: onTileBefore, after: onTileAfter, placed: tileLinks, narrow });
     document.querySelector('.ct-brand').addEventListener('click', onNav);
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });

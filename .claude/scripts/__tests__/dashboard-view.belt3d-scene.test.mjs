@@ -56,14 +56,14 @@ function open(width, height, opts = {}) {
   window.ResizeObserver = class { constructor(fn) { seen.push(fn); } observe() {} };
   try {
     const s = createScene({ host, labelsEl, hover: opts.hover || (() => {}), pick: opts.pick || (() => {}), wake: opts.wake || (() => {}) });
-    return Object.assign(s, { host, observed: () => seen.forEach((fn) => fn([])) });
+    return Object.assign(s, { host, labelsEl, observed: () => seen.forEach((fn) => fn([])) });
   } finally { delete window.ResizeObserver; }
 }
 const el = () => document.createElement('div');
 const heads = Array.from({ length: 8 }, el), bayEls = Array.from({ length: 4 }, el);
 const row = (key) => ({ key, stuck: false, live: true, hot: false, at: 0, steps: ['now', 'todo', 'todo', 'todo', 'todo', 'todo'], name: el(), now: el(),
   marks: Array.from({ length: 6 }, el), back: null, label: el() });
-const state = (rows) => ({ motion: false, open: false, heads, bays: bayEls, rows, cards: [] });
+const state = (rows, cards = [], motion = false) => ({ motion, open: false, heads, bays: bayEls, rows, cards });
 
 // Bug it catches: a height-only window resize (a phone's address bar moving as the reader scrolls) arrived before the
 // Board's next tick set --b3-room, with the host's height as it was; the window's resize listener took the new window
@@ -159,7 +159,7 @@ const PANEL_SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { ret
   window.DASH_BELT3D_SCENE = { createScene(o) {
     window.b3hover = o.hover; window.b3pick = o.pick; window.b3wake = o.wake;
     return {
-      frame(st, dt) { window.b3frames.push({ motion: st.motion, open: st.open, rows: st.rows.length, dt }); return true; },
+      frame(st, dt) { window.b3frames.push({ motion: st.motion, open: st.open, rows: st.rows.length, cards: st.cards.length, cardKeys: st.cards.map((c) => c.key), dt }); return true; },
       resize() { window.b3resizes += 1; },
     };
   } };`;
@@ -349,5 +349,113 @@ test('belt3d panel: hovering the same key repositions tooltip and refreshes cont
 
     w.b3hover(null, 0, 0);
     assert.equal(tip.hidden, true, 'leaving hover hides tooltip');
+  } finally { w.close(); }
+});
+
+// Bug it catches: departing crates kept CSS2DObject tag/badge attached while fading out, so CSS2DRenderer re-appended
+// pruned .b3-bc/.b3-rd overlay nodes back into labelsEl on every fade frame; omitting off-floor cards must also keep
+// bay-to-lane crate adoption and departing fade-out cleanup working.
+test('belt3d scene: departing crates detach pruned overlay nodes while fading out and adopted crates drop old bay tags', () => {
+  const s = open(1200, 700);
+  const badgeEl = el(), tag20 = el(), tag21 = el();
+  const r1 = row('sample:c1-1');
+  const laneCard = { key: 'sample:c1-1', from: null, kind: 'run', row: 0, at: 1, bay: null, slot: null, tag: null, badge: badgeEl };
+  const bay20 = { key: 'sample#20', from: null, kind: 'queued', row: null, at: -1, bay: 0, slot: 0, tag: tag20, badge: null };
+  const bay21 = { key: 'sample#21', from: null, kind: 'queued', row: null, at: -1, bay: 0, slot: 1, tag: tag21, badge: null };
+  for (let i = 0; i < 10; i += 1) s.frame(state([r1], [laneCard, bay20, bay21], true), 0.05);
+  assert.equal(s.labelsEl.contains(badgeEl), true, 'active lane badge is attached before departure');
+  assert.equal(s.labelsEl.contains(tag20), true, 'bay tag for adopted card is attached before pickup');
+  assert.equal(s.labelsEl.contains(tag21), true, 'bay tag for departing card is attached before departure');
+
+  // Panel prunes old overlay DOM nodes; sample:c1-1 and sample#21 depart while sample#20 is adopted onto lane 0.
+  badgeEl.remove(); tag20.remove(); tag21.remove();
+  const r20 = row('sample:c8-20');
+  const adopted = { key: 'sample:c8-20', from: 'sample#20', kind: 'run', row: 0, at: 0, bay: null, slot: null, tag: null, badge: null };
+  const midFade = s.frame(state([r20], [adopted], true), 0.016);
+  assert.equal(midFade, false, 'departing crates fading out and adopted crate gliding keep scene active');
+  assert.equal(s.labelsEl.contains(badgeEl), false, 'departing lane badge is not re-appended by CSS2DRenderer');
+  assert.equal(s.labelsEl.contains(tag21), false, 'departing bay tag is not re-appended by CSS2DRenderer');
+  assert.equal(s.labelsEl.contains(tag20), false, 'adopted crate detaches its old bay tag');
+
+  // Remove the remaining card too and verify departing crates finish fading out and settle cleanly.
+  let settled = false;
+  for (let i = 0; i < 80; i += 1) {
+    settled = s.frame(state([], [], true), 0.05);
+    if (settled) break;
+  }
+  assert.equal(settled, true, 'all departing crates finish fading out and settle the scene');
+  assert.equal(s.labelsEl.contains(badgeEl), false, 'pruned badge stays detached after fade settles');
+  assert.equal(s.labelsEl.contains(tag21), false, 'pruned bay tag stays detached after fade settles');
+});
+
+// Bug it catches: drawBadges(), drawBays(), draw(), and syncHot() allocated hidden .b3-rd.off/.b3-bc.off overlay nodes
+// and passed every off-floor backlog card into view.state.cards and hover scans.
+test('belt3d panel: large backlog bounds overlay DOM nodes and scene cards while keeping totals, hover, pruning, and off-floor dependency details intact', async () => {
+  const mkBacklog = () => {
+    const d = full(), b = d.panels.belt3d.data, P = 'https://github.com/example/sample-project/issues';
+    b.queue.next = Array.from({ length: 45 }, (_, i) => ({ repo: 'sample', issue: 200 + i, title: `Queued ${i}`, url: `${P}/${200 + i}` }));
+    b.queue.held = Array.from({ length: 45 }, (_, i) => ({ repo: 'sample', issue: 300 + i, title: `Held ${i}`, url: `${P}/${300 + i}` }));
+    b.queue.waiting = Array.from({ length: 10 }, (_, i) => ({ repo: 'sample', issue: 400 + i, title: `Waiting ${i}`, url: `${P}/${400 + i}`, waitsFor: [i === 0 ? 240 : 200] }));
+    b.landed = Array.from({ length: 5 }, (_, i) => ({ repo: 'sample', card: `c9-${500 + i}`, issue: 500 + i, title: `Landed ${i}`, url: `${P}/${500 + i}`, time: iso(T0 - (i + 1) * 60000), usd: 0.5, reviews: [] }));
+    return d;
+  };
+  const { w } = await openPanel();
+  try {
+    w.b3frames.length = 0;
+    next(w, mkBacklog());
+    frames(w);
+    const labels = $(w, '.b3-labels');
+    assert.equal(labels.querySelectorAll('.b3-bc').length, 12, 'bay tag DOM nodes are bounded to 3 per bay (12 total) despite 105 bay/backlog cards');
+    assert.equal(labels.querySelectorAll('.b3-bc.off').length, 0, 'no hidden off-floor .b3-bc.off bay tag nodes are allocated');
+    assert.equal(labels.querySelectorAll('.b3-rd').length, 1, 'round badge DOM nodes are allocated only for active lane cards with round > 1');
+    assert.equal(labels.querySelectorAll('.b3-rd.off').length, 0, 'no hidden .b3-rd.off round badge nodes are allocated');
+    // 8 column heads + 4 bay heads + 5 lanes * 9 labels + 12 bay tags + 1 round badge = 70 .b3-lb nodes.
+    assert.equal(labels.querySelectorAll('.b3-lb').length, 70, 'total .b3-lb overlay count stays bounded to floor heads, lanes, visible bay tags, and active badges');
+    const last = w.b3frames.at(-1);
+    assert.equal(last.cards, 17, 'scene state.cards contains only the 5 active lanes + 12 visible bay cards');
+    assert.equal(last.cardKeys.includes('sample#240'), false, 'off-floor queued backlog card is excluded from scene state.cards');
+    assert.equal(last.cardKeys.includes('sample#340'), false, 'off-floor held backlog card is excluded from scene state.cards');
+
+    // Full backlog totals remain accurate in both the header strip and bay headers.
+    assert.equal($(w, '.b3-k-queued b').textContent, '45', 'header strip keeps full queued total');
+    assert.equal($(w, '.b3-k-held b').textContent, '45', 'header strip keeps full held total');
+    assert.equal($(w, '.b3-k-waiting b').textContent, '10', 'header strip keeps full waiting total');
+    assert.equal($(w, '.b3-k-landed b').textContent, '5', 'header strip keeps full landed total');
+    assert.equal($(w, '.b3-bh-queued b').textContent, '45', 'queued bay header keeps full total');
+    assert.equal($(w, '.b3-bh-queued em').textContent, '3 shown', 'queued bay header notes 3 shown');
+
+    // Hover highlights visible bay tags via view.tags without allocating extra nodes.
+    w.b3hover('sample#200', 120, 140);
+    assert.equal($(w, '.b3-bc[data-issue="200"]').classList.contains('hot'), true, 'hover marks visible bay tag hot');
+    w.b3hover(null, 0, 0);
+    assert.equal($(w, '.b3-bc[data-issue="200"]').classList.contains('hot'), false, 'leaving hover clears hot class on bay tag');
+    assert.equal(labels.querySelectorAll('.b3-bc').length, 12, 'hovering allocates no extra bay tag nodes');
+
+    // Open details for visible waiting card #400 whose dependency #240 is deep off-floor in queue.next.
+    w.b3pick('sample#400');
+    const depChip = () => $(w, '.b3-detail .b3-dep .chip, .b3-detail .b3-dep [class*="chip"]');
+    assert.equal(depChip().textContent.trim(), 'Queued', 'details resolves off-floor backlog dependency state from full model');
+    const d2 = mkBacklog(), b2 = d2.panels.belt3d.data;
+    const picked = b2.queue.next.splice(40, 1)[0];
+    b2.belt.push({ repo: 'sample', card: 'c8-240', issue: picked.issue, title: picked.title, url: picked.url, step: 'build', stepAt: iso(T0 - 30000), landed: false, waitsOn: null, usd: null, turns: null, reviews: [] });
+    next(w, d2);
+    frames(w);
+    assert.match(depChip().textContent, /Build/, 'dependency-only update for an off-floor card refreshes open details');
+
+    // Shrinking bays and clearing round > 1 prunes stale .b3-bc and .b3-rd DOM nodes immediately.
+    const d3 = mkBacklog(), b3 = d3.panels.belt3d.data;
+    b3.queue.next = b3.queue.next.slice(0, 1);
+    b3.queue.held = [];
+    b3.belt[0].step = 'tests';
+    b3.belt[0].track.at = 3;
+    b3.belt[0].track.steps[1].state = 'done';
+    b3.belt[0].track.steps[3].state = 'now';
+    b3.belt[0].track.records = [{ name: 'building', at: iso(T0 - 120000) }, { name: 'tests', at: null }];
+    w.b3frames.length = 0;
+    next(w, d3);
+    frames(w);
+    assert.equal(labels.querySelectorAll('.b3-rd').length, 0, 'clearing round > 1 prunes the stale .b3-rd badge node immediately');
+    assert.equal(labels.querySelectorAll('.b3-bc').length, 7, 'shrinking bays prunes stale .b3-bc nodes immediately (1 queued + 0 held + 3 waiting + 3 landed)');
+    assert.equal(w.b3frames.at(-1).cards, 12, 'scene state.cards shrinks to 5 active lanes + 7 visible bay cards');
   } finally { w.close(); }
 });

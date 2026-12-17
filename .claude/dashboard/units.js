@@ -29,6 +29,14 @@
     } else window.UNITS.draw(body, machine, view, tab, select);
   }
   function select(next, pick = false) {
+    const flushed = dirty !== NONE;
+    if (flushed) {
+      cancelFrame();
+      dirty = NONE;
+      view = panels ? window.UNITS.read(panels, project, partFailed) : null;
+      controls.update(view);
+      header();
+    }
     const focused = document.activeElement.closest('[data-need-card]')?.dataset.needCard;
     scroll[tab] = body.scrollTop;
     tab = next;
@@ -42,6 +50,7 @@
     if (focused) window.DASH_FOCUS.focusQuiet([...body.querySelectorAll('[data-need-card]')].find(el => el.dataset.needCard === focused));
     body.scrollTop = scroll[tab] || 0;
     if (pick) $('#pick')?.scrollIntoView?.({ block: 'start' });
+    if (flushed) age();
   }
   for (const button of tabs) button.onclick = () => select(button.dataset.tab);
   const kpis = [...document.querySelectorAll('.kpi')];
@@ -57,11 +66,17 @@
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.defaultPrevented) return;
     if (controls.key(event.key, tab)) return;
     if (event.key === 'm') details.click();
-    if (/^[1-5]$/.test(event.key)) tabs[Number(event.key) - 1].click();
+    if (/^[1-5]$/.test(event.key)) {
+      const target = tabs[Number(event.key) - 1];
+      target.click();
+      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
   });
 
-  const controls = window.UNITS.controls(() => select(tab));
-  const PULSE_PARTS = [['board', 'overview'], ['tests', 'tests']];
+  const NONE = 0, CHROME = 1, BODY = 2, INIT_FALLBACK_MS = 5000;
+  let dirty = NONE, frameId = null, sseSeq = 0, initTimer = null, missedPoll = false;
+  const controls = window.UNITS.controls(() => schedule(BODY));
+  const PULSE_PARTS = [['board', 'board'], ['tests', 'tests']];
   const own = (o, k) => Boolean(o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k));
   const revOk = (v) => Number.isInteger(v) && v >= 1;
   const revMap = (o) => new Map(o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o).filter(([, v]) => revOk(v)) : []);
@@ -69,18 +84,65 @@
   const partOut = new Map(), partStale = new Set(), partFailed = new Map();
 
   function age() {
+    if (document.hidden) return;
     const seconds = Math.max(0, Math.floor((Date.now() - updated) / 1000));
-    $('#sse-age').textContent = Number.isFinite(seconds) ? seconds + 's' : '—';
-    $('.pulse-dot').classList.toggle('idle', !live);
-    $('.pulse-dot').title = live ? 'SSE live' : 'Reading data.js';
-    $('#source').textContent = live ? 'SSE' : 'File';
+    const ageText = Number.isFinite(seconds) ? seconds + 's' : '—';
+    const ageEl = $('#sse-age');
+    if (ageEl.textContent !== ageText) ageEl.textContent = ageText;
+    const dot = $('.pulse-dot');
+    dot.classList.toggle('idle', !live);
+    const dotTitle = live ? 'SSE live' : 'Reading data.js';
+    if (dot.title !== dotTitle) dot.title = dotTitle;
+    const src = $('#source'), srcText = live ? 'SSE' : 'File';
+    if (src.textContent !== srcText) src.textContent = srcText;
+    window.UNITS.tickTimes?.(body);
   }
   function redraw() {
-    view = window.UNITS.read(panels, project, partFailed);
+    view = panels ? window.UNITS.read(panels, project, partFailed) : null;
     controls.update(view);
     header();
     select(tab);
     age();
+  }
+  function cancelFrame() {
+    if (frameId === null) return;
+    window.cancelAnimationFrame?.(frameId);
+    frameId = null;
+  }
+  function flush() {
+    frameId = null;
+    if (document.hidden) return;
+    const mode = dirty;
+    dirty = NONE;
+    if (mode === NONE) return;
+    if (mode === BODY) {
+      redraw();
+      return;
+    }
+    const hadView = Boolean(view);
+    view = panels ? window.UNITS.read(panels, project, partFailed) : null;
+    if (!view || !hadView) {
+      controls.update(view);
+      header();
+      select(tab);
+      age();
+      return;
+    }
+    controls.update(view);
+    controls.drawn();
+    header();
+    window.UNITS.machine(machine, view);
+    age();
+  }
+  function schedule(level) {
+    if (level > dirty) dirty = level;
+    if (document.hidden) return;
+    if (typeof window.requestAnimationFrame !== 'function') {
+      flush();
+      return;
+    }
+    if (frameId !== null) return;
+    frameId = window.requestAnimationFrame(flush);
   }
   function sameScope(id, repo, wasRev, wasScopes, sameRun) {
     if (!sameRun) return false;
@@ -102,15 +164,17 @@
     return true;
   }
   function dropRemovedScopes(id, cur, repos) {
+    let faultsChanged = false;
     for (const k of Array.from(new Set([...partStale, ...partOut.keys(), ...partFailed.keys()]))) {
       if (!k.startsWith(`${id} `)) continue;
       const r = k.slice(id.length + 1);
       if (!repos || r === cur.repo || !repos.includes(r)) {
         partStale.delete(k);
         partOut.delete(k);
-        partFailed.delete(k);
+        if (partFailed.delete(k)) faultsChanged = true;
       }
     }
+    return faultsChanged;
   }
   function collectOthers(old) {
     const map = new Map();
@@ -124,13 +188,18 @@
   function reconcile(id, wasPart, wasRev, wasScopes, sameRun) {
     const cur = panels?.[id]?.data;
     const repos = cur && typeof cur === 'object' && Array.isArray(cur.repos) ? cur.repos : null;
-    dropRemovedScopes(id, cur, repos);
-    if (!repos) return;
+    let faultsChanged = dropRemovedScopes(id, cur, repos);
+    if (!repos) return faultsChanged;
     const oldMap = collectOthers(wasPart?.data);
     for (const r of repos) {
       if (typeof r !== 'string' || !r || r === cur.repo) continue;
       const k = `${id} ${r}`;
-      if (own(cur.others, r)) { partStale.delete(k); partOut.delete(k); partFailed.delete(k); continue; }
+      if (own(cur.others, r)) {
+        partStale.delete(k);
+        partOut.delete(k);
+        if (partFailed.delete(k)) faultsChanged = true;
+        continue;
+      }
       const same = sameScope(id, r, wasRev, wasScopes, sameRun);
       const fresh = !partStale.has(k) && same;
       if (oldMap.has(r)) mergeOther(id, r, oldMap.get(r));
@@ -140,22 +209,23 @@
       }
       if (!same) {
         partOut.delete(k);
-        partFailed.delete(k);
+        if (partFailed.delete(k)) faultsChanged = true;
       }
     }
+    return faultsChanged;
   }
   function finishPart(k, id, repo, token, got, why) {
     if (partOut.get(k) !== token) return;
     partOut.delete(k);
     if (why) {
       partFailed.set(k, { id, repo, why });
-      redraw();
+      schedule(BODY);
       return;
     }
     if (!mergeOther(id, repo, got)) return;
     partStale.delete(k);
-    partFailed.delete(k);
-    redraw();
+    const cleared = partFailed.delete(k);
+    schedule(cleared || window.UNITS.panelImpact(id, tab) === 'body' ? BODY : CHROME);
   }
   function hydrateParts() {
     if (project || typeof window.fetch !== 'function' || !panels) return;
@@ -204,20 +274,44 @@
     if (data.partRevs && typeof data.partRevs === 'object' && !Array.isArray(data.partRevs)) scopeRevs.set(id, revMap(data.partRevs));
     else scopeRevs.delete(id);
     panels = { ...wasPanels, [id]: data.part };
-    if (!project && PULSE_PARTS.some(([p]) => p === id)) reconcile(id, wasPart, wasRev, wasScopes, Boolean(revsRun));
+    if (!project && PULSE_PARTS.some(([p]) => p === id)) return reconcile(id, wasPart, wasRev, wasScopes, Boolean(revsRun));
+    return false;
   }
   function apply(data, kind = 'file') {
     const time = Date.parse(data.updatedAt);
     if (time < updated) return;
     if (Number.isFinite(time)) updated = time;
+    if (kind === 'updated') {
+      age();
+      return;
+    }
     const wasPanels = panels;
     if (kind === 'file') {
       revsRun = null; panelRevs.clear(); scopeRevs.clear(); partOut.clear(); partStale.clear(); partFailed.clear();
       panels = data.panels;
-    } else if (kind === 'snapshot') applySnapshot(data, wasPanels);
-    else if (kind === 'panel' && data.id && data.part) applyPanel(data, wasPanels);
-    redraw();
-    if (kind === 'snapshot' || kind === 'panel') hydrateParts();
+      schedule(BODY);
+      return;
+    }
+    if (kind === 'snapshot') {
+      applySnapshot(data, wasPanels);
+      schedule(BODY);
+      hydrateParts();
+      return;
+    }
+    if (kind === 'panel') {
+      if (!data.id || !data.part) {
+        age();
+        return;
+      }
+      const impact = window.UNITS.panelImpact(data.id, tab);
+      if (impact === 'ignore') {
+        age();
+        return;
+      }
+      const faultsChanged = applyPanel(data, wasPanels);
+      schedule(faultsChanged || impact === 'body' ? BODY : CHROME);
+      hydrateParts();
+    }
   }
   function header() {
     $('.host-txt').textContent = view?.host ?? '—';
@@ -231,17 +325,28 @@
   }
 
   let loading = false, stream;
+  function clearInitTimer() {
+    if (initTimer === null) return;
+    window.clearTimeout(initTimer);
+    initTimer = null;
+  }
   function fallback() {
     if (loading || live) return;
+    if (document.hidden) {
+      missedPoll = true;
+      return;
+    }
+    clearInitTimer();
     loading = true;
+    const seq = sseSeq;
     const script = document.createElement('script');
-    script.src = base + 'data.js?' + Date.now();
+    script.src = base + 'data.js';
     window.DASH = undefined;
     script.onload = script.onerror = () => {
       loading = false;
       script.remove();
-      if (!live && window.DASH?.panels) apply(window.DASH, 'file');
-      else if (!panels) select(tab);
+      if (!live && seq === sseSeq && window.DASH?.panels) apply(window.DASH, 'file');
+      else if (!panels) schedule(BODY);
     };
     document.head.append(script);
   }
@@ -249,6 +354,12 @@
     if (!window.EventSource) return fallback();
     const s = new window.EventSource('/events' + (project ? '?repo=' + encodeURIComponent(project) : ''));
     stream = s;
+    if (!panels && initTimer === null) {
+      initTimer = window.setTimeout(() => {
+        initTimer = null;
+        if (!panels && !live) fallback();
+      }, INIT_FALLBACK_MS);
+    }
     function receive(event) {
       if (stream !== s) return;
       let data;
@@ -257,22 +368,46 @@
       if (event.type === 'snapshot') {
         if (!data.panels) return;
       } else if (!panels) return;
+      clearInitTimer();
+      sseSeq += 1;
       live = true;
       apply(data, event.type);
     }
     for (const name of ['snapshot', 'panel', 'updated']) s.addEventListener(name, receive);
     s.onerror = () => {
       if (stream !== s) return;
+      clearInitTimer();
       live = false;
+      if (document.hidden) {
+        missedPoll = true;
+        return;
+      }
       age();
       fallback();
     };
   }
-  if (window.DASH?.panels) apply(window.DASH, 'file');
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      cancelFrame();
+      return;
+    }
+    if (dirty !== NONE) flush();
+    else age();
+    if (missedPoll) {
+      missedPoll = false;
+      if (stream?.readyState === 2) connect();
+      if (!live) fallback();
+    }
+  });
+  if (document.hidden) dirty = BODY;
   else select(tab);
   connect();
   window.setInterval(age, 1000);
   window.setInterval(() => {
+    if (document.hidden) {
+      if (!live || stream?.readyState === 2) missedPoll = true;
+      return;
+    }
     if (stream?.readyState === 2) connect();
     if (!live) fallback();
   }, 15000);

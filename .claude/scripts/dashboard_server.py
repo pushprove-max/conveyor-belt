@@ -111,6 +111,7 @@ import gzip
 import hashlib
 import hmac
 import http.server
+import importlib.util
 import io
 import ipaddress
 import json
@@ -137,12 +138,22 @@ from cryptography.fernet import Fernet
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# This server is one module in twelve files: each part below runs in this module's namespace, in this order, as if its
+# This server is one module in thirteen files: each part below runs in this module's namespace, in this order, as if its
 # text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
 # run_script, role_of or SCRYPT, is replaced for every part).
 def run_part(path):
     with open(path, encoding='utf-8') as f:
         exec(compile(f.read(), path, 'exec'), globals())
+
+
+def _load_hostcache():
+    spec = importlib.util.spec_from_file_location('dashboard_hostcache', os.path.join(HERE, 'dashboard_hostcache.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOSTCACHE = _load_hostcache()
 
 
 run_part(os.path.join(HERE, 'dashboard_server_base.py'))
@@ -153,6 +164,8 @@ run_part(os.path.join(HERE, 'dashboard_server_spine.py'))
 run_part(os.path.join(HERE, 'dashboard_server_testsreset.py'))
 run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
 run_part(os.path.join(HERE, 'dashboard_server_history.py'))
+run_part(os.path.join(HERE, 'dashboard_server_bundle.py'))
+run_part(os.path.join(HERE, 'dashboard_server_ssh.py'))
 run_part(os.path.join(HERE, 'dashboard_server_pages.py'))
 run_part(os.path.join(HERE, 'dashboard_server_plans.py'))
 run_part(os.path.join(HERE, 'dashboard_server_handler.py'))

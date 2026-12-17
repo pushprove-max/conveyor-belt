@@ -30,7 +30,7 @@
     project.addEventListener('change', () => view.choose(project.value));
     return project;
   }
-  function filters(h, api, state, counts, showCounts, paint) {
+  function filters(h, api, state, counts, showCounts, onFilter) {
     const controls = h('div', 'plan-filters plans-toolbar'), search = h('input', 'plans-search');
     search.id = 'plan-query';
     search.type = 'search';
@@ -38,20 +38,35 @@
     search.setAttribute('aria-label', 'Filter saved plans');
     search.placeholder = 'Filter plans...';
     search.value = state.q;
-    search.addEventListener('input', () => { state.q = search.value.slice(0, search.maxLength); paint(); });
+    search.addEventListener('input', () => { state.q = search.value.slice(0, search.maxLength); onFilter(); });
     const group = h('div', 'filter-pills');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Plan status');
+    const pills = new Map();
     for (const [name, count] of Object.entries(counts)) {
       const active = state.filter === name;
       const b = api.button(h, name, active ? 'filter-pill active' : 'filter-pill', `plan-filter-${name}`, false,
-        () => { state.filter = name; paint(); });
-      if (showCounts) b.append(' (', h('span', null, String(count)), ')');
+        () => { state.filter = name; onFilter(); });
+      let countEl = null;
+      if (showCounts) {
+        countEl = h('span', null, String(count));
+        b.append(' (', countEl, ')');
+      }
       b.setAttribute('aria-pressed', String(active));
+      pills.set(name, { btn: b, countEl });
       group.append(b);
     }
     controls.append(group, search);
-    return controls;
+    const sync = (nextCounts) => {
+      if (search.value !== state.q) search.value = state.q;
+      for (const [name, { btn, countEl }] of pills) {
+        const active = state.filter === name;
+        btn.className = active ? 'filter-pill active' : 'filter-pill';
+        btn.setAttribute('aria-pressed', String(active));
+        if (countEl) countEl.textContent = String(nextCounts[name]);
+      }
+    };
+    return { controls, sync };
   }
   function actions(row, api, p) {
     row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
@@ -127,14 +142,42 @@
     row.append(meta, foot);
     return row;
   }
+  function trashBarEl(h, ctx, api, r, draft, blocked) {
+    const trashBar = h('div', 'plan-trash-bar');
+    trashBar.append(h('span', 'board-from', 'Plans in Trash do not auto-expire.'));
+    const emptyBtn = api.button(h, 'Empty Trash', 'btn btn-xs board-danger', 'plan-empty-trash',
+      draft.busy || blocked, (event) => emptyTrash(h, ctx, api, r, draft, event.currentTarget));
+    if (r.readOnly) emptyBtn.title = 'Read only. An admin can change plans.';
+    trashBar.append(emptyBtn);
+    return trashBar;
+  }
+  function syncTrashBar(h, ctx, api, r, draft, blocked, controls, cur, show) {
+    if (show && !cur) {
+      const bar = trashBarEl(h, ctx, api, r, draft, blocked);
+      controls.after(bar);
+      return bar;
+    }
+    if (!show && cur) cur.remove();
+    return show ? cur : null;
+  }
+  function syncEmpty(h, ctx, api, state, counts, grid, cur, show, onFilter) {
+    if (!show) {
+      if (cur) cur.remove();
+      return null;
+    }
+    const next = emptyList(h, ctx, api, state, counts, onFilter);
+    if (cur) cur.replaceWith(next);
+    else grid.before(next);
+    return next;
+  }
   function renderList(h, ctx, r, api, draft) {
-    const paint = api.refresh;
     const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
-    const { counts, rows } = window.CT_SHELL.planList(r.list || [], state, {
+    const compute = () => window.CT_SHELL.planList(r.list || [], state, {
       file: draft.file,
       money: ctx.money,
       modelName: (m) => ctx.modelName(m, api.repo),
     });
+    const initial = compute();
     const box = h('section', 'plan-resume');
     box.setAttribute('aria-label', 'Saved plans');
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
@@ -143,16 +186,23 @@
       status.setAttribute('role', 'status');
       box.append(status);
     }
-    box.append(filters(h, api, state, counts, Boolean(r.list), paint));
-    if (state.filter === 'Trash' && counts.Trash > 0) {
-      const trashBar = h('div', 'plan-trash-bar');
-      trashBar.append(h('span', 'board-from', 'Plans in Trash do not auto-expire.'));
-      const emptyBtn = api.button(h, 'Empty Trash', 'btn btn-xs board-danger', 'plan-empty-trash',
-        draft.busy || blocked, (event) => emptyTrash(h, ctx, api, r, draft, event.currentTarget));
-      if (r.readOnly) emptyBtn.title = 'Read only. An admin can change plans.';
-      trashBar.append(emptyBtn);
-      box.append(trashBar);
+    let trashBar = null, emptyEl = null;
+    const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
+    const grid = h('div', 'plans-grid');
+    const { controls, sync } = filters(h, api, state, initial.counts, Boolean(r.list), () => patch());
+    const apply = (data) => {
+      const { counts, rows } = data || compute();
+      const nowBlocked = Boolean(!r.list || r.failed || r.readOnly);
+      sync(counts);
+      trashBar = syncTrashBar(h, ctx, api, r, draft, nowBlocked, controls, trashBar, state.filter === 'Trash' && counts.Trash > 0);
+      emptyEl = syncEmpty(h, ctx, api, state, counts, grid, emptyEl, Boolean(!r.failed && r.list && !rows.length), patch);
+      grid.replaceChildren(...rows.map((row) => planRow(h, ctx, api, row, state, change, draft.busy || nowBlocked)));
+    };
+    function patch() {
+      apply();
+      api.syncListFilter();
     }
+    box.append(controls);
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (blocked) {
       const status = h('div', 'plan-list-status');
@@ -160,16 +210,11 @@
       if (!r.failed && !r.list) status.append(h('h2', null, 'Reading plans…'), h('p', null, 'No plans loaded. Your drafts are safe.'));
       box.append(status);
     }
-    if (!r.failed && r.list && !rows.length) {
-      box.append(emptyList(h, ctx, api, state, counts));
-    }
-    const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
-    const grid = h('div', 'plans-grid');
-    for (const row of rows) grid.append(planRow(h, ctx, api, row, state, change, draft.busy || blocked));
     box.append(grid);
+    apply(initial);
     return box;
   }
-  function emptyList(h, ctx, api, state, counts) {
+  function emptyList(h, ctx, api, state, counts, onFilter) {
     const blank = h('div', 'plan-list-status');
     const info = window.CT_SHELL.planEmptyState(state, counts);
     blank.append(h('h2', null, info.heading), h('p', 'board-from', info.body));
@@ -177,11 +222,11 @@
       blank.append(api.button(h, info.action.label, 'btn', info.action.id, false, () => {
         if (info.action.kind === 'clear') {
           state.q = '';
-          api.refresh();
+          onFilter();
           ctx.focusQuiet(document.getElementById('plan-query'));
         } else {
           state.filter = 'Archived';
-          api.refresh();
+          onFilter();
           ctx.focusQuiet(document.getElementById('plan-filter-Archived'));
         }
       }));

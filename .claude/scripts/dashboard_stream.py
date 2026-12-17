@@ -4,7 +4,7 @@
 
 dashboard.sh --loop runs it beside the page server. For every record conveyor/host.json names it keeps one
 `conveyor.sh watch` running (conveyor/pylib/watch.py says what each line holds): over ssh to the build machine (at host.json's
-`ssh` target), or here on one machine (config()). After each content line it writes <dashboard folder>/stream.json, the same
+`ssh` target), or here on one machine (config()). It writes <dashboard folder>/stream.json, the same
 object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}), with ssh (the ssh target its
 snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
@@ -18,8 +18,9 @@ the times each record's host was last heard from), since (when the stream went d
 is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot line was a rebuild that timed out (a lag line; a same line never is), with
 lag the seconds its kept snapshot is behind, counted to when this file was written, and keptAt when that snapshot was
 made, by this clock, which names the kept snapshot whose lag the Board's Health counts on between two writes)}. It writes stream.json only
-after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
-it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
+after a line that changed something (a content line) or a stream that went down, and defers replacing it on a
+figures-only live line until the next publication or urgent change: a beat, clock line or deferred figures-only line
+leaves it as it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
 host}, under ALIVE_MAX bytes), units-feed.json (below) and idle.json (IDLE: {idle, since}, idle_doc: idle after
 IDLE_AFTER s of a live stream with no content line, cleared by the next one; dashboard.sh's cycle runs every 600 s
 while it is set); dashboard.sh's heartbeat copies the alive file into alive.js, and the page counts the stream's age
@@ -43,6 +44,7 @@ Test seams: CONVEYOR_STREAM_DEAD, CONVEYOR_STREAM_TICK and CONVEYOR_STREAM_BACKO
 import calendar
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import select
@@ -54,6 +56,16 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_hostcache():
+    spec = importlib.util.spec_from_file_location('dashboard_hostcache', os.path.join(HERE, 'dashboard_hostcache.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOSTCACHE = _load_hostcache()
 DEAD = float(os.environ.get('CONVEYOR_STREAM_DEAD') or 30)
 TICK = float(os.environ.get('CONVEYOR_STREAM_TICK') or 10)
 BACKOFF = float(os.environ.get('CONVEYOR_STREAM_BACKOFF') or 1)
@@ -189,21 +201,38 @@ def every_of(ev):
     return every if isinstance(every, (int, float)) and not isinstance(every, bool) and 0 < every < 86400 else None
 
 
+_CONFIG_CACHE = HOSTCACHE.StatCache(limit=64)
+
+
+def _copy_config(pair):
+    cfg = pair[0]
+    return (cfg[0], cfg[1], list(cfg[2]), cfg[3], cfg[4]), pair[1]
+
+
 def config(main):
     """(host, the steered record's main, [(repo, main)], ssh target or None, the checkout whose conveyor.sh runs), or
     (host or None, reason naming the field that is wrong) when it cannot be read: as hostfile.sh, the one reader of
     the host file, gives it for the checkout main. On one machine there is no target, and the Board's own copy of
-    Conveyor runs here."""
-    try:
-        run = subprocess.run(['bash', os.path.join(HERE, 'hostfile.sh'), main], capture_output=True, text=True, timeout=30)
-        got = json.loads(run.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return None, 'conveyor/host.json could not be read: %s' % e
-    if not isinstance(got, dict):
-        return None, 'conveyor/host.json could not be read'
-    if run.returncode != 0 or got.get('error') is not None:
-        return got.get('host'), got.get('error') or 'conveyor/host.json could not be read'
-    return (got['host'], got['main'], [(r['repo'], r['main']) for r in got['records']], got['target'], got['engine']), None
+    Conveyor runs here. Successful reads are cached by host file stat signatures."""
+    def load():
+        try:
+            run = subprocess.run(['bash', os.path.join(HERE, 'hostfile.sh'), main], capture_output=True, text=True, timeout=30, check=False)
+            got = json.loads(run.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            return False, (None, f'conveyor/host.json could not be read: {e}')
+        if not isinstance(got, dict):
+            return False, (None, 'conveyor/host.json could not be read')
+        if run.returncode != 0 or got.get('error') is not None:
+            return False, (got.get('host'), got.get('error') or 'conveyor/host.json could not be read')
+        if not isinstance(got.get('records'), list):
+            return False, (got.get('host'), 'conveyor/host.json could not be read')
+        try:
+            recs = tuple((r['repo'], r['main']) for r in got['records'])
+            return True, ((got['host'], got['main'], recs, got['target'], got['engine']), None)
+        except (KeyError, TypeError) as e:
+            return False, (got.get('host'), f'conveyor/host.json could not be read: {e}')
+
+    return _CONFIG_CACHE.get_or_load(lambda: HOSTCACHE.host_cache_key(main, HERE), lambda k: k[:3], load, _copy_config)
 
 
 FIGURES = ('tokens', 'usd', 'usdKnown', 'notPriced', 'reading')   # a live card's figures: its counts, and whether its usage is read yet
@@ -332,7 +361,7 @@ def idle_doc(d, content, now):
 
 def put(out, d, whole=True, idle=None):
     """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
-    nothing, a tick) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
+    nothing, a tick, or a deferred figures-only live line) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
     (units_doc), so it stays under the cap /units reads under as the history grows. Then <out>/stream-alive.json
     (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given. True when all were written."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
@@ -406,6 +435,7 @@ class Feed:
         self.shown = None               # what of the stream the last publish showed: (live, error)
         self.gone = False               # the host file changed: stream.json is no longer this feed's
         self.owed = False               # the last write of stream.json failed (put()): write() tries it again
+        self.stream_pending = False     # a figures-only live change waits to be flushed to stream.json before publish
         self.content = time.time()      # when the last content line came (the feed's start before the first): idle_doc
 
     # ---- one record's stream ----
@@ -417,7 +447,8 @@ class Feed:
             # Over ssh the host's clock comes first (CLOCK), read after each answer of the feed on the stream's stdin
             # (answer()); a new stream reads it again. On one machine stdin is empty.
             argv = ['bash', '-c', cmd] if self.target is None else [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', self.target, CLOCK + cmd]
+                'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
+                '-o', 'ControlMaster=no', '-o', 'ControlPath=none', self.target, CLOCK + cmd]
             with self.lock:
                 rec.update(asked=None, asks=0, clocks=0, trip=None, ahead=None)
             try:
@@ -621,9 +652,11 @@ class Feed:
                 self.take_error(rec, ev, now)
                 changed = True
             self.content = now if changed else self.content  # a content line ends idle (idle_doc); a beat or clock line does not
-        # stream.json is replaced before the publisher is told, so a publish that starts at once reads this change; a
-        # line that changed nothing (a beat, a clock line) replaces only the small files (put).
-        self.write(changed)
+        # For an urgent change, stream.json is replaced before the publisher is told, so a publish that starts at once
+        # reads this change; a line that changed nothing (a beat, a clock line) or a figures-only live line replaces
+        # only the small files now (put), and figures-only changes are flushed to stream.json before the next publish
+        # or urgent write.
+        self.write(changed and not slow, pending=changed and slow)
         if changed:
             if not slow:
                 self.urgent.set()
@@ -702,20 +735,43 @@ class Feed:
                                'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt'])), 'keptAt': iso(r['keptAt'])}
                                               for r in recs if r['keptAt'] is not None and not stale(r)]}}
 
-    def write(self, whole=True):
+    def write(self, whole=True, pending=False):
         # One write at a time: a document built earlier never replaces one built later; none once the host file changed.
-        # whole: stream.json too (put). A stream.json that could not be written (owed) is written by each write after,
-        # a line that changed nothing or a tick too, until one works; then data.js is built from it.
+        # whole: stream.json too (put). pending: a figures-only live change whose stream.json write waits for the next
+        # whole write or publish (flush_stream), while the small files (units-feed, alive, idle) are still written now.
+        # A stream.json that could not be written (owed) is written by each write after, a line that changed nothing or
+        # a tick too, until one works; then data.js is built from it.
         with self.wlock:
             if self.gone:
                 return
             owed = self.owed
             whole = whole or owed
+            if pending:
+                self.stream_pending = True
             ok = self._write(whole=whole)
-            self.owed = whole and not ok
+            if whole:
+                self.owed = not ok
+                if ok:
+                    self.stream_pending = False
         if owed and ok:
             self.urgent.set()
             self.dirty.set()
+
+    def flush_stream(self):
+        # Flush a pending figures-only or previously failed stream.json write before launching --publish.
+        with self.wlock:
+            if self.gone:
+                return False
+            if not (self.stream_pending or self.owed):
+                return True
+            ok = self._write(whole=True)
+            self.owed = not ok
+            if ok:
+                self.stream_pending = False
+            return ok
+
+    def _dash_env(self):
+        return {**os.environ, 'CONVEYOR_MAIN': self.main, 'CONVEYOR_DASHBOARD_DIR': self.out}
 
     def changed(self, host):
         """The host file changed: /control reads it per request, so the page stops showing this feed's cards
@@ -726,10 +782,12 @@ class Feed:
         t = iso(time.time())
         with self.wlock:
             self.gone = True
+            self.stream_pending = False
             self._write({'host': host, 'reachable': None, 'error': why, 'records': [],
                          'stream': {'live': False, 'heardAt': None, 'since': t, 'error': why}})
         try:
-            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120)
+            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120,
+                                 env=self._dash_env(), check=False)
             if run.returncode != 0:
                 sys.stderr.write('dashboard_stream: publish failed: %s\n' % run.stderr.strip()[-300:])
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -758,12 +816,16 @@ class Feed:
                 break
             self.urgent.wait(left)
         time.sleep(max(0.0, self.built + GAP - time.monotonic()))
-        # Cleared after the wait: a change in it is in stream.json already, so this build takes it.
+        # Cleared before flushing stream_pending: a change arriving during or after the flush sets dirty again so no
+        # figures-only update is lost between clearing dirty and running --publish.
         self.urgent.clear()
         self.dirty.clear()
+        if not self.flush_stream():
+            return
         self.built = time.monotonic()
         try:
-            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120)
+            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120,
+                                 env=self._dash_env(), check=False)
             if run.returncode != 0:
                 sys.stderr.write('dashboard_stream: publish failed: %s\n' % run.stderr.strip()[-300:])
         except (OSError, subprocess.TimeoutExpired) as e:

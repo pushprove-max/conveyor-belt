@@ -54,14 +54,6 @@ const saidOf = (r) => r.text().then((t) => String(t).trim(), () => '').then((t) 
 const controlSaid = (ctx, body) => ctx.post('control', body).then(saidOf,
   () => ({ ok: false, taken: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
 window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send through it too (panels/belt.js cardActs)
-// The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
-// start, the arguments the fix adds to retry after the issue, and what it does (its parts; n() is the issue as a new link). Each here is a kept patch that cannot
-// be used (card(), lib/card.sh): the issue is built again from nothing. A landing conflict has no Fix of its own: Retry already brings
-// the kept patch onto main in one session. A reason not here has no fix Conveyor can run, and shows no Fix. The /units pane reads this block in this form (hooks/actions.ts parseFixes).
-const FIXES = [
-  [/^(worktree: the kept patch of card \S+ could not be taken out of the worktree|review [0-9]+: the engine could not compare the port with the kept patch)/,
-    ['--fresh'], (n) => ['Fix builds ', n(), ' again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.']],
-];
 // The step a blocked card's next-step line names, by its kind of block (docs/board.md, Needs you), read from the first line
 // of its reason: the rest of it is a review finding or test output, which can hold any words. A review, test or
 // no-result block is fixed by Retry itself, as its new session gets the open finding or the failing tests; so is a
@@ -93,11 +85,7 @@ const stepOf = (c, said) => {
   const kind = STEPS.find(([re]) => re.test(head));
   return kind ? kind[1] : `Blocked because: ${String(said).replace(/[.…]+$/, '')}. Retry starts a new card, from the kept work if there is any.`;
 };
-const fixOf = (c) => (c.issue > 0 && typeof c.reason === 'string' ? FIXES.find(([re]) => re.test(c.reason)) || null : null);
-const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
-const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
-const hasFresh = (c) => isPart(c) && c.waitsOn === null;
-window.DASH_APP.needActions = { fixOf, target, hasFresh };
+const { fixOf, target, isPart, hasFresh } = window.DASH_APP.needActions;
 const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
 const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
 const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);

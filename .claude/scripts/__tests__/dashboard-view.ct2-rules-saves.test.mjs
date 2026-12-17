@@ -6,7 +6,7 @@
 // Needs you (panels/needs.js rulesLink).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, settle, act, rulesP, panel, issuesP, advance, cases, record, bcard } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, settle, act, rulesP, pricesP, panel, issuesP, advance, cases, record, bcard } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -232,4 +232,221 @@ test('Rules: Wait shown while a Board pin change is Sending clears once the Boar
   answerBoard(); await settle(); await settle();
   assert.doesNotMatch(issuesNote().textContent, /^Wait:/, 'Wait message must clear once the Board answers');
   assert.ok(issuesNote().querySelector('[data-act="undo"]'), 'Undo button stays usable after Wait clears');
+});
+
+// Bug it catches: typing in "Search any rule" while already on the Rules view called go('rules') on every keystroke,
+// churning history.replaceState and rebuilding #rules-subnav; leaving Lanes must still switch to Rules once.
+test('Rules: Search any rule avoids replaceState and subnav rebuild while on Rules, and leaves Lanes cleanly', () => {
+  const d = full();
+  d.panels.rules.data.control.preset = { id: 'solo', version: 1, set: { cap: 1 } };
+  d.panels.rules.data.presets = {
+    file: 'presets.json', unread: null,
+    presets: [{ id: 'solo', name: 'Solo', version: 1, set: { cap: 1 } }],
+    skipped: [], here: { id: 'solo', version: 1 },
+  };
+  const w = v2({ query: '?tab=rules&view=rules' });
+  deliver(w, d);
+  let replaceCalls = 0;
+  const origReplace = w.history.replaceState.bind(w.history);
+  w.history.replaceState = (...a) => { replaceCalls += 1; return origReplace(...a); };
+  try {
+    const subBtn = () => w.document.querySelector('#rules-subnav [data-act="rules-view-rules"]');
+    const subFind = () => w.document.querySelector('#rules-subnav [data-act="rules-subnav-find"]');
+    act(rulesP(w), 'rules-modified').click();
+    assert.equal(act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), 'true', 'Modified from preset did not turn on');
+    const btnBefore = subBtn();
+    assert.ok(btnBefore, 'subnav Rules button must exist');
+    replaceCalls = 0;
+    for (const q of ['c', 'ca', 'cap']) {
+      subFind().value = q;
+      subFind().dispatchEvent(new w.Event('input'));
+    }
+    assert.equal(replaceCalls, 0, 'Search any rule while already on Rules must not call history.replaceState');
+    assert.equal(subBtn(), btnBefore, 'Search any rule while already on Rules must not rebuild #rules-subnav');
+    assert.equal(act(rulesP(w), 'rules-find').value, 'cap', 'Rules panel search box stays in sync');
+    assert.equal(act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), 'false', 'Search any rule clears Modified from preset');
+    assert.equal(rulesP(w).querySelector('.rules-row[data-rule="cap"]').hidden, false, 'matching rule row shows');
+    assert.equal(rulesP(w).querySelector('.rules-row[data-rule="guard"]').hidden, true, 'non-matching rule row hides');
+
+    // From Lanes: first keystroke switches to Rules once; subsequent keystrokes do not call replaceState or rebuild subnav.
+    w.document.querySelector('#rules-subnav [data-act="rules-view-lanes"]').click();
+    assert.equal(w.document.getElementById('grid').dataset.rulesView, 'lanes', 'did not switch to Lanes');
+    replaceCalls = 0;
+    subFind().value = 'g';
+    subFind().dispatchEvent(new w.Event('input'));
+    assert.equal(w.document.getElementById('grid').dataset.rulesView, 'rules', 'Search any rule from Lanes switches to Rules');
+    assert.equal(replaceCalls, 1, 'transition from Lanes calls replaceState once');
+    const btnAfterLanes = subBtn();
+    assert.ok(btnAfterLanes, 'subnav Rules button must exist after leaving Lanes');
+    subFind().value = 'guard';
+    subFind().dispatchEvent(new w.Event('input'));
+    assert.equal(replaceCalls, 1, 'second keystroke after leaving Lanes does not call replaceState again');
+    assert.equal(subBtn(), btnAfterLanes, 'second keystroke after leaving Lanes does not rebuild #rules-subnav');
+    assert.equal(rulesP(w).querySelector('.rules-row[data-rule="guard"]').hidden, false, 'matching row shows after leaving Lanes');
+    assert.equal(rulesP(w).querySelector('.rules-row[data-rule="cap"]').hidden, true, 'non-matching row hides after leaving Lanes');
+  } finally {
+    w.history.replaceState = origReplace;
+  }
+});
+
+// Bug it catches: Search rules ran querySelectorAll on every .rules-row and unscoped relength() across other panels on
+// every keystroke; caching per-row search text must avoid repeated DOM scans while invalidating when a redraw updates a retained row.
+test('Rules: Search rules reuses cached row search text, scopes relength, and invalidates when a retained row updates', () => {
+  const d = full();
+  d.panels.rules.data.accounts = ['alpha-login'];
+  const w = v2({ query: '?tab=rules' });
+  deliver(w, d);
+  const pricesBody = w.document.getElementById('panel-rules-prices-body');
+  assert.ok(pricesBody && pricesBody.querySelector('.rules'), 'Model prices panel must be drawn so unscoped relength would hit it');
+  let rowScans = 0, otherPanelRelengthScans = 0;
+  const origQSA = w.Element.prototype.querySelectorAll;
+  w.Element.prototype.querySelectorAll = function (...a) {
+    if (this.classList && this.classList.contains('rules-row')) rowScans += 1;
+    if (this === pricesBody) otherPanelRelengthScans += 1;
+    return origQSA.apply(this, a);
+  };
+  try {
+    const find = () => act(rulesP(w), 'rules-find');
+    find().value = 'a';
+    find().dispatchEvent(new w.Event('input'));
+    assert.ok(rowScans > 0, 'first search populates the row search text cache');
+    assert.equal(otherPanelRelengthScans, 0, 'Search rules relength must be scoped to the Rules panel');
+
+    rowScans = 0;
+    otherPanelRelengthScans = 0;
+    for (const q of ['al', 'alpha-login']) {
+      find().value = q;
+      find().dispatchEvent(new w.Event('input'));
+    }
+    assert.equal(rowScans, 0, 'subsequent keystrokes reuse cached row search text without per-row DOM scans');
+    assert.equal(otherPanelRelengthScans, 0, 'subsequent keystrokes do not relength other panels');
+    const acctRow = rulesP(w).querySelector('.rules-row[data-rule="account"]');
+    assert.ok(acctRow, 'account row must exist');
+    assert.equal(acctRow.hidden, false, 'account row matches initial option');
+
+    // Redraw updates the retained account row with a new option; cache must invalidate so the new option matches and old does not.
+    const d2 = full();
+    d2.panels.rules.data.accounts = ['beta-login'];
+    next(w, d2);
+    assert.equal(rulesP(w).querySelector('.rules-row[data-rule="account"]'), acctRow, 'account row node was retained in place');
+    find().value = 'beta-login';
+    find().dispatchEvent(new w.Event('input'));
+    assert.equal(acctRow.hidden, false, 'updated retained row matches newly added option');
+
+    rowScans = 0;
+    find().value = 'alpha-login';
+    find().dispatchEvent(new w.Event('input'));
+    assert.equal(rowScans, 0, 'cache repopulates after redraw and is reused on the next keystroke');
+    assert.equal(acctRow.hidden, true, 'removed option no longer matches after redraw invalidation');
+  } finally {
+    w.Element.prototype.querySelectorAll = origQSA;
+  }
+});
+
+// Bug it catches: typing in "Find a model" called unscoped draw(), redrawing every Rules panel and calling paintViews()
+// on every keystroke instead of scoping the redraw to rules-prices without paintViews().
+test('Model prices: Find a model redraws only rules-prices without paintViews, keeping focus, drafts and live prices', () => {
+  const prices = () => ({
+    builtIn: [
+      { model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.4 },
+      { model: 'claude-sonnet-5-5', input: 3, output: 15, cacheRead: 0.3 },
+      { model: 'gpt-6.1-sol', input: 2, output: 10, cacheRead: 0.2 },
+      { model: 'gpt-6-astra', input: 1, output: 5, cacheRead: 0.1 },
+      { model: 'gemini-3-pro', input: 1.5, output: 7.5, cacheRead: 0.15 },
+    ],
+    aliases: {},
+    names: {
+      'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5',
+      'gpt-6.1-sol': 'GPT 6.1 Sol', 'gpt-6-astra': 'GPT 6 Astra', 'gemini-3-pro': 'Gemini 3 Pro',
+    },
+    overrides: {},
+    seen: [],
+  });
+  const d = full();
+  d.panels.rules.data.prices = prices();
+  // ?tab=rules without ?view= keeps every Rules-tab panel active (no data-ct-off), so an unscoped draw() would redraw
+  // #panel-rules as well as #rules-subnav.
+  const w = v2({ query: '?tab=rules' });
+  deliver(w, d);
+  const rest = () => pricesP(w).querySelector('details.rules-price-rest');
+  const shownModels = () => Array.from(rest().querySelectorAll('ul.rules-price-lines > li'), (li) => li.dataset.model);
+  rest().open = true;
+  rest().dispatchEvent(new w.Event('toggle'));
+  act(pricesP(w), 'price-add').click();
+  const draftModel = act(pricesP(w), 'price-add-model');
+  draftModel.value = 'custom-draft';
+  draftModel.dispatchEvent(new w.Event('input'));
+
+  const subBtn = () => w.document.querySelector('#rules-subnav [data-act="rules-view-prices"]');
+  const rulesBtn = () => rulesP(w).querySelector('[data-act="rules-set-models"]');
+  const subBefore = subBtn();
+  const rulesBefore = rulesBtn();
+  assert.ok(subBefore, 'subnav Model prices button must exist');
+  assert.ok(rulesBefore, 'Rules panel button must exist and be active so unscoped draw() would replace it');
+  const search = act(pricesP(w), 'price-search');
+  search.focus();
+  search.value = 'gemini';
+  search.dispatchEvent(new w.Event('input'));
+
+  assert.equal(subBtn(), subBefore, 'Find a model must not invoke paintViews() or rebuild #rules-subnav');
+  assert.equal(rulesBtn(), rulesBefore, 'Find a model must not redraw the Rules panel');
+  assert.equal(w.document.activeElement, search, 'Find a model keeps focus on the search input');
+  assert.equal(act(pricesP(w), 'price-add-model').value, 'custom-draft', 'open Add model draft survives Find a model input');
+  assert.deepEqual(shownModels(), ['gemini-3-pro'], 'Find a model filters the other models list');
+
+  // After a live snapshot adds a model, Find a model reads live prices (not a stale list) while still skipping paintViews().
+  const d2 = full();
+  d2.panels.rules.data.prices = prices();
+  d2.panels.rules.data.prices.builtIn.push({ model: 'gemini-4-ultra', input: 2, output: 8, cacheRead: 0.2 });
+  d2.panels.rules.data.prices.names['gemini-4-ultra'] = 'Gemini 4 Ultra';
+  next(w, d2);
+  const subAfterSnap = subBtn();
+  const rulesAfterSnap = rulesBtn();
+  assert.ok(subAfterSnap && rulesAfterSnap, 'subnav and Rules buttons must exist after snapshot');
+  const search2 = act(pricesP(w), 'price-search');
+  search2.focus();
+  search2.value = 'ultra';
+  search2.dispatchEvent(new w.Event('input'));
+  assert.equal(subBtn(), subAfterSnap, 'Find a model after snapshot redraw still skips paintViews()');
+  assert.equal(rulesBtn(), rulesAfterSnap, 'Find a model after snapshot redraw still skips redrawing Rules');
+  assert.deepEqual(shownModels(), ['gemini-4-ultra'], 'Find a model filters against live snapshot prices');
+});
+
+// Bug it catches: typing in "Find a preset" called draw(ID) without views=false, running paintViews() and
+// rebuilding #rules-subnav on every keystroke instead of redrawing only rules-presets.
+test('Presets: Find a preset redraws only rules-presets without paintViews, keeping focus and filtering', () => {
+  const d = full();
+  d.panels.rules.data.presets = {
+    file: 'presets.json', unread: null, skipped: [], here: null,
+    presets: [
+      { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } },
+      { id: 'bash', name: 'Bug bash', from: null, version: 1, what: 'Many cards.', builtin: false, set: { cap: 8 } },
+    ],
+  };
+  const w = v2({ query: '?tab=rules' });
+  deliver(w, d);
+  const presetsP = () => panel(w, 'rules-presets');
+  const shownPresets = () => Array.from(presetsP().querySelectorAll('.pre-cards > .pre-card'), (c) => c.dataset.preset);
+  const subBtn = () => w.document.querySelector('#rules-subnav [data-act="rules-view-presets"]');
+  const rulesBtn = () => rulesP(w).querySelector('[data-act="rules-set-models"]');
+  const subBefore = subBtn();
+  const rulesBefore = rulesBtn();
+  assert.ok(subBefore, 'subnav Presets button must exist');
+  assert.ok(rulesBefore, 'Rules panel button must exist and be active so unscoped draw() would replace it');
+
+  const find = act(presetsP(), 'preset-find');
+  find.focus();
+  find.value = 'so';
+  find.dispatchEvent(new w.Event('input'));
+
+  assert.equal(subBtn(), subBefore, 'Find a preset must not invoke paintViews() or rebuild #rules-subnav');
+  assert.equal(rulesBtn(), rulesBefore, 'Find a preset must not redraw the Rules panel');
+  assert.equal(w.document.activeElement, find, 'Find a preset keeps focus on the search input');
+  assert.deepEqual(shownPresets(), ['solo'], 'Find a preset filters the preset cards');
+
+  find.value = '';
+  find.dispatchEvent(new w.Event('input'));
+  assert.equal(subBtn(), subBefore, 'clearing Find a preset still skips paintViews()');
+  assert.equal(rulesBtn(), rulesBefore, 'clearing Find a preset still skips redrawing Rules');
+  assert.deepEqual(shownPresets(), ['bash', 'solo'], 'clearing Find a preset restores all preset cards');
 });

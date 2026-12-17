@@ -105,12 +105,13 @@ class _Feed:
     """The live feed as part() reads it: data.js as it is now."""
     def __init__(self, data):
         self.data = data
+        self.events = None if data is None else dh.ds.Events(data, {})
 
     def look(self):
         pass
 
     def wait(self, _version, _timeout):
-        return 1, self.data, None, None, None
+        return 1, self.data, None, self.events, None
 
 
 class PartAgain(unittest.TestCase):
@@ -683,6 +684,164 @@ class BoardServer(unittest.TestCase):
         d3 = parse(ev3.event('panel', 'declined', 'sample'))
         self.assertEqual((r3['rev'], r3['partRevs']), (2, {'sample': 2, 'widgetshop': 2}))
         self.assertEqual((d3['rev'], d3['partRevs']), (3, {'heals': 2}))
+
+    @mock.patch.object(dh, 'OUT', dh.VIEW)
+    def test_startup_bundles_serve_manifest_order_gzip_and_representation_etags(self):
+        # Bug it catches (#3630): HTTP Board startup issued 114 separate JS/CSS requests instead of deterministic
+        # manifest-derived gzip/ETag bundles, or served shared ETags across plain and gzip representations.
+        accept = [('Accept-Encoding', 'gzip')]
+        for route in ('/bundle/styles.css', '/bundle/core.js', '/bundle/panels.js'):
+            unauth = dh.get(route)
+            self.assertEqual((unauth.status, unauth.headers.get('Location')), (302, '/login?next=' + dh.ds.urllib.parse.quote_plus(route)), route)
+
+        root = dh.get('/', self.jar, headers=accept)
+        idx = dh.get('/index.html', self.jar, headers=accept)
+        self.assertEqual((root.status, idx.status, root.headers.get('Content-Encoding'), root.headers.get('ETag')),
+                         (200, 200, 'gzip', idx.headers.get('ETag')))
+        html_text = gzip.decompress(root.body).decode('utf-8')
+        self.assertIn('<link rel="stylesheet" href="bundle/styles.css" data-fallback="ct-base.css,ct-panels.css,ct-board.css,ct-views.css,ct-floor.css,ct-shell.css">', html_text)
+        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,head.js,panels/index.js,parts/ct-shell-rules.js,parts/ct-overlays.js,parts/ct-account.js,parts/ct-top.js,parts/ct-shell.js"></script>', html_text)
+        self.assertNotIn('<link rel="stylesheet" href="ct-base.css">', html_text)
+        self.assertNotIn('<script src="app.js"></script>', html_text)
+        self.assertEqual(dh.get('/', self.jar, headers=accept + [('If-None-Match', root.headers['ETag'])]).status, 304)
+
+        for route, ctype in (('/bundle/styles.css', 'text/css'), ('/bundle/core.js', 'text/javascript'), ('/bundle/panels.js', 'text/javascript')):
+            with self.subTest(route=route):
+                plain = dh.get(route, self.jar)
+                gz = dh.get(route, self.jar, headers=accept)
+                p_tag, g_tag = plain.headers.get('ETag'), gz.headers.get('ETag')
+                self.assertEqual((plain.status, plain.headers.get('Content-Type'), plain.headers.get('Content-Encoding'),
+                                  plain.headers.get_all('Cache-Control'), plain.headers.get('Vary')),
+                                 (200, ctype, None, ['no-cache'], 'Accept-Encoding'))
+                self.assertEqual((gz.status, gz.headers.get('Content-Type'), gz.headers.get('Content-Encoding'),
+                                  gz.headers.get_all('Cache-Control'), gz.headers.get('Vary')),
+                                 (200, ctype, 'gzip', ['no-cache'], 'Accept-Encoding'))
+                self.assertTrue(p_tag and g_tag and g_tag == p_tag[:-1] + '-gz"')
+                self.assertEqual(gzip.decompress(gz.body), plain.body)
+                self.assertEqual(dh.get(route, self.jar, headers=[('If-None-Match', p_tag)]).status, 304)
+                self.assertEqual(dh.get(route, self.jar, headers=accept + [('If-None-Match', g_tag)]).status, 304)
+                # Representation-specific ETags: a plain ETag must not yield 304 for a gzip request, nor vice versa.
+                self.assertEqual(dh.get(route, self.jar, headers=accept + [('If-None-Match', p_tag)]).status, 200)
+                self.assertEqual(dh.get(route, self.jar, headers=[('If-None-Match', g_tag)]).status, 200)
+                head = dh.get(route, self.jar, method='HEAD')
+                self.assertEqual((head.status, head.body, head.headers.get('Content-Length'), head.headers.get('ETag')),
+                                 (200, b'', str(len(plain.body)), p_tag))
+
+        # Verify exact manifest order inside each bundle against the shipped files.
+        styles_body = dh.get('/bundle/styles.css', self.jar).text
+        self.assertEqual(styles_body, '\n'.join(dh.read(os.path.join(dh.VIEW, f)) for f in (
+            'ct-base.css', 'ct-panels.css', 'ct-board.css', 'ct-views.css', 'ct-floor.css', 'ct-shell.css')) + '\n')
+        core_body = dh.get('/bundle/core.js', self.jar).text
+        core_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', core_body, dh.ds.re.MULTILINE)]
+        self.assertEqual(core_order[:9], ['focus.js', 'app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js',
+                                          'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js', 'parts/ct-shell.js'])
+        self.assertEqual(core_order[9:], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
+        self.assertIn('window.__DASH_CORE_OK = true;', core_body)
+        panels_body = dh.get('/bundle/panels.js', self.jar).text
+        panels_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', panels_body, dh.ds.re.MULTILINE)]
+        man = dh.ds._parse_panels_manifest(dh.read(os.path.join(dh.VIEW, 'panels', 'index.js')))
+        self.assertEqual(panels_order, man['parts'] + [f'panels/{pid}.js' for pid in man['panels']])
+        self.assertIn('if (window.__DASH_CORE_OK) {', panels_body)
+        self.assertIn('} catch (e) {\n  console.error("dashboard bundle: " + "panels/bench.js" + ":", e);\n} finally {\n  window.__DASH_LOADED["panels/bench.js"] = true;\n}', panels_body)
+        self.assertEqual(dh.get('/bundle/unknown.js', self.jar).status, 404)
+
+    def _make_bundle_site(self):
+        d = os.path.join(dh.TOP, 'bundle-site')
+        os.makedirs(os.path.join(d, 'parts'), exist_ok=True)
+        os.makedirs(os.path.join(d, 'panels'), exist_ok=True)
+        dh.write(os.path.join(d, 'index.html'), '<!doctype html><head>\n<link rel="stylesheet" href="a.css">\n<link rel="stylesheet" href="b.css">\n</head><body>\n<script src="focus.js"></script>\n<script src="app.js"></script>\n<script src="panels/index.js"></script>\n<script src="boot.js"></script>\n</body>\n')
+        dh.write(os.path.join(d, 'a.css'), '.a{color:red}')
+        dh.write(os.path.join(d, 'b.css'), '.b{color:blue}')
+        dh.write(os.path.join(d, 'focus.js'), 'window.F=1;')
+        dh.write(os.path.join(d, 'app.js'), "const PARTS = ['parts/app-one.js'];\nwindow.DASH_APP={parts:PARTS};")
+        dh.write(os.path.join(d, 'parts/app-one.js'), 'window.A1=1;')
+        dh.write(os.path.join(d, 'panels/index.js'), "window.DASH_PANELS = ['alpha', 'beta'];\nwindow.DASH_PARTS = ['parts/p-one.js'];\n")
+        dh.write(os.path.join(d, 'parts/p-one.js'), 'window.P1=1;')
+        dh.write(os.path.join(d, 'panels/alpha.js'), 'window.ALPHA=1;')
+        dh.write(os.path.join(d, 'panels/beta.js'), 'window.BETA=1;')
+        dh.write(os.path.join(d, 'boot.js'), '/* boot */')
+        return d
+
+    def test_bundle_cache_invalidation_on_edit_reorder_and_304_skips_reads(self):
+        # Bug it catches (#3630): editing or reordering a manifest member served a stale bundle ETag/body, or 304 re-read
+        # member files from disk instead of checking stats alone.
+        d = self._make_bundle_site()
+        with mock.patch.object(dh, 'OUT', d):
+            p1, c1, s1 = (dh.get(r, self.jar) for r in ('/bundle/panels.js', '/bundle/core.js', '/bundle/styles.css'))
+            self.assertEqual((p1.status, c1.status, s1.status), (200, 200, 200))
+            self.assertLess(p1.text.index('window.ALPHA=1;'), p1.text.index('window.BETA=1;'))
+
+            # Warm 304 must not read member file bodies from disk.
+            reads = []
+            real_read = dh.ds._DirReader.read
+
+            def spy_read(self_r, rel):
+                reads.append(rel)
+                return real_read(self_r, rel)
+            with mock.patch.object(dh.ds._DirReader, 'read', spy_read):
+                r304 = dh.get('/bundle/panels.js', self.jar, headers=[('If-None-Match', p1.headers['ETag'])])
+            self.assertEqual((r304.status, reads), (304, []), '304 must stat only and read zero member bodies')
+
+            # Editing one panel invalidates /bundle/panels.js immediately without invalidating core.js or styles.css.
+            alpha = os.path.join(d, 'panels/alpha.js')
+            dh.write(alpha, 'window.ALPHA=22;')
+            st = os.stat(alpha)
+            os.utime(alpha, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            p2 = dh.get('/bundle/panels.js', self.jar, headers=[('If-None-Match', p1.headers['ETag'])])
+            self.assertEqual(p2.status, 200)
+            self.assertNotEqual(p2.headers['ETag'], p1.headers['ETag'])
+            self.assertIn('window.ALPHA=22;', p2.text)
+            self.assertEqual(dh.get('/bundle/core.js', self.jar, headers=[('If-None-Match', c1.headers['ETag'])]).status, 304)
+            self.assertEqual(dh.get('/bundle/styles.css', self.jar, headers=[('If-None-Match', s1.headers['ETag'])]).status, 304)
+
+            # Reordering panels in panels/index.js invalidates /bundle/panels.js and flips execution order.
+            man_path = os.path.join(d, 'panels/index.js')
+            dh.write(man_path, "window.DASH_PANELS = ['beta', 'alpha'];\nwindow.DASH_PARTS = ['parts/p-one.js'];\n")
+            mst = os.stat(man_path)
+            os.utime(man_path, ns=(mst.st_atime_ns, mst.st_mtime_ns + 1_000_000))
+            p3 = dh.get('/bundle/panels.js', self.jar, headers=[('If-None-Match', p2.headers['ETag'])])
+            self.assertEqual(p3.status, 200)
+            self.assertNotEqual(p3.headers['ETag'], p2.headers['ETag'])
+            self.assertLess(p3.text.index('window.BETA=1;'), p3.text.index('window.ALPHA=22;'))
+
+            # Gzip responses reuse the shared GZIPPED cache (E1) and server bundle-format edits invalidate bundle and
+            # rewritten index.html ETags even when no dashboard file changes (E3).
+            idx1 = dh.get('/', self.jar, headers=[('Accept-Encoding', 'gzip')])
+            core_gz = dh.get('/bundle/core.js', self.jar, headers=[('Accept-Encoding', 'gzip')])
+            self.assertEqual((idx1.status, core_gz.status), (200, 200))
+            st_dir = os.stat(d)
+            dir_key = (st_dir.st_dev, st_dir.st_ino)
+            self.assertIn(('bundle', dir_key, '/bundle/core.js'), dh.ds.GZIPPED)
+            self.assertIn(('bundle', dir_key, '/index.html'), dh.ds.GZIPPED)
+            with mock.patch.object(dh.ds, 'BUNDLE_FORMAT_REV', dh.ds.BUNDLE_FORMAT_REV + '-next'):
+                idx2 = dh.get('/', self.jar, headers=[('Accept-Encoding', 'gzip'), ('If-None-Match', idx1.headers['ETag'])])
+                core2 = dh.get('/bundle/core.js', self.jar, headers=[('Accept-Encoding', 'gzip'), ('If-None-Match', core_gz.headers['ETag'])])
+                self.assertEqual((idx2.status, core2.status), (200, 200))
+                self.assertNotEqual(idx2.headers['ETag'], idx1.headers['ETag'])
+                self.assertNotEqual(core2.headers['ETag'], core_gz.headers['ETag'])
+        # _bundle_code_stamp() derives BUNDLE_FORMAT_REV from dashboard_server_bundle.py so edits change it on restart.
+        code_dir = os.path.join(dh.TOP, 'bundle-code')
+        dh.write(os.path.join(code_dir, 'dashboard_server_bundle.py'), '# v1\n')
+        with mock.patch.object(dh.ds, 'HERE', code_dir):
+            rev1, _ = dh.ds._bundle_code_stamp()
+            dh.write(os.path.join(code_dir, 'dashboard_server_bundle.py'), '# v2\n')
+            rev2, _ = dh.ds._bundle_code_stamp()
+        self.assertNotEqual(rev1, rev2)
+
+    def test_bundle_missing_member_symlink_and_plain_index_fallback(self):
+        # Bug it catches (#3630): missing or symlinked bundle members were silently skipped or escaped the served folder
+        # instead of returning 404 for individual-file fallback, or non-Board index.html broke under bundle rewriting.
+        d = self._make_bundle_site()
+        alpha = os.path.join(d, 'panels/alpha.js')
+        with mock.patch.object(dh, 'OUT', d):
+            os.remove(alpha)
+            self.assertEqual(dh.get('/bundle/panels.js', self.jar).status, 404)
+            outside = os.path.join(dh.TOP, 'outside-panel.js')
+            dh.write(outside, 'window.SECRET=1;')
+            os.symlink(outside, alpha)
+            self.assertEqual(dh.get('/bundle/panels.js', self.jar).status, 404)
+        plain_idx = dh.get('/index.html', self.jar)
+        self.assertEqual((plain_idx.status, plain_idx.text), (200, 'page\n'))
 
 
 if __name__ == '__main__':

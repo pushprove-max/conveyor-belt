@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 (() => {
   'use strict';
-  let names, took;
+  let names, took, ago;
   window.DASH_APP.core(app => {
     names = app.STEP_NAMES;
     took = app.took;
+    ago = app.ago;
     return {};
   });
   const rows = (list) => Array.isArray(list) ? list : [];
   const figure = (value, prefix = '') => Number.isFinite(value) ? prefix + value.toFixed(2) : '—';
   const PART_LABELS = { board: 'Board', tests: 'Tests' };
+  const PULSE_PANELS = new Set(['board', 'machine', 'metrics', 'health', 'release', 'belt', 'tests', 'lanes', 'needs', 'landed']);
+  const TAB_PANELS = {
+    board: new Set(['board', 'machine', 'belt', 'lanes', 'needs', 'landed']),
+    actions: new Set(['board', 'machine', 'release', 'belt', 'needs']),
+    belt: new Set(['board', 'machine', 'belt']),
+    needs: new Set(['board', 'machine', 'needs']),
+    landed: new Set(['board', 'machine', 'landed']),
+  };
+  function panelImpact(id, tab) {
+    if (!PULSE_PANELS.has(id)) return 'ignore';
+    return !TAB_PANELS[tab] || TAB_PANELS[tab].has(id) ? 'body' : 'chrome';
+  }
   function partReply(body, id, repo) {
     const ps = body && typeof body === 'object' && !Array.isArray(body) && body.panels;
     if (!ps || typeof ps !== 'object' || Array.isArray(ps)) return { error: 'The Board sent no parts.' };
@@ -75,9 +88,19 @@
     if (typeof c.name === 'string' && c.name) return window.DASH_APP.text.issueLabel(c);
     return c.name || c.card || c.decision || '—';
   }
+  const STEP_WARN_SEC = 600;
   const join = (...parts) => parts.filter(Boolean).join(' · ');
   const seconds = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
   const duration = n => Number.isFinite(n) ? took(n) : '—';
+  const stepWarn = iso => seconds(iso) >= STEP_WARN_SEC;
+  function formatAge(iso, { offset = 0, mode = 'took', suffix = '' } = {}) {
+    if (mode === 'left') {
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) ? ago(Math.max(0, ms - Date.now())) + suffix : '—';
+    }
+    const sec = seconds(iso);
+    return Number.isFinite(sec) ? duration(sec + offset) + suffix : '—';
+  }
   const keyOf = c => c.card || c.decision || id(c);
   function testCounts(c) {
     const files = c.track?.files;
@@ -107,9 +130,10 @@
     const since = track?.since || c.stepAt;
     const elapsed = seconds(since);
     const start = c.start || c.pickedAt;
-    return { ...c, repo, bars, since, start, elapsed, age: duration(seconds(c.pickedAt || start) + (c.priorSec || 0)),
-      key: repo + '/' + keyOf(c), warning: elapsed >= 600, ...live(c, at, names[at]),
-      stepText: join(names[at] || c.step, names[at] && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review, duration(elapsed)) };
+    const stepPrefix = join(names[at] || c.step, names[at] && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review);
+    return { ...c, repo, bars, since, start, elapsed, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
+      key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...live(c, at, names[at]), stepPrefix,
+      stepText: join(stepPrefix, duration(elapsed)) };
   }
 
   function stoppedCards(b, p, data) {
@@ -161,11 +185,17 @@
     if (state === 'now' || (pending && pushing && !pushing.stale)) return 'pushing';
     return pending ? 'unpushed' : '';
   }
-  function pushLine(b) {
+  function pushInfo(b) {
     const last = b.pushLast;
-    const push = b.pushing ? join(b.pushing.stale ? 'Push stalled' : 'Pushing', b.pushing.stage, b.pushing.sha?.slice(0, 7))
-      : last && join(last.by === 'now' ? 'Push now' : 'Push', last.sha?.slice(0, 7), last.ok ? 'passed' : last.why || 'failed', duration(seconds(last.time)) + ' ago');
-    return join(push, b.unpushed && b.unpushed.length + ' unpushed');
+    const tail = b.unpushed && b.unpushed.length + ' unpushed';
+    if (b.pushing) {
+      const head = join(b.pushing.stale ? 'Push stalled' : 'Pushing', b.pushing.stage, b.pushing.sha?.slice(0, 7));
+      return { text: join(head, tail), head, at: null, tail };
+    }
+    const head = last && join(last.by === 'now' ? 'Push now' : 'Push', last.sha?.slice(0, 7), last.ok ? 'passed' : last.why || 'failed');
+    const at = last?.time && Number.isFinite(Date.parse(last.time)) ? last.time : null;
+    const push = last && join(head, duration(seconds(last.time)) + ' ago');
+    return { text: join(push, tail), head, at, tail };
   }
   function pick(b, p, belt) {
     const queue = b.queue, waits = b.waits?.filter(c => !c.forced) ?? p?.waiting;
@@ -189,9 +219,14 @@
     return ['fast', 'research'].map(name => {
       const l = lanes?.[name];
       const state = l?.landing?.state;
-      return [name === 'fast' ? 'Fast' : 'Research', !lanes ? 'Not read' : !l?.present ? 'Idle' :
-        join(l.run?.active && 'working', l.ahead && l.ahead + ' ahead', l.dirty && l.dirty + ' uncommitted',
-          state === 'none' ? 'not landed' : state, l.run?.lastAt && duration(seconds(l.run.lastAt)) + ' ago') || 'Idle'];
+      const label = name === 'fast' ? 'Fast' : 'Research';
+      if (!lanes) return [label, 'Not read'];
+      if (!l?.present) return [label, 'Idle'];
+      const head = join(l.run?.active && 'working', l.ahead && l.ahead + ' ahead', l.dirty && l.dirty + ' uncommitted',
+        state === 'none' ? 'not landed' : state);
+      const at = l.run?.lastAt && Number.isFinite(Date.parse(l.run.lastAt)) ? l.run.lastAt : null;
+      const value = join(head, l.run?.lastAt && duration(seconds(l.run.lastAt)) + ' ago') || 'Idle';
+      return at ? [label, value, at, head] : [label, value];
     });
   }
   function workers(b, p, data) {
@@ -212,11 +247,12 @@
     const lanes = rows(data('lanes')?.records).find(here);
     const paused = p?.mode === 'pause' || b.control?.mode === 'pause' || p?.state === 'paused';
     const mode = b.control?.mode ?? p?.mode;
+    const push = pushInfo(b);
     return { repo, belt, paused, mode, requeue: belt.filter(c => !c.stays).length,
       debug: rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...today(b, p, data('landed')),
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
-      ...pick(b, p, belt), push: pushLine(b), map: mapText(map), testsFault, lanes: laneRows(lanes) };
+      ...pick(b, p, belt), push: push.text, pushInfo: push, map: mapText(map), testsFault, lanes: laneRows(lanes) };
   }
   function header(panels, board, all) {
     const machine = panels.machine?.data;
@@ -236,13 +272,16 @@
     const pending = unpushed?.length;
     const running = fullTest?.running;
     const last = fullTest?.last, elapsed = seconds(last?.ended);
+    const hasSuite = Number.isFinite(elapsed) && Boolean(last.state);
     return {
       mode, pending,
       mergePr: Number.isInteger(landingPr?.number) && !landingPr.merged ? landingPr.number : null,
-      suiteResult: Number.isFinite(elapsed) && last.state ? last.state + ' ' + duration(elapsed) + ' ago' : '',
+      suiteResult: hasSuite ? last.state + ' ' + duration(elapsed) + ' ago' : '',
+      suiteEnded: hasSuite ? last.ended : null,
+      suiteState: hasSuite ? last.state : '',
       canPush: !!pending && (!pushing || pushing.stale === true) && !(running && typeof running === 'object'),
       action: mode === 'run' ? 'pause' : ['pause', 'stop'].includes(mode) ? 'resume' : null,
     };
   }
-  window.UNITS = { read, id, join, partReply };
+  window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn };
 })();

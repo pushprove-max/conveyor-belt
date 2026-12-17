@@ -73,8 +73,8 @@ const target = (n: { issue: number; card: string }) => (n.issue > 0 ? String(n.i
 const named = (n: { issue: number; card: string; name?: string }) => (n.issue > 0 ? `#${n.issue}` : n.name || n.card)
 // The block reasons with a fix Conveyor runs itself, and the arguments Fix adds after the issue.
 export type Fix = [RegExp, string[]]
-const NEEDS = '.claude/dashboard/panels/needs.js'
-// FIXES of the Board's panels/needs.js, read from that file: `const FIXES = [`, then each fix on two lines, `  [/<the
+const NEEDS = '.claude/dashboard/parts/needs-actions.js'
+// FIXES of the Board's parts/needs-actions.js, read from that file: `const FIXES = [`, then each fix on two lines, `  [/<the
 // reason's pattern>/,` and `    [<its arguments, each in single quotes>], (n) => <what it does>`, then `];`. Any other
 // line in the block, a pattern that does not compile, or a file with no block refuses the whole of it with the line
 // that is wrong: no Fix is then offered.
@@ -96,11 +96,11 @@ export const parseFixes = (text: string): { fixes: Fix[] } | { error: string } =
     fixes.push([pattern, [...(args[1] ?? '').matchAll(/'([^'\\]*)'/g)].map(m => m[1] ?? '')])
   }
 }
-// A split part blocked on no sibling (its waitsOn null) also has Retry fresh, as on the Board (panels/needs.js isPart).
+// A split part blocked on no sibling (its waitsOn null) also has Retry fresh, as on the Board (parts/needs-actions.js isPart).
 const isPart = (n: Need) => n.issue === 0 && /^Split part of #[1-9][0-9]*$/.test(n.name ?? '') && n.waitsOn === null
 const cards = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`
 
-// fixes: FIXES of panels/needs.js (parseFixes), none when it did not read. board: the Board's address (State boardUrl),
+// fixes: FIXES of parts/needs-actions.js (parseFixes), none when it did not read. board: the Board's address (State boardUrl),
 // '' when not known.
 export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''): Section[] => {
   const own = snap.own ?? ''

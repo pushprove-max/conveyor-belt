@@ -92,3 +92,41 @@ test('autoRuleFields: budget is ignored, flaky/failed are count rules, clock add
     assert.deepEqual([r.ignored, r.count, r.minClock], [false, false, false], String(m));
   }
 });
+
+// Bug it catches: spineSet() failed to index valid string paths from spine.files or threw on missing/malformed spine data.
+test('spineSet: indexes valid string file paths and ignores malformed or missing spine data', () => {
+  const S = ctx.window.DASH_TESTS_RULES.spineSet;
+  const set = S({ files: [{ file: 'a.test.sh', sec: 2 }, { file: 'b.test.sh', sec: null }, { file: 42 }, null, []] });
+  assert.deepEqual(Array.from(set).sort(), ['a.test.sh', 'b.test.sh']);
+  for (const bad of [null, undefined, {}, { files: null }, { files: 'not-array' }, []]) {
+    assert.equal(S(bad).size, 0, JSON.stringify(bad));
+  }
+});
+
+// Bug it catches: hollowIndex() overwrote a newer completed Judge action's empty hollow array [] with an older Judge's
+// non-empty hollow list, or indexed non-done / non-judge / non-array-hollow / id-less actions.
+test('hollowIndex: maps each file to its first done judge with array hollow, preserving empty-array precedence', () => {
+  const H = ctx.window.DASH_TESTS_RULES.hollowIndex;
+  const cleared = { id: 'j-clear', action: 'judge', file: 'a.test.sh', state: 'done', hollow: [] };
+  const older = { id: 'j-old', action: 'judge', file: 'a.test.sh', state: 'done', hollow: [{ case: 'c1', kind: 'no-assert' }] };
+  const found = { id: 'j-found', action: 'judge', file: 'b.test.sh', state: 'done', hollow: [{ case: 'c2', kind: 'no-assert' }] };
+  const acts = [
+    null,
+    [],
+    { id: 'r1', action: 'judge', file: 'a.test.sh', state: 'running', hollow: [{ case: 'run', kind: 'no-assert' }] },
+    { id: 'e1', action: 'explain', file: 'a.test.sh', state: 'done', hollow: [{ case: 'exp', kind: 'no-assert' }] },
+    { id: 'n1', action: 'judge', file: 'a.test.sh', state: 'done', hollow: null },
+    { action: 'judge', file: 'a.test.sh', state: 'done', hollow: [{ case: 'noid', kind: 'no-assert' }] },
+    { id: 'nf', action: 'judge', file: 123, state: 'done', hollow: [] },
+    cleared,
+    older,
+    found,
+  ];
+  const idx = H(acts);
+  assert.equal(idx.size, 2);
+  assert.equal(idx.get('a.test.sh'), cleared, 'first done judge with hollow: [] takes precedence over older judge');
+  assert.deepEqual(Array.from(idx.get('a.test.sh').hollow), []);
+  assert.equal(idx.get('b.test.sh'), found);
+  assert.equal(idx.has('c.test.sh'), false);
+  for (const bad of [null, undefined, {}, []]) assert.equal(H(bad).size, 0, JSON.stringify(bad));
+});

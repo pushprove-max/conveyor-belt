@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 (() => {
   'use strict';
-  const { h, part, line, band, label, title, dim } = window.UNITS;
+  const { h, part, line, band, label, title, dim, ageSpan } = window.UNITS;
   const { text, needActions } = window.DASH_APP;
   const defs = new Map();
   const notice = document.querySelector('#notice');
@@ -201,7 +201,14 @@
     if (v.canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
     if (v.canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
     out.append(line('stack', pushes));
-    if (suite) out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), dim(v.suiteResult))));
+    if (suite) {
+      let result;
+      if (v.suiteEnded) {
+        result = h('span', 'muted');
+        result.append(v.suiteState + ' ', ageSpan('', v.suiteEnded, { suffix: ' ago' }));
+      } else result = dim(v.suiteResult);
+      out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), result)));
+    }
     if (v.mergePr) out.append(line('stack', act('merge-pr', 'Merge the pull request', [String(v.mergePr)])));
     const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
     const skip = skipOf(board.releaseRun, '', release?.tag);
@@ -271,6 +278,15 @@
     }
     return tools;
   }
+  function previewNodes(raw, lines) {
+    const out = [];
+    if (raw) out.push(h('span', 'mono', raw));
+    if (lines.length) {
+      if (out.length) out.push('\n');
+      out.push(part('mono', lines.join('\n')));
+    }
+    return out.length ? out : [part('mono', 'No saved lines for this file.')];
+  }
   async function preview(source, c, { kind, at, output, review }) {
     const body = openDrawer(source, source.textContent);
     const path = at.split(':')[0];
@@ -286,7 +302,7 @@
     const tests = evidence(c).filter(t => t.kind === 'test').map(t => t.at.split(':')[0]);
     const debug = view.groups.find(g => g.repo === c.repo)?.debug.find(a => tests.includes(a.file));
     const lines = [];
-    if (kind === 'log' && output) lines.push(output);
+    let raw = kind === 'log' ? output : '';
     try {
       if (kind === 'log' && debug) {
         const data = await read('debug', { round: debug.round });
@@ -298,14 +314,18 @@
         }
       }
     } catch { /* The saved card can still hold the failure. */ }
-    if (!lines.length && output) lines.push(output);
-    if (!lines.length) {
-      try {
-        const data = await read('donewhen', { card });
-        lines.push(...data.items.flatMap(x => [x.text, x.builder, x.reviewer]).filter(s => s?.includes(path)));
-      } catch { /* No recorded evidence for this file. */ }
+    if (!raw && !lines.length) {
+      if (output) {
+        if (kind === 'test') raw = output;
+        else lines.push(output);
+      } else {
+        try {
+          const data = await read('donewhen', { card });
+          lines.push(...data.items.flatMap(x => [x.text, x.builder, x.reviewer]).filter(s => s?.includes(path)));
+        } catch { /* No recorded evidence for this file. */ }
+      }
     }
-    result.replaceChildren(part('mono', lines.join('\n') || 'No saved lines for this file.'));
+    result.replaceChildren(...previewNodes(raw, lines));
   }
   function cardBody(box, c) {
     if (Array.isArray(c.reviews) && c.reviews.length) box.append(buttons(...c.reviews.map(r => part('tag subdued mono', 'R' + r.round + ' ' + r.verdict))));
@@ -323,10 +343,18 @@
       const shots = line('shots');
       for (const [name, shot] of group.pair ? [['Before', group.before], ['After', group.after]] : [['After', group.shot]]) {
         const img = h('img'), link = h('button', 'shot');
-        img.src = '/shot?' + new URLSearchParams({ repo: c.repo, card: c.card, file: shot.file });
+        const src = '/shot?' + new URLSearchParams({ repo: c.repo, card: c.card, file: shot.file });
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.src = src;
         img.alt = shot.caption;
         link.append(buttons(part('grow', name), dim(name === 'Before' ? base?.slice(0, 7) : 'change')), img);
-        link.onclick = () => openDrawer(link, name).append(img.cloneNode());
+        link.onclick = () => {
+          const full = h('img');
+          full.src = src;
+          full.alt = shot.caption;
+          openDrawer(link, name).append(full);
+        };
         shots.append(link);
       }
       box.append(shots);

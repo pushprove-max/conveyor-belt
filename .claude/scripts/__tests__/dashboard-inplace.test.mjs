@@ -821,6 +821,48 @@ test('rules-place: excluded nested Rules containers skip outerHTML while keeping
   ], 'refreshed button and kept select both run fresh handlers');
 });
 
+// Bug it catches: footChanged() used one shared signature containing stepAt, so a building or review stepAt tick on
+// the Board forced Landed today and Needs you to redraw whole (ctx.redraw -> p.drawn = undefined -> ctx.whole = true).
+test('board building/review stepAt updates do not force landed or needs to redraw whole while their own changes do', async () => {
+  const d0 = full();
+  const w = v2({ feed: true, reducedMotion: true }), es = fed(w);
+  const landed = shown(w, 'landed'), needs = panel(w, 'needs');
+  await settle();
+  const rendersOf = (el) => Number(el.dataset.renders || 0);
+  const landedWas = rendersOf(landed), needsWas = rendersOf(needs);
+  assert.ok(landedWas >= 1 && needsWas >= 1, 'both landed and needs drew initially');
+
+  // Building and review stepAt ticks alone must not force landed or needs to redraw whole.
+  const d1 = clone(d0);
+  d1.panels.board.data.building[0].stepAt = new Date(w.clock + 1000).toISOString();
+  d1.panels.board.data.review[0].stepAt = new Date(w.clock + 1000).toISOString();
+  es.emit('panel', { id: 'board', part: clone(d1.panels.board), updatedAt: new Date(w.clock + 1000).toISOString() });
+  frames(w);
+  await settle();
+  assert.equal(rendersOf(landed), landedWas, 'building/review stepAt update does not force landed to redraw whole');
+  assert.equal(rendersOf(needs), needsWas, 'building/review stepAt update does not force needs to redraw whole');
+
+  // A landed footer change redraws landed only, not needs.
+  const d2 = clone(d1);
+  d2.panels.board.data.landed[0].doneWhen = { items: 2, met: 2, failed: [] };
+  es.emit('panel', { id: 'board', part: clone(d2.panels.board), updatedAt: new Date(w.clock + 2000).toISOString() });
+  frames(w);
+  await settle();
+  assert.equal(rendersOf(landed), landedWas + 1, 'landed footer change redraws landed');
+  assert.match(landed.textContent, /Done when: 2 of 2 met/, 'landed displays updated Done-when line');
+  assert.equal(rendersOf(needs), needsWas, 'landed footer change does not redraw needs');
+
+  // A needs footer change redraws needs only, not landed.
+  const d3 = clone(d2);
+  d3.panels.board.data.blocked[0].doneWhen = { items: 3, met: 1, failed: ['D2 failed'] };
+  es.emit('panel', { id: 'board', part: clone(d3.panels.board), updatedAt: new Date(w.clock + 3000).toISOString() });
+  frames(w);
+  await settle();
+  assert.equal(rendersOf(needs), needsWas + 1, 'needs footer change redraws needs');
+  assert.match(needs.textContent, /Done when: 1 of 3 met/, 'needs displays updated Done-when line');
+  assert.equal(rendersOf(landed), landedWas + 1, 'needs footer change does not redraw landed');
+});
+
 // Bug it catches: holdPlace() or putPlace() left in a file of the Board, or brought back, scrolls the page again at a
 // refresh. The names are read from the files, as a function no round calls leaves no behaviour to run.
 test('no file of the Board names holdPlace or putPlace', () => {

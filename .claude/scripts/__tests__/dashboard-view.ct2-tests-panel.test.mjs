@@ -651,3 +651,161 @@ test('Optimize drafts: enforces 2500-char printable budget at max evidence and s
     assert.ok(bLines[i].startsWith('>'), `quoted judge line ${i + 1} does not start with '>': ${JSON.stringify(bLines[i])}`);
   }
 });
+
+// Bug it catches: marks() scanned spine.files and testActions.actions linearly for every file on every draw (O(N*S + N*M)),
+// or failed to preserve empty-array hollow: [] precedence over older judges and snapshot f.hollow, or broke outside-draw hollowOf().
+test('File Explorer: builds per-draw spine and hollow-judge indexes once per draw and preserves empty-array hollow precedence', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const E2E = 'conveyor/tests/e2e.test.sh';
+  const ID3 = '333333333333';
+  const actsArr = [
+    TA.rec({ id: '444444444444', action: 'judge', file: MERGE, state: 'running', start: at(1), hollow: [{ case: 'run_m', kind: 'no-assert' }] }),
+    TA.rec({ id: '555555555555', action: 'judge', file: MERGE, state: 'done', start: at(2), end: at(2), hollow: null }),
+    TA.rec({ id: TA.ID1, action: 'judge', file: MERGE, state: 'done', start: at(3), end: at(3), verdict: 'keep', hollow: [] }),
+    TA.rec({ id: TA.ID2, action: 'judge', file: MERGE, state: 'done', start: at(5), end: at(5), verdict: 'speed up', hollow: [{ case: 'old_m', kind: 'no-assert' }] }),
+    TA.rec({ id: ID3, action: 'judge', file: TA.X, state: 'done', start: at(4), end: at(4), verdict: 'speed up',
+      hollow: [{ case: 'judge_x', kind: 'no-assert', reason: 'judge found it' }] }),
+  ];
+  const d = snap({ acts: actsArr });
+  const spineFiles = [{ file: MERGE, sec: 12 }, { file: TA.X, sec: 2 }];
+  d.panels.tests.data.tests.spine = { files: spineFiles, total: 14, runs: true };
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).hollow = [{ case: 'snap_m', kind: 'no-assert', reason: 'stale cheap check' }];
+  d.panels.tests.data.tests.files.find((f) => f.file === TA.X).hollow = [];
+  d.panels.tests.data.tests.files.find((f) => f.file === E2E).hollow = [{ case: 'snap_e', kind: 'no-assert', reason: 'cheap check' }];
+
+  let spineReads = 0, actReads = 0;
+  // Count element reads of spine.files[0].file (spineOff only checks spine.files.length) and testActions.actions.
+  Object.defineProperty(spineFiles[0], 'file', {
+    configurable: true, enumerable: true,
+    get() { spineReads += 1; return MERGE; },
+  });
+  Object.defineProperty(d.panels.tests.data.testActions, 'actions', {
+    configurable: true, enumerable: true,
+    get() { actReads += 1; return actsArr; },
+  });
+
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  // Trigger a redraw with all 3 files: indexes are built once per draw (not once per file).
+  spineReads = 0; actReads = 0;
+  tp(w).querySelector('[data-act="sort-status"]').click();
+  assert.equal(spineReads, 1, `spine.files[0].file read ${spineReads} times in one draw across 3 files (expected 1 index build)`);
+  assert.equal(actReads, 1, `testActions.actions read ${actReads} times in one draw across 3 files (expected 1 index build)`);
+
+  const chips = (file) => Array.from(rowOf(w, file).querySelectorAll('.tests-status .chip'), (c) => c.textContent.trim());
+  assert.equal(chips(MERGE).includes('Spine'), true, 'MERGE gets Spine chip from spineIndex');
+  assert.equal(chips(MERGE).includes('Hollow'), false, 'first done judge hollow: [] overrides older judge and snapshot hollow');
+  assert.equal(chips(TA.X).includes('Spine'), true, 'TA.X gets Spine chip from spineIndex');
+  assert.equal(chips(TA.X).includes('Hollow'), true, 'TA.X gets Hollow chip from done judge hollow');
+  assert.equal(chips(E2E).includes('Spine'), false, 'non-spine file has no Spine chip');
+  assert.equal(chips(E2E).includes('Hollow'), true, 'file without qualifying judge falls back to snapshot hollow');
+
+  // Outside-draw fallback: Fix hollow cases runs draftHollow -> hollowOf() outside drawTests().
+  const detailX = TA.open(w, TA.X);
+  detailX.querySelector('[data-act="fix-hollow"]').click();
+  assert.match(detailX.querySelector('[data-act="issue-body"]').value, /HOLLOW: judge_x \| no-assert \| judge found it/,
+    'outside-draw hollowOf() fallback reads the qualifying judge hollow case');
+  assert.equal(TA.open(w, MERGE).querySelector('[data-act="fix-hollow"]'), null,
+    'MERGE cleared by hollow: [] does not offer Fix hollow cases');
+});
+
+// Bug it catches: non-table Tests views (map, patterns, reset, history) ran countsOf(files) and marks() across all active
+// test files on every draw even though only File Explorer displays counts or uses S.filter.
+test('Non-table Tests views: skip countsOf(files) on map, patterns, reset and history, and normalize filter on Explorer', () => {
+  const d = snap(), { files, reads, reset } = trackMarks(d);
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  files.forEach((f) => assert.equal(reads.get(f.file), 0, `map view computed marks() ${reads.get(f.file)} times for ${f.file}`));
+
+  for (const sub of ['patterns', 'reset', 'history']) {
+    reset();
+    w.document.querySelector(`#subribbon [data-sub="${sub}"]`).click();
+    files.forEach((f) => assert.equal(reads.get(f.file), 0, `${sub} view computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  }
+
+  // Switching to Explorer computes marks() once per file and enables filtering.
+  reset();
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `explorer view computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  tp(w).querySelector('[data-filter="slower"]').click();
+  assert.equal(tp(w).querySelector('[data-filter="slower"]').getAttribute('aria-pressed'), 'true');
+
+  // On a non-table view, a snapshot update where no file is slower skips countsOf(files); returning to Explorer resets S.filter.
+  w.document.querySelector('#subribbon [data-sub="map"]').click();
+  reset();
+  d.panels.tests.data.tests.files.forEach((f) => { f.slower = false; });
+  next(w, d);
+  files.forEach((f) => assert.equal(reads.get(f.file), 0, `map refresh computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  assert.equal(tp(w).querySelector('[data-filter="all"]').getAttribute('aria-pressed'), 'true',
+    'returning to Explorer normalizes stale S.filter back to all');
+});
+
+// Bug it catches: expanded test rows eagerly constructed all 4 tab panes (overview, timeline, judge, mutation) even though
+// 3 panes were hidden, or broke Timeline (N) counts, ARIA bindings, arrow-key navigation, drafts, or scroll restoration.
+test('Expanded row tabs: lazily constructs only the active pane while preserving counts, ARIA, keyboard nav, drafts and scroll', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap({ acts: [
+    TA.rec({ id: TA.ID1, action: 'judge', file: MERGE, state: 'done', start: at(2), end: at(1), verdict: 'speed up',
+      causes: [{ case: 'mergeclean', kind: 'setup', reason: 'clones repo each time' }],
+      text: 'Slow setup.\nVERDICT: speed up' }),
+  ] });
+  const mf = d.panels.tests.data.tests.files.find((f) => f.file === MERGE);
+  mf.optimize = [{ issue: 480, url: `${P}/480`, state: 'open', time: at(4) }];
+  mf.mutation = { state: 'done', at: at(5), sha: 'abc1234', killed: 2, of: 3,
+    survived: [{ source: 'conveyor/lib/merge.sh', line: 42, kind: 'branch', before: 'if a', after: 'if b' }] };
+  d.panels.tests.data.tests.edits = [
+    { file: MERGE, card: 'c-1', issue: 481, time: at(3), removedAsserts: 1, changedExpected: 0, skipsAdded: 0, timeoutsRaised: 0, casesDeleted: 0 },
+  ];
+  // Expected Timeline count: mf.runs.length + 1 optimize + 1 edit + 1 done judge.
+  const expectedTl = mf.runs.length + 3;
+
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const detail = TA.open(w, MERGE);
+  const pane = (k) => detail.querySelector(`[data-pane="${k}"]`);
+  const tab = (k) => detail.querySelector(`[data-act="tab-${k}"]`);
+  const assertOnlyActive = (active) => {
+    assert.equal(tab('timeline').textContent, `Timeline (${expectedTl})`, `Timeline count on ${active} tab`);
+    for (const k of ['overview', 'timeline', 'judge', 'mutation']) {
+      const p = pane(k), t = tab(k);
+      assert.ok(p && t, `pane and tab exist for ${k}`);
+      assert.equal(p.getAttribute('role'), 'tabpanel');
+      assert.equal(p.getAttribute('aria-labelledby'), t.id);
+      assert.equal(t.getAttribute('aria-controls'), p.id);
+      assert.equal(t.getAttribute('aria-selected'), String(k === active));
+      assert.equal(p.hidden, k !== active, `pane ${k} hidden state when ${active} is active`);
+      if (k === active) assert.ok(p.childNodes.length > 0, `active pane ${k} is populated`);
+      else assert.equal(p.childNodes.length, 0, `inactive pane ${k} stays empty when ${active} is active`);
+    }
+  };
+
+  // Initial Overview tab: only overview is constructed; open Optimize draft and edit it.
+  assertOnlyActive('overview');
+  assert.ok(pane('overview').querySelector('.tests-overview'));
+  detail.querySelector('[data-act="optimize"]').click();
+  type(detail.querySelector('[data-act="issue-body"]'), 'Edited custom draft body');
+
+  // Click Judge tab: Judge pane builds; overview/timeline/mutation are empty; scroll position survives refresh.
+  tab('judge').click();
+  assertOnlyActive('judge');
+  assert.match(pane('judge').textContent, /Verdict:.*speed up/);
+  assert.ok(pane('judge').querySelector('.tests-causes'), 'Judge tab renders failure causes when active');
+  pane('judge').scrollTop = 95;
+  next(w, d);
+  assert.equal(pane('judge').scrollTop, 95, 'active pane scrollTop is restored across refresh');
+
+  // ArrowRight from Judge tab moves to Mutation tab and lazily builds it.
+  tab('judge').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assertOnlyActive('mutation');
+  assert.ok(pane('mutation').querySelector('.tests-survivor'), 'Mutation tab renders survivors when active');
+
+  // ArrowLeft twice moves to Timeline tab and builds all events.
+  tab('mutation').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  tab('judge').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  assertOnlyActive('timeline');
+  assert.equal(pane('timeline').querySelectorAll('.tests-tl-item').length, expectedTl, 'Timeline renders all events when active');
+
+  // ArrowLeft back to Overview rebuilds overview and preserves the edited Optimize draft.
+  tab('timeline').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  assertOnlyActive('overview');
+  assert.equal(detail.querySelector('[data-act="issue-body"]').value, 'Edited custom draft body',
+    'Optimize draft body survives switching away from Overview and back');
+});

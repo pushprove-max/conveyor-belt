@@ -407,9 +407,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   if (channel) w.BroadcastChannel = channel;
   // The viewport is `width` wide: a max-width query matches at or under it.
   w.matchMedia = (q) => ({ matches: (reducedMotion && /prefers-reduced-motion: reduce/.test(q)) || mediaMatches(q, width), addEventListener() {} });
-  // jsdom's page is hidden (it is not drawn): the fake page is in view unless the test hides it (seen(w, false)).
-  w.pageHidden = false;
-  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.pageHidden });
+  pageVisibility(w);
   w.intervals = [];
   w.setInterval =(fn, ms) => { w.intervals.push({ fn, ms }); return w.intervals.length; };
   // A timer runs when the test says so (`later`, `advance`), never on its own. at: the page's clock when it falls due.
@@ -672,6 +670,11 @@ export const newCopy = (w) => {
   refresh(w);
   beat('v2');
 };
+// jsdom's page is hidden (it is not drawn): the fake page is in view unless the test hides it (seen(w, false)).
+export function pageVisibility(w) {
+  w.pageHidden = false;
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.pageHidden });
+}
 // seen(w, on): the page's tab is put in view (true) or in the background (false), as the browser tells the page.
 export function seen(w, on) { w.pageHidden = !on; w.document.dispatchEvent(new w.Event('visibilitychange')); }
 export function later(w) { for (const t of w.timeouts.splice(0)) t.fn(); }
