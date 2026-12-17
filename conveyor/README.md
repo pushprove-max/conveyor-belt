@@ -3208,7 +3208,9 @@ list item of the core card rules, `.conveyor/card-rules.md` and the area rule fi
 brief, `cardrules()` matches each glob in `areas` against paths named in the issue's title or body as written or by
 their trailing path segments via `cardrulestail()`, adding each matching rule file once in pack order). An area rule
 file is compared only with a card whose target is that file, or whose `PROOF` commit changed a file of that area. A
-`RULE-AUDIT` card, a card with no `RULE` line and a `RULE` of fewer than 5 content words are not compared. The share is
+`RULE-AUDIT` card, a card with no `RULE` line and a `RULE` of fewer than 5 content words are not compared. Content words
+leave out common stop words, keep "not", "never" and "without", cut plural and tense endings and a trailing "e", and
+count each different word once. The share is
 the `RULE`'s content words that the paragraph also has, of all the `RULE`'s content words. When the best share is 0.6
 (`SIMILAR` in `commitaudit.py`) or more, the card gets a note: `Similar to a rule you have, in <file>: <the first 100
 characters of the rule>`. When that cut ends in a code span, the note stops before the span. The note of a `LINT`, `TEST-INVARIANT` or `REFACTOR` card also says to tell in the card's

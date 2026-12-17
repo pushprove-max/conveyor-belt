@@ -218,7 +218,7 @@
   // The lanes the cards on the belt hold (lanesHeld, from 1), as indexes.
   const busyNow = () => new Set(list(S.d.lanesHeld).filter((n) => Number.isInteger(n) && n >= 1).map((n) => n - 1));
   // How many cards the pick may start now at cap cards at once: the cap less the cards on the belt counted against it
-  // (building: a card that lands is not, as the loop's offcap(), though it keeps its lane in lanesHeld), as the pick
+  // (building: a card in its land step that is not waiting is not counted, as in the loop's offcap(), though it keeps its lane in lanesHeld), as the pick
   // starts a card only below the cap; with no count in the snapshot, less the lanes held (busy).
   const slotsNow = (cap, busy) => Math.max(0, Math.max(cap, 1) - (Number.isInteger(S.d.building) ? S.d.building : busy.size));
   // The idle line of lane i when flow starts no card on it: it runs a card now (busy), else the belt is full (no slots,

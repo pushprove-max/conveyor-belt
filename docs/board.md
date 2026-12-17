@@ -724,7 +724,7 @@ On the right of the strip:
   Lanes**, a card on the belt by its label on the Board (its `#` number, or a name such as **Main is red** for a card
   with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
   action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
-  any place on the page.
+  any place on the page, unless a busy modal such as Bulk Optimize while filing is open.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
@@ -1422,7 +1422,7 @@ The Board records each successful action in the ruling log.
   for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
   Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
   and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
-  the Board shows. They are greyed while a push of that project is under way. Click one, then click again. The
+  the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again. The
   Next step names only the buttons that can work now. The answer shows under the buttons. When no card that landed
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
@@ -1839,7 +1839,8 @@ one control, and the value in force is the selected part.
      lane runs its kind)**. A part with no card is not shown. A part whose cards are all past the cards listed shows its
      first card. Chips above the parts count the cards of each part, such
      as `1 starts now`, `2 waits for slot` and `1 stays in queue`. No more cards start than Cards at once less the cards
-     on the belt. A card in its land step does not count, but it keeps its lane. When you lower Cards at once below the
+     on the belt. A card in its land step does not count while it is actively landing, though it keeps its lane. A landing
+     card that is waiting on main or another card still counts. When you lower Cards at once below the
      cards on the belt, a free lane that would start a queued card says that the belt is full.
    - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
@@ -1978,7 +1979,10 @@ again once the Board shows the new pins. **Undo** of one of these, or of **Order
 pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
 **Order first** of an issue that is already first and that you do not hold changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
 While a change is sending, the Board and the Rules panels turn off their buttons for that project only: pick another
-project to change it at the same time. An answer, a refusal or a failure that comes after you picked another project
+project to change it at the same time. A queue order or **Unpin** also waits while another Board or Rules change is
+still pending for that same project, and shows "Wait: the build machine did not answer the last change yet." until
+that change finishes. A pending change in another project does not block it. An answer, a refusal or a failure that
+comes after you picked another project
 does not replace the line of the project on screen while that line has an **Undo** or a change of its own is sending.
 
 **Order first** also queues each selected issue that only your hold keeps back, as **Queue** does. Conveyor does not
@@ -2769,9 +2773,10 @@ Until then, the run button and **Release** stay disabled, and **Release** says "
 
 `release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
 When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
-the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
-`release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
-line, and what it found. When the project is on GitHub, the file and line is a link to that line in the commit of the
+the tag and the commit of the scan and how many warnings it found. Under that, it lists the warnings in `items` of
+`release/run.json` (at most 20). The record keeps any further warnings in `more`. For each listed warning, the box
+shows its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and line, and what it
+found. When the project is on GitHub, the file and line is a link to that line in the commit of the
 scan, so the link still finds the line after it moves on the main branch. When the scan found more warnings than the box lists, the last line says how many it does not
 list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
 it.
@@ -3072,8 +3077,9 @@ cards. Each card has a checkbox, the commits that prove it (each a link to the c
 origin is on GitHub), its text, and a fold where you can edit its title and text. Each card can have a line
 `RULE: <one sentence>`: what the card makes sessions do or not do. The scan compares that sentence with each paragraph
 and list item of your rule files: the core card rules, your project's card rules, and an area rule file when the
-card's target is that file or a proof commit changed a file of that area. The scan counts content words: each
-different word once, with common words such as "the" and "a" left out, and "not", "never" and "without" kept. When 60%
+card's target is that file or a proof commit changed a file of that area. The scan counts content words. It leaves out
+common words such as "the" and "a", keeps "not", "never" and "without", cuts plural and tense endings (and a trailing
+"e") so forms such as "write" and "writing" count as one word, and counts each different word once. When 60%
 or more of the sentence's content words are in one rule, the card shows a note under its title:
 `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
@@ -3532,7 +3538,8 @@ you can edit, and "File N issues" files them. Remove takes one issue out, and N 
 figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
 and says why: if other issues remain, click it again to file them. Cancel files nothing. On the Control Tower v2 page, these issues show
 in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
-files the issues, the window shows a bar, and its buttons, Close and Esc do not work until the build machine replies. When you click an action, the bar shows a bar and
+files the issues, the window shows a bar, and its buttons, Close, Esc and the command palette (`⌘K` or `Ctrl+K`) do
+not work until the build machine replies. When you click an action, the bar shows a bar and
 "sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
@@ -3641,8 +3648,9 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 
 The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
-started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
-kind, its pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
+started and how many warnings the scan found. Under that, a table lists the warnings in `items` of `release/run.json`
+(at most 20). The record keeps any further warnings in `more`. For each listed warning, the table shows its kind, its
+pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
 in the table has a severity, and a warning with none shows a dash in it. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
@@ -3672,13 +3680,14 @@ an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismi
 row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
 warning has no line, so it has no **Dismiss**. Under the table, **N dismissed ›** lists the dismissed warnings, each
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
-table. When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
+table until the next refresh shows the updated record (when more than 20 active warnings remain, a kept warning past
+the first 20 moves into `more` and counts under the last line instead of the table). When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
 sends the commit and the tag of the scan the page shows, so the build machine refuses it once a scan of another
 commit or tag has run: reload and check the warning again. A dismiss of a warning that is already dismissed is refused too, so it never replaces the
 reason given first. A dismiss or a keep also moves the warning in the last scan's record, so every tab shows it once
 the Board refreshes. A page keeps showing its own dismiss or keep until a refresh shows it too, or shows a later dismiss
 or keep from another tab; after that, the table
-shows what the last scan's record holds, so a keep from another tab, or a new scan, shows on this page as well.
+shows what `items` in the last scan's record holds, so a keep from another tab, or a new scan, shows on this page as well.
 
 On a phone (700 px wide or less), each warning is a stacked row: the check box, the kind, the Id and the severity, then the file and
 line, then what it found, then **Dismiss**. The Id is a chip that never breaks inside its word.
@@ -4048,9 +4057,10 @@ With no entry, the tab says what the list is for.
   or "Check: unsure" with the date of the check.
   An entry that a fix run left open has the chip **Still open**, with "not a comment job" when its fix needs a code
   change. An entry that a fix run fixed shows in the dropped entries with **Landed · Haiku, judged** or **Landed ·
-  fixed by Opus**, an entry whose change main held already (the run landed no commit for it) with **Already on
-  main**, and an entry already fixed with **Already fixed · dropped** and **Opus agreed**. After a later run,
-  such an entry shows only **Landed**. When the judge
+  fixed by Opus**. An entry whose change main held already (the run landed no commit for it) shows **Already on
+  main**, and an entry already fixed shows **Already fixed · dropped** and **Opus agreed**. After a later run replaces
+  the run's result lines, a landed entry shows only **Landed**, an **Already on main** entry keeps **Already on main**,
+  and a stale entry keeps **Already fixed · dropped** without the second model's chip. When the judge
   gave a grade other than correct, a chip gives it, such as **Judge: not true**. Under a landed entry, **Was** gives
   the comment lines before the change, struck through, and **Now** gives them after it.
 - **Detail panel**: click a list row to show it beside the list. Rows under the **Moved up to harm** tile and rows in

@@ -22,7 +22,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    `conveyor.sh heals docs <area>`, or the loop files them while the rule `rules.docsweeps` is on
    ([Harm or self-heals](cards.md#harm-or-self-heals)). Then it scans the changes since the last tag for known bug
    patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
-   `release/run.json` in the cards folder, with at most 20 items. The Board's Release panel lists them above
+   `release/run.json` in the cards folder, with the first 20 in `items` and the rest in `more`. The Board's Release panel lists `items` above
    **Release** ([The Board](board.md#release)). Two of the patterns read only shell code. `raw-realpath` warns
    of the shell command `realpath` in a shell script, outside Conveyor's own portable helpers. It leaves out
    Python's `os.path.realpath`, a word such as `p_realpath`, `realpath` in quoted text (not in a `$(...)` inside

@@ -625,8 +625,9 @@ Tests:
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
   them. Each card can have a `RULE: <one sentence>` line: what the card makes sessions do or not do. The scan
   compares it with each paragraph and list item of the core card rules, the project's card rules, and an area rule
-  file when the card's target is that file or a proof commit changed a file of that area. It counts content words:
-  each different word once, with common words such as "the" and "a" left out, and "not", "never" and "without" kept.
+  file when the card's target is that file or a proof commit changed a file of that area. It counts content words. It
+  leaves out common words such as "the" and "a", keeps "not", "never" and "without", cuts plural and tense endings (and
+  a trailing "e") so forms such as "write" and "writing" count as one word, and counts each different word once.
   A card whose sentence has 60% or more of its content words in one rule gets a note:
   `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
   `REFACTOR` card, the note asks you to say in the card's text if the check replaces that rule. The note changes no
@@ -1414,7 +1415,8 @@ GitHub and releases:
   `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
-  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
+  scan's record in `release/run.json`. `dismiss` moves it to `dismissedItems` with its reason, and `keep` moves it back
+  to the active warnings (`items` for the first 20, and `more` for the rest). A
   dismissal covers each line of that file with the same pattern id and text, so these lines move with it. A scan
   record that an older Conveyor saved keeps only the count of the warnings past its first 20 `items`. On such a
   record, each exits 2 and writes nothing: run the diff scan again, then try again.
