@@ -99,6 +99,7 @@ await plugin.setup({signal:AbortSignal.abort(), event:{subscribe}, session:{hook
             if agy:
                 expected[event] = [{"matcher": "*", "hooks": handlers}] if event.endswith("ToolUse") else handlers
             else:
-                expected[event] = [{"matcher": "^Bash$", "hooks": handlers} if event == "PreToolUse" else {"hooks": handlers}]
+                expected[event] = [{"matcher": "^(Bash|Edit|Write|MultiEdit|apply_patch)$", "hooks": handlers}
+                                   if event == "PreToolUse" else {"hooks": handlers}]
         self.assertEqual(json.loads(path.read_text()), {("conveyor" if agy else "hooks"): expected})
         return commands

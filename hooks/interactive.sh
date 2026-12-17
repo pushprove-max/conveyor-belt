@@ -44,6 +44,86 @@ check() (
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 
+# Run shared PreToolUse guards from hooks/hooks.json matching <tool_name> (excluding filing-hook.sh) via guard.sh.
+# Exit 1 with the refusal reason on stdout when denied or a blocking guard fails; exit 0 when allowed (stdout carries
+# updatedInput JSON only when a guard rewrote tool_input).
+run_shared_guards() (
+  local tool=$1 payload=${2:-$hook} root hooks_file guard_sh dir settings err out rc
+  case $tool in
+    Bash | Edit | Write | MultiEdit) ;;
+    *) return 0 ;;
+  esac
+  root=$(cd "$here/../.." && pwd -P) || {
+    printf '%s\n' "conveyor: cannot resolve plugin root for shared guards: call refused"
+    return 1
+  }
+  hooks_file=$root/hooks/hooks.json
+  guard_sh=$root/conveyor/opencode/guard.sh
+  if [ ! -f "$hooks_file" ] || [ ! -r "$hooks_file" ]; then
+    printf '%s\n' "conveyor: cannot read shared guards from $hooks_file: call refused"
+    return 1
+  fi
+  if [ ! -f "$guard_sh" ] || [ ! -r "$guard_sh" ]; then
+    printf '%s\n' "conveyor: cannot read shared guard runner $guard_sh: call refused"
+    return 1
+  fi
+  payload=$(jq -ce --arg t "$tool" 'objects | .hook_event_name = "PreToolUse" | .tool_name = $t' <<<"$payload" 2>/dev/null) || {
+    printf '%s\n' "conveyor: invalid PreToolUse hook payload for $tool: call refused"
+    return 1
+  }
+  dir=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || dir=$main
+  if [ ! -f "$dir/.conveyor/project.json" ] && [ "$(git -C "$dir" config --worktree --get protocol.allow 2>/dev/null)" != never ]; then
+    dir=$main
+  fi
+  settings=$(mktemp) || {
+    printf '%s\n' "conveyor: cannot create temporary file for shared guards: call refused"
+    return 1
+  }
+  err=$(mktemp) || {
+    rm -f "$settings"
+    printf '%s\n' "conveyor: cannot create temporary file for shared guards: call refused"
+    return 1
+  }
+  trap 'rm -f "$settings" "$err"' EXIT
+  if ! jq -c '
+    if (type != "object") or (.hooks | type != "object") or (.hooks.PreToolUse | type != "array") then
+      error("invalid PreToolUse list")
+    else
+      {hooks: {PreToolUse: [
+        .hooks.PreToolUse[]
+        | if (type != "object") or (.hooks | type != "array") then error("invalid PreToolUse entry")
+          else .hooks |= map(
+            if (type != "object") or ((.type | type) != "string") then error("invalid hook entry")
+            elif .type != "command" then empty
+            elif ((.command | type) != "string") then error("invalid hook command")
+            elif (.command | contains("conveyor/foreman/filing-hook.sh")) then empty
+            else .
+            end)
+          end
+      ]}}
+    end' "$hooks_file" >"$settings" 2>"$err"; then
+    out=$(tail -c 400 "$err")
+    printf '%s\n' "conveyor: cannot read PreToolUse guards from $hooks_file (${out:-invalid JSON}): call refused"
+    return 1
+  fi
+  rc=0
+  out=$(CLAUDE_PLUGIN_ROOT=$root CONVEYOR_PROJECT_DIR=$dir CLAUDE_PROJECT_DIR=$dir CONVEYOR_HOOK=1 \
+    bash "$guard_sh" "$settings" <<<"$payload" 2>"$err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    out=$(cat "$err")
+    [ -n "${out//[[:space:]]/}" ] || out="conveyor: shared guard refused this call (exit $rc)."
+    printf '%s\n' "$out"
+    return 1
+  fi
+  if [ -n "$out" ]; then
+    jq -ce '.updatedInput | objects' <<<"$out" 2>/dev/null || {
+      printf '%s\n' "conveyor: shared guard rewrote the call and the rewrite cannot be read: call refused"
+      return 1
+    }
+  fi
+  return 0
+)
+
 # A Stop waiter relays its own wakes.
 drain() (
   local pid owner name

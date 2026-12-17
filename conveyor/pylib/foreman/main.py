@@ -247,8 +247,16 @@ def _codex_entries(config, launcher):
         command = f"{shlex.quote(launcher)} {event}"
         entry = {"hooks": [{"type": "command", "timeout": 30, "command": command}]}
         if event == "PreToolUse":
-            entry["matcher"] = "^Bash$"
-        if entry not in entries:
+            entry["matcher"] = "^(Bash|Edit|Write|MultiEdit|apply_patch)$"
+            legacy = {"matcher": "^Bash$", "hooks": entry["hooks"]}
+            if entry in entries:
+                entries[:] = [group for group in entries if group != legacy]
+            elif legacy in entries:
+                entries[entries.index(legacy)] = entry
+                entries[:] = [group for group in entries if group != legacy]
+            else:
+                entries.append(entry)
+        elif entry not in entries:
             entries.append(entry)
     return True
 

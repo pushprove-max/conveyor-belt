@@ -48,6 +48,11 @@ and `git commit -am "message"`.
 The hook checks the command you enter. It cannot see inside scripts or expand Git aliases.
 If it cannot tell where a `cd` or `git -C` leads, it treats the folder as a possible Fast lane.
 
+Interactive Claude Code, Codex and Antigravity sessions run the same shared Bash and file-edit guards from
+`hooks/hooks.json` in Conveyor projects. These guards block destructive Git commands, forbidden shell writes,
+machine-service restarts, unreviewed deploys, unapproved dependency additions and unlogged ruling citations.
+Read-only tools skip these guards.
+
 ## When a lane moves to main
 
 When a Claude session starts in a lane, the lane gets the project's main from origin first. A session that goes on after a

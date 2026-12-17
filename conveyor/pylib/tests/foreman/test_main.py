@@ -486,8 +486,18 @@ class SubagentModel(unittest.TestCase):
         for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"):
             entry = {"hooks": [{"type": "command", "command": f"{launcher} {event}", "timeout": 30}]}
             if event == "PreToolUse":
-                entry["matcher"] = "^Bash$"
+                entry["matcher"] = "^(Bash|Edit|Write|MultiEdit|apply_patch)$"
             self.assertEqual(config["hooks"][event], [other, entry] if event == "Stop" else [entry])
+        # Bug caught (#3677 E1): re-running setup must upgrade a legacy ^Bash$ PreToolUse entry in place without duplicates.
+        legacy = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": f"{launcher} PreToolUse", "timeout": 30}]}
+        hooks.write_text(json.dumps({"hooks": {"PreToolUse": [other, legacy]}, "keep": True}))
+        self.assertEqual(self.setup(...)[0], 0)
+        upgraded = json.loads(hooks.read_text())["hooks"]["PreToolUse"]
+        self.assertEqual(upgraded, [
+            other,
+            {"matcher": "^(Bash|Edit|Write|MultiEdit|apply_patch)$",
+             "hooks": [{"type": "command", "command": f"{launcher} PreToolUse", "timeout": 30}]},
+        ])
         for bad in ("[]", "{", '{"hooks":{"Stop":{}}}', '{"hooks":{"Stop":[null]}}'):
             hooks.write_text(bad)
             self.assertIn(str(hooks), self.setup(...)[1])

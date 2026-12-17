@@ -142,8 +142,9 @@ even when the session has no Stop hook.
 For an interactive Codex session, run `conveyor.sh setup --foreman` after you install `codex`.
 If `codex` is on your path or `~/.codex` exists, setup adds five hooks to `~/.codex/hooks.json`.
 If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hooks.
-In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
-and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
+In a project with an installed engine, the hooks give Codex the Foreman instructions and start the waiter.
+Before tool calls, they run the shared Bash and file-edit guards from `hooks/hooks.json` and check Bash commands that
+file issues. Say “take on the Foreman role” to claim the session.
 `codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
 Conveyor runs `codex queue --resume` to wake an idle Codex thread.
 Before each wait, the Codex relay checks which version the project uses.
@@ -168,7 +169,8 @@ in the settings file the Foreman names and set `GEMINI_API_KEY`.
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
-check commands that file issues and deliver wakes. Antigravity runs
+run the shared Bash and file-edit guards from `hooks/hooks.json`, check commands that file issues and deliver wakes.
+Antigravity runs
 `conveyor.sh foreman wait --session <id>` in the background. You can keep typing.
 When work arrives, the command prints the wake and ends. The live chat streams the reply
 and shows its usual pickers. An idle server restart can stop the wait. Send a prompt in the
