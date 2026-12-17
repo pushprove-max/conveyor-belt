@@ -115,8 +115,10 @@
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
   when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
-  you held the issue yourself or the retry has `--no-decision`. It also releases that hold when a retry by an older
-  version of Conveyor gave the card back and left the issue held. If the issue
+  you held the issue yourself or the retry has `--no-decision`. For a hold made by an older version of Conveyor, a hold
+  recorded within 10 minutes of the block (including one added on top of the question's hold) is released too, because
+  that version kept no separate record of it. An independent hold added later stays held. It also releases the question's
+  hold when a retry by an older version of Conveyor gave the card back and left the issue held. If the issue
   has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
@@ -737,8 +739,9 @@ Tests:
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
   to a visible change or to a lint policy change. It adds the line, `Visible change approved: ...` or `Visible change declined: ...`, to the
-  card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
-  shuts it (Decline). For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
+  card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) if it still
+  waits for your yes, or shuts it (Decline). If you shut the card while the line is written, the approval line stays
+  saved and the card is not given back. For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
   refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
   takes the commit messages of the branch's tip now. When the branch is gone, the card's text takes no commit messages.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`

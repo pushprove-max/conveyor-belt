@@ -435,7 +435,10 @@ see only that project. It shows:
   that answer, the release does not show as yours. When the Foreman, the standing kind `review-retry` or auto retries
   the card of a held issue, the card goes back, but the issue stays held until you release it. One hold is not
   yours: Conveyor holds an issue when its card stops on a question to you. After you answer in the issue, such a retry
-  releases that hold too, unless you held the issue yourself or the retry has `--no-decision`. To see who or what took a hold off, look in
+  releases that hold too, unless you held the issue yourself or the retry has `--no-decision`. For a hold made by an
+  older version of Conveyor, a hold recorded within 10 minutes of the block (including one added on top of the question's
+  hold) is released too, because that version kept no separate record of it. An independent hold added later stays held.
+  To see who or what took a hold off, look in
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.

@@ -5,8 +5,10 @@ sends it to a fix session and then to review again. A card that needs a person s
 its work kept, until you retry or close it.
 
 A card that is blocked with its work kept also shows as an open decision on the Board, once. The recommended option is
-"Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. Only your own answer releases a held issue:
-your answer on the Board, or one given with `decision.sh answer <id> <answer> --by owner`. When auto or the Foreman gives the answer, a held issue stays held until you release it, except for the hold of a card's question that you answered in the issue (see below). "Fresh retry" gives it back
+"Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. For a held issue, your own
+answer on the Board or with `decision.sh answer <id> <answer> --by owner` releases the hold. When auto or the Foreman
+gives the answer, a held issue stays held until you release it, with one exception: Conveyor releases the hold it
+placed for a card's question after you answer in the issue (see below). "Fresh retry" gives it back
 as `retry <issue> --fresh` does, and the next card builds from nothing. "Leave it held" changes nothing.
 The loop looks for answers after each wait of the `tunables.idle` setting in the pack, and acts on an answer then. If you
 retry or shut the card by hand first, the loop closes the decision and takes no step.
@@ -15,7 +17,9 @@ A main-red fix card is not put as a decision.
 A card that stops for your yes, to a lint policy change or to a visible change, also shows as an open decision, once.
 The question names the kind first, then the files or the change. The recommended option is "Approve and retry": the
 loop does what **Approve** on the Board does. It adds the line `Visible change approved:` and the change to the
-card's GitHub issue, or to the card when it has no issue, then gives the card back. "Leave it held" changes nothing.
+card's GitHub issue, or to the card when it has no issue, then gives the card back if it still waits for your yes. If
+the card is shut, given back or landed while the approval line is written, the approval line stays saved and the card
+is not given back. "Leave it held" changes nothing.
 If you approve, retry or shut the card first, the loop closes the decision and takes no step.
 
 When the nightly whole test files an issue for a test that fails on main and the issue is held, the held issue also shows
@@ -59,9 +63,11 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
   `Depends on: <card id>`. Each part's brief holds the umbrella issue's current title and body, so a ruling you put
   in the umbrella reaches every part, also after the split. If you released an umbrella that another person wrote,
-  the brief holds the title and text you released, as the umbrella's own card does. If another person wrote the
-  umbrella and Conveyor keeps no text that you released, the brief does not hold the umbrella's text: it says that
-  Conveyor cannot read the umbrella. A part gets this text only from an issue that Conveyor split. If the umbrella is very long, the brief holds its start
+  the brief holds the title and text you released, as the umbrella's own card does. If `conveyor.sh control hold`
+  removes that umbrella's release entry, Conveyor still keeps the saved text. The brief then omits the umbrella's text
+  and says that Conveyor cannot read the umbrella. The same happens if another person wrote the umbrella and Conveyor
+  keeps no saved title and text that you released. A part gets this text
+  only from an issue that Conveyor split. If the umbrella is very long, the brief holds its start
   and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
   Board and Pulse show each as "Split part of #<umbrella>". When the position is known, they show it
   after the issue number, as in "Split part of #3409 (2 of 4)". At the next turn after each part card
@@ -163,9 +169,9 @@ progress for the pack's `tunables.stuck`. A card and its issue each have a limit
 
 Each tool output stays in a session's context, and the session reads it again on each later request. To keep that
 context small, the card settings (`conveyor/card-settings.json`) cut a long Bash output at `BASH_MAX_OUTPUT_LENGTH`
-in their `env`. Their `permissions.deny` rules stop a build or fix session from reading generated files:
+in their `env`. Their `permissions.deny` rules block the `Read` tool from opening generated files:
 `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `poetry.lock`, and `*.min.js`, `*.min.css` and
-`*.map` files. The card rules, which Claude Code, Codex and OpenCode sessions all get, tell a session to put
+`*.map` files. They do not block shell commands run through `Bash`. The card rules, which Claude Code, Codex and OpenCode sessions all get, tell a session to put
 independent reads and searches in one turn and to search before it reads. A file of over 400 lines is read by line
 range. A command's long output goes to a file in the card's briefs folder, and the session reads only the part it
 needs.
@@ -193,8 +199,9 @@ Claude and OpenAI prompt caches match a prompt from its start. So cards with the
 prompt start up to the first area rule file when they have the same setting of the rule Only the Test step runs tests.
 Cards with the lean build start have no area rule file, so with the same setting of that rule they share the same prompt
 start up to the line `Conveyor card`. When that rule changes, the test-run paragraph in the rules changes before that
-line. A new session reads the shared rules from the cache and does not
-write them to it again. A fix that continues its session from the cache gets only its new part, not the
+line. Once an earlier session writes those rules and the cache entry is still warm, a new session reads the shared rules
+from the cache and does not write them again. The first session after a rule change, or after the cache entry expires,
+still writes them. A fix that continues its session from the cache gets only its new part, not the
 card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
 so reviews of cards with the same rules also share the same prompt start up to the end of the rules.
 
@@ -372,10 +379,11 @@ build still fails, the blocked line names the cause in its `class`: `stall`, `ap
 
 A build session can also end with exit 0, an empty reply and no change in the worktree, after it wrote some output
 tokens. It then continues once in the same session in the same way, and the card's line shows `resumedEmpty: true`. A session that ends with a reply, such as
-an `ALREADY-DONE` line, or that left a change, does not continue. When the continued session also ends with no reply
-and no change, the card blocks with this reason: `The build session ended with exit 0 and no reply after <n> turns,
-twice (resumed once).` `<n>` is the turn count of the last session. The card's kept folder holds the output of the two
-sessions.
+an `ALREADY-DONE` line, or that left a change, does not continue. When the continued session also ends with exit 0,
+some output tokens, no reply and no change, the card blocks with this reason: `The build session ended with exit 0 and
+no reply after <n> turns, twice (resumed once).` `<n>` is the turn count of the last session. If the continued session
+ends with 0 output tokens, no reply and no change, Conveyor retries it under the 0-output-token rule below and does
+not block with that reason. The card's kept folder holds the output of the two sessions.
 
 A build session that ends with exit 0, 0 output tokens, an empty reply and no change ran no model turn. A change that
 was already in the worktree before the session, such as a kept patch, counts as no change here. Conveyor tries
@@ -513,8 +521,10 @@ as `conveyor.sh control hold` does, so no retry builds it again. Answer in the i
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
 you, release the issue in **Held**. If the issue was not held before the card blocked, a retry by the Foreman or by
 auto after your answer also releases it. If you held the issue yourself, before or after the block, it stays held
-until you release it. Only an older version of Conveyor is different: it kept no record of a hold you added after the block,
-so the retry releases that hold too. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
+until you release it. Only a hold made by an older version of Conveyor is different: it kept no separate record when
+you added a hold on top of the question's hold, so the retry releases a hold recorded within 10 minutes of the block
+(including one added on top of the question's hold). An independent hold added later, after releasing the question's
+hold, stays held. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
 click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
 issue, or a `decide` of the card. The next card's brief shows that answer under `## Owner
@@ -769,7 +779,7 @@ of the belt held does not get released by your "Release it". Needs you asks agai
 it. A follow-up with a `Release fix:` line is held too.
 
 Two answers get no follow-ups: a decision in your own words that starts with `FILE: `, and an option of a question
-that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<number>`,
+that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<sha256>`,
 one for each marked option you choose. It names the card, the question and the option, so that you can file the issue
 yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision, the answer blocks the card, and the
 reason gives the cause first, then the option. For a card that was blocked already, `decide` keeps no decision, gives
@@ -949,7 +959,7 @@ So a change of lint policy needs no yes when the card's issue names the file, or
 `land-branch`. Any other change of lint policy stops the card for your yes.
 
 To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
-then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
+then gives the card back if it still waits for your yes. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). Lint does not run again for that card when main has changed no file that lint reads and no lint
 setting since the lint pass before the stop. A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
@@ -960,9 +970,11 @@ card of the issue adds a visible change, it stops for your yes to that change. T
 need the owner's yes". It waits for your yes when that rule is off too. To say no, hold the issue.
 
 A card with no GitHub issue, such as a Tests page card or a main-red fix card, has no issue to edit or hold. To
-approve it, use Approve on the Board. To say no, use Decline on the Board: the card shuts, and nothing of it lands.
-A reason that you give goes on the card. After Approve, the next card of a main-red fix card is built again, and it
-lands when it makes the same policy change. A different policy change stops for a new yes.
+approve it, use Approve on the Board: it adds the approval line to the card and gives the card back if it still waits
+for your yes. If you shut the card while the approval line is written, the approval line stays saved and the card is
+not given back. To say no, use Decline on the Board: the card shuts, and nothing of it lands.
+A reason that you give goes on the card. After Approve gives the card back, the next card of a main-red fix card is
+built again, and it lands when it makes the same policy change. A different policy change stops for a new yes.
 
 A yes gives a condition in one form only: `condition:`, in any case, with the condition after it, as in
 `Visible change approved: <owner>, <date>; condition: <text>`. **Approve with this condition** on the Board writes
@@ -1134,7 +1146,9 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, unless a follow-up card, a pipeline file or `rules.p2followups=batch` sends
   it to the self-heals list (Harm or self-heals and Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1 other than `docs drift`, or with a finding that comes back, does not end the loop this way: the
-  reasons above apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
+  reasons above apply to it as before, and when none of them holds, it gets a fix round. If the card's work folder is
+  gone when a fix round is due, Conveyor does not start the fix session and blocks the card with a reason that names the
+  missing folder. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up. A fix round also follows for a finding in the card's
   own change that gets its one fix round at the first review (Harm or self-heals, below). A review with a `harm` P2 finding also gets
   one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
@@ -1342,7 +1356,7 @@ them. A later review that rules an entry of a batch card `harm` files no second 
 When the sort moves findings of an audit issue to the self-heals list or the docs list, the issue's body still names them. The card of that issue
 is told that they are out of its scope, also after they expire (below).
 An entry that no batch card holds and that nobody fixes or sees again leaves the self-heals list after the days of the rule
-`healsdays` (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](configuration.md#self-heals-expiry)). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same
+`healsdays` (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](configuration.md#self-heals-expiry)). An entry of effect `harm` does not expire. A parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not expire either. A finding is seen again when the judge rules the same
 finding on a later card (its Proof aside), or rules it `harm` because its Proof names the logs: that starts the days over, and
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
