@@ -184,7 +184,8 @@ the note under **Pause all projects** say what the button does, at each width.
     **Pause and stop** and on the project's row of **Projects and Foremen**. A line under it shows today's spend and the
     limit: "Paused: today's spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules
     tab, or wait for midnight." When some of today's steps have an estimated price, the line shows no spend, because
-    the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
+    the daily limit counts only exact prices. The reason beside it (before the pause line in **Pause and stop**, and under
+    it in **Projects and Foremen**) shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
     When today's spend of every project reaches 90% of the all-projects daily limit, the machine head shows the chip
     **Paused by limit** (hover it for the full words, "Paused by the all-projects daily limit"), the link **Raise or turn off the limit**, which opens
@@ -1214,7 +1215,8 @@ The Board records each successful action in the ruling log.
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
   so it has no Hold button.
-- **Retry fresh and Change Done-when.** A blocked split part ("Split part of #<umbrella>") also has these two.
+- **Retry fresh and Change Done-when.** A blocked split part (`Split part of #<umbrella>`, or
+  `Split part of #<umbrella> (<n> of <of>)` when numbered) also has these two.
   **Retry fresh** asks once, then runs `conveyor.sh retry <card id> --fresh`: a new card builds the part from nothing.
   A part that waits on a sibling part that was shut without landing has no **Retry fresh**. Its **Retry** retries
   that sibling, and the part then waits on the sibling again. When the build machine does not say whether a part
@@ -1556,9 +1558,11 @@ machine. Each other rule shows its default, or the value that the project set. W
 preset holds only one of **Skip Test step at 1 card at once** and **Run tests in the Test step only**, and the other has a value now that the
 engine does not accept with it, the other shows the value that it accepts: **Skip Test step at 1 card at once** Off, or **Run tests in the Test
 step only** Off. Pick a project, and each step shows
-that project's values in place of the defaults. When that project's **Skip Test step at 1 card at once** is On and **Run tests in
-the Test step only** is already On in this project, and the setup does not ask that rule, **Skip Test step at 1 card at once** shows this
-project's value instead. You can change each value. Nothing is saved until you click **Next**
+that project's values in place of the defaults. Conveyor refuses **Run tests in the Test step only** On together with
+**Skip Test step at 1 card at once** On or **Run the Test step** Off. When a copied rule conflicts with a rule already
+set that way in this project and the setup does not ask that other rule, the setup does not copy it: that rule shows
+this project's value or its default instead. When the source project holds both rules of a refused pair and the setup
+asks both, the setup copies neither rule, and each shows this project's value or its default instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default, or the value that this project set. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Auto-pick models by card group**
@@ -1569,7 +1573,7 @@ another build machine, a line in the step says that these rules keep their defau
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
 A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
-of the step that is not set yet to the value shown: the value of the preset or the project picked on Step 0, else its value now in the exception above, else its default, else its value now. A click
+of the step that is not set yet to the value shown: the value of the preset or the project picked on Step 0, else its value now in the exceptions above, else its default, else its value now. A click
 on the selected choice keeps the same value. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge pull request** at a preset's Pack's setting.
@@ -1987,8 +1991,9 @@ the input price. A price shows up to 4 decimal places.
   newest first, then the models that OpenCode can run on the build machine.
 - **Antigravity** lists the Gemini models that antigravity (`agy`) runs. An `agy` model ID that ends in an effort, such
   as `gemini-4-neon-high` or `claude-opus-5-5-high`, has the price of its model, `gemini-4-neon` or `claude-opus-5-5`.
-  When Google changes a model's price on a given day, a step has the price of the day it ran, and the Board shows
-  today's price.
+  A `claude-` model ID with a dot between digits, such as `claude-opus-5.5`, uses the price of its dashed ID,
+  `claude-opus-5-5`. When Google changes a model's price on a given day, a step has the price of the day it ran, and
+  the Board shows today's price.
 - A model ID that card sessions used and that no model or alias prices is a line under **Also ran**, with "No price"
   and its session count. Needs you counts it ([Models](configuration.md#models)). So does a model with no price that a
   seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
@@ -2243,8 +2248,9 @@ the preset.
 
 **Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
-applies all of that preset to that project, as **Apply** does, with its own **Undo**. The row shows the new preset
-when the build machine answers. A later change to that project, such as `conveyor.sh preset undo`, shows at the next
+applies that preset to that project with none of its rows cleared, and with its own **Undo**. As with **Apply**, the
+build machine still keeps any rule it cannot change, such as a refused test-rule pair or a seat whose CLI is not
+installed. The row shows the new preset when the build machine answers. A later change to that project, such as `conveyor.sh preset undo`, shows at the next
 refresh.
 
 The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. Each group name shows how many of its rules are in the preset. Click a group name to close or open its rules. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. The control of a rule that is not in the preset is off: select **In preset** first. A line under the name shows the preset that it is
@@ -2366,12 +2372,15 @@ that the umbrella's hold held: it prints one line for each slice with its card i
 and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. The umbrella is
 in **Split into parts**. **All open issues** shows the same state. If you held it before the split, it keeps your hold too. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
-when you shut one.
+when you shut one. If a slice's landed commit is not on the default branch (`defaultBranch` in `.conveyor/project.json`),
+the Board can still show that line, while the loop keeps the umbrella open and names the umbrella and that slice in its
+log as not landed.
 
 In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
 Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
-each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
+each waiting GitHub issue that nothing else holds or skips has **Queue anyway**, which asks once and then sends `control force`.
+Waiting cards with no GitHub issue have no **Queue anyway**.
 
 Each card in the Held and Queue columns has **Depends on…**: type or pick open issues, or remove one (×). The host
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
@@ -2605,9 +2614,11 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    the card and shows **Stop**.
 2. **Full suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
-   commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
-   suite's status could not be posted. **Stop** still shows, and stops
-   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
+   commit, and its failed test files, and says that the run makes the coverage map. This is also true while the map runs
+   after the suite's status could not be posted. **Stop** still shows, and stops only the map. **Release** and **Release
+   anyway** wait until the map is made. Once the map ends or stops, the suite's result stays, except when the suite's
+   status could not be posted: then the run ends refused, the failure reason shows under Full suite, and **Release**
+   does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
    the suite that passed or failed before shows this bar too, from that suite's log, and runs no test file. A red
    count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
@@ -2754,7 +2765,8 @@ When a card lands while the suite runs, the status stays Suite running, and the 
 two buttons stay disabled until the suite ends. Then the status is Main moved since the suite, and the button is **Run again
 on the new main**. The run does not start again by itself.
 
-**Show N changes** opens the changes on `main` since the tag, newest first, 10 at a time. Each change is one line: the
+**Show N changes** opens up to the 50 newest changes on `main` since the tag, newest first, 10 at a time. When there are
+more than 50, a line at the end says how many older changes are not listed. Each change is one line: the
 issue number, as a link, and the issue title.
 
 ## Card steps
