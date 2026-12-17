@@ -4079,10 +4079,13 @@ a fresh session and asks you whether to take over. The default is **Leave it**.
 In an interactive Antigravity chat, the Foreman runs `conveyor.sh foreman wait --session <id>`
 with `run_command`, `IsDaemon: true` and `WaitMsBeforeAsync: 500`. One wait serves the current
 claim. It checks in every 15 seconds and prints only the pending work before it exits.
-While the wait checks in, monitoring stays active without new user input. After 60 seconds
-without a check, the watchers keep saving wakes for another 90 minutes, unless four hours
-have passed without new user input. A takeover or `/conveyor-belt:foreman off` ends the old
-wait at once. Saved wakes survive both.
+While the wait checks in, monitoring stays active without new user input. New user input
+starts or resets a four-hour activity clock. Before the lease expires, any tool call or
+settled wake also resets it. When the wait ends to deliver a wake, monitoring stays open
+for 15 minutes even after that four-hour clock runs out. Otherwise, after 60 seconds
+without a check, the watchers keep saving wakes for another 90 minutes, unless that
+four-hour clock has run out. A takeover or `/conveyor-belt:foreman off` ends the old wait
+at once. Saved wakes survive both.
 
 `conveyor.sh foreman --cli <name>` selects `codex`, `opencode` or `antigravity` (`agy`) for one launch.
 Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Foreman](../docs/foreman.md)
