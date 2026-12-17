@@ -4065,7 +4065,9 @@ With no entry, the tab says what the list is for.
   the comment lines before the change, struck through, and **Now** gives them after it.
 - **Detail panel**: click a list row to show it beside the list. Rows under the **Moved up to harm** tile and rows in
   **Dropped entries** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
-  list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
+  list, and a panel taller than the window scrolls in itself. In a narrow window or column, clicking a row opens the
+  detail in a drawer over the list. **Back to list** or **Esc** closes it and returns focus to that row without moving
+  your place in the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,

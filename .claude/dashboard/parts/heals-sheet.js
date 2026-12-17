@@ -8,7 +8,7 @@
 // entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
 // queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
 (() => {
-  let S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft;
+  let S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl;
   const OV = () => window.CT_OVERLAYS;
   // The drawer that holds the sheet on Control Tower v2 (index.html), made at its first open; null before it.
   let drawer = null;
@@ -52,7 +52,6 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
-  const liveCtl = (el) => Boolean(el) && el.isConnected && !el.disabled && !el.closest('[hidden]');
   // The control on the page that opens sheet sh: its area's Review batch or File docs sweep card, read when the drawer
   // closes (the page may have drawn it again). If the original area has no entries left (after a reload or another
   // filing), fall back to another visible area button of the same project (preferring an area still in the sheet), then
@@ -109,21 +108,10 @@
   // it would hold none of its entries in place of the list of the project picked.
   const unshown = () => Boolean(S.sheet && S.m && !S.m.lists.some((x) => x.repo === S.sheet.repo));
   const hide = () => { if (drawer && OV() && OV().shows(drawer)) OV().close(true); };
-  // The list's scroll as the drawer opens (the window's and each scrolled box the page is in), put back as it closes:
-  // a wheel on the backdrop, or a focus that goes back to the opener, must not leave the list somewhere else.
-  let held = null;
-  function hold() {
-    const els = [];
-    for (let e = S.el; e; e = e.parentElement) if (e.scrollTop) els.push([e, e.scrollTop]);
-    held = { x: window.scrollX, y: window.scrollY, els };
-  }
-  function putBack() {
-    const was = held;
-    held = null;
-    if (!was) return;
-    if (window.scrollX !== was.x || window.scrollY !== was.y) window.scrollTo(was.x, was.y);
-    was.els.forEach(([e, top]) => { if (e.isConnected) e.scrollTop = top; });
-  }
+  // The list's scroll as the drawer opens, put back as it closes (holdScroll, parts/heals-page.js).
+  let restoreScroll = null;
+  function hold() { restoreScroll = holdScroll(); }
+  function putBack() { const fn = restoreScroll; restoreScroll = null; if (fn) fn(); }
   // The drawer, made once: a close of the slot (Esc, another overlay, a destination) ends the sheet too.
   function drawerOf() {
     if (drawer) return drawer;
@@ -427,7 +415,7 @@
     ctx.redraw();
   }
   window.DASH_APP.part('heals-sheet', (shared) => {
-    ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft } = shared);
+    ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl } = shared);
     // inPlace: the sheet takes the page's place (index.html); end: the sheet ends with the list (the empty state).
     // listNow and judgeFiling: data only, for dashboard-logic.heals-sheet.test.mjs.
     return { drawSheet, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); }, listNow, judgeFiling };

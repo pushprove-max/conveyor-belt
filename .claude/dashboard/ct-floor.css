@@ -424,6 +424,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-note { margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .sh-note:empty { display: none; }
 /* The list takes the room left; the detail panel is 380 to 460 px beside it. */
+.sh-entries { container: sh-entries / inline-size; }
 .sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; }
 .sh-list { min-width: 0; }
 .sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -504,15 +505,24 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-how { padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--info-bg); color: var(--text); font-size: var(--fs-sm); }
 .sh-how .sh-label { color: var(--info); }
 .sh-how ul { display: flex; flex-direction: column; gap: 2px; padding-left: var(--sp-4); list-style: disc; }
-/* At phone, tablet or narrow container width the detail panel stacks under the list (it follows the list in the page),
-   and the check's step cards stack. */
+/* At phone, tablet or narrow container width (or narrowed main column), the detail panel opens in a drawer on row click
+   (the buried inline pane hides on Control Tower v2), and the check's step cards stack. */
 @media (max-width: 900px) {
   .sh-split { grid-template-columns: minmax(0, 1fr); }
   .sh-chk-steps, .sh-chk-steps.sh-fixrun-steps { grid-template-columns: minmax(0, 1fr); }
   .sh-detail { position: static; max-height: none; overflow-y: visible; }
+  .ct .sh-entries .sh-split > .sh-detail { display: none; }
 }
 @container panel-col (max-width: 900px) {
   .sh-split { grid-template-columns: minmax(0, 1fr); }
   .sh-chk-steps, .sh-chk-steps.sh-fixrun-steps { grid-template-columns: minmax(0, 1fr); }
   .sh-detail { position: static; max-height: none; overflow-y: visible; }
+  .ct .sh-entries .sh-split > .sh-detail { display: none; }
 }
+@container sh-entries (max-width: 820px) {
+  .sh-split { grid-template-columns: minmax(0, 1fr); }
+  .sh-detail { position: static; max-height: none; overflow-y: visible; }
+  .ct .sh-entries .sh-split > .sh-detail { display: none; }
+}
+/* Entry detail drawer on stacked/narrow layouts (parts/heals-page.js): sits in #overlay-bg and scrolls inside itself. */
+.sh-detail-drawer > .sh-detail { position: static; max-height: none; overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 0; }

@@ -4,8 +4,8 @@
 // Show picks, the focus after the sheet's Add, and a sheet of a project Show no longer shows. No other file owns these.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
-import { T0, deliver, settle, cases } from './dashboard-view.helpers.mjs';
-import { v2, two, live, snap, coreOf } from './dashboard-view.ct2-helpers.mjs';
+import { T0, deliver, settle, frames, STUB_RO, cases } from './dashboard-view.helpers.mjs';
+import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const HOUR = 3600000;
@@ -315,4 +315,187 @@ test('Dropped entries: harmsOf reads the full dropped list for harm entries beyo
   assert.equal(harmRows.length, 1, 'harm tile filter renders s65 from full dropped list');
   assert.ok(harmRows[0].dataset.key.startsWith('sample:s65|'));
   assert.ok(harmRows[0].querySelector('[data-act="harm-again"]'), 'harm row from beyond page 1 keeps Queue again');
+});
+
+// Bug it catches (#3638): on narrow/stacked viewports (<=900px) clicking a Self-heals row updated a detail pane buried
+// below the list without opening an overlay, or closing lost focus and scroll position, or passive SSE refreshes
+// reopened a closed detail, jumped scroll, or disarmed buttons in an open detail drawer.
+test('Stacked detail: narrow row click opens overlay drawer, Back to list and Escape restore focus and scroll, and passive refreshes stay stable', async () => {
+  const snapWith = (patch = {}) => {
+    const d = two();
+    const es = [ENTRY('sample', 'a1', 'area:board', 2 * HOUR), { ...ENTRY('sample', 'a2', 'area:board', 20 * HOUR), ...patch }, ENTRY('sample', 'a3', 'area:engine', HOUR)];
+    d.panels.declined.data.heals = [LIST('sample', 1, es), LIST('widgetshop', 30, [ENTRY('widgetshop', 'b1', 'area:board', HOUR)])];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals', width: 800 }, snapWith()), doc = w.document;
+  let scrollY = 420;
+  const scrolls = [];
+  Object.defineProperty(w, 'scrollX', { configurable: true, get: () => 0 });
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => scrollY });
+  w.scrollTo = (x, y) => { scrollY = y; scrolls.push([x, y]); };
+
+  const drawer = () => doc.querySelector('.sh-detail-drawer');
+  const openBtn = (id) => doc.querySelector(`.sh-entries button.sh-open[data-focus="open:sample:${id}"]`);
+
+  // Initial load and passive SSE refresh before any click never open the detail drawer or scroll.
+  assert.equal(drawer(), null, 'initial stacked load does not open a detail drawer');
+  snap(w, snapWith({ sightings: 1, seen: new Date(T0 - HOUR).toISOString() }));
+  assert.equal(drawer(), null, 'passive refresh before selection does not open a detail drawer');
+  assert.deepEqual(scrolls, [], 'passive refresh never calls scrollTo');
+
+  // Explicit row click opens the overlay drawer, moves focus to Back to list, and keeps list scroll.
+  openBtn('a2').focus();
+  openBtn('a2').click();
+  assert.ok(drawer() && !drawer().hidden, 'clicking a row in stacked layout opens the detail drawer');
+  assert.equal(drawer().getAttribute('role'), 'dialog');
+  assert.equal(drawer().getAttribute('aria-modal'), 'true');
+  assert.ok(doc.getElementById('workspace').hasAttribute('inert'), 'workspace is inert behind the open drawer');
+  assert.match(drawer().querySelector('.sh-detail-title').textContent, /the a2 row lags/);
+  assert.equal(doc.activeElement, drawer().querySelector('[data-act="detail-close"]'), 'focus lands on Back to list');
+  assert.equal(scrollY, 420, 'opening the detail drawer does not jump list scroll');
+  assert.deepEqual(scrolls, []);
+
+  // Passive SSE refresh updates the open drawer in place without resetting drawer scroll, disarming Drop now, or moving focus.
+  const body = drawer().querySelector('.sh-detail');
+  body.scrollTop = 90;
+  const drop = drawer().querySelector('[data-act="drop"]');
+  drop.focus();
+  drop.click();
+  assert.equal(drop.textContent, 'Click again to drop it now');
+  snap(w, snapWith({ sightings: 3, seen: new Date(T0 - 60000).toISOString() }));
+  assert.equal(drawer().hidden, false, 'drawer stays open across passive refresh');
+  assert.match(body.textContent, /3×, last/, 'passive refresh updates open drawer details in place');
+  assert.equal(body.scrollTop, 90, 'passive refresh preserves drawer scrollTop');
+  assert.equal(drawer().querySelector('[data-act="drop"]'), drop, 'armed Drop now keeps its DOM node across refresh');
+  assert.equal(drop.textContent, 'Click again to drop it now', 'passive refresh keeps Drop now armed');
+  assert.equal(doc.activeElement, drop, 'passive refresh keeps focus on the active control inside the drawer');
+  assert.equal(scrollY, 420);
+
+  // Back to list closes the drawer, restores focus to the selected row, and keeps list scroll.
+  drawer().querySelector('[data-act="detail-close"]').click();
+  await settle();
+  assert.equal(drawer().hidden, true, 'Back to list closes the detail drawer');
+  assert.equal(doc.getElementById('workspace').hasAttribute('inert'), false, 'workspace is active after close');
+  assert.equal(doc.activeElement, openBtn('a2'), 'Back to list restores focus to the selected row');
+  assert.equal(scrollY, 420, 'Back to list preserves list scroll position');
+
+  // Passive SSE refresh after closing never reopens the drawer, moves focus, or scrolls.
+  snap(w, snapWith({ sightings: 4, seen: new Date(T0 - 30000).toISOString() }));
+  assert.equal(drawer().hidden, true, 'passive refresh never reopens a closed detail drawer');
+  assert.equal(doc.activeElement, openBtn('a2'), 'passive refresh keeps focus on the row after close');
+  assert.deepEqual(scrolls, [], 'passive refresh never jumps scroll');
+
+  // Escape closes the drawer, restores focus to the selected row, and restores drifted list scroll position.
+  openBtn('a2').click();
+  assert.equal(drawer().hidden, false, 'clicking the same row reopens the detail drawer');
+  scrollY = 120;
+  key(w, 'Escape', doc.activeElement);
+  await settle();
+  assert.equal(drawer().hidden, true, 'Escape closes the detail drawer');
+  assert.equal(doc.activeElement, openBtn('a2'), 'Escape restores focus to the selected row');
+  assert.equal(scrollY, 420, 'Escape restores list scroll position');
+});
+
+// Bug it catches (#3638): detail actions inside the stacked drawer (Add to batch, Drop now) failed or left an orphaned
+// drawer open after removing the entry, or a narrowed .main-col on a >900px viewport failed to use the stacked drawer
+// and switch back to the desktop split pane when widened.
+test('Stacked detail: narrowed main-col opens drawer with working Add to batch and Drop now, and widens back inline on desktop resize', async () => {
+  const w = show(), doc = w.document;
+  const split = doc.querySelector('.sh-entries .sh-split');
+  let splitWidth = 700;
+  split.getBoundingClientRect = () => ({ width: splitWidth, height: 400, top: 0, left: 0, right: splitWidth, bottom: 400 });
+
+  const drawer = () => doc.querySelector('.sh-detail-drawer');
+  const openBtn = (id) => doc.querySelector(`.sh-entries button.sh-open[data-focus="open:sample:${id}"]`);
+
+  // Narrowed .main-col on a 1440px viewport opens the detail drawer on row click with no duplicate inline action buttons.
+  openBtn('a1').click();
+  assert.ok(drawer() && !drawer().hidden, 'narrowed .sh-split opens the detail drawer on desktop viewport');
+  assert.equal(doc.querySelector('.sh-entries .sh-split > .sh-detail [data-act="drop"]'), null, 'inline detail pane has no duplicate buttons while drawer is open');
+
+  // Add to batch inside the drawer hands off cleanly to the batch sheet drawer.
+  drawer().querySelector('[data-act="heals-batch"]').click();
+  await settle();
+  assert.equal(drawer().hidden, true, 'detail drawer closes when opening the batch sheet');
+  assert.equal(doc.querySelector('.sh-drawer').hidden, false, 'batch sheet opens from detail drawer action');
+  doc.querySelector('.sh-sheet [data-act="sheet-cancel"]').click();
+  await settle();
+  assert.equal(doc.querySelector('.sh-drawer').hidden, true);
+
+  // Drop now inside the drawer sends heals drop, closes the drawer when the entry leaves, and focuses a live row.
+  w.posts.splice(0);
+  openBtn('a1').click();
+  const drop = drawer().querySelector('[data-act="drop"]');
+  drop.click();
+  drop.click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['drop', 'a1'], repo: 'sample' }]]);
+  assert.equal(drawer().hidden, true, 'dropping the open entry closes the detail drawer');
+  assert.equal(doc.activeElement && doc.activeElement.dataset.focus, 'open:sample:a3', 'focus moves to a live row rather than document.body');
+  assert.equal(doc.activeElement, openBtn('a3'));
+
+  // Widening .sh-split back to desktop closes the open drawer and renders the selected entry inline side by side.
+  openBtn('a2').click();
+  assert.equal(drawer().hidden, false);
+  splitWidth = 1100;
+  resizeTo(w, 1440, 900);
+  await settle();
+  assert.equal(drawer().hidden, true, 'widening back to desktop closes the stacked detail drawer');
+  assert.match(doc.querySelector('.sh-entries .sh-split > .sh-detail .sh-detail-title').textContent, /the a2 row lags/, 'inline detail pane shows the selected entry after widening');
+});
+
+// Bug it catches (#3638 E1): closing or compacting the Needs You Action Dock widens .sh-split past 820px without firing
+// a window resize event, leaving the inline detail pane blank next to a selected row until the next snapshot.
+test('Stacked detail: closing or compacting the Action Dock restores inline detail via ResizeObserver without window resize', async () => {
+  const w = v2({ query: '?tab=selfheals', width: 1200, extra: STUB_RO }), d = two();
+  d.panels.declined.data.heals = HEALS();
+  deliver(w, d);
+  const doc = w.document;
+  const split = doc.querySelector('.sh-entries .sh-split');
+  let splitWidth = 744;
+  split.getBoundingClientRect = () => ({ width: splitWidth, height: 400, top: 0, left: 0, right: splitWidth, bottom: 400 });
+
+  const splitObs = w.observers.find((o) => o.on.includes(split));
+  assert.ok(splitObs, '.sh-split is observed by ResizeObserver');
+  const notifyWidth = (width) => { splitWidth = width; splitObs.fn([]); frames(w); };
+  const drawer = () => doc.querySelector('.sh-detail-drawer');
+  const openBtn = (id) => doc.querySelector(`.sh-entries button.sh-open[data-focus="open:sample:${id}"]`);
+  const inline = () => doc.querySelector('.sh-entries .sh-split > .sh-detail');
+
+  // Dock open at 1200px stacks .sh-split (744px): clicking a2 opens the drawer and blanks the inline pane.
+  assert.equal(doc.getElementById('action-dock').hidden, false, 'Action Dock starts open');
+  openBtn('a2').click();
+  assert.equal(drawer().hidden, false, 'clicking a2 while dock narrows .sh-split opens the detail drawer');
+  assert.match(inline().textContent, /Pick an entry/, 'inline pane is cleared while stacked drawer is open');
+
+  // Back to list closes the drawer while row a2 stays selected.
+  drawer().querySelector('[data-act="detail-close"]').click();
+  await settle();
+  assert.equal(drawer().hidden, true);
+  assert.ok(openBtn('a2').closest('.sh-row').classList.contains('is-selected'));
+
+  // Closing the Action Dock widens .sh-split without any window resize event; ResizeObserver restores a2 inline.
+  const dockClose = doc.getElementById('dock-close-btn');
+  dockClose.focus();
+  dockClose.click();
+  assert.equal(doc.getElementById('action-dock').hidden, true);
+  notifyWidth(1164);
+  assert.equal(drawer().hidden, true, 'widening via dock close does not reopen the drawer');
+  assert.match(inline().querySelector('.sh-detail-title').textContent, /the a2 row lags/, 'inline pane renders selected row a2 after dock closes');
+  assert.ok(inline().querySelector('[data-act="drop"]'), 'inline pane restores working detail actions');
+  assert.equal(doc.activeElement, doc.getElementById('pill-needs'), 'dock close focus stays on Needs You pill');
+
+  // Reopening and expanding the dock stacks .sh-split again; compacting it restores the newly selected row inline.
+  doc.getElementById('pill-needs').click();
+  doc.getElementById('dock-expand-btn').click();
+  assert.ok(doc.getElementById('action-dock').classList.contains('expanded'));
+  notifyWidth(500);
+  openBtn('a3').click();
+  assert.equal(drawer().hidden, false);
+  drawer().querySelector('[data-act="detail-close"]').click();
+  await settle();
+  doc.getElementById('dock-expand-btn').click();
+  assert.equal(doc.getElementById('action-dock').classList.contains('expanded'), false);
+  notifyWidth(1100);
+  assert.match(inline().querySelector('.sh-detail-title').textContent, /the a3 row lags/, 'inline pane renders selected row a3 after dock compacts');
 });

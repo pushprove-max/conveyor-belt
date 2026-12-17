@@ -14,7 +14,7 @@
 //   a card for each area (its group and name from its label, its count, an age bar in three parts of the days, the kinds
 //     with their counts, and how far it is from a batch); a click on a kind pill filters the entries to that area's
 //     entries of that kind (issue 1692);
-//   the entries, a list beside a detail panel (stacked under it at phone width, ct-floor.css): search, sort and a filter
+//   the entries, a list beside a detail panel (an overlay drawer on narrow viewports or columns, ct-floor.css): search, sort and a filter
 //     chip for each kind; a row is picked by a click and shown in the panel; checked rows get a bar with Move up to harm.
 //     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click; Queue harm card on a Real bug row and its panel, Queue N harm cards
 //     with only those checked) and Drop now (`heals drop`, also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
@@ -43,7 +43,21 @@
   // answer of the host (note), whether the dropped entries are open and their revealed page limit (dropLimit, reset when
   // collapsed or when Show picks another project, dropScope). tile: the tile pressed (seen, leaving or harm), else null.
   // pill: the area card's kind pill pressed ({ id, repo, area, kind }), else null; it sets kind too. sheet: the batch sheet open, else null.
-  const S = { q: '', sort: 'leaves', kind: 'all', tile: null, pill: null, sel: null, checked: new Set(), gone: new Set(), note: '', dropOpen: false, dropLimit: null, dropScope: null, aboutOpen: false, busy: false, ctx: null, m: null, at: null, el: null, sheet: null };
+  const S = { q: '', sort: 'leaves', kind: 'all', tile: null, pill: null, sel: null, detailOpen: false, checked: new Set(), gone: new Set(), note: '', dropOpen: false, dropLimit: null, dropScope: null, aboutOpen: false, busy: false, ctx: null, m: null, at: null, el: null, sheet: null };
+  const STACK_MAX = 900, SPLIT_MAX = 820;
+  const OV = () => window.CT_OVERLAYS;
+  const liveCtl = (el) => Boolean(el) && el.isConnected && !el.disabled && !el.closest('[hidden]');
+  // The list's scroll as a drawer opens (the window's and each scrolled box the page is in), put back when it closes:
+  // a wheel on the backdrop, or a focus that goes back to the opener, must not leave the list somewhere else.
+  function holdScroll() {
+    const els = [];
+    for (let e = S.el; e; e = e.parentElement) if (e.scrollTop) els.push([e, e.scrollTop]);
+    const x = window.scrollX, y = window.scrollY;
+    return () => {
+      if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+      els.forEach(([e, top]) => { if (e.isConnected) e.scrollTop = top; });
+    };
+  }
   const scopeOf = (ctx) => ctx.only() || '';
   const list = (v) => (Array.isArray(v) ? v : []);
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -413,7 +427,12 @@
     open.append(h('span'), h('span'));
     main.append(open, h('p'));
     li.append(box, main, h('span'));
-    li.addEventListener('click', (ev) => { if (ev.target === box || ev.target.closest('.sh-row-meta button')) return; S.sel = r.key; drawEntries(); });
+    li.addEventListener('click', (ev) => {
+      if (ev.target === box || ev.target.closest('.sh-row-meta button')) return;
+      S.sel = r.key;
+      if (isStacked() && OV()) S.detailOpen = true;
+      drawEntries();
+    });
     return li;
   }
   function fillRow(li, r, many) {
@@ -482,10 +501,108 @@
     if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.before(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
-    redo(p.detail, r ? r.key : '', () => detailEl(r));
+    drawDetail(r);
     noteTo(p.note); noteTo(p.dnote);  // dnote: the same note on the Docs sub-tab (frame)
     drawBar();
-    refocus(k);
+    if (!detailShown() && !S.sheet) refocus(k);
+  }
+  // Stacked narrow-viewport detail drawer: opens only on explicit row click when .sh-split is single-column (viewport
+  // <= 900px or narrowed .main-col <= 820px), updates in place on passive refreshes, and restores focus and list scroll.
+  let detailDrawer = null, detailKey = null, restoreScroll = null, resizeWired = false, splitObs = null, resizeQueued = false;
+  const detailShown = () => Boolean(detailDrawer && OV() && OV().shows(detailDrawer));
+  function isStacked() {
+    if (typeof window.matchMedia === 'function' && window.matchMedia(`(max-width: ${STACK_MAX}px)`).matches) return true;
+    const w = S.parts ? S.parts.split.getBoundingClientRect().width : 0;
+    return w > 0 && w <= SPLIT_MAX;
+  }
+  function putBackScroll() {
+    const fn = restoreScroll;
+    restoreScroll = null;
+    if (fn) fn();
+  }
+  function closeDetail(back = true) {
+    S.detailOpen = false;
+    const fn = restoreScroll;
+    restoreScroll = null;
+    if (detailShown()) OV().close(back, true);
+    if (fn) fn();
+  }
+  function detailOpener() {
+    const opens = Array.from(S.parts.rows.querySelectorAll('button.sh-open'));
+    const same = detailKey && opens.find((b) => b.dataset.focus === `open:${detailKey}`);
+    if (liveCtl(same)) return same;
+    const any = opens.find(liveCtl);
+    if (any) return any;
+    const tab = S.el.querySelector('[role="tab"][aria-selected="true"]');
+    if (liveCtl(tab)) return tab;
+    return Array.from(S.el.querySelectorAll('button, a[href]')).find(liveCtl) || null;
+  }
+  function unwatchSplit() {
+    if (splitObs && typeof splitObs.disconnect === 'function') splitObs.disconnect();
+    splitObs = null;
+  }
+  function watchSplit(split) {
+    unwatchSplit();
+    if (typeof window.ResizeObserver !== 'function') return;
+    splitObs = new window.ResizeObserver(onSplitResize);
+    splitObs.observe(split);
+  }
+  function onSplitResize() {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    const run = () => { resizeQueued = false; onResize(); };
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
+    else run();
+  }
+  function onResize() {
+    if (!S.m || !S.parts || !S.el || !S.el.contains(S.parts.root)) return;
+    if (S.parts.pane.hidden || S.el.closest('[data-ct-off], [hidden]')) return;
+    if (isStacked()) return;
+    const was = S.detailOpen || detailShown();
+    if (was || (S.sel && S.parts.detail.dataset.sig !== S.sel)) drawDetail(S.m.es.find((x) => x.key === S.sel) || null);
+  }
+  function detailDrawerEl() {
+    if (detailDrawer) return detailDrawer;
+    const d = h('div', 'drawer sh-detail-drawer'), head = h('header', 'sheet-head'), title = h('h2', null, 'Entry detail'), back = h('button', 'btn btn-quiet', 'Back to list');
+    const body = h('div', 'sheet-body sh-detail');
+    d.hidden = true;
+    d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+    title.id = 'sh-detail-drawer-title';
+    d.setAttribute('aria-labelledby', title.id);
+    back.type = 'button'; back.dataset.act = 'detail-close';
+    back.addEventListener('click', () => closeDetail(true));
+    head.append(title, back);
+    body.setAttribute('aria-label', 'The entry picked');
+    d.append(head, body);
+    document.getElementById('overlay-bg').addEventListener('click', (e) => { if (e.target === e.currentTarget && !d.hidden) closeDetail(true); });
+    new window.MutationObserver(() => {
+      if (!d.hidden) return;
+      S.detailOpen = false;
+      putBackScroll();
+    }).observe(d, { attributes: true, attributeFilter: ['hidden'] });
+    detailDrawer = d;
+    return d;
+  }
+  function drawDetail(r) {
+    const p = S.parts, stacked = isStacked();
+    if (S.detailOpen && OV() && r && stacked && !p.pane.hidden && !S.sheet) {
+      const d = detailDrawerEl(), body = d.querySelector('.sh-detail'), wasShown = detailShown();
+      const hadFocus = wasShown && d.contains(document.activeElement);
+      detailKey = r.key;
+      redo(body, r.key, () => detailEl(r));
+      if (!wasShown) body.scrollTop = 0;
+      redo(p.detail, '', () => detailEl(null));
+      if (!wasShown) {
+        restoreScroll = holdScroll();
+        OV().dialog(d, 'drawer', d.querySelector('[data-act="detail-close"]'), detailOpener, true);
+      } else if (hadFocus && !d.contains(document.activeElement)) {
+        S.ctx.focusQuiet(d.querySelector('[data-act="detail-close"]'));
+      }
+      return;
+    }
+    if (S.detailOpen || detailShown()) closeDetail(true);
+    const inline = r && (!stacked || !OV()) ? r : null;
+    redo(p.detail, inline ? inline.key : '', () => detailEl(inline));
   }
   // The entries checked that are still on the page, and the bar that acts on them: written in place (its buttons read
   // the entries checked when clicked).
@@ -672,7 +789,7 @@
 
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
-  const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
+  const openSheet = (list, repo, area, keys) => { S.detailOpen = false; putBackScroll(); sheet.open(list, repo, area, keys); };
   let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
@@ -701,7 +818,7 @@
     docs.draw(m);  // the sub-tabs, the pane they show and the docs list (parts/heals-docs.js)
     drawEntries();
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
-    refocus(k);
+    if (!S.sheet && !detailShown()) refocus(k);
   }
   function frame(el) {
     const entries = h('section', 'sh-entries'), split = h('div', 'sh-split'), side = h('div', 'sh-list');
@@ -721,7 +838,9 @@
     const dnote = h('p', 'sh-note');
     dnote.setAttribute('aria-live', 'polite');
     dpane.append(dnote);
-    S.parts = { root: entries, head, tiles, grid, chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, detail, bar, foot, note, dnote, tabs, pane, dpane };
+    S.parts = { root: entries, head, tiles, grid, chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, split, detail, bar, foot, note, dnote, tabs, pane, dpane };
+    if (!resizeWired) { resizeWired = true; window.addEventListener('resize', onResize); }
+    watchSplit(split);
     side.append(bar, filter, pick, rows, foot);
     split.append(side, detail);
     entries.append(h('h3', 'sh-sub', 'Entries'), tools, note, split);
@@ -787,7 +906,7 @@
     countFor.set(d, { gone, n });
     return n;
   }
-  window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'), sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
+  window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'), sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk }), {
     id: 'selfheals',
     title: 'Self-heals',
@@ -803,7 +922,7 @@
     isEmpty: (d) => !listsOf(d).some((x) => list(x.entries).length || list(x.docs && x.docs.entries).length || list(x.dropped).length),
     empty(el, ctx, d) {
       // An open sheet or pressed pill ends with the list: a later entry or switch back must not bring either back.
-      S.ctx = ctx; sheet.end();
+      S.ctx = ctx; closeDetail(true); unwatchSplit(); sheet.end();
       if (S.pill) { S.pill = null; S.kind = 'all'; }
       S.dropLimit = null; S.dropScope = scopeOf(ctx);
       // The page's note stays in view: the filing of the last entries (its answer, or the list read again) says here.
@@ -812,7 +931,7 @@
       note.setAttribute('aria-live', 'polite');
       el.append(...sortedOf(listsOf(d), ctx), note, ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.'));
     },
-    error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
+    error(el, message, ctx) { unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,
   }));
 })();
