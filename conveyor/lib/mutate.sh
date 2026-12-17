@@ -7,8 +7,8 @@
 # One check: the source files the test file covers (mutsources()), up to MUTMAX mutants of them, one line each
 # (jq/mutants.jq), picked at random with a seed it records (mutsample()), each applied in a worktree of main's commit
 # ($CARDS/mutate/<id>, removed when the check stops or ends) and the test file run alone there through the pack's
-# test.fileCommand on a test slot (mutone()): killed (it failed), survived (it passed) or no result (it timed out, or did
-# not run). The file is first run with no mutant: a file that fails so says nothing of its mutants, and the check
+# test.fileCommand on a test slot (mutone()): killed (a named test case of the file failed), survived (it passed) or no
+# result (it timed out, failed with no named case of the file, could not run, or gave no evidence). The file is first run with no mutant: a file that fails so says nothing of its mutants, and the check
 # ends failed. A source of a kind the rules do not read (not shell, JavaScript or TypeScript) is not mutated.
 # A mutant starts only when no card of this project is in its build or test step, no test run of any project on the
 # machine asks for a test slot or holds one (mutheld()); a mutant that runs is stopped at once when a card of any project asks for a test slot. The check then stops, and resumes from its next mutant later, on the
@@ -80,19 +80,23 @@ mutheld() { # [steps, as an extended pattern: build|test]
   return 1
 }
 # The test file <file> run alone in <worktree> as it is now, on a test slot, as `testaction run` runs one (tests());
-# MUT_RES is killed, survived, noresult or stopped: a card asked for a slot while it ran (MUT_WHY says which), and it
-# was ended at once, with every process it started, so the slot is free for the card. Its list names every other test
-# file of the worktree (those mutfile() takes) as passed, so no test the mutant's change selects runs beside it, and
-# only <file> can kill it. The run makes no ask (MUT_RUN, tests()), so it does not hold back itself or another project's check.
-# A card's own check (MUT_CARD: mutgate()) runs as the card's test runs do: with its ask, and never stopped (no mutheld()).
-# The run's wait for a slot is added to TEST_SLOTS, and when it was to TEST_SLOTSAT (tests() adds them in its subshell,
-# which this shell does not see), so the card's Test step counts it as a wait (mutstep()).
+# MUT_RES is killed (non-zero completed run, not exit 124/126/127, a signal or TESTRUN cannotrun, where testfails()
+# reports a non-empty named failed case for <file>), survived (exit 0 completed run), noresult (any other error,
+# timeout, file-only or other-file failure, or missing evidence) or stopped: a card asked for a slot while it ran
+# (MUT_WHY says which), and it was ended at once, with every process it started, so the slot is free for the card. Its
+# list names every other test file of the worktree (those mutfile() takes) as passed, so no test the mutant's change
+# selects runs beside it, and only <file> can kill it. The run makes no ask (MUT_RUN, tests()), so it does not hold back
+# itself or another project's check. A card's own check (MUT_CARD: mutgate()) runs as the card's test runs do: with its
+# ask, and never stopped (no mutheld()). The run's wait for a slot is added to TEST_SLOTS, and when it was to
+# TEST_SLOTSAT (tests() adds them in its subshell, which this shell does not see), so the card's Test step counts it as
+# a wait (mutstep()).
 mutone() { # <worktree> <file>
-  local wt=$1 tp x s w a; local -A pt=()
+  local wt=$1 f=$2 tp x s w a ls=() tf; local -A pt=()
+  MUT_WHY=''
   ! haspatterns || while IFS= read -r x; do [ -z "$x" ] || pt[$x]=1; done < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths 2>/dev/null)
-  { printf 'fail\t%s\n' "$2" && git -C "$wt" -c core.quotePath=false ls-files \
-      | while IFS= read -r x; do [[ $x != "$2" ]] && [[ ${x##*/} =~ \.(test|spec)\. || -n ${pt[$x]:-} ]] || continue; printf 'pass\t%s\n' "$x"; done; } > "$wt.rerun" \
-    && rm -f "$wt.res" || { MUT_RES=noresult; return; }
+  { printf 'fail\t%s\n' "$f" && git -C "$wt" -c core.quotePath=false ls-files \
+      | while IFS= read -r x; do [[ $x != "$f" ]] && [[ ${x##*/} =~ \.(test|spec)\. || -n ${pt[$x]:-} ]] || continue; printf 'pass\t%s\n' "$x"; done; } > "$wt.rerun" \
+    && rm -rf "$wt.res" "$wt.test" "$wt.testlog" || { MUT_RES=noresult; return; }
   # shellcheck disable=SC2034 # MUT_RUN is read by tests() in lib/testrun.sh
   ( w=${TEST_SLOTS:-0} a=${#TEST_SLOTSAT}; [ -n "${MUT_CARD:-}" ] || MUT_RUN=1; tests "$wt" test.fileCommand alone; x=$?; printf '%s\t%s\t%s\t%s\n' "$((${TEST_SLOTS:-0} - w))" "$x" "$TEST_RUN" "${TEST_SLOTSAT:a}" > "$wt.res" ) & tp=$!
   while [ -z "${MUT_CARD:-}" ] && kill -0 "$tp" 2>/dev/null; do
@@ -102,18 +106,41 @@ mutone() { # <worktree> <file>
   wait "$tp"; w='' x='' s='' a=''
   IFS=$'\t' read -r w x s a < "$wt.res" 2>/dev/null; [[ ! $w =~ ^[0-9]+$ ]] || TEST_SLOTS=$((${TEST_SLOTS:-0} + w))
   [[ ! $a =~ ^([0-9]+:[0-9]+\ )+$ ]] || TEST_SLOTSAT+=$a
-  if [ -n "$s" ] && [ "$x" != 124 ]; then
-    if [ "$x" = 0 ]; then MUT_RES=survived; else MUT_RES=killed; fi
-  else MUT_RES=noresult; fi
+  MUT_RES=noresult
+  [[ $s =~ ^[0-9]+$ ]] && [[ $x =~ ^[0-9]+$ ]] || return 0
+  if [ "$x" = 0 ]; then MUT_RES=survived; return 0; fi
+  [ "$x" != 124 ] && [ "$x" != 126 ] && [ "$x" != 127 ] && [ "$x" -le 128 ] || return 0
+  [ -f "$wt.test" ] || return 0
+  mapfile -t ls < <(testlogs "$wt")
+  [ ${#ls[@]} -gt 0 ] || return 0
+  ! grep -q $'^TESTRUN cannotrun\t' "${ls[@]}" 2>/dev/null || return 0
+  tf=$(testfails "$wt.test" "$x" test.fileCommand 2>/dev/null) || return 0
+  ! jq -e --arg f "$f" '((.ownLimit // []) | index($f) | not)
+    and ((.notRun // []) | index($f) | not)
+    and any(.files[]; .file == $f and any(.cases[]; .name | test("\\S")))' <<<"$tf" >/dev/null || MUT_RES=killed
 }
 # One mutant <mutant> (an entry of a check's mutants) run in <worktree>: its source with the mutant's line in place of
-# its own, the test file <file> run alone (mutone()), then the source as it was again. MUT_RES is mutone()'s, or
-# noresult when the source could not be written.
+# its own, the test file <file> run alone (mutone()), then the source restored from HEAD. MUT_RES is mutone()'s, or
+# noresult when the source could not be written. Returns 1 (with MUT_WHY) when the source could not be restored from
+# HEAD, so the caller aborts the check instead of running later mutants on a contaminated worktree.
 mutapply() { # <worktree> <file> <mutant json>
-  local s; s=$(jq -r .source <<<"$3")
-  git -C "$1" show "HEAD:$s" | MUT_AFTER=$(jq -r .after <<<"$3") awk -v n="$(jq -r .line <<<"$3")" 'NR == n { print ENVIRON["MUT_AFTER"]; next } { print }' > "$1/$s" \
-    && mutone "$1" "$2" || MUT_RES=noresult
-  git -C "$1" show "HEAD:$s" > "$1/$s"
+  local s a n
+  MUT_WHY=''
+  s=$(jq -r .source <<<"$3"); a=$(jq -r .after <<<"$3"); n=$(jq -r .line <<<"$3")
+  if git -C "$1" show "HEAD:$s" > "$1.mutsrc" 2>/dev/null \
+    && MUT_AFTER=$a awk -v n="$n" 'NR == n { print ENVIRON["MUT_AFTER"]; next } { print }' "$1.mutsrc" > "$1/$s" 2>/dev/null; then
+    rm -f "$1.mutsrc"
+    mutone "$1" "$2"
+  else
+    rm -f "$1.mutsrc"
+    MUT_RES=noresult
+  fi
+  if ! git -C "$1" show "HEAD:$s" > "$1.mutsrc" 2>/dev/null || ! cat "$1.mutsrc" > "$1/$s" 2>/dev/null; then
+    rm -f "$1.mutsrc"
+    MUT_WHY="the mutated source $s could not be restored from HEAD"
+    return 1
+  fi
+  rm -f "$1.mutsrc"
 }
 # The rule Mutation checks (README.md, Mutation checks): rules.mutwhen of the control record the card started on
 # (CARDCTL, else the one in force), off, test, build or both; rules.mutmin, the minimum score, a whole number from 1
@@ -167,9 +194,15 @@ mutgate() { # <the card's worktree> [step: test or build]
       else
         n=$(jq length <<<"$MUT_LIST")
         for ((i = 0; i < n; i++)); do
-          m=$(jq -c ".[$i]" <<<"$MUT_LIST"); mutapply "$wt" "$f" "$m"; tried=$((tried + 1))
+          m=$(jq -c ".[$i]" <<<"$MUT_LIST")
+          if ! mutapply "$wt" "$f" "$m"; then
+            MUTWHY="the mutation check of $f stopped: $MUT_WHY"
+            rc=2; break
+          fi
+          tried=$((tried + 1))
           case $MUT_RES in killed) killed=$((killed + 1)) ;; survived) sv+=$m$'\n' ;; *) noresult=$((noresult + 1)) ;; esac
         done
+        [ $rc = 0 ] || break
         [ "$tried" != "$noresult" ] || why='no mutant gave a result'
       fi
     fi
@@ -298,7 +331,7 @@ mutate() { # <test file> | ask <test file>...
 # The check of <file>, under the lock: the newest one of it that has not ended (stopped, or running when the engine
 # running it was ended) resumes; else a new one, on main's <commit>. Prints its id and the state it is left in.
 mutrun() { # <file> <main's commit>
-  local f=$1 sha=$2 r id wt out src=() seed i m n why pid=$BASHPID
+  local f=$1 sha=$2 r id wt out src=() seed i m n why pid=$BASHPID rc=0
   r=$(mutrecs | jq -c --arg f "$f" 'map(select(.file == $f and (.state == "stopped" or .state == "running"))) | max_by(.at) // empty')
   if [ -n "$r" ]; then
     id=$(jq -r .id <<<"$r"); sha=$(jq -r .sha <<<"$r")
@@ -335,13 +368,17 @@ mutrun() { # <file> <main's commit>
       esac
     else
       m=$(jq -c ".mutants[$i]" <<<"$r")
-      mutapply "$wt" "$f" "$m"
-      case $MUT_RES in
-        stopped) r=$(jq -c --arg w "$MUT_WHY" '.state = "stopped" | .reason = $w' <<<"$r") ;;
-        killed) r=$(jq -c '.next += 1 | .tried += 1 | .killed += 1' <<<"$r") ;;
-        survived) r=$(jq -c --argjson m "$m" '.next += 1 | .tried += 1 | .survived += [$m]' <<<"$r") ;;
-        *) r=$(jq -c '.next += 1 | .tried += 1 | .noresult += 1' <<<"$r") ;;
-      esac
+      if ! mutapply "$wt" "$f" "$m"; then
+        r=$(jq -c --arg w "$MUT_WHY" '.state = "failed" | .reason = $w' <<<"$r")
+        rc=1
+      else
+        case $MUT_RES in
+          stopped) r=$(jq -c --arg w "$MUT_WHY" '.state = "stopped" | .reason = $w' <<<"$r") ;;
+          killed) r=$(jq -c '.next += 1 | .tried += 1 | .killed += 1' <<<"$r") ;;
+          survived) r=$(jq -c --argjson m "$m" '.next += 1 | .tried += 1 | .survived += [$m]' <<<"$r") ;;
+          *) r=$(jq -c '.next += 1 | .tried += 1 | .noresult += 1' <<<"$r") ;;
+        esac
+      fi
     fi
     taput "$MUTS/$id.json" "$r"
   done
@@ -349,6 +386,7 @@ mutrun() { # <file> <main's commit>
   r=$(jq -c --arg t "$(clock)" 'del(.pid) | if .state == "stopped" then . else .end = $t end' <<<"$r")
   taput "$MUTS/$id.json" "$r"
   echo "conveyor: mutation check $id of $f: $(jq -r '.state + (if .reason then ": " + .reason else "" end) + " (\(.tried) of \(.mutants | length) tried, \(.killed) killed, \(.survived | length) survived, \(.noresult) with no result)"' <<<"$r")"
+  return "$rc"
 }
 # The idle queue, the test files of main's <commit> to check, first to last: those with no check that ended (done or
 # failed), or whose test file or a source changed on main since their newest such check (its blobs). The files the

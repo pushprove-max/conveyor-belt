@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the reply a review fix round's attempts entry records (fixattempt(), lib/attempts.sh, from cardfix(),
-# lib/card.sh) after the rule Mutation checks resumed the fix (mutsession(), lib/mutate.sh).
+# Engine cases: mutation checks (lib/mutate.sh: mutone(), mutapply(), mutgate(), mutrun(), mutsession()) and the reply
+# a review fix round's attempts entry records (fixattempt(), lib/attempts.sh, from cardfix(), lib/card.sh) after the
+# rule Mutation checks resumed the fix.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -106,4 +107,215 @@ t_mutresumeheld() {
   [ "$RC" = 0 ] || fail "testspart failed (exit $RC): $(cat "$T/$CASE/run.out")"
   tp=$(jq -r '.files[] | select(.file == "t/a.test.sh") | .mutation.runs // empty' "$T/$CASE/run.out")
   [ "$tp" = 2 ] || fail "testspart did not project mutation.runs=2: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (mutone(), lib/mutate.sh): mutone() credited any non-zero exit other than 124 (or empty TEST_RUN) as
+# killed, inflating scores on file-only errors, other-file failures, syntax/import failures, 126/127, TESTRUN cannotrun,
+# signals and missing evidence instead of requiring testfails() to report a non-empty named failed case in the target
+# test file. Runs mutone() directly across every classification shape on one repo fixture.
+t_mutoneclassify() {
+  setup "[]"
+  mkdir -p "$R/t"
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$R/t/a.test.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$R/t/b.test.sh"
+  printf '%s\n' 'export const x = (' > "$R/t/broken.mjs"
+  printf '%s\n' "import './broken.mjs';" > "$R/t/bad.test.mjs"
+  printf '%s\n' 'if [ 1 -eq 1 ; then' > "$R/t/syntax.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add mutation classification fixtures" || fail "commit"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { return 1; }
+    chk() {
+      local label=$1 file=$2 want=$3
+      mutone "$R" "$file"
+      [ "$MUT_RES" = "$want" ] || { echo "MISMATCH $label: got=$MUT_RES want=$want"; exit 1; }
+    }
+    # 1. Passing run -> survived.
+    printf "%s\n" "exit 0" > "$STUB/test-cmd"
+    chk pass t/a.test.sh survived
+    # 2. Named failed case (FAIL [case]) in target file -> killed.
+    printf "%s\n" "echo \"FAIL [t_case]: expected 1\"; exit 1" > "$STUB/test-cmd"
+    chk failcase t/a.test.sh killed
+    # 3. TAP named failed case in target file -> killed.
+    printf "%s\n" "echo \"not ok 1 - adds numbers\"; exit 1" > "$STUB/test-cmd"
+    chk tapcase t/a.test.sh killed
+    # 4. File-only failure with no named case -> noresult.
+    printf "%s\n" "echo \"FAIL: top-level crash\"; exit 1" > "$STUB/test-cmd"
+    chk fileonly t/a.test.sh noresult
+    # 5. Whitespace-only case name in results/ record -> noresult.
+    printf "%s\n" "mkdir -p \"\$CONVEYOR_TEST_LOG/results\"" \
+      "printf '\''{\"file\":\"t/a.test.sh\",\"case\":\"   \",\"result\":\"fail\"}\n'\'' > \"\$CONVEYOR_TEST_LOG/results/r.jsonl\"" \
+      "exit 1" > "$STUB/test-cmd"
+    chk blankcase t/a.test.sh noresult
+    # 6. Named failed case attributed only to another test file -> noresult.
+    printf "%s\n" "printf \"%s\n\" \"== t/b.test.sh\" \"-- FAIL t/b.test.sh\" > \"\$CONVEYOR_TEST_LOG/other\"" \
+      "printf \"%s\n\" \"== t/b.test.sh\" \"FAIL [t_other]: boom\" \"-- FAIL t/b.test.sh\"" \
+      "exit 1" > "$STUB/test-cmd"
+    chk otherfile t/a.test.sh noresult
+    # 7. Real shell syntax error -> noresult.
+    printf "%s\n" ". \"\$PWD/t/syntax.sh\"" > "$STUB/test-cmd"
+    chk shsyntax t/a.test.sh noresult
+    # 8. Real Node syntax/import failure -> noresult.
+    printf "%s\n" "node --max-old-space-size=4096 --test \"\$CONVEYOR_TEST_FILE\"" > "$STUB/test-cmd"
+    chk nodeimport t/bad.test.mjs noresult
+    # 9. Exit 126 and 127 inside fileeach (logs TESTRUN cannotrun even if output prints a case line) -> noresult.
+    printf "%s\n" "echo \"FAIL [t_fake]: misleading\"; exit 126" > "$STUB/test-cmd"
+    chk cannotrun126 t/a.test.sh noresult
+    printf "%s\n" "echo \"FAIL [t_fake]: misleading\"; exit 127" > "$STUB/test-cmd"
+    chk cannotrun127 t/a.test.sh noresult
+    # 10. Signal death inside fileeach -> noresult.
+    printf "%s\n" "kill -9 \$\$" > "$STUB/test-cmd"
+    chk filesignal t/a.test.sh noresult
+    # 11. Direct exits 124, 126, 127, signal 137, ownLimit timeout, and missing/stale evidence -> noresult.
+    orig_tests=$(declare -f tests)
+    seed_fail() {
+      mkdir -p "$R.testlog"
+      printf "%s\n" "TESTRUN files=1" "== t/a.test.sh" "-- FAIL t/a.test.sh" > "$R.testlog/files"
+      printf "%s\n" "== t/a.test.sh" "FAIL [t_fake]: boom" "-- FAIL t/a.test.sh" > "$R.test"
+    }
+    tests() { seed_fail; TEST_RUN=1; return 124; }; chk exit124 t/a.test.sh noresult
+    tests() { seed_fail; TEST_RUN=1; return 126; }; chk exit126 t/a.test.sh noresult
+    tests() { seed_fail; TEST_RUN=1; return 127; }; chk exit127 t/a.test.sh noresult
+    tests() { seed_fail; TEST_RUN=1; return 137; }; chk signal137 t/a.test.sh noresult
+    tests() { seed_fail; echo "-- timeout t/a.test.sh" >> "$R.testlog/files"; TEST_RUN=1; return 1; }; chk ownlimit t/a.test.sh noresult
+    tests() { seed_fail; TEST_RUN=""; return 1; }; chk emptyrun t/a.test.sh noresult
+    tests() { seed_fail; rm -f "$R.test"; TEST_RUN=1; return 1; }; chk missingtest t/a.test.sh noresult
+    tests() { seed_fail; rm -rf "$R.testlog"; TEST_RUN=1; return 1; }; chk missinglog t/a.test.sh noresult
+    # Stale evidence from a prior killed run must not leak when a later run writes no logs.
+    eval "$orig_tests"
+    printf "%s\n" "echo \"FAIL [t_real]: caught\"; exit 1" > "$STUB/test-cmd"
+    chk seedkilled t/a.test.sh killed
+    tests() { TEST_RUN=1; return 1; }; chk staleevidence t/a.test.sh noresult
+  '
+  [ "$RC" = 0 ] || fail "mutone classification failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (mutgate(), mutrun(), lib/mutate.sh): card and idle mutation callers must agree on killed/survived/
+# noresult counts, exclude noresult from the score denominator, and pass a file with score null when all mutants give
+# noresult.
+t_mutscoreagree() {
+  local rec
+  setup "[]"
+  mkdir -p "$R/t"
+  printf '%s\n' 'export A=10' 'export B=20' 'export C=30' > "$R/t/calc.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/calc.sh' \
+    '[ "$A" = 10 ] || { echo "FAIL [t_a]: expected A=10 got $A"; exit 1; }' \
+    '[ "$C" = 30 ] || { echo "FAIL: file-level load error without case"; exit 1; }' \
+    'exit 0' > "$R/t/calc.test.sh"
+  printf '%s\n' 'export X=10' > "$R/t/allnr.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/allnr.sh' \
+    '[ "$X" = 10 ] || { echo "FAIL: syntax error with no case"; exit 1; }' \
+    'exit 0' > "$R/t/allnr.test.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add mutation scoring fixtures" || fail "commit"
+  tune '.test.fileCommand = "bash"'
+  FXWT=$T/$CASE/cards/c7
+  git -C "$R" worktree add -q --detach "$FXWT" || fail "worktree"
+  printf '%s\n' '# changed' >> "$FXWT/t/calc.test.sh"
+  git -C "$FXWT" add t/calc.test.sh || fail "stage calc"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { return 1; }
+    CARDCTL=$(jq -cn "{rules: {mutwhen: \"test\", mutmin: 60}}")
+    mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "mutgate mixed expected rc=1 got $grc: $MUTWHY / $MUTLINE"; exit 1; }
+    jq -e "length == 1 and .[0].file == \"t/calc.test.sh\" and .[0].tried == 3 and .[0].killed == 1 and (.[0].survived | length) == 1 and .[0].noresult == 1 and .[0].score == 50" <<<"$MUTLINE" >/dev/null \
+      || { echo "mutgate mixed record wrong: $MUTLINE"; exit 1; }
+    mutate t/calc.test.sh > /dev/null || { echo "mutate calc failed"; exit 1; }
+    # All-noresult file: null-score pass policy preserved in mutgate(), and mutrun() agrees.
+    git -C "$FXWT" reset -q --hard HEAD
+    printf "%s\n" "# changed" >> "$FXWT/t/allnr.test.sh"
+    git -C "$FXWT" add t/allnr.test.sh
+    mutgate "$FXWT" test; arc=$?
+    [ "$arc" = 0 ] || { echo "mutgate all-noresult expected pass (rc=0) got $arc: $MUTWHY / $MUTLINE"; exit 1; }
+    jq -e "length == 1 and .[0].file == \"t/allnr.test.sh\" and .[0].tried == 1 and .[0].killed == 0 and (.[0].survived | length) == 0 and .[0].noresult == 1 and .[0].score == null and .[0].why == \"no mutant gave a result\"" <<<"$MUTLINE" >/dev/null \
+      || { echo "mutgate all-noresult record wrong: $MUTLINE"; exit 1; }
+    mutate t/allnr.test.sh > /dev/null || { echo "mutate allnr failed"; exit 1; }
+  '
+  [ "$RC" = 0 ] || fail "mutgate/mutrun score agreement failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  rec=$(jq -cs '.' "$ST"/testactions/mutations/*.json)
+  jq -e 'any(.[]; .file == "t/calc.test.sh" and .state == "done" and .tried == 3 and .killed == 1 and (.survived | length) == 1 and .noresult == 1)
+    and any(.[]; .file == "t/allnr.test.sh" and .state == "done" and .tried == 1 and .killed == 0 and (.survived | length) == 0 and .noresult == 1)' <<<"$rec" >/dev/null \
+    || fail "idle mutrun records disagreed with mutgate: $rec"
+}
+
+# Bug it catches (mutone(), mutrun(), lib/mutate.sh): tightening mutone() must preserve idle preemption (stopped with
+# MUT_WHY) and resume from next without losing counts or misclassifying resumed mutants.
+t_mutpreemptresume() {
+  local rec id
+  setup "[]"
+  mkdir -p "$R/t"
+  printf '%s\n' 'export A=10' 'export B=20' 'export C=30' > "$R/t/p.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/p.sh' \
+    'if [ "$A" != 10 ] || [ "$B" != 20 ] || [ "$C" != 30 ]; then' \
+    '  n=0; [ ! -f "$STUB/mutn" ] || read -r n < "$STUB/mutn"; n=$((n + 1)); printf "%s\n" "$n" > "$STUB/mutn"' \
+    '  if [ "$n" = 2 ] && [ -e "$STUB/preempt" ]; then : > "$STUB/in_m2"; read -r < "$STUB/hold.fifo"; fi' \
+    'fi' \
+    '[ "$A" = 10 ] || { echo "FAIL [t_a]: expected A=10"; exit 1; }' \
+    '[ "$B" = 20 ] || { echo "FAIL: file-only error"; exit 1; }' \
+    'exit 0' > "$R/t/p.test.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add preempt/resume fixture" || fail "commit"
+  tune '.test.fileCommand = "bash"'
+  mkfifo "$STUB/hold.fifo" && : > "$STUB/preempt" || fail "preempt setup"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { [ "${1:-}" = test ] && [ -e "$STUB/in_m2" ] || return 1; echo "card c9 is in its test step"; return 0; }
+    mutate t/p.test.sh > /dev/null || exit 1
+  '
+  [ "$RC" = 0 ] || fail "preempted mutate failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  rec=$(jq -cs '.[0]' "$ST"/testactions/mutations/*.json)
+  jq -e '.state == "stopped" and .reason == "card c9 is in its test step" and .base == "pass" and .next == 1 and .tried == 1 and .end == null' <<<"$rec" >/dev/null \
+    || fail "preempted check record unexpected: $rec"
+  id=$(jq -r .id <<<"$rec")
+  rm -f "$STUB/preempt" "$STUB/in_m2"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { return 1; }
+    mutate t/p.test.sh > /dev/null || exit 1
+  '
+  [ "$RC" = 0 ] || fail "resumed mutate failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  rec=$(jq -c . "$ST/testactions/mutations/$id.json")
+  jq -e '.state == "done" and .runs == 2 and .next == 3 and .tried == 3 and .killed == 1 and (.survived | length) == 1 and .noresult == 1 and .end != null' <<<"$rec" >/dev/null \
+    || fail "resumed check record unexpected: $rec"
+}
+
+# Bug it catches (mutapply(), mutgate(), mutrun(), lib/mutate.sh): if mutapply() fails to restore a mutated source from
+# HEAD, later mutants ran against contaminated source instead of aborting the disposable check in both mutgate() and
+# mutrun().
+t_mutapplyrestore() {
+  local rec runs
+  setup "[]"
+  mkdir -p "$R/t"
+  printf '%s\n' 'export A=10' 'export B=20' > "$R/t/r.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/r.sh' \
+    'n=0; [ ! -f "$STUB/runs" ] || read -r n < "$STUB/runs"; n=$((n + 1)); printf "%s\n" "$n" > "$STUB/runs"' \
+    'if [ "$A" != 10 ] || [ "$B" != 20 ]; then rm -f t/r.sh && mkdir t/r.sh; echo "FAIL [t_r]: mutated"; exit 1; fi' \
+    'exit 0' > "$R/t/r.test.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add restore-failure fixture" || fail "commit"
+  tune '.test.fileCommand = "bash"'
+  FXWT=$T/$CASE/cards/c7
+  git -C "$R" worktree add -q --detach "$FXWT" || fail "worktree"
+  printf '%s\n' '# changed' >> "$FXWT/t/r.test.sh"
+  git -C "$FXWT" add t/r.test.sh || fail "stage"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { return 1; }
+    CARDCTL=$(jq -cn "{rules: {mutwhen: \"test\", mutmin: 70}}")
+    mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 2 ] || { echo "mutgate expected rc=2 on restore failure, got $grc: $MUTWHY"; exit 1; }
+    [[ $MUTWHY == *"could not be restored from HEAD"* ]] || { echo "mutgate MUTWHY missing restore error: $MUTWHY"; exit 1; }
+    [ ! -e "$FXWT.mut" ] || { echo "mutgate left disposable worktree $FXWT.mut"; exit 1; }
+    runs=$(cat "$STUB/runs" 2>/dev/null)
+    [ "$runs" = 2 ] || { echo "mutgate ran later mutant after restore failure (runs=$runs, want 2)"; exit 1; }
+    rm -f "$STUB/runs"
+    mutate t/r.test.sh > /dev/null; mrc=$?
+    [ "$mrc" = 1 ] || { echo "mutate expected rc=1 on restore failure, got $mrc"; exit 1; }
+  '
+  [ "$RC" = 0 ] || fail "mutapply restore failure check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  runs=$(cat "$STUB/runs" 2>/dev/null)
+  [ "$runs" = 2 ] || fail "mutrun ran later mutant after restore failure (runs=$runs, want 2)"
+  rec=$(jq -cs '.[0]' "$ST"/testactions/mutations/*.json)
+  jq -e '.state == "failed" and (.reason | contains("could not be restored from HEAD")) and .tried == 0 and .end != null' <<<"$rec" >/dev/null \
+    || fail "mutrun restore-failure record unexpected: $rec"
+  [ ! -e "$T/$CASE/cards/mutate/$(jq -r .id <<<"$rec")" ] \
+    || fail "mutrun left disposable worktree after restore failure"
 }

@@ -3578,11 +3578,18 @@ check:
   and `||` swapped) and `delete` (a call statement deleted). The rules are plain text rules for shell, JavaScript and
   TypeScript, with no parser and no added dependency. A source of another kind is recorded as not mutated.
 - It runs in a copy of main's commit (a worktree under the cards folder, removed when the check stops or ends). It
-  first runs the test file with no mutant. A test file that fails then says nothing about its mutants: the check
+  first runs the test file with no mutant. A test file that fails then says nothing about its mutants, so the check
   ends failed. Then, for each mutant, it changes that one line, runs the test file alone through the pack's
-  `test.fileCommand` on a test slot, and puts the line back. No other test file runs with it, so only that file can
-  catch the mutant. The result is killed (the test file failed), survived (it passed) or no result (it timed out, or
-  did not run).
+  `test.fileCommand` on a test slot, and puts the line back from `HEAD`. No other test file runs with it, so only that
+  file can catch the mutant. If putting the mutated source back from `HEAD` fails, the check ends at once and runs no
+  later mutant on the changed source.
+- Each mutant run ends as `killed`, `survived`, `noresult` or `stopped` (when another card's test run preempts an idle
+  check). A mutant counts as `killed` only on a completed non-zero run where `testfails()` reports a non-empty named
+  failed test case in the target test file. An exit `0` completed run counts as `survived`. Every other non-zero or
+  incomplete run counts as `noresult`. That includes a file-level failure with no named case (such as a syntax or import
+  error), a failure reported only under another test file, exit `124`, `126` or `127`, a signal exit (over `128`), a
+  `TESTRUN cannotrun` log line, a timeout, and missing output or log evidence. `noresult` mutants stay out of the score
+  denominator, and a file whose mutants all give `noresult` gets a `null` score and passes.
 
 A mutant of `conveyor.sh mutate` or of the idle queue starts only when no card of the project is in its build or test step, no test run of any project on the
 machine asks for a test slot or holds one. When a card of any project goes into its test step, which asks for a
