@@ -641,9 +641,10 @@
     return pick ? one(pick.getAttribute('label') || pick.textContent) : '';
   }
   // The control map of mockup source html (its text as stored; the mockup the batch names, mockupOf) and batch list
-  // (batchOf's): rows, a {line, tag, label, ats} for each line MOCKUPCTL counts, ats the pos of each issue whose range
-  // (mockupRanges, the engine's own reading) holds it, in batch order; bad, a line for each issue whose `Mockup
-  // lines:` line the filing refuses, with its refusal. tag: the tag
+  // (batchOf's): rows, a {line, tag, label, ats} for each line MOCKUPCTL counts, ats the issueRef(x.at, multiDeps)
+  // (`@k` when the batch has `@k` dependencies, else `Issue k`) of each issue whose range (mockupRanges, the engine's
+  // own reading) holds it, in batch order; bad, a line for each issue whose `Mockup lines:` line the filing refuses,
+  // with its refusal. tag: the tag
   // matched, or the one whose start tag holds role="tab" ('tab' when no tag holds it). The label is that of the
   // control's own markup alone, from its start tag to its own end tag (or the end of the text), read by the browser's
   // HTML parser (labelOf): so its text on later lines and a select's option are read whole, and no other part of the
@@ -893,8 +894,8 @@
     if (ms.disabled && ms.title) dlBtn.title = ms.title;
     return [copyBtn, dlBtn];
   }
-  function docActions(h, ctx, api, draft, list, g, filing, ps, refused) {
-    const p = api.plan, st = stateOf(api.dr, p.id), read = list.length ? readSource(api, st, list.length) : null, actions = h('div', 'plan-bar-row');
+  function docActions(h, ctx, api, draft, list, g, filing, ps, refused, st, read) {
+    const p = api.plan, actions = h('div', 'plan-bar-row');
     const draftBtn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p));
     draftBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
@@ -915,11 +916,11 @@
     }
     return { actions, review };
   }
-  function documentEl(h, ctx, api, list, g, filing, ps, refused, draft) {
+  function documentEl(h, ctx, api, list, g, filing, ps, refused, draft, st, read) {
     const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
     const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan');
     if (p.issueNum) label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
-    const { actions, review } = docActions(h, ctx, api, draft, list, g, filing, ps, refused);
+    const { actions, review } = docActions(h, ctx, api, draft, list, g, filing, ps, refused, st, read);
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     head.append(title, actions);
     section.append(head);
@@ -954,7 +955,7 @@
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
     const read = list.length ? readSource(api, st, list.length) : null;
-    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft));
+    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft, st, read));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     const revChip = ctx.chip(`rev ${p.planRev}`, 'info');

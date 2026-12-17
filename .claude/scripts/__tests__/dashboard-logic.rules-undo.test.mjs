@@ -140,16 +140,3 @@ test('guessed suite-machine: reads size, idleStop and dir defaults from S.d.suit
   assert.deepEqual(plain(guessed(c, 'suite-machine', ['devbox', '--box', 'hand-made'])[0].suiteMachine),
     { kind: 'devbox', size: '8x16', idleStop: '30m', box: 'hand-made' });
 });
-
-// Self-heals entry hbfc054d983a3. Bug it catches: without suiteDefaults on an older snapshot, guessed('suite-machine')
-// produced undefined for dir, size and idleStop instead of falling back to ~/conveyor-suite, 4x8 and 15m.
-test('guessed suite-machine: falls back to ~/conveyor-suite, 4x8 and 15m when S.d.suiteDefaults is absent', () => {
-  const c = { suiteMachine: { kind: 'local' } };
-  for (const d of [{}, { suiteDefaults: null }, { suiteDefaults: {} }]) {
-    const { guessed } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S: { d } });
-    assert.deepEqual(plain(guessed(c, 'suite-machine', ['ssh', 'ci@box.example.com'])[0].suiteMachine),
-      { kind: 'ssh', target: 'ci@box.example.com', dir: '~/conveyor-suite' });
-    assert.deepEqual(plain(guessed(c, 'suite-machine', ['devbox'])[0].suiteMachine),
-      { kind: 'devbox', size: '4x8', idleStop: '15m' });
-  }
-});

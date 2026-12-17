@@ -280,7 +280,7 @@
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
     else if (S.tab === 'steps') {
       const live = panel.dataset.tab === 'steps' ? panel.querySelector(':scope > details.track-detail') : null;
-      const inPlace = Boolean(live && live.dataset.card === c.card && typeof ctx.patch === 'function');
+      const inPlace = Boolean(live && live.dataset.card === c.card);
       if (panel.dataset.tab !== 'steps') panel.replaceChildren();
       const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel);
       const out = steps(ctx, c, inPlace);

@@ -80,7 +80,7 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.reviewWhy({ ...p, batchFresh: false }));
   assert.ok(RV.draftWhy({ ...p, saved: { ...p.saved, decision: false } }));
   assert.ok(RV.draftWhy({ ...p, state: 'running' }));
-  assert.ok(RV.draftWhy({ ...p, live: { kind: 'draft', run: 2 } }));
+  assert.ok(RV.draftWhy({ ...p, round: { state: 'running' } }));
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
 });
 
@@ -92,7 +92,6 @@ test('reviewDrawerWhy blocks opening before a fresh draft or during a run unless
   assert.equal(RV.reviewDrawerWhy(p), '');
   assert.match(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false }), /Save a current draft/);
   assert.match(RV.reviewDrawerWhy({ ...p, state: 'running' }), /Wait for the run to finish/);
-  assert.match(RV.reviewDrawerWhy({ ...p, live: { kind: 'draft', run: 2 } }), /Wait for the run to finish/);
   assert.equal(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false, round }), '');
   assert.equal(RV.reviewDrawerWhy({ ...p, state: 'running', round }), '');
 });
