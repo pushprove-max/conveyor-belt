@@ -7,7 +7,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { settle, act, cases, BH, T0, iso, countTiles, measures, next } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, T0, iso, countTiles, measures, next, cssAt, read } from './dashboard-view.helpers.mjs';
 import { v2, $, flat as text } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -671,4 +671,77 @@ test('The history is read again when the snapshot\'s runsKey changes, and not wh
   assert.equal(reads(), n + 1, 'a new runsKey reads the history again');
   await again('k1');
   assert.equal(reads(), n + 1, 'the same runsKey reads nothing again');
+});
+
+// Bug it catches (#3644): on narrow/coarse viewports, .bench-g-4 and .bench-kv did not collapse to 1 column at <=560px,
+// interactive button.bench-sq stayed 14px (or stretched to 44px tall by ct-floor.css) instead of enlarging while legend
+// swatches stay compact, and .bench-cellgrid used a hardcoded task-ID width without sticky opaque task-ID cells.
+test('Benchmarks narrow and coarse CSS stacks grids, pins opaque task-ID cells, and enlarges interactive task-map buttons', async () => {
+  const w = await opened(BH.live());
+  // jsdom has no layout or media-query evaluation; apply cssAt() at desktop vs narrow widths and inspect parsed CSSOM of ct-views.css for pointer: coarse.
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const cs = (el) => w.getComputedStyle(el);
+
+  const grid = q(w, '.bench-cellgrid');
+  assert.equal(grid.style.gridTemplateColumns, 'var(--bench-task-col, minmax(10rem, 16rem)) repeat(7, minmax(4rem, 1fr))');
+
+  style.textContent = cssAt(1280);
+  assert.equal(cs(q(w, '.bench-g-4')).gridTemplateColumns, 'repeat(4, minmax(0px, 1fr))');
+  assert.equal(cs(grid).getPropertyValue('--bench-task-col').trim(), 'minmax(10rem, 16rem)');
+  const firstHead = q(w, '.bench-cellgrid > .bench-gh:first-child');
+  const armHead = page(w).querySelectorAll('.bench-cellgrid > .bench-gh')[1];
+  const taskCell = q(w, '.bench-cellgrid > .bench-gt');
+  for (const [name, el] of [['first .bench-gh', firstHead], ['.bench-gt', taskCell]]) {
+    assert.equal(cs(el).position, 'sticky', `${name} is sticky`);
+    assert.equal(cs(el).left, '0px', `${name} sticks to left edge`);
+    assert.equal(cs(el).zIndex, '1', `${name} paints above scrolled arm cells`);
+    assert.equal(cs(el).backgroundColor, 'rgb(255, 255, 255)', `${name} has opaque --surface background`);
+  }
+  assert.notEqual(cs(armHead).position, 'sticky', 'arm column headers scroll rather than stick');
+
+  style.textContent = cssAt(700);
+  assert.equal(cs(q(w, '.bench-g-4')).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))');
+  assert.equal(cs(grid).getPropertyValue('--bench-task-col').trim(), 'minmax(7.5rem, 11rem)');
+
+  style.textContent = cssAt(560);
+  assert.equal(cs(q(w, '.bench-g-4')).gridTemplateColumns, 'minmax(0px, 1fr)');
+  assert.equal(cs(grid).getPropertyValue('--bench-task-col').trim(), 'minmax(6.5rem, 9.5rem)');
+
+  go(w, 'task');
+  await settle();
+  style.textContent = cssAt(1280);
+  assert.equal(cs(q(w, '.bench-kv')).gridTemplateColumns, 'auto 1fr');
+  style.textContent = cssAt(560);
+  assert.equal(cs(q(w, '.bench-kv')).gridTemplateColumns, 'minmax(0px, 1fr)');
+
+  go(w, 'map');
+  await settle();
+  const tmap = q(w, '.bench-tmap');
+  const sqBtn = q(w, 'button.bench-sq');
+  const sqSpan = q(w, 'span.bench-sq');
+  const legendSwatch = q(w, '.bench-legend i.bench-sq');
+  assert.ok(tmap && sqBtn && sqSpan && legendSwatch, 'Task map renders grid, interactive square, unrun square, and legend swatch');
+
+  style.textContent = cssAt(1280);
+  assert.equal(cs(tmap).gridTemplateColumns, 'repeat(auto-fill, 14px)');
+  assert.deepEqual([cs(sqBtn).width, cs(sqBtn).height], ['14px', '14px']);
+  assert.deepEqual([cs(legendSwatch).width, cs(legendSwatch).height], ['12px', '12px']);
+
+  style.textContent = cssAt(560);
+  assert.equal(cs(tmap).gridTemplateColumns, 'repeat(auto-fill, 28px)');
+  assert.deepEqual([cs(sqBtn).width, cs(sqBtn).height, cs(sqBtn).minHeight], ['28px', '28px', '28px'], 'interactive button.bench-sq enlarges squarely without ct-floor.css 44px stretch');
+  assert.deepEqual([cs(legendSwatch).width, cs(legendSwatch).height], ['12px', '12px'], 'legend swatch stays compact');
+  assert.deepEqual([cs(sqSpan).width, cs(sqSpan).height], ['14px', '14px'], 'non-interactive unrun square stays compact');
+
+  const raw = w.document.createElement('style');
+  raw.textContent = read('ct-views.css');
+  w.document.head.append(raw);
+  const coarseRules = Array.from(raw.sheet.cssRules)
+    .filter((r) => r.type === 4 && /\(pointer:\s*coarse\)/.test(r.conditionText))
+    .flatMap((r) => Array.from(r.cssRules));
+  const coarseMap = coarseRules.find((r) => r.selectorText?.split(',').some((s) => s.trim() === '.bench-tmap'));
+  const coarseSq = coarseRules.find((r) => /button\.bench-sq\b/.test(r.selectorText || ''));
+  assert.equal(coarseMap?.style.gridTemplateColumns, 'repeat(auto-fill, 28px)', 'ct-views.css enlarges .bench-tmap under pointer: coarse');
+  assert.deepEqual([coarseSq?.style.width, coarseSq?.style.height, coarseSq?.style.minHeight], ['28px', '28px', '28px'], 'ct-views.css enlarges button.bench-sq under pointer: coarse');
 });

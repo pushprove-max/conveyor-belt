@@ -131,10 +131,11 @@
 .bench-pl { width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bench-pv { width: 70px; text-align: right; }
 /* Live run: one row a task and one column an arm. */
-.bench-cellgrid { display: grid; gap: 3px; }
+.bench-cellgrid { --bench-task-col: minmax(10rem, 16rem); display: grid; gap: 3px; }
 .bench-cellgrid > div { display: flex; align-items: center; justify-content: center; height: 22px; overflow: hidden; border-radius: 4px; font-size: var(--fs-xs); white-space: nowrap; }
 .bench-gh, .bench-gt { color: var(--text); }
-.bench-gt { justify-content: flex-start !important; }
+.bench-cellgrid > .bench-gt, .bench-cellgrid > .bench-gh:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); border-radius: 0; }
+.bench-gt { justify-content: flex-start !important; padding-right: var(--sp-1); }
 .bench-gc { background: var(--surface-2); color: var(--bg); }
 .bench-g-ok { background: var(--ok); }
 .bench-g-bad { background: var(--bad); }
@@ -156,6 +157,17 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .bench-sq-all { background: var(--ok); }
 .bench-sq-some { background: var(--warn); }
 .bench-sq-none { background: var(--bad); }
+@media (max-width: 700px) {
+  .bench-cellgrid { --bench-task-col: minmax(7.5rem, 11rem); }
+}
+@media (max-width: 560px) {
+  .bench-g-4, .bench-kv { grid-template-columns: minmax(0, 1fr); }
+  .bench-cellgrid { --bench-task-col: minmax(6.5rem, 9.5rem); }
+}
+@media (pointer: coarse), (max-width: 700px) {
+  .bench-tmap { grid-template-columns: repeat(auto-fill, 28px); gap: 6px; align-items: center; justify-items: center; }
+  :root .bench-tmap button.bench-sq { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
+}
 /* Plan a run: the questions, picked as one. */
 .bench-q { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
 .bench-q[aria-pressed="true"] { padding: 13px; border: 2px solid var(--accent); }

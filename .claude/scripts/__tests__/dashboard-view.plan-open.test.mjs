@@ -2,7 +2,7 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, seen, cssAt, $, frames, panel } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, cssAt, read, $, frames, panel } from './dashboard-view.helpers.mjs';
 import { v2, key, resizeTo, snap as liveSnap, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1831,4 +1831,56 @@ test('Saved Plans filtering patches .plans-grid in place and keeps .plan-studio,
   advance(w, 30000); await settle(); await settle();
   assert.equal(reads(w), beforeArchPoll + 1, 'idle poll fetched plans after View Archived');
   assertSame('idle poll after View Archived', refs2);
+});
+
+// Bug it catches (#3644): on narrow or coarse-pointer viewports, .gh-list and .gh-search-row input overflowed without
+// min(..., 100%), .tradeoffs stayed 2 columns, .saved-card-foot stayed nowrap, and .saved-card .btn-xs kept 26px height.
+test('Plan narrow and coarse CSS clamps GitHub inputs, stacks tradeoffs, wraps card footer, and enlarges card buttons', async () => {
+  const decision = {
+    id: 'D-01', title: 'Storage', category: 'Technical',
+    options: [
+      { id: 'A', name: 'Files', summary: 'Simple', pros: 'Fast local reads.', cons: 'Manual indexing.' },
+      { id: 'B', name: 'SQLite', summary: 'Indexed', pros: 'Fast queries.', cons: 'Schema migrations.' },
+    ],
+  };
+  const w = await onPlan([{ ...PLAN, decisions: [decision] }]);
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => url === 'api/plans/issues?repo=sample'
+    ? Promise.resolve(reply({ issues: [{ number: 12, title: 'Fix mobile wrap', labels: [] }] })()) : fetch(url, opt);
+  // jsdom has no layout or media-query evaluation; apply cssAt() at desktop vs narrow widths and inspect parsed CSSOM for pointer: coarse.
+  const baseCss = read('ct-base.css');
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const cs = (sel) => w.getComputedStyle($(w, sel));
+
+  $(w, '#plan-back').click();
+  $(w, '#plan-src-issue').click();
+  await settle();
+
+  style.textContent = cssAt(1280);
+  assert.equal(cs('.gh-list').gridTemplateColumns, 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))');
+  assert.equal(cs('.gh-search-row input').minWidth, 'min(240px, 100%)');
+  assert.equal(cs('.saved-card-foot').flexWrap, 'nowrap');
+  assert.equal(cs('.saved-card .btn-xs').minHeight, '26px');
+
+  // Evaluate ct-base.css directly at 660px so ct-floor.css's 700px button rule cannot mask a missing ct-base.css rule.
+  style.textContent = cssAt(660, baseCss);
+  assert.equal(cs('.saved-card-foot').flexWrap, 'wrap');
+  assert.ok(parseFloat(cs('.saved-card .btn-xs').minHeight) >= 44, 'narrow .saved-card .btn-xs gets touch height from ct-base.css');
+
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-stage-2').click();
+  style.textContent = cssAt(1280);
+  assert.equal(cs('.tradeoffs').gridTemplateColumns, '1fr 1fr');
+  style.textContent = cssAt(660);
+  assert.equal(cs('.tradeoffs').gridTemplateColumns, '1fr');
+
+  const raw = w.document.createElement('style');
+  raw.textContent = baseCss;
+  w.document.head.append(raw);
+  const coarseBtn = Array.from(raw.sheet.cssRules)
+    .filter((r) => r.type === 4 && /\(pointer:\s*coarse\)/.test(r.conditionText))
+    .flatMap((r) => Array.from(r.cssRules))
+    .find((r) => r.selectorText?.split(',').some((s) => s.trim() === '.saved-card .btn-xs'));
+  assert.ok(coarseBtn && parseFloat(coarseBtn.style.minHeight) >= 44, 'ct-base.css enlarges .saved-card .btn-xs under pointer: coarse');
 });

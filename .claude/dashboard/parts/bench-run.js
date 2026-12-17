@@ -100,7 +100,7 @@
   function cellGrid(data, cols) {
     const g = h('div', 'bench-cellgrid'), r = data.run, rid = r && typeof r.id === 'string' ? r.id : '';
     g.dataset.key = `cellgrid:${rid}`;
-    g.style.gridTemplateColumns = `minmax(10rem, 16rem) repeat(${cols.length}, minmax(4rem, 1fr))`;
+    g.style.gridTemplateColumns = cols.length ? `var(--bench-task-col, minmax(10rem, 16rem)) repeat(${cols.length}, minmax(4rem, 1fr))` : 'var(--bench-task-col, minmax(10rem, 16rem))';
     g.append(keyed(h('div', 'bench-gh'), `gh:${rid}|`), ...cols.map((c) => keyed(K.add(h('div', 'bench-gh'), [K.dot(c.s), K.colName(c)]), `gh:${rid}|${c.arm}`)));
     K.list(data.tasks).filter(K.obj).forEach((t) => {
       g.append(keyed(h('div', 'bench-gt mono', t.id), `gt:${rid}|${t.id}`));

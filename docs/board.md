@@ -881,7 +881,7 @@ and **Trash** lists show **No archived plans** and **Trash is empty**.
 
 Each card shows the name, description, a labeled stage badge (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**), total spend, CLI and model, and time of the last change. It also shows the issue number
 and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
-Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your search and filter.
+Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
@@ -998,7 +998,7 @@ When undecided questions have a recommended option, **Pick all Recommended** app
 Click it to save each recommended option without changing decisions you already picked.
 
 Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
-In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
+In a narrow window, the cards and each card's tradeoffs form one column. A card can show a visual preview, when the option works well and what to watch for.
 The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
@@ -3698,7 +3698,7 @@ The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the pro
 at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions & Drift**, **Compare**, **Live Run**, **Task**, **Task Map** and
 **Plan a Run**. On the Control Tower page, the view ribbon under the destinations opens these pages, in
 place of that row. Each page starts with the question that it answers, then a verdict: one sentence that answers the
-question from the figures, and the reason. The tab reads the runs from the build machine when you open it, and again
+question from the figures, and the reason. On a narrow phone, the rows of four figures and the fact lists stack in one column. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or
 deleted, or a button of the Board changes something, it shows them again at once. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
 a member. The answer to **Archive**, **Restore** and **Delete** shows in the run history, and stays there until you
@@ -3826,7 +3826,7 @@ reuses takes no time and costs nothing: the time left and the estimate count onl
 with `--again` reuses no result, so they count each of its tasks. Four figures give the same: the task runs done, the
 time left at this pace, the cost spent so far, and **Not run**, the number of task runs that did not run. When there are
 some, **Not run** has a chip for each cause and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
-the step and minutes of the work now. **Score so far** gives each arm's resolved count on the tasks that every arm
+the step and minutes of the work now. The task-ID column stays in place when you scroll the grid sideways. **Score so far** gives each arm's resolved count on the tasks that every arm
 graded, with its 95% range. A task that an arm did not run is left out for every arm. With no such task, the range has
 no point. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. When a new event comes, the box stays where you scrolled it. **Stop the run** stops the
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
@@ -3875,7 +3875,7 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 
 **Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. Each repository's name has count tiles for its tasks and for the tasks that ran. A square is
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
-has not run yet. Point at a square to see the task. Click a square to open the task on **Task**. When the build
+has not run yet. Point at a square to see the task. Click a square to open the task on **Task**. On a phone or touch screen, the task squares are larger. When the build
 machine has no task list for the default task set, the map shows only the tasks of the runs, and its heading says so.
 
 **Plan a Run** starts with the plan: the number of tasks and arms, and the smallest difference that the tasks can show.

@@ -431,11 +431,11 @@ button, input { font: inherit; color: inherit; }
 .gh-panel { display: flex; flex-direction: column; gap: 12px; }
 .gh-search-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .gh-search-row input {
-  flex: 1; min-width: 240px; padding: 8px 12px; border-radius: 8px;
+  flex: 1; min-width: min(240px, 100%); max-width: 100%; padding: 8px 12px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg); font-size: var(--fs-sm);
 }
 .gh-list {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 8px;
   max-height: 200px; overflow-y: auto;
 }
 .gh-item {
@@ -620,6 +620,12 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
   .plan-decisions { padding-bottom: 260px; }
   .float-dock { gap: 6px; bottom: 6px; max-height: 45vh; overflow: auto; }
   .float-dock input { min-width: 0; flex-basis: 100%; }
+  .tradeoffs { grid-template-columns: 1fr; }
+  .saved-card-foot { flex-wrap: wrap; }
+}
+@media (pointer: coarse), (max-width: 660px) {
+  .saved-card .btn-xs { min-height: 44px; padding: 6px 10px; }
+  .saved-card .card-icon-acts .btn-xs { padding: 6px 9px; }
 }
 .opt-preview .mini { width: 100%; height: 120px; gap: 5px; }
 .opt-preview span { display: block; }
