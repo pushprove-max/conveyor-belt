@@ -492,21 +492,25 @@
   // in Needs you: its settings are no answer); a row its panel says has no buttons (acts false: a retried card, a push
   // that fails) and any other card show the seats the rule Pick settings gave it, with no buttons. A card that landed
   // (in Landed today, or on the belt for its push or the close of its issue) has no step left to set.
-  // The card is read from this part (unshaped: building, review, needs, landed; first in the panel's own columns), by
-  // its project and card id; a card this part does not list (another project's, or an older card of the day) shows
-  // none of them, but a landed one (a Landed today row, or its Inspector) shows them from its own row, as rowFoot
-  // does: the part keeps only the day's newest landings. The Card Inspector (panel inspect) shows them for a card of any project: one of another project is
-  // read from that project's part (projectOf; on a live feed the page asks for it, ctx.askProject, and says so until
-  // it comes), and its Settings, Pick for me and Apply act on that project. With every project shown (the Board asks for a project) this part holds
-  // the last project picked, so the lines come from the row's own snapshot: a belt row shows only "Waiting behind #N"
-  // and the slot beyond the cap; a Landed today row its Done-when check, stalls, split and seats, with no buttons. Every panel that shows them (its redraw, by its id) is drawn again with the Board when one
-  // of them changes (drawn). A control in the lines keeps the keyboard focus through that draw, and the line that says
-  // what a change did shows under the card's own lines (say, by where: the card's row in that panel).
+  // The card is read from this part (ownCols: building, review, needs, landed; cached per P.d in a WeakMap card index,
+  // first in the panel's own columns), by its project and card id; a card this part does not list (another project's, or
+  // an older card of the day) shows none of them, but a landed one (a Landed today row, or its Inspector) shows them
+  // from its own row, as rowFoot does: the part keeps only the day's newest landings. The Card Inspector (panel inspect)
+  // shows them for a card of any project: one of another project is read from that project's part (projectOf; on a live
+  // feed the page asks for it, ctx.askProject, and says so until it comes), and its Settings, Pick for me and Apply act
+  // on that project. With every project shown (the Board asks for a project) this part holds the last project picked, so
+  // the lines come from the row's own snapshot: a belt row shows only "Waiting behind #N" and the slot beyond the cap; a
+  // Landed today row its Done-when check, stalls, split and seats, with no buttons. Each panel that shows them (its
+  // redraw, by its id) is drawn again when its own scope changes (footChanged) or on a Board seat/check action (drawn).
+  // A control in the lines keeps the keyboard focus through that draw, and the line that says what a change did shows
+  // under the card's own lines (say, by where: the card's row in that panel).
   const footers = new Map();
-  let late = false;  // a row asked for its lines before this part had its data, or while every project was shown
+  const late = new Set();  // panels whose row asked before this part had its data, while picking, or while reading a project
   const drawn = () => { draw(); footers.forEach((f) => f()); };
   const FOOT_COLS = ['building', 'review', 'needs', 'landed'];
   const OWN_COLS = { belt: ['building', 'review'], needs: ['needs'], landed: ['landed'] };
+  const FOOT_SCOPES = { belt: ['building', 'review', 'landed'], needs: ['needs'], landed: ['landed'], inspect: FOOT_COLS };
+  const footCache = new WeakMap();
   const FOCUSABLE = 'a[href], button, input, textarea, select, summary';
   const sigOf = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.dataset.seat || ''}`;
   const sameIn = (box, x) => Array.from(box.querySelectorAll(FOCUSABLE)).filter((y) => sigOf(y) === sigOf(x));
@@ -534,7 +538,7 @@
   function footLines(li, panel, c, acts, own, fold, focus) {
     // The Inspector of a landed card has the lines of its Landed today row (as below, when the part lists no such card).
     const asRow = panel === 'inspect' && c && c.landed === true ? 'landed' : panel;
-    if (!S.d || S.ctx.picking()) { late = true; rowFoot(li, asRow, c, own || S.ctx, focus, fold); return; }
+    if (!S.d || S.ctx.picking()) { late.add(panel); rowFoot(li, asRow, c, own || S.ctx, focus, fold); return; }
     // The Inspector reads a card of another project from that project's part; every other panel from this one.
     const of = cardRepo(c), P = projectOf(panel === 'inspect' ? of : S.d.repo);
     if (!P) { reading(li, panel, of, focus); return; }
@@ -578,7 +582,7 @@
   function reading(li, panel, of, focus) {
     const why = typeof S.ctx.askProject === 'function' ? S.ctx.askProject(of, () => { const f = footers.get(panel); if (f) f(); }) : null;
     if (why === null) return;
-    late = true;
+    late.add(panel);
     const box = S.ctx.h('div', 'board-foot');
     box.append(S.ctx.h('p', 'board-from board-reading', why ? `The Board data of ${of} did not come: ${why}` : `Reading the Board data of ${of}…`));
     put(li, box, focus);
@@ -590,15 +594,36 @@
     const to = focus ? sameIn(box, focus[0])[focus[1]] : null;
     S.ctx.focusQuiet(to);
   }
+  // Cached ownCols(P.d) and multi-entry card index ("<repo>\n<card>" -> [[col, item], ...]) per project part P.d so
+  // footItem() resolves cards in O(1) without calling lanes() or unshaped().
+  const footRepoOf = (x, fallback) => (typeof x.repo === 'string' && x.repo ? x.repo : fallback);
+  function footColsOf(P) {
+    const hit = footCache.get(P.d);
+    if (hit && hit.repo === P.repo) return hit;
+    const raw = ownCols(P.d), index = new Map();
+    for (const col of FOOT_COLS) {
+      for (const x of raw[col]) {
+        if (!x || typeof x.card !== 'string' || !x.card) continue;
+        const r = footRepoOf(x, P.repo);
+        const key = `${r ?? ''}\n${x.card}`;
+        let list = index.get(key);
+        if (!list) { list = []; index.set(key, list); }
+        list.push([col, x]);
+      }
+    }
+    const entry = { repo: P.repo, raw, index };
+    footCache.set(P.d, entry);
+    return entry;
+  }
   // The card c of a row in panel, as its project's part (P) lists it: {k: its column, first in the panel's own, item,
   // repo, landed: it landed (in landed, or on the belt for its push or the close of its issue)}, else null.
   function footItem(panel, c, P) {
     if (!c || typeof c.card !== 'string' || !c.card) return null;
-    const raw = P.d === S.d ? unshaped() : ownCols(P.d), repoOf = (x) => (typeof x.repo === 'string' && x.repo ? x.repo : P.repo), repo = repoOf(c);
-    const all = FOOT_COLS.flatMap((col) => issues(raw[col]).filter((x) => x.card === c.card && repoOf(x) === repo).map((x) => [col, x]));
+    const repo = footRepoOf(c, P.repo);
+    const all = footColsOf(P).index.get(`${repo ?? ''}\n${c.card}`);
+    if (!all) return null;
     const own = OWN_COLS[panel] || [];
-    const [k, item] = all.find(([col]) => own.includes(col)) || all[0] || [];
-    if (!k) return null;
+    const [k, item] = all.find(([col]) => own.includes(col)) || all[0];
     return { k, item, repo, landed: all.some(([col, x]) => col === 'landed' || x.step === 'push' || x.step === 'issue') };
   }
   // The line under a card's seats that says what a change made there did (say, by where).
@@ -628,20 +653,45 @@
     if (beyond) el.append(ctx.chip(beyond, 'warn'));
     return el;
   }
-  // After each draw of this part: when what the rows' lines are drawn from changed (a card's check, step or time, its
-  // stalls, split or seats, the control record's seats, the project's models, the project shown; of the project
-  // steered and of each other one the page holds, for the Card Inspector), or a row asked before this part had its data,
-  // the panels that show them are drawn again, once the page's draw is done: their own part can stay as it was while
-  // this one changes.
-  let seen = null;
+  // After each draw of this part: when what a consumer panel's scope is drawn from changed (its columns' check, step,
+  // time, stalls, split, seats or belt notes; the control record's seats; the project's models; the project shown —
+  // steered project for belt/needs/landed, every loaded project for inspect), or that panel asked before its data was
+  // ready (late), only the affected panels are drawn again once the page's draw is done.
+  const seen = new Map();
+  const footRowSig = (x) => (x && typeof x === 'object'
+    ? [x.repo, x.card, x.issue, x.waiting, x.doneWhen, x.step, x.stepAt, x.time, x.stalls, x.split, x.seats, x.gaveWay, x.gaveWayFixing, x.beyond]
+    : null);
   function footChanged() {
     const whole = S.raw && S.raw[0] && typeof S.raw[0] === 'object' ? S.raw[0] : S.d;
     const repos = [...new Set([S.d.repo, whole.repo, ...Object.keys(whole.others && typeof whole.others === 'object' ? whole.others : {})])];
-    const now = JSON.stringify([S.d.repo, repos.map(projectOf).filter(Boolean).map((P) => { const raw = P.d === S.d ? unshaped() : ownCols(P.d); return [P.repo, P.ctl && P.ctl.cards, P.d.modelSettings, FOOT_COLS.map((k) => issues(raw[k]).map((x) =>
-      [x.repo, x.card, x.issue, x.waiting, x.doneWhen, x.step, x.stepAt, x.time, x.stalls, x.split, x.seats, x.gaveWay, x.gaveWayFixing, x.beyond]))]; })]);
-    if (now === seen && !late) return;
-    seen = now; late = false;
-    if (footers.size) Promise.resolve().then(() => footers.forEach((f) => f()));
+    const projs = new Map();
+    for (const r of repos) {
+      const P = projectOf(r);
+      if (!P) continue;
+      const { raw } = footColsOf(P);
+      projs.set(r, { P, cols: Object.fromEntries(FOOT_COLS.map((k) => [k, raw[k].map(footRowSig)])) });
+    }
+    const projPart = (e, cols) => [e.P.repo, e.P.ctl && e.P.ctl.cards, e.P.d.modelSettings, cols.map((k) => e.cols[k])];
+    const steered = projs.get(S.d.repo);
+    const sigs = new Map([
+      ['belt', JSON.stringify([S.d.repo, projPart(steered, FOOT_SCOPES.belt)])],
+      ['needs', JSON.stringify([S.d.repo, projPart(steered, FOOT_SCOPES.needs)])],
+      ['landed', JSON.stringify([S.d.repo, projPart(steered, FOOT_SCOPES.landed)])],
+      ['inspect', JSON.stringify([S.d.repo, Array.from(projs.values(), (e) => projPart(e, FOOT_SCOPES.inspect))])],
+    ]);
+    const dirty = [];
+    for (const panel of footers.keys()) {
+      const sig = sigs.get(panel) || sigs.get('inspect');
+      if (sig !== seen.get(panel) || late.has(panel)) {
+        seen.set(panel, sig);
+        late.delete(panel);
+        dirty.push(panel);
+      }
+    }
+    for (const [scope, sig] of sigs) {
+      if (!footers.has(scope)) { seen.set(scope, sig); late.delete(scope); }
+    }
+    if (dirty.length) Promise.resolve().then(() => dirty.forEach((panel) => footers.get(panel)()));
   }
   // A card's last Done-when check (the engine's, of its session's reply: doneWhen {items, met, failed}): how many of the
   // issue's Done-when items are met, and, opened, each failed one and each item with its text, the builder's D<n> line
@@ -770,6 +820,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
-    return { chipsOf, splitChip, rulesLink, card, foot, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+    return { chipsOf, splitChip, rulesLink, card, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();
