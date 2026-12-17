@@ -375,7 +375,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Landed today.** Landed Today, on Live Floor, lists every card that landed or closed today with its elapsed time, review rounds, push status and cost, plus daily finding totals. Cards without a GitHub issue keep their text here and offer File on GitHub to link a closed issue to the commit.
+**Landed today.** Landed Today, on Live Floor, lists cards that landed or closed as done today, leaving out shut cards and split parts closed as moved out, with their elapsed time, review rounds, push status and cost, plus daily finding totals. Cards without a GitHub issue keep their text here and offer File on GitHub to link a closed issue to the commit.
 
 [Docs](docs/board.md#tabs-and-panels)
 
@@ -473,7 +473,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 - **Multi-CLI models.** Run Builder, Reviewer, Judge, and Tests on Claude Code, Codex, OpenCode, or Antigravity (`agy`) with overrides and Pick for me.
 - **Concurrency and lanes.** Cap running cards, assign card kinds to typed lanes, control idle lending, and preview the queue.
 - **Settings by card group.** Let the judge choose a builder, reviewer and judge for each card from the models you allow.
-- **Queue and dependencies.** Filter by priority and Never build labels, pin order, and wait on `Depends on: #N`, cross-repo links, or same-file changes. Select many issues on the Queue page to start, hold, release or close them with one press.
+- **Queue and dependencies.** Filter by priority and Never build labels, pin order, and wait on `Depends on: #N`, cross-repo links, or same-file changes. Select many issues on the Queue page to start, hold or release them with one press, or close them with a confirmation press.
 - **Accounts and fallback.** Mix subscriptions, local proxies, or API keys with automatic fallback, and assign separate build and review Claude accounts.
 - **Cost control.** Track spend with custom prices, pause near your weekly Claude limit, and set per-card, per-issue, daily and all-projects daily caps.
 - **Rules presets.** Apply built-in or custom rule presets across projects with one-click Undo.
@@ -512,7 +512,7 @@ In Claude Code, in your project's main checkout, run setup:
 /conveyor-belt:setup
 ```
 
-Setup asks who approves changes users will see, where product code lives and which command runs the tests. When your project has test files, it then asks whether each card runs a short list of core tests, the Card Spine, and a release runs every test. On yes, it proposes a first list for you to confirm or edit ([The Card Spine](docs/configuration.md#the-card-spine)). It checks and installs missing requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
+Setup asks who approves changes users will see, where product code lives and which command runs the tests. When your project has test files and no Card Spine yet, it then asks whether each card runs a short list of core tests, the Card Spine, and a release runs every test. On yes, it proposes a first list for you to confirm or edit ([The Card Spine](docs/configuration.md#the-card-spine)). It checks and installs missing requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
 
 Then open the Board's **Rules** tab and confirm your project rules from the defaults, a preset or another project ([Set up a new repository](docs/board.md#set-up-a-new-repository)).
 
@@ -555,7 +555,7 @@ Setup holds every open issue and starts new issues held by default, so Conveyor 
 1. Open the Board's **Queue** and its **Held & Queued** view. Find an issue in the **Held (not built)** column.
 2. Press **Queue** on that issue, or drag it to **Queue (builds next)**, to release it ([Held issues and dependencies](docs/board.md#held-issues-and-dependencies)).
 3. On **Live Floor**, watch the card in **On the Belt** as it moves through Build, Review, Fix and Test until it lands one commit on your default branch. With **Auto-push landed cards** off (the default), the landed card leaves the belt and shows in **Landed Today** and **Push & Checks** ([How a card goes](docs/cards.md)).
-4. In **Push & Checks**, press **Push landed** to run the full test suite and push the commit. The push closes the GitHub issue ([Push landed and Run full test suite](docs/board.md#push-landed-and-run-full-test-suite)).
+4. In **Push & Checks**, press **Push landed** and press again to confirm. Conveyor runs the full test suite and pushes the commit. The push closes the GitHub issue ([Push landed and Run full test suite](docs/board.md#push-landed-and-run-full-test-suite)).
 
 ## Commands
 
