@@ -2676,10 +2676,11 @@ without the fix and passes with it, that is the proof, and the card goes on to r
 blocked with that reason, with no second build session and no review, even when the change adds or changes no test file
 (because the worktree is also where Done-when tests would run).
 When the worktree is made and the change adds or changes no test file (and no test named by the issue proves it), the
-reason is "no test file found in the change: the change adds or
-changes no test". When the change has a file in a folder named `tests`, `test`, `__tests__` or `spec`
-that the patterns miss, the reason is "no test file found in the change (patterns: <the patterns>): the change has
-<file>, which the patterns miss; set tests.patterns in .conveyor/project.json". When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does not run: the card is blocked with a reason that names
+reason is `no test file found in the change: the change adds or changes no test`. When the change has a file in a folder
+named `tests`, `test`, `__tests__` or `spec` that the patterns miss, the reason is `no test file found in the change
+(patterns: <the patterns>): the change has <file>, which the patterns miss; set tests.patterns in .conveyor/project.json`.
+When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does
+not run: the card is blocked with a reason that names
 `test.fileCommand`, with no second build session and no review. When the project's test files run alone as plain
 scripts, setup suggests `node`, `bash` or `python3` as `test.fileCommand`. A failed run counts only when a test failed in it: when the runner writes its logs, they must name a
 file that failed (a runner that stops the run with no test failing proves nothing). A run whose test command could not
@@ -2728,9 +2729,10 @@ checked as above.
 
 A change that adds or changes no test file is checked another way. The check runs the test files that the issue's
 `## Done when` section names, and the test files it names as failing (under `## What fails` or in its title), alone, on main's code with the fix and without it. It runs them even when the test map
-or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When
-the issue names no test file and no test links to the changed product code, Conveyor asks for a focused test.
-If the build still supplies none, Conveyor blocks the card.
+or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When the
+issue names no test file and no test links to the change, Conveyor skips the check if the change edits only documents
+(`.md`, `.txt`, `.rst`) or comments (writing a `bugproof` line with result `skipped`). For changed product code with no
+linked or named test, Conveyor asks for a focused test. If the build still supplies none, Conveyor blocks the card.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the
 test file", as the Board's Tests page files it (`conveyor.sh testissue`). The file is the one that filing named, else

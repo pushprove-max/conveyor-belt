@@ -38,8 +38,9 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   `foreman.sh ask <project> card <title> <body>`. The Board shows the card as "Foreman order".
 - **Review follow-ups**: a finding that the review of a card files as a follow-up. The text of the card names its
   parent. The Board shows it as "Review follow-up of #<parent>". If the parent card has no GitHub issue, the Board
-  shows the branch of the parent card or its card ID in place of "#<parent>". A split part with no GitHub issue
-  is the exception: its follow-up shows the number of the umbrella issue, as "Review follow-up of #7". The card waits until its parent card
+  shows the branch of the parent card or its card ID in place of "#<parent>". A split part or a review follow-up card
+  that follows up a GitHub issue is the exception: its follow-up shows the number of that issue, as "Review follow-up of
+  #7". The card waits until its parent card
   has landed. A finding that names a file of the pipeline gets no follow-up: it goes on the self-heals list. Conveyor
   files the follow-up only after its parent card lands. While Conveyor files the follow-ups of a card, the Board
   shows each follow-up card as held. When all of them are filed, Conveyor releases each one that does not wait for your yes. A follow-up inherits the
@@ -742,9 +743,10 @@ When a follow-up cannot be filed or held, or the labels cannot be read, the card
 cause first, then the title. The follow-ups filed before it stay. Your answer is not kept, so the card's next build
 can ask again. For a card that was blocked already, `decide <card id> <option number>` files them in the same way,
 prints their numbers, and keeps your decision only when all of them are filed. When one cannot be filed, it keeps no
-decision and exits with status 1. When `decide` cannot keep a decision for the card (a later card of its part took its
-place, a later card of its issue or part is in flight, or the card landed or closed), it files nothing and exits with
-status 2.
+decision and exits with status 1. When `decide` refuses the card (a later card of its part took its place, a later card
+of its issue or part is in flight, landed or closed, or the card landed or closed), it files nothing and exits with
+status 2. For a GitHub issue card that was retried, its lines left the card records, so `decide` cannot read its issue,
+files nothing and exits with status 1.
 
 Each follow-up starts held. Conveyor files it and holds it, as `control hold <id>` does, and the belt does not pick it
 until you or the Foreman release it. The body of each issue ends with the line "Filed held: it names <what>. It
@@ -755,8 +757,9 @@ Else it is "work the owner has not released yet". Its log line and an open decis
 <id>". Run that command to start it, or answer the decision "Release it" yourself, on the Board or with `--by owner`:
 the loop then releases the follow-up. "Leave it held" keeps it held. Any other answer, or a "Release it" that auto or
 the Foreman gives, releases nothing, so Needs you asks again. Needs you closes the decision once the follow-up is no
-longer held. It closes it too when you release the follow-up issue yourself, even if you hold it again before the loop
-looks: that new hold is yours, and an older "Release it" does not release it. A follow-up card that an older version
+longer held. It closes it too when you release the follow-up issue or card yourself, even if you hold it again before
+the loop looks: that new hold is yours, and an older "Release it" does not release it. A follow-up card that an older
+version
 of the belt held does not get released by your "Release it". Needs you asks again, and your next "Release it" releases
 it. A follow-up with a `Release fix:` line is held too.
 
@@ -764,8 +767,8 @@ Two answers get no follow-ups: a decision in your own words that starts with `FI
 that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<number>`,
 one for each marked option you choose. It names the card, the question and the option, so that you can file the issue
 yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision, the answer blocks the card, and the
-reason names the option. For a card that was blocked already, `decide` keeps no decision, names the option and exits
-with status 1.
+reason gives the cause first, then the option. For a card that was blocked already, `decide` keeps no decision, gives
+the cause and the option, and exits with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. The build and fix sessions run in a sandbox.
 In the cards folder, a session can write only to its worktree, its briefs folder, its guard logs and its commit trailer file.
@@ -1019,7 +1022,8 @@ Code's own read-only commands, such as `git status` and `ls`, can run. A finding
 `cb-ast run` search when the mistake is in code that ast-grep reads, and is an `rg` search otherwise. Without
 ast-grep, the review has no shell, and its `Class search:` lines are `rg` searches. When ast-grep is installed, a
 Codex review or judge can run `cb-ast` too, and an Antigravity one is told it can run `cb-ast run`. Without
-ast-grep, an Antigravity review or judge is told of the read-only searches it can run, such as `rg` and `git diff`.
+ast-grep, an Antigravity review or judge is told of the read-only searches it can run, such as `rg` and `git diff` with
+`--cached` or two revisions.
 
 A review after a fix gets the findings that the fix was told to fix and the findings declined so far as `claim wrong`,
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined
@@ -1479,8 +1483,9 @@ goes on the self-heals list, with the pipeline reason below. If a finding cannot
 issue cannot be read, the card counts as at the cap. A card whose issue is at the cap (depth 3 at first) files no
 follow-ups. Each `harm` P0 or P1 that is left gets a card of its own, at once: it has the follow-up label, the type
 label and its priority, and it goes in the queue. It is not on the self-heals list. When `followupissues` is off, the
-card has no GitHub issue, and the Board's cards list shows it as `Review follow-up of #<issue>`, or with the branch or
-id of the reviewed card when that card has no issue. The card's filed line names each such issue, so an issue that depends on the card's issue waits until they land. It also waits while they are filed, from the time the card lands. A finding that names one of the pack's `pipelineFiles` is filed held,
+card has no GitHub issue, and the Board's cards list shows it as `Review follow-up of #<issue>`, using the reviewed
+card's issue or the issue that card follows up. When neither has an issue, it shows the branch or id of the reviewed
+card. The card's filed line names each such issue, so an issue that depends on the card's issue waits until they land. It also waits while they are filed, from the time the card lands. A finding that names one of the pack's `pipelineFiles` is filed held,
 with its `Cost to every card:` line, as **Move up to harm** files one ([Harm or self-heals](#harm-or-self-heals)).
 Its `harm` P2 and P3 findings go on the self-heals list with the kind `harm`, and the reason names the cap.
 
@@ -1558,11 +1563,13 @@ goes on to its review. Its Test step runs the changed test files. A change to `.
 file gets the check.
 
 When a bug card's change adds or changes no test file, and no test file that its issue's Done when names fails without
-the fix and passes with it, the card goes back to its build, and if it still has none it is blocked. When the change has no file in a folder named `tests`, `test`, `__tests__` or `spec`, the reason is "no test
-file found in the change: the change adds or changes no test": add a test, then retry the card. When the change has
-such a file and `tests.patterns` in `.conveyor/project.json` match none of the change's files, the reason is "no test
-file found in the change (patterns: <the patterns>): the change has <file>, which the patterns miss; set
-tests.patterns in .conveyor/project.json".
+the fix and passes with it, the card goes back to its build, and if it still has none it is blocked. A change that edits
+only documents (`.md`, `.txt`, `.rst`) or comments and has no linked or named test is the exception: Conveyor skips the
+check, writes a `bugproof` line with result `skipped`, and sends the card to its review. Otherwise, when the change has
+no file in a folder named `tests`, `test`, `__tests__` or `spec`, the reason is `no test file found in the change: the
+change adds or changes no test`: add a test, then retry the card. When the change has such a file and `tests.patterns`
+in `.conveyor/project.json` match none of the change's files, the reason is `no test file found in the change
+(patterns: <the patterns>): the change has <file>, which the patterns miss; set tests.patterns in .conveyor/project.json`.
 
 The build check of a bug card does not block a change that changes only comments in its `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` product files, with or without a test file. Its result says the change is comments only, and the
@@ -1801,10 +1808,12 @@ name runs whole. Main's copy of each page (`.md` or `.rst`) that the card's chan
 under the same heading, with the lines between the heading and the change, and the line after the change, as the card
 left them. So a line that the card deletes must be gone from main too. A change on main to another section of the
 page, or to the later lines of the change's section, does not count. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when
-check must pass that check again. When all of these pass, the card ends as `closed`, and its issue is closed. The
-reason starts with "Main already holds the card's change" and names the test files that passed. When one of them
-fails, the card is blocked with the reason "fix: the session that brought the card's change onto main lost the
-change", and the reason says what failed. A card with no test file of its own is blocked with the reason "fix: the
+check must pass that check again. When all of these pass and `main` is still at the commit they ran on, the card ends as
+`closed`, and its issue is closed. The reason starts with "Main already holds the card's change" and names the test
+files that passed. If `main` moved after that check, Conveyor blocks the card instead, with a reason that says
+`main changed after that check`. When one of the checks fails, the card is blocked with the reason "fix: the session
+that brought the card's change onto main lost the change", and the reason says what failed. A card with no test file of
+its own is blocked with the reason "fix: the
 session that brought the card's change onto main left no change", unless its Done-when check fails: a Done-when check
 alone does not show that main holds the change. A main-red fix card
 does not use these checks: its cases run again on main, as for a main-red fix card whose build session makes no

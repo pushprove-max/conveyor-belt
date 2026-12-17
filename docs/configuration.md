@@ -254,9 +254,12 @@ sets no `test.fileCommand` and that Conveyor cannot run the file itself, and it 
 command that runs one test file.
 
 When a bug card has no file that the patterns match, and no test file that its issue's Done when names fails without
-the fix and passes with it, the card goes back to its build. If it still has none, the card is blocked. When the change has a file in a folder named `tests`, `test`, `__tests__` or `spec` that the patterns
-miss, the reason is `no test file found in the change (patterns: <list>): the change has <file>, which the patterns
-miss`. When it has no such file, the reason is `no test file found in the change: the change adds or changes no test`,
+the fix and passes with it, the card goes back to its build. If it still has none, the card is blocked. A change that
+edits only documents (`.md`, `.txt`, `.rst`) or comments and has no linked or named test is the exception: Conveyor
+skips the check and sends the card to its review. Otherwise, when the change has a file in a folder named `tests`,
+`test`, `__tests__` or `spec` that the patterns miss, the reason is `no test file found in the change (patterns: <list>):
+the change has <file>, which the patterns miss`. When it has no such file, the reason is `no test file found in the
+change: the change adds or changes no test`,
 and the patterns are not the cause. When a test file runs other test
 files, the check stops it, and the reason tells you to set `test.fileCommand`. A result line that names no test file of
 the card's worktree does not count as another test file. An example is a line about a fixture file that a test of
