@@ -396,8 +396,17 @@ class Pages:
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None
+        return self.send_authed_head(asked, path)
+
+    def send_authed_head(self, asked, path):
         if path in ('/pulse', '/pulse/'):
             self.path = asked._replace(path='/pulse.html').geturl()
+        if path in globals()['BUNDLE_ROUTES']:
+            return globals()['serve_bundle'](self, path)
+        if path in ('/', '/index.html'):
+            handled, stream = globals()['serve_bundled_index'](self)
+            if handled:
+                return stream
         if path == '/open.json':
             target = self.translate_path(self.path)
             try:
