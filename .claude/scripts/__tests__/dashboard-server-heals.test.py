@@ -105,12 +105,13 @@ class _Feed:
     """The live feed as part() reads it: data.js as it is now."""
     def __init__(self, data):
         self.data = data
+        self.events = None if data is None else dh.ds.Events(data, {})
 
     def look(self):
         pass
 
     def wait(self, _version, _timeout):
-        return 1, self.data, None, None, None
+        return 1, self.data, None, self.events, None
 
 
 class PartAgain(unittest.TestCase):

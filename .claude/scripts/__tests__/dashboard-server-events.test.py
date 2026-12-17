@@ -2,8 +2,10 @@
 """Live SSE feed tests (dashboard_server_feed.py Events/Feed and dashboard_server_handler.py Handler.events()):
 project-scoped snapshot and incremental panel events, cross-project Rules model names, compact Self-heals summaries,
 idle-feed pause and on-demand refresh, reconnect rev monotonicity, and SEND_GAP coalescing."""
+import gzip
 import io
 import json
+import math
 import os
 import queue
 import threading
@@ -82,12 +84,28 @@ class _JsonSpy:
 
 
 class _ClockProxy:
-    """Proxy over time exposing a controllable monotonic() clock for deterministic SEND_GAP checks."""
-    def __init__(self, mod, now):
-        self._mod, self._now = mod, now
+    """Proxy over time exposing controllable monotonic() and optional wall time() clocks."""
+    def __init__(self, mod, now, wall=None):
+        self._mod, self._now, self._wall = mod, now, wall
 
     def monotonic(self):
         return self._now[0]
+
+    def time(self):
+        return self._mod.time() if self._wall is None else self._wall[0]
+
+    def __getattr__(self, name):
+        return getattr(self._mod, name)
+
+
+class _GzipSpy:
+    """Proxy over gzip counting compress() calls inside dashboard_server's namespace."""
+    def __init__(self, mod):
+        self._mod, self.compress_count = mod, 0
+
+    def compress(self, *a, **k):
+        self.compress_count += 1
+        return self._mod.compress(*a, **k)
 
     def __getattr__(self, name):
         return getattr(self._mod, name)
@@ -451,6 +469,172 @@ class FeedEvents(unittest.TestCase):
             self._replace_data(feed, snap(False))
             self.assertEqual(dh.get('/part?repo=widgetshop&tab=board', self.jar).status, 200)
             self.assertEqual(dh.get('/part?repo=widgetshop&tab=overview', self.jar).status, 404)
+
+    @staticmethod
+    def _part_snap(at, issue):
+        payload = {'updatedAt': at, 'panels': {
+            'board': {'error': None, 'data': {
+                'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'queue': [{'issue': 1}],
+                'others': {'widgetshop': {'repo': 'widgetshop', 'queue': [{'issue': issue}]}},
+            }},
+            'rules': {'error': None, 'data': {
+                'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'prices': {'names': {}},
+                'others': {'widgetshop': {'repo': 'widgetshop', 'prices': {'names': {}}}},
+            }},
+        }}
+        return f'window.DATA = {json.dumps(payload)};\n'
+
+    @staticmethod
+    def _want_part(at, issue, tabs):
+        panels = {}
+        if 'board' in tabs:
+            panels['board'] = {'error': None, 'data': {
+                'repo': 'widgetshop', 'queue': [{'issue': issue}], 'repos': ['sample', 'widgetshop'], 'others': {},
+            }}
+        if 'rules' in tabs:
+            panels['rules'] = {'error': None, 'data': {
+                'repo': 'widgetshop', 'prices': {'names': {}}, 'repos': ['sample', 'widgetshop'], 'others': {},
+            }}
+        return json.dumps({'panels': panels, 'updatedAt': at}, separators=(',', ':')).encode()
+
+    def test_part_caches_compact_plain_and_gzip_per_feed_version(self):
+        # Bug it catches (#3648): json_reply() and GET /part emitted spaced JSON and re-ran part_of() and
+        # gzip.compress() on every request; repeated plain and gzip requests on the same feed version must reuse
+        # compact cached bytes with fresh X-Answered-At and Cache-Control: no-store, and evict when data.js advances.
+        me = dh.get('/me', self.jar)
+        self.assertEqual((me.status, me.body), (200, json.dumps(me.json(), separators=(',', ':')).encode()),
+                         'json_reply() must emit compact JSON without spaces')
+
+        t0 = math.floor(time.time())
+        wall, gz_spy, part_calls = [t0], _GzipSpy(gzip), []
+        real_part_of = dh.ds.part_of
+
+        def counted_part_of(panels, repo, tab):
+            part_calls.append((repo, tab))
+            return real_part_of(panels, repo, tab)
+
+        accept_gz = [('Accept-Encoding', 'gzip')]
+        feed, _cond = self._start_feed('feed-part-cache', initial=self._part_snap('2026-12-17T00:00:01Z', 42))
+        with (mock.patch.object(dh.ds, 'FEED', [feed]),
+              mock.patch.object(dh.ds, 'part_of', counted_part_of),
+              mock.patch.object(dh.ds, 'gzip', gz_spy),
+              mock.patch.object(dh.ds, 'time', _ClockProxy(time, [100.0], wall))):
+            want_v1 = self._want_part('2026-12-17T00:00:01Z', 42, ('board',))
+
+            # Plain request 1 populates plain cache; plain request 2 reuses it with a fresh X-Answered-At.
+            p1 = dh.get('/part?repo=widgetshop&tab=board', self.jar)
+            self.assertEqual((p1.status, p1.body, p1.headers.get('Content-Encoding'),
+                              p1.headers.get_all('Cache-Control'), p1.headers.get('X-Answered-At')),
+                             (200, want_v1, None, ['no-store'], str(t0)))
+            wall[0] = t0 + 1
+            p2 = dh.get('/part?repo=widgetshop&tab=board', self.jar)
+            self.assertEqual((p2.status, p2.body, p2.headers.get_all('Cache-Control'), p2.headers.get('X-Answered-At')),
+                             (200, want_v1, ['no-store'], str(t0 + 1)))
+            self.assertEqual((len(part_calls), gz_spy.compress_count), (1, 0))
+
+            # Gzip request 1 reuses cached plain bytes and compresses once; gzip request 2 reuses cached gzip bytes.
+            wall[0] = t0 + 2
+            g1 = dh.get('/part?repo=widgetshop&tab=board', self.jar, headers=accept_gz)
+            self.assertEqual((g1.status, g1.headers.get('Content-Encoding'), gzip.decompress(g1.body),
+                              g1.headers.get_all('Cache-Control'), g1.headers.get('X-Answered-At')),
+                             (200, 'gzip', want_v1, ['no-store'], str(t0 + 2)))
+            wall[0] = t0 + 3
+            g2 = dh.get('/part?repo=widgetshop&tab=board', self.jar, headers=accept_gz)
+            self.assertEqual((g2.status, g2.headers.get('Content-Encoding'), g2.body,
+                              g2.headers.get_all('Cache-Control'), g2.headers.get('X-Answered-At')),
+                             (200, 'gzip', g1.body, ['no-store'], str(t0 + 3)))
+            self.assertEqual((len(part_calls), gz_spy.compress_count), (1, 1))
+
+            # Advancing data.js replaces Events and evicts prior cached plain/gzip bytes automatically.
+            old_events = feed.events
+            self._replace_data(feed, self._part_snap('2026-12-17T00:00:02Z', 99))
+            want_v2 = self._want_part('2026-12-17T00:00:02Z', 99, ('board',))
+            wall[0] = t0 + 4
+            p3 = dh.get('/part?repo=widgetshop&tab=board', self.jar)
+            g3 = dh.get('/part?repo=widgetshop&tab=board', self.jar, headers=accept_gz)
+            g4 = dh.get('/part?repo=widgetshop&tab=board', self.jar, headers=accept_gz)
+            self.assertIsNot(feed.events, old_events)
+            self.assertEqual((p3.status, p3.body, g3.status, gzip.decompress(g3.body), g4.body),
+                             (200, want_v2, 200, want_v2, g3.body))
+            self.assertEqual((len(part_calls), gz_spy.compress_count), (2, 2))
+
+    def test_part_cache_gzip_first_and_never_caches_404(self):
+        # Bug it catches (#3648): a gzip-first GET /part must share its compact plain bytes with later plain requests,
+        # while auth checks stay enforced and failed 404 lookups are never stored in Events.parts.
+        gz_spy, part_calls = _GzipSpy(gzip), []
+        real_part_of = dh.ds.part_of
+
+        def counted_part_of(panels, repo, tab):
+            part_calls.append((repo, tab))
+            return real_part_of(panels, repo, tab)
+
+        feed, _cond = self._start_feed('feed-part-miss', initial=self._part_snap('2026-12-17T00:00:01Z', 42))
+        with (mock.patch.object(dh.ds, 'FEED', [feed]),
+              mock.patch.object(dh.ds, 'part_of', counted_part_of),
+              mock.patch.object(dh.ds, 'gzip', gz_spy)):
+            want_over = self._want_part('2026-12-17T00:00:01Z', 42, ('board', 'rules'))
+            go = dh.get('/part?repo=widgetshop&tab=overview', self.jar, headers=[('Accept-Encoding', 'gzip')])
+            po = dh.get('/part?repo=widgetshop&tab=overview', self.jar)
+            self.assertEqual((go.status, gzip.decompress(go.body), po.status, po.body), (200, want_over, 200, want_over))
+            self.assertEqual((len(part_calls), gz_spy.compress_count), (1, 1))
+
+            self.assertEqual(dh.get('/part?repo=widgetshop&tab=overview').status, 401)
+            self.assertEqual(dh.get('/part?repo=ghost&tab=board', self.jar).status, 404)
+            self.assertEqual(dh.get('/part?repo=ghost&tab=board', self.jar).status, 404)
+            self.assertEqual(len(part_calls), 3)
+            self.assertFalse(any(k[0] == 'ghost' for k in feed.events.parts))
+
+    def test_part_cache_serializes_concurrent_requests_for_same_key(self):
+        # Bug it catches (#3648): concurrent GET /part requests for the same (repo, tab) on a cold feed version must
+        # contend on Events.part_lock so part_of() and gzip.compress() run once instead of racing.
+        raw = 'window.DATA = ' + json.dumps({
+            'updatedAt': '2026-12-17T00:00:01Z',
+            'panels': {'board': {'error': None, 'data': {'repo': 'sample', 'repos': ['sample'], 'others': {}}}},
+        }) + ';\n'
+        feed, _cond = self._start_feed('feed-part-race', initial=raw)
+        feed.look()
+        ev = feed.events
+        entered, contended, release = threading.Event(), threading.Event(), threading.Event()
+        real_lock, real_part_of = ev.part_lock, dh.ds.part_of
+        gz_spy, part_calls, results = _GzipSpy(gzip), [], []
+
+        class _ContendLock:
+            def __enter__(self):
+                if not real_lock.acquire(blocking=False):
+                    contended.set()
+                    real_lock.acquire()
+                return self
+
+            def __exit__(self, *exc):
+                real_lock.release()
+
+        def slow_part_of(panels, repo, tab):
+            part_calls.append((repo, tab))
+            entered.set()
+            release.wait(10)
+            return real_part_of(panels, repo, tab)
+
+        ev.part_lock = _ContendLock()
+
+        def worker():
+            results.append(dh.get('/part?repo=sample&tab=board', self.jar, headers=[('Accept-Encoding', 'gzip')]))
+
+        with (mock.patch.object(dh.ds, 'FEED', [feed]),
+              mock.patch.object(dh.ds, 'part_of', slow_part_of),
+              mock.patch.object(dh.ds, 'gzip', gz_spy)):
+            t1, t2 = threading.Thread(target=worker), threading.Thread(target=worker)
+            try:
+                t1.start()
+                self.assertTrue(entered.wait(10), 'first GET /part never entered part_of()')
+                t2.start()
+                self.assertTrue(contended.wait(10), 'second GET /part never contended on part_lock')
+            finally:
+                release.set()
+                t1.join(10)
+                t2.join(10)
+        self.assertEqual((len(results), [r.status for r in results], results[0].body == results[1].body,
+                          len(part_calls), gz_spy.compress_count),
+                         (2, [200, 200], True, 1, 1))
 
 
 if __name__ == '__main__':

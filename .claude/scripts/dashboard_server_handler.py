@@ -263,7 +263,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
 
     def json_reply(self, code, data, headers=None):
-        Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
+        Handler.send_json(self, code, globals()['json'].dumps(data, separators=(',', ':')).encode(), headers)
 
     def send_json(self, code, body, headers=None, kept=None):
         """A reply of the JSON bytes body, its status and headers by reply_head() (the pages part's): kept, a (path,
@@ -709,14 +709,14 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         if feed is None:
             return self.reply(503, 'the live feed is not running')
         feed.look()  # data.js as it is now, as a new /events page reads it
-        data = feed.wait(None, 0)[1]
-        if data is None:
+        events = feed.wait(None, 0)[3]
+        if events is None:
             return self.reply(503, 'the Board has read no data yet')
-        parts = g['part_of'](data['panels'], repo, tab)
-        if parts is None:
+        body = events.part(repo, tab)
+        if body is None:
             return self.reply(404, f'the Board holds no project {repo}')
-        self.json_reply(200, {'panels': parts, 'updatedAt': data.get('updatedAt')},
-                        {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))})
+        headers = {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))}
+        Handler.send_json(self, 200, body, headers, kept=lambda _b: events.part(repo, tab, True))
 
     def events(self):
         """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot and each
