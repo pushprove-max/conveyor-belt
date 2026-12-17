@@ -221,3 +221,129 @@ test('Card Inspector: moving from Test to Land keeps the open timeline container
   det.retime();
   assert.notEqual(landDur.textContent, before, 'retime updates the live Land step duration on the kept timeline');
 });
+
+// Bug it catches (#3636): Card Inspector keyed draw() on the whole card object, so volatile tokens/usd/live SSE ticks
+// rebuilt .insp-card and detached open .board-seats <select> controls and Done-when DOM.
+test('Card Inspector: volatile tokens/usd/live SSE updates keep Seats <select> and Done-when nodes while updating summary and Board seats', async () => {
+  const mkSnap = (beltRev, boardRev, beltPatch, boardPatch) => {
+    const d = full();
+    const c = d.panels.belt.data.cards[0];
+    Object.assign(c, {
+      reading: true, usd: 1.25, tokens: { claude: 400000, codex: 12300 },
+      live: { turns: 2, action: 'Read: app.js', lastOutputAt: iso(T0 - 30000) },
+      doneWhen: { items: 2, met: 1, failed: [] },
+    }, beltPatch);
+    Object.assign(d.panels.board.data.review[0], { doneWhen: { items: 2, met: 1, failed: [] } }, boardPatch);
+    return {
+      ...d,
+      revsRun: 'run-v',
+      revs: { ...Object.fromEntries(Object.keys(d.panels).map((k) => [k, 1])), belt: beltRev, board: boardRev },
+    };
+  };
+  const s1 = mkSnap(1, 1);
+  const w = live({ query: '?tab=overview&view=active&repo=sample' }, s1);
+  frames(w);
+
+  // Open Card Inspector on c3-63, switch to Seats & Actions, and open Settings (<select> controls).
+  shown(w, 'belt').querySelector('li[data-key="sample:c3-63"] [data-act="inspect"]').click();
+  $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+  $(w, '#card-inspect .board-seats [data-act="seats"]').click();
+  const selectsBefore = Array.from(w.document.querySelectorAll('#card-inspect .board-seats select'));
+  const inspTopBefore = $(w, '#card-inspect .insp-card .insp-top');
+  assert.ok(selectsBefore.length >= 3, 'Seats & Actions Settings opened with <select> controls');
+  selectsBefore[0].focus();
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: reading the code');
+
+  // Emit volatile-only Belt SSE tick (tokens, usd, live): <select> nodes stay identical and summary patches in place.
+  const s2 = mkSnap(2, 1, {
+    usd: 3.75, tokens: { claude: 520000, codex: 18000 },
+    live: { turns: 5, action: 'Edit: app.js', lastOutputAt: iso(T0 - 2000) },
+  });
+  w.sources[0].emit('panel', { id: 'belt', rev: 2, part: s2.panels.belt, updatedAt: s2.updatedAt });
+  frames(w);
+  const selectsAfter = Array.from(w.document.querySelectorAll('#card-inspect .board-seats select'));
+  assert.equal(selectsAfter.length, selectsBefore.length, 'same number of seat <select> controls');
+  selectsBefore.forEach((sel, i) => {
+    assert.equal(selectsAfter[i], sel, `seat <select> #${i} DOM node stayed identical across volatile tick`);
+    assert.ok(sel.isConnected, `seat <select> #${i} remained connected`);
+  });
+  assert.equal(w.document.activeElement, selectsBefore[0], 'focus stayed on the open seat <select>');
+  assert.equal($(w, '#card-inspect .insp-card .insp-top'), inspTopBefore, '.insp-card patched in place');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: changing the code');
+  assert.match($(w, '#card-inspect .insp-card .insp-live').textContent, /5 model replies/);
+
+  // Board-supplied seat change still updates Seats & Actions even when the Belt card is unchanged.
+  const s3 = mkSnap(2, 2, {
+    usd: 3.75, tokens: { claude: 520000, codex: 18000 },
+    live: { turns: 5, action: 'Edit: app.js', lastOutputAt: iso(T0 - 2000) },
+  }, { seats: { run: { builder: { model: 'gpt-6.1-sol', effort: 'high', by: 'judge' } } } });
+  w.sources[0].emit('panel', { id: 'board', rev: 2, part: s3.panels.board, updatedAt: s3.updatedAt });
+  await settle();
+  frames(w);
+  assert.match($(w, '#card-inspect .board-seats .board-seat[data-seat="builder"]').textContent, /gpt-6\.1-sol.*Judge's pick/);
+
+  // Done-when tab also keeps its <details> node across volatile Belt SSE ticks.
+  $(w, '#card-inspect .insp-tabs [data-tab="donewhen"]').click();
+  await settle();
+  const dwBefore = $(w, '#card-inspect .insp-body > details.board-donewhen');
+  assert.ok(dwBefore, 'Done when tab drew its fold');
+  const s4 = mkSnap(3, 2, {
+    usd: 4.5, tokens: { claude: 610000, codex: 22000 },
+    live: { turns: 7, action: 'Bash: npm test', lastOutputAt: iso(T0 - 1000) },
+  }, { seats: { run: { builder: { model: 'gpt-6.1-sol', effort: 'high', by: 'judge' } } } });
+  w.sources[0].emit('panel', { id: 'belt', rev: 3, part: s4.panels.belt, updatedAt: s4.updatedAt });
+  frames(w);
+  assert.equal($(w, '#card-inspect .insp-body > details.board-donewhen'), dwBefore, 'Done-when fold DOM node stayed identical across volatile tick');
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: running a command');
+
+  // Switching to Steps & Timeline reflects the updated usd cost.
+  $(w, '#card-inspect .insp-tabs [data-tab="steps"]').click();
+  assert.match($(w, '#card-inspect .insp-body details.track-detail').textContent, /\$4\.50/);
+});
+
+// Bug it catches (#3636): On the belt ran ctx.list() on the hidden ul.rows.belt during Stages view on every refresh.
+test('Stages: skips hidden Belt list reconciliation and renders fresh rows when switching back to List view', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d1 = full();
+  deliver(w, d1);
+  const belt = shown(w, 'belt'), list = belt.querySelector('ul.rows.belt');
+  assert.equal(list.hidden, false, 'starts in List view');
+  assert.equal(list.querySelectorAll('li.belt-card').length, 2, 'List view renders both initial cards');
+
+  // Switch to Stages view and open Card Inspector to ensure INSPECT.refresh stays active while list diffing is skipped.
+  belt.querySelector('[data-belt-view="stages"]').click();
+  assert.equal(list.hidden, true, 'List is hidden in Stages view');
+  belt.querySelector('.belt-stages .pcard[data-key="sample:c3-63"] .pcard-go').click();
+  assert.equal($(w, '#card-inspect').hidden, false, 'Card Inspector opened from Stages');
+
+  // Update card 0, remove card 1, and add a new card while in Stages view.
+  const d2 = full(), c0 = d2.panels.belt.data.cards[0];
+  Object.assign(c0, {
+    title: 'Updated while in stages', usd: 9.5, reading: true,
+    live: { turns: 3, action: 'Bash: npm test', lastOutputAt: iso(T0 - 1000) },
+  });
+  d2.panels.belt.data.cards.splice(1, 1, {
+    ...d2.panels.belt.data.cards[1], card: 'c9-99', issue: 99, title: 'Added while in stages',
+  });
+  next(w, d2);
+
+  // Hidden list was NOT reconciled while in Stages view.
+  assert.equal(list.querySelectorAll('li.belt-card').length, 2, 'hidden list kept its previous row count');
+  assert.ok(list.querySelector('li[data-key="widgetshop:c4-5"]'), 'removed card still present in skipped hidden list');
+  assert.equal(list.querySelector('li[data-key="widgetshop:c9-99"]'), null, 'new card not reconciled into hidden list');
+  assert.match(list.querySelector('li[data-key="sample:c3-63"] .title').textContent, /Rebuild the dashboard/, 'hidden list row kept stale title');
+
+  // Stages view and open Card Inspector both stayed fresh.
+  assert.match(belt.querySelector('.belt-stages .pcard[data-key="sample:c3-63"]').textContent, /Updated while in stages/);
+  assert.ok(belt.querySelector('.belt-stages .pcard[data-key="widgetshop:c9-99"]'), 'Stages view shows the new card');
+  assert.equal(belt.querySelector('.belt-stages .pcard[data-key="widgetshop:c4-5"]'), null, 'Stages view dropped the removed card');
+  assert.match($(w, '#card-inspect .insp-title').textContent, /Updated while in stages/);
+  assert.equal($(w, '#card-inspect .insp-card .live-action').textContent, 'now: running a command');
+
+  // Switching back to List view reconciles and draws fresh rows.
+  key(w, 'Escape');
+  belt.querySelector('[data-belt-view="list"]').click();
+  assert.equal(list.hidden, false, 'List is visible again');
+  assert.equal(list.querySelector('li[data-key="widgetshop:c4-5"]'), null, 'removed card is gone after returning to List');
+  assert.match(list.querySelector('li[data-key="sample:c3-63"] .title').textContent, /Updated while in stages/);
+  assert.match(list.querySelector('li[data-key="widgetshop:c9-99"] .title').textContent, /Added while in stages/);
+});
