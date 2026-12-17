@@ -156,7 +156,10 @@ The terminal Foreman uses a private Codex profile with hooks off.
 For interactive OpenCode v2, run `conveyor.sh setup --foreman`. If `opencode` is on your path or
 `~/.config/opencode` exists, setup installs `~/.config/opencode/plugins/conveyor-foreman.js`.
 If you set `XDG_CONFIG_HOME`, it replaces `~/.config`. In a project with an installed engine,
-the plugin gives a new top-level session its Foreman instructions. Say “take on the Foreman role”
+the plugin gives a new top-level session its Foreman instructions. Before tool calls, it runs the
+shared Bash and file-edit guards from `hooks/hooks.json` and checks shell commands that file issues.
+After shell calls, it holds filed issues in Conveyor and surfaces hold warnings in session context.
+Read-only tools skip these checks. Say “take on the Foreman role”
 to claim the session. The plugin checks the waiter at each step and tool call.
 It listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.

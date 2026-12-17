@@ -53,12 +53,7 @@ case $event in
     tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
     case $tool in
       Bash)
-        guard_payload=$(jq -c '
-          def abs($d): if type == "string" and length > 0 and (startswith("/") | not) then ($d | rtrimstr("/")) + "/" + . else . end;
-          .hook_event_name = "PreToolUse" |
-          if (.tool_input | type) == "object" and (.tool_input.workdir | type) == "string" and (.tool_input.workdir | length) > 0 then
-            .cwd = (.tool_input.workdir | abs(.cwd))
-          else . end' <<<"$hook") || guard_payload=$hook
+        guard_payload=$(bash_guard_payload) || deny_codex "Could not read Bash payload."
         if ! guard_out=$(run_shared_guards Bash "$guard_payload"); then
           deny_codex "${guard_out:-Refused by Conveyor guard.}"
         fi
@@ -79,47 +74,16 @@ case $event in
         fi
         ;;
       Edit | Write | MultiEdit)
-        guard_payload=$(jq -c '
-          def abs($d): if type == "string" and length > 0 and (startswith("/") | not) then ($d | rtrimstr("/")) + "/" + . else . end;
-          (.cwd // "") as $d | .hook_event_name = "PreToolUse" |
-          if (.tool_input | type) == "object" then
-            .tool_input |= (
-              (if .file_path != null then .file_path |= abs($d) else . end) |
-              (if (.edits | type) == "array" then .edits |= map(if type == "object" and .file_path != null then .file_path |= abs($d) else . end) else . end)
-            )
-          else . end' <<<"$hook") || deny_codex "Could not read $tool payload."
+        guard_payload=$(edit_guard_payload) || deny_codex "Could not read $tool payload."
         if ! guard_out=$(run_shared_guards "$tool" "$guard_payload"); then
           deny_codex "${guard_out:-Refused by Conveyor guard.}"
         fi
         pass
         ;;
       apply_patch)
-        patch_calls=$(node --input-type=module -e '
-          import { readFileSync } from "node:fs"
-          import { pathToFileURL } from "node:url"
-          try {
-            const { patchcalls } = await import(pathToFileURL(process.argv[1]).href)
-            const h = JSON.parse(readFileSync(0, "utf8"))
-            const a = h.tool_input && typeof h.tool_input === "object" ? h.tool_input : {}
-            const raw = a.command ?? a.input ?? a.patch
-            for (const [t, ti] of patchcalls(raw, h.cwd || process.cwd())) {
-              process.stdout.write(JSON.stringify({
-                session_id: h.session_id, cwd: h.cwd, hook_event_name: "PreToolUse",
-                tool_name: t, tool_input: ti
-              }) + "\n")
-            }
-          } catch (e) {
-            process.stderr.write((e && e.message ? e.message : String(e)) + "\n")
-            process.exit(1)
-          }
-        ' "${here:?}/../opencode/screen.mjs" <<<"$hook" 2>&1) || deny_codex "${patch_calls:-Could not read apply_patch payload.}"
-        while IFS= read -r item; do
-          [ -n "$item" ] || continue
-          item_tool=$(jq -r '.tool_name' <<<"$item")
-          if ! guard_out=$(run_shared_guards "$item_tool" "$item"); then
-            deny_codex "${guard_out:-Refused by Conveyor guard.}"
-          fi
-        done <<<"$patch_calls"
+        if ! guard_out=$(run_patch_guards); then
+          deny_codex "${guard_out:-Refused by Conveyor guard.}"
+        fi
         pass
         ;;
       *) pass ;;

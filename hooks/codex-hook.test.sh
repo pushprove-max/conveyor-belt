@@ -97,6 +97,12 @@ expect_deny apply-patch-malformed \
 
 expect_allow benign-bash \
   "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"echo ok"}}')"
+# Bug caught (#3679): bash_guard_payload failed on any string workdir, breaking workdir resolution in Bash pretool checks.
+expect_allow bash-workdir-rel \
+  "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"echo ok",workdir:"src"}}')"
+expect_deny bash-workdir-abs-deny \
+  "$(jq -cn --arg d "$tmp" --arg w "$tmp/src" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"git push --force",workdir:$w}}')" \
+  'force push'
 expect_allow benign-write \
   "$(jq -cn --arg d "$tmp" --arg f "$tmp/notes.txt" '{cwd:$d,session_id:"one",tool_name:"Write",tool_input:{file_path:$f,content:"hello\n"}}')"
 expect_allow readonly-read \

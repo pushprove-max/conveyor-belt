@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import plugin from './opencode-foreman.js'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 test('startup, checks and pending wakes share one OpenCode wait', async t => {
   const calls = [], hooks = {}, prompts = []
@@ -159,4 +162,356 @@ test('empty exit 2 cannot cause an endless restart loop', async t => {
     await tick(5000)
   }
   assert.equal(children.length, 5)
+})
+
+function setupRealProject(t, { adoptFail = false, judgeFail = false } = {}) {
+  const tmp = mkdtempSync(join(tmpdir(), 'oc-foreman-'))
+  const repo = join(tmp, 'alpha')
+  const data = join(tmp, 'data')
+  const config = join(tmp, 'config')
+  const state = join(tmp, 'state')
+  const fd = join(tmp, 'foreman')
+  const shm = join(tmp, 'shm')
+  const startFile = join(tmp, 'start')
+  const callsFile = join(tmp, 'calls')
+  const pin = 'a'.repeat(40)
+  mkdirSync(join(repo, '.conveyor'), { recursive: true })
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  mkdirSync(join(repo, 'sub'), { recursive: true })
+  chmodSync(join(repo, 'sub'), 0o755)
+  mkdirSync(join(repo, '.claude/rules'), { recursive: true })
+  mkdirSync(join(data, 'conveyor/versions'), { recursive: true })
+  mkdirSync(join(config, 'conveyor'), { recursive: true })
+  mkdirSync(state, { recursive: true })
+  mkdirSync(fd, { recursive: true })
+  mkdirSync(shm, { recursive: true })
+  childProcess.execFileSync('git', ['init', '-q', repo])
+  symlinkSync(REPO_ROOT, join(data, 'conveyor/versions', pin))
+  const launcherPath = join(data, 'conveyor/opencode-hook.sh')
+  writeFileSync(launcherPath, `#!/usr/bin/env bash\nexec bash ${JSON.stringify(join(REPO_ROOT, 'hooks/opencode-hook.sh'))} "$@"\n`)
+  chmodSync(launcherPath, 0o755)
+  writeFileSync(join(repo, '.conveyor/project.json'), JSON.stringify({ plugin: { commit: pin } }) + '\n')
+  writeFileSync(join(repo, 'src/app.sh'), 'echo a\n')
+  writeFileSync(join(repo, 'package.json'), '{"name":"alpha","dependencies":{"existing":"1.0.0"}}\n')
+  writeFileSync(join(repo, '.claude/rules/sample.md'), '# Sample\n')
+  writeFileSync(join(repo, 'notes.txt'), 'line one\n')
+  writeFileSync(join(repo, 'body.md'), 'Benefit: holds filed issues.\n## Done when\n- The issue starts held.\n')
+  writeFileSync(join(repo, 'sub/sub-body.md'), 'Benefit: holds filed issues from workdir.\n## Done when\n- The issue starts held.\n')
+  childProcess.execFileSync('git', ['-C', repo, 'add', 'src/app.sh', 'package.json', '.claude/rules/sample.md', 'notes.txt'])
+  writeFileSync(join(config, 'conveyor/host.json'), JSON.stringify({ records: [{ repo: 'alpha', main: repo }] }))
+  writeFileSync(join(fd, 'session'), 'ses_one\n')
+  writeFileSync(startFile, 'queue\n')
+  writeFileSync(callsFile, '')
+
+  const envKeys = [
+    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'CONVEYOR_HOST_FILE',
+    'CONVEYOR_FOREMAN_DIR', 'CONVEYOR_FOREMAN_ASK', 'CONVEYOR_TEST_SHM',
+    'CONVEYOR_FOREMAN_SESSION_PID', 'CONVEYOR_CARD', 'CONVEYOR_LANE',
+    'CONVEYOR_DEADLINE', 'CONVEYOR_TESTSTEPONLY', 'CONVEYOR_GUARD_STATE', 'CONVEYOR_MAIN',
+    'CLAUDE_PROJECT_DIR', 'CONVEYOR_PROJECT_DIR',
+  ]
+  const saved = Object.fromEntries(envKeys.map(k => [k, process.env[k]]))
+  t.after(() => {
+    for (const k of envKeys) {
+      if (saved[k] === undefined) delete process.env[k]
+      else process.env[k] = saved[k]
+    }
+    rmSync(tmp, { recursive: true, force: true })
+  })
+  for (const k of envKeys) delete process.env[k]
+  process.env.XDG_CONFIG_HOME = config
+  process.env.XDG_DATA_HOME = data
+  process.env.XDG_STATE_HOME = state
+  process.env.CONVEYOR_FOREMAN_DIR = fd
+  process.env.CONVEYOR_TEST_SHM = shm
+  process.env.CONVEYOR_FOREMAN_ASK = [
+    `echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> ${callsFile};`,
+    'case $CONVEYOR_CMD in',
+    `control) printf '{"start":"%s"}\\n' "$(cat ${startFile})" ;;`,
+    `'control start '*) set -- $CONVEYOR_CMD; echo "$3" > ${startFile} ;;`,
+    adoptFail
+      ? `'control adopt'*) echo 'adopt failed: offline'; exit 1 ;;`
+      : `'control adopt'*) echo '{"held":[41]}' ;;`,
+    judgeFail
+      ? `'plugin-issue --judge') echo 'judge offline'; exit 1 ;;`
+      : `'plugin-issue --judge') echo 'project: own code' ;;`,
+    'esac',
+  ].join(' ')
+
+  return { repo, startFile, callsFile }
+}
+
+async function mountPlugin(t, cwd, { withTool = true } = {}) {
+  const sessionHooks = {}, toolHooks = {}
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const ctx = {
+    location: { directory: cwd },
+    signal: controller.signal,
+    session: { hook(name, fn) { sessionHooks[name] = fn } },
+    event: { async *subscribe() {} },
+  }
+  if (withTool) {
+    ctx.tool = { hook(name, fn) { toolHooks[name] = fn } }
+  }
+  await plugin.setup(ctx)
+  const drainContext = async (sessionID = 'ses_one') => {
+    const system = []
+    await sessionHooks.context({ sessionID, system })
+    return system.map(item => item.text)
+  }
+  return { sessionHooks, toolHooks, drainContext }
+}
+
+// Bug caught (#3679): opencode-foreman.js and opencode-hook.sh skipped hooks/hooks.json PreToolUse guards and filing checks.
+test('execute.before enforces shared Fast-lane guards and filing checks for shell, edit, write and patch', async t => {
+  const { repo, startFile } = setupRealProject(t)
+  const { toolHooks } = await mountPlugin(t, repo)
+  const before = toolHooks['execute.before']
+  assert.equal(typeof before, 'function')
+
+  const cmd = 'gh issue create -R example/alpha --title Example --body-file body.md'
+  const deniedCases = [
+    ['git-safety', { tool: 'shell', input: { command: 'git push --force' } }, /force push/i],
+    ['bash-guardrails', { tool: 'shell', input: { command: "sed -i 's/a/b/' src/app.sh" } }, /in-place write/i],
+    ['machine-service', { tool: 'shell', input: { command: 'systemctl --user restart conveyor-machine.service' } }, /conveyor-machine/i],
+    ['dependency-bash', { tool: 'shell', input: { command: 'npm install left-pad' } }, /dependency/i],
+    ['filing-inline-body', { tool: 'shell', input: { command: 'gh issue create --title Example --body inline' } }, /--body/i],
+    ['filing-background', { tool: 'shell', input: { command: cmd, background: true } }, /in the background/i],
+    ['dependency-write', {
+      tool: 'write',
+      input: { path: join(repo, 'package.json'), content: '{"dependencies":{"existing":"1.0.0","left-pad":"1.0.0"}}\n' },
+    }, /left-pad/i],
+    ['ruling-cite-edit', {
+      tool: 'edit',
+      input: { path: '.claude/rules/sample.md', oldString: '# Sample', newString: '# Sample\nRule (ruling:fake-id)' },
+    }, /ruling id/i],
+    ['patch-dependency', {
+      tool: 'patch',
+      input: {
+        patchText: '*** Begin Patch\n*** Update File: notes.txt\n@@\n-line one\n+line two\n*** Update File: package.json\n@@\n-{"name":"alpha","dependencies":{"existing":"1.0.0"}}\n+{"name":"alpha","dependencies":{"existing":"1.0.0","left-pad":"1.0.0"}}\n*** End Patch\n',
+      },
+    }, /left-pad/i],
+    ['patch-ruling-cite', {
+      tool: 'patch',
+      input: {
+        patchText: '*** Begin Patch\n*** Update File: .claude/rules/sample.md\n@@\n-# Sample\n+# Sample\n+Rule (ruling:fake-id)\n*** End Patch\n',
+      },
+    }, /ruling id/i],
+    ['patch-malformed', { tool: 'patch', input: { patchText: 'not a patch' } }, /Begin Patch/i],
+  ]
+
+  for (const [label, call, pattern] of deniedCases) {
+    await assert.rejects(
+      () => before({ sessionID: 'ses_one', callID: label, ...call }),
+      pattern,
+      `expected ${label} to throw matching ${pattern}`,
+    )
+  }
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
+
+  await before({ sessionID: 'ses_one', callID: 'ok-shell', tool: 'shell', input: { command: 'echo ok' } })
+  await before({ sessionID: 'ses_one', callID: 'ok-write', tool: 'write', input: { path: join(repo, 'notes.txt'), content: 'hello\n' } })
+  await before({
+    sessionID: 'ses_one',
+    callID: 'ok-patch',
+    tool: 'patch',
+    input: { patchText: '*** Begin Patch\n*** Update File: notes.txt\n@@\n-line one\n+line two\n*** End Patch\n' },
+  })
+})
+
+// Bug caught (#3679): OpenCode shell calls skipped filing_hook filed, leaving filed issues unheld and discarding hold warnings.
+test('execute.after adopts filed issues, restores start queue, and surfaces hold warnings', async t => {
+  const { repo, startFile, callsFile } = setupRealProject(t)
+  const { toolHooks, drainContext } = await mountPlugin(t, repo)
+  const before = toolHooks['execute.before']
+  const after = toolHooks['execute.after']
+  const cmd = 'gh issue create -R example/alpha --title Example --body-file body.md'
+
+  // 1. Successful foreground filing adopts issue #41, restores start: queue, and surfaces confirmation.
+  await before({ sessionID: 'ses_one', callID: 'fg1', tool: 'shell', input: { command: cmd } })
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')
+  await after({
+    sessionID: 'ses_one',
+    callID: 'fg1',
+    tool: 'shell',
+    input: { command: cmd },
+    output: 'Created\nhttps://github.com/example/alpha/issues/41\n',
+  })
+  const calls = readFileSync(callsFile, 'utf8').trim().split('\n')
+  assert.ok(calls.includes('alpha control adopt 41'), `missing adopt call: ${calls}`)
+  assert.equal(calls.at(-1), 'alpha control start queue filed')
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
+  const heldMsgs = await drainContext('ses_one')
+  assert.ok(heldMsgs.some(m => m.includes('Held in Conveyor (alpha: 41)')), `missing held message: ${heldMsgs}`)
+
+  // 2. Failed shell call that printed an issue URL still adopts and restores start: queue.
+  writeFileSync(callsFile, '')
+  await before({ sessionID: 'ses_one', callID: 'fail1', tool: 'shell', input: { command: cmd } })
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')
+  await after({
+    sessionID: 'ses_one',
+    callID: 'fail1',
+    tool: 'shell',
+    input: { command: cmd },
+    output: 'https://github.com/example/alpha/issues/41\nfailed after create',
+    error: new Error('exit 1'),
+  })
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
+  const failMsgs = await drainContext('ses_one')
+  assert.ok(failMsgs.some(m => m.includes('Held in Conveyor (alpha: 41)')), `missing held message on failed call: ${failMsgs}`)
+
+  // 3. Unlinked filing output surfaces the manual hold warning in session context.
+  await before({ sessionID: 'ses_one', callID: 'nolink1', tool: 'shell', input: { command: cmd } })
+  await after({
+    sessionID: 'ses_one',
+    callID: 'nolink1',
+    tool: 'shell',
+    input: { command: cmd },
+    output: 'done without url\n',
+  })
+  const unlinkedMsgs = await drainContext('ses_one')
+  assert.ok(unlinkedMsgs.some(m => m.includes('shows no link')), `missing unlinked warning: ${unlinkedMsgs}`)
+
+  // 4. Benign shell call enqueues nothing.
+  await after({ sessionID: 'ses_one', callID: 'benign1', tool: 'shell', input: { command: 'echo ok' }, output: 'ok\n' })
+  assert.deepEqual(await drainContext('ses_one'), [])
+})
+
+// Bug caught (#3679): a failed control adopt in execute.after would silently drop the "Not held in Conveyor" block warning.
+test('execute.after surfaces Not held in Conveyor block warnings when adopt fails', async t => {
+  const { repo } = setupRealProject(t, { adoptFail: true })
+  const { toolHooks, drainContext } = await mountPlugin(t, repo)
+  const cmd = 'gh issue create -R example/alpha --title Example --body-file body.md'
+  await toolHooks['execute.before']({ sessionID: 'ses_one', callID: 'bad1', tool: 'shell', input: { command: cmd } })
+  await toolHooks['execute.after']({
+    sessionID: 'ses_one',
+    callID: 'bad1',
+    tool: 'shell',
+    input: { command: cmd },
+    output: 'https://github.com/example/alpha/issues/41\n',
+  })
+  const msgs = await drainContext('ses_one')
+  assert.ok(msgs.some(m => m.includes('Not held in Conveyor')), `missing block warning: ${msgs}`)
+})
+
+// Bug caught (#3679): bash_guard_payload failed on any string workdir, breaking pretool workdir resolution and silently skipping filing_hook filed in execute.after.
+test('execute.before and execute.after resolve absolute and relative shell workdir and adopt filed issues', async t => {
+  const { repo, startFile, callsFile } = setupRealProject(t)
+  const { toolHooks, drainContext } = await mountPlugin(t, repo)
+  const before = toolHooks['execute.before']
+  const after = toolHooks['execute.after']
+  const cmd = 'gh issue create -R example/alpha --title Example --body-file body.md'
+
+  // Absolute workdir must still run filing_hook filed and adopt #41.
+  await before({ sessionID: 'ses_one', callID: 'wd-abs', tool: 'shell', input: { command: cmd, workdir: repo } })
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')
+  await after({
+    sessionID: 'ses_one',
+    callID: 'wd-abs',
+    tool: 'shell',
+    input: { command: cmd, workdir: repo },
+    output: 'https://github.com/example/alpha/issues/41\n',
+  })
+  const absCalls = readFileSync(callsFile, 'utf8').trim().split('\n')
+  assert.ok(absCalls.includes('alpha control adopt 41'), `missing adopt call for absolute workdir: ${absCalls}`)
+  assert.equal(absCalls.at(-1), 'alpha control start queue filed')
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
+  const absMsgs = await drainContext('ses_one')
+  assert.ok(absMsgs.some(m => m.includes('Held in Conveyor (alpha: 41)')), `missing held message for absolute workdir: ${absMsgs}`)
+
+  // Relative workdir must resolve against cwd so --body-file sub-body.md (only under repo/sub) is read and filed adopts #41.
+  writeFileSync(callsFile, '')
+  const subCmd = 'gh issue create -R example/alpha --title Example --body-file sub-body.md'
+  await before({ sessionID: 'ses_one', callID: 'wd-rel', tool: 'shell', input: { command: subCmd, workdir: 'sub' } })
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')
+  await after({
+    sessionID: 'ses_one',
+    callID: 'wd-rel',
+    tool: 'shell',
+    input: { command: subCmd, workdir: 'sub' },
+    output: 'https://github.com/example/alpha/issues/41\n',
+  })
+  const relCalls = readFileSync(callsFile, 'utf8').trim().split('\n')
+  assert.ok(relCalls.includes('alpha control adopt 41'), `missing adopt call for relative workdir: ${relCalls}`)
+  assert.equal(relCalls.at(-1), 'alpha control start queue filed')
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
+  const relMsgs = await drainContext('ses_one')
+  assert.ok(relMsgs.some(m => m.includes('Held in Conveyor (alpha: 41)')), `missing held message for relative workdir: ${relMsgs}`)
+})
+
+// Bug caught (#3679): pretool dropped the filing UNJUDGED note when the plugin-issue judge did not run.
+test('execute.before surfaces the filing UNJUDGED note in session context when the judge fails', async t => {
+  const { repo, startFile } = setupRealProject(t, { judgeFail: true })
+  const { toolHooks, drainContext } = await mountPlugin(t, repo)
+  const cmd = 'gh issue create -R example/alpha --title Example --body-file body.md'
+  await toolHooks['execute.before']({ sessionID: 'ses_one', callID: 'unjudged1', tool: 'shell', input: { command: cmd } })
+  assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')
+  const msgs = await drainContext('ses_one')
+  assert.ok(
+    msgs.some(m => m.includes('The check whether this issue is about Conveyor itself did not run')),
+    `missing UNJUDGED note in session context: ${msgs}`,
+  )
+})
+
+// Bug caught (#3679): read-only tools would spawn guard subprocesses on every call and older hosts without ctx.tool would crash setup.
+test('read-only tools skip guard subprocesses, rewrites update shell input, and missing ctx.tool stays error-free', async t => {
+  const calls = []
+  let nextReply = { error: null, stdout: '', stderr: '' }
+  t.mock.method(childProcess, 'execFile', (path, [action], options, done) => ({
+    stdin: {
+      on() {},
+      end(input) {
+        calls.push({ path, action, options, ...JSON.parse(input) })
+        done(nextReply.error, nextReply.stdout, nextReply.stderr)
+      },
+    },
+  }))
+
+  const { toolHooks, drainContext } = await mountPlugin(t, '/project', { withTool: true })
+  for (const tool of ['read', 'grep', 'glob', 'list', 'webfetch', 'websearch']) {
+    await toolHooks['execute.before']({ sessionID: 'ses_one', callID: tool, tool, input: { path: 'a.txt' } })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: tool, tool, input: { path: 'a.txt' }, output: 'ok' })
+  }
+  for (const tool of ['edit', 'write', 'patch']) {
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: tool, tool, input: {}, output: 'ok' })
+  }
+  assert.equal(calls.length, 0)
+
+  // Command rewrite updates call.input.command in place and preserves any allow-with-note message.
+  nextReply = {
+    error: null,
+    stdout: JSON.stringify({ decision: 'allow', updatedInput: { command: 'echo safe' }, systemMessage: 'judge skipped' }),
+    stderr: '',
+  }
+  const shellCall = { sessionID: 'ses_one', callID: 'rw1', tool: 'shell', input: { command: 'echo raw' } }
+  await toolHooks['execute.before'](shellCall)
+  assert.equal(shellCall.input.command, 'echo safe')
+  assert.equal(calls.at(-1).options.timeout, 120000)
+  assert.deepEqual(await drainContext('ses_one'), ['judge skipped'])
+
+  // Non-zero exit with stderr throws stderr text.
+  nextReply = { error: Object.assign(new Error('exit 2'), { code: 2 }), stdout: '', stderr: 'blocked by policy\n' }
+  await assert.rejects(
+    () => toolHooks['execute.before']({ sessionID: 'ses_one', callID: 'err1', tool: 'shell', input: { command: 'bad' } }),
+    /blocked by policy/,
+  )
+
+  // Older hosts without ctx.tool or ctx.tool.hook stay error-free and keep prompt/context hooks working.
+  nextReply = { error: null, stdout: 'foreman reply', stderr: '' }
+  const noTool = await mountPlugin(t, '/project', { withTool: false })
+  await noTool.sessionHooks.prompt({ sessionID: 'ses_one', text: 'hello' })
+  assert.deepEqual(await noTool.drainContext('ses_one'), ['foreman reply'])
+
+  const emptyToolHooks = {}
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  await plugin.setup({
+    location: { directory: '/project' },
+    signal: controller.signal,
+    session: { hook(name, fn) { emptyToolHooks[name] = fn } },
+    tool: {},
+    event: { async *subscribe() {} },
+  })
+  assert.equal(typeof emptyToolHooks.prompt, 'function')
 })
