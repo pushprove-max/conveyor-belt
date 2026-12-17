@@ -138,3 +138,46 @@ test('partReply rejects malformed or error /part payloads and read exposes filte
   assert.equal(all.groups.find((g) => g.repo === 'sample').testsFault, '');
   assert.deepEqual(Array.from(read(panels, 'sample', failed).faults), []);
 });
+
+// Bug it catches (#3626): units.js ran full <main> redraws on unrelated panels (rules, cost, declined, bench, belt3d)
+// and on off-tab Pulse panels instead of ignoring non-Pulse panels and limiting off-tab panels to chrome/drawer updates.
+test('panelImpact classifies Pulse panels per active tab and ignores non-Pulse panels', () => {
+  const { panelImpact } = window.UNITS;
+  const tabs = ['board', 'actions', 'belt', 'needs', 'landed'];
+  for (const id of ['rules', 'cost', 'declined', 'bench', 'belt3d', '', null, 'unknown']) {
+    for (const tab of tabs) assert.equal(panelImpact(id, tab), 'ignore', `${String(id)} on ${tab}`);
+  }
+  for (const id of ['board', 'machine']) {
+    for (const tab of tabs) assert.equal(panelImpact(id, tab), 'body', `${id} on ${tab}`);
+  }
+  for (const id of ['metrics', 'health', 'tests']) {
+    for (const tab of tabs) assert.equal(panelImpact(id, tab), 'chrome', `${id} on ${tab}`);
+  }
+  assert.deepEqual(tabs.map((t) => panelImpact('lanes', t)), ['body', 'chrome', 'chrome', 'chrome', 'chrome']);
+  assert.deepEqual(tabs.map((t) => panelImpact('release', t)), ['chrome', 'body', 'chrome', 'chrome', 'chrome']);
+  assert.deepEqual(tabs.map((t) => panelImpact('belt', t)), ['body', 'body', 'body', 'chrome', 'chrome']);
+  assert.deepEqual(tabs.map((t) => panelImpact('needs', t)), ['body', 'body', 'chrome', 'body', 'chrome']);
+  assert.deepEqual(tabs.map((t) => panelImpact('landed', t)), ['body', 'chrome', 'chrome', 'chrome', 'body']);
+  assert.equal(panelImpact('metrics', 'other'), 'body');
+});
+
+// Bug it catches (#3626 E1): units-board.js copied the age formula and 10-minute step warning limit instead of using
+// shared rules from units-data.js, so ticked cells could disagree with initial read() ages and warning classes.
+test('formatAge and stepWarn share units-data.js age and step-warning rules', () => {
+  const { formatAge, stepWarn, read } = window.UNITS;
+  const now = Date.now();
+  const fiveMinAgo = new Date(now - 300000).toISOString();
+  const underWarn = new Date(now - 590000).toISOString();
+  const overWarn = new Date(now - 605000).toISOString();
+  const twoHoursLeft = new Date(now + 7205000).toISOString();
+  assert.equal(formatAge(fiveMinAgo), '5 min');
+  assert.equal(formatAge(fiveMinAgo, { offset: 120, suffix: ' ago' }), '7 min ago');
+  assert.equal(formatAge(twoHoursLeft, { mode: 'left' }), '2 h 00 min');
+  assert.equal(formatAge('not-a-date'), '—');
+  assert.equal(formatAge(undefined, { mode: 'left' }), '—');
+  assert.equal(stepWarn(underWarn), false);
+  assert.equal(stepWarn(overWarn), true);
+  assert.equal(stepWarn(undefined), false);
+  const { belt } = read({ board: { data: { repo: 'one', building: [{ stepAt: underWarn }, { stepAt: overWarn }] } } });
+  assert.deepEqual(Array.from(belt, c => c.warning), [stepWarn(underWarn), stepWarn(overWarn)]);
+});

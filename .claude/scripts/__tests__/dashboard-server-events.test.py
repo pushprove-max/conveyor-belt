@@ -414,6 +414,44 @@ class FeedEvents(unittest.TestCase):
                     self.assertNotIn('heals', g['declined'])
                     self.assertEqual(g['declined']['healsSummary'], {'active': 2, 'byRepo': {'sample': 2}})
 
+    def test_part_tab_board_returns_only_board_while_overview_keeps_board_and_rules(self):
+        # Bug it catches (#3626): /pulse had to ask for GET /part?tab=overview (board + rules) and discard rules;
+        # tab=board must return only board (even when rules lacks the project) without changing tab=overview.
+        def snap(include_widget_rules):
+            rules_others = {'widgetshop': {'repo': 'widgetshop', 'prices': {'names': {}}}} if include_widget_rules else {}
+            payload = {'updatedAt': '2026-12-17T00:00:00Z', 'panels': {
+                'board': {'error': None, 'data': {
+                    'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'queue': [{'issue': 1}],
+                    'others': {'widgetshop': {'repo': 'widgetshop', 'queue': [{'issue': 42}]}},
+                }},
+                'rules': {'error': None, 'data': {
+                    'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'prices': {'names': {}},
+                    'others': rules_others,
+                }},
+            }}
+            return f'window.DATA = {json.dumps(payload)};\n'
+
+        feed, _cond = self._start_feed('feed-part-board', initial=snap(True))
+        with mock.patch.object(dh.ds, 'FEED', [feed]):
+            r_board = dh.get('/part?repo=widgetshop&tab=board', self.jar)
+            self.assertEqual(r_board.status, 200)
+            self.assertEqual(list(r_board.json()['panels'].keys()), ['board'])
+            self.assertEqual(r_board.json()['panels']['board']['data'], {
+                'repo': 'widgetshop', 'repos': ['sample', 'widgetshop'], 'queue': [{'issue': 42}], 'others': {},
+            })
+
+            r_over = dh.get('/part?repo=widgetshop&tab=overview', self.jar)
+            self.assertEqual(r_over.status, 200)
+            self.assertEqual(sorted(r_over.json()['panels'].keys()), ['board', 'rules'])
+
+            # Missing project still returns 404 for tab=board.
+            self.assertEqual(dh.get('/part?repo=ghost&tab=board', self.jar).status, 404)
+
+            # Even when rules lacks widgetshop, tab=board succeeds while tab=overview still returns 404.
+            self._replace_data(feed, snap(False))
+            self.assertEqual(dh.get('/part?repo=widgetshop&tab=board', self.jar).status, 200)
+            self.assertEqual(dh.get('/part?repo=widgetshop&tab=overview', self.jar).status, 404)
+
 
 if __name__ == '__main__':
     unittest.main()

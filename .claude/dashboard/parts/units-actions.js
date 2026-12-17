@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 (() => {
   'use strict';
-  const { h, part, line, band, label, title, dim } = window.UNITS;
+  const { h, part, line, band, label, title, dim, ageSpan } = window.UNITS;
   const { text, needActions } = window.DASH_APP;
   const defs = new Map();
   const notice = document.querySelector('#notice');
@@ -201,7 +201,14 @@
     if (v.canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
     if (v.canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
     out.append(line('stack', pushes));
-    if (suite) out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), dim(v.suiteResult))));
+    if (suite) {
+      let result;
+      if (v.suiteEnded) {
+        result = h('span', 'muted');
+        result.append(v.suiteState + ' ', ageSpan('', v.suiteEnded, { suffix: ' ago' }));
+      } else result = dim(v.suiteResult);
+      out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), result)));
+    }
     if (v.mergePr) out.append(line('stack', act('merge-pr', 'Merge the pull request', [String(v.mergePr)])));
     const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
     const skip = skipOf(board.releaseRun, '', release?.tag);

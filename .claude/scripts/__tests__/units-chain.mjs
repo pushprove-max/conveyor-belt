@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { JSDOM } from 'jsdom';
-import { read, settle } from './dashboard-view.helpers.mjs';
+import { read, settle, pageVisibility } from './dashboard-view.helpers.mjs';
 
 const input = createInterface({ input: process.stdin });
 const replies = input[Symbol.asyncIterator]();
@@ -12,6 +12,7 @@ async function request(url, body = null) {
   return JSON.parse((await replies.next()).value);
 }
 const w = new JSDOM(await request('/pulse'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+pageVisibility(w);
 try {
   const doc = w.document, $ = s => doc.querySelector(s);
   let feed, pending;
@@ -25,10 +26,7 @@ try {
     pending = request(url, body).then(text => ({ ok: true, json: () => JSON.parse(text) }));
     return pending;
   };
-  for (const script of doc.scripts) {
-    const file = script.getAttribute('src').slice(1);
-    if (file !== 'data.js') w.eval(read(file));
-  }
+  for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
   await pending;
   await settle();
   const frames = (await request(feed.url)).trim().split('\n\n');

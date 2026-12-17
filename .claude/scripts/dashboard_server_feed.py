@@ -19,7 +19,7 @@ SEND_GAP = 1.0
 # list (heals) in favor of its compact active summary (healsSummary). GET /part gives the rest, one project's parts of
 # one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
-PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
+PART_TABS = {'overview': ('board', 'rules'), 'board': ('board',), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
 # The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
 # the Rules part's cores (the machine's reserved cores and test slots). Each project's data carries them.
 HOST_FIELDS = ('repos', 'cores')

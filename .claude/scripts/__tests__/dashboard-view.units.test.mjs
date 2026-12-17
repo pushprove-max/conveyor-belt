@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cases, read, deliver, refresh, settle, full, next } from './dashboard-view.helpers.mjs';
+import { cases, read, deliver, refresh, settle, full, next, pageVisibility, seen, pending } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+function pulseDom(url) {
+  const w = new JSDOM(read('pulse.html'), { url, runScripts: 'outside-only' }).window;
+  pageVisibility(w);
+  return w;
+}
 
 // Bug it catches (#3622): degraded or expired Foreman delivery rendered manual Copy wake and Copy terminal command
 // buttons in both /pulse and the Board's Machine panel, and appended .foreman-waiting into /pulse's status strip.
 for (const pulse of [false, true]) {
   test(`${pulse ? '/pulse' : 'Board'} refresh shows Foreman delivery status without Copy wake or Copy terminal command buttons`, () => {
-    const w = pulse ? new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window : v2();
+    const w = pulse ? pulseDom('https://example.com/pulse') : v2();
     try {
       if (pulse) {
         w.intervals = [];
         w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-        for (const script of [...w.document.scripts]) {
-          const file = script.getAttribute('src').slice(1);
-          if (file !== 'data.js') w.eval(read(file));
-        }
+        for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
       } else shown(w, 'machine');
       const data = full(), summaries = ['first', 'blocked `card`'];
       function check(monitoring, delivery, pendingSummary, label, send = next) {
@@ -66,7 +68,7 @@ for (const pulse of [false, true]) {
 }
 
 test('/pulse guards the current target and count, and reopens evidence without stale lines or shots', async () => {
-  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse/', runScripts: 'outside-only' }).window;
+  const w = pulseDom('https://example.com/pulse/');
   try {
     const doc = w.document, $ = s => doc.querySelector(s);
     const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
@@ -94,14 +96,11 @@ test('/pulse guards the current target and count, and reopens evidence without s
         { review: 't1', at, from: 10, lines: ['obsolete'] });
       return { ok: true, json: () => url.startsWith('/debug?') ? { debuggers: [{ text: msg }] } : { excerpts } };
     };
-    w.DASH = data;
-    for (const script of [...doc.scripts]) {
-      const file = script.getAttribute('src').slice(1);
-      if (file !== 'data.js') w.eval(read(file));
-    }
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const update = () => feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    update();
     await settle();
     assert.equal(doc.querySelector('a').href, 'https://example.com/index.html', '/pulse/ must link back to the Board root');
-    const update = () => feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
     const press = key => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key }));
     const click = name => {
       const el = [...doc.querySelectorAll('main button, main a, dialog button')].find(b => b.textContent === name);
@@ -259,7 +258,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
 });
 
 test('/pulse keeps open details live and long rows reachable across project panel updates', () => {
-  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+  const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document, $ = s => doc.querySelector(s);
     const snapshot = full(Date.now()), p = snapshot.panels;
@@ -277,11 +276,8 @@ test('/pulse keeps open details live and long rows reachable across project pane
     landed.cards = Array.from({ length: 7 }, (_, i) => ({ ...landed.cards[0], card: 'c' + i, title: 'Landing ' + i }));
     let feed;
     w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
-    w.DASH = snapshot;
-    for (const script of [...doc.scripts]) {
-      const file = script.getAttribute('src').slice(1);
-      if (file !== 'data.js') w.eval(read(file));
-    }
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(snapshot) }));
     const update = id => feed.dispatchEvent(new w.MessageEvent('panel', { data: JSON.stringify({ id, part: p[id] }) }));
     const tab = name => $('button[data-tab="' + name + '"]').click();
     const main = () => $('main').textContent;
@@ -360,7 +356,7 @@ test('/pulse keeps open details live and long rows reachable across project pane
 });
 
 test('/pulse?project=sample shows the shared Foreman and its workers on the Board tab', () => {
-  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse?project=sample', runScripts: 'outside-only' }).window;
+  const w = pulseDom('https://example.com/pulse?project=sample');
   try {
     const snapshot = full();
     snapshot.panels.machine.data.foremen = [
@@ -370,10 +366,9 @@ test('/pulse?project=sample shows the shared Foreman and its workers on the Boar
     ];
     // Freeze the page scripts before units.js appends its data.js fallback.
     for (const script of [...w.document.scripts]) {
-      const file = script.getAttribute('src').slice(1);
-      if (file === 'data.js') w.DASH = snapshot;
-      else w.eval(read(file));
+      w.eval(read(script.getAttribute('src').slice(1)));
     }
+    deliver(w, snapshot);
     const foremen = w.document.querySelector('.foremen').textContent;
     assert.match(foremen, /Foreman of group, sample/);
     assert.doesNotMatch(foremen, /other/);
@@ -388,7 +383,7 @@ test('/pulse?project=sample shows the shared Foreman and its workers on the Boar
 });
 
 test('/pulse keeps clicks, hotkeys and live updates on the selected project through a feed outage', async () => {
-  const w = new JSDOM(read('pulse.html'), { url: 'https://dash.test/pulse?project=two', runScripts: 'outside-only' }).window;
+  const w = pulseDom('https://dash.test/pulse?project=two');
   try {
     const doc = w.document, $ = (selector) => doc.querySelector(selector);
     const key = 'conveyor-board-layout-2';
@@ -413,10 +408,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     w.Date.now = () => now;
     const picked = [];
     w.HTMLElement.prototype.scrollIntoView = function () { picked.push(this.id); };
-    for (const script of doc.scripts) {
-      const file = script.getAttribute('src').slice(1);
-      if (file !== 'data.js') w.eval(read(file));
-    }
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
     assert.equal(feed.url, '/events?repo=two');
     await settle(); // Read actions.json before the first dock click.
     const snapshot = full(), { board, machine, metrics } = snapshot.panels;
@@ -512,7 +504,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
 // opened with no ?project= lost every non-steered project's queue, pick, push and test map unless it hydrates and
 // refreshes them via GET /part using partRevs and revsRun.
 test('/pulse without ?project= hydrates all projects via GET /part and preserves or refreshes them across scoped SSE events', async () => {
-  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+  const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
     const fetches = [];
@@ -520,7 +512,7 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
     w.fetch = async (url) => {
       if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
       fetches.push(url);
-      if (url === '/part?repo=widgetshop&tab=overview') {
+      if (url === '/part?repo=widgetshop&tab=board') {
         return { ok: true, json: async () => ({ panels: { board: { error: null, data: {
           repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {},
           control: { mode: 'run' }, queue: [{ issue: 42, title: widgetQueueTitle }], waits: [], landed: [], unpushed: [],
@@ -541,10 +533,7 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
     const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-    for (const script of [...doc.scripts]) {
-      const file = script.getAttribute('src').slice(1);
-      if (file !== 'data.js') w.eval(read(file));
-    }
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
     assert.equal(feed.url, '/events');
 
     const scoped = (run, bRev, sRev, wRev, sTitle) => {
@@ -568,7 +557,7 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
     // Initial scoped snapshot hydrates widgetshop board and tests via GET /part.
     emit('snapshot', scoped('run-a', 1, 1, 1, 'Sample v1 pick'));
     await settle(); await settle();
-    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=board', '/part?repo=widgetshop&tab=tests']);
     assert.match($('main').textContent, /Sample v1 pick/);
     assert.match($('main').textContent, /Widget v1 pick/);
     assert.match($('#machine').textContent, /11 src · 7 tests/);
@@ -587,7 +576,7 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
     emit('panel', { id: 'board', rev: 3, partRevs: { sample: 2, widgetshop: 2 }, part: s3.panels.board, updatedAt: s3.updatedAt });
     assert.match($('main').textContent, /Widget v1 pick/, 'keeps widgetshop visible while refreshing');
     await settle(); await settle();
-    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=overview']);
+    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=board']);
     assert.match($('main').textContent, /Widget v2 pick/);
 
     // Server restart (new revsRun 'run-b', revs reset to 1) invalidates cached widgetshop parts and re-fetches both.
@@ -595,7 +584,7 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
     widgetSources = 19;
     emit('snapshot', scoped('run-b', 1, 1, 1, 'Sample run-b pick'));
     await settle(); await settle();
-    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=board', '/part?repo=widgetshop&tab=tests']);
     assert.match($('main').textContent, /Widget run-b pick/);
     assert.match($('#machine').textContent, /19 src · 7 tests/);
   } finally {
@@ -606,7 +595,7 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
 // Bug it catches (units.js:149): /pulse without ?project= turned non-OK GET /part replies into null and dropped
 // rejected fetches with no fault mark, then re-sent the failing request on every later snapshot or panel event.
 test('/pulse without ?project= surfaces failed GET /part faults without re-sending on later events and clears on recovery', async () => {
-  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+  const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
     const fetches = [];
@@ -614,7 +603,7 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
     w.fetch = async (url) => {
       if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
       fetches.push(url);
-      if (url === '/part?repo=widgetshop&tab=overview') {
+      if (url === '/part?repo=widgetshop&tab=board') {
         if (boardMode === 'reject') throw new Error('connection reset');
         return { ok: true, json: async () => ({ panels: { board: { error: null, data: {
           repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {},
@@ -639,10 +628,7 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
     const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
     w.intervals = [];
     w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-    for (const script of [...doc.scripts]) {
-      const file = script.getAttribute('src').slice(1);
-      if (file !== 'data.js') w.eval(read(file));
-    }
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
 
     const scoped = (run, bRev, sRev, wRev, tRev, tScopes) => {
       const s = full();
@@ -665,7 +651,7 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
     // Proof input: host whose tests part does not hold widgetshop (part_of returns None -> 404).
     emit('snapshot', scoped('run-a', 1, 1, 1, 1, { sample: 1 }));
     await settle(); await settle();
-    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=board', '/part?repo=widgetshop&tab=tests']);
     const faults = () => [...doc.querySelectorAll('.part-fault')].map((el) => el.textContent);
     assert.equal(faults().length, 1, 'failed tests GET /part must show a fault mark');
     assert.match(faults()[0], /Fault/);
@@ -688,7 +674,7 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
     const s4 = scoped('run-a', 3, 2, 2, 2, { sample: 2 });
     emit('panel', { id: 'board', rev: 3, partRevs: { sample: 2, widgetshop: 2 }, part: s4.panels.board, updatedAt: s4.updatedAt });
     await settle(); await settle();
-    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=overview']);
+    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=board']);
     assert.equal(faults().length, 2, 'both failed board and failed tests parts must show fault marks');
     assert.ok(faults().some((t) => /widgetshop.*Board/.test(t) && /connection reset/.test(t)));
     emit('panel', { id: 'belt', rev: 2, part: s4.panels.belt, updatedAt: s4.updatedAt });
@@ -713,9 +699,235 @@ test('/pulse without ?project= surfaces failed GET /part faults without re-sendi
     boardMode = 'recovered';
     emit('snapshot', scoped('run-b', 1, 1, 1, 1, { sample: 1, widgetshop: 1 }));
     await settle(); await settle();
-    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=board', '/part?repo=widgetshop&tab=tests']);
     assert.equal(faults().length, 0, 'all fault marks clear once all parts succeed');
     assert.match($('main').textContent, /Widget recovered pick/);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3626): pulse.html loaded a blocking /data.js before SSE and fallback() appended ?Date.now(),
+// defeating ETag/304 caching and allowing a hung initial SSE stream to never fall back or a late data.js to overwrite SSE.
+test('/pulse boots via SSE without a /data.js tag, falls back without ?Date.now() on timeout, and rejects late data.js', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document;
+    assert.equal(doc.querySelector('script[src="/data.js"]'), null, 'pulse.html must not include a blocking /data.js tag');
+    let feed, nextId = 1;
+    const timeouts = new Map();
+    w.setTimeout = (fn, ms) => { const id = nextId++; timeouts.set(id, { fn, ms }); return id; };
+    w.clearTimeout = (id) => timeouts.delete(id);
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    w.EventSource = class extends w.EventTarget { constructor(url) { super(); this.url = url; feed = this; } };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+
+    assert.equal(feed.url, '/events');
+    assert.equal(pending(w, 'data.js'), null, 'SSE startup must not fetch data.js immediately');
+    assert.equal(timeouts.size, 1, 'SSE startup must arm a bounded initial-data fallback timeout');
+
+    // Firing the initial-data timeout falls back to a clean data.js URL (no ?Date.now() cache buster).
+    const [initTimeout] = [...timeouts.values()];
+    timeouts.clear();
+    initTimeout.fn();
+    const tag = pending(w, 'data.js');
+    assert.ok(tag, 'timeout must append fallback data.js script');
+    assert.equal(tag.getAttribute('src'), 'data.js', 'fallback data.js must omit ?Date.now() so ETag/304 works');
+
+    // If SSE delivers a snapshot and then drops while that earlier data.js is still in flight, late data.js must be dropped.
+    const sseData = full();
+    sseData.panels.board.data.todayUsd = 77;
+    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(sseData) }));
+    assert.equal(doc.querySelector('.top-spend').textContent, '$77.00');
+    feed.onerror();
+    const staleFile = full();
+    staleFile.panels.board.data.todayUsd = 11;
+    w.DASH = staleFile;
+    tag.dispatchEvent(new w.Event('load'));
+    assert.equal(doc.querySelector('.top-spend').textContent, '$77.00', 'in-flight data.js from before SSE must not overwrite SSE after a drop');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3626): event: updated, non-Pulse panel events, and off-tab Pulse panel events tore down and replaced
+// <main> DOM instead of preserving DOM identity while updating header, #machine drawer, and elapsed times in place.
+test('/pulse preserves <main> DOM on updated, non-Pulse, and off-tab panels while updating chrome, drawer, and ages in place', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    let now = Date.parse('2026-12-17T00:10:00Z'), feed;
+    w.Date.now = () => now;
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+
+    const snap = full(now);
+    snap.updatedAt = new Date(now).toISOString();
+    snap.panels.belt.data.cards[0].pickedAt = new Date(now - 300000).toISOString();
+    snap.panels.lanes.data.records[0].fast.run = { active: false, lastAt: new Date(now - 120000).toISOString() };
+    snap.panels.board.data.fullTest = { command: true, last: { state: 'passed', ended: new Date(now - 600000).toISOString() } };
+    emit('snapshot', snap);
+
+    const anchor = $('label.mx-row');
+    assert.ok(anchor);
+    assert.equal($('label.mx-row .col-age').textContent, '5 min');
+
+    // event: updated updates updated timestamp and in-place elapsed ages without replacing <main>.
+    now += 120000;
+    emit('updated', { updatedAt: new Date(now).toISOString() });
+    assert.equal($('label.mx-row'), anchor, 'event: updated must not replace <main> DOM');
+    assert.equal($('#sse-age').textContent, '0s');
+    assert.equal($('label.mx-row .col-age').textContent, '7 min', 'card age must stay fresh in place');
+    assert.match($('main').textContent, /4 min ago/, 'lane elapsed time must stay fresh in place');
+
+    // Non-Pulse panel events (rules, cost, declined, bench, belt3d) must not replace <main>.
+    for (const id of ['rules', 'cost', 'declined', 'bench', 'belt3d']) {
+      emit('panel', { id, rev: 2, part: { error: null, data: { changed: true } }, updatedAt: new Date(now).toISOString() });
+      assert.equal($('label.mx-row'), anchor, `non-Pulse panel ${id} must not replace <main> DOM`);
+    }
+
+    // Off-tab Pulse panels on Board tab (metrics, health, tests, release) update header/#machine without replacing <main>.
+    snap.panels.metrics.data.records[0].rates = { h24: { cardsPerHour: 3.5, usdPerHour: 9.25 } };
+    emit('panel', { id: 'metrics', rev: 2, part: snap.panels.metrics });
+    assert.equal($('label.mx-row'), anchor, 'metrics panel must not replace <main> DOM');
+    assert.equal($('.top-metric').textContent, '3.50/h · $9.25/h');
+
+    snap.panels.health.data.limit = { usedPct: 62, timeLeftSec: 7200 };
+    emit('panel', { id: 'health', rev: 2, part: snap.panels.health });
+    assert.equal($('label.mx-row'), anchor, 'health panel must not replace <main> DOM');
+    assert.match($('#machine').textContent, /62%/);
+
+    snap.panels.tests.data.testMap = { state: 'made', sources: 99, tests: 42, age: 0 };
+    emit('panel', { id: 'tests', rev: 2, part: snap.panels.tests });
+    assert.equal($('label.mx-row'), anchor, 'tests panel without fault change must not replace <main> DOM');
+    assert.match($('#machine').textContent, /99 src · 42 tests/);
+
+    emit('panel', { id: 'release', rev: 2, part: snap.panels.release });
+    assert.equal($('label.mx-row'), anchor, 'release panel on Board tab must not replace <main> DOM');
+
+    // On Actions tab, suite elapsed time stays fresh in place on updated, and landed/lanes panels leave <main> intact.
+    $('.tab[data-tab="actions"]').click();
+    const actionsBand = $('main .band');
+    assert.match($('main').textContent, /passed 12 min ago/);
+    now += 180000;
+    emit('updated', { updatedAt: new Date(now).toISOString() });
+    assert.equal($('main .band'), actionsBand, 'event: updated on Actions tab must not replace <main>');
+    assert.match($('main').textContent, /passed 15 min ago/, 'suite age must stay fresh in place');
+    snap.panels.landed.data.byRepo = { sample: { count: 12 } };
+    emit('panel', { id: 'landed', rev: 2, part: snap.panels.landed });
+    assert.equal($('main .band'), actionsBand, 'landed panel on Actions tab must not replace <main>');
+    assert.equal($('.tab[data-tab="landed"] .cnt').textContent, '12', 'header/tab count still updates on off-tab panel');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3626): consecutive SSE panel bursts ran full synchronous redraws per event instead of coalescing into
+// one requestAnimationFrame, and switching tabs before the frame could draw stale state if pending dirty state was not flushed.
+test('/pulse coalesces burst SSE panel events into one requestAnimationFrame and flushes pending state on tab click', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    let feed, nextFrame = 1;
+    const rafs = new Map();
+    w.requestAnimationFrame = (fn) => { const id = nextFrame++; rafs.set(id, fn); return id; };
+    w.cancelAnimationFrame = (id) => rafs.delete(id);
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    const runFrames = () => { for (const [id, fn] of [...rafs.entries()]) { rafs.delete(id); fn(); } };
+
+    let draws = 0;
+    const origDraw = w.UNITS.draw;
+    w.UNITS.draw = (...args) => { draws += 1; return origDraw(...args); };
+
+    const snap = full();
+    emit('snapshot', snap);
+    assert.equal(draws, 0, 'snapshot waits for animation frame when requestAnimationFrame is present');
+    assert.equal(rafs.size, 1);
+    runFrames();
+    assert.equal(draws, 1);
+
+    // Three panel events in one burst coalesce into a single frame and a single UNITS.draw call.
+    draws = 0;
+    snap.panels.belt.data.cards[0].title = 'Burst belt';
+    snap.panels.lanes.data.records[0].fast.ahead = 23;
+    snap.panels.landed.data.cards[0].title = 'Burst landed';
+    emit('panel', { id: 'belt', rev: 2, part: snap.panels.belt });
+    emit('panel', { id: 'lanes', rev: 2, part: snap.panels.lanes });
+    emit('panel', { id: 'landed', rev: 2, part: snap.panels.landed });
+    assert.equal(rafs.size, 1, 'burst panel events must queue only one frame');
+    assert.equal(draws, 0);
+    runFrames();
+    assert.equal(draws, 1, 'burst panel events must coalesce into a single redraw');
+    assert.match($('main').textContent, /Burst belt.*Burst landed.*23 ahead/);
+
+    // Clicking a tab while an off-tab panel update is queued flushes fresh state immediately.
+    snap.panels.landed.data.cards[0].title = 'Queued before click';
+    emit('panel', { id: 'landed', rev: 3, part: snap.panels.landed });
+    assert.equal(rafs.size, 1);
+    $('.tab[data-tab="landed"]').click();
+    assert.equal(rafs.size, 0, 'tab click cancels the redundant pending frame');
+    assert.match($('main').textContent, /Queued before click/);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3626): hidden /pulse tabs kept redrawing on SSE events, writing #sse-age every second, and polling
+// data.js every 15s instead of pausing until visibilitychange makes the tab visible again.
+test('/pulse pauses redraws, age ticks, and fallback polling while hidden and flushes once when visible', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    let now = Date.parse('2026-12-17T00:10:00Z'), feed;
+    w.Date.now = () => now;
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+
+    let draws = 0;
+    const origDraw = w.UNITS.draw;
+    w.UNITS.draw = (...args) => { draws += 1; return origDraw(...args); };
+
+    const snap = full(now);
+    snap.updatedAt = new Date(now).toISOString();
+    emit('snapshot', snap);
+    assert.equal(draws, 1);
+    assert.equal($('#sse-age').textContent, '0s');
+
+    // Hide the tab: SSE panel events, 1s age ticks, and error/15s fallback polling must do no DOM work or data.js fetches.
+    seen(w, false);
+    draws = 0;
+    now += 20000;
+    snap.panels.board.data.queue[0].title = 'Hidden update';
+    emit('panel', { id: 'board', rev: 2, part: snap.panels.board, updatedAt: new Date(now).toISOString() });
+    w.intervals.find((t) => t.ms === 1000).fn();
+    assert.equal(draws, 0, 'hidden tab must not redraw on SSE panel event');
+    assert.doesNotMatch($('main').textContent, /Hidden update/);
+    assert.equal($('#sse-age').textContent, '0s', 'hidden tab must not write #sse-age');
+
+    feed.onerror();
+    refresh(w);
+    assert.equal(pending(w, 'data.js'), null, 'hidden tab must not append fallback data.js');
+
+    // Showing the tab again flushes the deferred redraw once and runs the missed fallback poll once.
+    now += 5000;
+    seen(w, true);
+    assert.equal(draws, 1, 'visibilitychange must flush deferred redraw once');
+    assert.match($('main').textContent, /Hidden update/);
+    assert.equal($('#sse-age').textContent, '5s');
+    const tag = pending(w, 'data.js');
+    assert.ok(tag, 'visibilitychange must run missed fallback data.js fetch once offline');
+    assert.equal(tag.getAttribute('src'), 'data.js');
   } finally {
     w.close();
   }
