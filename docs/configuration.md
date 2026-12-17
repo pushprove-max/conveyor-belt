@@ -6,8 +6,8 @@ the control record (what the loop does now).
 ## The pack
 
 The pack is `.conveyor/project.json` in the project. You commit it. It says how Conveyor works in that project:
-the owner, the product paths, the test commands, the labels, the models, the branch (`defaultBranch`), the privacy
-mode and the engine the project runs (`plugin`, [Setup](setup.md#following-releases-or-main-or-pinning-a-commit)).
+the owner, the product paths, the test commands, the labels, the models, the branch (`defaultBranch`) and the
+engine the project runs (`plugin`, [Setup](setup.md#following-releases-or-main-or-pinning-a-commit)).
 `conveyor/schema/pack.schema.json` describes every field. Every card reads the plugin's rules in
 `conveyor/rules/card-core.md`, with the self-check a session does before it ends
 ([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
@@ -95,7 +95,8 @@ Some pack settings that this site names:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
-  and it restarts at most one time in a period of 10 minutes: it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
+  and it restarts only after it has run for its restart gap (10 minutes by default, or the seconds set by the
+  restart-gap environment variable in [conveyor/README.md](../conveyor/README.md)). When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
 - `auto.reserved`: what `/conveyor-belt:auto` never decides ([Foreman](foreman.md)).
@@ -348,8 +349,10 @@ TESTRUN sec<TAB><file><TAB><clock seconds><TAB><CPU seconds>
 ```
 
 It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. Conveyor reads
-the first `-- ok <file>` or `-- FAIL <file>` line after `== <file>` as the result of that file. If a line of the
-file's own output can look like one of these lines, put a character before it. The two workers below put a space
+the first `-- ok <file>` or `-- FAIL <file>` line after the previous file's result (or from the start of the worker's
+output for its first file) as the result of that file. It does not require `== <file>` before that line, and it removes
+`== <file>` from the file's output. If a line of the file's own output can look like one of these lines, put a
+character before it. The two workers below put a space
 before each line of output that starts with `-- ok `, `-- FAIL ` or `-- timeout `. The card's
 output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
@@ -809,8 +812,9 @@ time limit of a card's whole test run (`testTimeout`) and the time limit of a pu
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
 multiplies that limit by the factor too. This limit does not grow when the factor gets higher. When a file runs past it, the reason of the held push gives the limit and the
-factor. Conveyor gives the weekly Claude limit reading of the usage guard 30 seconds times the factor, so a busy machine
-does not stop that reading before it gets an answer.
+factor. In loop, card and snapshot runs (such as `conveyor.sh run`, `conveyor.sh serve` and `conveyor.sh snapshot`),
+Conveyor gives the usage guard's Claude limit reading 30 seconds times the factor. A busy machine then does not stop
+that reading before it gets an answer. `conveyor.sh health` and `conveyor.sh bench swe` keep the 30-second limit.
 
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
@@ -1105,9 +1109,10 @@ The judge answers keep, or split into 2 to 6 slices:
 - A slice that changes the same code as an earlier slice gets a `Depends on:` line for that slice.
 
 When the answer breaks one of these rules, or the call fails, Conveyor keeps the issue whole. The card's `split` line
-records the verdict, the slices and the reason. When Conveyor asked the judge, the line also has the judge's model and
-the seconds of the call (`sec`). It has the tokens and the token split (`usage`) only when the judge's program gave
-them; otherwise it has `unread`, with the reason. The Board counts a priced call in the cost of the card, in the dollars of
+records the verdict, the slices and the reason, and always includes `tokens` (zero counts by default). When Conveyor
+asked the judge, the line also has the judge's model and the seconds of the call (`sec`). If the judge's program gave
+usage, `tokens` holds those counts and the line also has the token split (`usage`). If the judge's program gave no usage,
+`tokens` keeps zero counts, `usage` is absent and the line has `unread` with the reason. The Board counts a priced call in the cost of the card, in the dollars of
 **Metrics** (under judge in the cost by step), and as a session of the judge's model.
 
 - **Off**: Conveyor checks no issue.
@@ -1120,9 +1125,11 @@ them; otherwise it has `unread`, with the reason. The Board counts a priced call
   Conveyor adds a comment that names the slice for each Done-when item. Held on the Board names its slices. Conveyor
   closes the issue when each of its slices is closed or landed ([Issues](commands.md#issues)). An issue split before its slices
   were sub-issues closes when the last slice lands, or closes because main already does what it asks.
-  If the issue gets a `Depends on:` line while its slices are filed, Conveyor gives the card back to the queue and
-  does not record the split. The slices it filed, issues or cards with no GitHub issue, wait until the next card of the issue, which the loop picks when
-  the issue no longer waits, records the split. When the judge was asked, its usage is on a `judge` line of the card. Conveyor files
+  If the issue gets a `Depends on:` line after the pick and before Conveyor files any slices (for example during the
+  judge call), Conveyor files no slices, gives the card back to the queue and records no split. If the issue gets a
+  `Depends on:` line while its slices are filed, Conveyor gives the card back to the queue and does not record the
+  split. The slices it filed, issues or cards with no GitHub issue, wait until the next card of the issue, which the loop picks when
+  the issue no longer waits, records the split. In either case, when the judge was asked, its usage is on a `judge` line of the card. Conveyor files
   no slice, and builds the issue whole, when a slice that an earlier card filed for the issue's grown change is still
   open ([A change that grows while it is built](#a-change-that-grows-while-it-is-built)), or when it cannot read the
   open follow-ups of the issue. The `split` line tells why. If a card stops after it records the split and before it
@@ -1866,8 +1873,10 @@ belt. Each such kind shows in Needs you on the Board, with the number of its car
 the Rules tab. Give a lane that kind, or let lanes lend themselves, and the item goes.
 
 While lanes do not lend themselves, a queued card waits when each lane that takes its kind has a card on the belt. It
-waits even when other lanes are free. It can start only when one of those lanes is free again, and then the lane's
-kinds go in their order, so a card of an earlier kind can start first. The snapshot names each such
+waits even when other lanes are free. Normally it starts only when one of those lanes is free again, and then the lane's
+kinds go in their order, so a card of an earlier kind can start first. The loop can still start it on no lane when a
+card on the belt waits for it and no other card starts (see below), when `conveyor.sh control now` asks for it, or
+when it fixes a red main and all the cards at once are on the belt. The snapshot names each such
 kind in `queue.laneBusy`: the kind, the number of its queued cards, those cards, and the lanes that take it (Card 1 is
 1). `conveyor.sh foreman status` and the Foreman's live summary show each such kind on one line, as `<repo> waits for a lane: <count> <kind> card(s);
 Card <n>, ... take <kind> and are busy; lending is off`. When the control record changed after the snapshot was made,
@@ -2051,8 +2060,13 @@ as the text you released, and does not hold the issue again. A card that is on t
 stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
 you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
 released the issue, the card cannot read the issue: release it again. If you hold the issue after Conveyor takes it
-and before its card reads it, the card stops, and its reason tells you to release the issue again. If you hold an
-issue that Conveyor split, its parts cannot read it until you release it again, also after it is closed. The card also gets each
+and before its card reads it, the card stops, and its reason tells you to release the issue again. When Conveyor splits
+an issue, Conveyor holds that umbrella while keeping its saved release entry, and `conveyor.sh control hold` leaves it
+out while the split holds it so its parts can still read it. Conveyor keeps the saved text file of a split issue even
+after the issue closes. If you hold a split issue after it is no longer held (for example after it closes), Conveyor
+drops its saved release entry and its parts can no longer read it. `conveyor.sh control release` cannot restore that
+entry for a split whose slices are GitHub issues (Conveyor refuses the release, even after the issue is closed) or for
+any closed umbrella (because `control release` saves a checksum only for open issues). The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. A version deleted from the history has no text, and Conveyor still counts lines around it as below. At
@@ -2445,10 +2459,11 @@ local files. Only the Board's signed-in users can see the Board.
 
 Before the engine or the Board writes to GitHub, the privacy check (`conveyor/privacy/check.sh`) reads the text. It
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
-file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
-are not hits: they are names kept for examples. `support@github.com`, the sign-off address that GitHub's bots
-write in a commit (`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit. Another user at `github.com`
-is still a hit. The repository's visibility on GitHub decides what a hit does: `public`, or `private` for a private or
+file, when you have one. An address at `example.com`, `example.org` or `example.net` (or a subdomain of one), an address containing `noreply`
+(in any case), a git SSH address such as `git@github.com`, and a home path of the user `dev` are not hits.
+`support@github.com`, the sign-off address that GitHub's bots write in a commit
+(`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit either. Any other address at `github.com` that
+does not contain `noreply` is still a hit. The repository's visibility on GitHub decides what a hit does: `public`, or `private` for a private or
 internal repository. The pack's `privacy.mode` is not read. Conveyor keeps the visibility in the state folder's `privacy-visibility.json` and reads GitHub again at most once
 an hour. When GitHub does not answer, the kept visibility stays in use. In a public repository, or when Conveyor has
 no visibility kept and GitHub does not answer, a hit posts nothing, and the state folder's `privacy` folder keeps the
