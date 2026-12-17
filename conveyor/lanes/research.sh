@@ -171,7 +171,7 @@ modes() { # <worktree> <a-w or u+w>
 # follow <the session's folder>: at a session's start (not after a compaction, which is no new session), the lane
 # moves to the project's current main: the fetch of lanes/follow.sh, then a detached checkout of it, its tracked files
 # made writable for it and read-only again after, by create's rule (modes). reports/ and the settings are untracked
-# and stay. It runs only in the research lane: CONVEYOR_LANE=research, as the lane's settings set it, in a linked
+# and stay. It runs only in the research lane: CONVEYOR_LANE=research, as the lane's settings or start hook sets it, in a linked
 # worktree of CONVEYOR_MAIN, not the main checkout, on no branch. It prints the start text's line on where the code is.
 follow() { # <the session's folder>
   local main=${CONVEYOR_MAIN:-} w err
@@ -193,14 +193,22 @@ start() {
   in=$(cat)
   src=$(jq -r '.source // empty | strings' <<<"$in" 2>/dev/null)
   [ "$src" = compact ] || at=$(follow "$(jq -r '.cwd // empty | strings' <<<"$in" 2>/dev/null || :)")
-  cat <<'EOF'
-# Research lane: you research and report; you change nothing git tracks. A commit, a push and an edit to a tracked file are refused here.
-# Bash runs in a sandbox: it can write only reports/, the lane's folder and the temp folder; anything else is read-only.
-# Reports: write each to reports/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to reports/INDEX.md: "<date> <path> <what it found, in one line>".
-EOF
+  echo "# Research lane: you research and report; you change nothing git tracks. A commit, a push and an edit to a tracked file are refused here."
+  case ${CONVEYOR_INTERACTIVE_CLI:-} in
+    agy | codex | opencode)
+      echo "# Tracked files in this worktree are read-only; write only under reports/." ;;
+    *)
+      echo "# Bash runs in a sandbox: it can write only reports/, the lane's folder and the temp folder; anything else is read-only." ;;
+  esac
+  echo '# Reports: write each to reports/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to reports/INDEX.md: "<date> <path> <what it found, in one line>".'
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
   local f; f=$(printf %q "$HERE/research-file")
-  echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes."
+  case ${CONVEYOR_INTERACTIVE_CLI:-} in
+    agy | codex | opencode)
+      echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes." ;;
+    *)
+      echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes." ;;
+  esac
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."
   [ -z "$at" ] || printf '%s\n' "$at"

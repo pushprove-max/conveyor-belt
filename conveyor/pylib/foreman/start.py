@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from ..snapshot.facts import research_worktree
 from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
 from . import common, common_claim, common_wake, run, step
@@ -278,6 +279,8 @@ def start_():
         return common.locked(_notice, sid, False)
     if fastlane():
         return 0
+    if researchlane():
+        return 0
     if (src == "startup" and step.valid_id(sid) and not os.environ.get("CONVEYOR_CARD")
             and not os.environ.get("CONVEYOR_LANE") and inmain()):
         return auto()
@@ -308,6 +311,80 @@ def fastlane():
              "\n# When filing an issue, include Benefit: or Guards: and verifiable bullets under ## Done when. "
              "Add ## Cause for fixes and ## Design for ## What to build."
              + (f"\n{at}" if at else "")}})
+    return True
+
+
+def _claude_research_start(top):
+    """Whether <top>/.claude/settings.local.json already runs conveyor/lanes/research.sh start at SessionStart."""
+    cfg = _json(os.path.join(top, ".claude", "settings.local.json"))
+    groups = opt(opt(cfg, "hooks"), "SessionStart")
+    if not isinstance(groups, list):
+        return False
+    for group in groups:
+        hooks = opt(group, "hooks")
+        for hook in hooks if isinstance(hooks, list) else ():
+            if not isinstance(hook, dict):
+                continue
+            args = hook.get("args")
+            if isinstance(args, list) and "conveyor/lanes/research.sh" in args and "start" in args:
+                return True
+            cmd = hook.get("command")
+            if isinstance(cmd, str) and "conveyor/lanes/research.sh" in cmd and "start" in cmd:
+                return True
+    return False
+
+
+def _research_worktree(d, main):
+    """The path of d's git worktree when it is the project's research lane, else ""."""
+    if not main or not os.path.isdir(main):
+        return ""
+    top = common._out(["git", "-C", d, "rev-parse", "--show-toplevel"])
+    if not top or not os.path.isdir(top):
+        return ""
+    real_top, real_main = os.path.realpath(top), os.path.realpath(main)
+    if real_top == real_main:
+        return ""
+    wt_common = common._out(["git", "-C", top, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    main_common = common._out(["git", "-C", main, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if not wt_common or not main_common or os.path.realpath(wt_common) != os.path.realpath(main_common):
+        return ""
+    if common._out(["git", "-C", top, "symbolic-ref", "-q", "HEAD"]) is not None:
+        return ""
+    recorded = research_worktree(common.HOSTF, main, common._home())
+    if recorded and os.path.isdir(recorded) and os.path.realpath(recorded) == real_top:
+        return top
+    default_match = (os.path.realpath(main.rstrip("/") + "-research") == real_top
+                     or real_main + "-research" == real_top)
+    return top if default_match and os.path.isfile(os.path.join(top, "reports", ".gitignore")) else ""
+
+
+def researchlane():
+    """Whether the session's folder (the hook input's cwd) is in the project's research lane: a detached linked
+    worktree of this project matching the host record's lanes.research.worktree or <main>-research with
+    reports/.gitignore. Delegates to conveyor/lanes/research.sh start for main-follow and rules, skipping duplicate
+    injection when Claude already invokes research.sh start via CONVEYOR_LANE=research or .claude/settings.local.json."""
+    d = run.field("cwd") or "."
+    main = run.MAIN or common.CONVEYOR_MAIN
+    top = _research_worktree(d, main)
+    if not top:
+        return False
+    if os.environ.get("CONVEYOR_LANE") == "research":
+        return True
+    if not os.environ.get("CONVEYOR_INTERACTIVE_CLI") and _claude_research_start(top):
+        return True
+    script = os.path.join(common.CODE, "lanes/research.sh")
+    payload = json.dumps({"source": run.field("source"), "cwd": d})
+    env = dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_MAIN=main)
+    out = ""
+    try:
+        r = subprocess.run(["bash", script, "start"], input=payload.encode("utf-8", "surrogateescape"),
+                           stdout=subprocess.PIPE, env=env, check=False)
+        if r.returncode == 0:
+            out = run.sub(r.stdout.decode("utf-8", "surrogateescape"))
+    except OSError:
+        pass
+    if out:
+        run.say({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": out}})
     return True
 
 

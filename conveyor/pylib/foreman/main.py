@@ -51,7 +51,8 @@ start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its fir
   engine here (`conveyor.sh take stale`), a live summary built fresh (never saved), then state.md, cut to its cap. The
   output is JSON: that text as additionalContext, and sessionTitle "<project> - foreman", the Foreman session's name
   (the first project mine names). A fast lane session gets how to send the Foreman a message, and where its code is
-  except after a compaction (start.fastlane).
+  except after a compaction (start.fastlane). A research lane session gets the research lane rules and updates to
+  main except after a compaction (start.researchlane).
 start --rules-apart: the start without rules.md (see rules); the plugin's hook passes it. An engine from before the
   rules hook ignores it and puts rules.md before the rest when the whole fits, or a Read line in its place when it
   does not; a start without it here puts rules.md after the rest, cut to what the limit leaves.

@@ -1139,7 +1139,7 @@ filing command refuses the issue before it is posted and gives the reason. When 
 cause, the filing command prints a note below the issue's link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
-At each Claude session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
+At each session start across Claude Code, Codex, OpenCode and Antigravity (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
 to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
 checks out that commit with no branch, and makes them read-only again by the rule `create` uses. The start text then
 says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the

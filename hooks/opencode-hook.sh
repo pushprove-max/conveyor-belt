@@ -7,6 +7,7 @@ pid=$(jq -r '.session_pid // empty' <<<"$hook") || pass
 if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
   export CONVEYOR_FOREMAN_SESSION_PID=$pid
 fi
+export CONVEYOR_INTERACTIVE_CLI=opencode
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 
 case ${1:-} in

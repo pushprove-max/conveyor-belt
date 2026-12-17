@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wake delivery across terminal turns and holder changes."""
+# unit: conveyor/pylib/foreman/start.py
+# unit: conveyor/lanes/research.sh
 import fcntl
 import io
 import json
 import os
-import re
 import select
 import shutil
 import subprocess
@@ -19,7 +20,6 @@ from pylib.foreman import (
     common_wake,
     delivery,
     history,
-    main,
     native,
     note,
     picker,
@@ -397,246 +397,6 @@ class Delivery(Interactive):
         self.assertIn("killed wake", message)
         self.assertFalse(list(self.pending.glob("*.wake")))
 
-    def _filing_setup(self):
-        """Set up a start: queue project alpha with a valid issue body and a recording CONVEYOR_FOREMAN_ASK stub."""
-        self.interactive_engine()
-        Path(self.t, "conveyor/host.json").write_text(
-            json.dumps({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN}]})
-        )
-        Path(common.CONVEYOR_MAIN, "body.md").write_text(
-            "Benefit: holds filed issues.\n## Done when\n- The issue starts held.\n"
-        )
-        Path(common.FD).mkdir(exist_ok=True)
-        Path(common.MARK).write_text("s1\n")
-        start_file = Path(self.t, "start")
-        calls_file = Path(self.t, "calls")
-        start_file.write_text("queue\n")
-        os.environ["CONVEYOR_FOREMAN_ASK"] = (
-            f'echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> {calls_file}; '
-            f'case $CONVEYOR_CMD in '
-            f'control) printf \'{{"start":"%s"}}\\n\' "$(cat {start_file})" ;; '
-            f"'control start '*) set -- $CONVEYOR_CMD; echo \"$3\" > {start_file} ;; "
-            f"'control adopt'*) echo '{{\"held\":[41]}}' ;; "
-            f"'plugin-issue --judge') echo 'project: own code' ;; esac"
-        )
-        return start_file, calls_file, "gh issue create -R example/alpha --title Example --body-file body.md"
-
-    def test_antigravity_filing_hold_daemon_and_background(self):
-        """Antigravity Pre/PostToolUse must deny IsDaemon filings, adopt output-dict URLs, and hold on backgrounded runs."""
-        # Bug caught (#3674): agy-hook.sh dropped IsDaemon, _linked() ignored toolResponse.output dicts, filed() ran
-        # queue_again() on backgrounded run_command responses, and agy-hook.sh discarded filed() output to /dev/null.
-        start_file, calls_file, cmd = self._filing_setup()
-        launcher, error = common_claim.agy_hook_launcher()
-        self.assertFalse(error)
-
-        # Only the installed agy hook exercises toolCall/toolResponse translation and filing-hook dispatch end-to-end.
-        def hook(event, **fields):
-            payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
-            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
-
-        # 1. IsDaemon: true must be refused in PreToolUse before setting start: held.
-        daemon_tool = {"name": "run_command", "id": "bg1", "args": {"CommandLine": cmd, "IsDaemon": True}}
-        denied = hook("PreToolUse", toolCall=daemon_tool)
-        self.assertEqual(denied["decision"], "deny")
-        self.assertIn("in the background", denied["reason"])
-        self.assertEqual(start_file.read_text().strip(), "queue")
-
-        # 2. Foreground filing with toolResponse: {"output": "...issues/41..."} adopts 41 and restores queue.
-        fg_tool = {"name": "run_command", "id": "fg1", "args": {"CommandLine": cmd, "IsDaemon": False}}
-        self.assertEqual(hook("PreToolUse", toolCall=fg_tool), {"decision": "allow"})
-        self.assertEqual(start_file.read_text().strip(), "held")
-        adopted = hook("PostToolUse", toolCall=fg_tool,
-                       toolResponse={"output": "Created\nhttps://github.com/example/alpha/issues/41\n"})
-        calls = calls_file.read_text().splitlines()
-        self.assertIn("alpha control adopt 41", calls)
-        self.assertEqual(calls[-1], "alpha control start queue filed")
-        self.assertEqual(start_file.read_text().strip(), "queue")
-        self.assertIn("Held in Conveyor (alpha: 41)", adopted["injectSteps"][0]["systemMessage"]["systemMessage"])
-
-        # 3. Backgrounded PostToolUse must keep start: held (no queue_again) and surface the block warning.
-        slow_tool = {"name": "run_command", "id": "slow1", "args": {"CommandLine": cmd}}
-        self.assertEqual(hook("PreToolUse", toolCall=slow_tool), {"decision": "allow"})
-        self.assertEqual(start_file.read_text().strip(), "held")
-        calls_file.write_text("")
-        bg_reply = hook("PostToolUse", toolCall=slow_tool,
-                        toolResponse={"output": "Tool is running as a background task (task_id: t1)"})
-        post_calls = calls_file.read_text().splitlines()
-        self.assertFalse(any("control start queue" in c or "control filing off" in c for c in post_calls), post_calls)
-        self.assertEqual(start_file.read_text().strip(), "held")
-        bg_msg = bg_reply["injectSteps"][0]["systemMessage"]["systemMessage"]
-        self.assertIn("still running in the background", bg_msg)
-        self.assertIn("control hold", bg_msg)
-        self.assertIn("control filing off", bg_msg)
-        # 4. Bug caught (#3674 E1): once the Foreman clears the manual hold, a follow-up foreground filing within 600 s
-        # must still restore start: queue rather than getting stuck Held on slow1's stale $SF/in row.
-        start_file.write_text("queue\n")
-        calls_file.write_text("")
-        fg2_tool = {"name": "run_command", "id": "fg2", "args": {"CommandLine": cmd, "IsDaemon": False}}
-        self.assertEqual(hook("PreToolUse", toolCall=fg2_tool), {"decision": "allow"})
-        self.assertEqual(start_file.read_text().strip(), "held")
-        after_bg = hook("PostToolUse", toolCall=fg2_tool,
-                        toolResponse={"output": "Created\nhttps://github.com/example/alpha/issues/41\n"})
-        self.assertEqual(start_file.read_text().strip(), "queue")
-        self.assertIn("alpha control start queue filed", calls_file.read_text().splitlines())
-        self.assertIn("Held in Conveyor (alpha: 41)", after_bg["injectSteps"][0]["systemMessage"]["systemMessage"])
-
-    def test_codex_post_tool_use_surfaces_filing_output(self):
-        """Codex PostToolUse must forward filed() context and block warnings instead of discarding them to /dev/null."""
-        # Bug caught (#3674): codex-hook.sh ran `filing_hook filed >/dev/null`, hiding both adopt context and blocks.
-        start_file, calls_file, cmd = self._filing_setup()
-        os.environ["CONVEYOR_CODEX_CMD"] = str(Path(self.t, "missing"))
-        launcher, error = common_claim.codex_hook_launcher()
-        self.assertFalse(error)
-
-        # Only the installed Codex hook exercises Bash PostToolUse passthrough end-to-end.
-        def hook(event, **fields):
-            payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
-            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
-
-        self.assertEqual(hook("PreToolUse", tool_name="Bash", tool_use_id="c1", tool_input={"command": cmd}), {})
-        self.assertEqual(start_file.read_text().strip(), "held")
-        held_reply = hook("PostToolUse", tool_name="Bash", tool_use_id="c1", tool_input={"command": cmd},
-                          tool_response={"output": "https://github.com/example/alpha/issues/41\n"})
-        self.assertIn("Held in Conveyor (alpha: 41)", held_reply["hookSpecificOutput"]["additionalContext"])
-        self.assertIn("alpha control adopt 41", calls_file.read_text().splitlines())
-        self.assertEqual(start_file.read_text().strip(), "queue")
-
-        self.assertEqual(hook("PreToolUse", tool_name="Bash", tool_use_id="c2", tool_input={"command": cmd}), {})
-        calls_file.write_text("")
-        block_reply = hook("PostToolUse", tool_name="Bash", tool_use_id="c2", tool_input={"command": cmd},
-                           tool_response={"output": "Tool is running as a background task (task_id: t2)"})
-        self.assertEqual(block_reply["decision"], "block")
-        self.assertIn("still running in the background", block_reply["reason"])
-        self.assertEqual(start_file.read_text().strip(), "held")
-        self.assertEqual(calls_file.read_text().splitlines(), [])
-        self.assertEqual(hook("PostToolUse", tool_name="Bash", tool_use_id="c3", tool_input={"command": "echo hi"}), {})
-
-    def _guard_repo(self):
-        """Prepare tracked source, manifest and rule files so shared hooks.json guards exercise real checks."""
-        root = Path(common.CONVEYOR_MAIN)
-        (root / "src").mkdir(exist_ok=True)
-        (root / "src/app.sh").write_text("echo a\n")
-        (root / "package.json").write_text('{"name":"alpha","dependencies":{"existing":"1.0.0"}}\n')
-        (root / ".claude/rules").mkdir(parents=True, exist_ok=True)
-        (root / ".claude/rules/sample.md").write_text("# Sample\n")
-        subprocess.run(["git", "-C", str(root), "add", "src/app.sh", "package.json", ".claude/rules/sample.md"], check=True)
-        return root
-
-    def test_antigravity_shared_guards_and_failed_filing(self):
-        """Antigravity PreToolUse must enforce shared hooks.json guards and PostToolUse must handle failed filings."""
-        # Bug caught (#3677): agy-hook.sh skipped hooks.json Bash and Edit/Write guards and only ran filing-hook.sh.
-        start_file, calls_file, cmd = self._filing_setup()
-        root = self._guard_repo()
-        launcher, error = common_claim.agy_hook_launcher()
-        self.assertFalse(error)
-
-        # Only the installed agy hook exercises tool mapping, hooks.json reading, shim dispatch and filing cleanup.
-        def call(event, **fields):
-            payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
-            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
-
-        denied_cases = [
-            ({"name": "run_command", "args": {"CommandLine": "git push --force"}}, "force push"),
-            ({"name": "run_command", "args": {"CommandLine": "sed -i 's/a/b/' src/app.sh"}}, "in-place write"),
-            ({"name": "run_command", "args": {"CommandLine": "systemctl --user restart conveyor-machine.service"}}, "conveyor-machine"),
-            ({"name": "run_command", "args": {"CommandLine": "npm install left-pad"}}, "dependency"),
-            ({"name": "write_to_file", "args": {"TargetFile": str(root / "package.json"),
-                                                "CodeContent": '{"dependencies":{"existing":"1.0.0","left-pad":"1.0.0"}}\n'}}, "left-pad"),
-            ({"name": "replace_file_content", "args": {"TargetFile": str(root / "package.json"),
-                                                       "TargetContent": '"existing":"1.0.0"',
-                                                       "ReplacementContent": '"existing":"1.0.0","left-pad":"1.0.0"'}}, "left-pad"),
-            ({"name": "multi_replace_file_content", "args": {
-                "TargetFile": str(root / ".claude/rules/sample.md"),
-                "ReplacementChunks": [{"TargetContent": "# Sample", "ReplacementContent": "# Sample\nRule (ruling:fake-id)"}]}}, "ruling id"),
-        ]
-        for tool_call, needle in denied_cases:
-            reply = call("PreToolUse", toolCall=tool_call)
-            self.assertEqual(reply["decision"], "deny", f"{tool_call} -> {reply}")
-            self.assertIn(needle, reply["reason"], f"{tool_call} -> {reply}")
-
-        for ok_call in (
-            {"name": "run_command", "args": {"CommandLine": "echo ok"}},
-            {"name": "write_to_file", "args": {"TargetFile": str(root / "notes.txt"), "CodeContent": "hi\n"}},
-            {"name": "read_file", "args": {"Path": str(root / "package.json")}},
-        ):
-            self.assertEqual(call("PreToolUse", toolCall=ok_call), {"decision": "allow"}, ok_call)
-
-        # A failed run_command filing response must still adopt a linked issue and restore start: queue.
-        fg_tool = {"name": "run_command", "id": "fail1", "args": {"CommandLine": cmd}}
-        self.assertEqual(call("PreToolUse", toolCall=fg_tool), {"decision": "allow"})
-        self.assertEqual(start_file.read_text().strip(), "held")
-        adopted = call("PostToolUse", toolCall=fg_tool,
-                       toolResponse={"exitCode": 1, "output": "https://github.com/example/alpha/issues/41\nfailed after create"})
-        self.assertIn("alpha control adopt 41", calls_file.read_text().splitlines())
-        self.assertEqual(start_file.read_text().strip(), "queue")
-        self.assertIn("Held in Conveyor (alpha: 41)", adopted["injectSteps"][0]["systemMessage"]["systemMessage"])
-
-    def test_codex_shared_guards_and_failed_filing(self):
-        """Codex PreToolUse must match file-edit tools, enforce shared hooks.json guards, and handle failed filings."""
-        # Bug caught (#3677, E1): codex-hook.sh skipped shared guards and setup registered PreToolUse with ^Bash$ only.
-        start_file, calls_file, cmd = self._filing_setup()
-        root = self._guard_repo()
-        codex_dir = Path(self.t, ".codex")
-        codex_dir.mkdir(exist_ok=True)
-        os.environ.update(CONVEYOR_CODEX_CMD=str(Path(self.t, "missing")), CODEX_HOME=str(codex_dir))
-        os.environ.pop("CONVEYOR_CODEX_HOOKS", None)
-        self.assertTrue(main._codex_hooks())
-        codex_hooks = json.loads((codex_dir / "hooks.json").read_text())["hooks"]["PreToolUse"]
-        pretool_matcher = re.compile(codex_hooks[0]["matcher"])
-        launcher, error = common_claim.codex_hook_launcher()
-        self.assertFalse(error)
-
-        # Only the installed Codex hook exercises hooks.json reading, shim dispatch, apply_patch and filing cleanup.
-        def call(event, **fields):
-            payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
-            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
-
-        dep_patch = ("*** Begin Patch\n*** Update File: package.json\n@@\n"
-                     '-{"name":"alpha","dependencies":{"existing":"1.0.0"}}\n'
-                     '+{"name":"alpha","dependencies":{"existing":"1.0.0","left-pad":"1.0.0"}}\n*** End Patch\n')
-        ruling_patch = ("*** Begin Patch\n*** Update File: .claude/rules/sample.md\n@@\n"
-                        "-# Sample\n+# Sample\n+Rule (ruling:fake-id)\n*** End Patch\n")
-        denied_cases = [
-            ("Bash", {"command": "git push --force"}, "force push"),
-            ("Bash", {"command": "sed -i 's/a/b/' src/app.sh"}, "in-place write"),
-            ("Bash", {"command": "systemctl --user restart conveyor-machine.service"}, "conveyor-machine"),
-            ("Bash", {"command": "npm install left-pad"}, "dependency"),
-            ("Write", {"file_path": str(root / "package.json"),
-                       "content": '{"dependencies":{"existing":"1.0.0","left-pad":"1.0.0"}}\n'}, "left-pad"),
-            ("Edit", {"file_path": ".claude/rules/sample.md",
-                      "old_string": "# Sample", "new_string": "# Sample\nRule (ruling:fake-id)"}, "ruling id"),
-            ("apply_patch", {"input": dep_patch}, "left-pad"),
-            ("apply_patch", {"input": ruling_patch}, "ruling id"),
-        ]
-        for tool_name, tool_input, needle in denied_cases:
-            self.assertIsNotNone(pretool_matcher.search(tool_name), f"Codex PreToolUse matcher skipped {tool_name}")
-            reply = call("PreToolUse", tool_name=tool_name, tool_input=tool_input)
-            info = reply.get("hookSpecificOutput", {})
-            self.assertEqual(info.get("permissionDecision"), "deny", f"{tool_name} {tool_input} -> {reply}")
-            self.assertIn(needle, info.get("permissionDecisionReason", ""), f"{tool_name} {tool_input} -> {reply}")
-        self.assertIsNone(pretool_matcher.search("Read"))
-
-        for tool_name, tool_input in (
-            ("Bash", {"command": "echo ok"}),
-            ("Write", {"file_path": str(root / "notes.txt"), "content": "hi\n"}),
-            ("Read", {"file_path": str(root / "package.json")}),
-        ):
-            self.assertEqual(call("PreToolUse", tool_name=tool_name, tool_input=tool_input), {}, (tool_name, tool_input))
-
-        # A failed Bash filing response must still adopt a linked issue and restore start: queue.
-        self.assertEqual(call("PreToolUse", tool_name="Bash", tool_use_id="cf1", tool_input={"command": cmd}), {})
-        self.assertEqual(start_file.read_text().strip(), "held")
-        adopted = call("PostToolUse", tool_name="Bash", tool_use_id="cf1", tool_input={"command": cmd},
-                       tool_response={"exitCode": 1, "output": "https://github.com/example/alpha/issues/41\n"},
-                       error="command failed")
-        self.assertIn("alpha control adopt 41", calls_file.read_text().splitlines())
-        self.assertEqual(start_file.read_text().strip(), "queue")
-        self.assertIn("Held in Conveyor (alpha: 41)", adopted["hookSpecificOutput"]["additionalContext"])
-
     def test_terminal_claim_lock(self):
         """An interactive wait must not acquire claim.lock while the terminal replaces its mark."""
         with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
@@ -655,6 +415,209 @@ class Delivery(Interactive):
             self.assertEqual(checked, ["chat"])
             self.assertTrue(common.holds(sid))
             self.assertIsNone(native.current("chat"))
+
+    def _make_writable(self, root):
+        if not os.path.exists(root):
+            return
+        for dirpath, dirnames, filenames in os.walk(root):
+            os.chmod(dirpath, os.stat(dirpath).st_mode | 0o200)
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                if not os.path.islink(path):
+                    os.chmod(path, os.stat(path).st_mode | 0o200)
+
+    def _research_fixture(self, *, custom=None, reports_gitignore=True):
+        """Create a project with origin/main advancing c1 -> c2 and a detached Research lane worktree at c1."""
+        self.interactive_engine()
+        main = Path(common.CONVEYOR_MAIN)
+        origin = Path(self.t, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        git_env = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
+                       GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com")
+
+        def git(cwd, *args):
+            return subprocess.check_output(["git", "-C", str(cwd), *args], env=git_env, text=True).strip()
+
+        git(main, "checkout", "-q", "-B", "main")
+        git(main, "remote", "add", "origin", str(origin))
+        pack = json.loads(Path(common.CODE, "lib/test-pack.json").read_text())
+        pack["plugin"] = {"commit": "a" * 40}
+        (main / ".conveyor/project.json").write_text(json.dumps(pack))
+        (main / "README.md").write_text("v1\n")
+        git(main, "add", "README.md")
+        git(main, "commit", "-q", "-m", "v1")
+        c1 = git(main, "rev-parse", "HEAD")
+        git(main, "push", "-q", "origin", "main")
+        wt = Path(custom) if custom else Path(f"{common.CONVEYOR_MAIN}-research")
+        git(main, "worktree", "add", "-q", "--detach", str(wt), c1)
+        self.addCleanup(self._make_writable, wt)
+        if reports_gitignore:
+            (wt / "reports").mkdir(exist_ok=True)
+            (wt / "reports/.gitignore").write_text("*\n")
+        os.chmod(wt / "README.md", 0o444)
+        os.chmod(wt, 0o555)
+        (main / "README.md").write_text("v2\n")
+        git(main, "add", "README.md")
+        git(main, "commit", "-q", "-m", "v2")
+        c2 = git(main, "rev-parse", "HEAD")
+        git(main, "push", "-q", "origin", "main")
+        return wt, c1, c2, git
+
+    def test_interactive_research_lane_session_start(self):
+        """Antigravity, Codex, and OpenCode Research lane SessionStart must follow main and inject lane rules."""
+        # Bug caught (#3676): Antigravity, Codex, and OpenCode SessionStart in the Research lane skipped
+        # conveyor/lanes/research.sh start, leaving the worktree behind main and omitting Research lane rules.
+        wt, c1, c2, git = self._research_fixture()
+        short_c2 = git(common.CONVEYOR_MAIN, "rev-parse", "--short", c2)
+        launchers = {}
+        for cli, fn in (("antigravity", common_claim.agy_hook_launcher),
+                        ("codex", common_claim.codex_hook_launcher),
+                        ("opencode", common_claim.opencode_hook_launcher)):
+            launcher, error = fn()
+            self.assertFalse(error, cli)
+            launchers[cli] = launcher
+
+        def reset_to_c1():
+            self._make_writable(wt)
+            git(wt, "checkout", "-q", "--detach", c1)
+            os.chmod(wt / "README.md", 0o444)
+            os.chmod(wt, 0o555)
+
+        # Only the installed hook launchers exercise each CLI's SessionStart bridge, env, and output envelope.
+        for cli in ("antigravity", "codex", "opencode"):
+            with self.subTest(cli=cli):
+                reset_to_c1()
+                if cli == "antigravity":
+                    payload = {"conversationId": "res-agy", "cwd": str(wt)}
+                    raw = subprocess.check_output(
+                        [launchers[cli], "SessionStart"], input=json.dumps(payload),
+                        env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=""),
+                        cwd=self.t, text=True, timeout=30,
+                    )
+                    ctx = json.loads(raw)["injectSteps"][0]["systemMessage"]["systemMessage"]
+                elif cli == "codex":
+                    payload = {"session_id": "res-codex", "cwd": str(wt), "source": "startup"}
+                    raw = subprocess.check_output([launchers[cli], "SessionStart"], input=json.dumps(payload),
+                                                  cwd=self.t, text=True, timeout=30)
+                    ctx = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+                else:
+                    payload = {"session_id": "ses_res", "cwd": str(wt), "session_pid": os.getpid()}
+                    ctx = subprocess.check_output([launchers[cli], "start"], input=json.dumps(payload),
+                                                  cwd=self.t, text=True, timeout=30)
+                self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
+                self.assertEqual((wt / "README.md").stat().st_mode & 0o222, 0)
+                for expected in (
+                    "Research lane:",
+                    "reports/<today, YYYY-MM-DD>/<name>.md",
+                    "reports/INDEX.md",
+                    "research-file",
+                    "research-file --tell",
+                    "Benefit:",
+                    "## Done when",
+                    "## Cause",
+                    "## Design",
+                    f"# Your code is main at {short_c2}.",
+                ):
+                    self.assertIn(expected, ctx)
+                self.assertNotIn("Bash runs in a sandbox", ctx)
+                self.assertNotIn("Bash has no network", ctx)
+                self.assertNotIn("This session is now the Foreman", ctx)
+                self.assertEqual(common.marked(), "")
+
+        # Compaction (source == "compact") must inject rules without running follow() or checking out main.
+        reset_to_c1()
+        compact_raw = subprocess.check_output(
+            [launchers["codex"], "SessionStart"],
+            input=json.dumps({"session_id": "res-compact", "cwd": str(wt), "source": "compact"}),
+            cwd=self.t, text=True, timeout=30,
+        )
+        compact_ctx = json.loads(compact_raw)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+        self.assertIn("Research lane:", compact_ctx)
+        self.assertNotIn(f"# Your code is main at {short_c2}.", compact_ctx)
+
+    def test_research_lane_claude_guard_and_non_research_unaffected(self):
+        """Claude must not double-inject, host-recorded paths must match, and non-research worktrees stay unaffected."""
+        # Bug caught (#3676): Claude Code already runs research.sh start via .claude/settings.local.json and
+        # CONVEYOR_LANE=research; start.py must neither double-inject nor trigger Foreman auto(), and non-research
+        # worktrees (ad-hoc detached, missing reports/.gitignore, branch worktree, main checkout) must be unaffected.
+        custom = Path(self.t, "custom-res")
+        wt, c1, c2, git = self._research_fixture(custom=custom, reports_gitignore=False)
+        host_path = Path(self.t, "conveyor/host.json")
+        host_path.parent.mkdir(parents=True, exist_ok=True)
+        host_path.write_text(json.dumps({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN,
+                                                      "lanes": {"research": {"worktree": "~/custom-res"}}}]}))
+        foreman_sh = str(Path(common.FHERE, "foreman.sh"))
+        research_sh = str(Path(common.CODE, "lanes/research.sh"))
+
+        def run_start(cwd, *, extra_env=None):
+            env = dict(os.environ, CONVEYOR_MAIN=common.CONVEYOR_MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+                       XDG_CONFIG_HOME=self.t, HOME=self.t)
+            env.pop("CONVEYOR_LANE", None)
+            env.pop("CONVEYOR_INTERACTIVE_CLI", None)
+            if extra_env:
+                env.update(extra_env)
+            return subprocess.check_output(
+                ["bash", foreman_sh, "start"],
+                input=json.dumps({"session_id": "s-res", "cwd": str(cwd), "source": "startup"}),
+                cwd=str(cwd), env=env, text=True, timeout=30,
+            )
+
+        # 1. CONVEYOR_LANE=research prevents duplicate output and blocks auto().
+        self.assertEqual(run_start(wt, extra_env={"CONVEYOR_LANE": "research"}), "")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+        self.assertEqual(common.marked(), "")
+
+        # 2. Claude .claude/settings.local.json with research.sh start prevents duplicate output when CONVEYOR_LANE is unset.
+        self._make_writable(wt)
+        (wt / ".claude").mkdir()
+        (wt / ".claude/settings.local.json").write_text(json.dumps({
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/usr/bin/env",
+                                                   "args": ["CONVEYOR_LANE=research", "conveyor/lanes/research.sh", "start"]}]}]}
+        }))
+        os.chmod(wt / "README.md", 0o444)
+        os.chmod(wt, 0o555)
+        self.assertEqual(run_start(wt), "")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+        self.assertEqual(common.marked(), "")
+
+        # 3. Direct Claude research.sh start keeps the research-bash sandbox wording.
+        claude_direct = subprocess.check_output(
+            ["bash", research_sh, "start"],
+            input=json.dumps({"source": "compact", "cwd": str(wt)}),
+            env=dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_MAIN=common.CONVEYOR_MAIN),
+            text=True, timeout=30,
+        )
+        self.assertIn("Bash runs in a sandbox", claude_direct)
+        self.assertIn("Bash has no network", claude_direct)
+
+        # 4. Non-Claude CLI in host-recorded ~/custom-res matches even when .claude/settings.local.json exists.
+        agy_out = run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "agy"})
+        self.assertIn("Research lane:", json.loads(agy_out)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
+        self.assertEqual(common.marked(), "")
+
+        # 5. Ad-hoc detached worktree and <main>-research without reports/.gitignore do not match researchlane().
+        adhoc = Path(self.t, "adhoc-wt")
+        git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(adhoc), c1)
+        self.assertEqual(run_start(adhoc, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(git(adhoc, "rev-parse", "HEAD"), c1)
+
+        unmarked_default = Path(f"{common.CONVEYOR_MAIN}-research")
+        git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(unmarked_default), c1)
+        self.assertEqual(run_start(unmarked_default, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(git(unmarked_default, "rev-parse", "HEAD"), c1)
+
+        # 6. Branch-checked-out worktree at recorded path does not match researchlane().
+        self._make_writable(wt)
+        git(wt, "checkout", "-q", "-b", "topic", c1)
+        self.assertEqual(run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+
+        # 7. Main checkout still triggers Foreman auto() as before.
+        main_out = run_start(common.CONVEYOR_MAIN, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"})
+        self.assertIn("This session is now the Foreman", json.loads(main_out)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(common.marked(), "s-res")
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

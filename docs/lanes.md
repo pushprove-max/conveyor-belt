@@ -55,8 +55,10 @@ Read-only tools skip these guards.
 
 ## When a lane moves to main
 
-When a Claude session starts in a lane, the lane gets the project's main from origin first. A session that goes on after a
-compaction does not start again, so its lane does not move.
+When a Claude Code, Codex, OpenCode or Antigravity session starts in a lane, the lane gets the project's main from
+origin first. In the research lane, that session start also gives the session the research lane rules: where to write
+reports, how to file held issues and how to send a message to the Foreman. A session that goes on after a compaction
+does not start again, so its lane does not move.
 
 - The research lane moves to origin's main. Its tracked files stay read-only, and `reports/` stays as it is.
 - The fast lane moves to origin's main only when it has none of your work: no changed file, no new file that git does not
