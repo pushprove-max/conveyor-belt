@@ -27,7 +27,9 @@
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again.
+  them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
+  to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
+  stay as they are.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list when an open issue has a
   higher number. A number above every open issue stays: that issue can be newer than the list. If you hold or release an
   issue after Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
@@ -426,7 +428,7 @@ Cards:
   If you resume with `--filed`, the first number you give is the umbrella. Conveyor closes it when all its children land.
   If Conveyor refuses the plan before filing any issues, correct the plan or command. There are no children to attach.
   Without `--umbrella`, `planissues` leaves the issues separate.
-- `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
+- `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`, or release the issue with `control release <issue>` when it is held. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
   actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use

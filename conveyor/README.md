@@ -13,7 +13,10 @@ and an issue is closed, its number leaves the held list when an open issue has a
 open issue stays: that issue can be newer than the list. If you hold or release an issue after Conveyor started that
 read, no number leaves until the next read. A closed issue that is opened again comes back held if Conveyor read the
 open issues while it was closed, another open issue had a higher number, and no hold or release ran after that read
-started. Otherwise, an issue you released stays released. Release a held issue again to build it.
+started. Otherwise, an issue you released stays released. Release a held issue again to build it. When your
+`conveyor.sh control release <issue>` releases a held issue whose prior cards all ended shut, Conveyor moves those shut
+cards to the retried file before waking the loop so the next pick starts a new card. An issue with an open, blocked,
+landed or already-fixed card keeps its card record as it is.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds

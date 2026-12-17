@@ -272,6 +272,24 @@ signinback() {
     map(select(.step != "push")) | group_by(.issue)[] | if .[0].issue == 0 then group_by(.card)[] | select(open and signin) | .[0].card
       else select(open) | group_by(.card) | max_by(.[0].time) | select(signin) | .[0].issue end' 2>/dev/null)
 }
+# Under the lock, on the owner's `control release` (the Board's Queue too): each released issue whose cards in the
+# records (and archived ended list, ignoring push lines) all ended shut (step "closed" with reason SHUT, OWNSHUT or
+# ENGSHUT, and no landed, pushed, open, blocked or already-fixed card) is given back with `retry`, so the next pick
+# starts a new card instead of skipping it. What retry prints goes to stderr: control prints its saved line alone.
+shutback() { # <issue>...
+  local n l
+  for n; do
+    l=$(endedrecs | jq -c --argjson n "$n" 'select(.issue == $n)' && stdb ask issue cards "$n") \
+      || { echo "conveyor: cannot read the card records of issue #$n to check for a shut card" >&2; continue; }
+    [ -n "$l" ] || continue
+    jq -se --argjson n "$n" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$CARDEND"'
+      map(select(.issue == $n and .step != "push")) | group_by(.card)
+      | length > 0 and all((any(.step == "landed" or .step == "pushed") | not)
+          and (cardend | . != null and .step == "closed" and (.reason | IN($shut, $own, $eng))))' <<<"$l" >/dev/null \
+      || continue
+    retry "$n" >&2 || true
+  done
+}
 # Under the lock: the lines the jq test picks (asked of each record, with the jq arguments given) move from the card
 # records, and from the ended list (ENDED, lib/records.sh: an archived card's), to the retried file; MOVETAG, when set, is a jq filter each moved line goes through ($at: now).
 moveout() { # <jq test> <jq arguments>...

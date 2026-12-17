@@ -2328,6 +2328,14 @@ control() { # [action [arguments]]
   # A resume, and the owner's release (not the engine's: CONVEYOR_RELEASEBY), set the count of the cards blocked in a
   # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on at its next turn.
   if [ "$a" = resume ] || { [ "$a" = release ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; }; then blockclear || return 1; fi
+  # The owner's release of a held issue whose prior cards all ended shut gives those shut cards back (shutback(),
+  # lib/issues.sh) before waking the loop, so the next pick starts a new card instead of skipping the issue.
+  if [ "$a" = release ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
+    mapfile -t ul < <(jq -r --argjson u "${um:-[]}" --arg un "${CONVEYOR_UNLABELED:-}" \
+      '.held as $h | [$ARGS.positional[] | tonumber | select((IN($h[]) or $un != "") and (IN($u[]) | not))] | unique[]' \
+      --args "$@" <<<"$c")
+    [ ${#ul[@]} = 0 ] || shutback "${ul[@]}"
+  fi
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
   # picked, wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
