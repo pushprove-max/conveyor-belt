@@ -10,6 +10,7 @@ import io
 import json
 import os
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -389,6 +390,252 @@ class StreamDoc(unittest.TestCase):
             self.assertIn(want, r_opts)
         self.assertEqual(r_argv[-2], "user@buildhost")
         self.assertEqual(l_argv[:2], ["bash", "-c"])
+
+
+class FiguresCoalescing(unittest.TestCase):
+    @staticmethod
+    def _live(tokens, turns, action="Read", last_output_at="2026-01-02T03:04:06Z"):
+        return {
+            "type": "live",
+            "cards": {
+                "c1": {
+                    "tokens": {"claude": tokens, "codex": 0},
+                    "usd": round(tokens * 0.01, 2),
+                    "usdKnown": round(tokens * 0.01, 2),
+                    "notPriced": 0,
+                    "reading": True,
+                    "atEnd": False,
+                    "live": {"turns": turns, "action": action, "lastOutputAt": last_output_at},
+                }
+            },
+        }
+
+    def _seeded_feed(self, out):
+        f = ds.Feed(out, "/nonexistent/dashboard.sh", "/nonexistent/main", "host", "/nonexistent/main",
+                    [("sample", "/nonexistent/main")], None)
+        rec = f.recs[0]
+        snap = {
+            "type": "snapshot",
+            "snap": {
+                "snapshotAt": "2026-01-02T03:04:05Z",
+                "historySum": "sum-1",
+                "day": "2026-01-02",
+                "health": {"loop": True},
+                "belt": [{
+                    "card": "c1",
+                    "landed": False,
+                    "tokens": {"claude": 1, "codex": 0},
+                    "usd": 0.01,
+                    "usdKnown": 0.01,
+                    "notPriced": 0,
+                    "reading": True,
+                    "atEnd": False,
+                    "live": {"turns": 1, "action": "Read", "lastOutputAt": "2026-01-02T03:04:05Z"},
+                }],
+            },
+        }
+        f.take(rec, snap)
+        f.take(rec, self._live(10, 1))
+        f.dirty.clear()
+        f.urgent.clear()
+        return f, rec
+
+    @staticmethod
+    def _stat_sig(path):
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    @staticmethod
+    def _card(path):
+        with open(path) as fp:
+            return json.load(fp)["records"][0]["snap"]["belt"][0]
+
+    @staticmethod
+    def _publish_recorder(stream_path):
+        published = []
+
+        def fake_publish(*_a, **_kw):
+            with open(stream_path) as fp:
+                published.append(json.load(fp)["records"][0]["snap"]["belt"][0])
+            return types.SimpleNamespace(returncode=0, stderr="")
+
+        return published, fake_publish
+
+    def test_figures_only_burst_coalesces_stream_json_until_publish(self):
+        # Bug it catches: figures-only live events synchronously rewrote stream.json on every tick during active
+        # builds, rotating stream.json's stat signature (which invalidates LEDGER_KEYS on GET /history) even though
+        # publish_next() defers figures-only data.js rebuilds for SLOW seconds.
+        with tempfile.TemporaryDirectory() as out:
+            f, rec = self._seeded_feed(out)
+            stream_path = os.path.join(out, "stream.json")
+            sig0 = self._stat_sig(stream_path)
+            f.content = time.time() - ds.IDLE_AFTER - 10
+
+            f.take(rec, self._live(20, 2, last_output_at="2026-01-02T03:04:07Z"))
+            f.take(rec, {"type": "beat"})
+            f.take(rec, self._live(30, 3, last_output_at="2026-01-02T03:04:08Z"))
+            f.write(whole=False)  # clean ticker tick during the burst must not flush stream.json
+            f.take(rec, self._live(40, 4, last_output_at="2026-01-02T03:04:09Z"))
+
+            self.assertEqual(self._stat_sig(stream_path), sig0, "figures-only burst rewrote stream.json")
+            self.assertEqual(self._card(stream_path)["tokens"], {"claude": 10, "codex": 0})
+            self.assertTrue(f.stream_pending, "figures-only burst did not mark stream_pending")
+            self.assertTrue(f.dirty.is_set(), "figures-only burst did not wake publisher")
+            self.assertFalse(f.urgent.is_set(), "figures-only burst marked urgent")
+            self.assertFalse(f.owed)
+            # Small files must still reflect the latest figures, heartbeat, and non-idle state immediately.
+            units_card = self._card(os.path.join(out, "units-feed.json"))
+            self.assertEqual(units_card["tokens"], {"claude": 40, "codex": 0})
+            self.assertEqual(units_card["live"]["turns"], 4)
+            with open(os.path.join(out, ds.ALIVE)) as fp:
+                alive = json.load(fp)
+                self.assertEqual(alive["host"], "host")
+                self.assertIsNotNone(alive["heardAt"])
+            with open(os.path.join(out, ds.IDLE)) as fp:
+                self.assertFalse(json.load(fp)["idle"], "figures-only live events did not clear idle.json")
+
+            published, fake_publish = self._publish_recorder(stream_path)
+            with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                f.publish_next()
+
+            self.assertEqual(len(published), 1)
+            self.assertEqual(published[0]["tokens"], {"claude": 40, "codex": 0})
+            self.assertEqual(published[0]["live"]["turns"], 4)
+            self.assertFalse(f.stream_pending or f.dirty.is_set() or f.owed)
+
+    def test_figures_burst_followed_by_urgent_change_flushes_immediately_without_duplicate_write(self):
+        # Bug it catches: an urgent transition after a figures-only burst must flush buffered figures to stream.json
+        # immediately and clear stream_pending so publish_next() does not rewrite stream.json a second time.
+        with tempfile.TemporaryDirectory() as out:
+            f, rec = self._seeded_feed(out)
+            stream_path = os.path.join(out, "stream.json")
+            sig0 = self._stat_sig(stream_path)
+
+            f.take(rec, self._live(20, 2))
+            f.take(rec, self._live(25, 3))
+            self.assertEqual(self._stat_sig(stream_path), sig0)
+            self.assertTrue(f.stream_pending)
+
+            f.take(rec, self._live(30, 4, action="Edit"))
+            self.assertFalse(f.stream_pending, "urgent change did not clear stream_pending")
+            self.assertTrue(f.urgent.is_set() and f.dirty.is_set())
+            card = self._card(stream_path)
+            self.assertEqual(card["tokens"], {"claude": 30, "codex": 0})
+            self.assertEqual(card["live"]["action"], "Edit")
+
+            sig1 = self._stat_sig(stream_path)
+            published, fake_publish = self._publish_recorder(stream_path)
+            with mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds, "put", wraps=ds.put) as put_spy, \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                f.publish_next()
+
+            self.assertEqual(put_spy.call_count, 0, "publish_next() rewrote stream.json after urgent write already flushed it")
+            self.assertEqual(self._stat_sig(stream_path), sig1)
+            self.assertEqual(len(published), 1)
+            self.assertEqual(published[0]["live"]["action"], "Edit")
+
+    def test_failed_publish_flush_sets_owed_skips_publish_and_retries_on_next_tick(self):
+        # Bug it catches: if flushing pending figures in publish_next() fails, running --publish would publish stale
+        # stream.json and clearing pending/owed would lose the update; retrying on the next tick must write stream.json
+        # and wake the publisher urgently, while gone must block both flush and publish.
+        with tempfile.TemporaryDirectory() as out:
+            f, rec = self._seeded_feed(out)
+            stream_path = os.path.join(out, "stream.json")
+            f.take(rec, self._live(25, 3))
+            self.assertTrue(f.stream_pending and f.dirty.is_set())
+
+            published, fake_publish = self._publish_recorder(stream_path)
+            with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds, "put", return_value=False), \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                f.publish_next()
+
+            self.assertEqual(published, [], "failed flush still launched --publish on stale stream.json")
+            self.assertTrue(f.owed and f.stream_pending, "failed flush did not preserve owed and stream_pending")
+            self.assertEqual(self._card(stream_path)["tokens"], {"claude": 10, "codex": 0})
+
+            # Next clean tick retries the owed stream.json write and wakes the publisher urgently.
+            f.write(whole=False)
+            self.assertFalse(f.owed or f.stream_pending)
+            self.assertTrue(f.urgent.is_set() and f.dirty.is_set())
+            self.assertEqual(self._card(stream_path)["tokens"], {"claude": 25, "codex": 0})
+
+            with mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds, "put", wraps=ds.put) as put_spy, \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                f.publish_next()
+
+            self.assertEqual(put_spy.call_count, 0)
+            self.assertEqual(len(published), 1)
+            self.assertEqual(published[0]["tokens"], {"claude": 25, "codex": 0})
+
+            # Once gone is set (host file changed), publish_next() must neither rewrite stream.json nor run --publish.
+            f.take(rec, self._live(35, 4))
+            f.gone = True
+            with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                f.publish_next()
+            self.assertEqual(len(published), 1, "publish_next() ran --publish after gone was set")
+            self.assertEqual(self._card(stream_path)["tokens"], {"claude": 25, "codex": 0})
+
+    def test_concurrent_figures_update_during_publisher_flush_is_not_lost(self):
+        # Bug it catches: clearing dirty after flushing stream_pending in publish_next() wipes out dirty set by a
+        # concurrent figures-only take() that ran during/right after the flush, stranding the newer figures in memory.
+        with tempfile.TemporaryDirectory() as out:
+            f, rec = self._seeded_feed(out)
+            stream_path = os.path.join(out, "stream.json")
+            f.take(rec, self._live(20, 2))
+
+            in_flush, take_entered, allow_flush_end, take_done = (threading.Event() for _ in range(4))
+            published, fake_publish = self._publish_recorder(stream_path)
+            real_put, real_write, real_flush = ds.put, f.write, f.flush_stream
+            first_whole = [True]
+
+            def gated_put(out_dir, d, whole=True, idle=None):
+                if whole and first_whole[0]:
+                    first_whole[0] = False
+                    in_flush.set()
+                    self.assertTrue(allow_flush_end.wait(5), "test barrier allow_flush_end timed out")
+                return real_put(out_dir, d, whole=whole, idle=idle)
+
+            def gated_flush():
+                ok = real_flush()
+                self.assertTrue(take_done.wait(5), "concurrent take() did not finish after flush released wlock")
+                return ok
+
+            def run_take():
+                f.take(rec, self._live(30, 3))
+                take_done.set()
+
+            with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds, "put", side_effect=gated_put), \
+                    mock.patch.object(f, "write", side_effect=lambda *a, **kw: (take_entered.set(), real_write(*a, **kw))[1]), \
+                    mock.patch.object(f, "flush_stream", side_effect=gated_flush), \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                pub_t = threading.Thread(target=f.publish_next)
+                pub_t.start()
+                self.assertTrue(in_flush.wait(5), "publisher did not enter flush_stream()")
+                take_t = threading.Thread(target=run_take)
+                take_t.start()
+                self.assertTrue(take_entered.wait(5), "concurrent take() did not reach write()")
+                allow_flush_end.set()
+                pub_t.join(5)
+                take_t.join(5)
+
+            self.assertFalse(pub_t.is_alive() or take_t.is_alive())
+            self.assertEqual([c["tokens"] for c in published], [{"claude": 20, "codex": 0}])
+            self.assertTrue(f.stream_pending, "concurrent figures-only update lost stream_pending")
+            self.assertTrue(f.dirty.is_set(), "publish_next() cleared dirty set by concurrent figures-only update")
+
+            # A subsequent publish_next() flushes and publishes the concurrent update.
+            with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
+                    mock.patch.object(ds.subprocess, "run", side_effect=fake_publish):
+                f.publish_next()
+
+            self.assertEqual([c["tokens"] for c in published], [{"claude": 20, "codex": 0}, {"claude": 30, "codex": 0}])
+            self.assertFalse(f.stream_pending or f.dirty.is_set())
 
 
 if __name__ == "__main__":
