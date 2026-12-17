@@ -447,7 +447,7 @@ button:disabled { cursor: default; opacity: .55; }
 }
 .shot { border: 1px solid var(--hair); border-radius: 5px; overflow: hidden; cursor: zoom-in; }
 .shot .controls { padding: 3px 6px; background: var(--bg-alt); }
-.shot img { display: block; width: 100%; }
+.shot img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: var(--bg-alt); }
 .unit-drawer {
   position: fixed;
   inset: auto 0 0;

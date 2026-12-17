@@ -1139,3 +1139,193 @@ test('/pulse mobile and narrow layout keeps dock, tabs, pinned open-only drawer,
     w.close();
   }
 });
+
+// Bug it catches (#3628): units-board.js sent every plain leaf span through text.fill() with an extra .title-line
+// wrapper or hand-copied app-text.js's bare-path regex, and units-actions.js ran text.fill() on raw log text or
+// rendered debugger prose as raw text without code spans and chips.
+test('/pulse fast-paths plain leaf spans and raw logs while keeping rich formatting for code, tags, paths, debuggers, and findings', async () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const blocked = data.panels.needs.data.cards.blocked[0];
+    blocked.repoUrl = 'https://github.com/example/sample';
+    blocked.tail = 'FAIL line 1 `raw` [P1] <script>\nSee .claude/scripts/__tests__/dashboard_stream.test.py:212';
+    blocked.reason = '[P1] Broken `guard` at .claude/scripts/dashboard_stream.py:318';
+    data.panels.board.data.queue = [
+      { issue: 42, title: 'Plain ready title', priority: 'P2' },
+      { issue: 43, title: 'Fix `pulse.html` link' },
+      { issue: 44, title: '[P1] [likely] Check tag chip' },
+      { issue: 45, title: 'Check src/app/main.js:128 line' },
+      { issue: 46, title: "Don`t break 3/5 at 12:34" },
+    ];
+    data.panels.landed = {
+      data: {
+        byRepo: { sample: { count: 1 } },
+        cards: [{
+          repo: 'sample', card: 'c-99', issue: 99, title: 'Landed plain',
+          usd: 1.2, time: '2026-12-17T00:05:00Z', rounds: [{ round: 1, verdict: 'GO' }],
+        }],
+      },
+    };
+    let feed;
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    w.fetch = async (url) => {
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      if (url.startsWith('/debug?')) return { ok: true, json: () => ({ debuggers: [{ text: 'debug `raw` [likely]\nline 2' }] }) };
+      if (url.startsWith('/excerpts?')) return { ok: true, json: () => ({ excerpts: [] }) };
+      return { ok: true, json: () => ({ items: [] }) };
+    };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+
+    const filled = [];
+    const origFill = w.DASH_APP.text.fill;
+    w.DASH_APP.text.fill = function (...args) {
+      filled.push(args[1]);
+      return origFill.apply(this, args);
+    };
+
+    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    await settle();
+
+    // Plain leaf spans (including lone backtick, slash, or colon without a BARE path) skip text.fill() and .title-line.
+    for (const plain of ['1.', '#42', '$1.20', '✓', 'GO r1', 'Build matrix', 'Plain ready title',
+      "Don`t break 3/5 at 12:34", 'Landed plain', 'P2', '']) {
+      assert.ok(!filled.includes(plain), `plain leaf "${plain}" must skip text.fill()`);
+    }
+    const pickRows = [...doc.querySelectorAll('#pick ~ .row')];
+    assert.equal(pickRows[0].querySelector('.ident').textContent, '#42');
+    assert.equal(pickRows[0].querySelector('.ident .title-line'), null, 'plain leaf span must not wrap in .title-line');
+    assert.equal(pickRows[0].querySelector('.grow .title-line'), null, 'plain title must not wrap in .title-line');
+    assert.equal(pickRows[0].querySelector('.tag.subdued').childNodes.length, 0, 'empty tag span must stay :empty');
+
+    // Strings with backticks, tags, or bare paths still delegate to text.fill() and keep rich nodes.
+    assert.ok(filled.includes('Fix `pulse.html` link'));
+    assert.equal(pickRows[1].querySelector('code.why-code')?.textContent, 'pulse.html');
+    assert.ok(filled.includes('[P1] [likely] Check tag chip'));
+    assert.deepEqual([...pickRows[2].querySelectorAll('.chip[data-tag]')].map((c) => c.dataset.tag), ['P1', 'likely']);
+    assert.ok(filled.includes('Check src/app/main.js:128 line'));
+    assert.equal(pickRows[3].querySelector('code.why-code')?.textContent, 'src/app/main.js:128');
+
+    // Fast path follows app-text.js's exported BARE pattern rather than a hand-copied regex.
+    const origBare = w.DASH_APP.text.BARE;
+    assert.ok(origBare instanceof w.RegExp, 'app-text.js must export BARE');
+    try {
+      filled.length = 0;
+      w.DASH_APP.text.BARE = /CUSTOM:\d+/g;
+      data.panels.board.data.queue[0].title = 'See CUSTOM:9 here';
+      feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+      await settle();
+      assert.ok(filled.includes('See CUSTOM:9 here'), 'fast path must consult text.BARE directly');
+    } finally {
+      w.DASH_APP.text.BARE = origBare;
+    }
+
+    // Raw log drawer skips text.fill() for raw log output while formatting debugger report prose with code spans and chips.
+    $('.tab[data-tab="needs"]').click();
+    const click = (label) => {
+      const el = [...doc.querySelectorAll('main a, dialog button')].find((b) => b.textContent === label);
+      assert.ok(el, label);
+      el.click();
+    };
+    filled.length = 0;
+    click('log: c4-3354.test');
+    await settle();
+    assert.ok(filled.every((s) => !s.includes('FAIL line 1')),
+      'raw log output must not pass through text.fill()');
+    assert.ok(filled.some((s) => s.includes('Debug run-1\ndebug `raw` [likely]\nline 2')),
+      'debugger report prose must keep rich formatting via text.fill()');
+    const logBlocks = [...doc.querySelectorAll('.drawer-body .why-block > .mono')];
+    assert.equal(logBlocks.length, 2);
+    assert.equal(logBlocks[0].textContent, blocked.tail);
+    assert.equal(logBlocks[0].querySelector('code, .chip, script'), null);
+    assert.equal(logBlocks[1].querySelector('code.why-code')?.textContent, 'raw');
+    assert.equal(logBlocks[1].querySelector('.chip[data-tag="likely"]')?.dataset.tag, 'likely');
+    assert.equal($('.drawer-body .why-block').textContent, blocked.tail + '\nDebug run-1\ndebug raw Likely\nline 2');
+    click('Close');
+
+    // Raw test tail fallback skips text.fill() while preserving pathTools Copy Path and GitHub link.
+    filled.length = 0;
+    click('test: dashboard_stream.test.py:212');
+    await settle();
+    assert.ok(filled.every((s) => !s.includes('FAIL line 1')), 'raw test tail fallback must skip text.fill()');
+    assert.equal($('.drawer-body .why-block .mono').textContent, blocked.tail);
+    assert.equal($('dialog a').href, 'https://github.com/example/sample/blob/HEAD/.claude/scripts/__tests__/dashboard_stream.test.py#L212');
+    click('Close');
+
+    // Finding drawer keeps rich formatting (code spans, chips) and pathTools links.
+    filled.length = 0;
+    click('finding: dashboard_stream.py:318');
+    await settle();
+    assert.ok(filled.includes(blocked.reason), 'finding drawer must keep rich formatting via text.fill()');
+    assert.deepEqual([...$('.drawer-body .why-block').querySelectorAll('code.why-code')].map((c) => c.textContent),
+      ['guard', '.claude/scripts/dashboard_stream.py:318']);
+    assert.equal($('.drawer-body .why-block .chip[data-tag="P1"]')?.dataset.tag, 'P1');
+    assert.equal($('dialog a').href, 'https://github.com/example/sample/blob/HEAD/.claude/scripts/dashboard_stream.py#L318');
+    click('Close');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3628): Needs card thumbnails assigned img.src without loading="lazy" or decoding="async" and
+// cloned the thumbnail node into the full-size drawer, while .shot img lacked stable placeholder dimensions.
+test('/pulse lazy-loads Needs thumbnails before src assignment, keeps drawer shots immediate, and sizes .shot img', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    let feed;
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    const srcDesc = Object.getOwnPropertyDescriptor(w.HTMLImageElement.prototype, 'src');
+    const srcWrites = [];
+    Object.defineProperty(w.HTMLImageElement.prototype, 'src', {
+      configurable: true,
+      get() { return srcDesc.get.call(this); },
+      set(value) {
+        srcWrites.push({ el: this, loading: this.loading, decoding: this.decoding, src: value });
+        return srcDesc.set.call(this, value);
+      },
+    });
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    $('.tab[data-tab="needs"]').click();
+
+    const thumbs = [...doc.querySelectorAll('.shot img')];
+    assert.equal(thumbs.length, 2);
+    assert.equal(srcWrites.length, 2);
+    for (const write of srcWrites) {
+      assert.equal(write.loading, 'lazy', 'thumbnail loading="lazy" must be set before src');
+      assert.equal(write.decoding, 'async', 'thumbnail decoding="async" must be set before src');
+      assert.match(write.src, /^\/shot\?/);
+    }
+
+    // Simulate browser IDL attribute reflection on the thumbnail; opening the drawer must create a fresh immediate img.
+    const firstBtn = doc.querySelector('.shot');
+    const firstThumb = thumbs[0];
+    firstThumb.setAttribute('loading', 'lazy');
+    firstThumb.setAttribute('decoding', 'async');
+    srcWrites.length = 0;
+    firstBtn.click();
+    const drawerImg = $('dialog img');
+    assert.ok(drawerImg);
+    assert.equal(srcWrites.length, 1, 'drawer screenshot must build a fresh img instead of cloning thumbnail attributes');
+    assert.equal(srcWrites[0].loading, undefined, 'drawer screenshot must stay immediate (non-lazy)');
+    assert.equal(srcWrites[0].decoding, undefined, 'drawer screenshot must not inherit async decoding');
+    assert.equal(drawerImg.getAttribute('loading'), null);
+    assert.equal(drawerImg.getAttribute('decoding'), null);
+    assert.equal(drawerImg.getAttribute('src'), firstThumb.getAttribute('src'));
+    assert.equal(drawerImg.alt, firstThumb.alt);
+
+    // jsdom has no layout. Check the thumbnail sizing rules that reserve placeholder height before lazy load.
+    const style = doc.createElement('style');
+    style.textContent = read('units.css');
+    doc.head.append(style);
+    const cs = w.getComputedStyle(firstThumb);
+    assert.equal(cs.width, '100%');
+    assert.equal(cs.aspectRatio, '16 / 10');
+    assert.equal(cs.objectFit, 'contain');
+  } finally {
+    w.close();
+  }
+});

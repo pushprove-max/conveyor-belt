@@ -10,8 +10,15 @@
   const { id, join, formatAge, stepWarn } = window.UNITS;
   const open = new Set();
   let selected, bugs = false;
+  const EMPTY_PATHS = new Set();
+  function isRich(s) {
+    return (s.includes('`') && s.search(text.CODE) >= 0) || s.includes('[') || s.search(text.BARE) >= 0;
+  }
   function part(cls, value) {
-    return text.fill(h('span', cls), String(value ?? ''), null, new Set(), 'title');
+    const s = String(value ?? '');
+    if (!s) return h('span', cls);
+    if (!isRich(s)) return h('span', cls, s);
+    return text.fill(h('span', cls), s, null, EMPTY_PATHS, 'title');
   }
   function line(cls, ...children) {
     const el = h('div', cls);
