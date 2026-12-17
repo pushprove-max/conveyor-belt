@@ -115,12 +115,12 @@ const ruleAt = (width, sel, decl) => cssAt(width).split('}').some((b) => {
 test('Docs multi-select at 390px: the sub-tabs and the bar wrap, and each control is 44px high or more', async () => {
   const w = show(false, 390);
   await click(rowBox(w, 'sample:d1'));
-  assert.ok($(w, '.sh-head + [role="tablist"]').classList.contains('metrics-tabs'), 'the sub-tabs are a .metrics-tabs bar');
+  assert.ok($(w, '#subribbon [role="tablist"]').classList.contains('sub-tabs'), 'the subribbon uses a .sub-tabs bar');
   assert.ok(bar(w).classList.contains('sh-bar'));
-  assert.ok(ruleAt(390, '.metrics-tabs', 'flex-wrap: wrap'), 'the sub-tabs wrap');
+  assert.ok(ruleAt(390, '.sub-tabs', 'flex-wrap: wrap'), 'the subribbon tabs wrap');
   assert.ok(ruleAt(390, '.sh-bar', 'flex-wrap: wrap'), 'the bar wraps');
   assert.ok(ruleAt(390, '.sh-docs-head', 'flex-wrap: wrap'), 'an area head wraps');
-  const tall = ['.metrics-tab', '.btn', '.sh-pick'];
+  const tall = ['.sub-tab', '.btn', '.sh-pick'];
   assert.deepEqual(tall.filter((sel) => !ruleAt(390, sel, 'min-height: 44px')), [], 'tabs, buttons and check boxes are 44px high');
   assert.ok(Array.from(bar(w).querySelectorAll('button')).every((b) => b.classList.contains('btn')), 'each bar button is a .btn');
   assert.ok(Array.from(w.document.querySelectorAll('.sh-docs .sh-check')).every((b) => b.parentElement.classList.contains('sh-pick')), 'each check box is in a .sh-pick');

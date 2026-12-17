@@ -70,9 +70,10 @@
       const areas = new Set(sh.keys.map((k) => pool.find((x) => x.key === k)).filter(Boolean).map((r) => r.e.area || null));
       return btns.find((b) => areas.has(b.closest('[data-area]').dataset.area || null)) || btns[0];
     }
-    const tab = S.el.querySelector('[role="tab"][aria-selected="true"]');
-    if (liveCtl(tab)) return tab;
-    return Array.from(S.el.querySelectorAll('button, a[href]')).find(liveCtl) || null;
+    const live = Array.from(S.el.querySelectorAll('button, a[href]')).find(liveCtl);
+    if (live) return live;
+    const tab = document.querySelector('#subribbon [role="tab"][aria-selected="true"]');
+    return liveCtl(tab) ? tab : null;
   };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
   // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
@@ -416,8 +417,8 @@
   }
   window.DASH_APP.part('heals-sheet', (shared) => {
     ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl } = shared);
-    // inPlace: the sheet takes the page's place (index.html); end: the sheet ends with the list (the empty state).
+    // inPlace: the sheet takes the page's place (index.html).
     // listNow and judgeFiling: data only, for dashboard-logic.heals-sheet.test.mjs.
-    return { drawSheet, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); }, listNow, judgeFiling };
+    return { drawSheet, open, sync, inPlace: () => !OV(), listNow, judgeFiling };
   });
 })();

@@ -1,44 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's two sub-tabs and its Docs list (parts/heals-page.js asks for it by name, DASH_APP.use; issue
-// 3052, part 3). Under the title block, a tab list drawn with the tab bar of parts/health-tuning.js: Self-heals list (N),
-// the entries on the list, and Docs (N), the entries of the docs list. Self-heals list shows the page's list pane (the
-// tiles, the area cards, the search field, Sort, the kind chips, the rows, the detail panel and Dropped entries); Docs
-// shows the Docs pane alone: its lede, its areas and their rows, whose entries never expire (no days-left ring). The
-// Docs pane renders lazily only when the Docs sub-tab is active, and hides when switching back so its nodes are kept;
-// each area paginates its rows at ROWS (ctx.more), while whole-area selection and filing act on all entries of the area.
-// The sub-tab is the address's ?list=docs (none: Self-heals list), read at each draw, so a reload and the Back button
-// keep it. The tab's count in the top bar does not change.
+// The Self-heals tab's Docs subribbon pane (parts/heals-page.js asks for it by name, DASH_APP.use): its lede, its
+// areas and their rows, whose entries never expire (no days-left ring). The Docs pane renders lazily only when the
+// Docs view is active, and hides when switching away so its nodes are kept; each area paginates its rows at ROWS
+// (ctx.more), while whole-area selection and filing act on all entries of the area.
 // Part 4: each Docs row has a check box and each area head one that checks or clears all rows of its area; with a row
-// checked, a selection bar (sh-bar, as the Self-heals list's) files a docs sweep card of the checked entries only.
+// checked, a selection bar (sh-bar, as the Entries view's) files a docs sweep card of the checked entries only.
 // Check which are fixed reads the docs list too: a row shows its check chip, and a row marked fixed-unchanged its Last
-// check with Drop as fixed and Keep (parts/heals-check.js), as a Self-heals row does.
+// check with Drop as fixed and Keep (parts/heals-check.js), as an Entries row does.
 (() => {
   'use strict';
-  const TABS = [['list', 'Self-heals list'], ['docs', 'Docs']];
   const ROWS = 50;  // the Docs rows drawn at first per area, and added by each Show more (drawDocs)
   // The Docs entries checked, by key: a set of their own, as the page keeps S.checked to the Self-heals list's entries.
   const picks = new Set();
   let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk;
-  const picked = (ctx) => (ctx.param('list') === 'docs' ? 'docs' : 'list');
-  const bar = (ctx, labels) => window.DASH_APP.use('health-tuning').bar(ctx, 'Self-heals', labels, picked(ctx), (id) => {
-    ctx.params({ list: id === 'docs' ? 'docs' : null });
-    ctx.redraw();
-  });
-  // The tab list, made once with the page's frame: draw writes its tabs (their counts, the one picked) in place, so the
-  // tab the owner is on keeps the focus.
-  const tabsEl = () => bar(S.ctx, TABS);
-  function draw(m) {
-    const ctx = S.ctx, p = S.parts, now = picked(ctx), n = { list: m.es.length, docs: m.docs.length };
-    patch(p.tabs, Array.from(bar(ctx, TABS.map(([id, label]) => [id, `${label} (${n[id]})`])).childNodes));
-    p.pane.hidden = now !== 'list';
-    p.dpane.hidden = now !== 'docs';
+  function draw(m, active) {
     if (picks.size) {
       const keys = new Set(m.docs.map((r) => r.key));
       picks.forEach((k) => { if (!keys.has(k)) picks.delete(k); });
     }
-    if (now === 'docs') drawDocs(m, p.dpane);
+    if (active) drawDocs(m, S.parts.panes.docs);
   }
-  const again = () => drawDocs(S.m, S.parts.dpane);
+  const again = () => drawDocs(S.m, S.parts.panes.docs);
   const checkedNow = () => (picks.size ? S.m.docs.filter((r) => picks.has(r.key)) : []);
   // A check box in a label.sh-pick (44px high on a phone, ct-floor.css); set(on) checks or clears what it stands for.
   function pickEl(set) {
@@ -144,6 +126,6 @@
   }
   window.DASH_APP.part('heals-docs', (shared) => {
     ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk } = shared);
-    return { tabsEl, draw };
+    return { draw };
   });
 })();

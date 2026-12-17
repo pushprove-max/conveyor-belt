@@ -29,7 +29,7 @@ export const VIEWS = {
   forecast: { dest: 'queue', view: 'forecast' },
   rulesLanes: { dest: 'rules', view: 'lanes' },
   declined: { dest: 'live', view: 'declined' },
-  selfheals: { dest: 'selfheals', view: null },
+  selfheals: { dest: 'selfheals', view: 'areas' },
   metrics: { dest: 'telemetry', view: 'metrics' },
   rulesModels: { dest: 'rules', view: 'rules', group: 'models' },
   rulesTesting: { dest: 'rules', view: 'rules', group: 'testing' },

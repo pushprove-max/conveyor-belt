@@ -94,5 +94,36 @@
     const items = sorted.slice(0, cap), total = sorted.length, shown = items.length, remaining = total - shown;
     return { items, total, shown, remaining, next: Math.min(size, remaining) };
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage }));
+  // Whether a moved-up-to-harm entry has a stuck card (blocked or no record, with a dropped harm record that Queue
+  // again can act on: again !== false).
+  function isStuckHarm(e) {
+    if (!e || !e.dropped || e.dropped.why !== 'harm' || e.again === false) return false;
+    return e.dropped.state === 'blocked' || e.dropped.state === 'no record';
+  }
+  // Promoted Moved up to harm (30d) order: stuck cards (Queue again) first, then newest drop time, repo, id.
+  function sortHarms(harms) {
+    const all = Array.isArray(harms) ? harms.filter((e) => e && e.dropped) : [];
+    return all.sort((a, b) => Number(isStuckHarm(b)) - Number(isStuckHarm(a))
+      || String(b.dropped.time || '').localeCompare(String(a.dropped.time || ''))
+      || String(a.repo || '').localeCompare(String(b.repo || ''))
+      || String(a.id || '').localeCompare(String(b.id || '')));
+  }
+  // Filter dropped history entries by drop reason (all, harm, fixed, expired, dropped) and search query (finding,
+  // card or issue).
+  function filterDropped(gone, opts = {}) {
+    const all = Array.isArray(gone) ? gone.filter((e) => e && e.dropped) : [];
+    const why = typeof opts.why === 'string' && opts.why ? opts.why : 'all';
+    const q = String(opts.q || '').trim().toLowerCase().replace(/^#/, '');
+    return all.filter((e) => (why === 'all' || e.dropped.why === why)
+      && (!q || [e.finding, e.card, e.issue ? String(e.issue) : ''].some((s) => String(s || '').toLowerCase().includes(q))));
+  }
+  // Split sorted area groups into Ready to batch (at or above threshold) and Below threshold.
+  function splitAreas(areas, ready = 10) {
+    const out = { ready: [], below: [] };
+    (Array.isArray(areas) ? areas : []).forEach((a) => {
+      if (a && Array.isArray(a.rs)) (a.rs.length >= ready ? out.ready : out.below).push(a);
+    });
+    return out;
+  }
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage, isStuckHarm, sortHarms, filterDropped, splitAreas }));
 })();

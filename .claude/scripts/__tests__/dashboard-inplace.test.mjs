@@ -313,35 +313,29 @@ const PANELS = [
     least: 1,
     churn: (d) => { d.panels.tests.data.tests.settings.box = { on: true }; },
     gone: [], came: ['limit:box'] },
-  // #1939, the Self-heals page (parts/heals-page.js): an entry's row by its key, an area card by its area and a tile by
-  // its name on the default Self-heals list sub-tab (the Docs sub-tab renders lazily when active, #3637, and is checked
-  // in selfheals-docs below). An entry row's title is its open button (its level and its finding). Bug it catches: each
-  // refresh drew the whole page anew, so it flashed, and the row or the tile the owner was on lost the focus; an open
-  // detail panel was drawn again.
+  // #1939, the Self-heals page (parts/heals-page.js): Overview & Areas keeps tiles and area cards in place across
+  // refreshes (Entries and Docs render lazily on their own subribbon views and are checked below).
   { id: 'selfheals', opts: { tab: 'selfheals' },
     base: selfhealsData,
-    rows: (body) => new Map([...byKey(body.querySelectorAll('.sh-entries .sh-row'), (n) => `row:${n.dataset.key}`),
-      ...byKey(body.querySelectorAll('.sh-area'), (n) => `area:${n.dataset.area}`),
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.sh-area'), (n) => `area:${n.dataset.area}`),
       ...byKey(body.querySelectorAll('.sh-tile'), (n) => `tile:${n.dataset.tile}`)]),
-    title: (row) => row.querySelector(':scope > .sh-row-main > button.sh-open'),
+    title: () => null,
     untitled: (row) => row.matches('.sh-area, .sh-tile'),
-    kept: (body) => [body.querySelector('.sh-head'), body.querySelector('.sh-tiles'), body.querySelector('.sh-chips'), body.querySelector('.sh-area-grid')],
+    kept: (body) => [body.querySelector('.sh-head'), body.querySelector('.sh-tiles'), body.querySelector('.sh-area-group[data-group="below"] .sh-area-grid')],
     rename: (d) => {
       const x = d.panels.declined.data.heals[0];
       x.entries.forEach((e) => { e.finding += RENAMED; });
-      // The last row is seen again: more days left keeps it last, as the rows are sorted by days left.
       x.entries[2].sightings = 2; x.entries[2].seen = d.updatedAt;
     },
-    renamed: (body) => [[body.querySelector('.sh-tile[data-tile="seen"] .sh-tile-n'), '1'], [body.querySelector('.sh-row[data-key="sample:h3"] .sh-seen .fact-n'), '2×'],
-      [body.querySelector('.sh-chip[data-kind="all"] .sh-chip-n'), '3']],
-    parts: (row) => [row.querySelector(':scope > .sh-check'), row.querySelector(':scope > .sh-area-batch'), ...row.querySelectorAll(':scope > .sh-pills > .sh-kind')].filter(Boolean),
+    renamed: (body) => [[body.querySelector('.sh-tile[data-tile="seen"] .sh-tile-n'), '1']],
+    parts: (row) => [row.querySelector(':scope > .sh-area-batch'), ...row.querySelectorAll(':scope > .sh-pills > .sh-kind')].filter(Boolean),
     churn: (d) => {
       const x = d.panels.declined.data.heals[0];
       // h10 comes to the kept area board: its card counts 3 (bug: an area card set its count at its first draw alone).
       x.entries = [x.entries[0], x.entries[1], HEAL('h9', 'area:engine/review', 'a poll lags'), HEAL('h10', 'area:board', 'a pill lags')];
     },
     churned: (body) => [[body.querySelector('.sh-area[data-area="area:board"] .sh-area-n'), '3']],
-    gone: ['row:sample:h3', 'area:area:engine/merge'], came: ['row:sample:h9', 'row:sample:h10', 'area:area:engine/review'] },
+    gone: ['area:area:engine/merge'], came: ['area:area:engine/review'] },
   // #1940, part 6: Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, and Projects and Foremen,
   // each drawn in place by ctx.patch (parts/app-parts.js); the Benchmarks tab in dashboard-view.ct2-bench.test.mjs.
   // Bug it catches for each: each 15 s refresh drew the panel anew, so it flashed, an open fold closed (checks fine,
@@ -506,6 +500,34 @@ function checkInPlace(p) {
 for (const p of PANELS) {
   test(`${p.id}: a refresh changes each kept row's text in place, and adds and takes out only the rows that came or left`, () => checkInPlace(p));
 }
+
+// Bug it catches (#3667): with Entries in its own subribbon pane, a refresh could rebuild .sh-entries .sh-row nodes
+// or call replaceChildren on kept containers instead of updating rows in place.
+test('selfheals-entries: a refresh changes each kept entry row\'s text in place, and adds and takes out only the rows that came or left', () => {
+  checkInPlace({
+    id: 'selfheals-entries',
+    panel: 'selfheals',
+    opts: { query: '?tab=selfheals&view=entries' },
+    base: selfhealsData,
+    rows: (body) => byKey(body.querySelectorAll('.sh-entries .sh-row'), (n) => `row:${n.dataset.key}`),
+    title: (row) => row.querySelector(':scope > .sh-row-main > button.sh-open'),
+    kept: (body) => [body.querySelector('.sh-head'), body.querySelector('.sh-chips'), body.querySelector('.sh-rows')],
+    rename: (d) => {
+      const x = d.panels.declined.data.heals[0];
+      x.entries.forEach((e) => { e.finding += RENAMED; });
+      x.entries[2].sightings = 2; x.entries[2].seen = d.updatedAt;
+    },
+    renamed: (body) => [[body.querySelector('.sh-row[data-key="sample:h3"] .sh-seen .fact-n'), '2×'],
+      [body.querySelector('.sh-chip[data-kind="all"] .sh-chip-n'), '3']],
+    parts: (row) => [row.querySelector(':scope > .sh-check')].filter(Boolean),
+    churn: (d) => {
+      const x = d.panels.declined.data.heals[0];
+      x.entries = [x.entries[0], x.entries[1], HEAL('h9', 'area:engine/review', 'a poll lags'), HEAL('h10', 'area:board', 'a pill lags')];
+    },
+    gone: ['row:sample:h3'],
+    came: ['row:sample:h9', 'row:sample:h10'],
+  });
+});
 
 // Bug it catches (#3654): with the Docs sub-tab rendered lazily (#3637), a refresh while Docs is active could rebuild
 // .sh-docs .sh-doc rows or call replaceChildren on kept nodes instead of updating titles and churning rows in place.

@@ -1,64 +1,246 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's two sub-tabs (parts/heals-docs.js, drawn with the tab bar of parts/health-tuning.js): Self-heals
-// list (N) and Docs (N) under the title block; Docs shows the Docs areas and none of the list's controls, and the
-// address keeps the sub-tab as ?list=docs (issue 3052, part 3).
+// The Self-heals Board v2 subribbon views (SUBS.selfheals in parts/ct-shell-rules.js, parts/ct-shell.js,
+// parts/heals-page.js, parts/heals-docs.js, parts/heals-dropped.js; issue 3667): six ribbon tabs with live counts,
+// backward-compatible ?list=docs -> ?view=docs routing, KPI tile and area kind pill jumps into filtered Entries and
+// Dropped & Harm, per-view empty state (keeping docs, ssot, tools and dropped usable at 0 active entries), Docs lazy
+// render/rowSig/checks, and in-place refreshes.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, refresh, settle, cases } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { T0, full, deliver, next, refresh, settle, cases } from './dashboard-view.helpers.mjs';
+import { v2, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const AT = new Date(T0 - 86400000).toISOString();
-const ENTRY = (id, area) => ({ repo: 'sample', id, area, effect: 'self-heals', heal: 'wait', why: 'w', time: AT, finding: `[P2] src/${id}.js:4 the ${id} row lags` });
-// The page with three entries on the list and two docs entries in two areas; query: the address it opens at.
-function show(query = '?tab=selfheals') {
+const DAY = 86400000, MIN = 60000;
+const AT = new Date(T0 - DAY).toISOString();
+const ENTRY = (id, area, extra = {}) => ({
+  repo: 'sample', id, area, effect: 'self-heals', heal: 'wait', why: 'w', time: AT,
+  finding: `[P2] src/${id}.js:4 the ${id} row lags`, ...extra,
+});
+const DROPPED = (id, why, extra = {}) => ({
+  repo: 'sample', repoUrl: 'https://github.com/example/sample', id, area: 'area:board',
+  effect: why === 'harm' ? 'harm' : 'self-heals', heal: 'wait', why: `why ${id}`, time: AT,
+  finding: `[P1] src/${id}.js:4 the ${id} row lags`,
+  dropped: { why, time: AT, ...(extra.dropped || {}) }, ...extra.rest,
+});
+
+function show(query = '?tab=selfheals', opts = {}) {
   const w = v2({ query }), d = full();
-  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], dropped: [],
-    entries: [ENTRY('a1', 'area:board'), ENTRY('a2', 'area:board'), ENTRY('a3', 'area:engine')],
-    docs: { areas: [], entries: [ENTRY('d1', 'area:docs'), ENTRY('d2', 'area:guide')] } }];
+  const entries = opts.entries ?? [
+    ENTRY('a1', 'area:board', { seen: new Date(T0 - MIN).toISOString(), sightings: 2 }),
+    ENTRY('a2', 'area:board', { heal: 'again', time: new Date(T0 - 26 * DAY).toISOString() }),
+    ENTRY('a3', 'area:engine', { heal: 'cleanup', check: { run: 'r1', time: AT, sha: 'abcdef1234', verdict: 'fixed-unchanged', why: 'Fixed', by: 'second', file: 'src/a3.js' } }),
+  ];
+  const docs = opts.docs ?? [ENTRY('d1', 'area:docs'), ENTRY('d2', 'area:guide')];
+  const dropped = opts.dropped ?? [
+    DROPPED('hFly', 'harm', { dropped: { filed: 'c-fly', ended: false, state: 'in flight', time: new Date(T0 - MIN).toISOString() } }),
+    DROPPED('hBlk', 'harm', { dropped: { filed: 'c-blk', ended: false, state: 'blocked', time: new Date(T0 - 2 * MIN).toISOString() } }),
+    DROPPED('xExp', 'expired', { dropped: { time: new Date(T0 - 3 * MIN).toISOString() } }),
+  ];
+  d.panels.declined.data.heals = [{
+    repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: { time: AT, moved: 2, items: 5 },
+    days: 30, areas: [], dropped, entries, docs: { areas: [], entries: docs },
+    check: opts.check ?? null, fix: opts.fix ?? null,
+    fixable: { ids: entries.map((e) => e.id), estimate: 0.05 },
+  }];
   deliver(w, d);
   return w;
 }
 const $ = (w, sel) => w.document.querySelector(sel);
-const tabs = (w) => Array.from(w.document.querySelectorAll('.sh-head + [role="tablist"] > [role="tab"]'), (b) => [b.textContent, b.getAttribute('aria-selected')]);
-// Shown: in the page and in no hidden part of it (the sub-tab not picked is hidden).
 const shown = (n) => Boolean(n) && !n.closest('[hidden]');
-// What the Self-heals list sub-tab holds: none of it may show on Docs.
-const LIST = ['.sh-search', '.sh-sort', '.sh-chips', '.sh-tiles', '.sh-entries .sh-row', '.sh-detail', '.sh-areas'];
-const listShown = (w) => LIST.filter((sel) => shown($(w, sel)));
+const subTabs = (w) => Array.from(w.document.querySelectorAll('#subribbon [role="tab"]'), (b) => {
+  const c = b.querySelector('.sub-count');
+  return [b.dataset.sub, b.firstChild.textContent, c ? c.textContent : null, b.getAttribute('aria-selected')];
+});
+const activePane = (w) => Array.from(w.document.querySelectorAll('#panel-selfheals .sh-pane')).filter(shown).map((p) => p.dataset.view);
 
-// Bug it catches: no tab list under the title block, a tab without its count, or a page that opens on Docs (or on
-// both) with no list parameter.
-test('Sub-tabs: Self-heals list (3) and Docs (2) under the title block, the list picked with no list parameter', () => {
+// Bug it catches (#3667): Self-heals lacked the six Board v2 .subribbon tabs with live counts, left the old inline
+// 2-tab bar, failed to switch panes cleanly on ribbon clicks, or broke backward-compatible ?list=docs -> ?view=docs routing.
+test('Subribbon: six tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {
   const w = show();
-  assert.deepEqual(tabs(w), [['Self-heals list (3)', 'true'], ['Docs (2)', 'false']]);
-  assert.deepEqual(listShown(w), LIST, 'the list sub-tab shows the search field, Sort, chips, tiles, rows and detail panel');
-  assert.equal(shown($(w, '.sh-docs-area')), false, 'the Docs areas are not shown on the list sub-tab');
+  assert.equal($(w, '#subribbon').hidden, false, 'Self-heals shows the Board v2 subribbon');
+  assert.equal($(w, '.sh-head + [role="tablist"]'), null, 'old inline 2-tab bar is removed');
+  assert.deepEqual(subTabs(w), [
+    ['areas', 'Overview & Areas', '2', 'true'],
+    ['entries', 'Entries', '3', 'false'],
+    ['docs', 'Docs', '2', 'false'],
+    ['ssot', 'SSOT Drift', null, 'false'],
+    ['tools', 'Checks & Auto-Fix', null, 'false'],
+    ['dropped', 'Dropped & Harm', '3', 'false'],
+  ]);
+  assert.deepEqual(activePane(w), ['areas']);
+  assert.equal(shown($(w, '.sh-tiles')), true);
+  assert.equal(shown($(w, '.sh-entries')), false);
+
+  for (const sub of ['entries', 'docs', 'ssot', 'tools', 'dropped', 'areas']) {
+    $(w, `#subribbon [data-sub="${sub}"]`).click();
+    await settle();
+    assert.equal(new URL(w.location.href).searchParams.get('view'), sub, `clicking ${sub} updates ?view=`);
+    assert.deepEqual(activePane(w), [sub], `only the ${sub} pane is visible`);
+  }
+
+  // Checks & Auto-Fix houses the three tool buttons and sort log outside the daily header.
+  $(w, '#subribbon [data-sub="tools"]').click();
+  await settle();
+  assert.equal($(w, '.sh-head .sh-check-btn'), null, 'Check button is no longer in the daily header');
+  assert.equal($(w, '.sh-head .sh-fixrun-btn'), null, 'Fix button is no longer in the daily header');
+  assert.equal($(w, '.sh-head .sh-audit'), null, 'Audit button is no longer in the daily header');
+  assert.equal($(w, '.sh-head .sh-sorted'), null, 'sort log is no longer in the daily header');
+  assert.equal(shown($(w, '.sh-pane-tools .sh-check-btn')), true);
+  assert.equal(shown($(w, '.sh-pane-tools .sh-fixrun-btn')), true);
+  assert.equal(shown($(w, '.sh-pane-tools .sh-audit')), true);
+  assert.match($(w, '.sh-pane-tools .sh-sorted').textContent, /moved 2 of 5/);
+
+  // Backward-compatible ?list=docs opens Docs and normalizes the address to ?view=docs.
+  const wDocs = show('?tab=selfheals&list=docs');
+  assert.equal(new URL(wDocs.location.href).searchParams.get('view'), 'docs');
+  assert.equal(new URL(wDocs.location.href).searchParams.get('list'), null);
+  assert.deepEqual(activePane(wDocs), ['docs']);
+  assert.equal(shown($(wDocs, '.sh-docs-area')), true);
 });
 
-// Bug it catches: Docs that still shows the list's search field, chips, tiles or rows, draws no Docs area, or is not
-// kept in the address (a reload would open the list again).
-test('Sub-tabs: a click on Docs shows the Docs areas alone and writes list=docs to the address', async () => {
-  const w = show();
-  $(w, '[role="tab"][data-tab="docs"]').click();
+// Bug it catches (#3667): KPI tiles and Ready/Below area kind pills failed to jump into filtered Entries or Dropped & Harm,
+// failed to split Ready to batch (>=10) and Below threshold area cards, or formatted Area menu labels differently from areaOf().
+test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm, area pills route to filtered Entries', async () => {
+  const readyBoard = Array.from({ length: 10 }, (_, i) => ENTRY(`b${i}`, 'area:board', {
+    heal: i === 0 ? 'again' : 'wait',
+    ...(i === 1 ? { seen: new Date(T0 - MIN).toISOString(), sightings: 2 } : {}),
+    ...(i === 2 ? { time: new Date(T0 - 26 * DAY).toISOString() } : {}),
+  }));
+  const belowEngine = [
+    ENTRY('e1', 'area:engine/review', { heal: 'cleanup', check: { run: 'r1', time: AT, sha: 'abcdef1234', verdict: 'fixed-unchanged', why: 'Fixed', by: 'second', file: 'src/e1.js' } }),
+    ENTRY('e2', null, { heal: 'wait' }),
+  ];
+  const w = show('?tab=selfheals', { entries: [...readyBoard, ...belowEngine] });
+
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="ready"] .sh-area'), (c) => c.dataset.area), ['area:board']);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="below"] .sh-area'), (c) => c.dataset.area), ['area:engine/review', '']);
+
+  // Seen again tile jumps to Entries filtered to seen entries.
+  $(w, '.sh-tile[data-tile="seen"]').click();
   await settle();
-  assert.equal(new URL(w.location.href).searchParams.get('list'), 'docs');
-  assert.deepEqual(tabs(w), [['Self-heals list (3)', 'false'], ['Docs (2)', 'true']]);
-  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-docs-area'), (a) => [a.dataset.area, shown(a)]), [['area:docs', true], ['area:guide', true]]);
-  assert.equal(Array.from(w.document.querySelectorAll('.sh-doc')).filter(shown).length, 2, 'both Docs rows are shown');
-  assert.deepEqual(listShown(w), [], 'Docs shows none of the list controls');
-  $(w, '[role="tab"][data-tab="list"]').click();
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'entries');
+  assert.deepEqual(activePane(w), ['entries']);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row'), (r) => r.dataset.key), ['sample:b1']);
+  assert.match($(w, '.sh-filter').textContent, /seen again/);
+
+  // Fixed, file unchanged tile jumps to Entries filtered to unchanged entries.
+  $(w, '#subribbon [data-sub="areas"]').click();
   await settle();
-  assert.equal(new URL(w.location.href).searchParams.get('list'), null, 'the list sub-tab has no list parameter');
-  assert.deepEqual(listShown(w), LIST);
+  $(w, '.sh-tile[data-tile="unchanged"]').click();
+  await settle();
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row'), (r) => r.dataset.key), ['sample:e1']);
+
+  // Harm tile jumps to Dropped & Harm with blocked harm cards promoted first.
+  $(w, '#subribbon [data-sub="areas"]').click();
+  await settle();
+  $(w, '.sh-tile[data-tile="harm"]').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'dropped');
+  assert.deepEqual(activePane(w), ['dropped']);
+  const harmIds = Array.from(w.document.querySelectorAll('.sh-harm-list > li'), (li) => li.dataset.key.split('|')[0]);
+  assert.deepEqual(harmIds, ['sample:hBlk', 'sample:hFly'], 'blocked harm card promoted ahead of in-flight card');
+  assert.ok($(w, '.sh-harm-list > li:first-child [data-act="harm-again"]'), 'stuck harm card exposes Queue again');
+
+  // Area kind pill jumps to Entries filtered to that area and kind, syncing Area select and kind chip.
+  $(w, '#subribbon [data-sub="areas"]').click();
+  await settle();
+  $(w, '.sh-area[data-area="area:board"] button.sh-kind[data-kind="again"]').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'entries');
+  assert.equal($(w, '.sh-area-filter').value, 'area:board');
+  assert.equal($(w, '.sh-chip[data-kind="again"]').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row'), (r) => r.dataset.key), ['sample:b0']);
+
+  // Clearing the pill filter restores all entries, and Area menu options match areaOf() group/name labels.
+  $(w, '.sh-filter .sh-filter-clear').click();
+  await settle();
+  assert.equal($(w, '.sh-area-filter').value, 'all');
+  assert.deepEqual(Array.from($(w, '.sh-area-filter').options, (o) => [o.value, o.textContent]), [
+    ['all', 'All areas'],
+    ['area:board', 'board'],
+    ['area:engine/review', 'Engine › review'],
+    ['', 'No area'],
+  ]);
+  assert.equal(w.document.querySelectorAll('.sh-entries .sh-row').length, 12);
 });
 
-// Bug it catches: a page opened (a reload, a link, Back) at an address with list=docs that opens on the list.
-test('Sub-tabs: list=docs in the address opens the page on Docs', () => {
-  const w = show('?tab=selfheals&list=docs');
-  assert.deepEqual(tabs(w), [['Self-heals list (3)', 'false'], ['Docs (2)', 'true']]);
-  assert.equal(shown($(w, '.sh-docs-area')), true);
-  assert.deepEqual(listShown(w), []);
+// Bug it catches (#3667): when active self-heals are empty, the whole destination was replaced by an empty screen,
+// blocking access to Docs, SSOT Drift, Checks & Auto-Fix, and Dropped & Harm.
+test('Per-view empty state: 0 active entries shows empty state inside areas and entries while keeping docs, ssot, tools and dropped usable', async () => {
+  const w = show('?tab=selfheals', { entries: [] });
+  assert.equal(shown($(w, '.sh-pane-areas .state-empty')), true, 'areas shows per-view empty state');
+  assert.equal(shown($(w, '.sh-pane-areas .sh-tiles')), true, 'areas still shows KPI strip including Harm count');
+  assert.equal($(w, '.sh-tile[data-tile="harm"] .sh-tile-n').textContent, '2');
+
+  $(w, '#subribbon [data-sub="entries"]').click();
+  await settle();
+  assert.equal(shown($(w, '.sh-pane-entries .state-empty')), true, 'entries shows per-view empty state');
+  assert.equal(shown($(w, '.sh-entries-work')), false, 'entries hides toolbar and split when empty');
+
+  $(w, '#subribbon [data-sub="docs"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-docs .state-empty'), null);
+  assert.equal(w.document.querySelectorAll('.sh-docs .sh-doc').length, 2, 'Docs stays usable at 0 active entries');
+
+  $(w, '#subribbon [data-sub="ssot"]').click();
+  await settle();
+  assert.equal(shown($(w, '.sh-pane-ssot .sh-ssot')), true, 'SSOT Drift placeholder stays usable at 0 active entries');
+
+  $(w, '#subribbon [data-sub="tools"]').click();
+  await settle();
+  assert.equal(shown($(w, '.sh-pane-tools .sh-check-btn')), true, 'Tools stays usable at 0 active entries');
+  assert.match($(w, '.sh-pane-tools .sh-sorted').textContent, /moved 2 of 5/);
+
+  $(w, '#subribbon [data-sub="dropped"]').click();
+  await settle();
+  assert.equal(w.document.querySelectorAll('.sh-harm-list > li').length, 2, 'Dropped & Harm stays usable at 0 active entries');
+  assert.equal(w.document.querySelectorAll('.sh-dropped-list > li').length, 3);
+
+  // Reason filter chip in Dropped & Harm narrows dropped history in place.
+  $(w, '.sh-dropped-chips [data-why="expired"]').click();
+  await settle();
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-dropped-list > li'), (li) => li.dataset.key.split('|')[0]), ['sample:xExp']);
+});
+
+// Bug it catches (#3667): live refreshes rebuilt pane DOM nodes, lost the active subribbon view, or disarmed Queue again
+// in Dropped & Harm.
+test('In-place refresh: live snapshots keep DOM nodes, active view, and armed controls across views', async () => {
+  const snapWith = (suffix = '', extra = {}) => {
+    const d = full();
+    d.panels.declined.data.heals = [{
+      repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      entries: [ENTRY('a1', 'area:board', { finding: `[P2] src/a1.js:4 row one${suffix}` }), ENTRY('a2', 'area:engine')],
+      docs: { areas: [], entries: [ENTRY('d1', 'area:docs')] },
+      dropped: [DROPPED('hBlk', 'harm', { dropped: { filed: 'c-blk', ended: false, state: 'blocked', time: AT } })],
+      ...extra,
+    }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=areas' }, snapWith());
+  const areaCard = $(w, '.sh-area[data-area="area:board"]');
+  const tile = $(w, '.sh-tile[data-tile="on"]');
+  snap(w, snapWith(' updated'));
+  assert.equal($(w, '.sh-area[data-area="area:board"]'), areaCard, 'area card keeps its DOM node on live refresh');
+  assert.equal($(w, '.sh-tile[data-tile="on"]'), tile, 'KPI tile keeps its DOM node on live refresh');
+  assert.deepEqual(activePane(w), ['areas']);
+
+  $(w, '#subribbon [data-sub="entries"]').click();
+  await settle();
+  const rowA1 = $(w, '.sh-entries .sh-row[data-key="sample:a1"]');
+  snap(w, snapWith(' twice'));
+  assert.equal($(w, '.sh-entries .sh-row[data-key="sample:a1"]'), rowA1, 'entry row keeps its DOM node on live refresh');
+  assert.match(rowA1.querySelector('.sh-row-title').textContent, /row one twice/);
+
+  $(w, '#subribbon [data-sub="dropped"]').click();
+  await settle();
+  const harmRow = $(w, '.sh-harm-list > li');
+  const againBtn = harmRow.querySelector('[data-act="harm-again"]');
+  againBtn.click();
+  assert.equal(againBtn.textContent, 'Click again to queue its card');
+  snap(w, snapWith(' thrice'));
+  assert.equal($(w, '.sh-harm-list > li'), harmRow, 'promoted harm row keeps its DOM node on live refresh');
+  assert.equal($(w, '.sh-harm-list > li [data-act="harm-again"]'), againBtn, 'armed Queue again keeps its DOM node');
+  assert.equal(againBtn.textContent, 'Click again to queue its card', 'armed Queue again stays armed');
 });
 
 // Bug it catches: a Docs row that a check marked shows no check chip, or a fixed-unchanged one has no Last check and no
@@ -88,10 +270,9 @@ test('Docs rows: the check chip of each checked entry, and Last check with Drop 
   assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.args, p.body.repo]), [['heals', ['fixed', 'd1'], 'sample']]);
 });
 
-// Bug it catches (#3637): hidden Docs sub-tab built Docs DOM while inactive, rebuilt unchanged Docs rows on checkbox
+// Bug it catches (#3637): hidden Docs pane built Docs DOM while inactive, rebuilt unchanged Docs rows on checkbox
 // toggle or failed to invalidate rowSig on entry/check/date changes, or left stale keys in picks after a snapshot removed them.
 test('Docs lazy render, rowSig memoization, and Set picks pruning: hidden Docs builds zero DOM until opened and skips rebuilding unchanged rows', async () => {
-  const MIN = 60000;
   const checkOf = (verdict, time = AT, extra = {}) => ({ run: 'r1', time, sha: 'abcdef1234', verdict, why: 'The page now names the flag.', by: 'second', ...extra });
   const mkDoc = (id, area, idx, extra = {}) => ({
     ...ENTRY(id, area),
@@ -115,10 +296,10 @@ test('Docs lazy render, rowSig memoization, and Set picks pruning: hidden Docs b
     ...Array.from({ length: 5 }, (_, i) => mkDoc(`g${i}`, 'area:guide', i)),
   ];
 
-  // 1. Opening on Self-heals list (now !== 'docs') builds zero Docs DOM, including across a live refresh.
+  // 1. Opening on Overview & Areas builds zero Docs DOM, including across a live refresh.
   const w = v2({ query: '?tab=selfheals' }), doc = w.document;
   deliver(w, snapWith(docsInit));
-  assert.deepEqual(tabs(w), [['Self-heals list (1)', 'true'], ['Docs (65)', 'false']]);
+  assert.equal($(w, '#subribbon [data-sub="docs"] .sub-count').textContent, '65');
   assert.equal($(w, '.sh-pane-docs .sh-docs'), null, 'hidden Docs builds no .sh-docs container');
   assert.equal(doc.querySelectorAll('.sh-docs-area').length, 0, 'hidden Docs builds no area sections');
   assert.equal(doc.querySelectorAll('.sh-doc').length, 0, 'hidden Docs builds zero row nodes');
@@ -127,7 +308,7 @@ test('Docs lazy render, rowSig memoization, and Set picks pruning: hidden Docs b
   assert.equal($(w, '.sh-pane-docs .sh-docs'), null, 'live refresh while Docs is hidden still builds zero Docs DOM');
 
   // 2. Switching to Docs renders lazily and paginates large areas at 50 rows while leaving small areas unpaginated.
-  $(w, '[role="tab"][data-tab="docs"]').click();
+  $(w, '#subribbon [data-sub="docs"]').click();
   await settle();
   const docsArea = $(w, '.sh-docs-area[data-area="area:docs"]');
   const guideArea = $(w, '.sh-docs-area[data-area="area:guide"]');
@@ -179,8 +360,8 @@ test('Docs lazy render, rowSig memoization, and Set picks pruning: hidden Docs b
     assert.equal($(w, '.sh-docs > .sh-bar .sh-bar-n').textContent, '7 selected');
     assert.equal(docTitleFills, 0, 'area checkbox toggle skips rebuilding unchanged Docs rows');
 
-    // 4. Switching back to Self-heals list skips drawDocs during live refreshes, while Set-pruning picks.
-    $(w, '[role="tab"][data-tab="list"]').click();
+    // 4. Switching back to Overview & Areas skips drawDocs during live refreshes, while Set-pruning picks.
+    $(w, '#subribbon [data-sub="areas"]').click();
     await settle();
     const docsNext = [
       mkDoc('d0', 'area:docs', 0, { finding: '[P2] docs/d0.md:9 the d0 page updated', check: checkOf('fixed-unchanged', AT, { file: 'docs/d0.md' }) }),
@@ -195,7 +376,7 @@ test('Docs lazy render, rowSig memoization, and Set picks pruning: hidden Docs b
   }
 
   // 5. Reopening Docs reflects Set-pruned picks and rowSig invalidation for changed rows without rebuilding unchanged ones.
-  $(w, '[role="tab"][data-tab="docs"]').click();
+  $(w, '#subribbon [data-sub="docs"]').click();
   await settle();
   assert.equal($(w, '.sh-docs > .sh-bar .sh-bar-n').textContent, '6 selected', 'Set pruning dropped removed d1 and kept d0 + 5 guide rows');
   assert.equal(d1Row(), null);

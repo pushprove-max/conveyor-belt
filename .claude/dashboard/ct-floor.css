@@ -333,7 +333,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 }
 
 /* ---- the Self-heals tab (parts/heals-page.js) ---- */
-.sh-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-4); }
+.sh-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-3); }
 .sh-head-main { flex: 1 1 420px; min-width: 0; }
 .sh-title { font-size: var(--fs-xl); }
 .sh-lede { color: var(--muted); font-size: var(--fs-sm); max-width: 70ch; margin-top: var(--sp-1); }
@@ -344,17 +344,33 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .sh-head-side { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: var(--sp-2); }
 .sh-pill { display: inline-flex; padding: 2px var(--sp-3); border-radius: 999px; background: var(--quiet-bg); color: var(--quiet); font-size: var(--fs-xs); font-weight: 650; }
 .sh-read, .sh-sorted { flex-basis: 100%; color: var(--muted); font-size: var(--fs-xs); }
-.sh-sub { font-size: var(--fs-lg); margin: var(--sp-5) 0 var(--sp-3); }
-.sh-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--sp-3); }
-.sh-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-pane { display: flex; flex-direction: column; gap: var(--sp-3); }
+.sh-pane[hidden] { display: none; }
+.sh-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); }
+.sh-section-head .sh-sub { margin: 0; }
+.sh-section-count { display: inline-flex; align-items: center; padding: 1px var(--sp-2); border-radius: 999px; background: var(--quiet-bg); color: var(--quiet); font-size: var(--fs-xs); font-weight: 650; font-variant-numeric: tabular-nums; }
+.sh-sub { font-size: var(--fs-lg); margin: var(--sp-4) 0 var(--sp-2); }
+.sh-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-2); }
+.sh-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
 .sh-tile-label, .sh-tile-sub { font-size: var(--fs-xs); color: var(--muted); }
 .sh-tile-label { font-weight: 650; }
-.sh-tile-n { font-size: var(--fs-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sh-tile-n { font-size: var(--fs-xl); font-weight: 700; font-variant-numeric: tabular-nums; }
 .sh-tile.is-ok .sh-tile-n { color: var(--ok); }
 .sh-tile.is-warn .sh-tile-n { color: var(--warn); }
 .sh-tile.is-bad .sh-tile-n { color: var(--bad); }
 button.sh-tile { font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+button.sh-tile:hover { border-color: var(--accent); }
 button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
+/* Checks & Auto-Fix pane (parts/heals-page.js, heals-check.js, heals-fix.js, heals-audit.js). */
+.sh-tools-pane, .sh-ssot, .sh-harm-section, .sh-dropped-section { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sh-tools-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-tool-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+.sh-sort-log { display: flex; flex-direction: column; gap: var(--sp-1); }
+.sh-sort-log-lines { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.sh-area-group { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sh-harm-section { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-harm-section > .sh-section-head { margin-top: 0; }
+.sh-dropped-tools { margin-bottom: var(--sp-1); }
 /* Check which are fixed (parts/heals-check.js): its box under the tiles, three step cards side by side (stacked at phone
    and tablet width, below), its result tiles (they wrap as .sh-tiles do) and the detail panel's Last check. */
 .sh-chk { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -423,9 +439,11 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-k-guarded .sh-dot { background: var(--k-guarded); }
 .sh-note { margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .sh-note:empty { display: none; }
-/* The list takes the room left; the detail panel is 380 to 460 px beside it. */
+/* The list takes the room left; the detail panel is 380 to 460 px beside it in the dedicated full-height Entries workspace. */
 .sh-entries { container: sh-entries / inline-size; }
-.sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; }
+.sh-entries-work { display: flex; flex-direction: column; gap: var(--sp-2); min-height: calc(100vh - var(--head-h, 64px) - 220px); }
+.sh-entries-work[hidden] { display: none; }
+.sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; flex: 1 1 auto; }
 .sh-list { min-width: 0; }
 .sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
 /* Select all shown, above the rows; on a phone one line with a 44px tap area. */

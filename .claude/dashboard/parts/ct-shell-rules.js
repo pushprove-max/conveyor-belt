@@ -27,6 +27,8 @@
     tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
       ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['reset', 'Suite Reset', ['tests']],
       ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
+    selfheals: [['areas', 'Overview & Areas', ['selfheals']], ['entries', 'Entries', ['selfheals']], ['docs', 'Docs', ['selfheals']],
+      ['ssot', 'SSOT Drift', ['selfheals']], ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
@@ -42,9 +44,9 @@
   const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
 
   // The destination and view an address opens: tab, the app.js tab in view; view, the address's ?view=; hash, its
-  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}), and ids, the tab's panels. A
+  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined, list}), and ids, the tab's panels. A
   // view no destination of the tab has opens the tab's first destination, but Release's notes and a card's declined
-  // findings, on Live Floor, and a #panel-<id> of one of ids (an old Board's KPI tile link) the view that shows it.
+  // findings, on Live Floor, a legacy ?list=docs on Self-heals, and a #panel-<id> of one of ids (an old Board's KPI tile link) the view that shows it.
   function route(tab, view, hash, has = {}) {
     const dests = DESTS.filter((d) => d[2] === tab);
     if (!dests.length) return { dest: 'live', sub: firstSub('live') };
@@ -55,11 +57,12 @@
     if (at) return at;
     if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
     if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
+    if (tab === 'selfheals' && has.list === 'docs') return { dest: 'selfheals', sub: 'docs' };
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
   // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays, but Rules' ?rule= and ?group= on
-  // another tab. The hash goes, but #release-notes on Release. A
+  // another tab and Self-heals' legacy ?list=docs once mapped to ?view=. The hash goes, but #release-notes on Release. A
   // destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
     const u = new URL(href), d = destOf(dest);
@@ -70,6 +73,7 @@
     else if (!(stays && OWN.has(dest))) u.searchParams.delete('view');
     // ?rule= and ?group= are Rules' one-time asks (rules-rows.js reads them once a project shows): no other tab keeps them.
     if (d[2] !== 'rules') ['rule', 'group'].forEach((k) => u.searchParams.delete(k));
+    if (d[2] === 'selfheals' || u.searchParams.get('list') === 'docs') u.searchParams.delete('list');
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
   }
@@ -151,6 +155,10 @@
   // Benchmarks' Live Run says LIVE or Idle; Rules' Lanes, the cards at once in force. Push & Checks counts the commits landed and not pushed of the project in
   // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
   const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
+  const healsLists = (x) => {
+    const d = obj(x.read('declined'));
+    return d && Array.isArray(d.heals) ? d.heals.filter((r) => obj(r) && (!x.one || r.repo === x.one)) : null;
+  };
   const FIGURES = {
     live: {
       active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined'),
@@ -168,6 +176,33 @@
     tests: {
       explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.filter(activeTestFile).length : null; },
       history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
+    },
+    selfheals: {
+      areas: (x) => {
+        const ls = healsLists(x);
+        if (!ls) return null;
+        const seen = new Set();
+        ls.forEach((r) => (Array.isArray(r.entries) ? r.entries : []).forEach((e) => { if (obj(e)) seen.add(`${r.repo}|${e.area || ''}`); }));
+        return seen.size;
+      },
+      entries: (x) => {
+        const c = x.count('selfheals');
+        if (c !== null) return c;
+        const ls = healsLists(x);
+        return ls ? ls.reduce((n, r) => n + (Array.isArray(r.entries) ? r.entries.filter(obj).length : 0), 0) : null;
+      },
+      docs: (x) => {
+        const ls = healsLists(x);
+        return ls ? ls.reduce((n, r) => n + (obj(r.docs) && Array.isArray(r.docs.entries) ? r.docs.entries.filter(obj).length : 0), 0) : null;
+      },
+      tools: (x) => {
+        const ls = healsLists(x);
+        return ls && ls.some((r) => (obj(r.check) && r.check.state === 'running') || (obj(r.fix) && r.fix.state === 'running')) ? 'LIVE' : null;
+      },
+      dropped: (x) => {
+        const ls = healsLists(x);
+        return ls ? ls.reduce((n, r) => n + (Array.isArray(r.dropped) ? r.dropped.filter((e) => obj(e) && e.dropped).length : 0), 0) : null;
+      },
     },
     benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
     telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },

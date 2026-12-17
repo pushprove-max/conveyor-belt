@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's Audit self-heal patterns, beside its Rules › Self-heals link (parts/heals-page.js asks for it by
+// The Self-heals tab's Audit self-heal patterns, in the Checks & Auto-Fix pane (parts/heals-page.js asks for it by
 // name, DASH_APP.use, with what it shares). On a second click (twice(), app.js: a scan costs a model's time) it starts
 // a pattern scan of the self-heals list alone of the one project the page shows: POST control {action: pattern-scan,
 // args: [--source, selfheals]} (`conveyor.sh testaction pattern-scan --source selfheals`), then opens the Tests tab at

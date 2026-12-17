@@ -275,3 +275,47 @@ test('navOverflow reports left and right hidden edges accurately', () => {
   assert.deepEqual(plain(CT.navOverflow(0, 0, 680)), { left: false, right: false });
   assert.deepEqual(plain(CT.navOverflow(NaN, 320, 680)), { left: false, right: false });
 });
+
+// Bug it catches (#3667): Self-heals lacked SUBS.selfheals, dropped ?list=docs compatibility, or miscounted ribbon
+// badges across projects and running check/fix tools.
+test('SUBS.selfheals: six views, ?list=docs -> ?view=docs routing, and scoped live ribbon figures', () => {
+  assert.deepEqual(plain(CT.subsOf('selfheals')).map(([k, label]) => [k, label]), [
+    ['areas', 'Overview & Areas'],
+    ['entries', 'Entries'],
+    ['docs', 'Docs'],
+    ['ssot', 'SSOT Drift'],
+    ['tools', 'Checks & Auto-Fix'],
+    ['dropped', 'Dropped & Harm'],
+  ]);
+  assert.deepEqual(plain(CT.route('selfheals', null, '', { list: 'docs', ids: ['selfheals'] })), { dest: 'selfheals', sub: 'docs' });
+  assert.deepEqual(plain(CT.route('selfheals', 'entries', '', { list: 'docs', ids: ['selfheals'] })), { dest: 'selfheals', sub: 'entries' });
+  assert.deepEqual(plain(CT.route('selfheals', null, '', { ids: ['selfheals'] })), { dest: 'selfheals', sub: 'areas' });
+  assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&list=docs&project=sample', 'selfheals', 'docs'),
+    'https://dash.test/index.html?tab=selfheals&project=sample&view=docs');
+  assert.equal(CT.addressOf('https://dash.test/index.html?tab=selfheals&list=docs', 'live', 'active'),
+    'https://dash.test/index.html?tab=overview&view=active');
+
+  const declined = {
+    heals: [
+      {
+        repo: 'sample',
+        entries: [{ id: 'a1', area: 'area:board' }, { id: 'a2', area: 'area:board' }, { id: 'a3', area: 'area:engine' }],
+        docs: { entries: [{ id: 'd1' }, { id: 'd2' }] },
+        dropped: [{ id: 'x1', dropped: { why: 'harm', time: '2026-12-16T00:00:00Z' } }],
+        check: { state: 'running' },
+      },
+      {
+        repo: 'other',
+        entries: [{ id: 'b1', area: 'area:board' }],
+        docs: { entries: [] },
+        dropped: [{ id: 'y1', dropped: { why: 'expired', time: '2026-12-15T00:00:00Z' } }, { id: 'y2', dropped: { why: 'fixed', time: '2026-12-15T00:00:00Z' } }],
+        check: { state: 'done' },
+      },
+    ],
+  };
+  const allFigs = CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: null });
+  assert.deepEqual(plain(allFigs), { areas: '3', entries: '4', docs: '2', tools: 'LIVE', dropped: '3' });
+  const oneFigs = CT.subFigures('selfheals', { count: () => '1', read: (id) => (id === 'declined' ? declined : null), one: 'other' });
+  assert.deepEqual(plain(oneFigs), { areas: '1', entries: '1', docs: '0', dropped: '2' });
+  assert.deepEqual(plain(CT.subFigures('selfheals', { count: () => null, read: () => ({}), one: null })), {});
+});

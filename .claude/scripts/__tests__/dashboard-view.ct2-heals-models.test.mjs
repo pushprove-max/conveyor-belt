@@ -70,7 +70,7 @@ test('Self-heals: Fix comments names the chosen fixer, and both runs say no esti
   d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], check: null, fix: null,
     fixable: { ids: ['h1'], estimate: 0.1 }, stepModels: DEFAULTS, settings: HEALS, docs: { areas: [], entries: [] }, dropped: [],
     entries: [{ repo: 'sample', id: 'h1', area: 'area:board', effect: 'cleanup', why: 'w', time: at, finding: '[P3] src/a.js:4 the comment says x' }]}];
-  const w = v2({ query: '?tab=selfheals' });
+  const w = v2({ query: '?tab=selfheals&view=tools' });
   deliver(w, d);
   const fix = () => w.document.querySelector('.sh-fixrun-btn'), chk = () => w.document.querySelector('.sh-check-btn');
   assert.equal(fix().textContent, 'Fix comments with Fable');

@@ -16,7 +16,7 @@ const AT = new Date(T0 - 86400000).toISOString();
 const ENTRY = (id, effect) => ({ repo: 'sample', id, area: 'area:board', effect, why: 'w', time: AT, finding: `[P1] src/${id}.js:4 the ${id} row lags` });
 // The page with the three entries, or page w given a new snapshot of them; bug1: what bug1 carries more (a check mark);
 // now: the snapshot's time.
-function show(w = v2({ query: '?tab=selfheals' }), bug1 = {}, now = T0) {
+function show(w = v2({ query: '?tab=selfheals&view=entries' }), bug1 = {}, now = T0) {
   const d = full(now);
   d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
     entries: [{ ...ENTRY('bug1', 'harm'), ...bug1 }, ENTRY('bug2', 'harm'), ENTRY('cln', 'cleanup')], docs: { areas: [], entries: [] }, dropped: [] }];
@@ -49,7 +49,7 @@ test('Real bug row: Queue harm card sends heals harm <id> on its second click on
   queue(rows(w).get('bug1')).click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['harm', 'bug1'], repo: 'sample' }]]);
-  assert.equal(w.document.querySelector('.sh-entries .sh-note').textContent, 'Moved up to harm: sent to main');
+  assert.equal(w.document.querySelector('#panel-selfheals .sh-note').textContent, 'Moved up to harm: sent to main');
 });
 
 // Bug it catches (review E1): a refresh between the two clicks that puts a check chip before the button (Check which
@@ -281,7 +281,7 @@ test('Docs sheet: asks heals docs --count and shows the multi-card count on the 
 // Bug it catches: Add gave the focus to the new check box with the drawer left where it was (preventScroll), so after a
 // scroll down the list of other areas the focused check box, above that list, was out of view.
 test('Batch sheet: Add focuses the added entry\'s check box with the drawer scrolled to it', async () => {
-  const w = show(undefined, { area: 'area:engine' }), doc = w.document;
+  const w = show(v2({ query: '?tab=selfheals&view=areas' }), { area: 'area:engine' }), doc = w.document;
   doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click();
   await settle();
   doc.querySelector('.sh-sheet [data-act="sheet-more"]').click();

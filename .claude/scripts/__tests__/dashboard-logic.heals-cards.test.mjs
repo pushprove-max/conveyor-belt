@@ -153,3 +153,30 @@ test('droppedPage: sorts newest first without mutating input, puts missing times
   const empty = droppedPage(null);
   assert.deepEqual({ ...empty, items: [...empty.items] }, { items: [], total: 0, shown: 0, remaining: 0, next: 0 });
 });
+
+const { isStuckHarm, sortHarms, filterDropped, splitAreas } = parts['heals-cards']();
+// Bug it catches (#3667): Dropped & Harm failed to promote stuck harm cards (blocked / no record) above in-flight or
+// expired-relisted harm cards, or filterDropped / splitAreas misclassified reasons, search queries or thresholds.
+test('isStuckHarm, sortHarms, filterDropped and splitAreas: stuck harm first, filtered history, ready vs below split', () => {
+  const mkH = (id, state, time, again = true) => ({ repo: 'sample', id, dropped: { why: 'harm', state, time }, again });
+  const fly = mkH('fly', 'in flight', '2026-12-17T10:00:00Z');
+  const blk = mkH('blk', 'blocked', '2026-12-15T10:00:00Z');
+  const nor = mkH('nor', 'no record', '2026-12-16T10:00:00Z');
+  const rel = mkH('rel', 'blocked', '2026-12-17T11:00:00Z', false);
+  assert.deepEqual([fly, blk, nor, rel].map(isStuckHarm), [false, true, true, false]);
+  assert.deepEqual(sortHarms([fly, blk, rel, nor]).map((e) => e.id), ['nor', 'blk', 'rel', 'fly']);
+
+  const gone = [
+    { repo: 'sample', id: 'g1', issue: 42, card: 'c-42', finding: 'src/a.js:1 lags', dropped: { why: 'harm', time: '2026-12-16T00:00:00Z' } },
+    { repo: 'sample', id: 'g2', issue: 99, card: 'c-99', finding: 'src/b.js:2 fixed', dropped: { why: 'fixed', time: '2026-12-16T00:00:00Z' } },
+    { repo: 'sample', id: 'g3', issue: 0, card: 'c-0', finding: 'src/c.js:3 old', dropped: { why: 'expired', time: '2026-12-16T00:00:00Z' } },
+  ];
+  assert.deepEqual(filterDropped(gone, { why: 'fixed' }).map((e) => e.id), ['g2']);
+  assert.deepEqual(filterDropped(gone, { q: '#42' }).map((e) => e.id), ['g1']);
+  assert.deepEqual(filterDropped(gone, { q: 'c-0', why: 'expired' }).map((e) => e.id), ['g3']);
+  assert.deepEqual(filterDropped(gone, { q: 'c-0', why: 'fixed' }).map((e) => e.id), []);
+
+  const sp = splitAreas([{ area: 'big', rs: Array(10).fill(1) }, { area: 'small', rs: Array(9).fill(1) }], 10);
+  assert.deepEqual([...sp.ready.map((a) => a.area)], ['big']);
+  assert.deepEqual([...sp.below.map((a) => a.area)], ['small']);
+});

@@ -610,7 +610,7 @@ test('at 1440px a long path in a Health row breaks onto more lines inside the pa
 // line (.declined-line), code span and place (.sh-at) ran past the panel.
 test('at 1440px a long path in a Self-heals row breaks onto more lines inside the panel', () => {
   const finding = `[P2] ${LONG_SH}:170 \`${LONG_SH}\` misses a card. Proof: ${LONG_SH}:170 reads the list first`;
-  const w = v2({ width: 1440, query: '?tab=selfheals' }), d = full();
+  const w = v2({ width: 1440, query: '?tab=selfheals&view=entries' }), d = full();
   d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
     entries: [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', id: 'h0000000000a1', card: 'c3-a1', issue: 63, url: null,
       from: 'review', seen: null, sightings: null, time: null, area: 'area:board', effect: 'self-heals', why: 'w', heal: 'again', finding }],
