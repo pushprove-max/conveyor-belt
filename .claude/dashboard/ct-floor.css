@@ -106,7 +106,7 @@
 .b3-bk { font-size: var(--fs-b3why); font-weight: 650; line-height: 1.2; color: var(--b3-warn); text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
 .b3-rd { width: calc(var(--u) * .78); height: calc(var(--u) * .78); display: flex; align-items: center; justify-content: center; border-radius: 50%;
   font-size: var(--fs-b3rd); font-weight: 800; line-height: 1; color: var(--b3-bg); background: var(--b3-warn); box-shadow: 0 0 8px rgba(243, 196, 108, .55); }
-.b3-bk.off, .b3-rd.off { display: none; }
+.b3-bk.off { display: none; }
 .b3-mk { font-size: var(--fs-b3mk); font-weight: 800; line-height: 1; opacity: 0; text-shadow: 0 1px 6px rgba(0, 0, 0, .55); }
 .b3-mk.done { opacity: 1; color: var(--b3-mk-done); } .b3-mk.skipped { opacity: 1; color: var(--b3-mk-skipped); } .b3-mk.failed { opacity: 1; color: var(--b3-white); }
 .b3-bh { font-size: var(--fs-b3bh); display: flex; align-items: center; gap: .8em; }
@@ -116,8 +116,6 @@
 .b3-bc { width: calc(var(--ub) * 12.6); height: calc(var(--ub) * 1.95); padding: 0 calc(var(--ub) * .55); display: flex; flex-direction: column; justify-content: center; border-radius: calc(var(--ub) * .42);
   border: 1px solid transparent; }
 .b3-bc.hot { background: rgba(30, 36, 48, .8); }
-/* A card not in a bay's first three has a tag but no place on the floor: it takes no room. */
-.b3-bc.off { display: none; }
 .b3-t { display: flex; gap: calc(var(--ub) * .4); font-size: var(--fs-b3t); font-weight: 600; }
 .b3-t b { color: var(--b3-muted); font-weight: 700; }
 .b3-t span, .b3-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
