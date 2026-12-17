@@ -44,6 +44,7 @@ Test seams: CONVEYOR_STREAM_DEAD, CONVEYOR_STREAM_TICK and CONVEYOR_STREAM_BACKO
 import calendar
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import select
@@ -55,6 +56,16 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_hostcache():
+    spec = importlib.util.spec_from_file_location('dashboard_hostcache', os.path.join(HERE, 'dashboard_hostcache.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOSTCACHE = _load_hostcache()
 DEAD = float(os.environ.get('CONVEYOR_STREAM_DEAD') or 30)
 TICK = float(os.environ.get('CONVEYOR_STREAM_TICK') or 10)
 BACKOFF = float(os.environ.get('CONVEYOR_STREAM_BACKOFF') or 1)
@@ -190,21 +201,38 @@ def every_of(ev):
     return every if isinstance(every, (int, float)) and not isinstance(every, bool) and 0 < every < 86400 else None
 
 
+_CONFIG_CACHE = HOSTCACHE.StatCache(limit=64)
+
+
+def _copy_config(pair):
+    cfg = pair[0]
+    return (cfg[0], cfg[1], list(cfg[2]), cfg[3], cfg[4]), pair[1]
+
+
 def config(main):
     """(host, the steered record's main, [(repo, main)], ssh target or None, the checkout whose conveyor.sh runs), or
     (host or None, reason naming the field that is wrong) when it cannot be read: as hostfile.sh, the one reader of
     the host file, gives it for the checkout main. On one machine there is no target, and the Board's own copy of
-    Conveyor runs here."""
-    try:
-        run = subprocess.run(['bash', os.path.join(HERE, 'hostfile.sh'), main], capture_output=True, text=True, timeout=30)
-        got = json.loads(run.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return None, 'conveyor/host.json could not be read: %s' % e
-    if not isinstance(got, dict):
-        return None, 'conveyor/host.json could not be read'
-    if run.returncode != 0 or got.get('error') is not None:
-        return got.get('host'), got.get('error') or 'conveyor/host.json could not be read'
-    return (got['host'], got['main'], [(r['repo'], r['main']) for r in got['records']], got['target'], got['engine']), None
+    Conveyor runs here. Successful reads are cached by host file stat signatures."""
+    def load():
+        try:
+            run = subprocess.run(['bash', os.path.join(HERE, 'hostfile.sh'), main], capture_output=True, text=True, timeout=30, check=False)
+            got = json.loads(run.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            return False, (None, f'conveyor/host.json could not be read: {e}')
+        if not isinstance(got, dict):
+            return False, (None, 'conveyor/host.json could not be read')
+        if run.returncode != 0 or got.get('error') is not None:
+            return False, (got.get('host'), got.get('error') or 'conveyor/host.json could not be read')
+        if not isinstance(got.get('records'), list):
+            return False, (got.get('host'), 'conveyor/host.json could not be read')
+        try:
+            recs = tuple((r['repo'], r['main']) for r in got['records'])
+            return True, ((got['host'], got['main'], recs, got['target'], got['engine']), None)
+        except (KeyError, TypeError) as e:
+            return False, (got.get('host'), f'conveyor/host.json could not be read: {e}')
+
+    return _CONFIG_CACHE.get_or_load(lambda: HOSTCACHE.host_cache_key(main, HERE), lambda k: k[:3], load, _copy_config)
 
 
 FIGURES = ('tokens', 'usd', 'usdKnown', 'notPriced', 'reading')   # a live card's figures: its counts, and whether its usage is read yet

@@ -111,6 +111,7 @@ import gzip
 import hashlib
 import hmac
 import http.server
+import importlib.util
 import io
 import ipaddress
 import json
@@ -143,6 +144,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def run_part(path):
     with open(path, encoding='utf-8') as f:
         exec(compile(f.read(), path, 'exec'), globals())
+
+
+def _load_hostcache():
+    spec = importlib.util.spec_from_file_location('dashboard_hostcache', os.path.join(HERE, 'dashboard_hostcache.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOSTCACHE = _load_hostcache()
 
 
 run_part(os.path.join(HERE, 'dashboard_server_base.py'))

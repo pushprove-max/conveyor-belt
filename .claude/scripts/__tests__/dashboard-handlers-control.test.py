@@ -5,7 +5,9 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -352,6 +354,271 @@ class DashSubprocessEnv(unittest.TestCase):
                 fallback = h.ds.dash_env(h.OUT)
             self.assertNotIn('CONVEYOR_MAIN', fallback)
             self.assertEqual(fallback.get('CONVEYOR_DASHBOARD_DIR'), h.OUT)
+
+
+class HostStatCache(unittest.TestCase):
+    def _tmp(self):
+        d = os.path.realpath(tempfile.mkdtemp(prefix='hostcache-'))
+        self.addCleanup(shutil.rmtree, d, True)
+        return d
+
+    @staticmethod
+    def _write_json(path, data, atomic=False):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        text = json.dumps(data)
+        if atomic:
+            tmp = f'{path}.tmp'
+            Path(tmp).write_text(text)
+            os.replace(tmp, path)
+        else:
+            Path(path).write_text(text)
+
+    @staticmethod
+    def _cfg(host, main_path):
+        return {'host': host, 'ssh': f'u@{host}', 'main': main_path, 'records': [{'repo': 'p1', 'main': main_path}]}
+
+    def test_board_main_stat_cache_hits_invalidates_and_recovers_from_errors(self):
+        # Bug it catches (#3649): board_main() spawned git rev-parse on every call when CONVEYOR_MAIN was unset,
+        # cached stale results across .git deletion/recreation, or cached transient git errors.
+        base = self._tmp()
+        repo = os.path.join(base, 'repo')
+        scripts = os.path.join(repo, '.claude', 'scripts')
+        os.makedirs(scripts)
+        real_run = subprocess.run
+        real_run(['git', 'init', '-q', repo], check=True)
+        git_calls = [0]
+
+        def spy_run(argv, *args, **kwargs):
+            if argv[:1] == ['git']:
+                git_calls[0] += 1
+            return real_run(argv, *args, **kwargs)
+
+        h.ds._BOARD_MAIN_CACHE.clear()
+        with patch.dict(os.environ, {}, clear=False), patch.object(h.ds, 'HERE', scripts):
+            os.environ.pop('CONVEYOR_MAIN', None)
+            with patch.object(h.ds.subprocess, 'run', side_effect=subprocess.TimeoutExpired(['git'], 10)), \
+                    self.assertRaises(ValueError):
+                h.ds.board_main()
+
+            barrier = threading.Barrier(6)
+
+            def worker():
+                barrier.wait(5)
+                return h.ds.board_main()
+
+            with patch.object(h.ds.subprocess, 'run', side_effect=spy_run):
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    results = [f.result(timeout=5) for f in [pool.submit(worker) for _ in range(6)]]
+                self.assertEqual(results, [repo] * 6)
+                self.assertEqual(git_calls[0], 1, 'concurrent cold board_main() spawned git more than once')
+
+                self.assertEqual(h.ds.board_main(), repo)
+                self.assertEqual(git_calls[0], 1)
+                with patch.dict(os.environ, {'CONVEYOR_MAIN': '/override/main'}):
+                    self.assertEqual(h.ds.board_main(), '/override/main')
+                self.assertEqual(h.ds.board_main(), repo)
+                self.assertEqual(git_calls[0], 1)
+
+                shutil.rmtree(os.path.join(repo, '.git'))
+                with self.assertRaises(ValueError):
+                    h.ds.board_main()
+                self.assertEqual(git_calls[0], 2)
+                real_run(['git', 'init', '-q', repo], check=True)
+                self.assertEqual(h.ds.board_main(), repo)
+                self.assertEqual(git_calls[0], 3)
+
+    def test_read_host_file_stat_cache_hot_reload_and_copy_isolation(self):
+        # Bug it catches (#3649): read_host_file() spawned hostfile.sh on unchanged files, shared mutable dicts
+        # across callers, or served stale host configs after in-place edits, atomic replacement, or deletion.
+        base = self._tmp()
+        main = os.path.join(base, 'main')
+        xdg = os.path.join(base, 'xdg')
+        repo_cfg = os.path.join(main, 'conveyor', 'host.json')
+        self._write_json(repo_cfg, self._cfg('box-a', '/srv/a'))
+
+        real_run = subprocess.run
+        spawns = [0]
+
+        def spy_run(argv, *args, **kwargs):
+            if len(argv) >= 2 and argv[1].endswith('/hostfile.sh'):
+                spawns[0] += 1
+            return real_run(argv, *args, **kwargs)
+
+        h.ds._HOST_CACHE.clear()
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': xdg, 'HOME': base}), \
+                patch.object(h.ds.subprocess, 'run', side_effect=spy_run):
+            first = h.ds.read_host_file(main)
+            self.assertEqual(first['host'], 'box-a')
+            self.assertEqual(spawns[0], 1)
+
+            first['host'] = 'corrupted'
+            first['records'][0]['repo'] = 'corrupted'
+            first['records'].append({'repo': 'extra', 'main': '/x'})
+            second = h.ds.read_host_file(main)
+            self.assertEqual(spawns[0], 1, 'unchanged host file re-spawned hostfile.sh')
+            self.assertEqual(second['host'], 'box-a')
+            self.assertEqual(second['records'], [{'repo': 'p1', 'main': '/srv/a'}])
+
+            self._write_json(repo_cfg, self._cfg('box-edited', '/srv/edited'))
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'box-edited')
+            self.assertEqual(spawns[0], 2)
+
+            self._write_json(repo_cfg, self._cfg('box-replaced', '/srv/rep'), atomic=True)
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'box-replaced')
+            self.assertEqual(spawns[0], 3)
+
+            os.unlink(repo_cfg)
+            with self.assertRaises(ValueError):
+                h.ds.read_host_file(main)
+            with self.assertRaises(ValueError):
+                h.ds.read_host_file(main)
+            self.assertEqual(spawns[0], 5, 'missing-file error was cached')
+            self._write_json(repo_cfg, self._cfg('box-back', '/srv/back'))
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'box-back')
+            self.assertEqual(spawns[0], 6)
+
+    def test_read_host_file_xdg_override_and_env_changes(self):
+        # Bug it catches (#3649): cached repo host config hid newly created XDG overrides, retained removed overrides,
+        # or ignored XDG_CONFIG_HOME and HOME environment changes.
+        base = self._tmp()
+        main = os.path.join(base, 'main')
+        xdg1, xdg2 = os.path.join(base, 'xdg1'), os.path.join(base, 'xdg2')
+        home1, home2 = os.path.join(base, 'home1'), os.path.join(base, 'home2')
+        repo_cfg = os.path.join(main, 'conveyor', 'host.json')
+        xdg1_cfg = os.path.join(xdg1, 'conveyor', 'host.json')
+        xdg2_cfg = os.path.join(xdg2, 'conveyor', 'host.json')
+        home2_cfg = os.path.join(home2, '.config', 'conveyor', 'host.json')
+        self._write_json(repo_cfg, self._cfg('repo-host', '/srv/r'))
+
+        real_run = subprocess.run
+        spawns = [0]
+
+        def spy_run(argv, *args, **kwargs):
+            if len(argv) >= 2 and argv[1].endswith('/hostfile.sh'):
+                spawns[0] += 1
+            return real_run(argv, *args, **kwargs)
+
+        h.ds._HOST_CACHE.clear()
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': xdg1, 'HOME': home1}), \
+                patch.object(h.ds.subprocess, 'run', side_effect=spy_run):
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'repo-host')
+            self.assertEqual(spawns[0], 1)
+
+            self._write_json(xdg1_cfg, self._cfg('xdg-one', '/srv/x1'))
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'xdg-one')
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'xdg-one')
+            self.assertEqual(spawns[0], 2)
+
+            os.unlink(xdg1_cfg)
+            self.assertEqual(h.ds.read_host_file(main)['host'], 'repo-host')
+            self.assertEqual(spawns[0], 3)
+
+            self._write_json(xdg2_cfg, self._cfg('xdg-two', '/srv/x2'))
+            with patch.dict(os.environ, {'XDG_CONFIG_HOME': xdg2}):
+                self.assertEqual(h.ds.read_host_file(main)['host'], 'xdg-two')
+                self.assertEqual(spawns[0], 4)
+
+            self._write_json(home2_cfg, self._cfg('home-two', '/srv/h2'))
+            with patch.dict(os.environ, {'HOME': home2}):
+                os.environ.pop('XDG_CONFIG_HOME', None)
+                self.assertEqual(h.ds.read_host_file(main)['host'], 'home-two')
+                self.assertEqual(spawns[0], 5)
+
+    def test_read_host_file_concurrent_lookups_and_toctou(self):
+        # Bug it catches (#3649): concurrent cold read_host_file() lookups raced or stampeded hostfile.sh, or cached
+        # a stale answer when the host file was replaced mid-read.
+        base = self._tmp()
+        main = os.path.join(base, 'main')
+        xdg = os.path.join(base, 'xdg')
+        repo_cfg = os.path.join(main, 'conveyor', 'host.json')
+        self._write_json(repo_cfg, self._cfg('box-conc', '/srv/c'))
+
+        real_run = subprocess.run
+        spawns = [0]
+
+        def spy_run(argv, *args, **kwargs):
+            spawns[0] += 1
+            return real_run(argv, *args, **kwargs)
+
+        h.ds._HOST_CACHE.clear()
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': xdg, 'HOME': base}):
+            barrier = threading.Barrier(8)
+
+            def worker(idx):
+                barrier.wait(5)
+                got = h.ds.read_host_file(main)
+                snap = (got['host'], list(got['records']))
+                got['host'] = f'mut-{idx}'
+                got['records'].append({'repo': f'bad-{idx}', 'main': '/bad'})
+                return snap
+
+            with patch.object(h.ds.subprocess, 'run', side_effect=spy_run), \
+                    ThreadPoolExecutor(max_workers=8) as pool:
+                seen = [f.result(timeout=5) for f in [pool.submit(worker, i) for i in range(8)]]
+            self.assertEqual(seen, [('box-conc', [{'repo': 'p1', 'main': '/srv/c'}])] * 8)
+            self.assertEqual(spawns[0], 1, 'concurrent cold read_host_file() spawned hostfile.sh more than once')
+
+            h.ds._HOST_CACHE.clear()
+            mid_done = [False]
+
+            def toctou_run(argv, *args, **kwargs):
+                res = real_run(argv, *args, **kwargs)
+                if not mid_done[0]:
+                    mid_done[0] = True
+                    self._write_json(repo_cfg, self._cfg('box-newer', '/srv/new'), atomic=True)
+                return res
+
+            with patch.object(h.ds.subprocess, 'run', side_effect=toctou_run):
+                self.assertEqual(h.ds.read_host_file(main)['host'], 'box-conc')
+                self.assertEqual(h.ds.read_host_file(main)['host'], 'box-newer')
+
+    def test_read_host_file_failed_read_recovery(self):
+        # Bug it catches (#3649): transient subprocess errors, invalid host.json content, or chmod-unreadable files
+        # were cached or masked by a prior cached entry instead of failing immediately and recovering on fix.
+        base = self._tmp()
+        main = os.path.join(base, 'main')
+        xdg = os.path.join(base, 'xdg')
+        repo_cfg = os.path.join(main, 'conveyor', 'host.json')
+        self._write_json(repo_cfg, self._cfg('box-ok', '/srv/ok'))
+
+        real_run = subprocess.run
+        spawns = [0]
+
+        def spy_run(argv, *args, **kwargs):
+            spawns[0] += 1
+            return real_run(argv, *args, **kwargs)
+
+        h.ds._HOST_CACHE.clear()
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': xdg, 'HOME': base}):
+            with patch.object(h.ds.subprocess, 'run', side_effect=subprocess.TimeoutExpired(['bash'], 30)), \
+                    self.assertRaises(ValueError):
+                h.ds.read_host_file(main)
+
+            with patch.object(h.ds.subprocess, 'run', side_effect=spy_run):
+                self.assertEqual(h.ds.read_host_file(main)['host'], 'box-ok')
+                self.assertEqual(spawns[0], 1)
+
+                Path(repo_cfg).write_text('{not-json')
+                with self.assertRaises(ValueError):
+                    h.ds.read_host_file(main)
+                with self.assertRaises(ValueError):
+                    h.ds.read_host_file(main)
+                self.assertEqual(spawns[0], 3, 'invalid host.json error was cached')
+
+                self._write_json(repo_cfg, self._cfg('box-ok', '/srv/ok'))
+                self.assertEqual(h.ds.read_host_file(main)['host'], 'box-ok')
+                self.assertEqual(spawns[0], 4)
+
+                if os.geteuid() != 0:
+                    os.chmod(repo_cfg, 0o000)
+                    try:
+                        with self.assertRaises(ValueError):
+                            h.ds.read_host_file(main)
+                        self.assertEqual(spawns[0], 5)
+                    finally:
+                        os.chmod(repo_cfg, 0o644)
+                    self.assertEqual(h.ds.read_host_file(main)['host'], 'box-ok')
+                    self.assertEqual(spawns[0], 6)
 
 
 if __name__ == '__main__':
