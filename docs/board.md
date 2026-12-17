@@ -639,9 +639,6 @@ not count, as the new version reads it again as it loads. While you use the page
 example when you clear a text field (other than the release notes box) and move focus off it, or when you go to another
 browser tab. For the release notes box, clearing the text keeps waiting until you click **Save and check** or
 **Cancel** (or go to another browser tab). Click **Reload** to load the new version at once when nothing is lost.
-When the Mockup lab shows a text that the browser tab could not store, the page does not load the new version by
-itself, also when you go to another browser tab. A click on **Reload** then says that a reload loses those texts,
-and a second click loads the new version.
 While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
 request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.
@@ -1060,7 +1057,7 @@ The drawer stays open to show progress and findings. The start message clears wh
 or a later one for the same plan.
 Below the document title, you can see who is reviewing the plan, check the elapsed time or click **Stop review**.
 When the review ends, the document and the review button show how many findings are still open out of the total.
-**Stale** means you need a new review. If the review failed or stopped, the document shows the reason.
+**Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale. If the review failed or stopped, the document shows the reason.
 Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
@@ -1172,7 +1169,7 @@ When the data does not come, they say why.
 
 ## Needs you
 
-Through `POST /control`, you can retry a card from scratch, set a retry limit of $1 to $10,000,
+Through `POST /control`, you can retry a card from scratch, raise an issue's dollar limit ($1 to $10,000) and retry it,
 or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
 If the comment fails, the card stays put. A note or a written decision can have up to 500 characters on one line.
 A number alone selects an option. Send it with `--asked` and the time of the question.
@@ -1862,7 +1859,7 @@ one control, and the value in force is the selected part.
      track of each card of the project shows five steps, with no Test step, unless its Test step failed or is in work.
      **Skip Test step at 1 card at once** is Off by default. On (`teststep=solo`), Conveyor skips the card's own tests
      while Cards at once lets only one card run. Hidden tests still run. When the limit rises, the Test step runs again.
-     On the belt, a card whose Test step ran no test (either of these rules) shows the
+     On the belt, a card whose Test step is skipped under either rule shows the
      Test step as skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and fix
      sessions still run their own tests. Conveyor refuses **Run the Test step** Off while Run tests in the Test step only is
      on, and it refuses **Skip Test step at 1 card at once** On while Run tests in the Test step only is on. So
@@ -3035,8 +3032,8 @@ counted landed patterns have the state "Lower after", as "Lower after: X of Y co
 
 Pick the commits to scan in **Scan**:
 
-- **Incremental**: the commits since the last **All commits** or **Incremental** scan, or all commits when no such
-  scan ran yet.
+- **Incremental**: the commits since the saved watermark commit, or all commits when no watermark commit is saved or
+  that commit is missing from the checkout.
 - **Last 30d**: the commits of the last 30 days.
 - **All commits**: the whole history.
 - **Area / file**: the whole history of one path. Type the path, such as `src/`.
@@ -3097,9 +3094,9 @@ a proposed pattern in four ways:
 
 - The file that the pattern targets is no longer in the project.
 - The scan gives a line `GONE: <pattern id> | <reason>` for it.
-- An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with the source **Commits + Self-heals**, does not find it
+- An **All commits** scan, or an **Incremental** scan when no watermark commit is saved or that commit is missing from the checkout, with the source **Commits + Self-heals**, does not find it
   again, and no scan found it in the 14 days before. The reason is "not found again by the scan of <date>".
-- An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with any source, does not find it again
+- An **All commits** scan, or an **Incremental** scan when no watermark commit is saved or that commit is missing from the checkout, with any source, does not find it again
   with a card it can read, and the scan's prompt named it as a known pattern. The reason is "the newest scan did not find it again".
 
 A scan does not close a pattern that it also finds again. The pattern stays proposed, also when the scan gives a `GONE`
@@ -3108,8 +3105,9 @@ line for it or its target file is gone.
 A later scan that finds the pattern again proposes it again. Under the drawer of the scan, the fold **Closed patterns
 (N)** lists all the closed patterns of all scans, the newest first. The fold is closed at the start. When you open it, it
 stays open when the page shows new data. It does not show when no pattern is closed. Each row shows the pattern's id, its tier and severity, its summary, and "Closed <date>:
-<reason>". A row has no checkbox and no button. A dismissed pattern stays in its tier with its reason, and a landed
-pattern stays in the list of landed patterns.
+<reason>". A row has no checkbox and no button. A dismissed pattern stays in its tier with its reason while the
+newest scan gives it, and moves to **Earlier patterns** when the newest scan omits it. A landed pattern stays in the
+list of landed patterns.
 
 Above it, the fold **Earlier patterns (N)** lists each proposed, filed or dismissed pattern of an earlier scan that the
 newest scan does not give, the newest first. Each row shows the pattern's id, its tier, severity and status, its

@@ -3182,7 +3182,8 @@ twice or has no value, or when a value is not one of these:
 - `--since`: `all`, `<N>d` (the last N days, N from 1 to 3650), or a SHA or tag of a commit. A branch name is
   refused. The record keeps the SHA that a tag or a `--diff` side names when you ask, and the scan reads main as it
   was then, also when it waits in the queue. With no `--since` and no
-  `--diff`, the scan starts at the `watermarkSha` of the patterns store, below, or at `all` when it has none.
+  `--diff`, the scan starts at the `watermarkSha` of the patterns store, below, or at `all` when the store has none or
+  that commit is missing from the checkout.
 - `--diff`: `<base>..<head>`, or one `<sha>`, of the characters `A-Z a-z 0-9 _ . / ^ ~ : -`, not starting with `-`,
   each side a commit. It cannot go with `--since`.
 - `--area`: a path of main. The scan reads only the commits and lines of that path.
@@ -3284,12 +3285,13 @@ the project" (one line, at most 200 characters) and `closedAt` is the time. Then
 does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. A scan
 sets `writtenAt` to its time on each pattern it writes. A proposed pattern that has no `writtenAt` gets the end time
 of the newest done scan that gave it, or the time of the scan when no scan record gives it. Then, after a history scan
-with no `--diff`, no `--area`, the whole history (`--since all`, or no `--since` when the store has no `watermarkSha`) and `source` set to `both` (a record with `--source commits`, `--source selfheals`, or no
+with no `--diff`, no `--area`, the whole history (`--since all`, or no `--since` when the store has no `watermarkSha`
+or that commit is missing from the checkout) and `source` set to `both` (a record with `--source commits`, `--source selfheals`, or no
 `source` field closes none), whose reply has no part that the scan cannot read
 (such as a comment), a proposed pattern that the scan does not give
 again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>".
 Last, after a done scan with no `--diff` and no `--area` that reads the whole history (`--since all`, or no `--since`
-when the store has no `watermarkSha`), of any source, a proposed pattern that the scan's prompt named as
+when the store has no `watermarkSha` or that commit is missing from the checkout), of any source, a proposed pattern that the scan's prompt named as
 known and that the scan does not give again, with a card the scan can read, also becomes `closed`, with the reason
 "the newest scan did not find it again". The store
 keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and

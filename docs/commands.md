@@ -650,7 +650,7 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
-  that reads the whole history (`--since all`, or no `--since` when no scan has set the store's `watermarkSha` yet) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
+  that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan or a pattern scan (use `testaction suite-plan stop <id>` or `testaction pattern-scan stop <id>` for those;

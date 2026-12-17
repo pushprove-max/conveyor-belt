@@ -349,7 +349,7 @@
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
         // A card the snapshot reader added from the card records (fromRecords: in no full build yet) has no model or
         // cost yet: the next snapshot gives them. A step with no model says what it does (BELT_RULES.idleWords). A
-        // card whose test was skipped (BELT_RULES.testSkippedNow) ran no test.
+        // card whose test was skipped (BELT_RULES.testSkippedNow) skipped its own tests (under teststep=solo, hidden tests still run).
         const t = c.track && typeof c.track === 'object' ? c.track : null;
         const skipped = window.BELT_RULES.testSkippedNow(c);
         const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model, c.repo)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || window.BELT_RULES.idleWords(c);
@@ -381,7 +381,7 @@
           tile.hidden = tok === null;
           if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }
         }
-        // Its Test step that ran no test stays drawn, skipped as the track gives it, with the rule Skip the Test step on too.
+        // Its skipped Test step stays drawn as the track gives it, with the rule Skip the Test step on too.
         track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);
         // The card's buttons after its track on its line (cardActs), drawn again only when which of them apply changed, so a button
         // armed by its first press stays armed through a refresh of the card's figures.
