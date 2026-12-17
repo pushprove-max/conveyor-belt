@@ -76,3 +76,88 @@ t_planneederror() {
     card c7 7'
   grep -q "^build: .*could not read the issue.s size" "$T/$CASE/run.out" || fail "build allowed edits without a size: $(tail "$T/$CASE/run.out")"
 }
+
+# Bug it catches: planneed() returned 0 for small code issues, skipped retry overrides on small docs or issue 0, or
+# planbrief() omitted ## Reuse guidance from the pre-edit plan brief.
+t_planneedgroups() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the default pack loaded
+  fx_in 'cd "$R" || exit 1
+    sc=$(jq -cn "{number:10,title:\"Fix parser\",body:\"Change src/a.sh.\",labels:[]}")
+    sdl=$(jq -cn "{number:11,title:\"Update guide\",body:\"Clarify setup.\",labels:[{name:\"documentation\"}]}")
+    sdf=$(jq -cn "{number:12,title:\"Update docs\",body:\"Update docs/guide.md and README.md.\",labels:[]}")
+    md=$(jq -cn "{number:13,title:\"Big docs\",body:(\"Update docs/guide.md.\n\" + (\"x\" * 3200)),labels:[{name:\"documentation\"}]}")
+    [ "$(cardgroup "$sc")" = "small code" ] && [ "$(planneed "$sc" 10 "" c10)" = 1 ] || exit 11
+    [ "$(cardgroup "$sdl")" = "small docs" ] && [ "$(planneed "$sdl" 11 "" c11)" = 0 ] || exit 12
+    [ "$(cardgroup "$sdf")" = "small docs" ] && [ "$(planneed "$sdf" 12 "" c12)" = 0 ] || exit 13
+    [ "$(planneed "$sdl" 11 c-prev c11)" = 1 ] || exit 14
+    echo "{\"card\":\"c-old\",\"issue\":12,\"step\":\"blocked\",\"time\":\"2026-01-01T00:00:00Z\"}" >> "$ST/retried.jsonl"
+    [ "$(planneed "$sdf" 12 "" c12)" = 1 ] || exit 15
+    [ "$(cardgroup "$md")" = "medium docs" ] && [ "$(planneed "$md" 13 "" c13)" = 1 ] || exit 16
+    mkdir -p "${TACARDS%/*}"
+    echo "{\"cards\":[{\"id\":\"t1\",\"card\":\"c0t\",\"was\":[\"c0old\"]}]}" > "$TACARDS"
+    [ "$(planneed "$sdl" 0 "" c0t)" = 1 ] || exit 18
+    echo "{\"reds\":[{\"card\":\"c0r\",\"was\":[\"c0rold\"]}]}" > "$MAINRED"
+    [ "$(planneed "$sdl" 0 "" c0r)" = 1 ] || exit 19
+    [ -z "$(planbrief 0 /wt)" ] || exit 20
+    pb=$(planbrief 1 /wt)
+    [[ $pb == *"# Write your plan before you edit"*"/wt.briefs/plan"*"## Cause"*"## Design"*"## Invariants"*"## Reuse"*"existing files and symbols"*"searches"*"## Tests"* ]] || { echo "$pb"; exit 21; }'
+  [ "$RC" = 0 ] || fail "planneed() groups/retries or planbrief() ## Reuse check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  tune '.pipelineFiles = ["conveyor/lib/"]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with pipelineFiles configured
+  fx_in 'cd "$R" || exit 1
+    sp=$(jq -cn "{number:14,title:\"Touch pipeline\",body:\"Update conveyor/lib/modelpick.sh.\",labels:[{name:\"documentation\"}]}")
+    [ "$(cardgroup "$sp")" = "small pipeline" ] && [ "$(planneed "$sp" 14 "" c14)" = 1 ] || exit 17'
+  [ "$RC" = 0 ] || fail "planneed() small pipeline check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: cardbuild() did not wire CONVEYOR_PLAN_REQUIRED=1 and planbrief() (with ## Reuse) to a small code
+# card's first build and bug-card rebuild, or enabled planning on first-try small docs or fix sessions, or dropped the
+# plan file on a resumed build session instead of keeping it.
+t_planbuildwire() {
+  local issues
+  issues=$(jq -cs '
+    .[0].body = "Change src/a.sh." | .[0].labels = [{name: "bug"}] |
+    .[1].body = "Update docs/guide.md." | .[1].labels = [{name: "documentation"}]' \
+    <(issue 7 2026-01-01) <(issue 8 2026-01-01))
+  setup "$issues"
+  # Record each session call's CONVEYOR_PLAN_REQUIRED, whether the plan existed at start, and its prompt.
+  cat > "$STUB/build" <<'EOF'
+n=$(($(cat "$STUB/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STUB/n"
+had=0; [ ! -f "$CONVEYOR_BRIEFS/plan" ] || had=1
+printf '%s %s %s\n' "$n" "${CONVEYOR_PLAN_REQUIRED-unset}" "$had" >> "$STUB/planlog"
+cp "$STUB/brief" "$STUB/brief-$n"
+mkdir -p "$CONVEYOR_BRIEFS" && echo "written-$n" > "$CONVEYOR_BRIEFS/plan"
+EOF
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, through the real card() -> cardbuild() -> builder() path
+  fx_in 'cd "$R" || exit 1
+    buildersandbox() { KEEP=(); }
+    mutsession() { echo "$7"; }
+    checked() { return 0; }
+    cardreview() { go=end; }
+    bugproofed() {
+      if [ -e "$wt.unfixed" ]; then return 0; fi
+      BUGWHY="test did not fail on main"; echo "$BUGWHY" > "$wt.unfixed"; return 1
+    }
+    mkdir -p "$CARDS/c7.briefs" && echo stale > "$CARDS/c7.briefs/plan"
+    card c7 7 || exit 11
+    # Resumed build keeps existing plan file and CONVEYOR_PLAN_REQUIRED=1.
+    echo kept-resume > "$CARDS/c7.briefs/plan"
+    PLANREQ=1 ASKRESUME=s-prev session "$CARDS/c7" "resume prompt" >/dev/null || exit 12
+    # Fix session stays at CONVEYOR_PLAN_REQUIRED=0 even if inherited as 1, and keeps the plan file.
+    echo kept-fix > "$CARDS/c7.briefs/plan"
+    CONVEYOR_PLAN_REQUIRED=1 session "$CARDS/c7" "fix prompt" fix fix >/dev/null || exit 13
+    # First-try small docs build gets CONVEYOR_PLAN_REQUIRED=0 and no plan brief.
+    card c8 8 || exit 14'
+  [ "$RC" = 0 ] || fail "plan build/rebuild/resume/fix wiring failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Calls: 1=c7 first build (req=1, stale removed->had=0), 2=c7 bug rebuild (req=1, fresh try removed->had=0),
+  # 3=c7 resumed build (req=1, kept->had=1), 4=c7 fix session (req=0, kept->had=1), 5=c8 small docs (req=0, had=0).
+  [ "$(cat "$STUB/planlog")" = $'1 1 0\n2 1 0\n3 1 1\n4 0 1\n5 0 0' ] \
+    || fail "unexpected (call, CONVEYOR_PLAN_REQUIRED, had_plan) sequence: $(cat "$STUB/planlog")"
+  grep -qF '# Write your plan before you edit' "$STUB/brief-1" && grep -qF '## Reuse' "$STUB/brief-1" \
+    || fail "small code first build brief missed planbrief or ## Reuse"
+  grep -qF '# Write your plan before you edit' "$STUB/brief-2" && grep -qF '## Reuse' "$STUB/brief-2" \
+    || fail "small code bug rebuild brief missed planbrief or ## Reuse"
+  ! grep -qF '# Write your plan before you edit' "$STUB/brief-5" \
+    || fail "first-try small docs build brief unexpectedly included planbrief"
+}

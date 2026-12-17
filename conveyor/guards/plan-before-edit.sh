@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # PreToolUse hook on Edit|Write|MultiEdit of a card session: plan before edit. With CONVEYOR_PLAN_REQUIRED=1 it refuses
 # each file write until the session has written its design plan to $CONVEYOR_BRIEFS/plan, a Markdown file with a
-# `## Cause` (or `## Design`), a `## Invariants` and a `## Tests` section, each of them holding at least 20 characters
+# `## Cause` (or `## Design`), a `## Invariants`, a `## Reuse` and a `## Tests` section, each of them holding at least 20 characters
 # that are not white space or a placeholder line (one that starts with TODO, TBD, FIXME or XXX, with or without
 # emphasis or code marks, or is only `...`, `<...>`, `[...]` or a fence). Unset, empty or 0, it lets every call
 # through; any other value is refused. It changes no tool list (--tools, --disallowedTools), so the session's prompt
@@ -58,7 +58,7 @@ done <<<"$P64"
 [ -n "$first" ] || exit 0
 [ -n "$PLAN" ] || block "CONVEYOR_PLAN_REQUIRED=1 but CONVEYOR_BRIEFS is not set, so there is no plan file to read."
 
-need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '## Invariants' and a '## Tests' section, each with at least 20 characters of real content (spaces do not count)."
+need="Write your design plan to $PLAN first: a '## Cause' (or '## Design'), a '## Invariants', a '## Reuse' and a '## Tests' section, each with at least 20 characters of real content (spaces do not count)."
 { exec 3< "$PLAN"; } 2>/dev/null || block "there is no plan yet, so $first may not be written. $need"
 # Each check of the plan is made after the open, on what was opened: the descriptor is the file now at the plan's path
 # (p_fdis), which is no link and still resolves to itself. A check before the open would let a link put in the plan's
@@ -71,7 +71,7 @@ exec 3<&-
 # before its opening fence.
 MARKED=$(unfenced 0 '' "$TEXT" 1) || block "$PLAN cannot be read: $(unfenced 0 '' "$TEXT")" "$need"
 
-RE_HEAD='^ {0,3}##?([[:space:]]|$)' RE_NEED='^ {0,3}##[[:space:]]+([0-9]+\.[[:space:]]+)?(Cause|Design|Invariants|Tests):?[[:space:]]*$'
+RE_HEAD='^ {0,3}##?([[:space:]]|$)' RE_NEED='^ {0,3}##[[:space:]]+([0-9]+\.[[:space:]]+)?(Cause|Design|Invariants|Reuse|Tests):?[[:space:]]*$'
 # A placeholder line, after any list mark and any emphasis or code marks (*, _, `, ~; compared in lower case): one that
 # starts with a placeholder word (closing marks after it allowed), or holds only an ellipsis, a <...> or [...]
 # stand-in, or a fence (a block's closing fence, which the reader leaves unmarked).
@@ -103,8 +103,9 @@ done <<<"$MARKED"
 bad=()
 [ -n "${AT[Cause]:-}${AT[Design]:-}" ] || bad+=("no '## Cause' or '## Design' heading")
 [ -n "${AT[Invariants]:-}" ] || bad+=("no '## Invariants' heading")
+[ -n "${AT[Reuse]:-}" ] || bad+=("no '## Reuse' heading")
 [ -n "${AT[Tests]:-}" ] || bad+=("no '## Tests' heading")
-for s in Cause Design Invariants Tests; do
+for s in Cause Design Invariants Reuse Tests; do
   [ -z "${AT[$s]:-}" ] || [ "${FILL[$s]}" -ge 20 ] || bad+=("line ${AT[$s]}: '## $s' holds ${FILL[$s]} characters of real content, under 20")
 done
 [ "${#bad[@]}" = 0 ] && exit 0
