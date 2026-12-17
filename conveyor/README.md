@@ -3217,6 +3217,15 @@ an `END CARD` line. The `RULE` line says what the card makes sessions do or not 
 The model gives a pattern only when it can propose a card that prevents it. A `PATTERN` that no kept card names in its
 `FOR` line is left out and goes in `skipped` with the reason `PATTERN <id> has no card`.
 
+The prompt (`PSASK` in `conveyor/lib/patternscan.sh`) also directs the model on recurring reuse and
+single-source-of-truth (SSOT) violations, such as code that bypasses or copies a canonical helper, parser, formatter or
+UI primitive. When commits or self-heals repeat one that a deterministic check can reliably detect, the model prefers a
+`LINT` pattern and card. The card proposes banning the raw or duplicate pattern through the project's linter config,
+`ast-grep` or a pack lint command, and names the canonical replacement. Patterns that a lint check cannot reliably
+detect keep the other tiers. Once filed (`pattern-scan file`) and implemented in the pack's `lint` commands
+([Promoting recurring SSOT findings to lint rules](../docs/configuration.md#promoting-recurring-ssot-findings-to-lint-rules)),
+the check runs on later cards before review and at the landing gate.
+
 When the session ends, `conveyor/tools/commitaudit.py --similar` compares each card's `RULE` with each paragraph and
 list item of the core card rules, `.conveyor/card-rules.md` and the area rule files of the pack's `areas` (in a card's
 brief, `cardrules()` matches each glob in `areas` against paths named in the issue's title or body as written or by

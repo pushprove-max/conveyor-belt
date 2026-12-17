@@ -277,3 +277,25 @@ t_patternclosedprompt() {
   [ "$RC" = 0 ] && [ "$out" = '[["old-closed","proposed",null]]' ] \
     || fail "reusing old-closed did not reopen its one row (exit $RC): $out"
 }
+
+# Bug (issue 3666): without the SSOT-to-LINT instruction in PSASK, pattern scans did not direct the model to prefer
+# LINT-tier proposals naming the project's canonical replacement for reliably detectable recurring reuse/SSOT violations.
+t_patternssotlint() {
+  setup '[]'
+  local head f=$T/$CASE/run.out
+  mkdir -p "$ST/testactions" || fail "the test actions' folder could not be made"
+  head=$(git -C "$R" rev-parse HEAD) || fail "main's head"
+  fx_in 'r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$head"'\", \"source\": \"commits\"}"
+    exec {TALOCK}>>"$TESTACTS/queue.lock" && psfacts 0000000000c1 && printf "%s\n" "$p"'
+  [ "$RC" = 0 ] || fail "psfacts failed (exit $RC): $(cat "$f")"
+  grep -qF 'repeat a reuse/SSOT violation' "$f" \
+    && grep -qF 'prefer proposing a LINT pattern and card' "$f" \
+    && grep -qF "project's linter config, ast-grep or a pack lint command" "$f" \
+    && grep -qF 'naming the canonical replacement' "$f" \
+    && grep -qF 'keeping the other tiers for patterns a lint check cannot reliably detect' "$f" \
+    || fail "the pattern-scan prompt did not include the SSOT-to-LINT instruction: $(head -c 2500 "$f")"
+  grep -qF 'LINT (a lint rule), AREA-RULE (a rule of one area), BRIEF-HINT (a hint in the build brief), TEST-INVARIANT (a test that holds an invariant), REFACTOR (a change of the code that removes the cause) or RULE-AUDIT (a rule to change or remove)' "$f" \
+    && grep -qF 'MATCH: <a file glob, or *> | <a Python regular expression>' "$f" \
+    && grep -qF 'it must fit a line that a fix commit removed' "$f" \
+    || fail "the pattern-scan prompt lost the existing tiers or MATCH validation instructions: $(head -c 2500 "$f")"
+}

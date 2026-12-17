@@ -1554,6 +1554,28 @@ For example:
 }
 ```
 
+### Promoting recurring SSOT findings to lint rules
+
+A pattern scan (`conveyor.sh testaction pattern-scan`, [Commands](commands.md)) reads commits and self-heals to find
+bug classes that repeat. Commits or self-heals sometimes repeat a reuse or single-source-of-truth (SSOT) violation,
+such as bypassing or copying a canonical helper, parser, formatter or UI primitive. When a deterministic check can
+reliably catch that pattern, the scan prefers a `LINT` pattern and card. The proposed card bans the raw or duplicate
+pattern and names the project's canonical replacement.
+
+To turn a proposed card into an active lint check:
+
+1. Review the proposed `LINT` card from the scan and file it with `conveyor.sh pattern-scan file <id> --cards <n>` or
+   from the Board's Tests page.
+2. In that card, add the rule through your project's linter config, `ast-grep`, or a pack lint script that prints
+   `<path>:<line>[:<column>]: <text>` findings.
+3. Add the command to `lint.commands` if no existing entry runs it, and list its script or config file in `triggers`
+   and `lint.policy`.
+
+After the card lands, Conveyor runs the check on later cards before review and at the landing gate while the rule Lint
+check is on. If the pattern has a fixed signature or a matched `MATCH` expression, later history scans also count hits
+before and after the landing commit. Patterns that a lint check cannot reliably catch stay in the other tiers
+(`AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`).
+
 ## The test map
 
 The test map tells which test files cover which source files. With it, a card runs the tests that cover its change,
