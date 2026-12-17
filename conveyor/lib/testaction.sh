@@ -418,8 +418,9 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     run:2) tafile "$2"; return ;;
     debug:*) shift; tadebug "$@"; return ;;
     pattern-scan:*) shift; patternscan "$@"; return ;; # lib/patternscan.sh: the Tests seat (taseat()) unless --model
+    ssot-audit:*) shift; ssotaudit "$@"; return ;; # lib/ssotaudit.sh: pre-scanner runs off TALOCK
     judge:2 | explain:2 | suite-plan:*) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction ssot-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
   esac
   local how=$1 f=${2:-} cli model effort id out sha
   taseat || return # lib/testdebug.sh
@@ -477,6 +478,9 @@ tastart() { # <id>
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; tarunfile "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
+  elif [ "$how" = ssot-audit ]; then
+    # ssotrun() writes its PID first so tastart() returns and taqueue() releases TALOCK before ssotaudit.py runs.
+    ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; ssotrun "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
   else
     if [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
@@ -702,6 +706,8 @@ tarun() { # <the record> <worktree> <prompt>
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)" '$r[0:600]'); fi
   if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = pattern-scan ]; then # spparse(): lib/suiteplan.sh
     psend "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns; run in this shell, so it sees a stop that came while it read the text (3)
+  elif [ "$how" = ssot-audit ]; then
+    ssotend "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # ssotend(): lib/ssotaudit.sh
   elif [ "$how" = judge ]; then
     hv=$(tajudged "$f.txt" "$wt" "$(jq -r .file <<<"$r")") || hv='{"verdict": "no verdict"}'
   elif [ "$how" = debug ] && ! k=$(tadebugkeep "$wt" "$f" "$(jq -r .commit <<<"$r")"); then state=failed why=${k:-null} keep=1; fi # its fix in the worktree alone

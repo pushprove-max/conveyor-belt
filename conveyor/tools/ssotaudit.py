@@ -321,10 +321,27 @@ def main(argv=None):
     p.add_argument('--max-groups', type=int, default=MAX_GROUPS)
     p.add_argument('--max-bytes', type=int, default=MAX_BYTES)
     p.add_argument('--out')
+    p.add_argument('--check-judge', action='store_true')
+    p.add_argument('--dossier')
+    p.add_argument('--text')
+    p.add_argument('--dismissed', default='')
+    p.add_argument('--verify-finding')
+    p.add_argument('--canonical-path', default='')
+    p.add_argument('--copy-path', default='')
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     _validate_args(p, a)
     try:
-        text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes)
+        if a.check_judge:
+            if not a.dossier or not a.text:
+                p.error('--check-judge requires --dossier and --text')
+            import ssotaudit_gate as gate
+            text = gate.check_judge_output(a.repo, a.sha, a.dossier, a.text, a.dismissed)
+        elif a.verify_finding:
+            import ssotaudit_gate as gate
+            text = gate.verify_finding(a.repo, a.sha, a.project, a.verify_finding,
+                                       a.canonical_path, a.copy_path, a.area, a.max_groups, a.max_bytes)
+        else:
+            text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes)
         if a.out:
             if not writeatomic(a.out, text):
                 raise ValueError(f'{a.out} could not be written')

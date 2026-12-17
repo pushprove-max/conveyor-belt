@@ -216,18 +216,20 @@ psheld() { # <cards>
     | if $p | IN($g[]) then "card \(.n) is for the pattern \($p), which the owner dismissed"
       elif $c[$p] != null then "card \(.n) is for the pattern \($p), which a scan closed: \($c[$p])" else empty end] | join("; ")' <<<"$1"
 }
-# The check of one card <card> of `pattern-scan file` just before it is filed (spfile(), lib/suiteplan.sh, of <what>,
-# such as "pattern scan <id>"): the store's lock taken on the caller's pslockfd, which closes the one of the card
-# before, and held until the next card's check or the caller's end; then psheld() of the card. So no scan closes its
-# pattern (psstore()) and no dismissal is written (psmark()) between this check and psmark() setting it filed, and
-# psmark() takes the lock no second time. Fails, with why on stderr, when the card may not be filed or the store's lock
-# cannot be taken or its store does not read. Not run in a subshell: the lock is held on the caller's descriptor.
-pscardok() { # <card> <what>
-  local out=''
-  [ -z "$pslockfd" ] || exec {pslockfd}>&-
+# The check of one card <card> of `pattern-scan file` (or `ssot-audit file` via ssotcardok()) just before it is filed
+# (spfile(), lib/suiteplan.sh, of <what>, such as "pattern scan <id>" or "SSOT audit <id>"): the store's lock taken on
+# the caller's pslockfd, which closes the one of the card before, and held until the next card's check or the caller's
+# end; then <held fn> (default psheld) of the card. So no scan closes or updates its entry and no dismissal or filing is
+# written between this check and marking it filed, and the mark helper takes the lock no second time. Fails, with why on
+# stderr, when the card may not be filed or the store's lock cannot be taken or its store does not read. Not run in a
+# subshell: the lock is held on the caller's descriptor.
+pscardok() { # <card> <what> [<store> <lock> <held fn>]
+  local out='' store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld}
+  [ -z "${pslockfd:-}" ] || exec {pslockfd}>&-
   pslockfd=''
-  { exec {pslockfd}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$pslockfd" || out="the lock of $TESTACTS/$PSSTORE could not be taken"
-  [ -n "$out" ] || out=$(psheld "[$1]") || out="$TESTACTS/$PSSTORE does not read, so card $(jq -r .n <<<"$1") cannot be checked"
+  [[ $lock != */* ]] || mkdir -p "$TESTACTS/${lock%/*}" 2>/dev/null
+  { exec {pslockfd}>>"$TESTACTS/$lock"; } 2>/dev/null && flock "$pslockfd" || out="the lock of $TESTACTS/$store could not be taken"
+  [ -n "$out" ] || out=$("$held" "[$1]") || out="$TESTACTS/$store does not read, so card $(jq -r .n <<<"$1") cannot be checked"
   [ -n "$out" ] || return 0
   echo "conveyor: the $2: $out: it and the cards after it were not filed" >&2
   return 1
@@ -249,32 +251,29 @@ pscardok() { # <card> <what>
 # with the other's area; the landed lines, which grow with each archive run, went to jq as an argument, which Linux
 # refuses over 128 KiB, so no pattern was set landed again (they go as files now). Card records, main or a store that
 # do not read change nothing: the scan goes on with the store as it is.
-psland() {
-  local f=$TESTACTS/$PSSTORE lock cur new lines tc b off
+# Also shared by ssotland() (lib/ssotaudit.sh), passing its store, lock, validator, array key, status words and landing jq.
+psland() { # [<store> <lock> <ok jq> <key> <filed> <landed> <apply jq>]
+  local store=${1:-$PSSTORE} lockf=${2:-$PSLOCK} ok=${3:-$PSSTOREOK} key=${4:-patterns} stf=${5:-filed} stl=${6:-landed}
+  local apply=${7:-'([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue) or ((.ref | type) == "string" and (tcids(.ref) | any(.[]; . == $x.card))))] | .[-1]) as $e | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds | if $e | has("area") then .area = $e.area else . end | if $e | has("match") then .match = $e.match | .matchGlob = $e.matchGlob | .signatureKnown = (if ($e.match | type) == "string" then true else null end) else . end end'}
+  local f=$TESTACTS/$store lock cur new lines tc b off
   [ -e "$f" ] || return 0
   lines=$({ endedrecs && echo && stdb ask lines cards; } 2>/dev/null | jq -cs '[.[] | objects | select(.step == "landed" and .result == "ok" and (.sha | type) == "string") | select(.sha | test("^[0-9a-f]{40,64}$"))]' 2>/dev/null) || return 0
   [ -n "$lines" ] && [ "$lines" != '[]' ] || return 0
   b=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) && [ -n "$b" ] || return 0
   tc=$(jq -c '[.cards | arrays | .[] | objects | {id, ids: ([.id, .card, (.was | arrays | .[])] | map(strings))}]' "${TACARDS:-$TESTACTS/cards.json}" 2>/dev/null) && [ -n "$tc" ] || tc='[]'
-  { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 0
-  if cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) \
-    && off=$({ jq -r '.[].sha' <<<"$lines" && jq -r '.patterns[] | select(.status == "landed") | .landedSha | strings' <<<"$cur"; } | (cd "$MAIN" && offmain "$b")) \
-    && new=$(jq -c --slurpfile l <(printf '%s\n' "$lines") --slurpfile tc <(printf '%s\n' "$tc") --rawfile off <(printf '%s' "$off") \
+  { exec {lock}>>"$TESTACTS/$lockf"; } 2>/dev/null && flock "$lock" || return 0
+  if cur=$(jq -cse "$ok" "$f" 2>/dev/null) \
+    && off=$({ jq -r '.[].sha' <<<"$lines" && jq -r --arg k "$key" --arg sl "$stl" '.[$k][] | select(.status == $sl) | .landedSha | strings' <<<"$cur"; } | (cd "$MAIN" && offmain "$b")) \
+    && new=$(jq -c --arg k "$key" --arg sf "$stf" --arg sl "$stl" --slurpfile l <(printf '%s\n' "$lines") --slurpfile tc <(printf '%s\n' "$tc") --rawfile off <(printf '%s' "$off") \
       '($off | split("\n") - [""]) as $off | $tc[0] as $tc | [$l[0][] | select(.sha | IN($off[]) | not)] as $l
       | def tcids($v): first($tc[] | select(.id == $v) | .ids) // [$v];
-      .patterns |= map(if .status != "filed" and (.status != "landed" or (.landedSha | IN($off[]) | not)) then . else
+      .[$k] |= map(if .status != $sf and (.status != $sl or (.landedSha | IN($off[]) | not)) then . else
       [((.filedIssues | arrays) // [])[], .filedIssue] as $vs
       | [$vs[] | numbers] as $nums
       | [$vs[] | strings | tcids(.)[]] as $ids
       | [$l[] | select((.issue | IN($nums[])) or (.card | IN($ids[])))] as $m
       | if $m == [] then . else ($m | sort_by((.time | strings) // "", (.card | strings) // "") | .[-1]) as $x
-        | ([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue)
-            or ((.ref | type) == "string" and (tcids(.ref) | any(.[]; . == $x.card))))] | .[-1]) as $e
-        | .status = "landed" | .landedSha = $x.sha
-        | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds
-          | if $e | has("area") then .area = $e.area else . end
-          | if $e | has("match") then .match = $e.match | .matchGlob = $e.matchGlob
-            | .signatureKnown = (if ($e.match | type) == "string" then true else null end) else . end end end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
+        | .status = $sl | .landedSha = $x.sha | '"$apply"' end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
     taput "$f" "$new"
   fi
   exec {lock}>&-

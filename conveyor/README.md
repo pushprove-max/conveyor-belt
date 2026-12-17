@@ -3411,6 +3411,26 @@ limit: its `status` in `patterns.json` is `dismissed`, and `dismissReason` is th
 it or set it back to `proposed`, and `pattern-scan file` does not file its card. The command refuses (exit 2), and sets nothing, when the reason is empty or has more than one
 line, or when the scan has no such pattern. When the store cannot be written, it stops (exit 1).
 
+`conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
+audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
+`tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. When 0 open candidate groups remain (skipping
+`Dismissed`, `Filed`, `Landed` and `Verified` findings), the run ends `done` with `modelSkipped: true` and 0 model
+calls. Otherwise it opens a read-only worktree at the pinned commit
+and runs one judge pass that classifies `kind` (`Helper`, `Fact`, `State contract`, `Wrapper`, `UI primitive`),
+`condition` (`Diverged`, `Bypass`, `Exact copy`) and `fix` (`CONSOLIDATE` or `EXTRACT`, with optional `LINT-GUARD`).
+Before any finding enters `testactions/ssot/findings.json`, hard proof gates verify canonical and copy quotes
+byte-for-byte against pinned-commit git blobs, reject overlapping spans, require at least one production file, and run
+`issueform()` and `psprivate()`. Truncated runs and `--area` runs hold `watermarkSha`. Omitted findings stay `Open`,
+and unreviewed findings never enter card build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT
+audit and refuses any other action.
+
+`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a done SSOT
+audit through `spfile()` (diverged first, then bypass, then exact copy), refuses findings that are `Dismissed`, `Filed`,
+`Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
+`Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
+`Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
+finding on the default branch as `Verified`, `Still present` or `Could not verify`.
+
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
 `test.fileCommand`, on main as it is at the ask, in a worktree of that commit (removed when the run ends), on one of the

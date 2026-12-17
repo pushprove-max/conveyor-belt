@@ -685,11 +685,17 @@ Tests:
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
+  `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
+  queue lock and starts one bounded read-only judge pass on open candidate groups (skipping dismissed, filed, landed
+  and verified findings). At 0 candidates it finishes with no model call. Verified findings pass pinned-commit quote,
+  non-overlap, production-file, `## Done when` and privacy checks and stay under `testactions/ssot/findings.json`.
+  Truncated runs hold the watermark. Unreviewed findings never go into card build prompts.
+  `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
-  a suite plan or a pattern scan (use `testaction suite-plan stop <id>` or `testaction pattern-scan stop <id>` for those;
+  a suite plan, a pattern scan or an SSOT audit (use `testaction suite-plan stop <id>`, `testaction pattern-scan stop <id>` or `testaction ssot-audit stop <id>` for those;
   `conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
@@ -702,6 +708,14 @@ Tests:
   (`conveyor/README.md`, Test actions).
 - `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
   Later scans do not propose it again (`conveyor/README.md`, Test actions).
+- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of an SSOT audit that
+  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. It files no card for a
+  dismissed, filed, landed or verified finding (`conveyor/README.md`, Test actions).
+- `ssot-audit dismiss <pair id> --why <reason>` sets an SSOT finding to `Dismissed` by its stable pair id with a
+  one-line reason. Dismissals survive line shifts.
+- `ssot-audit restore <pair id>` returns a `Dismissed` SSOT finding to `Open`.
+- `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
+  `Still present` or `Could not verify`. Omitted findings are never closed automatically.
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
