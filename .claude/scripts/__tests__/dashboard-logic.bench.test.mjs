@@ -17,7 +17,8 @@ const { goneKeys, forget } = parts['bench-versions'](K);
 vm.runInNewContext(read('parts/bench-score.js'), { window });
 const { patchSaid, hiddenSaid, pricedSaid } = parts['bench-score'](K);
 vm.runInNewContext(read('parts/bench-run.js'), { window });
-const { reachable } = parts['bench-run'](K);
+const { reachable, taskCell } = parts['bench-run'](K);
+vm.runInNewContext(read('parts/bench-plan.js'), { window });
 // A Scoreboard row of the few-task page (bench-score.js rowOf) as the notes read it: arm label, its cells' patches
 // ([path, added, removed] each), its cost (null: not priced), resolved k of n and its kept classes (null: not kept).
 const row = (label, patches, { cost = 1, k = 1, n = 1, cls = null } = {}) => ({ a: { label }, k, n, cls,
@@ -106,4 +107,60 @@ test('reachable: an unknown default order or a run on its own revision does not 
   assert.equal(reachable(['django__django-11099'], 'astropy__astropy-12907', ['{"revision":"r2"}']), true, 'its own revision takes its own list');
   assert.equal(reachable(['django__django-11099'], 'astropy__astropy-12907', ['{"seed":"other"}']), false, 'a seed alone keeps the default revision\'s tasks');
   assert.equal(reachable(['django__django-11099'], 'django__django-11099', ['{}']), true);
+});
+
+// Bug it catches: overTime() built a full armOf() Map per historical run instead of looking up one task directly;
+// a direct lookup must match armOf() on missing, ungraded, graded, non-object and duplicate task rows without calling armOf().
+test('taskCell: matches armOf for single-task lookup across graded, ungraded, missing and duplicate rows', () => {
+  const run = { id: 'r1' }, col = { arm: 'conveyor', kind: 'conveyor', label: 'Conveyor' };
+  const resolved = { arm: 'conveyor', result: 'resolved', resolved: true };
+  const unresolved = { arm: 'conveyor', result: 'unresolved', resolved: false };
+  const ungraded = { arm: 'conveyor', result: 'not run: image failed', resolved: null };
+  const solo = { arm: 'solo', result: 'resolved', resolved: true };
+  const data = {
+    tasks: [
+      null,
+      { id: 't-ok', cells: [null, solo, resolved] },
+      { id: 't-upgrade', cells: [ungraded] },
+      { id: 't-upgrade', cells: [unresolved] },
+      { id: 't-first-graded', cells: [resolved] },
+      { id: 't-first-graded', cells: [unresolved] },
+      { id: 't-ungraded', cells: [ungraded] },
+      { id: 't-other-arm', cells: [solo] },
+    ],
+  };
+  const fromArm = K.armOf(run, col, data).cells;
+  for (const id of ['t-ok', 't-upgrade', 't-first-graded', 't-ungraded', 't-other-arm', 't-missing']) {
+    assert.equal(taskCell(data, 'conveyor', id), fromArm.get(id) ?? null, `taskCell matches armOf for ${id}`);
+  }
+  assert.equal(taskCell(null, 'conveyor', 't-ok'), null, 'null payload returns null');
+  assert.equal(taskCell({}, 'conveyor', 't-ok'), null, 'missing tasks array returns null');
+});
+
+// Bug it catches: Plan a run called studyOf() and versionsOf() on every slider input tick (and studyOf() even for
+// works/value questions) instead of precomputing planner-draw aggregates once and reusing them across sizeSaid() calls.
+test('planAgg and sizeSaid: precompute study/version aggregates once per draw and reuse them across slider values', () => {
+  let studyCalls = 0, versionCalls = 0;
+  const cell = (ok) => ({ result: ok ? 'resolved' : 'unresolved', resolved: ok });
+  const mkArm = (arm, k, n) => ({ arm, cells: new Map(Array.from({ length: n }, (_, i) => [`t${i}`, cell(i < k)])) });
+  const shared = Array.from({ length: 10 }, (_, i) => `t${i}`);
+  const study = { arms: [mkArm('conveyor', 8, 10), mkArm('solo', 5, 10)], shared, n: 10 };
+  const versions = [{ v: 'v1.0.0', arm: mkArm('conveyor', 6, 10) }, { v: 'v1.1.0', arm: mkArm('conveyor', 8, 10) }];
+  const spyK = {
+    ...K,
+    studyOf: () => { studyCalls += 1; return study; },
+    versionsOf: () => { versionCalls += 1; return versions; },
+  };
+  const { planAgg, sizeSaid } = parts['bench-plan'](spyK);
+  assert.deepEqual({ ...planAgg('works') }, { pts: null, gaps: null });
+  assert.deepEqual({ ...planAgg('value') }, { pts: null, gaps: null });
+  assert.deepEqual([studyCalls, versionCalls], [0, 0], 'works and value questions skip studyOf and versionsOf');
+  const agg = planAgg('better');
+  assert.deepEqual([studyCalls, versionCalls], [1, 1], 'better question computes studyOf and versionsOf once');
+  assert.equal(agg.pts, 30);
+  assert.deepEqual(JSON.parse(JSON.stringify(agg.gaps)), { min: { pts: 20, need: 50 }, max: { pts: 20, need: 50 } });
+  const small = sizeSaid('better', 10, [], agg), large = sizeSaid('better', 50, [], agg);
+  assert.deepEqual([studyCalls, versionCalls], [1, 1], 'reusing agg across slider counts makes zero extra aggregate calls');
+  assert.match(small[0], /^Too small: .*Conveyor against Claude alone was 30 points\./);
+  assert.match(large[0], /^Good for arms: .*Conveyor against Claude alone was 30 points in the last study\. Two Conveyor versions differ by 20 points: a 20-point gap needs 50 tasks\.$/);
 });

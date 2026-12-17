@@ -402,3 +402,71 @@ test('Compact Scoreboard: archiving a newer Conveyor run reuses the arm row in b
   assert.equal(linesRow(), beforeLines, 'Code lines reuses the Conveyor row when its version changes');
   assert.match(beforeLines.firstElementChild.textContent, /^Conveyor v1\.7\.0/, 'Code lines updated to the surviving Conveyor version');
 });
+
+// Bug it catches: Plan a run's slider input called studyOf()/versionsOf() on every tick and replaced the whole
+// .bench-planarms table, re-walking all historical runs and destroying checkbox DOM nodes during a drag.
+test('Plan a run: slider input reuses planner-draw aggregates synchronously, updates Kept results in place, and refreshes after async run load', async () => {
+  const set = BH.study(), oldId = BH.OLDS[0][1], w = v2({ query: '?tab=bench&view=plan' });
+  BH.open(w, set);
+  const held = holdRunReads(w);
+  await settle(); await settle();
+  // Resolve the study run and 4 older versions first, holding v1.8.0 so a later async load can trigger a planner redraw.
+  for (const h of held.filter((x) => x.id !== oldId)) h.res(set.shows[h.id]);
+  await settle();
+  let taskReads = 0;
+  Object.values(set.shows).forEach((show) => {
+    const tasks = show.tasks;
+    Object.defineProperty(show, 'tasks', { configurable: true, get() { taskReads += 1; return tasks; } });
+  });
+  const tableBefore = page(w).querySelector('.bench-planarms');
+  const convBox = act(bp(w), 'arm-conveyor'), soloBox = act(bp(w), 'arm-solo');
+  const range = act(bp(w), 'plan-n');
+  const keptCell = (arm) => page(w).querySelector(`.bench-planarms tbody tr[data-arm="${arm}"]`).lastElementChild;
+  range.value = '10'; range.dispatchEvent(new w.Event('input'));
+  assert.equal(taskReads, 0, 'slider input reuses planner-draw study/version aggregates without re-walking run tasks');
+  assert.equal(page(w).querySelector('.bench-planarms'), tableBefore, 'slider input keeps the arms table node intact');
+  assert.equal(act(bp(w), 'arm-conveyor'), convBox, 'Conveyor checkbox node stays intact across slider input');
+  assert.equal(act(bp(w), 'arm-solo'), soloBox, 'Solo checkbox node stays intact across slider input');
+  assert.equal(text(keptCell('conveyor')), '10', 'Kept results cell updates synchronously in place');
+  assert.match(text(page(w).querySelector('.bench-before .bench-callout')), /^Too small: only a gap of 50% or more shows\. Conveyor against Claude alone was 24 points\./);
+  assert.equal(page(w).querySelector('.bench-cmd').textContent, 'conveyor.sh bench swe 10 --arm conveyor --arm solo');
+  range.value = '100'; range.dispatchEvent(new w.Event('input'));
+  assert.equal(taskReads, 0, 'repeated slider ticks still avoid re-aggregating runs');
+  assert.equal(text(keptCell('conveyor')), '50');
+  const beforeResolve = text(page(w).querySelector('.bench-before .bench-callout'));
+  assert.match(beforeResolve, /Two Conveyor versions differ by 4 to 40 points: a 40-point gap needs 13 tasks\.$/);
+  // Resolving the held v1.8.0 run redraws the planner once, refreshing version gaps, and subsequent drags reuse them.
+  held.find((h) => h.id === oldId).res(set.shows[oldId]);
+  await settle();
+  assert.ok(taskReads > 0, 'planner redraw after async run load recomputes aggregates');
+  const afterResolve = text(page(w).querySelector('.bench-before .bench-callout'));
+  assert.notEqual(afterResolve, beforeResolve, 'newly loaded version updates the version-gap summary');
+  assert.match(afterResolve, /Two Conveyor versions differ by 2 to 40 points: a 40-point gap needs 13 tasks\.$/);
+  taskReads = 0;
+  range.value = '200'; range.dispatchEvent(new w.Event('input'));
+  assert.equal(taskReads, 0, 'slider input after the redraw reuses the refreshed aggregates');
+  assert.equal(text(page(w).querySelector('.bench-before .bench-callout')),
+    'Good for arms: a gap of 10% or more shows, and Conveyor against Claude alone was 24 points in the last study. Two Conveyor versions differ by 2 to 40 points: a 40-point gap needs 13 tasks.');
+});
+
+// Bug it catches: overTime() called K.armOf(r, col, o.data).cells.get(id) for every historical Conveyor run,
+// scanning every task's cells in each run to build a full Map just to look up 1 task ID.
+test('Task: overTime looks up the shown task directly without scanning unrelated tasks in historical runs', async () => {
+  const set = BH.study(), id = TASKS[0], id7 = BH.OLDS[1][1], id6 = BH.OLDS[2][1];
+  set.shows[id7].tasks[0].cells[0] = { ...set.shows[id7].tasks[0].cells[0], result: 'not run: image failed', resolved: null };
+  set.shows[id6].tasks = set.shows[id6].tasks.filter((t) => t.id !== id);
+  let otherCellReads = 0;
+  BH.OLDS.forEach(([, runId]) => {
+    set.shows[runId].tasks.forEach((t) => {
+      if (t.id === id) return;
+      const cells = t.cells;
+      Object.defineProperty(t, 'cells', { configurable: true, get() { otherCellReads += 1; return cells; } });
+    });
+  });
+  const w = v2({ query: '?tab=bench&view=task' });
+  BH.open(w, set);
+  await settle(); await settle();
+  const dots = Array.from(page(w).querySelectorAll('.bench-vd'), (d) => d.textContent);
+  assert.deepEqual(dots, ['1.4.0', '1.5.0', '1.8.0', '1.9.0'], 'graded runs keep their dots while ungraded and missing-task runs are skipped');
+  assert.equal(otherCellReads, 0, 'overTime does not read cells of unrelated tasks to build a per-run Map');
+});
