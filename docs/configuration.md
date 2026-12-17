@@ -61,7 +61,8 @@ Some pack settings that this site names:
   "area:docs"}, "other": "area:tooling"}`. An entry of the self-heals list or the docs list gets the area of the file
   that its finding names. When the finding names no file, the entry gets the area label of its issue, or no area. Each
   issue or card that Conveyor files gets an area label. A follow-up or a split part gets the area of its parent. When
-  the parent has none, and for the other filings, it gets the area of the file that it names, else `other`. An entry
+  the parent has none, a follow-up gets the area of the file that its first finding names, else `other`. Each other
+  filing gets the area of the file that it names, else `other`. An entry
   that you move up to harm is a follow-up. Its parent is the issue or card that put it on the list. **File on GitHub**
   keeps the area of its card. With no map, an entry gets the area label of its issue, or no area. A follow-up or a
   split part gets the area label of its parent. When the parent of an entry that you move up to harm has none, it gets
@@ -477,8 +478,9 @@ places: it runs past them. With no test file in the change, such a file takes on
 that `test.command` lists when the pack sets `test.changed`. Each one that the 5 leave out runs past them, and the
 card's test step says how many of them ran past the 5.
 
-When the pack sets `test.changed` and `test.command` lists only some of the linked files, the files that
-`test.command` lists go on the card's list, also past the 5. A cap chooses at most 3 times the setting
+When the pack sets `test.changed`, the files that `test.command` lists go on the card's list, also past the 5, in two
+cases: `test.command` leaves out a linked file, or it marks its list as narrowed because it chose only some cases of
+the files (`conveyor/README.md` gives the file it writes). A cap chooses at most 3 times the setting
 `test.cardFiles` (below) of them. When it lists fewer than 5,
 the other places go in the order below. For a file on its list, `test.command` can also name the function of the
 change that selected that file (`conveyor/README.md` gives the form). The card's list then gives that file the reason
@@ -1067,8 +1069,10 @@ records the verdict and the card builds the issue. In On, a split is filed as be
 of a blocked card. For any other answer, Conveyor builds the issue as one card. The `split` line of this check holds
 `forced: true`.
 
-First, code measures the issue: the items of its Done when section (a section headed Acceptance criteria or
-Definition of done counts the same), the file paths and the area labels that it names, and its length. The limits are
+First, code measures the issue: its Done-when items, the file paths and the area labels that it names, and its length.
+It counts the items of the Done when section (a section headed Acceptance criteria or Definition of done counts the
+same). When the issue has no such section, or the section has no items, it counts the items of an inline `Done when:`
+line instead, split at `; `. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. When the issue is under
 all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
@@ -1117,7 +1121,9 @@ them; otherwise it has `unread`, with the reason. The Board counts a priced call
   and Conveyor closes it when the last slice lands. Do not retry it.
 
 A card can stop while it files the slices of a split. Then the next card of the issue files the slices that are
-missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also
+missing, if the rule is On, you did not edit the issue, and the issue can still be split (it does not carry the
+follow-up label, and for another person's issue Conveyor can still read the text you released). A kept slice that
+depends on a slice filed again also
 gets `Depends on:` the new slice. Conveyor does not pick a slice that the stopped card filed until the next card of
 the issue records the split or withdraws that slice. It does not pick a slice that the recorded split does not keep.
 It does not pick a kept slice until its `Depends on:` lines name each new slice that
@@ -1125,9 +1131,11 @@ it depends on. When Conveyor reads the issues again after the split is recorded,
 lines count, so a change made after the split stays, for example `conveyor.sh control depends <slice> remove
 <issue>`. The Board and a run with `--only` show the split as the reason. An issue that
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
-card filed in the pick order, and Conveyor holds those slices and then withdraws them. If you turn the rule Off,
-Conveyor records why it withdrew the slices and builds the issue whole. If you turn it On and retry the same issue,
-Conveyor checks it again even if you did not edit it. Conveyor blocks the card and does not build the
+card filed in the pick order, and Conveyor holds those slices and then withdraws them. If you turn the rule Off, or if
+the issue gained the follow-up label or can no longer be split, Conveyor records why it withdrew the slices and skips
+the split check. With the rule Off or the follow-up label, Conveyor builds the issue whole. If you turn the rule back
+On and retry the same issue, Conveyor checks it again even if you did not edit it. Conveyor blocks the card and does
+not build the
 issue in these conditions:
 
 - it cannot read the records that tell if a card stopped in a split,
@@ -2005,7 +2013,8 @@ builds other issues. A held issue that you release stays released when a rule ch
 When you release an issue that is not yours, the control record keeps `released[<issue>]` as `{at, sum}`: the time
 of your release and the sha256 of the issue's text at that time. Conveyor keeps that text in
 `conveyor/state/released-bodies/<issue>.md`, and the issue's title at that time in
-`conveyor/state/released-bodies/<issue>.title`. It removes the files when the issue is closed and you have held it again.
+`conveyor/state/released-bodies/<issue>.title`. It removes the files when the issue is closed, you have held it again,
+no card of the issue is open, and Conveyor did not split the issue.
 For your own issues,
 `released[<issue>]` is only the time.
 
@@ -2032,9 +2041,10 @@ and before its card reads it, the card stops, and its reason tells you to releas
 issue that Conveyor split, its parts cannot read it until you release it again, also after it is closed. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
-of the issue. At your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
+of the issue. A version deleted from the history has no text, and Conveyor still counts lines around it as below. At
+your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
 history and keeps the place of its newest version, which must have the text that Conveyor keeps. It counts lines
-only from that place, also when that version is deleted from the history later. It does not use a clock, so a clock
+only from that place, also when that version or an earlier one is deleted from the history. It does not use a clock, so a clock
 on your host that is slow or fast does not change the result. When Conveyor cannot read the whole edit history, or
 the text changed before Conveyor read it, your release and the `Depends on: #N` line still keep the text, but no
 place. Each pick then reads the place again, also after you add your yes: the place is the newest version with the
@@ -2043,10 +2053,11 @@ place stays unknown, release the issue again. When the edit history has more tha
 line counts. When the edit history grows past 100 versions after Conveyor keeps the place, or Conveyor cannot read
 it whole, no line counts, and the run's output says why. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
-removes a copy of your line, also a copy that was in the text you released, your copies still count while the text has that many copies. When a version is deleted
-from the edit history, Conveyor reads it and the next version as one save. If only someone else saved them, your copies
-still count. If you and someone else both saved them, or GitHub does not name who saved one, your copies from before
-them stop counting. Split large issues also reads the text that you released, so it does not file parts from the
+removes a copy of your line, also a copy that was in the text you released, your copies still count while the text has that many copies. When a version after the kept place is deleted
+from the edit history, Conveyor reads it and the next version with text as one save. If only you or the Board saved
+them, the copies you added or removed count as usual. If only someone else saved them, your earlier copies still count.
+If you and someone else both saved them, or GitHub does not name who saved one, no copy from before or in that save
+counts. Split large issues also reads the text that you released, so it does not file parts from the
 changed text. If you hold the issue after its card was picked, Split large issues does not split that card.
 `foreman status` shows the held
 issue as "changed by @<login> after your yes".
@@ -2242,8 +2253,8 @@ commit. Then your local default branch moves to the remote's default branch, Con
 in the pull request, and the next push opens a new pull request.
 
 Land as `pr` needs merge commits allowed on the repository: GitHub refuses the merge on a repository that allows only
-squash or rebase merges. `conveyor.sh doctor` shows a `missing:` line when merge commits are off. To turn them on, run
-`gh repo edit --enable-merge-commit`.
+squash or rebase merges. `conveyor.sh doctor` shows a `missing:` line when merge commits are off and tells you to turn
+on Allow merge commits in the repository's Settings on GitHub. You can also run `gh repo edit --enable-merge-commit`.
 
 When GitHub refuses a merge (a failed check, a conflict), the pull request stays open. The Board shows GitHub's reason
 beside **Merge**, and the Foreman gets the same reason.
@@ -2407,6 +2418,10 @@ command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `l
 (with `--cached` or two revisions), `show`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
 that writes or a path outside the folder, and every other tool call. A path that is a symbolic link to a file outside that folder is refused.
 
+For an Antigravity, Claude or OpenCode review, Conveyor also checks `AGENTS.md` in the worktree first. If `AGENTS.md`
+is a symbolic link to a file outside the worktree, cannot be read, or changes while Conveyor reads it, Conveyor stops
+the review before it starts.
+
 ## Privacy
 
 Conveyor's state stays on your machine. The card records, the declined list, the decisions and the Board's users are
@@ -2431,8 +2446,10 @@ notes, the tracked files, the commits or the coverage map. `gh-write <gh argumen
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
-block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
-still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
+block does not count as the section. A fenced `# Done when` or `## Done when` heading at the start of a line counts as
+a second heading only when it changes the items Conveyor reads from the section, for example when it comes before the
+section or before one of its bullets. A fenced heading after the section's last bullet passes if it leaves the
+section's items unchanged. A fenced code block in the section with a bullet at the indent of the section's own
 bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body. Conveyor also refuses a
 body whose code fences it cannot read, and names the line: a carriage return (CR) not in a CRLF line end, or a line
 that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line), or a code fence in a

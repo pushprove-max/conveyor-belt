@@ -680,9 +680,10 @@ either: see [Filing a plan](#filing-a-plan). Before it files, it can check the f
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
 `<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
-body and name the line. Put that text in backticks or take it out. A fenced `## Done when` heading before the
-section is refused as a second `Done when` heading when it changes the items read (if its items match the real
-section's, it passes). A code block in the `## Done when` section that changes its items is
+body and name the line. Put that text in backticks or take it out. A fenced `# Done when` or `## Done when` heading at
+the start of a line is refused as a second `Done when` heading when it changes the items read, for example before the
+section or before one of its bullets. If the items match the real section's, it passes. A code block in the
+`## Done when` section that changes its items is
 refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
@@ -746,9 +747,11 @@ the value of the option before it (`--title --body-file`) is the title, not a bo
 
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
-section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
-fenced code block. A body is refused too when a fenced code block in the section has a bullet at the
-indent of the section's own bullets, or a `#` or `##` line before one of them. The hook reads the section from the body
+section with no bullet does not count. A body with two unfenced Done-when headings is refused. A fenced `# Done when`
+or `## Done when` heading at the start of a line is also refused as a second heading when it changes the items read
+from the section, for example before the section or before one of its bullets. One after the section's last bullet
+passes if it leaves the items unchanged. A body is refused too when a fenced code block in the section has a bullet at
+the indent of the section's own bullets, or a `#` or `##` line before one of them. The hook reads the section from the body
 file, or from the body of `foreman.sh ask <project> testissue`. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
