@@ -2944,7 +2944,9 @@ does not run again. Such a run does not run the whole suite again.
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
 `--parallel` for the run. With neither, they use the control record's `suiteMode` (`conveyor.sh control suite-mode
 <serial|parallel>`, or **Release suite mode** on the Rules tab), which is `serial` in a record that sets none. The
-record's `mode` keeps the mode the run used.
+record's `mode` keeps the mode the run used. `full-test` passes the control record's `suiteMode` as
+`CONVEYOR_SUITE_MODE` (defaulting to `serial`) and its `suiteAtOnce` as `CONVEYOR_SUITE_AT_ONCE`, keeping any value the
+caller already set in the environment.
 
 When the state folder has no `release/<version>.md` with text and main has no `docs/releases/<version>.md`,
 `release-prep` writes a notes draft to `release/<version>.md` in the state folder. Then it runs the suite on the
@@ -3848,7 +3850,8 @@ in `picks`) and `wait`. A part that the turn did not get to is 0. `healsparked` 
 self-heals list, and `issues` reads what the pick reads. `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire` and
 `healssweep` are the steps of the self-heals upkeep job, which runs beside the turns. Their seconds go to the first
 turn that finds the job ended, and they are not in that turn's `sec`. A line written before these parts existed has
-one part `ask` in place of `healsparked`, the upkeep steps and `issues`.
+one part `ask` in place of `healsparked`, the upkeep steps and `issues`, and a line written before `end` was added has
+no `end` field.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
 With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 

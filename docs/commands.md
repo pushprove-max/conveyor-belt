@@ -66,8 +66,9 @@
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
   on still holds it. A line `Depends on: <card id>`, with one card ID and nothing more, makes the issue wait until
   that card lands or is already done on main. When `retry` gives that card back, the issue waits for the next card of
-  the same work to land. A card with no GitHub issue counts as landed only while the main branch (`defaultBranch` in
-  the pack) holds its landed commit. If that branch changes to one without the commit, the issue waits again. When that card is split, the issue waits until the split issue closes. A card of an issue
+  the same work to land. A card with no GitHub issue that landed a commit counts as landed only while the main branch (`defaultBranch` in
+  the pack) holds that commit. If that branch changes to one without the commit, the issue waits again. A split part
+  marked done on main with `conveyor.sh shut <card id> --done` has no landing commit and stays done. When that card is split, the issue waits until the split issue closes. A card of an issue
   also stops holding it when that issue closes. `owner/repo#N` names an issue of another repository
   (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
   owner. A repository that gh cannot read counts as open, and Needs you names the issue. The line must start with
@@ -119,17 +120,20 @@
   recorded within 10 minutes of the block (including one added on top of the question's hold) is released too, because
   that version kept no separate record of it. An independent hold added later stays held. It also releases the question's
   hold when a retry by an older version of Conveyor gave the card back and left the issue held. If the issue
-  has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
+  has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. When the control record holds that issue, `retry` names the control record too. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
   When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
   issue, you can also answer in the issue: edit its body, or add a comment. An edit or comment counts when it comes from the
-  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. The next card's
+  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. A comment with
+  GitHub's `OWNER` author association counts too. A comment that starts with `**Blocked: ` (Conveyor's block notice)
+  does not count. The next card's
   brief shows your answer under `## Owner decisions`: each such comment after the card blocked, and the text under each
-  `## Owner decision` heading of the body that you wrote, oldest first. A heading in a code block does not count. If
-  `retry` cannot read a line of the body and you edited the body after the card blocked, `retry` names that line and
-  changes nothing. If you did not edit it, `retry` uses only your comments. Without an answer kept after the card blocked,
-  `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
+  `## Owner decision` heading of the body that you wrote, oldest first. A heading in a code block does not count. If the
+  body holds the words `owner decision` (in any case), `retry` cannot read a line of it, and you edited the body after
+  the card blocked, `retry` names that line and changes nothing. Otherwise, when `retry` cannot read a line of the body,
+  it uses only your comments. Without an answer kept after the card blocked,
+  `retry`, `retry --fresh` and `retry <issue> --usd <dollars>` refuse the card, change nothing and exit 2. The refusal names
   `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
   of a split's umbrella checks each slice in the same way: it gives back the other slices and names each slice it
   refuses. A card whose session
@@ -354,17 +358,10 @@ The loop:
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
   (`conveyor/README.md`, Why the machine is busy).
-- `perf --json` prints the machine's load now, its readings and the processes that use it most, as one JSON object.
-  `perf --sample` adds one line of the same readings to `perf.jsonl` in the state folder: run it once a minute to keep
-  a history. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range to the object (`conveyor/README.md`,
-  Why the machine is busy). It also adds `fixRoundsBySession`, the fix rounds by session: for each `fixSession`
-  value of the review and test fixes in the range (`resume`, `fresh` or `lost`), the count of rounds (`rounds`), the
-  median cost in dollars (`usdP50`) and the median seconds with the model (`aiSecP50`). The key is not there when no
-  fix in the range names its session. It also adds `buildsByPrompt`, the builds by prompt: for each `buildPrompt`
-  value of the builds in the range (`full` or `lean`), the count of builds (`builds`), `usdP50`, `aiSecP50`, the
-  median turns (`turnsP50`), the share of cards whose first review is NO-GO (`firstNoGo`) and the share of cards with
-  a lint fix round (`lintFix`). A build that `control stop` stopped counts too. A value with no build in the range is
-  not there.
+- `perf --json` prints the machine's load now and the processes that use it most, as one JSON object. `perf --sample`
+  records the same readings in `perf.jsonl` in the state folder, with a tuning marker line first on Linux when a checked
+  setting changes. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range, including `fixRoundsBySession`
+  and `buildsByPrompt` (`conveyor/README.md`, Why the machine is busy).
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
@@ -747,7 +744,7 @@ Tests:
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build. `testmap update` brings the map to the head of main. It maps again only the test files that
   changed, or that cover a file that changed, since the commit of the map. For Python, the whole suite runs once. For
-  Go, all the test files of each package that holds one of these files run. When no test file must run again, it
+  Go, all the test files of each package that holds one of these files, or a deleted or renamed-from test file, run. When no test file must run again, it
   writes the map at once and takes no test slot. It builds the whole map in place of an update, and tells you why,
   when there is no map, when the map was made with another test command, when the commit of the map is not in the
   history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
@@ -1342,8 +1339,8 @@ Reading the belt:
   wrote at both cache times, when its model has no price, when more than one model ran the step or when its misses
   come from tries on more than one model (`control model` between two tries), and the sum for
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
-  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
-  an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side
+  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each new line of that file has
+  an `end` field that tells why the turn stopped picking (lines written before an upgrade have none): `full` (the belt got to the cap), `api` (a recent API-side
   error), `wake` (a wake came after the turn read the issues, and no card the turn had chosen was left to start, or
   an order changed the queue's order),
   `stale` (a pick found the loop's code stale), `judged`
@@ -1437,7 +1434,8 @@ GitHub and releases:
   or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.
 - `control suite-mode serial` or `control suite-mode parallel` sets how the release suite runs its test files when a
   run names no mode. The default is `serial`. A `--serial` or `--parallel` flag on one run wins for that run.
-  `full-test` runs its suite in this mode too.
+  `full-test` runs its suite in this mode too, unless the caller sets the suite mode in the environment
+  (`conveyor/README.md`, The full test suite).
 - `control fix-session resume` or `control fix-session fresh` sets where a review fix or a test fix runs: in the
   card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
   ([The control record](configuration.md#the-control-record)).

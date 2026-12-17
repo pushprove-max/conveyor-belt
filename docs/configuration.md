@@ -349,8 +349,7 @@ before each line of output that starts with `-- ok `, `-- FAIL ` or `-- timeout 
 output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
-first file that fails stops every worker. With that rule, a worker can also mark its file as failed as soon as a test
-of that file fails, as the two workers below do. The other workers stop then, and its own file runs to its end (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
+first failure stops the other workers (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
 For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.
@@ -383,7 +382,8 @@ toggle.
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
 A full test run (`conveyor.sh full-test`, or Run full test suite on the Board) uses the mode set by `control suite-mode`
-and the number set by Test files at once.
+and the number set by Test files at once, unless the caller sets either value in the environment (`conveyor/README.md`,
+The full test suite).
 `.conveyor/test-full.sh` runs one file at a time in a serial run. In a parallel run, the script runs several files at once on the machine's test slots, never more
 files than the pool has slots (`testSlots` in [the host file](#the-host-file)). In both runs, the engine's case files under
 `conveyor/tests/` run together as one of these files: their cases run at the same time on the test slots. In a serial
@@ -1560,7 +1560,7 @@ that the diff adds, changes or renames to, and each test file that the map gives
 deletes or renames from. A change to `package.json`, a lockfile, `go.mod` or another manifest goes through the same
 diff. For Python, the suite runs once, and the update reads the coverage of only these test files. For Go, coverage
 is for each package, so the update runs again all the test files of each package that holds one of these files, or
-that holds a test file that the diff deletes. A test file that
+that holds a test file that the diff deletes or renames from. A test file that
 runs again gets its new rows. All other rows stay as they are. A file that the diff deletes or renames from leaves
 the map. The update sets `commit` to the head of main when the update started, and `made` to now. When a change
 lands on main while the test files run, the update fails and keeps the map as it was: the test files could have read
