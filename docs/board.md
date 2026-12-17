@@ -80,8 +80,8 @@ name shows as code, as on the Board. If another user logs in in a different tab,
 the user that it still shows. It shows "another user is logged in now: open Account again". When a member logs in and
 you submit an admin user-management change from a stale admin tab, it shows "only an admin manages users" instead.
 When **No login on this device** takes over and you submit a personal account change from a stale tab, it shows "this
-device has no password, authenticator or devices: it needs no login". A change from a page that
-was open before an update of the Board shows "this page is out of date: reload it". The Board has no separate account
+device has no password, authenticator or devices: it needs no login". A change from an older
+Board page that does not send which user it shows gets "this page is out of date: reload it". The Board has no separate account
 page: a request for `account.html` gets no page. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
 Board is not running. When the project takes a new release, setup, `conveyor.sh install-service` and the engine's
@@ -122,9 +122,10 @@ Security**, on its **No login on this device** tab.
 On a narrow screen, the row of destination tabs in the top strip is wider than the screen and shows no scroll bar:
 swipe it sideways to reach the other tabs.
 
-The page is never wider than the window. On a tablet, the status and the times go to a second line under the head, and
-the buttons go to a third line. On a phone, the panels are in one column, the head's buttons are in **Menu**, and each
-button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel. A long
+The page is never wider than the window. On a tablet, the top strip stays one row with the name, destinations and
+pills, and its other buttons are in **Menu** ([Control Tower v2](#control-tower-v2)). On a phone, the top strip has
+two rows, the panels are in one column, and those buttons stay in **Menu**. Each button, tab, field and fold is large
+enough to tap with a finger. A wide table scrolls sideways in its panel. A long
 file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
 the Cost panel's **Cost by card group and builder model** table.
 
@@ -140,8 +141,8 @@ to build**, **Landed today** and **Needs you**. When the head line is too narrow
 line. **Cost today** and **Needs you** always show (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
 where they are). The machine head in Machine Pulse shows the machine's name under **Build machine** or **This
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
-that all projects use, of the machine's limit. With no limit for the machine, the label is **Slots, no machine
-limit**. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
+that all projects use, of the machine's limit. With no limit for the machine, **Slots** shows only the count with no
+bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
 figures can differ. A card that runs its checks again in its landing turn counts while they run. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
@@ -605,8 +606,9 @@ Then the row goes away.
 
 The same row shows **Old** when the snapshot is more than a minute old and its next read is late. The live feed reads
 a project that does not change less often while no card is in progress. Each read that finds no change dates the snapshot again. The row shows **Old** only when no read comes
-in that time and the time that one snapshot build takes on that machine. That time is 1.5 times the p95 of the last 50 builds that
-`conveyor.sh snapshot --times` lists, and at least 30 seconds. Until 5 builds have ended, it is 30 seconds. When the
+in that time and the time that one snapshot build takes on that machine. That time is 1.5 times the p95 of the last
+50 recorded snapshot builds, and at least 30 seconds. Run `conveyor.sh snapshot --times` to see one summary row for
+each stage of the kept builds. Until 5 builds have ended, it is 30 seconds. When the
 live feed does not run, the Board has no time for the next read. Then the row shows **Old** only after the build time.
 
 A refresh changes the data in place and never moves the page.
@@ -678,7 +680,7 @@ The Board's address opens Control Tower v2. The old Board, with its panel grid, 
 **Customize**, does not open.
 
 The top left shows the Conveyor logo and the name **Conveyor** on its moving belt. Click it
-to open **Live Floor**. On a phone, only the name and its belt show. When your system asks for less motion, the belt
+to open **Live Floor**. On a small phone (420 pixels wide or less), only the name and its belt show. When your system asks for less motion, the belt
 stands still.
 
 The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **Plan**, **Rules**,
@@ -770,7 +772,11 @@ One popover, modal or drawer shows at a time: the one you open closes the one be
 is open, `Tab` stays in it, the page behind it does not take a click, and the single-key shortcuts do nothing. `⌘K`
 (or `Ctrl+K`) still opens the command palette unless the open modal is busy. A popover
 under a button of the strip does not do this. `Esc` closes what is open (unless it is busy), and the focus goes back
-to the button that opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+to the button that opened it. When you open an overlay from inside one that it replaces, `Esc` sends the focus back to
+the button that opened the earlier overlay. For example, when you open **Live Activity** from the Card Inspector's
+**now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
+
+On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
 **Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
@@ -1198,7 +1204,7 @@ The Board records each successful action in the ruling log.
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
   that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
-  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. The issue
+  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. When the project has a repository address, the issue
   that the Retry and Fix lines name is a link to its page.
 - **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows
   the green chip **Nothing needs you**, a tile with the count of pushes that fail and are tried again, and, when a fix
@@ -2018,10 +2024,12 @@ the input price. A price shows up to 4 decimal places.
   seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
   runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
   likely one first). **Add as new model** opens Add model with the ID filled in. An alias of a model with no price,
-  or of a model with only its provider, has no price too. So does an alias of a fast mode with no price of its own.
-  A built-in fast mode price counts only while its model has no price of yours. A seat on that alias, or card sessions that used it, show
-  the alias, not its model. When the alias is in your pack, its tile or line has **Not <model>** in place of these
-  buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
+  or of a model with only its provider, has no price too. A seat on that alias, or card sessions that used it, show
+  the alias, not its model. An alias of a fast mode with no price of its own counts as unpriced when offered. A
+  built-in fast mode price counts only while its model has no price of yours. When that fast mode's model has a
+  price, a seat on the alias shows the fast mode at twice its model's price, and card sessions that used it count on
+  that model. When its model also has no price, the seat or sessions show the alias. When an unpriced alias is in
+  your pack, its tile or line has **Not <model>** in place of these buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
   that mapping and prices the ID, so its unpriced line goes away. If the ID still has no price, its tile or line then
   shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
@@ -2313,8 +2321,9 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
   issue**. Each has a **Waiting for release** chip. Open **Held Intake** in **Needs you** to release or shut it.
 - Under its issues, Queue shows **Cards with no GitHub issue to build next (N)**. This group lists review
-  follow-ups and other cards, such as parts of a split issue, that can start. Conveyor lists them in pick order. A card that you pinned
-  comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
+  follow-ups and other cards, such as parts of a split issue, that can start. With **Column order**, Conveyor lists
+  them in pick order, and a card that you pinned comes first. When you choose another sort, the list uses that sort
+  instead. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
   queued". When the filter hides every issue and card in Queue, Queue shows "Nothing queued
   matches the filter". Each follow-up row
