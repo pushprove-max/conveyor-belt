@@ -71,8 +71,8 @@
   // label, a sentence a line. Text in backticks and bare file paths are code. A finding of another shape is drawn as
   // its sentences. The text drawn is the finding as written, without its backticks.
   // It is the Board's finding card (findingCard, parts/app-format.js), its parts' classes led by "declined". A judge's
-  // line names the review it was declined in (review: its time); its place then has a "Reviewed lines" fold of the
-  // lines that review kept (reviewedLines). A line with no review (the owner's, code's) has none.
+  // line names the review it was declined in (review: its time); a place with a line (lined()) then has a "Reviewed lines" fold of the
+  // lines that review kept (reviewedLines). A finding with a file alone, or with no review (the owner's, code's), has none.
   const findingEl = (x, known) => {
     const has = (s) => typeof s === 'string' && s;
     const lines = has(x.review) && has(x.repo) && has(x.card) ? T.reviewedLines(x.repo, x.card, x.review) : null;

@@ -180,7 +180,7 @@
     const off = f.sort === 'declined' || f.sort === 'outside' || f.sort === 'selfheals';
     const li = h('li', `why-block dw-item ${off ? 'dw-none' : a && a.answer === 'holds' ? 'dw-ok' : 'dw-warn'}`);
     li.append(headOf(ctx, { id, p, kind, sentence, url, known }));
-    // The Reviewer row: findingParts' Proof and Code, and its "Reviewed lines" toggle; the whole text with none.
+    // The Reviewer row: findingParts' Proof and Code, and its "Reviewed lines" toggle when the place has a line; the whole text with none.
     const parts = T.findingParts({ sentence, times: '', at: p.at && p.at[1], lines, proof: m ? p.proof : '', mark: {}, kind: null, ups: new Map() }, url, known);
     const toggle = parts.querySelector('.finding-lines'), said = h('div', 'dw-text');
     parts.querySelectorAll(':scope > [data-part="Finding"], :scope > [data-part="Where"]').forEach((n) => n.remove());

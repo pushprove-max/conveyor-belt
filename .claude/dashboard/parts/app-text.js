@@ -321,7 +321,7 @@
   // spans and file paths are drawn as fill draws them, linked in the repository repoUrl (none: no links). A line that
   // is not a finding is a row of its whole text.
   // With the card, its repository (repo, the record's name) and the review the findings are from (review, the time of
-  // its record), the place has a closed "Reviewed lines" toggle under it: opened, it shows the lines the place cites as
+  // its record), a place with a line (lined()) has a closed "Reviewed lines" toggle under it: opened, it shows the lines the place cites as
   // that review read them (reviewedLines). filed: the follow-up of each finding the judge found outside the change, a
   // Map from the finding (as the card's filed line has it) to its issue number or follow-up card id; a finding it does
   // not hold is still to be filed. judge: the review's judge as the snapshot gives it (rows.jq): each finding of its
@@ -376,8 +376,8 @@
     const code = Array.from(proof.matchAll(ATCODE), (c) => ({ at: c[1], code: unpad(c[3]) }));
     return { said: proof.replace(ATCODE, '').trim(), code };
   }
-  // An opened finding's labelled parts (findingRows), in this order: Finding (the whole sentence), Where (the place and
-  // its "Reviewed lines" toggle), Proof (one list item a sentence), Code (each At part's place, and its code as a block
+  // An opened finding's labelled parts (findingRows), in this order: Finding (the whole sentence), Where (the place, and
+  // its "Reviewed lines" toggle when the place has a line), Proof (one list item a sentence), Code (each At part's place, and its code as a block
   // of its own) and Judge's reason (how the judge sorted it, then its words: judgeWhy). A part with nothing to say is
   // not drawn: no place, no Where; no proof, no Proof and no Code.
   function findingParts(f, repoUrl, known) {

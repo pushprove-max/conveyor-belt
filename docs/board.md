@@ -363,7 +363,8 @@ the note under **Pause all projects** say what the button does, at each width.
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
     first sentence and the file and line (or the file alone when the finding names no line). On a phone the file and
     line are on a second line. Then the block has three
-    rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
+    rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines** when the finding names a
+    line (not when it names a file alone). **Judge** shows how the
     judge sorted the finding and why, or "No call" when the judge did not sort the findings of that review. **Fix**
     shows the result:
     - **✓ Fix holds**: the next review says that the fix holds.
@@ -536,9 +537,9 @@ the panel shows the lines of one card, **Show all cards** shows the lines of eve
 The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
 
-A finding that the judge declined has **Reviewed lines** under its file and line. Open it to read the lines that the
-finding names, as the review that declined it read them. A finding that you or a check declined has no **Reviewed
-lines**.
+A finding that the judge declined has **Reviewed lines** under its file and line when it names a line. Open it to read
+the lines that the finding names, as the review that declined it read them. A finding that names a file with no line,
+or that you or a check declined, has no **Reviewed lines**.
 
 **Build this finding (costs a build)** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then
 click it again. If you do not click it again in 5 s, it shows **Build this finding (costs a build)** again and the next click only asks
@@ -585,8 +586,9 @@ row stops saying **Live**. It then shows how long ago the Board last heard from 
 When the feed is live and no card changes for 300 seconds, the Board goes idle. The feed then sets the flag in
 `idle.json`, in the Board's folder. While the Board is idle, it reads the usage limit, the lanes and the accounts every
 600 seconds, not every 60 seconds, so they can be up to 600 seconds old. For this reason, the mark waits 600 seconds
-more before it says **Stale**. When you open the page, the page does not know yet if the Board is idle: data that is
-too old for a Board that is not idle shows **Loading** until the page reads `alive.js` for the first time. Data that is
+more before it says **Stale**. When you open the page, the page does not know yet if the Board is idle. Data that is
+too old for a Board that is not idle shows **Loading** until the first read of `alive.js` finishes, for at most 45
+seconds. If that read takes longer, the mark shows **Stale**. Data that is
 too old for an idle Board shows **Stale** at once. A new issue, a Board action and a card change
 show on the page as before. The first card change clears the flag, and the Board reads those parts again within 60
 seconds. When the stream from the build machine is down, or the feed stops, the Board does not go idle.
@@ -1028,9 +1030,10 @@ successful read before you send.
 
 The chat keeps HTML declarations as text and leaves missing cells in a table row empty.
 The planner gives each decision as a decision block in its answer.
-When the turn ends, the engine saves each block that it can read as a decision of the plan
-(`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
-long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.
+When the turn ends, the engine saves each accepted block as a decision of the plan
+(`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is
+unclosed, too long, not of the correct form, or over the turn or plan limit. It also skips a block whose ID matches
+another saved decision's file name in any letter case.
 If the Board cannot read a decision, it tells you how many it left out. It also disables **Send choices** and notes the unreadable decisions beside the button.
 
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
@@ -1152,7 +1155,8 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   the Card Inspector shows the card, and close when you close it. **Fix loop ended** is the last line of the review.
   Open the review's line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
   is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
-  none because the judge declined it. Open **Reviewed lines** to see the lines that the review read.
+  none because the judge declined it. When a finding names a file and line, open **Reviewed lines** to see the lines
+  that the review read. A finding that names a file alone has no **Reviewed lines**.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
@@ -2368,9 +2372,11 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
-A new issue that Conveyor held because its start rule holds new issues, and that nobody released, shows **New, not
-released** in place of **Held by you**. This is so whoever opened it: you, the Foreman, another session or a
-collaborator. **Queue** or `conveyor.sh control release <issue>` releases it, and the next pick can take it.
+A new issue that Conveyor held because its start rule holds new issues, and that nobody released or held by hand,
+shows **New, not released** in place of **Held by you**. This is so whoever opened it: you, the Foreman, another
+session or a collaborator. If you run `conveyor.sh control hold <issue>` on it, the Board shows **Held by you**
+instead, even if nobody released it first. **Queue** or `conveyor.sh control release <issue>` releases it, and the
+next pick can take it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 When Conveyor reads the open issues and a held issue is closed, it leaves the held list (a number above every open
@@ -2664,7 +2670,9 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    **Stop** still shows, and stops only the map. **Release** and **Release anyway** wait until the map is made. Once the
    map ends or stops, the suite's result stays, except when the suite's status could not be posted: then the run ends
    refused, the failure reason shows under Full suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
-   the suite that passed or failed before shows this bar too, from that suite's log, and runs no test file. A red
+   a suite that passed or failed before runs no test file. It shows this bar from that suite's log when the release log
+   has file totals. When `release-prep` reused an earlier green run and wrote no release log, the Board has no file
+   total and shows no bar. A red
    count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved.
@@ -4155,10 +4163,12 @@ waiting. Then the note says what the sheet finds. The note also shows on the Doc
 - No kept entry left the list: the note says that the build machine can still have made a GitHub issue for them.
   Look for that issue on GitHub before you file the entries again.
 - A batch card holds each kept entry, or a batch card that already ended took the entry off the list: the sheet
-  closes, and the note on the page says that they were filed and gives the number of cards that hold them. An entry
+  closes, and the note on the page says that they were filed and gives the number of batch cards they were filed in
+  (including any card that already ended). An entry
   that left the list because a different card fixed it does not count as filed.
 - Some kept entries are still on the list: the note says "<n> of <m> entries were filed; <k> are still on the list",
-  and gives the number of cards that hold the filed entries. The sheet keeps only the entries that are still on the
+  and gives the number of batch cards those filed entries were filed in (including any card that already ended). The
+  sheet keeps only the entries that are still on the
   list. Conveyor can have made a GitHub issue for those entries before it stopped, so the note tells you to look for
   that issue on GitHub before you file them again.
 - The list cannot be read, or no new read comes: the note says that the result is not known. Open the Self-heals list
