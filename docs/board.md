@@ -1582,7 +1582,7 @@ A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then 
 The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
 row shows a chip that says so and one lane that runs every kind, with the card it would start now, and the queue through
 it.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. The setup
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. The setup
 copies no lanes from a preset, so with a preset Lanes shows the lanes for the value in force. If the value copied would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
@@ -2258,7 +2258,9 @@ refresh.
 
 The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. Each group name shows how many of its rules are in the preset. Click a group name to close or open its rules. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. The control of a rule that is not in the preset is off: select **In preset** first. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
-and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
+and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. If another
+save made a newer version since you opened the preset, the host refuses the stale draft, saves nothing and tells you to
+open the preset again. **Save** saves a new
 preset, and **Save as new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
 When **Release suite runs on** is a Linux box over ssh, the save buttons stay off until you type an **ssh target** and
 a folder in **Folder there**. **Namespace Devbox** starts from the devbox of this project, with the **Size** and **Use**
@@ -2280,7 +2282,8 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
 ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them in **Queue forecast** and **Held and queued issues** on
 **Queue**. Each one shows its kind, for example "Review follow-up of #12", and its title.
 
-- **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build".
+- **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build". An unheld card that
+  waits for a release, with no skipping rule and no dependencies, is in none of the Queue forecast counts or lists.
 - The dollar forecast prices only the queued issues. When a dollar forecast is known and cards with no GitHub issue are
   ready, the line says how many issues it prices and how many cards it does not price. When no dollar forecast is known,
   the line shows only "Forecast for the queue: not known." with no counts.
@@ -2298,7 +2301,8 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
   queued". When the filter hides every issue and card in Queue, Queue shows "Nothing queued
   matches the filter". Each follow-up row
   shows the card's finding: its level as a chip, its ID (E1, E2 and so on) as a chip when the finding has one, its words, and
-  the file and line at the end. Under it are the card's kind, the project and the **Follow-up** chip.
+  the file and line at the end. Under it are the card's kind, the project and the **Follow-up** chip. Other cards in the
+  group show their title, with their kind and the project under it, and no **Follow-up** chip.
 
 When a list has more than five of these cards, they are one row with their count. Click the row to see them. When the
 Board cannot read these cards, it shows the issues and the line "Conveyor could not read the cards with no GitHub
@@ -2405,7 +2409,7 @@ stopped project, a loop that does not run, the weekly-limit guard and the daily 
 which one stops it and how to start the picks again.
 
 A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
-groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
+groups of Queue. It shows `Click again to start <card id> now`, and the second click sends `conveyor.sh
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
@@ -2598,8 +2602,9 @@ with Conveyor, the panel says "No project releases with Conveyor."
 An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
-with that draft shows it. The other projects show their next version. The page then goes to the notes of that version:
-of the project that `?notesOf=` names, or of the first project that shows that version.
+with that draft shows it. The other projects show their next version. The page then goes to the notes of the project
+that `?notesOf=` names (for that version, or for its next version when that draft is gone). With no `?notesOf=`, it goes
+to the first project that shows that version, or, when none shows it, to the first project in the list that shows notes.
 
 The top row of a card shows the project, its newest release tag (or "No release yet"), the number of changes since that
 tag, and one status. The status is the first of these that applies: Suite failed or Suite passed while the run makes
@@ -2664,7 +2669,7 @@ one of the two choices, or **Cancel**:
 When the chosen machine is the devbox or the ssh box of the rule, the two lines name that box in place of the build
 machine, and **In parallel** does not say that the belt is slower.
 
-The choice that matches the rule **Release suite mode** (Rules tab, Limits) is pressed already and says "The rule's
+The choice that matches the rule **Release suite mode** (Rules tab, **Testing & checks**) is pressed already and says "The rule's
 choice". A suite that starts with no mode given uses the rule's mode.
 
 When the project's rule sends the suite to another machine (a Namespace Devbox or a Linux box over ssh; see
@@ -2954,12 +2959,16 @@ first." While the plan runs, the box shows a bar of the time used, the text of t
 When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
 and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
 in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and a fold where you can edit its title and
-text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). A
+text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). If an
+edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
+machine checks all selected cards before it files any. If it refuses a card, it files none and shows the reason (for example,
+no `## Done when` section with an item, more than one `## Done when` heading with their line numbers, or a fenced code line
+inside `## Done when` that changes its items). A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
 wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit
 with all the cards in it. A run that started before the last card landed does not count, even when it ended after it.
-The times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
+The times after show once a full-suite run tests a commit that contains all the landed cards. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
 The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.

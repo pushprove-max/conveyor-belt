@@ -45,7 +45,8 @@
 // the guard's warning when the forecast says it pauses the loop before the queue ends, and the skipped issues. The
 // waiting cards with no GitHub issue (cards) are counted and listed with the issues, each named by its kind: the ready
 // ones in Builds next where pick takes them, the others in the waiting and skipped lists, the held ones counted (they are
-// listed in the Held column of Held and queued issues); more than five in one list fold to one row with their count. A title's text in backticks is a code span.
+// listed in the Held column of Held and queued issues); an unheld one that waits for a release with no rule or waitsFor is
+// in none of the counts or lists. More than five in one list fold to one row with their count. A title's text in backticks is a code span.
 // When their record was not read, one line says so. When GitHub did not list the open issues, they show all the same.
 // Model prices: the built-in prices and the pack's prices, added models and aliases, one tile a seat and one line
 // each other model, each changed in its tile or line here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
