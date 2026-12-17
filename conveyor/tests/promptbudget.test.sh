@@ -105,6 +105,70 @@ t_promptbudget() {
   promptcount "$dir/judge" 0 "$reply" '## Done when' 'D<n> met:' '# Rules' '# Reviewer findings'
 }
 
+# Bug it catches (#3684): ASSUMEDREVIEW, BUGFIRST or BUGFIRSTSTEP grew past their tightened byte ceilings, dropped
+# contradicting-code/test assumption checks, issue-support finding standard, pre-edit cause verification, test-mode rules
+# or Cause: format, or broke conditional delivery in cardreview() and cardbuild().
+t_promptcond() {
+  ckpt after_build
+  local dir=$T/$CASE f
+  issue 7 2026-01-01 > "$dir/nonbug" && issue 7 2026-01-01 bug > "$dir/bug" || fail "could not write fixture issues"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE
+    printf "%s" "$ASSUMEDREVIEW" > "$dir/assumed-review"
+    printf "%s" "$BUGFIRST" > "$dir/bug-first"
+    printf "%s" "$BUGFIRSTSTEP" > "$dir/bug-first-step"
+    c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" from="" rep="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" refix="" vmode="" rv=$REVIEWT prv="" pretold="" fixtree="" ftree="" rtree=""
+    redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; began() { :; }
+    prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; minor() { :; }; reusable() { return 1; }
+    judged() { echo "$5"; }; block() { echo "block: $4" >&2; return 1; }
+    revcap=$dir/rev-none
+    reviewed() { printf "%s" "$2" > "$revcap"; printf "USER-VISIBLE: no\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
+    rm -f "$wt.assumed" && cardreview || exit 11
+    printf "Assumed: keep retry: supported by D1\n" > "$wt.assumed"
+    revcap=$dir/rev-assumed && cardreview || exit 12
+    rm -f "$wt.assumed"
+
+    depsback() { return 0; }; planneed() { echo 0; }; mockupshots() { :; }; willcheck() { :; }; surveytimes() { :; }
+    mutsession() { echo "$7"; }; causekept() { :; }; checked() { return 1; }
+    buildsession() { printf "%s" "$4" > "$bcap"; echo "{}"; }
+    capbuild() { CARDCTL="{\"rules\":{\"teststeponly\":$1}}" issue=$2 bcap=$3 cardbuild; }
+    capbuild false "$(<"$dir/nonbug")" "$dir/cb-nonbug"
+    capbuild false "$(<"$dir/bug")" "$dir/cb-bug-false"
+    capbuild true "$(<"$dir/bug")" "$dir/cb-bug-true"
+    for kind in "$SPEEDUP:cb-speed" "$OPTIMIZE:cb-opt"; do
+      ex=$(jq -cn --arg t "$TYPE" --arg s "${kind%%:*}a.test.sh" "{number:7,title:\$s,body:\"\",labels:[{name:\$t}]}")
+      capbuild false "$ex" "$dir/${kind#*:}"
+    done
+    ! bugfirst "" >/dev/null || exit 21
+    for p in "$SPEEDUP" "$OPTIMIZE" "$REWRITE" "$SPLIT" "$FIXFAILS" "$WAITFIX" "$HOLLOWFIX" "$DELFILE" "$MAKERUN"; do
+      ex=$(jq -cn --arg t "$TYPE" --arg s "${p}a.test.sh" "{number:7,title:\$s,body:\"\",labels:[{name:\$t}]}")
+      ! bugfirst "$ex" >/dev/null || exit 22
+    done'
+  [ "$RC" = 0 ] || fail "conditional prompt capture failed (exit $RC): $(cat "$dir/run.out")"
+
+  # Tightened ceilings strictly below prior sizes (ASSUMEDREVIEW 276, BUGFIRST 220, BUGFIRSTSTEP 247).
+  promptbytes "$dir/assumed-review" 230
+  promptbytes "$dir/bug-first" 215
+  promptbytes "$dir/bug-first-step" 244
+
+  promptcount "$dir/rev-none" 1 "Build it."
+  promptcount "$dir/rev-none" 0 "# The card's Assumed lines" "contradict assumed facts"
+  promptcount "$dir/rev-assumed" 1 "# The card's Assumed lines" "against the issue" \
+    "code or tests that contradict assumed facts" 'An `Assumed:` line the issue does not support is a finding.' \
+    "Assumed: keep retry: supported by D1"
+
+  for f in "$dir/cb-nonbug" "$dir/cb-speed" "$dir/cb-opt"; do
+    promptcount "$f" 1 "Build it."
+    promptcount "$f" 0 '# This is a bug' 'proposed cause'
+  done
+  promptcount "$dir/cb-bug-false" 1 '# This is a bug' 'Before editing, check any proposed cause against the code' \
+    'write or find a failing case, and run it' 'Cause: <file>:<line> <what is wrong>' 'Fix the verified cause'
+  promptcount "$dir/cb-bug-false" 0 'Do not run it: the Test step runs it.'
+  promptcount "$dir/cb-bug-true" 1 '# This is a bug' 'Before editing, check any proposed cause against the code' \
+    'write or find a failing case.' 'Do not run it: the Test step runs it.' \
+    'Cause: <file>:<line> <what is wrong>' 'Fix the verified cause'
+}
+
 # Catch stale setting names in instructions sent to card sessions.
 t_promptrulekeys() {
   local missing

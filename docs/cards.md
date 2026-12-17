@@ -526,8 +526,8 @@ item needs that line to say it is met.
 
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
-<why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
-finding. Each later session is shown the earlier `Assumed:` lines, and the `Assumed:` lines of its reply replace them,
+<why>`. The reviewer checks that line against the issue and looks for code or tests that contradict assumed facts. An
+`Assumed:` line that the issue does not support is a finding. Each later session is shown the earlier `Assumed:` lines, and the `Assumed:` lines of its reply replace them,
 so a fix can withdraw a reading that the reviewer rejected. The reply of a fix of review findings with no `Assumed:` line withdraws them all. Any other reply
 with no `Assumed:` line keeps the earlier lines. When no reading is safe, the session
 changes nothing and says what is unclear.
@@ -1621,10 +1621,11 @@ build check of a bug card, so no test must fail on main for it, and its review c
 code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no
 `Cleanup:` line.
 
-Only the build brief of a bug card that gets the build check tells the session to reproduce the bug first: run a
-failing case before it changes code, then name the cause in its reply on a line
-`Cause: <file>:<line> <what is wrong>`. With the rule Only the Test step runs tests on, it asks for the failing case
-but not for a run. Each review of the card is shown the `Cause:` lines of the build's reply.
+Only the build brief of a bug card that gets the build check tells the session to verify the cause and reproduce the bug
+first. Before editing, the session checks any proposed cause against the code, writes or finds a failing case, and runs
+it. Then it names the verified cause in its reply on a line `Cause: <file>:<line> <what is wrong>` and fixes that
+cause. With the rule Only the Test step runs tests on, the brief asks for the cause check and failing case, without a
+run. Each review of the card is shown the `Cause:` lines of the build's reply.
 
 The build check of a bug card is skipped for a change with no product code: one that changes test files (the paths
 that `tests.patterns` in `.conveyor/project.json` match, test helpers in a test folder too), with or without test
