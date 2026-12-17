@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The two files of the Board the /units pane's Actions tab reads, for units.test.tsx (a mod test cannot read a file
 // of the plugin): ACTIONS, the whole of .claude/dashboard/actions.json, and NEEDS_FIXES, the FIXES block of
-// .claude/dashboard/panels/needs.js. One JSON string a line; hooks/units-actions-fixture.test.sh checks that each is
+// .claude/dashboard/parts/needs-actions.js. One JSON string a line; hooks/units-actions-fixture.test.sh checks that each is
 // those lines of its file, so a change to either file fails that test until this one has it too.
 export const ACTIONS = [
   "[",

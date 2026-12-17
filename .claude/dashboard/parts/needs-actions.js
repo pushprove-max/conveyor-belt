@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// Fix eligibility and split-part targeting shared by Needs you (panels/needs.js), /pulse (parts/units-actions.js)
+// and /units (hooks/actions.ts parseFixes).
+(() => {
+  'use strict';
+  // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
+  // start, the arguments the fix adds to retry after the issue, and what it does (its parts; n() is the issue as a new link). Each here is a kept patch that cannot
+  // be used (card(), lib/card.sh): the issue is built again from nothing. A landing conflict has no Fix of its own: Retry already brings
+  // the kept patch onto main in one session. A reason not here has no fix Conveyor can run, and shows no Fix. The /units pane reads this block in this form (hooks/actions.ts parseFixes).
+const FIXES = [
+  [/^(worktree: the kept patch of card \S+ could not be taken out of the worktree|review [0-9]+: the engine could not compare the port with the kept patch)/,
+    ['--fresh'], (n) => ['Fix builds ', n(), ' again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.']],
+];
+  const fixOf = (c) => (c.issue > 0 && typeof c.reason === 'string' ? FIXES.find(([re]) => re.test(c.reason)) || null : null);
+  const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
+  const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
+  const hasFresh = (c) => isPart(c) && c.waitsOn === null;
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh };
+})();

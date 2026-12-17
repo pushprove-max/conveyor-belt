@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 const window = { document: {} };
 window.window = window;
 vm.runInNewContext(readFileSync(new URL('../../dashboard/app.js', import.meta.url), 'utf8'), window);
-for (const file of ['app-text', 'app-followups', 'app-split', 'units-data']) {
+for (const file of ['app-text', 'app-followups', 'app-split', 'needs-actions', 'units-data']) {
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), window);
 }
 
@@ -180,4 +180,25 @@ test('formatAge and stepWarn share units-data.js age and step-warning rules', ()
   assert.equal(stepWarn(undefined), false);
   const { belt } = read({ board: { data: { repo: 'one', building: [{ stepAt: underWarn }, { stepAt: overWarn }] } } });
   assert.deepEqual(Array.from(belt, c => c.warning), [stepWarn(underWarn), stepWarn(overWarn)]);
+});
+
+// Bug it catches (#3627): extracting parts/needs-actions.js from panels/needs.js must keep fix eligibility,
+// split-part detection (isPart), Retry fresh gating (hasFresh), and card/issue targeting identical for Board and Pulse.
+test('parts/needs-actions.js exports FIXES, fixOf, target, isPart, and hasFresh with edge-case guards', () => {
+  const { FIXES, fixOf, target, isPart, hasFresh } = window.DASH_APP.needActions;
+  assert.ok(Array.isArray(FIXES) && FIXES.length >= 1);
+  const fixReason = 'worktree: the kept patch of card c1-42 could not be taken out of the worktree';
+  assert.deepEqual(Array.from(fixOf({ issue: 42, reason: fixReason })?.[1] ?? []), ['--fresh']);
+  assert.equal(fixOf({ issue: 42, reason: 'review 2 was NO-GO' }), null);
+  assert.equal(fixOf({ issue: 0, reason: fixReason }), null);
+  assert.equal(fixOf({ issue: 42, reason: null }), null);
+  assert.equal(target({ issue: 42, card: 'c1-42' }), '42');
+  assert.equal(target({ issue: 0, card: 'c1-part' }), 'c1-part');
+  assert.equal(target({ issue: 0, card: '' }), '0');
+  assert.equal(isPart({ issue: 0, name: 'Split part of #99' }), true);
+  assert.equal(isPart({ issue: 99, name: 'Split part of #99' }), false);
+  assert.equal(isPart({ issue: 0, name: 'Main is red (abc1234)' }), false);
+  assert.equal(hasFresh({ issue: 0, name: 'Split part of #99', waitsOn: null }), true);
+  assert.equal(hasFresh({ issue: 0, name: 'Split part of #99', waitsOn: { card: 'c1-sib' } }), false);
+  assert.equal(hasFresh({ issue: 0, name: 'Split part of #99' }), false);
 });

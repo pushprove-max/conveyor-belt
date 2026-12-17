@@ -604,7 +604,7 @@ The keys work only on the actions tab, while the pane has the focus, and only fo
 Pause or Resume, `s` Stop now, `a` Pause all projects, `l` Push landed, `n` Push now, `t` Run full test suite, `g`
 Merge and `u` Undo. Another project's buttons and the buttons of a card take a click. When
 `.claude/dashboard/actions.json` cannot be read, the tab shows a line that names the line of the file that is wrong,
-and no buttons. When the Board's list of fixes in `.claude/dashboard/panels/needs.js` cannot be read, the tab shows
+and no buttons. When the Board's list of fixes in `.claude/dashboard/parts/needs-actions.js` cannot be read, the tab shows
 a line that names the line, and no `[ Fix ]`.
 
 ### Your own keys

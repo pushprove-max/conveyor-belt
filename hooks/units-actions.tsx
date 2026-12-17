@@ -48,11 +48,11 @@ function defsOf($: EngineInterface) {
     t => parseActions(String(t)), () => ({ error: 'units: .claude/dashboard/actions.json cannot be read; the Actions tab offers no action' }))
     .then(r => { if ('error' in r) defsRead = undefined; return r }))
 }
-// FIXES of .claude/dashboard/panels/needs.js (the Board's Fix), read the same way.
+// FIXES of .claude/dashboard/parts/needs-actions.js (the Board's Fix), read the same way.
 let fixesRead: Promise<{ fixes: Fix[] } | { error: string }> | undefined
 function fixesOf($: EngineInterface) {
-  return (fixesRead ??= $.fs.read(`${$.plugin.root}/.claude/dashboard/panels/needs.js`).then(
-    t => parseFixes(String(t)), () => ({ error: 'units: .claude/dashboard/panels/needs.js cannot be read; the Actions tab offers no Fix' }))
+  return (fixesRead ??= $.fs.read(`${$.plugin.root}/.claude/dashboard/parts/needs-actions.js`).then(
+    t => parseFixes(String(t)), () => ({ error: 'units: .claude/dashboard/parts/needs-actions.js cannot be read; the Actions tab offers no Fix' }))
     .then(r => { if ('error' in r) fixesRead = undefined; return r }))
 }
 

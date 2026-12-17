@@ -932,3 +932,63 @@ test('/pulse pauses redraws, age ticks, and fallback polling while hidden and fl
     w.close();
   }
 });
+
+// Bug it catches (#3627): pulse.html loaded the 6 full-Board ct-*.css sheets, /parts/app-layout.js, and
+// /panels/needs.js, and units.css lacked the folded .why-code/.why-block/.chip/.ico styles and system-dark fallback.
+test('/pulse loads only units.css and shared parts/needs-actions.js with strict CSP and standalone styling', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document;
+    const csp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') || '';
+    assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /style-src 'self'/);
+    assert.doesNotMatch(csp, /unsafe-inline/);
+
+    const links = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href'));
+    assert.deepEqual(links, ['/units.css']);
+
+    const srcs = [...doc.scripts].map((s) => s.getAttribute('src'));
+    assert.ok(!srcs.includes('/parts/app-layout.js'), 'pulse.html must not load /parts/app-layout.js');
+    assert.ok(!srcs.includes('/panels/needs.js'), 'pulse.html must not load /panels/needs.js');
+    const na = srcs.indexOf('/parts/needs-actions.js'), ua = srcs.indexOf('/parts/units-actions.js');
+    assert.ok(na >= 0 && ua > na, 'pulse.html must load /parts/needs-actions.js before /parts/units-actions.js');
+
+    // System-dark fallback applies when matchMedia reports dark and no theme is stored.
+    w.matchMedia = () => ({ matches: true });
+    let feed;
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+    assert.equal(typeof w.DASH_APP.needActions?.fixOf, 'function');
+    assert.equal(typeof w.DASH_APP.needActions?.isPart, 'function');
+
+    // jsdom has no layout and does not evaluate prefers-color-scheme media queries: inspect units.css rules directly
+    // plus computed styles for elements emitted by DASH_APP.text.fill and the evidence drawer.
+    const cssText = read('units.css');
+    assert.match(cssText, /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme\]\)/);
+    assert.match(cssText, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light;/);
+    const style = doc.createElement('style');
+    style.textContent = cssText;
+    doc.head.append(style);
+    const snap = full();
+    snap.panels.board.data.queue[0].title = '[P1] Fix `units.css` [likely]';
+    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(snap) }));
+    const code = doc.querySelector('#pick + .row code.why-code');
+    const chip = doc.querySelector('#pick + .row .chip');
+    const ico = chip?.querySelector('svg.ico');
+    assert.ok(code && chip && ico, 'rendered title must contain .why-code, .chip, and svg.ico');
+    assert.equal(w.getComputedStyle(code).fontStyle, 'italic');
+    assert.equal(w.getComputedStyle(chip).display, 'inline-flex');
+    assert.equal(w.getComputedStyle(ico).width, '9px');
+    assert.equal(w.getComputedStyle(ico).fill, 'none');
+    const why = doc.createElement('div');
+    why.className = 'why-block';
+    doc.body.append(why);
+    assert.equal(w.getComputedStyle(why).borderLeftWidth, '3px');
+  } finally {
+    w.close();
+  }
+});
