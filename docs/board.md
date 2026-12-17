@@ -10,7 +10,7 @@ Foreman, and a filter and a sort by project on every list.
 Pulse shows the belt in a narrow pane you can put beside your CLI.
 On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** in the top strip.
 It looks like a window with a shaded pane on the right.
-At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
+At 1380 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason until that part updates.
@@ -738,10 +738,10 @@ On the right of the strip:
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
-On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items. On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
-between the name and the buttons on the right, and fade on each edge that has hidden items. **Show** gives only the project's
-name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
-**Preferences**, **Open Pulse**, **Keys** and **User Guide** are in **Menu**.
+On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
+At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**.
+On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
 line of tiles under the strip has no **Needs you** tile, so you see the count one time.
@@ -775,7 +775,7 @@ to the button that opened it. When you open an overlay from inside one that it r
 the button that opened the earlier overlay. For example, when you open **Live Activity** from the Card Inspector's
 **now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
 
-On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+At 1380 pixels wide or less, **Menu** holds the command palette, **Account and security**,
 **Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 

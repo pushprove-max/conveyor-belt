@@ -22,8 +22,8 @@ function checkPulse(w, link) {
 }
 
 test('Open Pulse on desktop opens /pulse without replacing the full Board', () => {
-  const w = v2({ width: 1101 });
-  w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1101);
+  const w = v2({ width: 1381 });
+  w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1381);
   const link = $(w, '#customize-open + a[aria-label="Open Pulse"]');
   assert.equal(link.nextElementSibling.id, 'btn-keys');
   assert.notEqual(w.getComputedStyle(link).display, 'none');
@@ -31,9 +31,13 @@ test('Open Pulse on desktop opens /pulse without replacing the full Board', () =
 });
 
 test('Open Pulse in the narrow Menu opens /pulse without a duplicate shortcut or replacing the Board', () => {
-  const w = v2({ width: 1100 });
-  w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1100);
-  assert.equal(w.getComputedStyle($(w, '.top-right a[href="/pulse"]')).display, 'none');
+  const w = v2({ width: 1380 });
+  const style = w.document.head.appendChild(w.document.createElement('style'));
+  for (const width of [1380, 1100]) {
+    style.textContent = cssAt(width);
+    assert.equal(w.getComputedStyle($(w, '.top-right a[href="/pulse"]')).display, 'none', `direct Open Pulse hides at ${width}px`);
+    assert.notEqual(w.getComputedStyle($(w, '#btn-mobile-menu')).display, 'none', `Menu shows at ${width}px`);
+  }
   $(w, '#btn-mobile-menu').click();
   const link = $(w, '#menu-pop a[href="/pulse"]');
   assert.equal(link.textContent, 'Open Pulse');

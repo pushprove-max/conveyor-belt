@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, coreOf } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, coreOf, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
@@ -761,6 +761,68 @@ test('at 1100px #top-nav applies no edge fade mask when destinations fit and fad
   nav.dispatchEvent(new w.Event('scroll'));
   assert.equal(nav.getAttribute('data-fade'), null);
   assert.deepEqual(maskOf(), ['none', 'none'], 'clearing overflow removes mask again');
+});
+
+// Bug it catches (#3632): from 1101px to 1380px (including 1280px screens), all 6 .util-collapse controls and full
+// #pill-pulse / #pill-scope labels stayed expanded in .top-right, squeezing .top-nav into a narrow strip; and compact
+// desktop #btn-mobile-menu sizing must not leak into tablet widths (701px-1100px) and shrink its .btn text or padding.
+test('at <=1380px .util-collapse moves into Menu and #pill-scope/#pill-pulse compact while >=1381px stays expanded', () => {
+  const w = v2({ width: 1280 });
+  deliver(w, two());
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const utils = Array.from(w.document.querySelectorAll('.top-right .util-collapse'));
+  assert.equal(utils.length, 6, 'topbar has all 6 collapsible utility controls');
+  const menu = $(w, '#btn-mobile-menu');
+  const scopeMuted = $(w, '#pill-scope > .ct-muted');
+  const scopeName = $(w, '#pill-scope > span:not(.ct-muted)');
+  const pulseDot = $(w, '#pill-pulse .pulse-dot');
+  const pulseWord = $(w, '#pill-pulse .pulse-word');
+  const pulseExtra = Array.from(w.document.querySelectorAll('#pill-pulse .ct-mono:not(.pulse-word), #pill-pulse .ct-dim'));
+  assert.ok(scopeMuted && scopeName && pulseDot && pulseWord && pulseExtra.length >= 4, 'scope and pulse pills draw full desktop children');
+
+  for (const width of [1380, 1280, 1101]) {
+    style.textContent = cssAt(width);
+    for (const el of utils) assert.equal(w.getComputedStyle(el).display, 'none', `${el.id} collapses at ${width}px`);
+    const ms = w.getComputedStyle(menu);
+    assert.equal(ms.display, 'flex', `Menu shows at ${width}px`);
+    assert.equal(ms.height, '32px', `Menu matches desktop pill height at ${width}px`);
+    assert.equal(ms.paddingLeft, '8px', `Menu uses compact desktop side padding at ${width}px`);
+    assert.equal(ms.paddingRight, '8px', `Menu uses compact desktop side padding at ${width}px`);
+    assert.equal(ms.fontSize, '12px', `Menu uses compact desktop --fs-xs (0.75rem) font size at ${width}px`);
+    assert.equal(w.getComputedStyle(scopeMuted).display, 'none', `Show: hides at ${width}px`);
+    assert.notEqual(w.getComputedStyle(scopeName).display, 'none', `scope name stays visible at ${width}px`);
+    assert.notEqual(w.getComputedStyle(pulseDot).display, 'none', `pulse dot stays visible at ${width}px`);
+    assert.notEqual(w.getComputedStyle(pulseWord).display, 'none', `pulse state stays visible at ${width}px`);
+    for (const el of pulseExtra) assert.equal(w.getComputedStyle(el).display, 'none', `pulse suffix "${el.textContent}" hides at ${width}px`);
+  }
+
+  // Every collapsed utility remains reachable inside Menu at 1280px.
+  style.textContent = cssAt(1280);
+  menu.click();
+  const items = Array.from(w.document.querySelectorAll('#menu-pop .pop-row')).filter((el) => !el.hidden).map((el) => el.textContent.trim());
+  for (const label of ['Command Palette', 'Account and security', 'Open Pulse', 'Preferences', 'Keyboard Shortcuts', 'User Guide']) {
+    assert.ok(items.some((text) => text.startsWith(label)), `Menu lists ${label}: ${items.join(', ')}`);
+  }
+
+  // Above 1380px, utilities and full pill suffixes return and Menu hides.
+  style.textContent = cssAt(1381);
+  for (const el of utils) assert.notEqual(w.getComputedStyle(el).display, 'none', `${el.id} shows at 1381px`);
+  assert.equal(w.getComputedStyle(menu).display, 'none', 'Menu hides at 1381px');
+  assert.notEqual(w.getComputedStyle(scopeMuted).display, 'none', 'Show: shows at 1381px');
+  for (const el of pulseExtra) assert.notEqual(w.getComputedStyle(el).display, 'none', `pulse suffix "${el.textContent}" shows at 1381px`);
+
+  // Tablet widths (701px-1100px) keep collapsed state and preserve the tablet Menu button's .btn text and side padding.
+  for (const width of [1100, 701]) {
+    style.textContent = cssAt(width);
+    const ms = w.getComputedStyle(menu);
+    assert.equal(ms.display, 'flex', `Menu stays shown at ${width}px`);
+    assert.equal(ms.height, '36px', `Menu uses 36px tablet height at ${width}px`);
+    assert.equal(ms.minHeight, '36px', `Menu uses 36px tablet min-height at ${width}px`);
+    assert.equal(ms.paddingLeft, '12px', `Menu keeps .btn 12px left padding at ${width}px`);
+    assert.equal(ms.paddingRight, '12px', `Menu keeps .btn 12px right padding at ${width}px`);
+    assert.equal(ms.fontSize, '13px', `Menu keeps .btn --fs-sm (0.8125rem) font size at ${width}px`);
+  }
 });
 
 // Helper: extract concatenated bodies of all `@container panel-col (max-width: <px>px)` blocks from index.html's stylesheets.
