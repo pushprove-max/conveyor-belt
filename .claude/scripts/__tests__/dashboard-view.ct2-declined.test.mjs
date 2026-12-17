@@ -3,7 +3,7 @@
 // row drawn again in place by the clock still hides its buttons once its finding is filed. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, cases, full, deliver, tick, iso, T0, TAB, act, P } from './dashboard-view.helpers.mjs';
+import { settle, cases, full, deliver, next, clone, tick, iso, T0, TAB, act, P } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -47,4 +47,97 @@ test('Build this finding: filed after the clock drew its row again, its buttons 
   assert.deepEqual(w.posts.map((x) => x.body.action), ['build']);
   assert.equal(act(p, 'build').hidden, true, 'Build is hidden');
   assert.equal(act(p, 'dismiss').hidden, true, 'Dismiss is hidden');
+});
+
+// Bug it catches (#3640): Declined rebuilt indexOf() on redraws of the same (lines, rest), evaluated near() three times
+// on every new row, and stored full historical finding/why text inside li.sig; and a compact signature still needs to
+// invalidate a kept row in place when a referenced historical finding or known path changes.
+test('Historical references: reuses index on redraw, evaluates near() once on new rows, keeps li.sig compact and invalidates in place', async () => {
+  const repoUrl = 'https://github.com/example/sample';
+  const curWhy = 'Repeats `a.js:10` from earlier.';
+  const cur = {
+    ...line('cur', T0 - 3600000), repoUrl,
+    finding: '[P1] src/cur.js:5 Current claim.', why: curWhy,
+  };
+  const refOld = {
+    ...line('ref1', T0 - 9 * DAY), repoUrl, issue: 41,
+    finding: '[P1] src/a.js:10 Earlier claim. Proof: REF_PROOF_MARKER.', why: 'REF_WHY_MARKER',
+  };
+  const otherOld = {
+    ...line('oth1', T0 - 10 * DAY), repoUrl, issue: 42,
+    finding: '[P2] src/a.js:99 UNRELATED_FINDING_MARKER.', why: 'UNRELATED_WHY_MARKER',
+  };
+  // Beyond the 5-row first page in Show every line so redraws never call near() for it; only indexOf() scans it.
+  const pagedRest = [1, 2, 3, 4].map((i) => ({
+    ...line(`pad${i}`, T0 - (11 + i) * DAY), repoUrl, issue: 50 + i,
+    finding: `[P3] src/a.js:${100 + i} Padded old ${i}.`, why: 'old',
+  }));
+  const offPageOld = {
+    ...line('off1', T0 - 20 * DAY), repoUrl, issue: 59,
+    finding: '[P3] src/a.js:200 OFFPAGE_INDEX_PROBE.', why: 'old',
+  };
+
+  const w = v2({ tab: TAB('declined') }), d = full();
+  const seenPaths = [];
+  const origPathsIn = w.DASH_APP.text.pathsIn;
+  w.DASH_APP.text.pathsIn = (s) => { seenPaths.push(s); return origPathsIn(s); };
+
+  d.panels.declined.data = { lines: [cur], rest: [refOld, otherOld, ...pagedRest, offPageOld] };
+  deliver(w, d);
+  await settle();
+  const p = shown(w, 'declined');
+
+  // New row calls near() once (not three times): only near() passes cur.why to pathsIn().
+  assert.equal(seenPaths.filter((s) => s === curWhy).length, 1, 'new row evaluates near() once, not three times');
+  assert.equal(seenPaths.filter((s) => s === offPageOld.finding).length, 1, 'indexOf() scans rest entry once on first render');
+
+  const row = p.querySelector('.rows > li[data-key="sample:cur"]');
+  assert.ok(row, 'row is rendered');
+  assert.doesNotMatch(row.sig, /UNRELATED_FINDING_MARKER|UNRELATED_WHY_MARKER|REF_PROOF_MARKER|REF_WHY_MARKER/,
+    'li.sig omits unreferenced historical findings and full proof/why text');
+  const link = row.querySelector('.why-at');
+  assert.equal(link.title, 'Declined on #41: [P1] src/a.js:10 Earlier claim.');
+
+  // Redraws of the exact same (lines, rest) reuse memoized indexOf().
+  seenPaths.length = 0;
+  act(p, 'declined-all').click();
+  await settle();
+  act(p, 'declined-panel').click();
+  await settle();
+  assert.equal(seenPaths.filter((s) => s === offPageOld.finding).length, 0, 'redraws of the same (lines, rest) reuse memoized indexOf()');
+
+  // Open the explanation, then deliver an unrelated historical edit (same path): row, li.sig, and explanation stay intact.
+  const openLink = row.querySelector('.why-at');
+  openLink.click();
+  assert.equal(row.querySelector('.finding-said').hidden, false, 'explanation opens on click');
+  const sigBefore = row.sig;
+  const dSame = clone(d);
+  dSame.panels.declined.data.rest[1].finding = '[P2] src/a.js:99 Unrelated updated.';
+  dSame.panels.declined.data.rest[1].why = 'Unrelated why updated.';
+  next(w, dSame);
+  await settle();
+  assert.equal(p.querySelector('.rows > li[data-key="sample:cur"]'), row, 'row node is kept');
+  assert.equal(row.sig, sigBefore, 'unrelated historical edit does not invalidate li.sig');
+  assert.equal(row.querySelector('.finding-said').hidden, false, 'open explanation stays open');
+
+  // Referenced historical finding edit (first sentence + name) invalidates li.sig and updates the opener in place.
+  const dChanged = clone(dSame);
+  dChanged.panels.declined.data.rest[0].name = 'Main is red (abc)';
+  dChanged.panels.declined.data.rest[0].finding = '[P1] src/a.js:10 Revised claim. Proof: new.';
+  next(w, dChanged);
+  await settle();
+  assert.equal(p.querySelector('.rows > li[data-key="sample:cur"]'), row, 'row node is patched in place');
+  assert.notEqual(row.sig, sigBefore, 'referenced finding edit invalidates li.sig');
+  assert.equal(row.querySelector('.why-at').title, 'Declined on Main is red (abc): [P1] src/a.js:10 Revised claim.');
+
+  // Adding a second path ending in /a.js makes short path a.js:10 ambiguous and invalidates li.sig via knownDigest.
+  const dAmbig = clone(dChanged);
+  dAmbig.panels.declined.data.rest.push({
+    ...line('oth2', T0 - 11 * DAY), repoUrl, issue: 43,
+    finding: '[P2] other/a.js:5 Ambiguous path.', why: 'other',
+  });
+  next(w, dAmbig);
+  await settle();
+  assert.equal(p.querySelector('.rows > li[data-key="sample:cur"]'), row, 'row node stays in place');
+  assert.equal(row.querySelector('.why-at'), null, 'short path a.js:10 unlinks when kin adds an ambiguous path');
 });
