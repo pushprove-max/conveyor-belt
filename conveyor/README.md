@@ -3573,7 +3573,11 @@ check:
   or `require` of a path that starts with `./` or `../`) or sources (shell: `. <path>` or `source <path>`). When it
   finds none, it takes the files whose name is the test file's name up to `.test.` or `.spec.`. A test file is never
   a source.
-- It makes up to 20 mutants, one line each, chosen at random with a seed that it records. The kinds are `flip` (a
+- It makes up to 20 mutants, one line each, chosen at random with a seed that it records. A manual (`conveyor.sh
+  mutate`) or idle check samples across the whole covered source files. A card check samples lines the card added or
+  changed first, then fills any remaining slots up to 20 from unchanged lines without duplicates. When the card adds or
+  changes no covered source line (including a deletion-only diff), it samples across the whole covered source files
+  under the same seed. The kinds are `flip` (a
   comparison flipped: `<` and `>=`, `>` and `<=`, `==` and `!=`, `===` and `!==`, `-lt` and `-ge`, `-gt` and `-le`,
   `-eq` and `-ne`), `negate` (an `if` condition negated), `number` (a number constant made one more), `andor` (`&&`
   and `||` swapped) and `delete` (a call statement deleted). The rules are plain text rules for shell, JavaScript and

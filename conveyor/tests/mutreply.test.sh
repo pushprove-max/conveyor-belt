@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: mutation checks (lib/mutate.sh: mutone(), mutapply(), mutgate(), mutrun(), mutsession()) and the reply
+# Engine cases: mutation checks (lib/mutate.sh: mutsample(), mutone(), mutapply(), mutgate(), mutrun(), mutsession()) and the reply
 # a review fix round's attempts entry records (fixattempt(), lib/attempts.sh, from cardfix(), lib/card.sh) after the
 # rule Mutation checks resumed the fix.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -318,4 +318,143 @@ t_mutapplyrestore() {
     || fail "mutrun restore-failure record unexpected: $rec"
   [ ! -e "$T/$CASE/cards/mutate/$(jq -r .id <<<"$rec")" ] \
     || fail "mutrun left disposable worktree after restore failure"
+}
+
+# Bug it catches (mutgate(), mutsample(), lib/mutate.sh): card mutation checks sampled whole files uniformly instead of
+# prioritizing changed source lines first, filling remaining slots from unchanged lines without duplicates, and capping
+# > 20 changed-line candidates at 20 reproducible selections exclusively from changed lines.
+t_mutcardfocus() {
+  local i
+  setup "[]"
+  mkdir -p "$R/t"
+  for i in $(seq 1 30); do printf 'export V%d=10\n' "$i"; done > "$R/t/big.sh"
+  for i in $(seq 1 5); do printf 'export E%d=10\n' "$i"; done > "$R/t/extra.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/big.sh' '. ./t/extra.sh' 'exit 0' > "$R/t/big.test.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add large source fixture" || fail "commit"
+  FXWT=$T/$CASE/cards/c7
+  git -C "$R" worktree add -q --detach "$FXWT" || fail "worktree"
+  # 1. Partial changed lines (3 across two covered files, > 20 candidates in t/big.sh).
+  awk 'NR == 4 || NR == 28 { sub(/=10$/, "=11") } { print }' "$FXWT/t/big.sh" > "$FXWT/t/big.sh.new" && mv "$FXWT/t/big.sh.new" "$FXWT/t/big.sh"
+  awk 'NR == 3 { sub(/=10$/, "=11") } { print }' "$FXWT/t/extra.sh" > "$FXWT/t/extra.sh.new" && mv "$FXWT/t/extra.sh.new" "$FXWT/t/extra.sh"
+  printf '%s\n' '# changed' >> "$FXWT/t/big.test.sh"
+  git -C "$FXWT" add t/big.sh t/extra.sh t/big.test.sh || fail "stage partial"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { return 1; }
+    mutone() { MUT_RES=survived; }
+    CARDCTL=$(jq -cn "{rules: {mutwhen: \"test\", mutmin: 70}}")
+    mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "partial mutgate expected rc=1 got $grc: $MUTWHY / $MUTLINE"; exit 1; }
+    jq -e "length == 1 and .[0].tried == 20 and (.[0].survived | length) == 20
+      and (.[0].survived[0:3] | map([.source, .line]) | sort) == [[\"t/big.sh\", 4], [\"t/big.sh\", 28], [\"t/extra.sh\", 3]]
+      and all(.[0].survived[3:][]; ([.source, .line] | IN([\"t/big.sh\", 4], [\"t/big.sh\", 28], [\"t/extra.sh\", 3])) | not)
+      and (.[0].survived | map([.source, .line, .kind]) | unique | length) == 20" <<<"$MUTLINE" >/dev/null \
+      || { echo "partial changed-first selection wrong: $MUTLINE"; exit 1; }
+    [ ! -e "$FXWT.mut" ] && [ ! -e "$FXWT.mut.hunks" ] || { echo "mutgate left worktree or hunks file"; exit 1; }
+    # 2. > 20 changed-line candidates (25 changed lines in t/big.sh): 20 reproducible selections exclusively from changed lines.
+    git -C "$FXWT" reset -q --hard HEAD
+    awk "NR >= 6 && NR <= 30 { sub(/=10$/, \"=12\") } { print }" "$FXWT/t/big.sh" > "$FXWT/t/big.sh.new" && mv "$FXWT/t/big.sh.new" "$FXWT/t/big.sh"
+    printf "%s\n" "# changed2" >> "$FXWT/t/big.test.sh"
+    git -C "$FXWT" add t/big.sh t/big.test.sh
+    RANDOM=12345; mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "over20 mutgate expected rc=1 got $grc: $MUTWHY / $MUTLINE"; exit 1; }
+    seed1=$(jq -r ".[0].seed" <<<"$MUTLINE"); sel1=$(jq -c ".[0].survived" <<<"$MUTLINE")
+    jq -e "length == 1 and .[0].tried == 20 and (.[0].survived | length) == 20
+      and all(.[0].survived[]; .source == \"t/big.sh\" and .line >= 6 and .line <= 30)
+      and (.[0].survived | map([.source, .line, .kind]) | unique | length) == 20" <<<"$MUTLINE" >/dev/null \
+      || { echo "over20 selection did not stay exclusively in changed lines: $MUTLINE"; exit 1; }
+    RANDOM=12345; mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "over20 repeat expected rc=1 got $grc"; exit 1; }
+    seed2=$(jq -r ".[0].seed" <<<"$MUTLINE"); sel2=$(jq -c ".[0].survived" <<<"$MUTLINE")
+    [ "$seed1" = "$seed2" ] && [ "$sel1" = "$sel2" ] || { echo "over20 selection not reproducible: $seed1 vs $seed2"; exit 1; }
+    git -C "$FXWT" -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --no-color --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 | diffhunks 0 > "$T/$CASE/over20.hunks"
+    MUT_HUNKS="$T/$CASE/over20.hunks" mutsample "$FXWT" "$seed1" t/big.sh t/extra.sh || { echo "direct mutsample failed"; exit 1; }
+    [ "$MUT_LIST" = "$sel1" ] || { echo "recorded seed did not reproduce over20 selection via mutsample"; exit 1; }
+    MUT_HUNKS="$T/$CASE/over20.hunks" mutsample "$FXWT" 12345 t/big.sh t/extra.sh || { echo "pinned over20 mutsample failed"; exit 1; }
+    [ "$(jq -c "map(.line)" <<<"$MUT_LIST")" = "[21,7,16,19,30,10,15,12,9,22,28,18,17,14,23,20,6,13,25,8]" ] \
+      || { echo "over20 changed-line shuffle drifted for pinned seed 12345: $MUT_LIST"; exit 1; }
+  '
+  [ "$RC" = 0 ] || fail "card focused sampling failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (mutgate(), mutrun(), mutsample(), lib/mutate.sh): 0-match diffs, deletion-only diffs, unmatched quoted
+# paths, and manual/idle mutrun() checks must preserve prior whole-file Park-Miller seeded sampling.
+t_mutsamplefallback() {
+  local i rec
+  setup "[]"
+  mkdir -p "$R/t"
+  for i in $(seq 1 30); do printf 'export V%d=10\n' "$i"; done > "$R/t/s.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. ./t/s.sh' 'exit 0' > "$R/t/s.test.sh"
+  for i in $(seq 1 30); do printf 'export Q%d=10\n' "$i"; done > "$R/t/q\"u.sh"
+  git -C "$R" add t/ && git -C "$R" commit -qm "add fallback fixtures" || fail "commit1"
+  # Second commit changes lines 2-3 of t/s.sh so HEAD^..HEAD has changed lines when mutrun() runs on main.
+  awk 'NR == 2 || NR == 3 { sub(/=10$/, "=11") } { print }' "$R/t/s.sh" > "$R/t/s.sh.new" && mv "$R/t/s.sh.new" "$R/t/s.sh"
+  git -C "$R" add t/s.sh && git -C "$R" commit -qm "touch two lines on main" || fail "commit2"
+  FXWT=$T/$CASE/cards/c7
+  git -C "$R" worktree add -q --detach "$FXWT" || fail "worktree"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    mutheld() { return 1; }
+    mutone() { MUT_RES=survived; }
+    CARDCTL=$(jq -cn "{rules: {mutwhen: \"test\", mutmin: 70}}")
+    # Independent prior Park-Miller Fisher-Yates shuffle on lines 1..N (never calls mutsample()).
+    pm_lines() {
+      awk -v n="$1" -v s="$2" "BEGIN {
+        for (i = 0; i < n; i++) a[i] = i + 1
+        k = n < 20 ? n : 20
+        for (i = 0; i < k; i++) {
+          s = (s * 16807) % 2147483647
+          j = i + (s % (n - i))
+          t = a[i]; a[i] = a[j]; a[j] = t
+        }
+        printf \"[\"; for (i = 0; i < k; i++) printf \"%s%d\", (i ? \",\" : \"\"), a[i]; print \"]\"
+      }"
+    }
+    chk_whole() {
+      local label=$1 src=$2 count=$3 seed=$4 got=$5 want
+      want=$(pm_lines "$count" "$seed")
+      jq -e --arg s "$src" --argjson want "$want" "all(.[]; .source == \$s) and map(.line) == \$want" <<<"$got" >/dev/null \
+        || { echo "$label: selection diverged from prior whole-file seeded sample (seed=$seed): got $(jq -c "map(.line)" <<<"$got") want $want"; exit 1; }
+    }
+    # Pin literal pre-change whole-file outputs for seed 12345 on 30 lines and 27 lines.
+    pin30="[16,25,15,3,26,30,27,21,11,19,13,28,4,12,29,23,8,5,20,17]"
+    pin27="[25,2,19,12,7,5,9,18,14,1,8,21,27,11,15,26,6,17,16,10]"
+    [ "$(pm_lines 30 12345)" = "$pin30" ] && [ "$(pm_lines 27 12345)" = "$pin27" ] || { echo "pm_lines drifted from pinned vectors"; exit 1; }
+    MUT_HUNKS="" mutsample "$FXWT" 12345 t/s.sh || { echo "pinned mutsample failed"; exit 1; }
+    [ "$(jq -c "map(.line)" <<<"$MUT_LIST")" = "$pin30" ] || { echo "no-hunks mutsample(12345) drifted from pinned whole-file sample: $MUT_LIST"; exit 1; }
+    # 1. 0-match diff: only test file and a non-mutable comment line in source changed.
+    printf "%s\n" "# comment only" >> "$FXWT/t/s.sh"
+    printf "%s\n" "# changed" >> "$FXWT/t/s.test.sh"
+    git -C "$FXWT" add t/s.sh t/s.test.sh
+    mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "zeromatch expected rc=1 got $grc: $MUTWHY"; exit 1; }
+    chk_whole zeromatch t/s.sh 30 "$(jq -r ".[0].seed" <<<"$MUTLINE")" "$(jq -c ".[0].survived" <<<"$MUTLINE")"
+    # 2. Deletion-only diff in source (30 -> 27 lines).
+    git -C "$FXWT" reset -q --hard HEAD
+    awk "NR < 10 || NR > 12" "$FXWT/t/s.sh" > "$FXWT/t/s.sh.new" && mv "$FXWT/t/s.sh.new" "$FXWT/t/s.sh"
+    printf "%s\n" "# changed" >> "$FXWT/t/s.test.sh"
+    git -C "$FXWT" add t/s.sh t/s.test.sh
+    mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "delonly expected rc=1 got $grc: $MUTWHY"; exit 1; }
+    chk_whole delonly t/s.sh 27 "$(jq -r ".[0].seed" <<<"$MUTLINE")" "$(jq -c ".[0].survived" <<<"$MUTLINE")"
+    # 3. Unmatched quoted path: git diff quotes paths with ", diffhunks skips them, sampling falls back to whole-file order.
+    git -C "$FXWT" reset -q --hard HEAD
+    awk "NR == 2 || NR == 3 { sub(/=10\$/, \"=11\") } { print }" "$FXWT/t/q\"u.sh" > "$FXWT/t/q.new" && mv "$FXWT/t/q.new" "$FXWT/t/q\"u.sh"
+    printf "%s\n" "# changed" >> "$FXWT/t/s.test.sh"
+    git -C "$FXWT" add "t/q\"u.sh" t/s.test.sh
+    git -C "$FXWT" -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --no-color --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 | diffhunks 0 > "$T/$CASE/q.hunks" \
+      || { echo "quoted diffhunks failed"; exit 1; }
+    ! grep -q "q" "$T/$CASE/q.hunks" || { echo "diffhunks did not skip quoted path: $(cat "$T/$CASE/q.hunks")"; exit 1; }
+    MUT_HUNKS="$T/$CASE/q.hunks" mutsample "$FXWT" 12345 "t/q\"u.sh" || { echo "quoted mutsample failed"; exit 1; }
+    chk_whole quoted-sample "t/q\"u.sh" 30 12345 "$MUT_LIST"
+    mutgate "$FXWT" test; grc=$?
+    [ "$grc" = 1 ] || { echo "quoted expected rc=1 got $grc: $MUTWHY"; exit 1; }
+    chk_whole quoted-gate t/s.sh 30 "$(jq -r ".[0].seed" <<<"$MUTLINE")" "$(jq -c ".[0].survived" <<<"$MUTLINE")"
+    # 4. Manual/idle mutrun(): ignores HEAD^..HEAD changed lines and preserves prior whole-file seeded sampling.
+    mutate t/s.test.sh > /dev/null || { echo "mutate failed"; exit 1; }
+    rec=$(jq -cs ".[0]" "$ST"/testactions/mutations/*.json)
+    jq -e ".state == \"done\" and (.mutants | length) == 20" <<<"$rec" >/dev/null || { echo "mutrun record unexpected: $rec"; exit 1; }
+    chk_whole mutrun t/s.sh 30 "$(jq -r .seed <<<"$rec")" "$(jq -c .mutants <<<"$rec")"
+  '
+  [ "$RC" = 0 ] || fail "fallback sampling failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }

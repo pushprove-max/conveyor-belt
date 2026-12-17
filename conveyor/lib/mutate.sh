@@ -19,6 +19,7 @@
 # {source, line, kind, before, after}), tried, killed, survived (each mutant that survived, as mutants has it),
 # noresult, notMutated (the sources of a kind the rules do not read), blobs (the test file's and its sources' blobs at
 # sha: the queue checks the file again when one of them changes on main), end}.
+. "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # diffhunks() and HUNKSJQ, for mutgate() and mutsample()
 MUTMAX=20
 mutkind() { # <path>: sh or js; 1 for a kind the rules do not read
   case $1 in *.sh | *.bash) echo sh ;; *.js | *.mjs | *.cjs | *.jsx | *.ts | *.tsx | *.mts | *.cts) echo js ;; *) return 1 ;; esac
@@ -50,9 +51,11 @@ mutsources() { # <worktree> <test file>
 }
 # The check's mutants, as its record keeps them: those of each source <worktree> has (jq/mutants.jq), up to MUTMAX
 # picked at random from <seed> (a Fisher-Yates shuffle cut short, on the Park-Miller generator, so a seed picks the
-# same mutants on any machine). Sets MUT_LIST (a JSON list) and MUT_NOT (the sources not mutated, a JSON list).
+# same mutants on any machine). When MUT_HUNKS names a file of changed line ranges (diffhunks 0, lib/excerpts.sh),
+# candidates on those lines are sampled first and any remaining slots up to MUTMAX are filled from unchanged lines
+# without duplicates. Sets MUT_LIST (a JSON list) and MUT_NOT (the sources not mutated, a JSON list).
 mutsample() { # <worktree> <seed> <source>...
-  local wt=$1 s=$2 f k all='' not=() p
+  local wt=$1 s=$2 f k all='' not=() p h=${MUT_HUNKS:-/dev/null}
   shift 2
   jqran p mutants.jq || return 1 # the file at the loop's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on
   for f in "$@"; do
@@ -60,10 +63,16 @@ mutsample() { # <worktree> <seed> <source>...
     else not+=("$f"); fi
   done
   MUT_NOT=$(jq -cn '$ARGS.positional' --args "${not[@]}")
-  MUT_LIST=$(printf '%s' "$all" | jq -cs --argjson s "$s" --argjson n "$MUTMAX" '
-    reduce range(0; [$n, length] | min) as $i ({a: ., x: $s};
-      .x = (.x * 16807) % 2147483647 | ($i + (.x % ((.a | length) - $i))) as $j | .a[$i] as $t | .a[$i] = .a[$j] | .a[$j] = $t)
-    | .a[:$n]')
+  MUT_LIST=$(printf '%s' "$all" | jq -cs --argjson s "$s" --argjson n "$MUTMAX" --rawfile hunks "$h" "$HUNKSJQ"'
+    def pick($k; $seed):
+      reduce range(0; [$k, length] | min) as $i ({a: ., x: $seed};
+        .x = (.x * 16807) % 2147483647 | ($i + (.x % ((.a | length) - $i))) as $j | .a[$i] as $t | .a[$i] = .a[$j] | .a[$j] = $t)
+      | {got: .a[:$k], x: .x};
+    ($hunks | hunks | reduce .[] as $r ({}; .[$r.file] += [{from: $r.from, to: $r.to}])) as $hf
+    | reduce .[] as $m ({c: [], r: []};
+        if any(($hf[$m.source] // [])[]; .from <= $m.line and $m.line <= .to) then .c += [$m] else .r += [$m] end)
+    | (.c | pick($n; $s)) as $p
+    | $p.got + (.r | pick($n - ($p.got | length); $p.x)).got')
 }
 # Why no mutant may start now, printed, and 0; 1 when one may. [steps]: the steps of a card that hold it back (build
 # and test; with test alone, a mutant that runs is stopped only by a card that asks for a slot). A card's step is its live record's ($CARDS/<card>.live). A test run of any project on the machine, which
@@ -155,7 +164,8 @@ mutskipped() { ! mutin test || printf '%s' '; the rule Mutation checks is at Tes
 # one there (mutin()), in <the card's worktree>: each test file the card adds
 # or changes against its base (HEAD; a test file as mutfile() takes one) is checked in a worktree of the card's
 # current commit (its staged change, committed on HEAD) at <worktree>.mut, removed when the check ends. A file: its
-# sources (mutsources()), up to MUTMAX mutants of them from a seed it records (mutsample()), its run with no mutant,
+# sources (mutsources()), up to MUTMAX mutants of them from a seed it records (mutsample(), sampling lines the card
+# added or changed via diffhunks 0 first and filling remaining slots from unchanged lines), its run with no mutant,
 # then each mutant (mutapply()), each run as the card's own test runs are, on a test slot with an ask, and never
 # held back or stopped (MUT_CARD: no mutheld()). Its score is killed / (killed + survived) in whole percent, mutants
 # with no result left out. A file with no source of a kind the rules read, no mutant, a run with no mutant that does
@@ -179,7 +189,9 @@ mutgate() { # <the card's worktree> [step: test or build]
   [ ${#t[@]} != 0 ] || return 0
   out=$({ tadrop "$wt"; rm -rf "$wt".*; git -C "$MAIN" worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null) \
     || { tadrop "$wt"; rm -rf "$wt".*; MUTWHY="the copy of the card it runs in could not be made: ${out:0:300}"; return 2; }
-  local MUT_CARD=1
+  git -C "$1" -c core.quotePath=false diff --no-ext-diff --no-textconv --no-color --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 HEAD "$sha" | diffhunks 0 > "$wt.hunks" \
+    || { tadrop "$wt"; rm -rf "$wt".*; MUTWHY="the card's changed lines could not be read"; return 2; }
+  local MUT_CARD=1 MUT_HUNKS=$wt.hunks
   for f in "${t[@]}"; do
     mapfile -t src < <(mutsources "$wt" "$f")
     x=$(( (RANDOM * 32768 + RANDOM) % 2147483646 + 1 ))
