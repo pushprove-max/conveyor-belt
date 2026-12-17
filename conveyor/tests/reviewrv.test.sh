@@ -180,3 +180,155 @@ t_reviewreusewire() {
       || fail "$f on retry without plan failed to carry Assumed or still emitted ## Reuse"
   done
 }
+
+# Bug it catches: testeditsfmt()/reviewseen() leaked unstaged edits, emitted on clean/new-only/unread files, missed
+# deleted or renamed existing tests, mis-aggregated or failed to cap counters at 999+ (<= 175 bytes with leading
+# newlines), leaked paths/snippets/test names, altered landed testedits JSON, or blocked on scan failure.
+t_reviewtestedits() {
+  local dir=$T/$CASE
+  setup '[]'
+  fx_wt ':' \
+    a.test.sh $'# timeout: 10\nt_alpha() {\n  ok_a || fail "a"\n}\nt_beta() {\n  ok || fail "b"\n}' \
+    b.test.js $'test("js case", () => {\n  expect(x).toBe(1);\n});' \
+    c.test.rb $'def test_rb\n  assert_equal 1, 1\nend'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE; w=$FXWT
+    # 1. Clean edit (adding an assertion), new-only test file, and unread (.rb) file all omit cleanly.
+    printf "%s\n" "# timeout: 10" "t_alpha() {" "  ok_a || fail \"a\"" "  extra || fail \"e\"" "}" "t_beta() {" "  ok || fail \"b\"" "}" > "$w/a.test.sh"
+    git -C "$w" add a.test.sh
+    out=$(reviewseen "$w" proof) && [ -z "$out" ] || { echo "clean edit emitted: $out"; exit 11; }
+    git -C "$w" checkout -- a.test.sh && git -C "$w" reset -q HEAD a.test.sh
+    printf "%s\n" "t_new() { skip; }" > "$w/new.test.sh" && git -C "$w" add new.test.sh
+    out=$(reviewseen "$w" proof) && [ -z "$out" ] || { echo "new-only file emitted: $out"; exit 12; }
+    git -C "$w" rm -qf new.test.sh
+    printf "%s\n" "# edited rb" > "$w/c.test.rb" && git -C "$w" add c.test.rb
+    rbj=$(testedits "$w") && [ "$(jq -r ".[0].read" <<<"$rbj")" = false ] || { echo "unread rb json wrong: $rbj"; exit 13; }
+    out=$(reviewseen "$w" proof) && [ -z "$out" ] || { echo "unread-only file emitted: $out"; exit 14; }
+    git -C "$w" checkout -- c.test.rb && git -C "$w" reset -q HEAD c.test.rb
+
+    # 2. Unstaged weakening edit emits nothing; staging it emits the exact advisory summary with no path/name/snippet.
+    printf "%s\n" "# timeout: 30" "t_alpha() {" "  skip" "}" "t_beta() {" "  ok || fail \"b\"" "}" > "$w/a.test.sh"
+    out=$(reviewseen "$w" proof) && [ -z "$out" ] || { echo "unstaged edit emitted: $out"; exit 15; }
+    git -C "$w" add a.test.sh
+    out=$(reviewseen "$w" proof)
+    want=$'\''\n\n'\''"Test edits (clues only). Check for lost coverage in scope. Assertions removed 1, expected values changed 0, skips added 1, timeouts raised 1, cases deleted 0."
+    [ "$out" = "$want" ] || { echo "staged edit mismatch: [$out] vs [$want]"; exit 16; }
+    [[ $out != *a.test.sh* && $out != *t_alpha* && $out != *ok_a* ]] || { echo "summary leaked path/name/snippet: $out"; exit 17; }
+
+    # 3. Multi-file aggregation ignores read==false entries and keeps landed testedits JSON unchanged.
+    printf "%s\n" "test(\"js case\", () => {" "  expect(x).toBe(2);" "});" > "$w/b.test.js"
+    printf "%s\n" "# edited rb" > "$w/c.test.rb"
+    git -C "$w" add b.test.js c.test.rb
+    j=$(testedits "$w")
+    jq -e '\''length == 3 and (map(.file) | sort == ["a.test.sh","b.test.js","c.test.rb"]) and any(.[]; .file == "b.test.js" and .read == true and .changedExpected == 1) and any(.[]; .file == "c.test.rb" and .read == false and .removedAsserts == null)'\'' <<<"$j" >/dev/null || { echo "landed testedits JSON changed: $j"; exit 18; }
+    out=$(reviewseen "$w" proof)
+    want=$'\''\n\n'\''"Test edits (clues only). Check for lost coverage in scope. Assertions removed 1, expected values changed 1, skips added 1, timeouts raised 1, cases deleted 0."
+    [ "$out" = "$want" ] || { echo "multi-file summary mismatch: [$out]"; exit 19; }
+
+    # 4. Deleted existing test file counts removed assertions and deleted cases; renamed existing test file also triggers.
+    git -C "$w" reset -q --hard HEAD && git -C "$w" rm -q a.test.sh
+    out=$(reviewseen "$w" proof)
+    want=$'\''\n\n'\''"Test edits (clues only). Check for lost coverage in scope. Assertions removed 2, expected values changed 0, skips added 0, timeouts raised 0, cases deleted 2."
+    [ "$out" = "$want" ] || { echo "deleted file summary mismatch: [$out]"; exit 20; }
+    git -C "$w" reset -q --hard HEAD && git -C "$w" mv a.test.sh moved.test.sh
+    out=$(reviewseen "$w" proof)
+    [ "$out" = "$want" ] && [[ $out != *a.test.sh* && $out != *moved.test.sh* ]] || { echo "renamed file summary mismatch: [$out]"; exit 21; }
+
+    # 5. 999+ cap and <= 175-byte bound including leading newlines.
+    cap=$(testeditsfmt <<<'\''[{"file":"x.test.sh","read":true,"removedAsserts":600,"changedExpected":999,"skipsAdded":1000,"timeoutsRaised":1500,"casesDeleted":2000},{"file":"y.test.sh","read":true,"removedAsserts":500,"changedExpected":0,"skipsAdded":0,"timeoutsRaised":0,"casesDeleted":0},{"file":"z.test.rb","read":false,"removedAsserts":9999,"changedExpected":9999,"skipsAdded":9999,"timeoutsRaised":9999,"casesDeleted":9999}]'\'')
+    want="Test edits (clues only). Check for lost coverage in scope. Assertions removed 999+, expected values changed 999, skips added 999+, timeouts raised 999+, cases deleted 999+."
+    [ "$cap" = "$want" ] || { echo "999+ cap mismatch: [$cap]"; exit 22; }
+    max=$(testeditsfmt <<<'\''[{"file":"x.test.sh","read":true,"removedAsserts":1000,"changedExpected":1000,"skipsAdded":1000,"timeoutsRaised":1000,"casesDeleted":1000}]'\'')
+    bytes=$(LC_ALL=C printf "\n\n%s" "$max" | wc -c | tr -d " ")
+    [ "$bytes" -le 175 ] || { echo "max summary exceeded 175 bytes ($bytes): $max"; exit 23; }
+
+    # 6. Scan failure and malformed JSON log diagnostics to stderr and omit without failing reviewseen().
+    testedits() { return 1; }
+    out=$(reviewseen "$w" proof 2>"$dir/err1") || { echo "reviewseen failed on testedits error"; exit 24; }
+    [ -z "$out" ] && grep -qF "test-edits scan failed" "$dir/err1" || { echo "bad failure handling: [$out] / $(cat "$dir/err1")"; exit 25; }
+    testedits() { echo "not-json"; }
+    out=$(reviewseen "$w" proof 2>"$dir/err2") || { echo "reviewseen failed on bad json"; exit 26; }
+    [ -z "$out" ] && grep -qF "test-edits scan failed" "$dir/err2" || { echo "bad json handling: [$out] / $(cat "$dir/err2")"; exit 27; }'
+  [ "$RC" = 0 ] || fail "t_reviewtestedits failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+}
+
+# Bug it catches: cardreview()/freshreview() failed to deliver one advisory test-edits summary to both reviewer and
+# judge (rseen), broke review reuse (cseen/reusable()), failed to refresh summary and seen hash after pretest() moved
+# the base or staged tree, or blocked on a test-edits scan failure.
+t_reviewtesteditswire() {
+  local dir=$T/$CASE
+  ckpt after_build
+  printf '%s\n' 't_keep() {' '  ok || fail "keep"' '}' > "$FXWT/a.test.sh"
+  git -C "$FXWT" add a.test.sh && git -C "$FXWT" -c user.name=t -c user.email=t@example.com commit -qm testbase
+  printf '%s\n' 't_keep() {' '  :' '}' > "$FXWT/a.test.sh"
+  git -C "$FXWT" add a.test.sh
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE
+    c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix="" vmode="" rv=$REVIEW prv="" pretold="" fixtree="" ftree="" rtree=""
+    redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; began() { :; }
+    prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; minor() { :; }
+    reviewed() { printf "%s" "$2" > "$dir/rev-$pass.prompt"; printf "USER-VISIBLE: no\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
+    judged() { printf "%s" "$4" > "$dir/judge-$pass.prompt"; echo "$5"; }
+    block() { printf "%s\n" "$4" > "$dir/block.reason"; return 1; }
+
+    # Pass 1: reviewer and judge both receive the summary once; identical inputs preserve reusable().
+    cardreview || exit 11
+    record "$c" "$n" review "$res" "$rline"
+    cpid1=$(cardpatch "$wt"); ctree1=$(git -C "$wt" write-tree); chead1=$(git -C "$wt" rev-parse HEAD)
+    s1=$(git -C "$wt" hash-object --stdin <<<"$(reviewseen "$wt" "$BUGREVIEW")")
+    [ "$(jq -r .seen <<<"$rline")" = "$s1" ] || exit 12
+    reusable "$c" "$cpid1" "$chead1" "$s1" "$ctree1" >/dev/null || exit 13
+
+    # Pass 2: pretest() moves HEAD so the staged diff against HEAD now removes 2 assertions instead of 1.
+    echo p2 >> "$wt/a.txt" && git -C "$wt" add a.txt
+    pretest() {
+      local idx=$wt.preidx
+      GIT_INDEX_FILE=$idx git -C "$wt" read-tree HEAD || return 1
+      local b; b=$(printf "%s\n" "t_keep() {" "  ok || fail \"keep\"" "  ok2 || fail \"keep2\"" "}" | git -C "$wt" hash-object -w --stdin) || return 1
+      GIT_INDEX_FILE=$idx git -C "$wt" update-index --cacheinfo 100644,"$b",a.test.sh || return 1
+      local nt nh; nt=$(GIT_INDEX_FILE=$idx git -C "$wt" write-tree) && nh=$(git -C "$wt" commit-tree "$nt" -p HEAD -m "moved base") || return 1
+      rm -f "$idx"
+      git -C "$wt" update-ref --no-deref HEAD "$nh" || return 1
+      go=""
+    }
+    pass=2; cardreview || exit 14
+    record "$c" "$n" review "$res" "$rline"
+    cpid2=$(cardpatch "$wt"); ctree2=$(git -C "$wt" write-tree); chead2=$(git -C "$wt" rev-parse HEAD)
+    s2=$(git -C "$wt" hash-object --stdin <<<"$(reviewseen "$wt" "$BUGREVIEW")")
+    [ "$s2" != "$s1" ] && [ "$(jq -r .seen <<<"$rline")" = "$s2" ] || exit 15
+    reusable "$c" "$cpid2" "$chead2" "$s2" "$ctree2" >/dev/null || exit 16
+
+    # Pass 3: pretest() changes the staged tree (restores a.test.sh to HEAD) with HEAD unchanged; summary disappears.
+    echo p3 >> "$wt/a.txt" && git -C "$wt" add a.txt
+    pretest() { git -C "$wt" checkout HEAD -- a.test.sh && git -C "$wt" add a.test.sh && go=""; }
+    pass=3; cardreview || exit 17
+    record "$c" "$n" review "$res" "$rline"
+    cpid3=$(cardpatch "$wt"); ctree3=$(git -C "$wt" write-tree); chead3=$(git -C "$wt" rev-parse HEAD)
+    s3=$(git -C "$wt" hash-object --stdin <<<"$(reviewseen "$wt" "$BUGREVIEW")")
+    [ "$s3" != "$s2" ] && [ "$(jq -r .seen <<<"$rline")" = "$s3" ] || exit 18
+    reusable "$c" "$cpid3" "$chead3" "$s3" "$ctree3" >/dev/null || exit 19
+
+    # Pass 4: scan failure during cardreview() logs diagnostic and omits summary without blocking.
+    printf "%s\n" "t_keep() {" "  :" "}" > "$wt/a.test.sh" && git -C "$wt" add a.test.sh
+    pretest() { go=""; }; testedits() { return 1; }
+    pass=4; cardreview 2>"$dir/pass4.err" || exit 20'
+  [ "$RC" = 0 ] || fail "t_reviewtesteditswire failed (exit $RC): $(cat "$dir/run.out" "$dir/block.reason" 2>&1)"
+  local want1='Test edits (clues only). Check for lost coverage in scope. Assertions removed 1, expected values changed 0, skips added 0, timeouts raised 0, cases deleted 0.'
+  local want2='Test edits (clues only). Check for lost coverage in scope. Assertions removed 2, expected values changed 0, skips added 0, timeouts raised 0, cases deleted 0.'
+  for f in "$dir/rev-1.prompt" "$dir/judge-1.prompt"; do
+    [ "$(grep -cF "$want1" "$f")" = 1 ] && ! grep -qF 'a.test.sh' "$f" && ! grep -qF 't_keep' "$f" \
+      || fail "$f missing single pass-1 summary or leaked path/test name: $(cat "$f")"
+  done
+  for f in "$dir/rev-2.prompt" "$dir/judge-2.prompt"; do
+    [ "$(grep -cF "$want2" "$f")" = 1 ] && ! grep -qF "$want1" "$f" \
+      || fail "$f did not refresh summary after pretest() base move: $(cat "$f")"
+  done
+  for f in "$dir/rev-3.prompt" "$dir/judge-3.prompt"; do
+    ! grep -qF 'Test edits (clues only).' "$f" || fail "$f kept stale summary after pretest() tree change: $(cat "$f")"
+  done
+  for f in "$dir/rev-4.prompt" "$dir/judge-4.prompt"; do
+    ! grep -qF 'Test edits (clues only).' "$f" || fail "$f emitted summary on scan failure: $(cat "$f")"
+  done
+  [ ! -e "$dir/block.reason" ] && grep -qF 'test-edits scan failed' "$dir/pass4.err" \
+    || fail "scan failure blocked card or omitted diagnostic: $(cat "$dir/block.reason" "$dir/pass4.err" 2>&1)"
+}

@@ -27,7 +27,9 @@
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again.
+  them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
+  to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
+  stay as they are.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list when an open issue has a
   higher number. A number above every open issue stays: that issue can be newer than the list. If you hold or release an
   issue after Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
@@ -426,7 +428,7 @@ Cards:
   If you resume with `--filed`, the first number you give is the umbrella. Conveyor closes it when all its children land.
   If Conveyor refuses the plan before filing any issues, correct the plan or command. There are no children to attach.
   Without `--umbrella`, `planissues` leaves the issues separate.
-- `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
+- `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`, or release the issue with `control release <issue>` when it is held. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
   actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
@@ -683,11 +685,17 @@ Tests:
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
+  `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
+  queue lock and starts one bounded read-only judge pass on open candidate groups (skipping dismissed, filed, landed
+  and verified findings). At 0 candidates it finishes with no model call. Verified findings pass pinned-commit quote,
+  non-overlap, production-file, `## Done when` and privacy checks and stay under `testactions/ssot/findings.json`.
+  Truncated runs hold the watermark. Unreviewed findings never go into card build prompts.
+  `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
-  a suite plan or a pattern scan (use `testaction suite-plan stop <id>` or `testaction pattern-scan stop <id>` for those;
+  a suite plan, a pattern scan or an SSOT audit (use `testaction suite-plan stop <id>`, `testaction pattern-scan stop <id>` or `testaction ssot-audit stop <id>` for those;
   `conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
@@ -700,6 +708,15 @@ Tests:
   (`conveyor/README.md`, Test actions).
 - `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
   Later scans do not propose it again (`conveyor/README.md`, Test actions).
+- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit that
+  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. `--prio` picks the priority
+  label, and `--held` or `--queue` sets whether the new card or issue starts held or queued. It files no card for a
+  dismissed, filed, landed or verified finding (`conveyor/README.md`, Test actions).
+- `ssot-audit dismiss <pair id> --why <reason>` sets an SSOT finding to `Dismissed` by its stable pair id with a
+  one-line reason. Dismissals survive line shifts.
+- `ssot-audit restore <pair id>` returns a `Dismissed` SSOT finding to `Open`.
+- `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
+  `Still present` or `Could not verify`. Omitted findings are never closed automatically.
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).

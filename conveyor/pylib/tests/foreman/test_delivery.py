@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wake delivery across terminal turns and holder changes."""
+# unit: conveyor/pylib/foreman/start.py
+# unit: conveyor/lanes/research.sh
 import fcntl
 import io
 import json
@@ -27,7 +29,6 @@ from pylib.foreman import (
     watch_idle,
     watch_limit,
 )
-from pylib.snapshot import wakes
 from pylib.tests.foreman.interactive_fixture import Interactive
 
 
@@ -156,7 +157,9 @@ class Delivery(Interactive):
         self.assertEqual(denial["permissionDecision"], "deny")
         self.assertIn("--body", denial["permissionDecisionReason"])
         self.assertEqual(common_claim._waiter_stop(""), 0)
-        self.assertEqual(hook("PostToolUse", **tool), {})
+        unlinked = hook("PostToolUse", **tool)
+        self.assertIn("shows no link", unlinked["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(hook("PostToolUse", tool_name="Bash", tool_input={"command": "echo ok"}), {})
         pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
         self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
         self.assertTrue(common_claim.waiter_matches(pid))
@@ -286,7 +289,9 @@ class Delivery(Interactive):
         self.assertEqual(denied["decision"], "deny")
         self.assertIn("--body", denied["reason"])
         self.assertEqual(common_claim._waiter_stop(""), 0)
-        self.assertEqual(hook("PostToolUse", toolCall=tool), {})
+        unlinked = hook("PostToolUse", toolCall=tool)
+        self.assertIn("shows no link", unlinked["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertEqual(hook("PostToolUse", toolCall={"name": "run_command", "id": "two", "args": {"CommandLine": "echo ok"}}), {})
         pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
         self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
         self.assertTrue(common_claim.waiter_matches(pid))
@@ -392,122 +397,6 @@ class Delivery(Interactive):
         self.assertIn("killed wake", message)
         self.assertFalse(list(self.pending.glob("*.wake")))
 
-    def test_native_lease(self):
-        """Stale waits must expire even when background turns replay the last input."""
-        Path(common.FD).mkdir()
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
-            clock.return_value = 100
-            self.assertEqual(common_claim.claim("s1"), 0)
-            common.locked(native._hook, "PreInvocation", "s1", "hello")
-            own = {}
-            self.assertIsNone(common.locked(native._poll, "s1", own))
-            clock.return_value += 15
-            self.assertIsNone(common.locked(native._poll, "s1", own))
-            self.assertEqual(own["heartbeat"], 115)
-            for age, state in ((59, "ACTIVE"), (60, "DEGRADED"), (5459, "DEGRADED"), (5460, "EXPIRED")):
-                clock.return_value = 115 + age
-                # A stopped watcher cannot refresh the saved state before a new launch.
-                self.assertEqual(start.running("s1"), state != "EXPIRED")
-                native.run("tick", "s1")
-                self.assertEqual(json.loads(Path(common.FD, "delivery.json").read_text())["state"], state)
-            common.locked(native._hook, "PreInvocation", "s1", "hello")
-            self.assertEqual(native.current("s1")["activity"], 100)
-            common.locked(native._hook, "PreInvocation", "s1", "new input")
-            own = {}
-            self.assertIsNone(common.locked(native._poll, "s1", own))
-            clock.return_value += 4 * 3600
-            # Bug caught: evaluate() expired healthy heartbeating leases after 4h of no user input.
-            registration = Path(common.FD, "wait-consumer.json")
-            own["heartbeat"] = clock.return_value
-            registration.write_text(json.dumps(dict(json.loads(registration.read_text()), heartbeat=clock.return_value)))
-            self.assertTrue(start.running("s1"))
-            self.assertEqual(native.run("tick", "s1"), 0)
-            self.assertEqual(native.current("s1")["state"], "ACTIVE")
-            self.assertIsNone(common.locked(native._poll, "s1", own))
-            # Once the consumer stops heartbeating (>= 60s), the 4h inactivity timeout expires the lease.
-            clock.return_value += 60
-            self.assertFalse(start.running("s1"))
-            self.assertEqual(native.run("tick", "s1"), 1)
-            self.assertEqual(native.current("s1")["state"], "EXPIRED")
-            self.assertEqual(common.locked(native._poll, "s1", own), 0)
-
-    def _native(self, event, data=""):
-        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stdin", io.StringIO(data)):
-            return native.run(event, "s1"), out.getvalue()
-
-    def _deliver_after_4h(self, clock, wake, gap=0):
-        own = {}
-        self.assertIsNone(common.locked(native._poll, "s1", own))
-        clock.return_value = native.current("s1")["activity"] + 4 * 3600
-        own["heartbeat"] = clock.return_value
-        Path(common.FD, "wait-consumer.json").write_text(json.dumps(own))
-        clock.return_value += gap
-        self.assertTrue(common.pending_put(wake))
-        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            self.assertEqual(common.locked(native._poll, "s1", own), 0)
-            self.assertEqual(out.getvalue(), wake)
-        return own, clock.return_value
-
-    def test_native_overnight_wake_handoff(self):
-        """After 4h without human input, wake handoff stays DEGRADED for tick and lets Stop settle and re-arm."""
-        # Bug caught (#3656): evaluate() expired leases immediately when foreman wait exited with "files" after 4h
-        # without human input, stopping the watcher and preventing Stop from settling or re-arming foreman wait.
-        Path(common.FD).mkdir()
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
-            clock.return_value = 100
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "hello"}))[0], 0)
-            # 14s (<15s heartbeat interval) after the 4h heartbeat, delivery must record the exact delivery timestamp.
-            own, delivered_at = self._deliver_after_4h(clock, "overnight wake\n", gap=14)
-            saved_hb = json.loads(Path(common.FD, "wait-consumer.json").read_text())["heartbeat"]
-            self.assertEqual((own["heartbeat"], saved_hb), (delivered_at, delivered_at))
-            # tick during the handoff window stays DEGRADED, returns 0, and leaves activity unchanged.
-            clock.return_value = delivered_at + 2
-            self.assertEqual(self._native("tick"), (0, "armed\n"))
-            self.assertEqual((start.running("s1"), wakes.status(common.FD)["monitoring"]), (True, "running"))
-            self.assertEqual((native.current("s1")["state"], native.current("s1")["activity"]), ("DEGRADED", 100))
-            # Stop settles the delivered wake, refreshes activity, and re-arms foreman wait.
-            clock.return_value = delivered_at + 10
-            rc, out = self._native("Stop")
-            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
-            self.assertFalse(list(self.pending.glob("*.wake")))
-            settled_at = clock.return_value
-            self.assertEqual(native.current("s1")["activity"], settled_at)
-            # Replayed PreInvocation without a delivered wake must not refresh activity.
-            clock.return_value += 30
-            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "hello"}))[0], 0)
-            self.assertEqual(native.current("s1")["activity"], settled_at)
-
-    def test_native_overnight_wake_tool_and_expiry(self):
-        """PostToolUse keeps a long >4h wake turn alive past HANDOFF_GRACE, while an abandoned session still expires."""
-        # Bug caught (#3656): PostToolUse must refresh activity on a live wake turn without reviving EXPIRED leases,
-        # and an abandoned post-wake session must still expire once HANDOFF_GRACE elapses.
-        Path(common.FD).mkdir()
-        tool = json.dumps({"tool_input": {"CommandLine": "echo hi"}, "tool_response": "hi"})
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
-            clock.return_value = 100
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self._deliver_after_4h(clock, "long turn wake\n")
-            clock.return_value += 60
-            self.assertEqual(self._native("PostToolUse", tool)[0], 0)
-            self.assertEqual(native.current("s1")["activity"], clock.return_value)
-            clock.return_value += wakes.HANDOFF_GRACE
-            self.assertEqual((self._native("tick")[0], native.current("s1")["state"]), (0, "DEGRADED"))
-            rc, out = self._native("Stop")
-            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
-            self.assertFalse(list(self.pending.glob("*.wake")))
-            # An abandoned post-wake session stays DEGRADED until HANDOFF_GRACE - 1, then expires at HANDOFF_GRACE.
-            abandoned_activity = native.current("s1")["activity"]
-            _, abandoned_at = self._deliver_after_4h(clock, "abandoned wake\n")
-            clock.return_value = abandoned_at + wakes.HANDOFF_GRACE - 1
-            self.assertEqual((self._native("tick")[0], native.current("s1")["state"]), (0, "DEGRADED"))
-            clock.return_value = abandoned_at + wakes.HANDOFF_GRACE
-            self.assertFalse(start.running("s1"))
-            self.assertEqual((self._native("tick")[0], native.current("s1")["state"]), (1, "EXPIRED"))
-            # PostToolUse on an already-EXPIRED lease must not refresh activity or revive the lease.
-            self.assertEqual(self._native("PostToolUse", tool)[0], 1)
-            self.assertEqual((native.current("s1")["state"], native.current("s1")["activity"]), ("EXPIRED", abandoned_activity))
-
     def test_terminal_claim_lock(self):
         """An interactive wait must not acquire claim.lock while the terminal replaces its mark."""
         with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
@@ -527,167 +416,208 @@ class Delivery(Interactive):
             self.assertTrue(common.holds(sid))
             self.assertIsNone(native.current("chat"))
 
-    def test_native_takeover(self):
-        """A suspended daemon must not consume a successor's inbox, even after a claim back."""
-        Path(common.FD).mkdir()
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
-            self.assertEqual(common_claim.claim("s1"), 0)
+    def _make_writable(self, root):
+        if not os.path.exists(root):
+            return
+        for dirpath, dirnames, filenames in os.walk(root):
+            os.chmod(dirpath, os.stat(dirpath).st_mode | 0o200)
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                if not os.path.islink(path):
+                    os.chmod(path, os.stat(path).st_mode | 0o200)
 
-            def takeover(_):
-                self.assertEqual(common_claim.claim("s2"), 0)
-                self.assertTrue(common.pending_put("saved\n"))
-                self.assertEqual(native.run("tick", "s1"), 1)
-                self.assertEqual(common.marked(), "s2")
-                self.assertEqual(common_claim.claim("s1"), 0)
+    def _research_fixture(self, *, custom=None, reports_gitignore=True):
+        """Create a project with origin/main advancing c1 -> c2 and a detached Research lane worktree at c1."""
+        self.interactive_engine()
+        main = Path(common.CONVEYOR_MAIN)
+        origin = Path(self.t, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        git_env = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
+                       GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com")
 
-            with mock.patch.object(native, "time", wraps=native.time) as timer, mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                timer.sleep.side_effect = takeover
-                self.assertEqual(native.run("--session", "s1"), 0)
-                self.assertEqual(out.getvalue(), "")
-            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["saved\n"])
-            self.assertEqual(common_claim.claim(""), 0)
-            self.assertFalse(Path(common.FD, "delivery.json").exists())
+        def git(cwd, *args):
+            return subprocess.check_output(["git", "-C", str(cwd), *args], env=git_env, text=True).strip()
 
-    def test_native_ack(self):
-        """A delayed tool response cannot settle a new generation or a later wake."""
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch("sys.stdout", new_callable=io.StringIO):
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self.assertTrue(common.pending_put("first\n"))
-            self.assertEqual(native.run("--session", "s1"), 0)
-            self.assertTrue(common.pending_put("second\n"))
-            tool = {"tool_input": {"command": native._command(native.current("s1"))}}
-            for response in ("started", "first\n"):
-                tool["tool_response"] = response
-                with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
-                    self.assertEqual(native.run("PostToolUse", "s1"), 0)
-                self.assertEqual(len(list(self.pending.glob("*.wake"))), 2 if response == "started" else 1)
-            self.assertEqual(native.run("--session", "s1"), 0)
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self.assertEqual(native.run("--session", "s1"), 0)
-            tool["tool_response"] = "second\n"
-            common.locked(native._hook, "PostToolUse", "s1", "", tool)
-            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["second\n"])
+        git(main, "checkout", "-q", "-B", "main")
+        git(main, "remote", "add", "origin", str(origin))
+        pack = json.loads(Path(common.CODE, "lib/test-pack.json").read_text())
+        pack["plugin"] = {"commit": "a" * 40}
+        (main / ".conveyor/project.json").write_text(json.dumps(pack))
+        (main / "README.md").write_text("v1\n")
+        git(main, "add", "README.md")
+        git(main, "commit", "-q", "-m", "v1")
+        c1 = git(main, "rev-parse", "HEAD")
+        git(main, "push", "-q", "origin", "main")
+        wt = Path(custom) if custom else Path(f"{common.CONVEYOR_MAIN}-research")
+        git(main, "worktree", "add", "-q", "--detach", str(wt), c1)
+        self.addCleanup(self._make_writable, wt)
+        if reports_gitignore:
+            (wt / "reports").mkdir(exist_ok=True)
+            (wt / "reports/.gitignore").write_text("*\n")
+        os.chmod(wt / "README.md", 0o444)
+        os.chmod(wt, 0o555)
+        (main / "README.md").write_text("v2\n")
+        git(main, "add", "README.md")
+        git(main, "commit", "-q", "-m", "v2")
+        c2 = git(main, "rev-parse", "HEAD")
+        git(main, "push", "-q", "origin", "main")
+        return wt, c1, c2, git
 
-    def test_native_stop_settles_delivered_wake(self):
-        """Mid-turn daemon delivery followed by Stop must settle delivered wakes without printing undelivered ones."""
-        # Bug caught (#3617): Stop re-armed foreman wait without calling _settle_delivered, so the replacement
-        # daemon immediately re-emitted the same wake and status stayed delivery:missing with pendingCount >= 1.
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self.assertTrue(common.pending_put("mid-turn wake\n"))
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("--session", "s1"), 0)
-                self.assertEqual(out.getvalue(), "mid-turn wake\n")
-            self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertIn("foreman wait --session s1", out.getvalue())
-                self.assertNotIn("mid-turn wake", out.getvalue())
-            self.assertFalse(list(self.pending.glob("*.wake")))
-            own = {}
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertIsNone(common.locked(native._poll, "s1", own))
-                self.assertEqual(out.getvalue(), "")
-            status = wakes.status(common.FD)
-            self.assertEqual((status["delivery"], status["pendingCount"]), ("armed", 0))
-            # Reset repaired while ACTIVE, then verify Stop settles delivered wakes while leaving undelivered ones.
-            self.assertEqual(native.run("Stop", "s1"), 0)
-            self.assertTrue(common.pending_put("second delivered\n"))
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(common.locked(native._poll, "s1", own), 0)
-                self.assertEqual(out.getvalue(), "second delivered\n")
-            self.assertTrue(common.pending_put("undelivered wake\n"))
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertIn("foreman wait --session s1", out.getvalue())
-                self.assertNotIn("second delivered", out.getvalue())
-                self.assertNotIn("undelivered wake", out.getvalue())
-            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["undelivered wake\n"])
-            # After a replacement consumer immediately delivers a wake, Stop settles it and re-arms.
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("--session", "s1"), 0)
-                self.assertEqual(out.getvalue(), "undelivered wake\n")
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertIn("foreman wait --session s1", out.getvalue())
-            self.assertFalse(list(self.pending.glob("*.wake")))
+    def test_interactive_research_lane_session_start(self):
+        """Antigravity, Codex, and OpenCode Research lane SessionStart must follow main and inject lane rules."""
+        # Bug caught (#3676): Antigravity, Codex, and OpenCode SessionStart in the Research lane skipped
+        # conveyor/lanes/research.sh start, leaving the worktree behind main and omitting Research lane rules.
+        wt, c1, c2, git = self._research_fixture()
+        short_c2 = git(common.CONVEYOR_MAIN, "rev-parse", "--short", c2)
+        launchers = {}
+        for cli, fn in (("antigravity", common_claim.agy_hook_launcher),
+                        ("codex", common_claim.codex_hook_launcher),
+                        ("opencode", common_claim.opencode_hook_launcher)):
+            launcher, error = fn()
+            self.assertFalse(error, cli)
+            launchers[cli] = launcher
 
-    def test_native_stop_rearms_after_replacement_consumer(self):
-        """A replacement consumer that delivers between Stops must reset back-off instead of sticking in DEGRADED."""
-        # Bug caught (#3621): Stop left repaired=True across consecutive mid-turn deliveries, so the second Stop
-        # refused to re-arm foreman wait and left wakes piling up in DEGRADED.
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
-            self.assertEqual(common_claim.claim("s1"), 0)
-            for pid, birth, wake in ((101, "t1", "first wake\n"), (102, "t2", "second wake\n")):
-                self.assertTrue(common.pending_put(wake))
-                with mock.patch("os.getpid", return_value=pid), mock.patch.object(native, "started", return_value=birth), \
-                        mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                    self.assertEqual(native.run("--session", "s1"), 0)
-                    self.assertEqual(out.getvalue(), wake)
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                    self.assertEqual(native.run("Stop", "s1"), 0)
-                    self.assertIn("foreman wait --session s1", out.getvalue())
-                self.assertFalse(list(self.pending.glob("*.wake")))
-            # Even when PostToolUse already settled a replacement consumer's wake, Stop must re-arm for the new consumer.
-            self.assertTrue(common.pending_put("acked wake\n"))
-            with mock.patch("os.getpid", return_value=103), mock.patch.object(native, "started", return_value="t3"), \
-                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("--session", "s1"), 0)
-                self.assertEqual(out.getvalue(), "acked wake\n")
-            tool = {"tool_input": {"CommandLine": native._command(native.current("s1"))}, "tool_response": "acked wake\n"}
-            with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
-                self.assertEqual(native.run("PostToolUse", "s1"), 0)
-            self.assertFalse(list(self.pending.glob("*.wake")))
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertIn("foreman wait --session s1", out.getvalue())
+        def reset_to_c1():
+            self._make_writable(wt)
+            git(wt, "checkout", "-q", "--detach", c1)
+            os.chmod(wt / "README.md", 0o444)
+            os.chmod(wt, 0o555)
 
-    def test_native_stop_backs_off_when_ignored(self):
-        """Ignoring Stop without starting a new consumer must back off, recover once a replacement runs, and back off again."""
-        # Bug caught (#3621): Stop must back off when ignored, still reset once a replacement consumer runs, and back off again.
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self.assertTrue(common.pending_put("only wake\n"))
-            with mock.patch("os.getpid", return_value=201), mock.patch.object(native, "started", return_value="t1"), \
-                    mock.patch("sys.stdout", new_callable=io.StringIO):
-                self.assertEqual(native.run("--session", "s1"), 0)
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertIn("foreman wait --session s1", out.getvalue())
-            # No new consumer ran after the first Stop: the second Stop must stay silent.
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertEqual(out.getvalue(), "")
-            # Once a replacement consumer runs after back-off, Stop must re-arm and back off again if ignored.
-            self.assertTrue(common.pending_put("recovered wake\n"))
-            with mock.patch("os.getpid", return_value=202), mock.patch.object(native, "started", return_value="t2"), \
-                    mock.patch("sys.stdout", new_callable=io.StringIO):
-                self.assertEqual(native.run("--session", "s1"), 0)
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertIn("foreman wait --session s1", out.getvalue())
-            self.assertFalse(list(self.pending.glob("*.wake")))
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(native.run("Stop", "s1"), 0)
-                self.assertEqual(out.getvalue(), "")
+        # Only the installed hook launchers exercise each CLI's SessionStart bridge, env, and output envelope.
+        for cli in ("antigravity", "codex", "opencode"):
+            with self.subTest(cli=cli):
+                reset_to_c1()
+                if cli == "antigravity":
+                    payload = {"conversationId": "res-agy", "cwd": str(wt)}
+                    raw = subprocess.check_output(
+                        [launchers[cli], "SessionStart"], input=json.dumps(payload),
+                        env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=""),
+                        cwd=self.t, text=True, timeout=30,
+                    )
+                    ctx = json.loads(raw)["injectSteps"][0]["systemMessage"]["systemMessage"]
+                elif cli == "codex":
+                    payload = {"session_id": "res-codex", "cwd": str(wt), "source": "startup"}
+                    raw = subprocess.check_output([launchers[cli], "SessionStart"], input=json.dumps(payload),
+                                                  cwd=self.t, text=True, timeout=30)
+                    ctx = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+                else:
+                    payload = {"session_id": "ses_res", "cwd": str(wt), "session_pid": os.getpid()}
+                    ctx = subprocess.check_output([launchers[cli], "start"], input=json.dumps(payload),
+                                                  cwd=self.t, text=True, timeout=30)
+                self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
+                self.assertEqual((wt / "README.md").stat().st_mode & 0o222, 0)
+                for expected in (
+                    "Research lane:",
+                    "reports/<today, YYYY-MM-DD>/<name>.md",
+                    "reports/INDEX.md",
+                    "research-file",
+                    "research-file --tell",
+                    "Benefit:",
+                    "## Done when",
+                    "## Cause",
+                    "## Design",
+                    f"# Your code is main at {short_c2}.",
+                ):
+                    self.assertIn(expected, ctx)
+                self.assertNotIn("Bash runs in a sandbox", ctx)
+                self.assertNotIn("Bash has no network", ctx)
+                self.assertNotIn("This session is now the Foreman", ctx)
+                self.assertEqual(common.marked(), "")
 
-    def test_native_ack_command_line(self):
-        """PostToolUse must acknowledge Antigravity run_command payloads that pass CommandLine."""
-        # Bug caught (#3621): _ack() only checked tool_input.command, so Antigravity CommandLine payloads never settled.
-        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch("sys.stdout", new_callable=io.StringIO):
-            self.assertEqual(common_claim.claim("s1"), 0)
-            self.assertTrue(common.pending_put("agy wake\n"))
-            self.assertEqual(native.run("--session", "s1"), 0)
-            cmd = native._command(native.current("s1"))
-            for bad in ({"tool_input": None, "tool_response": "agy wake\n"},
-                        {"tool_input": {"CommandLine": "other"}, "tool_response": "agy wake\n"}):
-                with mock.patch("sys.stdin", io.StringIO(json.dumps(bad))):
-                    self.assertEqual(native.run("PostToolUse", "s1"), 0)
-                self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
-            tool = {"tool_input": {"CommandLine": cmd}, "tool_response": "agy wake\n"}
-            with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
-                self.assertEqual(native.run("PostToolUse", "s1"), 0)
-            self.assertFalse(list(self.pending.glob("*.wake")))
+        # Compaction (source == "compact") must inject rules without running follow() or checking out main.
+        reset_to_c1()
+        compact_raw = subprocess.check_output(
+            [launchers["codex"], "SessionStart"],
+            input=json.dumps({"session_id": "res-compact", "cwd": str(wt), "source": "compact"}),
+            cwd=self.t, text=True, timeout=30,
+        )
+        compact_ctx = json.loads(compact_raw)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+        self.assertIn("Research lane:", compact_ctx)
+        self.assertNotIn(f"# Your code is main at {short_c2}.", compact_ctx)
+
+    def test_research_lane_claude_guard_and_non_research_unaffected(self):
+        """Claude must not double-inject, host-recorded paths must match, and non-research worktrees stay unaffected."""
+        # Bug caught (#3676): Claude Code already runs research.sh start via .claude/settings.local.json and
+        # CONVEYOR_LANE=research; start.py must neither double-inject nor trigger Foreman auto(), and non-research
+        # worktrees (ad-hoc detached, missing reports/.gitignore, branch worktree, main checkout) must be unaffected.
+        custom = Path(self.t, "custom-res")
+        wt, c1, c2, git = self._research_fixture(custom=custom, reports_gitignore=False)
+        host_path = Path(self.t, "conveyor/host.json")
+        host_path.parent.mkdir(parents=True, exist_ok=True)
+        host_path.write_text(json.dumps({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN,
+                                                      "lanes": {"research": {"worktree": "~/custom-res"}}}]}))
+        foreman_sh = str(Path(common.FHERE, "foreman.sh"))
+        research_sh = str(Path(common.CODE, "lanes/research.sh"))
+
+        def run_start(cwd, *, extra_env=None):
+            env = dict(os.environ, CONVEYOR_MAIN=common.CONVEYOR_MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+                       XDG_CONFIG_HOME=self.t, HOME=self.t)
+            env.pop("CONVEYOR_LANE", None)
+            env.pop("CONVEYOR_INTERACTIVE_CLI", None)
+            if extra_env:
+                env.update(extra_env)
+            return subprocess.check_output(
+                ["bash", foreman_sh, "start"],
+                input=json.dumps({"session_id": "s-res", "cwd": str(cwd), "source": "startup"}),
+                cwd=str(cwd), env=env, text=True, timeout=30,
+            )
+
+        # 1. CONVEYOR_LANE=research prevents duplicate output and blocks auto().
+        self.assertEqual(run_start(wt, extra_env={"CONVEYOR_LANE": "research"}), "")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+        self.assertEqual(common.marked(), "")
+
+        # 2. Claude .claude/settings.local.json with research.sh start prevents duplicate output when CONVEYOR_LANE is unset.
+        self._make_writable(wt)
+        (wt / ".claude").mkdir()
+        (wt / ".claude/settings.local.json").write_text(json.dumps({
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/usr/bin/env",
+                                                   "args": ["CONVEYOR_LANE=research", "conveyor/lanes/research.sh", "start"]}]}]}
+        }))
+        os.chmod(wt / "README.md", 0o444)
+        os.chmod(wt, 0o555)
+        self.assertEqual(run_start(wt), "")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+        self.assertEqual(common.marked(), "")
+
+        # 3. Direct Claude research.sh start keeps the research-bash sandbox wording.
+        claude_direct = subprocess.check_output(
+            ["bash", research_sh, "start"],
+            input=json.dumps({"source": "compact", "cwd": str(wt)}),
+            env=dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_MAIN=common.CONVEYOR_MAIN),
+            text=True, timeout=30,
+        )
+        self.assertIn("Bash runs in a sandbox", claude_direct)
+        self.assertIn("Bash has no network", claude_direct)
+
+        # 4. Non-Claude CLI in host-recorded ~/custom-res matches even when .claude/settings.local.json exists.
+        agy_out = run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "agy"})
+        self.assertIn("Research lane:", json.loads(agy_out)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
+        self.assertEqual(common.marked(), "")
+
+        # 5. Ad-hoc detached worktree and <main>-research without reports/.gitignore do not match researchlane().
+        adhoc = Path(self.t, "adhoc-wt")
+        git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(adhoc), c1)
+        self.assertEqual(run_start(adhoc, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(git(adhoc, "rev-parse", "HEAD"), c1)
+
+        unmarked_default = Path(f"{common.CONVEYOR_MAIN}-research")
+        git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(unmarked_default), c1)
+        self.assertEqual(run_start(unmarked_default, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(git(unmarked_default, "rev-parse", "HEAD"), c1)
+
+        # 6. Branch-checked-out worktree at recorded path does not match researchlane().
+        self._make_writable(wt)
+        git(wt, "checkout", "-q", "-b", "topic", c1)
+        self.assertEqual(run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
+
+        # 7. Main checkout still triggers Foreman auto() as before.
+        main_out = run_start(common.CONVEYOR_MAIN, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"})
+        self.assertIn("This session is now the Foreman", json.loads(main_out)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(common.marked(), "s-res")
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

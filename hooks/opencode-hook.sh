@@ -2,11 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 set -uo pipefail
 pass() { exit 0; }
+deny() {
+  jq -cn --arg reason "$1" '{decision:"deny", reason:$reason}'
+  exit 2
+}
 hook=$(cat)
 pid=$(jq -r '.session_pid // empty' <<<"$hook") || pass
 if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
   export CONVEYOR_FOREMAN_SESSION_PID=$pid
 fi
+export CONVEYOR_INTERACTIVE_CLI=opencode
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 
 case ${1:-} in
@@ -17,6 +22,77 @@ case ${1:-} in
   prompt) context words ;;
   check) check ;;
   drain) drain ;;
+  pretool)
+    tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
+    case $tool in
+      Bash)
+        guard_payload=$(bash_guard_payload) || deny "Could not read Bash payload."
+        if ! guard_out=$(run_shared_guards Bash "$guard_payload"); then
+          deny "${guard_out:-Refused by Conveyor guard.}"
+        fi
+        hook=$guard_payload
+        if [ -n "$guard_out" ]; then
+          hook=$(jq -c --argjson ti "$guard_out" '.tool_input = $ti' <<<"$hook") || deny "Could not apply rewritten tool input."
+        fi
+        if ! reply=$(filing_hook filing); then
+          deny "${reply:-The filing check failed.}"
+        fi
+        note=''
+        if [ -n "$reply" ]; then
+          if ! refusal=$(jq -sr '[.[] | objects |
+            select((.hookSpecificOutput.permissionDecision // .decision) | IN("deny", "block")) |
+            (.hookSpecificOutput.permissionDecisionReason // .reason // "Filing refused.")] | first // empty' <<<"$reply" 2>/dev/null); then
+            deny "${reply:-The filing check returned unreadable output.}"
+          fi
+          [ -z "$refusal" ] || deny "$refusal"
+          note=$(jq -sr '[.[] | objects | .hookSpecificOutput.additionalContext, .systemMessage]
+            | map(strings | select(length > 0)) | first // empty' <<<"$reply" 2>/dev/null) || note=''
+        fi
+        if [ -n "$guard_out" ] || [ -n "$note" ]; then
+          jq -cn --argjson ti "${guard_out:-null}" --arg note "$note" '
+            {decision:"allow"}
+            + (if $ti != null then {updatedInput:$ti} else {} end)
+            + (if $note != "" then {systemMessage:$note} else {} end)'
+        fi
+        ;;
+      Edit | Write | MultiEdit)
+        guard_payload=$(edit_guard_payload) || deny "Could not read $tool payload."
+        if ! guard_out=$(run_shared_guards "$tool" "$guard_payload"); then
+          deny "${guard_out:-Refused by Conveyor guard.}"
+        fi
+        if [ -n "$guard_out" ]; then
+          deny "conveyor: a shared guard rewrote this $tool call, and only a command's rewrite can be applied here: refused"
+        fi
+        ;;
+      patch | apply_patch)
+        if ! guard_out=$(run_patch_guards); then
+          deny "${guard_out:-Refused by Conveyor guard.}"
+        fi
+        ;;
+    esac
+    ;;
+  posttool)
+    tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
+    if [ "$tool" = Bash ]; then
+      ev=PostToolUse
+      if jq -e '.error != null and .error != false and .error != ""' <<<"$hook" >/dev/null 2>&1; then
+        ev=PostToolUseFailure
+      fi
+      if ! resolved=$(bash_guard_payload "$ev"); then
+        printf '%s\n' "The post-filing hold check failed. Check and hold any issues you filed in Conveyor."
+        exit 0
+      fi
+      hook=$resolved
+      if reply=$(filing_hook filed); then
+        if [ -n "$reply" ]; then
+          jq -sr '[.[] | objects | .reason, .hookSpecificOutput.additionalContext, .systemMessage]
+            | map(strings | select(length > 0)) | first // empty' <<<"$reply" 2>/dev/null || printf '%s\n' "$reply"
+        fi
+      else
+        printf '%s\n' "${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}"
+      fi
+    fi
+    ;;
   wait)
     foreman "${sid:?}" || pass
     export CONVEYOR_NO_NOTIFY=1

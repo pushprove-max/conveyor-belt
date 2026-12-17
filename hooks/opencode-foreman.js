@@ -2,10 +2,34 @@
 import childProcess from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import timers from 'node:timers/promises'
 
 export default { id: 'conveyor-foreman', setup }
+
+// Same path normalization as conveyor/opencode/screen.mjs (this plugin is copied standalone to OpenCode's plugins dir).
+const abs = (dir, p) => (typeof p === 'string' && p !== '' && !isAbsolute(p) ? resolve(dir, p) : p)
+
+// OpenCode 2.x guarded tools mapped to Claude hook shapes (conveyor/opencode/v2/server.mjs). Read-only tools are omitted
+// so they skip subprocess calls with zero overhead.
+const GUARDED_TOOLS = {
+  shell: ['Bash', a => {
+    const mapped = { command: a.command, timeout: a.timeout, run_in_background: a.background === true }
+    if (typeof a.workdir === 'string' && a.workdir !== '') mapped.workdir = a.workdir
+    return mapped
+  }],
+  edit: ['Edit', (a, d) => ({
+    file_path: abs(d, a.path ?? a.file_path),
+    old_string: a.oldString ?? a.old_string,
+    new_string: a.newString ?? a.new_string,
+    replace_all: (a.replaceAll ?? a.replace_all) === true,
+  })],
+  write: ['Write', (a, d) => ({
+    file_path: abs(d, a.path ?? a.file_path),
+    content: a.content,
+  })],
+  patch: ['patch', a => ({ patchText: a.patchText ?? a.input ?? a.patch ?? a.command })],
+}
 
 async function setup(ctx) {
   if (!ctx.session?.hook || !ctx.event?.subscribe) return
@@ -17,7 +41,8 @@ async function setup(ctx) {
 
   function exec(action, session_id, fields, waiter) {
     return new Promise(resolve => {
-      const options = waiter ? { maxBuffer: Infinity } : { timeout: 15000 }
+      const options = waiter ? { maxBuffer: Infinity }
+        : { timeout: action === 'pretool' || action === 'posttool' ? 120000 : 15000 }
       const child = childProcess.execFile(launcher, [action], options,
         (error, stdout, stderr) => resolve({ error, stdout: stdout.trimEnd(), stderr }))
       if (waiter) waiter.child = child
@@ -101,6 +126,102 @@ async function setup(ctx) {
     queued.delete(sessionID)
     for (const text of await Promise.all(replies)) if (text) system.push({ text })
   })
+
+  if (ctx.tool?.hook) {
+    await ctx.tool.hook('execute.before', async call => {
+      const tool = call?.tool
+      if (typeof tool !== 'string' || !Object.hasOwn(GUARDED_TOOLS, tool)) return
+      const input = call.input && typeof call.input === 'object' ? call.input : {}
+      const [tool_name, mapInput] = GUARDED_TOOLS[tool]
+      const tool_input = mapInput(input, cwd)
+      const sessionID = call.sessionID ?? call.session_id ?? ''
+      const tool_use_id = call.callID ?? call.id ?? ''
+      const { error, stdout, stderr } = await exec('pretool', sessionID, {
+        tool_use_id,
+        tool_name,
+        tool_input,
+      })
+      let parsed = null
+      if (stdout) {
+        try {
+          const value = JSON.parse(stdout)
+          if (value && typeof value === 'object' && !Array.isArray(value)) parsed = value
+          else if (!error) throw new Error(`conveyor: pretool hook returned non-object JSON: ${stdout.slice(0, 200)}`)
+        } catch (err) {
+          if (!error) {
+            throw err instanceof SyntaxError
+              ? new Error(`conveyor: pretool hook returned invalid JSON: ${stdout.slice(0, 200)}`)
+              : err
+          }
+        }
+      }
+      const decision = parsed?.hookSpecificOutput?.permissionDecision ?? parsed?.decision
+      if (decision === 'deny' || decision === 'block') {
+        const reason = parsed?.hookSpecificOutput?.permissionDecisionReason || parsed?.reason ||
+          stderr?.trimEnd() || 'Refused by Conveyor guard.'
+        throw new Error(reason)
+      }
+      if (error) {
+        const reason = parsed?.hookSpecificOutput?.permissionDecisionReason || parsed?.reason ||
+          stderr?.trimEnd() || stdout || error.message || 'Refused by Conveyor guard.'
+        throw new Error(reason)
+      }
+      const updated = parsed?.hookSpecificOutput?.updatedInput ?? parsed?.updatedInput
+      if (updated && typeof updated === 'object') {
+        if (tool_name === 'Bash' && typeof updated.command === 'string') {
+          call.input = { ...input, command: updated.command }
+        } else {
+          throw new Error(`conveyor: a shared guard rewrote this ${tool} call, and only a command's rewrite can be applied here: refused`)
+        }
+      }
+      const note = typeof parsed?.hookSpecificOutput?.additionalContext === 'string' && parsed.hookSpecificOutput.additionalContext
+        ? parsed.hookSpecificOutput.additionalContext
+        : (typeof parsed?.systemMessage === 'string' ? parsed.systemMessage : '')
+      if (note && sessionID) enqueue(sessionID, note)
+    })
+
+    await ctx.tool.hook('execute.after', async (call, extra) => {
+      if (call?.tool !== 'shell') return
+      const input = call.input && typeof call.input === 'object'
+        ? call.input
+        : (call.args && typeof call.args === 'object' ? call.args : {})
+      const [, mapInput] = GUARDED_TOOLS.shell
+      const tool_input = mapInput(input, cwd)
+      const sessionID = call.sessionID ?? call.session_id ?? ''
+      const tool_use_id = call.callID ?? call.id ?? ''
+      const rawResponse = call.tool_response ?? call.output ?? call.result ?? extra
+      const tool_response = typeof rawResponse === 'string'
+        ? { stdout: rawResponse, output: rawResponse }
+        : (rawResponse && typeof rawResponse === 'object' && !Array.isArray(rawResponse) &&
+           typeof rawResponse.stdout !== 'string' && typeof rawResponse.output === 'string'
+            ? { ...rawResponse, stdout: rawResponse.output }
+            : rawResponse)
+      const rawError = call.error ?? (extra && typeof extra === 'object' ? extra.error : undefined)
+      const fields = { tool_use_id, tool_name: 'Bash', tool_input }
+      if (tool_response !== undefined) fields.tool_response = tool_response
+      if (rawError !== undefined && rawError !== null) {
+        fields.error = rawError instanceof Error ? rawError.message : rawError
+      }
+      const { error, stdout, stderr } = await exec('posttool', sessionID, fields)
+      let msg = ''
+      if (stdout) {
+        try {
+          const parsed = JSON.parse(stdout)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            msg = parsed.reason || parsed.hookSpecificOutput?.additionalContext || parsed.systemMessage || ''
+          } else {
+            msg = stdout
+          }
+        } catch {
+          msg = stdout
+        }
+      }
+      if (!msg && error) {
+        msg = stderr?.trimEnd() || `The post-filing hold check failed (${error.message || 'unknown error'}). Check and hold any issues you filed in Conveyor.`
+      }
+      if (msg && sessionID) enqueue(sessionID, msg)
+    })
+  }
 
   async function listen() {
     for await (const event of ctx.event.subscribe({ signal: ctx.signal })) {

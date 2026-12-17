@@ -108,17 +108,28 @@ agysay() {
 # that tracks its own .agents/hooks.json starts no agy session, as the guard's file would replace it.
 # With readonly (a review, a judge call, a test action or an ask: agyro()), the hook is the guard's read-only one,
 # which needs no settings file, with no Stop hook (it changes nothing to lint), and a folder that is no git worktree (an ask's scratch folder) has no exclude file.
-agyready() { # <worktree> [readonly] [refused tool file]
+# With --settings <file> (the research lane), the hook runs agy/guard.mjs against that settings file with no Stop hook.
+agyready() { # <worktree> [readonly [refused tool file] | --settings <settings file>]
   local g=${AGY_GUARD%/*}/../opencode x c s='' ro=${2:-}
   command -v agy >/dev/null || { echo "agy is not on PATH, for the Antigravity model"; return 1; }
   command -v node >/dev/null || { echo "node is not on PATH, for the agy guard hook: an agy session would run without the command guards, so it does not start"; return 1; }
   [ -f "$AGY_GUARD" ] && [ -f "${AGY_GUARD%/*}/mcp.mjs" ] && [ -f "$g/screen.mjs" ] && [ -x "$g/guard.sh" ] \
     || { echo "the agy guard hook $AGY_GUARD (or mcp.mjs, opencode/screen.mjs or opencode/guard.sh beside it) is missing: an agy session would run without the command guards, so it does not start"; return 1; }
-  if [ "$ro" = readonly ]; then c="node $(sq "$AGY_GUARD") --readonly $(sq "$1")"
-    [ -z "${3:-}" ] || c+=" $(sq "$3")"
-  else [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an agy session would run without the command guards, so it does not start"; return 1; }
-    [ -f "${AGY_GUARD%/*}/stop.sh" ] || { echo "the agy Stop hook ${AGY_GUARD%/*}/stop.sh is missing: an agy session would end without its lint check, so it does not start"; return 1; }
-    c="node $(sq "$AGY_GUARD") $(sq "$1.settings") $(sq "$1")" s="bash $(sq "${AGY_GUARD%/*}/stop.sh") $(sq "$1")"; fi
+  case $ro in
+    readonly)
+      c="node $(sq "$AGY_GUARD") --readonly $(sq "$1")"
+      [ -z "${3:-}" ] || c+=" $(sq "$3")" ;;
+    --settings)
+      [ -n "${3:-}" ] && [ -s "$3" ] || { echo "the agy settings file ${3:-(none)} is missing: an agy session would run without the command guards, so it does not start"; return 1; }
+      c="node $(sq "$AGY_GUARD") $(sq "$3") $(sq "$1")" ;;
+    '')
+      [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an agy session would run without the command guards, so it does not start"; return 1; }
+      [ -f "${AGY_GUARD%/*}/stop.sh" ] || { echo "the agy Stop hook ${AGY_GUARD%/*}/stop.sh is missing: an agy session would end without its lint check, so it does not start"; return 1; }
+      c="node $(sq "$AGY_GUARD") $(sq "$1.settings") $(sq "$1")" s="bash $(sq "${AGY_GUARD%/*}/stop.sh") $(sq "$1")" ;;
+    *)
+      echo "agyready: unknown mode $ro"
+      return 1 ;;
+  esac
   ! git -C "$1" ls-files --error-unmatch -- .agents/hooks.json >/dev/null 2>&1 \
     || { echo "the project tracks its own .agents/hooks.json, which the agy guard hook's file would replace: an agy session would run without the command guards, so it does not start"; return 1; }
   if [ "$ro" != readonly ] || git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then

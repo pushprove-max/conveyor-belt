@@ -198,6 +198,10 @@ Some pack settings that this site names:
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
   ([Merge PR](#merge-pr)).
+- `lanes.research`: the research lane's `cli` (`claude` by default, or `codex`, `opencode`, `antigravity`), `model`
+  (from the builder list for that CLI) and `effort`. `conveyor.sh lane research create` configures all four CLIs with
+  read-only tracked files, writable `reports/`, `research-file` for held issue filing and Foreman messages, MCP
+  isolation, and the shared research-lane guard ([Lanes](lanes.md)).
 - `prices`: your model prices, added models and aliases, by model ID. Set them on the Board's Rules tab (Model
   prices, [The Board](board.md#rules)) or with `conveyor.sh prices` ([Commands](commands.md)). Each entry can have:
   - `input`, `output` and `cacheRead`, together, and `cacheWrite`: prices in dollars per million tokens. They win

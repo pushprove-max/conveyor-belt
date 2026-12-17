@@ -71,7 +71,7 @@
 #           `heals check` and `heals fix`, else null); docs entries without the last seven), batched ({id: the batch card
 #           that holds it} of each line a batch card holds), docs (its docs list, {areas, batched, entries} alike), dropped (the
 #           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check and fix as above),
-#           check and fix (the records of the last `heals check` and `heals fix`, else null) fixable ({ids, estimate} of a start of `heals fix`, else null), stepModels (the default model of each step, else null), settings (the control record's heals, else null) and seats (the project's modelSettings reviewer and builder, whose models a step takes, else null)}.
+#           check and fix (the records of the last `heals check` and `heals fix`, else null) fixable ({ids, estimate} of a start of `heals fix`, else null), stepModels (the default model of each step, else null), settings (the control record's heals, else null), seats (the project's modelSettings reviewer and builder, whose models a step takes, else null) and ssot (the SSOT drift audit payload {run, coverage, open, dismissed, filed}, else null)}.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
 #           address, else null), snapshotAt (when the build of its kept snapshot began, by this machine's clock: the
 #           record's readAt; null from a snapshot without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), snapshotBuildP95 (health's p95 of a snapshot build's seconds, else null), loop, state (running, paused, stopped, as
@@ -267,7 +267,7 @@ _PANELS_HISTORY_DEFS_JQ='
        # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
        # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
-           days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
+           days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null), ssot: (.ssot // null),
            entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof,
              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
            batched: (.batched | objects // {}),

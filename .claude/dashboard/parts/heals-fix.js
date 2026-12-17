@@ -3,13 +3,13 @@
 // shares): `conveyor.sh heals fix` (lib/healsfix.sh) of the one project the page shows, and what the snapshot gives of
 // it (the project's fix: its record healsfix.json with entries, the lines of its run's file; its fixable: the ids a
 // start takes now and the pack's heals.fix.estimate; the model of each step; and each entry's own fix mark). Its parts:
-//   the title line's button, after Check which are fixed, named by the fixer a start runs on (fixerOf()): on a second
+//   the Checks & Auto-Fix button, after Check which are fixed, named by the fixer a start runs on (fixerOf()): on a second
 //     click (twice(), app.js: a run costs model time) it posts control {action: heals-fix}; its ask names the entries
 //     it takes (fixable()) and the cost (estimate(); "no estimate for this model" with a step off its default).
 //     While a run is on it is Stop the fix run (heals-fix-stop of its run id). With no entry to take it is off and
 //     says "No comment or doc entry is open"; with more than one project shown, or with no ids to count, it is off.
 //     Under it, the last run's line, or the count of the entries it takes;
-//   the run box under the check's box: a state chip, main's commit and the usd; four step cards while it runs (or
+//   the run box under the check's box in Checks & Auto-Fix: a state chip, main's commit and the usd; four step cards while it runs (or
 //     failed), its four result tiles, the cost lines and the rows of the entries it dropped once done or stopped; not
 //     drawn with no run;
 //   the chip of an entry the run left open (rowChips) and its Last fix run in the detail panel (detailEls), and the
@@ -163,7 +163,7 @@
   // ---- the run box ----
   const boxEl = () => { const box = h('section', 'sh-chk sh-fixrun'); box.hidden = true; return box; };
   function drawBox(m) {
-    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-pane > .sh-fixrun'), x = listOf(), rec = recOf(x);
+    const ctx = S.ctx, box = S.parts.fixBox, x = listOf(), rec = recOf(x);
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = chk.STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);

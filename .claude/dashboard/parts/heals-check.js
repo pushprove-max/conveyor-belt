@@ -2,12 +2,12 @@
 // The Self-heals tab's Check which are fixed (parts/heals-page.js asks for it by name, DASH_APP.use, with what it
 // shares): `conveyor.sh heals check` (lib/healscheck.sh) of the one project the page shows, and what the snapshot gives
 // of it (the project's check: its record, and each entry's own check). Its parts:
-//   the title line's button, after Audit self-heal patterns: on a second click (twice(), app.js: a check costs model
+//   the Checks & Auto-Fix button: on a second click (twice(), app.js: a check costs model
 //     time) it posts control {action: heals-check}; its ask names the entries and the cost, the last done check's usd
 //     for each entry it read when it ran on the models a check runs on now, else ESTIMATE an entry with both readers at
 //     the default, else "no estimate for this model". The texts name the two readers by the models the check ran on (namesOf). While a check runs it is Stop check (heals-check-stop of its run id). With more
 //     than one project shown it is disabled, as Audit is; under it, the last done check's line (sh-read);
-//   the check box under the tiles: a state chip, main's commit and the usd; three step cards while it is not done, its
+//   the check box in the Checks & Auto-Fix pane: a state chip, main's commit and the usd; three step cards while it is not done, its
 //     four result tiles and what each model read once done; not drawn with no check;
 //   the chip of an entry row (rowChips), the detail panel's Last check with Drop as fixed (`heals fixed`) and Keep
 //     (`heals check keep`) for an entry marked fixed-unchanged (detailEls; a Docs row of parts/heals-docs.js shows
@@ -146,7 +146,7 @@
   // ---- the check box ----
   const boxEl = () => { const box = h('section', 'sh-chk'); box.hidden = true; return box; };
   function drawBox(m) {
-    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-pane > .sh-chk'), x = listOf(), rec = recOf(x);
+    const ctx = S.ctx, box = S.parts.chkBox, x = listOf(), rec = recOf(x);
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);

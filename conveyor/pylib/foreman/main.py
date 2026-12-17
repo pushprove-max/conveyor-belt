@@ -51,7 +51,8 @@ start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its fir
   engine here (`conveyor.sh take stale`), a live summary built fresh (never saved), then state.md, cut to its cap. The
   output is JSON: that text as additionalContext, and sessionTitle "<project> - foreman", the Foreman session's name
   (the first project mine names). A fast lane session gets how to send the Foreman a message, and where its code is
-  except after a compaction (start.fastlane).
+  except after a compaction (start.fastlane). A research lane session gets the research lane rules and updates to
+  main except after a compaction (start.researchlane).
 start --rules-apart: the start without rules.md (see rules); the plugin's hook passes it. An engine from before the
   rules hook ignores it and puts rules.md before the rest when the whole fits, or a Read line in its place when it
   does not; a start without it here puts rules.md after the rest, cut to what the limit leaves.
@@ -203,15 +204,11 @@ def _agy_entries(groups, launcher):
     return True
 
 
-def _opencode_plugin():
-    folder = os.path.join(common._env("XDG_CONFIG_HOME", common._home() + "/.config"), "opencode")
-    if not os.path.isdir(folder) and not shutil.which("opencode"):
-        return True
+def install_opencode_plugin(plugins):
     _, error = common_claim.opencode_hook_launcher()
     if error:
         _err(error)
         return False
-    plugins = common._env("CONVEYOR_OPENCODE_PLUGINS", os.path.join(folder, "plugins"))
     path = os.path.join(plugins, "conveyor-foreman.js")
     try:
         with open(os.path.join(os.path.dirname(common.CODE), "hooks", "opencode-foreman.js"), encoding="utf-8") as f:
@@ -222,6 +219,14 @@ def _opencode_plugin():
         _err(str(exc))
     _err(f"foreman: could not write {path}")
     return False
+
+
+def _opencode_plugin():
+    folder = os.path.join(common._env("XDG_CONFIG_HOME", common._home() + "/.config"), "opencode")
+    if not os.path.isdir(folder) and not shutil.which("opencode"):
+        return True
+    plugins = common._env("CONVEYOR_OPENCODE_PLUGINS", os.path.join(folder, "plugins"))
+    return install_opencode_plugin(plugins)
 
 
 def _codex_hooks():
@@ -247,8 +252,16 @@ def _codex_entries(config, launcher):
         command = f"{shlex.quote(launcher)} {event}"
         entry = {"hooks": [{"type": "command", "timeout": 30, "command": command}]}
         if event == "PreToolUse":
-            entry["matcher"] = "^Bash$"
-        if entry not in entries:
+            entry["matcher"] = "^(Bash|Edit|Write|MultiEdit|apply_patch)$"
+            legacy = {"matcher": "^Bash$", "hooks": entry["hooks"]}
+            if entry in entries:
+                entries[:] = [group for group in entries if group != legacy]
+            elif legacy in entries:
+                entries[entries.index(legacy)] = entry
+                entries[:] = [group for group in entries if group != legacy]
+            else:
+                entries.append(entry)
+        elif entry not in entries:
             entries.append(entry)
     return True
 

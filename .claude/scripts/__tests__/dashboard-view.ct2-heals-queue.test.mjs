@@ -16,7 +16,7 @@ const AT = new Date(T0 - 86400000).toISOString();
 const ENTRY = (id, effect) => ({ repo: 'sample', id, area: 'area:board', effect, why: 'w', time: AT, finding: `[P1] src/${id}.js:4 the ${id} row lags` });
 // The page with the three entries, or page w given a new snapshot of them; bug1: what bug1 carries more (a check mark);
 // now: the snapshot's time.
-function show(w = v2({ query: '?tab=selfheals' }), bug1 = {}, now = T0) {
+function show(w = v2({ query: '?tab=selfheals&view=entries' }), bug1 = {}, now = T0) {
   const d = full(now);
   d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
     entries: [{ ...ENTRY('bug1', 'harm'), ...bug1 }, ENTRY('bug2', 'harm'), ENTRY('cln', 'cleanup')], docs: { areas: [], entries: [] }, dropped: [] }];
@@ -49,7 +49,7 @@ test('Real bug row: Queue harm card sends heals harm <id> on its second click on
   queue(rows(w).get('bug1')).click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['harm', 'bug1'], repo: 'sample' }]]);
-  assert.equal(w.document.querySelector('.sh-entries .sh-note').textContent, 'Moved up to harm: sent to main');
+  assert.equal(w.document.querySelector('#panel-selfheals .sh-note').textContent, 'Moved up to harm: sent to main');
 });
 
 // Bug it catches (review E1): a refresh between the two clicks that puts a check chip before the button (Check which
@@ -281,7 +281,7 @@ test('Docs sheet: asks heals docs --count and shows the multi-card count on the 
 // Bug it catches: Add gave the focus to the new check box with the drawer left where it was (preventScroll), so after a
 // scroll down the list of other areas the focused check box, above that list, was out of view.
 test('Batch sheet: Add focuses the added entry\'s check box with the drawer scrolled to it', async () => {
-  const w = show(undefined, { area: 'area:engine' }), doc = w.document;
+  const w = show(v2({ query: '?tab=selfheals&view=areas' }), { area: 'area:engine' }), doc = w.document;
   doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click();
   await settle();
   doc.querySelector('.sh-sheet [data-act="sheet-more"]').click();
@@ -313,4 +313,148 @@ test('Batch sheet: Add focuses the added entry\'s check box with the drawer scro
     assert.ok(doc.activeElement && doc.activeElement !== doc.body && doc.activeElement.matches('.sh-area[data-area="area:engine"] .sh-area-batch'),
       `focus dropped to ${doc.activeElement && doc.activeElement.outerHTML.slice(0, 80)}`);
   });
+});
+
+// Bug it catches (#3668): Entries lacked smart selection controls (Select visible page, First 400, All matching, Clear),
+// omitted bulk Drop selected, and let > 10 selected entries trigger Move up to harm without a max 10 guard or Trim to 10.
+test('Entries smart selection, bulk Drop selected, and Move up to harm 10-entry guard with Trim to 10', async () => {
+  const w = v2({ query: '?tab=selfheals&view=entries' }), doc = w.document, d = full(T0);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: Array.from({ length: 120 }, (_, i) => ENTRY(`e${i}`, 'cleanup')), docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  await settle();
+
+  const pickBar = doc.querySelector('.sh-entries .sh-pick-bar');
+  assert.equal(pickBar.querySelector('.sh-pick').textContent, 'Select visible page (100)');
+  assert.equal(pickBar.querySelector('[data-act="pick-400"]').textContent, 'First 400 (1 wave)');
+  assert.equal(pickBar.querySelector('[data-act="pick-matching"]').textContent, 'All matching (120)');
+
+  // Clicking Select visible page selects the 100 visible entries -> Move up to harm is disabled with max 10 hint + Trim to 10.
+  pickBar.querySelector('[data-act="pick-all"]').click();
+  await settle();
+  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '100 selected');
+  assert.equal(barUp(w).disabled, true, 'Move up to harm is disabled above 10 entries');
+  assert.match(doc.querySelector('.sh-bar .sh-harm-hint').textContent, /max 10/);
+  assert.equal(doc.querySelector('.sh-bar [data-act="trim-harm"]').textContent, 'Trim to 10');
+
+  // Trim to 10 trims selection to 10 and re-enables Move up to harm.
+  doc.querySelector('.sh-bar [data-act="trim-harm"]').click();
+  await settle();
+  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '10 selected');
+  assert.equal(barUp(w).disabled, false, 'Move up to harm re-enables at 10 entries');
+  assert.equal(doc.querySelector('.sh-bar .sh-harm-hint'), null);
+
+  // All matching selects all 120; bulk Drop selected confirms on second click and sends heals drop.
+  pickBar.querySelector('[data-act="pick-matching"]').click();
+  await settle();
+  assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '120 selected');
+  w.posts.splice(0);
+  const dropBtn = () => doc.querySelector('.sh-bar button[data-act="drop"]');
+  assert.equal(dropBtn().textContent, 'Drop selected');
+  dropBtn().click(); await settle();
+  assert.deepEqual(w.posts, [], 'first click only arms Drop selected');
+  assert.equal(dropBtn().textContent, 'Click again to drop 120 entries');
+  dropBtn().click(); await settle(); await settle(); await settle();
+  assert.equal(w.posts.length, 1);
+  assert.equal(w.posts[0].body.args[0], 'drop');
+  assert.equal(w.posts[0].body.args.length, 1 + 120);
+});
+
+// Bug it catches (#3668): batch sheet with > 400 entries failed to run sequential file-grouped waves with live progress
+// and distinct per-wave titles, failed to retain only unfiled entries on wave 2 failure, or lacked First 100 /
+// First 400 / All / None quick-keep buttons.
+test('Batch sheet > 400: quick-keep buttons, sequential wave progress, and partial failure retention', async () => {
+  const w = v2({ query: '?tab=selfheals&view=areas' }), doc = w.document, d = full(T0);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: Array.from({ length: 420 }, (_, i) => ({
+      ...ENTRY(`h${i}`, 'cleanup'),
+      finding: `[P2] src/${i < 250 ? 'alpha' : 'beta'}.js:${i + 1} row ${i} lags`,
+    })), docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  await settle();
+
+  doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click();
+  await settle();
+  // Quick-keep buttons: First 100, First 400, All, None.
+  doc.querySelector('.sh-sheet [data-act="sheet-keep-100"]').click(); await settle();
+  assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 100 of 420/);
+  doc.querySelector('.sh-sheet [data-act="sheet-keep-none"]').click(); await settle();
+  assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 0 of 420/);
+  doc.querySelector('.sh-sheet [data-act="sheet-keep-400"]').click(); await settle();
+  assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 400 of 420/);
+  doc.querySelector('.sh-sheet [data-act="sheet-keep-all"]').click(); await settle();
+  assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 420 of 420/);
+
+  // File all 420: wave 1 (250 alpha) succeeds, wave 2 (170 beta) fails -> sheet retains only the 170 unfiled beta entries
+  // and keeps wave 1's filed card line visible in both the sheet note and the page note.
+  let wave1, wave2;
+  w.posts.splice(0);
+  w.replies = { control: new Promise((r) => { wave1 = r; }) };
+  const qBtn = () => doc.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  qBtn().click(); await settle();
+  qBtn().click(); await settle();
+  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, 'Wave 1 of 2…');
+  w.replies.control = new Promise((r) => { wave2 = r; });
+  wave1({ ok: true, status: 200, text: () => Promise.resolve('filed #301') });
+  await settle(); await settle();
+  assert.equal(doc.querySelector('.sh-sheet .sh-note').textContent, 'Wave 2 of 2…');
+  w.replies = {};
+  wave2({ ok: false, status: 500, text: () => Promise.resolve('gh rate limit') });
+  await settle(); await settle(); await settle();
+
+  const filePosts = w.posts.filter((p) => p.url === 'control' && p.body.args.includes('--queue'));
+  assert.deepEqual(filePosts.map((p) => p.body.args.slice(7).length), [250, 170], 'file cohesion splits 250 alpha and 170 beta into 2 waves');
+  const titleOf = (p) => p.body.args[p.body.args.indexOf('--title') + 1];
+  assert.deepEqual(filePosts.map(titleOf), [
+    'Self-heals batch: board (wave 1 of 2, 250 entries)',
+    'Self-heals batch: board (wave 2 of 2, 170 entries)',
+  ], 'each wave carries its own wave number and entry count in --title');
+  assert.match(doc.querySelector('.sh-sheet .sh-note').textContent, /Filed 250 entries in 1 of 2 waves: filed #301\. Wave 2 failed: gh rate limit\. 170 unfiled entries remain kept\./);
+  assert.equal(pageNote(w), 'Filed 250 entries in 1 of 2 waves: filed #301.', 'page note keeps earlier wave card lines after partial failure');
+  assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 170 of 170/, 'only unfiled wave 2 entries remain in sheet');
+});
+
+// Bug it catches (#3668, review E3): when wave 1 of a multi-wave filing succeeded and wave 2 got no answer (504),
+// finishFiling dropped wave 1's filed card lines and never read priorFiled in afterNoAnswer/judgeList.
+test('Batch sheet > 400: wave 2 no-answer keeps wave 1 filed cards in both sheet note and final page note', async () => {
+  const w = v2({ query: '?tab=selfheals&view=areas' }), doc = w.document, d = full(T0);
+  const entries = Array.from({ length: 420 }, (_, i) => ({
+    ...ENTRY(`h${i}`, 'cleanup'),
+    finding: `[P2] src/${i < 250 ? 'alpha' : 'beta'}.js:${i + 1} row ${i} lags`,
+  }));
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries, docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  await settle();
+
+  doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click();
+  await settle();
+  const base = w.fetch;
+  w.fetch = (url, opt) => base(url, opt).then((r) => (/^part\?/.test(url) ? { ...r, headers: { get: (n) => (n === 'X-Answered-At' ? String(SEEN) : null) } } : r));
+  const betaHeld = Object.fromEntries(entries.slice(250).map((e) => [e.id, 302]));
+  const partAt = (at, left, held) => () => ({ updatedAt: new Date(SEEN * 1000).toISOString(), panels: { declined: { error: null, data: { heals: [{
+    repo: 'sample', readAt: new Date(at * 1000).toISOString(), entries: left, batched: held, docs: { areas: [], entries: [], batched: {} },
+  }] } } } });
+  w.partBody = partAt(SEEN - 60, entries.slice(250), {});
+
+  let wave1, wave2;
+  w.replies = { control: new Promise((r) => { wave1 = r; }) };
+  const qBtn = () => doc.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  qBtn().click(); await settle();
+  qBtn().click(); await settle();
+  w.replies.control = new Promise((r) => { wave2 = r; });
+  wave1({ ok: true, status: 200, text: () => Promise.resolve('filed #301') });
+  await settle(); await settle();
+  w.replies = {};
+  wave2({ ok: false, status: 504, text: () => Promise.resolve('devbox did not finish in time') });
+  await settle(); await settle(); await settle();
+
+  assert.match(doc.querySelector('.sh-sheet .sh-note').textContent,
+    /^Filed 250 entries in 1 of 2 waves: filed #301\. Wave 2 of 2: the build machine did not answer\. Waiting for the next read of the list/);
+  w.partBody = partAt(SEEN, [], betaHeld);
+  later(w); await settle(); await settle(); await settle();
+
+  const drawer = doc.querySelector('.sh-drawer');
+  assert.ok(!drawer || drawer.hidden, 'sheet closes once wave 2 is verified filed');
+  assert.match(pageNote(w), /^Filed 250 entries in 1 of 2 waves: filed #301\. Wave 2 of 2: the build machine did not answer, but the list was read again: the 170 kept entries left it, filed in 1 card\.$/);
 });

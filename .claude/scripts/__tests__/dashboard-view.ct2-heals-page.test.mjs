@@ -71,11 +71,13 @@ test('Batch sheet: Show at another project with the sheet still in the address e
   await settle(); await settle();
   assert.ok(doc.querySelector('.sh-drawer').hidden, 'the drawer of the sample sheet is still open');
   assert.equal(new URL(w.location.href).searchParams.get('sheet'), null, 'the address still names the sheet');
+  doc.querySelector('#subribbon [data-sub="entries"]').click();
+  await settle();
   assert.deepEqual(Array.from(doc.querySelectorAll('.sh-entries .sh-row .sh-at'), (c) => c.textContent), ['src/b1.js:4']);
 });
 
-// Bug it catches (h73a6de80b250): empty() bypassed render() without clearing S.pill, so switching Show from sample (with
-// a kind pill pressed) to an empty project and back to sample left the old pill pressed instead of ending the filter.
+// Bug it catches (h73a6de80b250): switching Show from sample (with a kind pill pressed) to an empty project and back
+// to sample left the old pill pressed instead of ending the filter.
 test('Kind pill: switching Show through an empty project and back clears the pressed pill', async () => {
   const w = v2({ query: '?tab=selfheals&project=sample' }), d = two();
   d.panels.declined.data.heals = [HEALS()[0], LIST('widgetshop', 30, [])];
@@ -83,18 +85,20 @@ test('Kind pill: switching Show through an empty project and back clears the pre
   const doc = w.document;
   const pill = doc.querySelector('.sh-area[data-area="area:board"] button.sh-kind[data-kind="wait"]');
   pill.click();
-  assert.equal(pill.getAttribute('aria-pressed'), 'true');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'entries');
   assert.equal(doc.querySelectorAll('.sh-entries .sh-row').length, 2);
-  w.history.pushState({}, '', '?tab=selfheals&project=widgetshop');
+  w.history.pushState({}, '', '?tab=selfheals&view=entries&project=widgetshop');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
   await settle();
-  assert.ok(doc.querySelector('.state-empty'), 'empty project did not render the empty view');
-  w.history.pushState({}, '', '?tab=selfheals&project=sample');
+  assert.ok(doc.querySelector('.sh-pane-entries .state-empty'), 'empty project did not render the empty view');
+  w.history.pushState({}, '', '?tab=selfheals&view=entries&project=sample');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  assert.equal(doc.querySelectorAll('.sh-entries .sh-row').length, 3, 'all sample entries should show after the switch');
+  doc.querySelector('#subribbon [data-sub="areas"]').click();
   await settle();
   const after = doc.querySelector('.sh-area[data-area="area:board"] button.sh-kind[data-kind="wait"]');
   assert.equal(after.getAttribute('aria-pressed'), 'false', 'pressed pill survived a switch through an empty project');
-  assert.equal(doc.querySelectorAll('.sh-entries .sh-row').length, 3, 'all sample entries should show after the switch');
 });
 
 // Bug it catches (#3549): opening a non-Self-heals tab against a summary-capable server eagerly fetched tab=heals on
@@ -121,6 +125,8 @@ test('Summary badge: non-Self-heals tab uses healsSummary with zero eager fetch,
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), ['part?repo=widgetshop&tab=heals'], 'opening Self-heals fetches heals');
   assert.equal(w.document.querySelector('#panel-selfheals .panel-count').textContent, '1', 'panel count shows widgetshop filtered count');
   assert.equal(badge.textContent, '4', 'nav badge stays whole-host count after heals load');
+  w.document.querySelector('#subribbon [data-sub="entries"]').click();
+  await settle();
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row .sh-at'), (c) => c.textContent), ['src/b1.js:4']);
 
   // Locally dropping the widgetshop entry subtracts from loaded heals rather than reading stale healsSummary.
@@ -162,30 +168,23 @@ const DROPPED = (repo, id, ago, extra = {}) => {
 };
 const MANY_DROPPED = (repo, n, startMin = 1, custom = {}) => Array.from({ length: n }, (_, i) => DROPPED(repo, `${repo[0]}${i}`, (startMin + i) * MIN, custom[i]));
 
-// Bug it catches (#3551): expanding Dropped entries rendered all dropped items into the DOM at once, or failed to keep
-// the full total on the toggle button, reveal additional pages on Show more, or reset the page limit when collapsed or
-// when Show switches to another project.
-test('Dropped entries: paginates newest rows first, loads additional pages, keeps toggle total, resets on collapse and project change', async () => {
-  const w = v2({ query: '?tab=selfheals&project=sample' }), d = two();
+// Bug it catches (#3551): Dropped & Harm rendered all dropped items into the DOM at once, or failed to keep the full
+// total count, reveal additional pages on Show more, or reset the page limit when filter or Show switches project.
+test('Dropped entries: paginates newest rows first, loads additional pages, keeps total count, resets on filter and project change', async () => {
+  const w = v2({ query: '?tab=selfheals&view=dropped&project=sample' }), d = two();
   d.panels.declined.data.heals = [
     { ...LIST('sample', 30, [ENTRY('sample', 'a1', 'area:board', HOUR)]), dropped: MANY_DROPPED('sample', 120) },
     { ...LIST('widgetshop', 30, [ENTRY('widgetshop', 'b1', 'area:board', HOUR)]), dropped: MANY_DROPPED('widgetshop', 65) },
   ];
   deliver(w, d);
   const doc = w.document;
-  const toggle = () => doc.querySelector('.sh-foot .sh-dropped-link');
-  const rows = () => Array.from(doc.querySelectorAll('.sh-foot > .sh-dropped > li'));
-  const moreBtn = () => doc.querySelector('.sh-foot .sh-dropped-more [data-act="dropped-more"]');
-  const countEl = () => doc.querySelector('.sh-foot .sh-dropped-count');
+  const totalEl = () => doc.querySelector('.sh-dropped-section .sh-section-count');
+  const rows = () => Array.from(doc.querySelectorAll('.sh-dropped-list > li'));
+  const moreBtn = () => doc.querySelector('.sh-dropped-more [data-act="dropped-more"]');
+  const countEl = () => doc.querySelector('.sh-dropped-more .sh-dropped-count');
 
-  assert.equal(toggle().textContent, 'Dropped entries (120) ›', 'toggle shows total dropped count before expand');
-  assert.equal(toggle().getAttribute('aria-expanded'), 'false');
-  assert.equal(rows().length, 0, 'collapsed Dropped list renders no rows');
-
-  // Expanding renders only the newest page of 50 rows while keeping total 120 on the toggle.
-  toggle().click();
-  assert.equal(toggle().textContent, 'Dropped entries (120) ›', 'toggle keeps full count when paginated');
-  assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+  // Opening Dropped & Harm renders only the newest page of 50 rows while keeping total 120 in the header.
+  assert.equal(totalEl().textContent, '120', 'header keeps full count when paginated');
   assert.equal(rows().length, 50, 'renders one bounded page of 50 rows');
   assert.ok(rows()[0].dataset.key.startsWith('sample:s0|'), 'newest dropped entry is first');
   assert.ok(rows()[49].dataset.key.startsWith('sample:s49|'), '50th newest entry ends page 1');
@@ -211,20 +210,18 @@ test('Dropped entries: paginates newest rows first, loads additional pages, keep
   assert.equal(moreBtn().hidden, true);
   assert.equal(doc.activeElement, countEl(), 'focus moves to the count when the last page hides Show more');
 
-  // Collapsing and reopening resets back to the first page of 50 rows.
-  toggle().click();
-  assert.equal(rows().length, 0);
-  toggle().click();
-  assert.equal(rows().length, 50, 'reopening after collapse resets to page 1');
+  // Changing the reason filter resets back to the first page of 50 rows.
+  doc.querySelector('.sh-dropped-chips [data-why="expired"]').click();
+  assert.equal(rows().length, 50, 'filter change resets to page 1');
   assert.equal(countEl().textContent, 'Showing 50 of 120');
 
   // Expanding to 100 rows on sample then switching Show to widgetshop resets cleanly to widgetshop's first page.
   moreBtn().click();
   assert.equal(rows().length, 100);
-  w.history.pushState({}, '', '?tab=selfheals&project=widgetshop&repo=widgetshop');
+  w.history.pushState({}, '', '?tab=selfheals&view=dropped&project=widgetshop&repo=widgetshop');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
   await settle();
-  assert.equal(toggle().textContent, 'Dropped entries (65) ›');
+  assert.equal(totalEl().textContent, '65');
   assert.equal(rows().length, 50, 'switching project resets revealed page size to page 1');
   assert.ok(rows()[0].dataset.key.startsWith('widgetshop:w0|'));
   assert.equal(countEl().textContent, 'Showing 50 of 65');
@@ -252,11 +249,10 @@ test('Dropped entries: live refresh keeps revealed page size, goneKey identity, 
     return d;
   };
   const baseDropped = MANY_DROPPED('sample', 120, 5, custom);
-  const w = live({ query: '?tab=selfheals&project=sample' }, snapWith(baseDropped));
+  const w = live({ query: '?tab=selfheals&view=dropped&project=sample' }, snapWith(baseDropped));
   const doc = w.document;
-  doc.querySelector('.sh-foot .sh-dropped-link').click();
-  doc.querySelector('.sh-foot .sh-dropped-more [data-act="dropped-more"]').click();
-  const byId = (id) => Array.from(doc.querySelectorAll('.sh-foot > .sh-dropped > li')).find((li) => li.dataset.key.startsWith(`sample:${id}|`));
+  doc.querySelector('.sh-dropped-more [data-act="dropped-more"]').click();
+  const byId = (id) => Array.from(doc.querySelectorAll('.sh-dropped-list > li')).find((li) => li.dataset.key.startsWith(`sample:${id}|`));
 
   const liHarm = byId('s1'), liCheck = byId('s2'), liFix = byId('s55');
   assert.ok(liHarm && liCheck && liFix, 'harm, check, and page-2 fix rows are rendered');
@@ -271,11 +267,11 @@ test('Dropped entries: live refresh keeps revealed page size, goneKey identity, 
   const newer = DROPPED('sample', 'sNew', MIN);
   snap(w, snapWith([newer, ...baseDropped]));
 
-  const rows = Array.from(doc.querySelectorAll('.sh-foot > .sh-dropped > li'));
+  const rows = Array.from(doc.querySelectorAll('.sh-dropped-list > li'));
   assert.equal(rows.length, 100, 'live refresh keeps the revealed 100-row page size');
-  assert.equal(doc.querySelector('.sh-foot .sh-dropped-link').textContent, 'Dropped entries (121) ›');
-  assert.equal(doc.querySelector('.sh-foot .sh-dropped-count').textContent, 'Showing 100 of 121');
-  assert.equal(doc.querySelector('.sh-foot .sh-dropped-more [data-act="dropped-more"]').textContent, 'Show 21 more');
+  assert.equal(doc.querySelector('.sh-dropped-section .sh-section-count').textContent, '121');
+  assert.equal(doc.querySelector('.sh-dropped-more .sh-dropped-count').textContent, 'Showing 100 of 121');
+  assert.equal(doc.querySelector('.sh-dropped-more [data-act="dropped-more"]').textContent, 'Show 21 more');
   assert.ok(rows[0].dataset.key.startsWith('sample:sNew|'), 'new dropped entry prepends at index 0');
   assert.equal(byId('s1'), liHarm, 'harm row keeps its exact DOM node via goneKey');
   assert.equal(byId('s2'), liCheck, 'check-dropped row keeps its exact DOM node via goneKey');
@@ -294,7 +290,7 @@ test('Dropped entries: live refresh keeps revealed page size, goneKey identity, 
 });
 
 // Bug it catches (#3551): truncating the dropped list in memory or letting harmsOf() read only the rendered page would
-// drop recent harm entries past page 1 from the Moved up to harm tile count and filter view.
+// drop recent harm entries past page 1 from the Moved up to harm tile count and promoted Dropped & Harm section.
 test('Dropped entries: harmsOf reads the full dropped list for harm entries beyond the rendered page', () => {
   const custom = { 65: { effect: 'harm', dropped: { why: 'harm', filed: 'c-s65', ended: false, state: 'blocked' } } };
   const w = v2({ query: '?tab=selfheals&project=sample' }), d = two();
@@ -303,16 +299,15 @@ test('Dropped entries: harmsOf reads the full dropped list for harm entries beyo
   const doc = w.document;
   const harmTile = doc.querySelector('.sh-tile[data-tile="harm"]');
 
-  assert.equal(harmTile.children[1].textContent, '1', 'harm tile counts harm entry past page 1 while Dropped is collapsed');
-  doc.querySelector('.sh-foot .sh-dropped-link').click();
-  const renderedKeys = Array.from(doc.querySelectorAll('.sh-foot > .sh-dropped > li'), (li) => li.dataset.key);
-  assert.equal(renderedKeys.length, 50, 'only the first 50 dropped rows render');
-  assert.equal(renderedKeys.some((k) => k.startsWith('sample:s65|')), false, 's65 is past the rendered page');
-  assert.equal(harmTile.children[1].textContent, '1', 'harm tile still counts s65 while Dropped is paginated');
-
+  assert.equal(harmTile.children[1].textContent, '1', 'harm tile counts harm entry past page 1 while Dropped is inactive');
   harmTile.click();
-  const harmRows = Array.from(doc.querySelectorAll('.sh-entries .sh-rows > li.sh-harm'));
-  assert.equal(harmRows.length, 1, 'harm tile filter renders s65 from full dropped list');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'dropped');
+  const renderedKeys = Array.from(doc.querySelectorAll('.sh-dropped-list > li'), (li) => li.dataset.key);
+  assert.equal(renderedKeys.length, 50, 'only the first 50 dropped history rows render');
+  assert.equal(renderedKeys.some((k) => k.startsWith('sample:s65|')), false, 's65 is past the rendered page');
+
+  const harmRows = Array.from(doc.querySelectorAll('.sh-harm-list > li.sh-harm'));
+  assert.equal(harmRows.length, 1, 'promoted Moved up to harm renders s65 from full dropped list');
   assert.ok(harmRows[0].dataset.key.startsWith('sample:s65|'));
   assert.ok(harmRows[0].querySelector('[data-act="harm-again"]'), 'harm row from beyond page 1 keeps Queue again');
 });
@@ -327,7 +322,7 @@ test('Stacked detail: narrow row click opens overlay drawer, Back to list and Es
     d.panels.declined.data.heals = [LIST('sample', 1, es), LIST('widgetshop', 30, [ENTRY('widgetshop', 'b1', 'area:board', HOUR)])];
     return d;
   };
-  const w = live({ query: '?tab=selfheals', width: 800 }, snapWith()), doc = w.document;
+  const w = live({ query: '?tab=selfheals&view=entries', width: 800 }, snapWith()), doc = w.document;
   let scrollY = 420;
   const scrolls = [];
   Object.defineProperty(w, 'scrollX', { configurable: true, get: () => 0 });
@@ -400,7 +395,7 @@ test('Stacked detail: narrow row click opens overlay drawer, Back to list and Es
 // drawer open after removing the entry, or a narrowed .main-col on a >900px viewport failed to use the stacked drawer
 // and switch back to the desktop split pane when widened.
 test('Stacked detail: narrowed main-col opens drawer with working Add to batch and Drop now, and widens back inline on desktop resize', async () => {
-  const w = show(), doc = w.document;
+  const w = show('?tab=selfheals&view=entries'), doc = w.document;
   const split = doc.querySelector('.sh-entries .sh-split');
   let splitWidth = 700;
   split.getBoundingClientRect = () => ({ width: splitWidth, height: 400, top: 0, left: 0, right: splitWidth, bottom: 400 });
@@ -447,7 +442,7 @@ test('Stacked detail: narrowed main-col opens drawer with working Add to batch a
 // Bug it catches (#3638 E1): closing or compacting the Needs You Action Dock widens .sh-split past 820px without firing
 // a window resize event, leaving the inline detail pane blank next to a selected row until the next snapshot.
 test('Stacked detail: closing or compacting the Action Dock restores inline detail via ResizeObserver without window resize', async () => {
-  const w = v2({ query: '?tab=selfheals', width: 1200, extra: STUB_RO }), d = two();
+  const w = v2({ query: '?tab=selfheals&view=entries', width: 1200, extra: STUB_RO }), d = two();
   d.panels.declined.data.heals = HEALS();
   deliver(w, d);
   const doc = w.document;
@@ -523,16 +518,13 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
     { ...ENTRY('sample', 'a3', 'area:engine', HOUR), effect: 'harm', heal: null },
     { ...ENTRY('sample', 'a4', 'area:engine', 4 * HOUR), heal: 'unknown' },
   ];
-  const w = live({ query: '?tab=selfheals&project=sample' }, snapWith({ entries: initEntries })), doc = w.document;
+  const w = live({ query: '?tab=selfheals&view=entries&project=sample' }, snapWith({ entries: initEntries })), doc = w.document;
   const chipN = (k) => doc.querySelector(`.sh-chips .sh-chip[data-kind="${k}"] .sh-chip-n`).textContent;
   assert.deepEqual([chipN('all'), chipN('harm'), chipN('wait'), chipN('again'), chipN('cleanup')], ['4', '1', '1', '1', '0'], 'single-pass drawChips counts every kind and includes unknown-kind rows in All');
 
-  // Expand Dropped entries and mark the first rendered dropped row so any patch(ul, ...) removes the sentinel attribute.
-  doc.querySelector('.sh-foot .sh-dropped-link').click();
-  const droppedRows = () => Array.from(doc.querySelectorAll('.sh-foot > .sh-dropped > li'));
-  assert.equal(droppedRows().length, 50);
-  const droppedFirst = droppedRows()[0];
-  droppedFirst.dataset.untouched = '1';
+  // Dropped & Harm renders lazily: while on Entries, zero Dropped DOM nodes exist yet.
+  const droppedRows = () => Array.from(doc.querySelectorAll('.sh-dropped-list > li'));
+  assert.equal(droppedRows().length, 0, 'inactive Dropped & Harm builds zero rows while on Entries');
 
   const row = (id) => doc.querySelector(`.sh-entries .sh-rows > li[data-key="sample:${id}"]`);
   const a1 = row('a1'), a2 = row('a2'), a3 = row('a3');
@@ -557,7 +549,7 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
   };
 
   try {
-    // 1. Clicking a row updates selection and detail without rebuilding any active row or re-patching Dropped.
+    // 1. Clicking a row updates selection and detail without rebuilding any active row or touching Dropped.
     a2.querySelector('.sh-open').click();
     assert.equal(a2.classList.contains('is-selected'), true);
     assert.equal(a2.querySelector('.sh-open').getAttribute('aria-current'), 'true');
@@ -565,14 +557,13 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
     assert.match(doc.querySelector('.sh-detail .sh-detail-title').textContent, /the a2 row lags/);
     assert.equal(rowTitleFills, 0, 'row click does not re-run said() for unchanged active rows');
     assert.equal(svgRings, 0, 'row click does not recreate SVG rings for unchanged active rows');
-    assert.equal(droppedNoteFills, 0, 'row click does not rebuild Dropped rows');
-    assert.equal(droppedFirst.dataset.untouched, '1', 'row click does not re-patch Dropped rows');
+    assert.equal(droppedNoteFills, 0, 'row click does not build Dropped rows');
     assert.deepEqual(keepNodes(a1), a1Nodes);
     assert.deepEqual(keepNodes(a2), a2Nodes);
     assert.deepEqual(keepNodes(a3), a3Nodes);
     assert.equal(harmBtn.textContent, 'Click again to file its own follow-up card', 'armed Queue harm card survives selection');
 
-    // 2. Toggling checkboxes updates .checked and selection bar without rebuilding active rows or re-patching Dropped.
+    // 2. Toggling checkboxes updates .checked and selection bar without rebuilding active rows or touching Dropped.
     for (const li of [a1, a2]) {
       const box = li.querySelector('.sh-check');
       box.checked = true;
@@ -581,10 +572,9 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
     assert.equal(doc.querySelector('.sh-bar .sh-bar-n').textContent, '2 selected');
     assert.equal(rowTitleFills, 0, 'checkbox toggle does not re-run said() for unchanged active rows');
     assert.equal(svgRings, 0, 'checkbox toggle does not recreate SVG rings for unchanged active rows');
-    assert.equal(droppedNoteFills, 0, 'checkbox toggle does not rebuild Dropped rows');
-    assert.equal(droppedFirst.dataset.untouched, '1', 'checkbox toggle does not re-patch Dropped rows');
+    assert.equal(droppedNoteFills, 0, 'checkbox toggle does not build Dropped rows');
 
-    // 3. Typing in Search keeps matching rows memoized and never re-patches Dropped.
+    // 3. Typing in Search keeps matching rows memoized and never touches Dropped.
     const search = doc.querySelector('.sh-search');
     search.value = 'a2';
     search.dispatchEvent(new w.Event('input'));
@@ -593,19 +583,16 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
     assert.deepEqual(keepNodes(row('a2')), a2Nodes, 'search keeps matching row DOM without rebuilding');
     assert.equal(rowTitleFills, 0, 'search does not rebuild matching unchanged row');
     assert.equal(svgRings, 0, 'search does not recreate SVG ring for matching unchanged row');
-    assert.equal(droppedNoteFills, 0, 'search does not rebuild Dropped rows');
-    assert.equal(droppedFirst.dataset.untouched, '1', 'search does not re-patch Dropped rows');
+    assert.equal(droppedNoteFills, 0, 'search does not build Dropped rows');
     search.value = '';
     search.dispatchEvent(new w.Event('input'));
-    assert.equal(droppedNoteFills, 0, 'clearing search does not rebuild Dropped rows');
-    assert.equal(droppedFirst.dataset.untouched, '1', 'clearing search does not re-patch Dropped rows');
+    assert.equal(droppedNoteFills, 0, 'clearing search does not build Dropped rows');
   } finally {
     w.DASH_APP.text.fill = origFill;
     doc.createElementNS = origNS;
   }
 
-  // 4. Live snapshot refresh invalidates rowSig on changed entry/fix data, prunes removed checked keys via Set,
-  // and runs drawFoot(m) to update Dropped rows.
+  // 4. Live snapshot refresh invalidates rowSig on changed entry/fix data and prunes removed checked keys via Set.
   const updatedA2 = {
     ...initEntries[1],
     finding: '[P1] src/a2.js:9 the a2 row updated',
@@ -623,10 +610,6 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
   assert.match(row('a2').querySelector('.sh-row-meta').textContent, /Check: open/, 'rowSig invalidates when check chip changes');
   assert.match(row('a2').querySelector('.sh-row-meta').textContent, /not a comment job/, 'rowSig invalidates when fix run line changes');
   assert.deepEqual([chipN('all'), chipN('harm'), chipN('wait'), chipN('again')], ['2', '1', '0', '1'], 'single-pass chip counts update on refresh');
-  assert.equal(droppedFirst.dataset.untouched, undefined, 'live refresh render() still runs drawFoot() and patches Dropped rows');
-  assert.ok(droppedRows()[0].dataset.key.startsWith('sample:sNew|'), 'live refresh prepends new dropped entry');
-  doc.querySelector('.sh-foot .sh-dropped-more [data-act="dropped-more"]').click();
-  assert.equal(droppedRows().length, 56, 'Dropped Show more still runs drawFoot() to reveal remaining rows');
 
   // 5. Changing Preferences > Date invalidates rowSig so check chips redraw in the new date format (matching detail).
   const beforeDate = w.DASH_APP.stamp(T0 - MIN, { date: true, time: false });
@@ -638,4 +621,247 @@ test('Row memoization and Dropped decoupling: selection, checkbox, and search sk
   const afterDate = w.DASH_APP.stamp(T0 - MIN, { date: true, time: false });
   assert.notEqual(afterDate, beforeDate);
   assert.ok(row('a2').querySelector('.sh-row-meta').textContent.includes(`Check: open · ${afterDate}`), 'rowSig invalidates when Preferences > Date changes');
+
+  // 6. Opening Dropped & Harm renders the updated dropped list lazily and Show more reveals remaining rows.
+  doc.querySelector('#subribbon [data-sub="dropped"]').click();
+  assert.ok(droppedRows()[0].dataset.key.startsWith('sample:sNew|'), 'Dropped & Harm shows newly prepended dropped entry');
+  doc.querySelector('.sh-dropped-more [data-act="dropped-more"]').click();
+  assert.equal(droppedRows().length, 56, 'Dropped Show more reveals remaining rows');
+});
+
+const SSOT_RUN = '0123456789ab';
+const SSOT_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
+const SSOT_FINDING = (pairId, condition, extra = {}) => ({
+  pairId, condition, kind: 'Helper', fix: 'CONSOLIDATE', lintGuard: condition === 'Diverged',
+  summary: `Duplicate \`${pairId.split(':')[0]}\` helper`,
+  canonical: { path: 'src/canon.js', startLine: 10, endLine: 12, symbol: 'canonFn', quote: 'function canonFn(x) {\n  return x + 1;\n}' },
+  copy: { path: 'src/copy.js', startLine: 20, endLine: 22, symbol: 'copyFn', quote: condition === 'Exact copy' ? 'function canonFn(x) {\n  return x + 1;\n}' : 'function copyFn(x) {\n  return x + 2;\n}' },
+  scanId: SSOT_RUN, scanSha: SSOT_SHA, cardN: 1,
+  card: { title: `Consolidate ${pairId.split(':')[0]}`, body: '## Cause\nDuplicated helper.\n\n## Done when\n- Single source used.' },
+  status: 'Open', writtenAt: new Date(T0 - MIN).toISOString(), ...extra,
+});
+
+// Bug it catches (#3672): SSOT Drift failed to render open findings, update the ribbon badge, filter by condition,
+// highlight differing quote lines, edit/file cards with two-click spend confirm and partial-failure handling,
+// dismiss/restore findings, show truncated-coverage banner, or display Verified/Still present/Could not verify folds.
+test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card edit/file, batch partial failure, dismiss/restore, landed verification, and truncation banner', async () => {
+  const fDiv = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged', { cardN: 1 });
+  const fByp = SSOT_FINDING('wrapper-bypass:2222222222222222', 'Bypass', { cardN: 2, kind: 'Wrapper' });
+  const fEx = SSOT_FINDING('duplicate-helper:3333333333333333', 'Exact copy', { cardN: 3 });
+  const fDis = SSOT_FINDING('duplicate-helper:4444444444444444', 'Exact copy', { status: 'Dismissed', dismissReason: 'Test fixture parallel', dismissedAt: new Date(T0 - HOUR).toISOString() });
+  const fVer = SSOT_FINDING('duplicate-helper:5555555555555555', 'Diverged', { status: 'Verified', filedIssue: 81, landedSha: SSOT_SHA, verifiedSha: SSOT_SHA, verifyReason: 'pair is no longer detected' });
+  const fStill = SSOT_FINDING('wrapper-bypass:6666666666666666', 'Bypass', { status: 'Still present', filedIssue: 82, verifyReason: 'pair is still detected' });
+  const fUnk = SSOT_FINDING('diverged-contract:7777777777777777', 'Diverged', { status: 'Could not verify', filedIssue: 'c-ssot-83', verifyReason: 'scan was truncated' });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, [ENTRY('sample', 'a1', 'area:board', HOUR)]),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
+      coverage: { scannedFiles: 42, skipped: { vendored: 3 }, candidateGroupsTotal: 20, includedGroups: 10, truncated: true, truncationReason: 'max_groups' },
+      open: [fEx, fDiv, fByp],
+      dismissed: [fDis],
+      filed: [fVer, fStill, fUnk],
+    },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+
+  // Ribbon badge reflects open SSOT findings count; pinned SHA badge and honest truncated-coverage banner render.
+  assert.equal(doc.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, '3');
+  assert.match(doc.querySelector('.sh-ssot-sha-badge').textContent, /abcdef1/);
+  assert.match(doc.querySelector('.sh-ssot-trunc').textContent, /judged 10 of 20 candidate groups across 42 scanned files/);
+
+  // Rows order Diverged -> Bypass -> Exact copy; filter pills narrow the list cleanly.
+  const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
+  assert.deepEqual(rowPairs(), [fDiv.pairId, fByp.pairId, fEx.pairId]);
+  doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  assert.deepEqual(rowPairs(), [fByp.pairId]);
+  doc.querySelector('.sh-ssot-filters [data-cond="all"]').click();
+  assert.deepEqual(rowPairs(), [fDiv.pairId, fByp.pairId, fEx.pairId]);
+
+  // Verified side-by-side Canonical vs Copy code quotes highlight differing lines for Diverged and none for Exact copy.
+  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane[data-side="canonical"] .sh-ssot-code-line.is-diff').length, 2);
+  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane[data-side="copy"] .sh-ssot-code-line.is-diff').length, 2);
+  doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-open"]`).click();
+  assert.equal(doc.querySelectorAll('.sh-ssot-quote-pane .sh-ssot-code-line.is-diff').length, 0);
+
+  // Editor maxLength reads canonical DASH_APP.filingLimits from panels/tests.js (E1).
+  assert.deepEqual({ ...w.DASH_APP.filingLimits }, { title: 200, body: 2500, said: 300 });
+  const prevTitleLimit = w.DASH_APP.filingLimits.title;
+  try {
+    w.DASH_APP.filingLimits.title = 240;
+    doc.querySelector(`.sh-ssot-row[data-pair="${fDiv.pairId}"] [data-act="ssot-open"]`).click();
+    assert.equal(doc.querySelector('[data-act="ssot-edit-title"]').maxLength, 240, 'title input follows DASH_APP.filingLimits.title');
+  } finally {
+    w.DASH_APP.filingLimits.title = prevTitleLimit;
+  }
+
+  // Switch back to Diverged, edit Title/Priority/Body inline, and file with two-click spend confirmation.
+  doc.querySelector(`.sh-ssot-row[data-pair="${fDiv.pairId}"] [data-act="ssot-open"]`).click();
+  const titleIn = doc.querySelector('[data-act="ssot-edit-title"]');
+  const prioSel = doc.querySelector('[data-act="ssot-edit-prio"]');
+  const bodyIn = doc.querySelector('[data-act="ssot-edit-body"]');
+  titleIn.value = 'Consolidate canonFn and copyFn'; titleIn.dispatchEvent(new w.Event('input'));
+  prioSel.value = 'P0'; prioSel.dispatchEvent(new w.Event('change'));
+  bodyIn.value = '## Cause\nDiverged.\n\n## Done when\n- One helper remains.'; bodyIn.dispatchEvent(new w.Event('input'));
+  w.posts.splice(0);
+  const queueBtn = doc.querySelector('[data-act="ssot-file-queue"]');
+  queueBtn.click();
+  assert.equal(w.posts.length, 0, 'first click only arms two-click spend confirmation');
+  assert.match(queueBtn.textContent, /Click again/);
+  queueBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', {
+    action: 'ssot-file',
+    args: [SSOT_RUN, '--cards', '1', '--prio', 'P0', '--queue', '--edit', '1', 'Consolidate canonFn and copyFn', '## Cause\nDiverged.\n\n## Done when\n- One helper remains.'],
+    repo: 'sample',
+  }]]);
+  assert.deepEqual(rowPairs(), [fByp.pairId, fEx.pairId], 'filed finding leaves open list immediately');
+
+  // Batch filing honours Priority edited in Review & edit card (E4) and handles 409 partial failure keeping stdout+stderr (E2):
+  // set both remaining rows to P0 so they batch into one ssot-file request with --prio P0, Card 2 files and Card 3 fails.
+  for (const pid of [fByp.pairId, fEx.pairId]) {
+    doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-open"]`).click();
+    const selP = doc.querySelector('[data-act="ssot-edit-prio"]');
+    selP.value = 'P0'; selP.dispatchEvent(new w.Event('change'));
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  const origReply = w.reply;
+  w.reply = {
+    status: 409,
+    ok: false,
+    text: () => Promise.resolve('Card 2, wave 2: https://github.com/example/sample/issues/95\nconveyor: card 3 failed\nconveyor: it and the cards after it were not filed'),
+  };
+  w.posts.splice(0);
+  const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
+  assert.match(batchBtn.textContent, /File 2 selected cards/);
+  batchBtn.click(); batchBtn.click();
+  await settle(); await settle();
+  w.reply = origReply;
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
+    action: 'ssot-file',
+    args: [SSOT_RUN, '--cards', '2,3', '--prio', 'P0', '--held'],
+    repo: 'sample',
+  }]);
+  assert.deepEqual(rowPairs(), [fEx.pairId], 'partial failure removes filed card 2 and keeps unfiled card 3');
+  const noteText = doc.querySelector('.sh-ssot-note').textContent;
+  assert.match(noteText, /Partial failure: filed 1 card \(Card 2, wave 2:/);
+  assert.match(noteText, /Error:.*card 3 failed/);
+  assert.equal(doc.querySelector(`.sh-ssot-row[data-pair="${fEx.pairId}"] [data-act="ssot-check"]`).checked, true);
+
+  // Dismiss as intentional with reason moves finding into collapsible Dismissed fold; Restore returns it to open.
+  const whyIn = doc.querySelector('[data-act="ssot-dismiss-why"]');
+  whyIn.value = 'Intentional per-module copy'; whyIn.dispatchEvent(new w.Event('input'));
+  w.posts.splice(0);
+  doc.querySelector('[data-act="ssot-dismiss"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-dismiss', args: [fEx.pairId, '--why', 'Intentional per-module copy'], repo: 'sample' }]);
+  const disFold = doc.querySelector('details[data-fold="dismissed"]');
+  assert.match(disFold.querySelector('summary').textContent, /Dismissed \(2\)/);
+  disFold.querySelector(`.sh-ssot-fold-row[data-pair="${fEx.pairId}"] [data-act="ssot-restore"]`).click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'ssot-restore', args: [fEx.pairId], repo: 'sample' }]);
+  assert.deepEqual(rowPairs(), [fEx.pairId], 'Restored finding returns to open list');
+
+  // Filed and landed fold displays Verified, Still present, and Could not verify statuses.
+  const filedText = doc.querySelector('details[data-fold="filed"]').textContent;
+  assert.match(filedText, /Verified/);
+  assert.match(filedText, /Still present/);
+  assert.match(filedText, /Could not verify/);
+});
+
+// Bug it catches (#3672): zero self-heals blocked first-audit Run SSOT audit, running audit wiped previous results or
+// lacked two-click Stop audit, or All projects exposed mutable controls instead of a read-only grouped view.
+test('SSOT Drift: zero-self-heals first audit, running audit with preserved results and Stop, and All projects read-only grouped view', async () => {
+  // 1. Zero self-heals first-audit state stays usable and sends ssot-audit on two-click spend confirm.
+  const dZero = two();
+  dZero.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: null, coverage: null, open: [], dismissed: [], filed: [] },
+  }];
+  const wZero = live({ query: '?tab=selfheals&view=ssot&project=sample' }, dZero);
+  assert.match(wZero.document.querySelector('.sh-ssot .state-empty').textContent, /Run your first SSOT Drift audit/);
+  const runBtn = wZero.document.querySelector('[data-act="ssot-run"]');
+  assert.equal(runBtn.disabled, false, 'Run SSOT audit is enabled at 0 self-heals');
+  wZero.posts.splice(0);
+  runBtn.click();
+  assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
+  runBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
+
+  // 2. Queued audit shows Queued chips in top bar and Queued audit box (E5), not Running, and ignores previous coverage.
+  const prevF = SSOT_FINDING('diverged-contract:8888888888888888', 'Diverged');
+  const prevCov = { scannedFiles: 42, skipped: {}, candidateGroupsTotal: 12, includedGroups: 6, truncated: false, truncationReason: null };
+  const dQueued = two();
+  dQueued.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'queued', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6', coverage: null, cards: [], skipped: [], filed: {} },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dQueued);
+  assert.equal(wZero.document.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, 'LIVE');
+  assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet').textContent, /^Queued$/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
+  assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '10');
+
+  // 3. Running audit during pre-scan (run.coverage null) ignores previous audit's ssot.coverage (E3); once run.coverage
+  // arrives, Step 1 marks Done with the active run's counts and Step 2 marks Running.
+  const dPre = two();
+  dPre.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6', coverage: null, cards: [], skipped: [], filed: {} },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dPre);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '30');
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"] .chip').textContent, /^Running$/);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Waiting$/);
+
+  const dRun = two();
+  dRun.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: {
+        id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6',
+        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 4, includedGroups: 4, truncated: false, truncationReason: null },
+        cards: [], skipped: [], filed: {},
+      },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dRun);
+  assert.equal(wZero.document.querySelectorAll('.sh-ssot-running .sh-chk-step').length, 3);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '60');
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Done.*Scanned 18 files/);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Running$/);
+  assert.equal(wZero.document.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row').length, 1, 'previous results preserved while running');
+  const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
+  wZero.posts.splice(0);
+  stopBtn.click();
+  assert.equal(wZero.posts.length, 0, 'Stop audit requires second click');
+  stopBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit-stop', args: [SSOT_RUN], repo: 'sample' }]);
+
+  // 4. All projects renders a read-only grouped view (including Queued chip) with no checkboxes, editors, or enabled Run button.
+  const dAll = two();
+  dAll.panels.declined.data.heals = [
+    { ...LIST('sample', 30, []), ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA }, coverage: null, open: [prevF], dismissed: [], filed: [] } },
+    { ...LIST('widgetshop', 30, []), ssot: { run: { id: SSOT_RUN, state: 'queued', commit: SSOT_SHA }, coverage: null, open: [], dismissed: [], filed: [] } },
+  ];
+  const wAll = v2({ query: '?tab=selfheals&view=ssot' });
+  deliver(wAll, dAll);
+  const allDoc = wAll.document;
+  assert.equal(allDoc.querySelectorAll('.sh-ssot-group').length, 2);
+  assert.match(allDoc.querySelector('.sh-ssot-group[data-repo="widgetshop"] .sh-section-head').textContent, /Queued/);
+  assert.equal(allDoc.querySelector('[data-act="ssot-run"]').disabled, true);
+  assert.equal(allDoc.querySelector('[data-act="ssot-check"]'), null, 'All projects is read-only (no checkboxes)');
+  assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');
 });

@@ -30,7 +30,7 @@
   function fromAddress() {
     let hash = '', q = new URLSearchParams();
     try { hash = decodeURIComponent(window.location.hash.slice(1)); q = new URL(window.location.href).searchParams; } catch { /* a page opened from a file */ }
-    return route(app.tab, app.param('view'), hash, { notesOf: q.has('notesOf'), notes: q.has('notes'), declined: q.has('declined'), ids: idsOn(app.tab) });
+    return route(app.tab, app.param('view'), hash, { notesOf: q.has('notesOf'), notes: q.has('notes'), declined: q.has('declined'), list: q.get('list'), ids: idsOn(app.tab) });
   }
   // The address of the view in view, as a new place in Back (push) or in place of the one there. set: a jump's
   // one-time ask (app.js's params), put in that address alone.
@@ -74,6 +74,7 @@
     }
     healthView();
     testsView();
+    healsView();
     // Panels of the active tab deferred while hidden under data-ct-off draw immediately once shown again (unless collapsed).
     if (tab === app.tab) {
       ids.forEach((id) => {
@@ -105,6 +106,14 @@
     if (p.note) p.state = 'error';
     p.ctx.redraw();
     testsBody = now; testsDraws = p.draws;
+  }
+  // The Self-heals panel draws one of its six subribbon panes (parts/heals-page.js reads the view from the page's root
+  // and records it on p.body.dataset.healsView): draw it again when the view changes, including after a failed read.
+  function healsView() {
+    const now = cur.dest === 'selfheals' ? cur.sub : null, p = app.panels.get('selfheals');
+    if (!now || !p || !p.ctx || p.body.dataset.healsView === now) return;
+    if (p.note) p.state = 'error';
+    p.ctx.redraw();
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
   // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.

@@ -19,7 +19,14 @@ from ..control import presets as presetmod
 from ..views import enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
-from .facts import PackError, jsonlines, readjson, readtext, writeatomic
+from .facts import (
+    PackError,
+    jsonlines,
+    readjson,
+    readtext,
+    research_worktree,
+    writeatomic,
+)
 from .jqv import alt, fromdate_or, jcmp, loads, localmidnight, sort_by, todate, unique
 from .testhist import fromstart, jsonl
 
@@ -45,16 +52,7 @@ def pk(f, k, d=None):
 
 def researchwt(f):
     """researchwt(): the research lane's worktree of this project, "" with none."""
-    h = readjson(f.host)
-    for r in (h.get("records") if isinstance(h, dict) and isinstance(h.get("records"), list) else []):
-        if not isinstance(r, dict):
-            continue
-        m, w = r.get("main"), ((r.get("lanes") or {}).get("research") or {}).get("worktree") if isinstance(r.get("lanes"), dict) else None
-        if not (isinstance(m, str) and m and isinstance(w, str) and w and "\0" not in m + w):
-            continue
-        if m == f.main or (m.startswith("/") and os.path.exists(m) and os.path.samefile(m, f.main)):
-            return f.home + "/" + w[2:] if w.startswith("~/") else w
-    return ""
+    return research_worktree(f.host, f.main, f.home)
 
 
 REPORT_HEAD = 4096  # the bytes of a report read for its title

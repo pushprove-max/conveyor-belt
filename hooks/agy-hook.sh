@@ -20,9 +20,38 @@ if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ]; then
     ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
   ' <<<"$input" >/dev/null || pass
 fi
-hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath, source:"startup",
-  prompt:.lastUserInput, tool_name:"Bash", tool_use_id:.toolCall.id, tool_input:{command:.toolCall.args.CommandLine},
-  tool_response:.toolResponse}' <<<"$input") || pass
+hook=$(jq -c --arg event "$event" '
+  def abs($d): if type == "string" and length > 0 and (startswith("/") | not) then ($d | rtrimstr("/")) + "/" + . else . end;
+  (.cwd // "") as $cwd | (.toolCall.name // "") as $raw |
+  (if (.toolCall.args | type) == "object" then .toolCall.args else {} end) as $a |
+  (if $raw == "run_command" then
+     ["Bash", {command:$a.CommandLine, run_in_background:($a.IsDaemon == true)}]
+   elif $raw == "write_to_file" or $raw == "write_file" then
+     ["Write", {file_path:(($a.TargetFile // $a.Path) | abs($cwd)), content:($a.CodeContent // $a.Content)}]
+   elif $raw == "replace_file_content" then
+     ["Edit", {file_path:(($a.TargetFile // $a.Path) | abs($cwd)),
+       old_string:($a.TargetContent // $a.Target), new_string:($a.ReplacementContent // $a.Replacement),
+       replace_all:($a.AllowMultiple == true)}]
+   elif $raw == "edit_file" then
+     if ($a.Edits | type) == "array" and ($a.Edits | length) > 0 then
+       ["MultiEdit", {file_path:(($a.Path // $a.TargetFile) | abs($cwd)),
+         edits:[$a.Edits[] | objects | {old_string:(.Target // .TargetContent),
+           new_string:(.Replacement // .ReplacementContent), replace_all:(.replace_all == true or .AllowMultiple == true)}]}]
+     else
+       ["Edit", {file_path:(($a.Path // $a.TargetFile) | abs($cwd)),
+         old_string:($a.Target // $a.TargetContent), new_string:($a.Replacement // $a.ReplacementContent),
+         replace_all:($a.replace_all == true or $a.AllowMultiple == true)}]
+     end
+   elif $raw == "multi_replace_file_content" then
+     ["MultiEdit", {file_path:(($a.TargetFile // $a.Path) | abs($cwd)),
+       edits:[($a.ReplacementChunks // $a.Edits // [])[] | objects | {old_string:(.TargetContent // .Target),
+         new_string:(.ReplacementContent // .Replacement), replace_all:(.AllowMultiple == true or .replace_all == true)}]}]
+   else [$raw, $a] end) as [$tool, $ti] |
+  {session_id:.conversationId, cwd, transcript_path:.transcriptPath, source:"startup",
+    hook_event_name:$event, prompt:.lastUserInput, tool_name:$tool, tool_use_id:.toolCall.id,
+    tool_input:$ti, tool_response:.toolResponse} +
+  (if (.error // .toolError) != null then {error:(.error // .toolError)} else {} end)
+' <<<"$input") || pass
 [ -n "$hook" ] || pass
 export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
@@ -78,20 +107,63 @@ PY
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
     ;;
   PreToolUse | PostToolUse)
-    if jq -e '.toolCall.name == "run_command" and (.toolCall.args.CommandLine | strings | length > 0)' <<<"$input" >/dev/null; then
-      if [ "$event" = PreToolUse ]; then
-        if ! reply=$(filing_hook filing); then
-          jq -cn --arg reason "${reply:-The filing check failed.}" '{decision:"deny", reason:$reason}'
-          exit 0
+    filed_msg=''
+    tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
+    if [ "$event" = PreToolUse ]; then
+      case $tool in
+        Bash)
+          if jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
+            guard_payload=$hook
+            cmd_cwd=$(jq -r '.toolCall.args.Cwd // empty | strings' <<<"$input")
+            if [ -n "$cmd_cwd" ]; then
+              base_cwd=${cwd:?}
+              [[ $cmd_cwd == /* ]] || cmd_cwd=${base_cwd%/}/$cmd_cwd
+              guard_payload=$(jq -c --arg d "$cmd_cwd" '.cwd = $d' <<<"$hook") || guard_payload=$hook
+            fi
+            if ! guard_out=$(run_shared_guards Bash "$guard_payload"); then
+              jq -cn --arg reason "${guard_out:-Refused by Conveyor guard.}" '{decision:"deny", reason:$reason}'
+              exit 0
+            fi
+            rewrite_cmd=''
+            if [ -n "$guard_out" ]; then
+              hook=$(jq -c --argjson ti "$guard_out" '.tool_input = $ti' <<<"$hook") || :
+              rewrite_cmd=$(jq -r '.command // empty | strings' <<<"$guard_out" 2>/dev/null) || rewrite_cmd=''
+            fi
+            if ! reply=$(filing_hook filing); then
+              jq -cn --arg reason "${reply:-The filing check failed.}" '{decision:"deny", reason:$reason}'
+              exit 0
+            fi
+            jq -ce '(.hookSpecificOutput.permissionDecision // .decision) as $d |
+              select($d == "deny" or $d == "block") |
+              {decision:"deny", reason:(.hookSpecificOutput.permissionDecisionReason // .reason // "Filing refused.")}' <<<"$reply" && exit 0
+            if [ -n "$rewrite_cmd" ]; then
+              jq -cn --arg cmd "$rewrite_cmd" '{decision:"allow", overwrite:{CommandLine:$cmd}}'
+              exit 0
+            fi
+          fi
+          ;;
+        Edit | Write | MultiEdit)
+          if ! guard_out=$(run_shared_guards "$tool"); then
+            jq -cn --arg reason "${guard_out:-Refused by Conveyor guard.}" '{decision:"deny", reason:$reason}'
+            exit 0
+          fi
+          ;;
+      esac
+    else
+      if [ "$tool" = Bash ] && jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
+        if reply=$(filing_hook filed); then
+          filed_msg=$(jq -sr '[.[] | objects | .reason, .hookSpecificOutput.additionalContext, .systemMessage]
+            | map(strings | select(length > 0)) | first // empty' <<<"$reply" 2>/dev/null) || filed_msg=$reply
+        else
+          filed_msg=${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}
         fi
-        jq -ce '(.hookSpecificOutput.permissionDecision // .decision) as $d |
-          select($d == "deny" or $d == "block") |
-          {decision:"deny", reason:(.hookSpecificOutput.permissionDecisionReason // .reason // "Filing refused.")}' <<<"$reply" && exit 0
-      else
-        filing_hook filed >/dev/null
+      fi
+      if foreman "$sid" && native_hook; then check; fi
+      if [ -n "$filed_msg" ]; then
+        jq -cn --arg msg "$filed_msg" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
+        exit 0
       fi
     fi
-    if [ "$event" = PostToolUse ] && foreman "$sid" && native_hook; then check; fi
     pass
     ;;
   Stop)

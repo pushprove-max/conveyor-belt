@@ -25,7 +25,7 @@ function show() {
   return w;
 }
 // The harm view's rows by their entry id (read from the place each row shows: src/<id>.js:4).
-const rows = (w) => new Map(Array.from(w.document.querySelectorAll('.sh-entries .sh-rows > li.sh-harm'), (li) => [/src\/(\w+)\.js/.exec(li.querySelector('.sh-at').textContent)[1], li]));
+const rows = (w) => new Map(Array.from(w.document.querySelectorAll('.sh-harm-list > li.sh-harm'), (li) => [/src\/(\w+)\.js/.exec(li.querySelector('.sh-at').textContent)[1], li]));
 // The state badge and its tone, read exactly (chip-quiet is the neutral tone): an ok or warn badge is neither.
 const badge = (li) => { const c = li.querySelectorAll('.sh-gone-why .chip')[1]; return c ? [c.textContent, { 'chip-quiet': 'neutral', 'chip-bad': 'bad' }[[...c.classList].find((k) => k.startsWith('chip-'))] || 'other'] : null; };
 const again = (li) => Array.from(li.querySelectorAll('button')).find((b) => b.dataset.act === 'harm-again') || null;
@@ -58,7 +58,7 @@ test('Moved up to harm: Queue again sends heals harm --again <id> on its second 
   again(rows(w).get('nor')).click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'heals', args: ['harm', '--again', 'nor'], repo: 'sample' }]]);
-  assert.equal(w.document.querySelector('.sh-entries .sh-note').textContent, 'Queued again: sent to main');
+  assert.equal(w.document.querySelector('#panel-selfheals .sh-note').textContent, 'Queued again: sent to main');
   assert.ok(rows(w).get('nor'), 'the row stays in the view');
 });
 
@@ -70,7 +70,7 @@ test('Moved up to harm: a Queue again refusal shows the command it names as a co
   again(rows(w).get('nor')).click();
   again(rows(w).get('nor')).click();
   await settle(); await settle(); await settle();
-  const note = w.document.querySelector('.sh-entries .sh-note'), input = `Queue again refused with: ${said}`;
+  const note = w.document.querySelector('#panel-selfheals .sh-note'), input = `Queue again refused with: ${said}`;
   assert.deepEqual(Array.from(note.querySelectorAll('code'), (c) => c.textContent), ['conveyor.sh decide c-nor yes'], `${input}: the note's code spans`);
   assert.doesNotMatch(note.textContent, /`/, `${input}: the note shows a backtick`);
 });

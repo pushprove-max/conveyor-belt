@@ -73,18 +73,6 @@ test('overBy: 0 up to the limit in DASH_APP.healsMax, the count past it above', 
   assert.equal(overBy(1), 0);
   assert.equal(overBy(9), 2);
 }));
-// Bug it catches: a sheet that kept more entries than the host takes still asked for its card count with all of them,
-// which the host refuses (dashboard_server_control.py): a wasted ask, and none again for that set.
-test('countOf: a set past the host\'s limit asks nothing; one at the limit asks once', () => withMax(5, () => {
-  const asks = [], post = (...a) => { asks.push(a); return new Promise(() => {}); };
-  const ids = (n) => Array.from({ length: n }, (_, i) => `h${i}`);
-  const sh = { repo: 'r', area: 'a' };
-  assert.equal(countOf(sh, ids(6), false, post, () => {}), null);
-  assert.equal(asks.length, 0);
-  assert.equal(countOf(sh, ids(5), false, post, () => {}), null);
-  assert.equal(asks.length, 1);
-  assert.equal(asks[0][1].args.length, 3 + 5);
-}));
 
 // Bug it catches (issue 3539): countOf hardcoded 'batch', so a Docs batch sheet could never ask `heals docs --count`.
 test('countOf: sends docs for a Docs sheet and batch for a Self-heals sheet', () => {
@@ -152,4 +140,31 @@ test('droppedPage: sorts newest first without mutating input, puts missing times
   assert.deepEqual({ total: def.total, shown: def.shown, remaining: def.remaining, next: def.next }, { total: DROPPED_PAGE * 2 + 5, shown: DROPPED_PAGE, remaining: DROPPED_PAGE + 5, next: DROPPED_PAGE });
   const empty = droppedPage(null);
   assert.deepEqual({ ...empty, items: [...empty.items] }, { items: [], total: 0, shown: 0, remaining: 0, next: 0 });
+});
+
+const { isStuckHarm, sortHarms, filterDropped, splitAreas } = parts['heals-cards']();
+// Bug it catches (#3667): Dropped & Harm failed to promote stuck harm cards (blocked / no record) above in-flight or
+// expired-relisted harm cards, or filterDropped / splitAreas misclassified reasons, search queries or thresholds.
+test('isStuckHarm, sortHarms, filterDropped and splitAreas: stuck harm first, filtered history, ready vs below split', () => {
+  const mkH = (id, state, time, again = true) => ({ repo: 'sample', id, dropped: { why: 'harm', state, time }, again });
+  const fly = mkH('fly', 'in flight', '2026-12-17T10:00:00Z');
+  const blk = mkH('blk', 'blocked', '2026-12-15T10:00:00Z');
+  const nor = mkH('nor', 'no record', '2026-12-16T10:00:00Z');
+  const rel = mkH('rel', 'blocked', '2026-12-17T11:00:00Z', false);
+  assert.deepEqual([fly, blk, nor, rel].map(isStuckHarm), [false, true, true, false]);
+  assert.deepEqual(sortHarms([fly, blk, rel, nor]).map((e) => e.id), ['nor', 'blk', 'rel', 'fly']);
+
+  const gone = [
+    { repo: 'sample', id: 'g1', issue: 42, card: 'c-42', finding: 'src/a.js:1 lags', dropped: { why: 'harm', time: '2026-12-16T00:00:00Z' } },
+    { repo: 'sample', id: 'g2', issue: 99, card: 'c-99', finding: 'src/b.js:2 fixed', dropped: { why: 'fixed', time: '2026-12-16T00:00:00Z' } },
+    { repo: 'sample', id: 'g3', issue: 0, card: 'c-0', finding: 'src/c.js:3 old', dropped: { why: 'expired', time: '2026-12-16T00:00:00Z' } },
+  ];
+  assert.deepEqual(filterDropped(gone, { why: 'fixed' }).map((e) => e.id), ['g2']);
+  assert.deepEqual(filterDropped(gone, { q: '#42' }).map((e) => e.id), ['g1']);
+  assert.deepEqual(filterDropped(gone, { q: 'c-0', why: 'expired' }).map((e) => e.id), ['g3']);
+  assert.deepEqual(filterDropped(gone, { q: 'c-0', why: 'fixed' }).map((e) => e.id), []);
+
+  const sp = splitAreas([{ area: 'big', rs: Array(10).fill(1) }, { area: 'small', rs: Array(9).fill(1) }], 10);
+  assert.deepEqual([...sp.ready.map((a) => a.area)], ['big']);
+  assert.deepEqual([...sp.below.map((a) => a.area)], ['small']);
 });

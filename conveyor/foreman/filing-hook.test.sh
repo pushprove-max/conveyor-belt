@@ -409,7 +409,71 @@ passes "$gh/gaindw.md" "a Done-when bullet whose word again holds the data name 
 passes "$gh/loadonly.md" "page load only on each bullet ($(cat "$o/loadonly.md"))"
 }
 
-cases=(quiet interactive files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset refusedlegacypinned filedmoved plangateoff actions data refresh)
+# Bug (#3674): _linked() read only stdout/stderr from a tool_response dict, missing URLs in {"output": ...} or nested
+# response structures while still needing to skip `$ ` gh help-text example lines.
+t_dictoutput() {
+CASE=dictoutput; case_ dictoutput
+local c='gh issue create -R example/alpha --title example --body-file body.md'
+out=$(hook PostToolUse "$c" '{tool_response: {output: "Created\nhttps://github.com/example/alpha/issues/41\n"}}')
+grep -qx 'alpha control adopt 41' "$T/calls" || fail "issue in tool_response.output was not adopted; command: $c; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
+jq -e '.hookSpecificOutput.additionalContext | test("Held in Conveyor \\(alpha: 41\\)")' <<<"$out" >/dev/null || fail "filed did not report adopt from tool_response.output: $out"
+: > "$T/calls"
+out=$(hook PostToolUse "$c" '{tool_response: {result: [{text: "https://github.com/example/alpha/issues/41\n"}]}}')
+grep -qx 'alpha control adopt 41' "$T/calls" || fail "issue in nested tool_response list/dict was not adopted; command: $c; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
+: > "$T/calls"
+out=$(hook PostToolUse "$c" "{tool_response: {output: \"$HELP\"}}")
+case $out in *'Not held in Conveyor'*) fail "gh help-text example in tool_response.output was taken for a filed issue; command: $c; output: $out" ;; esac
+! grep -q 'control adopt' "$T/calls" 2>/dev/null || fail "gh help-text example in tool_response.output was held; command: $c; calls: $(cat "$T/calls")"
+}
+
+# Bug (#3674, E1): when a tool response reports the filing command was backgrounded before completing, filed() ran
+# queue_again() prematurely; and once skipped, leaving the call in $SF/in caused the next foreground filing within 600 s
+# to leave the project silently Held, while leaving the record in $SF/held let another repo's filing clear its hold.
+# A synchronous foreground failure must still run queue_again() so start: held is not left stuck.
+t_backgrounded() {
+CASE=backgrounded; case_ backgrounded
+export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) printf '{\"start\":\"%s\"}\n' \"\$(cat $T/start.\$CONVEYOR_REPO)\" ;; 'control start '*) set -- \$CONVEYOR_CMD; echo \"\$3\" > $T/start.\$CONVEYOR_REPO ;; 'control adopt'*) echo '{\"held\":[41]}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac"
+echo queue > "$T/start.alpha"; echo queue > "$T/start.beta"
+local c='gh issue create -R example/alpha --title example --body-file body.md' sf=$XDG_CONFIG_HOME/conveyor/filing
+local in=$sf/in held=$sf/held marked=$sf/marked
+out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "bg1"}')")
+[ -z "$out" ] && [ "$(cat "$T/start.alpha")" = held ] || fail "PreToolUse did not set start held; command: $c; output: $out"
+: > "$T/calls"
+out=$(hook PostToolUse "$c" '{tool_use_id: "bg1", tool_response: {output: "Tool is running as a background task (task_id: t1)"}}')
+[ "$(cat "$T/start.alpha")" = held ] || fail "backgrounded PostToolUse prematurely restored start to $(cat "$T/start.alpha"); calls: $(cat "$T/calls")"
+! grep -qE 'control (start queue|filing off)' "$T/calls" || fail "backgrounded PostToolUse ran queue_again: $(cat "$T/calls")"
+! grep -q 'bg1' "$in" 2>/dev/null || fail "backgrounded PostToolUse left its stale entry in $in: $(cat "$in")"
+! grep -qx 'alpha' "$held" 2>/dev/null || fail "backgrounded PostToolUse left alpha in $held: $(cat "$held")"
+! grep -qx 'alpha' "$marked" 2>/dev/null || fail "backgrounded PostToolUse left alpha in $marked: $(cat "$marked")"
+jq -e '.decision == "block" and (.reason | contains("still running in the background") and contains("control hold") and contains("control filing off"))' <<<"$out" >/dev/null \
+  || fail "backgrounded PostToolUse did not emit block warning; output: $out"
+# While bg1 is still running on alpha, another repo's foreground filing must restore only beta, not alpha.
+local bdir=$T/beta cb='gh issue create -R example/beta --title example --body-file body.md'
+mkdir -p "$bdir" && git init -q "$bdir" && cp "$M/body.md" "$bdir/body.md"
+jq -n --arg a "$M" --arg b "$bdir" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+: > "$T/calls"
+out=$(run "$(line PreToolUse)" "$(input "$cb" '{hook_event_name: "PreToolUse", tool_use_id: "b1"}')")
+[ -z "$out" ] && [ "$(cat "$T/start.beta")" = held ] || fail "beta PreToolUse did not set held while alpha backgrounded: $out"
+out=$(hook PostToolUse "$cb" '{tool_use_id: "b1", tool_response: {stdout: "https://github.com/example/beta/issues/9\n"}}')
+[ "$(cat "$T/start.beta")" = queue ] && [ "$(cat "$T/start.alpha")" = held ] || fail "beta filing left beta=$(cat "$T/start.beta") alpha=$(cat "$T/start.alpha"); calls: $(cat "$T/calls")"
+! grep -qE '^alpha control (start queue|filing off)' "$T/calls" || fail "beta filing cleared alpha's background hold: $(cat "$T/calls")"
+# After the Foreman clears alpha's manual hold, the next foreground filing within 600 s must restore queue (E1).
+jq -n --arg a "$M" '{records: [{repo: "alpha", main: $a}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+echo queue > "$T/start.alpha"; : > "$T/calls"
+out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "fg2"}')")
+[ -z "$out" ] && [ "$(cat "$T/start.alpha")" = held ] || fail "PreToolUse after backgrounded filing did not set held: $out"
+out=$(hook PostToolUse "$c" '{tool_use_id: "fg2", tool_response: {output: "https://github.com/example/alpha/issues/41\n"}}')
+[ "$(cat "$T/start.alpha")" = queue ] || fail "foreground filing after backgrounded filing stayed stuck at $(cat "$T/start.alpha"); in: $(cat "$in" 2>/dev/null); calls: $(cat "$T/calls")"
+grep -qx 'alpha control start queue filed' "$T/calls" || fail "foreground filing after backgrounded filing did not restore queue: $(cat "$T/calls")"
+# Synchronous failure on a clean filing still restores start to queue.
+rm -rf "$sf"; echo queue > "$T/start.alpha"; : > "$T/calls"
+out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "fg1"}')")
+[ -z "$out" ] && [ "$(cat "$T/start.alpha")" = held ] || fail "PreToolUse for sync failure did not set start held; output: $out"
+out=$(hook PostToolUseFailure 'gh issue create -R example/alpha --bogus --title example' "{tool_use_id: \"fg1\", error: \"Exit code 1\\n$HELP\"}")
+[ "$(cat "$T/start.alpha")" = queue ] || fail "synchronous PostToolUseFailure left start at $(cat "$T/start.alpha"); calls: $(cat "$T/calls")"
+}
+
+cases=(quiet interactive files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset refusedlegacypinned filedmoved plangateoff actions data refresh dictoutput backgrounded)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# research-file <title> < <body> | --tell <message> -- the research lane's filing command, its one way to GitHub (and,
-# with --tell, to the Foreman: below): the lane's shell (research-bash) has no network, so a command in it reaches GitHub only by this. It sends the title and the body (its
-# input) to the filer the lane's shell runs outside its sandbox (on file descriptors 7 and 6), and prints the new
-# issue's link, and below it a note when the check whether the issue is about Conveyor itself did not run. Exit 1 when the issue was not filed, or was filed and not held, saying why.
+# research-file <title> < <body> | --tell <message> -- the research lane's filing command, its way to GitHub (and,
+# with --tell, to the Foreman: below). Inside research-bash (which has no network), it sends the title and the
+# body (its input) to the filer outside the sandbox on file descriptors 7 and 6. When invoked directly in a non-Claude
+# research worktree with no fd 7/6 pipe open, it runs serve() in the research worktree with
+# CONVEYOR_LANE=research and the shared research-filer folder under filing.lock so filed issues still start held. It
+# prints the new issue's link, and below it a note when the check whether the issue is about Conveyor itself did not
+# run. Exit 1 when the issue was not filed, or was filed and not held, saying why.
 # research-file --serve: the filer (research-bash runs it, outside the sandbox, in the lane's worktree, with
 # CONVEYOR_LANE=research and CONVEYOR_FOREMAN_DIR the filer's folder, which the sandbox cannot write): for each request
 # it reads (a JSON line, {title, body}), it files the issue in the worktree's repository (gh issue create) as the
@@ -55,6 +58,32 @@ tell1() {
 }
 reply() { jq -cn --argjson ok "$1" --arg o "$2" '{ok: $ok, out: $o}'; }
 
+# Direct filing/messaging for non-Claude Research lane sessions with no research-bash fd 7/6 pipe: verify we are inside
+# a detached Research lane worktree of a Conveyor project and run serve() with the shared research-filer directory
+# beside CONVEYOR_RESEARCH_DIR (matching research-bash and pylib/foreman/filing.py:_locks()).
+direct() { # <request json>
+  local top common main rd st fd
+  [ "${CONVEYOR_RESEARCH_CLI:-}" != claude ] || return 2
+  top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) \
+    && common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+    && main=${common%/.git} && [ -d "$main" ] && main=$(cd "$main" && pwd -P) \
+    && [ "$top" != "$main" ] && ! git -C "$top" symbolic-ref -q HEAD >/dev/null \
+    && [ -f "$main/.conveyor/project.json" ] \
+    && { [ -f "$top/reports/.gitignore" ] || [[ ${CONVEYOR_RESEARCH_CLI:-} =~ ^(antigravity|codex|opencode)$ ]]; } \
+    || return 2
+  if [ -n "${CONVEYOR_RESEARCH_DIR:-}" ] && { [ -d "$CONVEYOR_RESEARCH_DIR" ] || [[ $CONVEYOR_RESEARCH_DIR == /* ]]; }; then
+    rd=${CONVEYOR_RESEARCH_DIR%/}
+    [ ! -d "$rd" ] || rd=$(cd "$rd" && pwd -P)
+    fd=${rd%/*}/research-filer
+  else
+    st=$(CONVEYOR_MAIN=$main bash "$HERE/../conveyor.sh" state-dir 2>/dev/null) && [ -n "$st" ] \
+      || { echo "research-file: could not find the state folder for $main" >&2; return 1; }
+    fd=$st/lanes/research-filer
+  fi
+  mkdir -p "$fd" || { echo "research-file: could not make the filer's folder ($fd)" >&2; return 1; }
+  (cd "$top" && CONVEYOR_LANE=research CONVEYOR_MAIN=$main CONVEYOR_FOREMAN_DIR=$fd serve <<<"$1")
+}
+
 U="usage: research-file <title> < <body> | --tell <message>"
 case ${1:-}:$# in
   --serve:1) serve; exit ;;
@@ -63,7 +92,15 @@ case ${1:-}:$# in
   *:1) what='not filed held'; req=$(jq -cn --arg t "$1" --rawfile b /dev/stdin '{title: $t, body: $b}') || exit 1 ;;
   *) echo "$U" >&2; exit 2 ;;
 esac
-{ : >&7 && : <&6; } 2>/dev/null || { echo "research-file: no filer here: run it in the research lane's shell" >&2; exit 1; }
-printf '%s\n' "$req" >&7 || exit 1
-IFS= read -r r <&6 || { echo "research-file: the filer gave no answer" >&2; exit 1; }
+if { : >&7 && : <&6; } 2>/dev/null; then
+  printf '%s\n' "$req" >&7 || exit 1
+  IFS= read -r r <&6 || { echo "research-file: the filer gave no answer" >&2; exit 1; }
+else
+  r=$(direct "$req"); rc=$?
+  case $rc in
+    0) ;;
+    2) echo "research-file: no filer here: run it in the research lane's shell" >&2; exit 1 ;;
+    *) exit 1 ;;
+  esac
+fi
 if jq -e .ok <<<"$r" >/dev/null 2>&1; then jq -r .out <<<"$r"; else echo "research-file: $what: $(jq -r .out <<<"$r")" >&2; exit 1; fi

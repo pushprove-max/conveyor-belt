@@ -668,8 +668,25 @@ def times_said(state, line):
         print(f"conveyor: {state}/snapshot.json.times could not be written; the timeout has no times line", file=sys.stderr)
 
 
+def research_worktree(host, main, home):
+    """The research lane's worktree for the host record matching main, "" with none."""
+    h = readjson(host)
+    for r in (h.get("records") if isinstance(h, dict) and isinstance(h.get("records"), list) else []):
+        if not isinstance(r, dict):
+            continue
+        m = r.get("main")
+        lanes = r.get("lanes")
+        res = lanes.get("research") if isinstance(lanes, dict) else None
+        w = res.get("worktree") if isinstance(res, dict) else None
+        if not (isinstance(m, str) and m and isinstance(w, str) and w and "\0" not in m + w):
+            continue
+        if m == main or (m.startswith("/") and os.path.exists(m) and os.path.exists(main) and os.path.samefile(m, main)):
+            return home + "/" + w[2:] if w.startswith("~/") else w
+    return ""
+
+
 __all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "killed_line", "lastline", "parse", "readjson",
-           "readtext", "stages_done", "times_add", "times_said", "writeatomic"]
+           "readtext", "research_worktree", "stages_done", "times_add", "times_said", "writeatomic"]
 
 if __name__ == "__main__":  # snaptimesadd (commands/snapshot.sh) runs it by PYMOD: times_add of <state> <line>...
     sys.exit(0 if times_add(*sys.argv[1:]) else 1)

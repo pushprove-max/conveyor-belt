@@ -13,7 +13,10 @@ and an issue is closed, its number leaves the held list when an open issue has a
 open issue stays: that issue can be newer than the list. If you hold or release an issue after Conveyor started that
 read, no number leaves until the next read. A closed issue that is opened again comes back held if Conveyor read the
 open issues while it was closed, another open issue had a higher number, and no hold or release ran after that read
-started. Otherwise, an issue you released stays released. Release a held issue again to build it.
+started. Otherwise, an issue you released stays released. Release a held issue again to build it. When your
+`conveyor.sh control release <issue>` releases a held issue whose prior cards all ended shut, Conveyor moves those shut
+cards to the retried file before waking the loop so the next pick starts a new card. An issue with an open, blocked,
+landed or already-fixed card keeps its card record as it is.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
@@ -1118,25 +1121,34 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-With Claude, the research lane uses `lanes/research-bash` for every Bash call. The shell runs in an
-operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's folder and
-the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the worktree
-(a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says
-why. `create` also makes each file git tracks in the worktree, and each folder holding one, read-only on disk, so the
-edit tools cannot write them either (as root, which that does not stop, it makes nothing). Beside it, a commit, a push,
-another git command that changes tracked files and an interpreter's inline code are refused, and the edit tools write only
-where the shell can; the worktree is never the main checkout. Reports go to the untracked
-`reports/<date>/`, each with a line in `reports/INDEX.md`. The shell has no network (its own network namespace on
-Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane files work with its
-filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the sandbox. An issue filed
-that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not the
-plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
+All four CLIs run shell commands through `lanes/research-bash` (Claude via `CLAUDE_CODE_SHELL`; Antigravity, OpenCode
+and Codex via `lanes/research.sh guard` rewriting each allowed Bash command into `lanes/research-bash`). The shell runs
+in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's
+folder and the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the
+worktree (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing
+and says why. `create` also makes each file git tracks in the worktree, and each folder holding one, read-only on disk,
+so the edit tools cannot write them either (as root, which that does not stop, it makes nothing). All four CLIs share
+the same `lanes/research.sh guard` and `foreman/foreman.sh filing` enforcement: Antigravity runs it through
+`agy/guard.mjs` on `lanes/research-config/research.settings`, OpenCode runs it through `opencode/v2` on the same
+settings file, and Codex passes `codex/guard.mjs` on `-c hooks.PreToolUse` (with `--sandbox danger-full-access` so
+`research-bash` runs its own sandbox and filer without requiring `foreman setup`, while `hooks/codex-hook.sh` still
+guards sessions started without the printed launch command). Keeping the settings under `lanes/research-config/`
+(outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit tools. Across all four
+CLIs, a commit, a push, another git command that changes tracked files, an untracked script and an interpreter's inline
+code are refused, and the edit tools write only where the lane allows; the worktree is never the main checkout. Reports
+go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`. The sandboxed shell has no network (its
+own network namespace on Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane
+files work with its filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the
+sandbox (and when invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
+filer flow under `filing.lock`). An issue
+filed that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not
+the plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
 ([Foreman](../docs/foreman.md)). When the check cannot read the issue's body (for example, a `<details>` block), the
 filing command refuses the issue before it is posted and gives the reason. When that check does not run for another
 cause, the filing command prints a note below the issue's link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
-At each Claude session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
+At each session start across Claude Code, Codex, OpenCode and Antigravity (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
 to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
 checks out that commit with no branch, and makes them read-only again by the rule `create` uses. The start text then
 says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the
@@ -2000,6 +2012,21 @@ names open P0 and P1 harm entries, and open entries on a file or of a kind that 
 more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
 file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
+
+**The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--out <file>]`
+prints a deterministic JSON dossier of SSOT drift candidates at one commit, or writes it to `<file>` with `--out`. It
+reads only tracked regular source files from git blobs at `--sha` (default `HEAD`) in `--repo` (default `.`), never
+working-tree edits or untracked files. `--area <path>` limits the scan to one relative path in the checkout, and
+`--project <name>` sets the project name in candidate ids (default: the checkout's folder name). The scanner detects
+three kinds of drift: structurally similar helpers across files (`duplicate-helper`), repeated or diverged constants,
+enums and union types across production files (`diverged-contract`), and direct raw-primitive calls that bypass a local
+wrapper module (`wrapper-bypass`, optionally confirmed with `ast-grep`). Each group carries a stable `id` and `pairIds`
+built from project, kind, normalized key and sorted paths and symbols, so dismissals survive line shifts while a third
+copy adds a new pair id. Candidates rank diverged copies and production files first, capped at `--max-groups` (1 to 40,
+default 40) and `--max-bytes` (256 to 131072, default 128 KiB). `scannedFiles` counts only the files the detectors read,
+`skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
+`nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `includedGroups`, `truncated` and
+`truncationReason` report any cut.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
@@ -3393,6 +3420,27 @@ limit: its `status` in `patterns.json` is `dismissed`, and `dismissReason` is th
 it or set it back to `proposed`, and `pattern-scan file` does not file its card. The command refuses (exit 2), and sets nothing, when the reason is empty or has more than one
 line, or when the scan has no such pattern. When the store cannot be written, it stops (exit 1).
 
+`conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
+audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
+`tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. When 0 open candidate groups remain (skipping
+`Dismissed`, `Filed`, `Landed` and `Verified` findings), the run ends `done` with `modelSkipped: true` and 0 model
+calls. Otherwise it opens a read-only worktree at the pinned commit
+and runs one judge pass that classifies `kind` (`Helper`, `Fact`, `State contract`, `Wrapper`, `UI primitive`),
+`condition` (`Diverged`, `Bypass`, `Exact copy`) and `fix` (`CONSOLIDATE` or `EXTRACT`, with optional `LINT-GUARD`).
+Before any finding enters `testactions/ssot/findings.json`, hard proof gates verify canonical and copy quotes
+byte-for-byte against pinned-commit git blobs, reject overlapping spans, require at least one production file, and run
+`issueform()` and `psprivate()`. Truncated runs and `--area` runs hold `watermarkSha`. Omitted findings stay `Open`,
+and unreviewed findings never enter card build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT
+audit and refuses any other action.
+
+`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
+audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
+starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
+`Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
+`Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
+`Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
+finding on the default branch as `Verified`, `Still present` or `Could not verify`.
+
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
 `test.fileCommand`, on main as it is at the ask, in a worktree of that commit (removed when the run ends), on one of the
@@ -3534,17 +3582,28 @@ check:
   or `require` of a path that starts with `./` or `../`) or sources (shell: `. <path>` or `source <path>`). When it
   finds none, it takes the files whose name is the test file's name up to `.test.` or `.spec.`. A test file is never
   a source.
-- It makes up to 20 mutants, one line each, chosen at random with a seed that it records. The kinds are `flip` (a
+- It makes up to 20 mutants, one line each, chosen at random with a seed that it records. A manual (`conveyor.sh
+  mutate`) or idle check samples across the whole covered source files. A card check samples lines the card added or
+  changed first, then fills any remaining slots up to 20 from unchanged lines without duplicates. When the card adds or
+  changes no covered source line (including a deletion-only diff), it samples across the whole covered source files
+  under the same seed. The kinds are `flip` (a
   comparison flipped: `<` and `>=`, `>` and `<=`, `==` and `!=`, `===` and `!==`, `-lt` and `-ge`, `-gt` and `-le`,
   `-eq` and `-ne`), `negate` (an `if` condition negated), `number` (a number constant made one more), `andor` (`&&`
   and `||` swapped) and `delete` (a call statement deleted). The rules are plain text rules for shell, JavaScript and
   TypeScript, with no parser and no added dependency. A source of another kind is recorded as not mutated.
 - It runs in a copy of main's commit (a worktree under the cards folder, removed when the check stops or ends). It
-  first runs the test file with no mutant. A test file that fails then says nothing about its mutants: the check
+  first runs the test file with no mutant. A test file that fails then says nothing about its mutants, so the check
   ends failed. Then, for each mutant, it changes that one line, runs the test file alone through the pack's
-  `test.fileCommand` on a test slot, and puts the line back. No other test file runs with it, so only that file can
-  catch the mutant. The result is killed (the test file failed), survived (it passed) or no result (it timed out, or
-  did not run).
+  `test.fileCommand` on a test slot, and puts the line back from `HEAD`. No other test file runs with it, so only that
+  file can catch the mutant. If putting the mutated source back from `HEAD` fails, the check ends at once and runs no
+  later mutant on the changed source.
+- Each mutant run ends as `killed`, `survived`, `noresult` or `stopped` (when another card's test run preempts an idle
+  check). A mutant counts as `killed` only on a completed non-zero run where `testfails()` reports a non-empty named
+  failed test case in the target test file. An exit `0` completed run counts as `survived`. Every other non-zero or
+  incomplete run counts as `noresult`. That includes a file-level failure with no named case (such as a syntax or import
+  error), a failure reported only under another test file, exit `124`, `126` or `127`, a signal exit (over `128`), a
+  `TESTRUN cannotrun` log line, a timeout, and missing output or log evidence. `noresult` mutants stay out of the score
+  denominator, and a file whose mutants all give `noresult` gets a `null` score and passes.
 
 A mutant of `conveyor.sh mutate` or of the idle queue starts only when no card of the project is in its build or test step, no test run of any project on the
 machine asks for a test slot or holds one. When a card of any project goes into its test step, which asks for a
@@ -3732,7 +3791,7 @@ The reviewer traces each changed branch in the diff before it reads what the iss
 is shown the `Assumed:` lines of the card's last build or fix reply that has any, under their own heading, beside the
 diff. Each later session is shown these lines too. The reply of a fix of review findings with none withdraws them all.
 The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
-its `Cause:` and `Assumed:` lines, the quoted `## Reuse` excerpt from the pre-edit plan when present, and the proof of a bug or speed card's tests.
+its `Cause:` and `Assumed:` lines, the quoted `## Reuse` excerpt from the pre-edit plan when present, the proof of a bug or speed card's tests, and the advisory test-edits summary when present.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The

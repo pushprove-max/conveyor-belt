@@ -526,8 +526,8 @@ item needs that line to say it is met.
 
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
-<why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
-finding. Each later session is shown the earlier `Assumed:` lines, and the `Assumed:` lines of its reply replace them,
+<why>`. The reviewer checks that line against the issue and looks for code or tests that contradict assumed facts. An
+`Assumed:` line that the issue does not support is a finding. Each later session is shown the earlier `Assumed:` lines, and the `Assumed:` lines of its reply replace them,
 so a fix can withdraw a reading that the reviewer rejected. The reply of a fix of review findings with no `Assumed:` line withdraws them all. Any other reply
 with no `Assumed:` line keeps the earlier lines. When no reading is safe, the session
 changes nothing and says what is unclear.
@@ -1054,6 +1054,17 @@ item `not met`, adds an `Assumed:` line or asks the owner a question. The one re
 which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`. A
 review that checks an `ALREADY-DONE` or `DONE-OUTSIDE` claim has no `scope` either.
 
+When a card stages edits to existing test files that Conveyor can read, Conveyor adds a short advisory summary to the
+review and judge prompt. The summary gives the combined counts across those files for five signals, each capped at
+`999+`: assertions removed, expected values changed, skips added, timeouts raised, and cases deleted. It omits file
+paths, code snippets, test names, and issue text. Conveyor omits the summary when no counter is above zero, when the
+card adds only new test files, or when the edited test files are of a kind Conveyor cannot read. If the scan fails,
+Conveyor logs a note and omits the summary without blocking the card. The summary is part of what review reuse compares,
+and Conveyor refreshes it before a fresh review if pre-review tests move the base commit or change the staged tree. The
+summary is a clue for the reviewer and judge, never a hard landing block. Legitimate edits such as removing obsolete
+tests for a removed or redesigned behaviour, consolidating assertions, or renaming test files can raise these counts
+without losing coverage.
+
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
 write. Its shell refuses every other command that writes: `rm`, `touch`, `bash -c`, an ast-grep option that writes, a
@@ -1375,9 +1386,16 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
+The list is fixed in batches, by area. The Board's Self-heals tab splits into six subribbon sections with live counts:
+**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm**
+([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
+and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm**
+stay usable. **Overview & Areas** shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
-cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for the next batch card: the code it names is only in that
+cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
+(for a self-heals batch or a docs sweep), the Board groups kept entries by primary file and splits both card counting
+and filing into sequential waves of up to 400 entries. Each wave shows live progress and gets its own wave number in
+its title. If a later wave fails, entries from earlier waves leave the sheet and only unfiled entries remain kept. An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for the next batch card: the code it names is only in that
 card's change. After `conveyor.sh retry`, the issue's review entries wait until its next card lands or closes.
 Before Conveyor picks the issue again, the entries wait while the issue is open on GitHub or Conveyor cannot
 read the list of open issues. If the issue is closed on GitHub and has no open card, the entries are ready for a batch.
@@ -1458,6 +1476,25 @@ card" on the Board or to `conveyor.sh heals docs`. `conveyor.sh release-prep` fi
 card: it only shows the number of open entries in each area. A docs sweep card has no bug
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
 When a docs sweep card lands, its entries leave the docs list as a batch card's do.
+
+The **SSOT Drift** section on the Board's Self-heals tab runs a bounded, read-only audit
+(`conveyor.sh testaction ssot-audit`, [Commands](commands.md)) against a pinned commit SHA, even when the project has
+0 active self-heals entries. Click **Run SSOT audit** twice to start a scan. The pre-scanner checks tracked source
+files first and skips the model call when 0 open candidates remain. Every kept finding passes pinned-commit quote,
+non-overlap, production-file, privacy, and Done-when checks. While an audit runs, **Stop audit** (two-click confirm)
+stops it, step cards and a progress bar show its progress, and previous results stay visible below. When candidate
+groups or dossier bytes reach the scan limit, a truncated-coverage banner states how many candidate groups were judged
+out of the total and notes that the watermark did not advance.
+
+Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
+split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
+edit card** panel, edit **Title**, **Priority**, and **Body** and file a card with two-click **File held** or **File &
+queue**, or check rows and run two-click **File N selected cards**. On a partial failure, already filed cards leave the
+selection and the note names both what filed and what failed. **Dismiss as intentional** saves a one-line reason and
+moves the finding into the collapsible **Dismissed** fold, where **Restore** returns it to open. The collapsible
+**Filed and landed** fold lists filed and landed findings with their post-landing verification status (`Verified`,
+`Still present`, or `Could not verify` from `conveyor.sh ssot-audit verify`). When **Show** picks all projects,
+**SSOT Drift** shows a read-only grouped view for each project.
 
 `conveyor.sh heals sort` sorts the work that was filed before this rule, with the same judge. The loop runs it by
 itself, with `run` and `serve` alike, and picks no card until a sort has run. When the open issues cannot be read,
@@ -1610,10 +1647,11 @@ build check of a bug card, so no test must fail on main for it, and its review c
 code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no
 `Cleanup:` line.
 
-Only the build brief of a bug card that gets the build check tells the session to reproduce the bug first: run a
-failing case before it changes code, then name the cause in its reply on a line
-`Cause: <file>:<line> <what is wrong>`. With the rule Only the Test step runs tests on, it asks for the failing case
-but not for a run. Each review of the card is shown the `Cause:` lines of the build's reply.
+Only the build brief of a bug card that gets the build check tells the session to verify the cause and reproduce the bug
+first. Before editing, the session checks any proposed cause against the code, writes or finds a failing case, and runs
+it. Then it names the verified cause in its reply on a line `Cause: <file>:<line> <what is wrong>` and fixes that
+cause. With the rule Only the Test step runs tests on, the brief asks for the cause check and failing case, without a
+run. Each review of the card is shown the `Cause:` lines of the build's reply.
 
 The build check of a bug card is skipped for a change with no product code: one that changes test files (the paths
 that `tests.patterns` in `.conveyor/project.json` match, test helpers in a test folder too), with or without test

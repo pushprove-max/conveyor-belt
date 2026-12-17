@@ -527,3 +527,57 @@ t_controlreadlock() {
   timeout "$(loadlimit 10)" bash -c 'echo go > "$0"' "$STUB/go"; wait "$sp"; rm -f "$STUB/list-cmd"
   [ "$rc" = 0 ] && [ "$(jq -c .held <<<"$c")" = '[6]' ] || fail "control, read while control start held held the lock, exited $rc (124: it waited for the lock): $c"
 }
+# Bug (#3675): `control release` of a held issue whose prior card was shut left the shut card in cards.jsonl (or
+# archive/ended.jsonl), so upnext/$takenk skipped the released issue instead of picking a new card. Verifies owner
+# release (and CONVEYOR_UNLABELED=1) moves all-shut cards to retried.jsonl while keeping stdout to the single saved line,
+# and leaves blocked, landed, already-fixed, open, mixed (shut + blocked), unheld and engine-released cards intact.
+t_controlreleaseshut() {
+  local is=() i out err
+  for i in 4 5 6 7 8 9 10 11 12; do is+=("$(issue "$i" "2026-01-0$((i < 10 ? i : 9))")"); done
+  setup "[$(IFS=,; echo "${is[*]}")]"
+  ctlset '.held = [4,5,6,7,8,9,11,12]'
+  ln_() { jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" --arg r "${4:-}" '{card: $c, issue: $n, step: $s, time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: $r}'; }
+  { ln_ c1-4 4 picked; ln_ c1-4 4 blocked "stopped"; ln_ c1-4 4 closed "shut by the owner"
+    ln_ c1-6 6 picked; ln_ c1-6 6 blocked "review failed"
+    ln_ c1-7 7 picked; ln_ c1-7 7 landed
+    ln_ c1-8 8 picked; ln_ c1-8 8 closed "already fixed on main"
+    ln_ c1-9 9 picked
+    ln_ c1-10 10 picked; ln_ c1-10 10 closed "shut by the owner"
+    ln_ c1-11 11 picked; ln_ c1-11 11 closed "shut by the owner"
+    ln_ c1-12 12 picked; ln_ c1-12 12 closed "shut by the owner"
+    ln_ c2-12 12 picked; ln_ c2-12 12 blocked "second card still blocked"; } > "$ST/cards.jsonl"
+  mkdir -p "$ST/archive" && { ln_ c1-5 5 picked; ln_ c1-5 5 closed "the issue was closed by hand while the card was blocked"; } > "$ST/archive/ended.jsonl" || fail "ended list"
+  # Before release, neither held shut issue is pickable.
+  [ "$(loopstdb pick --dry --issues "$STUB/issues.json" --state "$ST")" = '' ] || fail "pick --dry should pick nothing before release"
+  # Owner release of held live-shut #4 and archived-shut #5: stdout is the saved line alone; both move to retried.jsonl.
+  out=$(loop control release 4 5 2>"$STUB/rel.err") || fail "control release 4 5 failed: $(cat "$STUB/rel.err")"
+  err=$(cat "$STUB/rel.err")
+  [ "$out" = 'conveyor: control release 4 5: saved' ] || fail "stdout changed on shut release: $out"
+  [[ $err == *"issue #4 can be picked again"* && $err == *"issue #5 can be picked again"* ]] || fail "retry message not on stderr: $err"
+  [ "$(jq -rs '[.[] | select(.issue == 4 or .issue == 5)] | length' "$ST/cards.jsonl" "$ST/archive/ended.jsonl")" = 0 ] \
+    || fail "shut lines of #4/#5 stayed in cards.jsonl or ended.jsonl"
+  [ "$(jq -cs '[.[] | select(.step == "closed") | .issue] | sort' "$ST/retried.jsonl")" = '[4,5]' ] \
+    || fail "retried.jsonl did not receive shut cards of #4 and #5: $(cat "$ST/retried.jsonl")"
+  [ "$(loopstdb pick --dry --issues "$STUB/issues.json" --state "$ST")" = 4 ] \
+    || fail "pick --dry did not pick #4 after releasing its shut card: $(loopstdb pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1)"
+  # Blocked (#6), landed (#7), already-fixed (#8), open (#9) and mixed shut+blocked (#12) stay intact.
+  out=$(loop control release 6 7 8 9 12 2>"$STUB/rel2.err") || fail "control release 6 7 8 9 12 failed: $(cat "$STUB/rel2.err")"
+  [ "$out" = 'conveyor: control release 6 7 8 9 12: saved' ] && [ -z "$(cat "$STUB/rel2.err")" ] \
+    || fail "non-shut release stdout='$out' stderr='$(cat "$STUB/rel2.err")'"
+  [ "$(jq -rs '[.[] | select(.issue | IN(6,7,8,9,12))] | length' "$ST/retried.jsonl")" = 0 ] \
+    || fail "non-shut cards were moved to retried.jsonl: $(cat "$ST/retried.jsonl")"
+  [ "$(jq -cs '[.[] | select(.issue | IN(6,7,8,9,12)) | .issue] | unique' "$ST/cards.jsonl")" = '[6,7,8,9,12]' ] \
+    || fail "non-shut cards were removed from cards.jsonl"
+  # Unheld #10 and engine-released #11 stay in cards.jsonl; CONVEYOR_UNLABELED=1 on #10 gives it back.
+  out=$(loop control release 10 2>"$STUB/rel3.err") || fail "control release 10 failed"
+  [[ $(cat "$STUB/rel3.err") == *"#10 is not held"* ]] && [ "$(jq -rs '[.[] | select(.issue == 10)] | length' "$ST/retried.jsonl")" = 0 ] \
+    || fail "unheld #10 moved to retried.jsonl or missed warning"
+  out=$(CONVEYOR_RELEASEBY=engine loop control release 11 2>"$STUB/rel4.err") || fail "engine release 11 failed"
+  [ "$(jq -rs '[.[] | select(.issue == 11)] | length' "$ST/retried.jsonl")" = 0 ] && [ "$(jq -rs '[.[] | select(.issue == 11)] | length' "$ST/cards.jsonl")" = 2 ] \
+    || fail "CONVEYOR_RELEASEBY=engine moved #11 shut card"
+  out=$(CONVEYOR_UNLABELED=1 loop control release 10 2>"$STUB/rel5.err") || fail "CONVEYOR_UNLABELED=1 release 10 failed: $(cat "$STUB/rel5.err")"
+  [ "$out" = 'conveyor: control release 10: saved' ] && [ "$(jq -rs '[.[] | select(.issue == 10 and .step == "closed")] | length' "$ST/retried.jsonl")" = 1 ] \
+    && [ "$(jq -rs '[.[] | select(.issue == 10)] | length' "$ST/cards.jsonl")" = 0 ] \
+    || fail "CONVEYOR_UNLABELED=1 did not give back #10 shut card"
+  unset -f ln_
+}

@@ -173,18 +173,33 @@ rebaseprompt() { # <card prompt> <worktree> <the conflict message> <the commit i
   printf '%s' "$1"$'\n\n'"$REBASE$p"$'\n\n## The conflict message\n'"$3"$'\n\n## The card\'s patch\nThe file '"$2.patch"$', made against commit '"$4"$'.'
 }
 # What a review is shown after the card's prompt, beside the diff: the card's commit trailers, the D<n> lines of the last checked reply, a bug
-# card's build's `Cause:` lines (bugproof.sh causekept()), the `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), the optional quoted `## Reuse` section from the pre-edit plan (planreuse(), lib/issueform.sh), and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
+# card's build's `Cause:` lines (bugproof.sh causekept()), the `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), the optional quoted `## Reuse` section from the pre-edit plan (planreuse(), lib/issueform.sh), the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed), and the advisory test-edits summary (testedits() and testeditsfmt(), lib/testfiles.sh) when positive.
 reviewseen() { # <worktree> <the proof's heading>
-  local m r=''
+  local m r='' te='' tj
   m=$(trailerview "$1") || return 1
   if [[ -z $1 || $1 == . || $1 == .. || $1 == ../* || $1 == */.. || $1 == */../* || $1 == */. || $1 == *$'\n'* || $1 == *$'\r'* || $1 == */ ]] || [ -e "$1.briefs" ] || [ -L "$1.briefs" ]; then
     r=$(planreuse "$1") || { printf '%s\n' "$r"; return 1; }
+  fi
+  if declare -F testedits >/dev/null && declare -F testeditsfmt >/dev/null; then
+    if ! { tj=$(testedits "$1") && te=$(testeditsfmt <<<"$tj"); }; then
+      echo "conveyor: card ${1##*/}: test-edits scan failed; omitting advisory summary" >&2
+      te=''
+    fi
   fi
   [ ! -s "$1.donewhen" ] || m+=$'\n\n'"$DONEWHENREVIEW"$'\n'"$(<"$1.donewhen")"; [ ! -s "$1.briefs/cause" ] || m+=$'\n\n'"$CAUSEREVIEW"$'\n'"$(<"$1.briefs/cause")"
   [ ! -s "$1.assumed" ] || m+=$'\n\n'"$ASSUMEDREVIEW"$'\n'"$(<"$1.assumed")"
   [ -z "$r" ] || m+=$'\n\n'"$r"
   [ ! -s "$1.unfixed" ] || m+=$'\n\n'"$2"$'\n'"$(<"$1.unfixed")"
+  [ -z "$te" ] || m+=$'\n\n'"$te"
   printf '%s' "$m"
+}
+# Loads reviewseen() into card()'s more and hashes it into cseen; blocks the card and returns 1 on error.
+loadseen() {
+  local h=$BUGREVIEW
+  if [ -n "$sk" ]; then h=$sk; elif [ -n "$sf" ]; then h=$SPEEDREVIEW; fi
+  more=$(reviewseen "$wt" "$h") \
+    || { block "$c" "$n" "$wt" "review $pass: ${more:-the engine could not read the commit trailers of the card}"; return 1; }
+  cseen=$(git -C "$wt" hash-object --stdin <<<"$more") || cseen=''
 }
 # The commit message of a card of an issue: its subject from the pack's type label (fix, else feat) and area prefix
 # (its first area label, else product), then its Closes and card lines; a card with no GitHub issue's (number 0) names no issue, and carries its body (the words it came from), a closing keyword's issue named without its # or address so the push closes none (DWNOCLOSE, lib/dwopen.sh). In a public repository (privmode()), such a message has each word the privacy check flags masked (privmask(), lib/issues.sh), as a follow-up's text is: the body can quote test output, and the push checks no commit message. Fails when the pack or the check could not be read. A branch that names no issue lands under its stand-in's title alone (its first commit's subject, or its slice's title), with its card and branch line, masked as above: a slice's title is staff text.
@@ -615,20 +630,23 @@ cardreview() {
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; [ -n "$pk" ] || ps=$(stabilised "$wt")
     fi
-    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply, the Assumed: lines of the card's sessions (<worktree>.assumed), and the optional quoted `## Reuse` section from the pre-edit plan.
-    more=$(reviewseen "$wt" "$(if [ -n "$sk" ]; then echo "$sk"; elif [ -n "$sf" ]; then echo "$SPEEDREVIEW"; else echo "$BUGREVIEW"; fi)") \
-      || { block "$c" "$n" "$wt" "review $pass: ${more:-the engine could not read the commit trailers of the card}"; return; }
+    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply, the Assumed: lines of the card's sessions (<worktree>.assumed), the optional quoted `## Reuse` section from the pre-edit plan, and the advisory test-edits summary when positive.
+    loadseen || return
     # What this review reads, kept on its line: the staged change (its patch-id, and its tree, from which a judge replay rebuilds
     # it after a fix round replaced it, lib/replay.sh), the main commit and what it is shown beside the diff (seen: the trailers,
-    # D<n> lines, Assumed: lines and Reuse plan excerpt above). A review due on the same four (patch-id, tree, main, seen) as the card's last review is that review again
+    # D<n> lines, Assumed: lines, Reuse plan excerpt and advisory test-edits summary above). A review due on the same four (patch-id, tree, main, seen) as the card's last review is that review again
     # (reusable()), with no review session. Not the one review of a port, which reads the port's difference, not the change alone.
     # The tree is held (heldtree()) only by a review that reads it: here the one reused, else the call after pretest()
     # below. Bug: it was held here, and a pass that prereview() or pretest() ended with no review kept its tree through git gc.
-    cpid=$(cardpatch "$wt"); ctree=$(git -C "$wt" write-tree 2>/dev/null); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null); cseen=$(git -C "$wt" hash-object --stdin <<<"$more")
+    cpid=$(cardpatch "$wt"); ctree=$(git -C "$wt" write-tree 2>/dev/null); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
     if [ -z "$fin" ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
       heldtree "$wt" >/dev/null; warmoff; began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
+      local ptree=$ctree phead=$chead
       prereview; sx=$?; [ -z "$go" ] || return $sx; pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the checks with no model call on the tree this review reads (prereview(), lib/cardland.sh: go next, a fix round with no review), then the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
+      if [ "$chead" != "$phead" ] || [ "$ctree" != "$ptree" ]; then
+        loadseen || return
+      fi
       # The one review of a port reads what the port changed: the kept patch against the staged change.
       if [ -n "$fin" ]; then
         finrev=$(<"$wt.review")

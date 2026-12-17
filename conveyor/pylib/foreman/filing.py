@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 
 from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
-from . import common, filing_data, plugin_issue, run
+from . import common, filing_data, filing_target, plugin_issue, run
 from . import common_filing as cf
 from .common_filing import ask, last_line
 from .filing_cause import (
@@ -313,6 +313,61 @@ def _queued(repo, main):
                        and ask(repo, main, "control", "start", "queue", capture=True, err=None)[0] == 0)
 
 
+def _record_end(sf):
+    """Leave this filing's end in $SF/ended, a file each, whole once moved there, so the next holder of $SF/lock
+    removes its line from $SF/in (ends)."""
+    try:
+        fd, e = tempfile.mkstemp(prefix="end.", dir=sf)
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(f"{run.SID}\t{common.FD}\t{cf.TID}\n")
+        os.makedirs(sf + "/ended", exist_ok=True)
+        os.rename(e, f"{sf}/ended/{os.path.basename(e)}")
+    except OSError:
+        pass
+
+
+def _drop_listed(path, drop, *, unlink_empty=False):
+    """Under $SF/lock: remove every repo in drop from path, leaving other repos untouched."""
+    if not drop:
+        return
+    rows = cf._lines(path)
+    if not any(r in drop for r in rows):
+        return
+    left = [r for r in rows if r not in drop]
+    try:
+        if not left and unlink_empty:
+            os.unlink(path)
+        else:
+            with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.writelines(x + "\n" for x in left)
+    except OSError:
+        pass
+
+
+def _detach_backgrounded(pairs):
+    """When a filing command is backgrounded before completing, remove this call from $SF/in so later filings can
+    restore the queue normally once the Foreman clears the manual hold, and drop this filing's records from $SF/held
+    and $SF/marked so another filing does not clear them while the background command is still running."""
+    sf = cf.SF
+    _record_end(sf)
+    try:
+        os.unlink(cf.kept_file())
+    except OSError:
+        pass
+    try:
+        own = {r for r, _ in filing_target.filing_targets(run.IN, pairs)}
+    except filing_target.Unknown:
+        own = set()
+    sl = _lockfd(sf + "/lock")
+    if sl is not None:
+        try:
+            cf.ends()
+            _drop_listed(sf + "/held", own)
+            _drop_listed(sf + "/marked", own, unlink_empty=True)
+        finally:
+            os.close(sl)
+
+
 def queue_again():
     """This filing's line is taken from $SF/in; when no other filing is in flight, every record a filing set to start
     new issues held starts them in the queue again, and each mark is taken off (common_filing.unmark); those that cannot
@@ -324,14 +379,7 @@ def queue_again():
     file each, whole once moved there; whoever next holds the shared lock takes its line from $SF/in (ends): a lock not
     had (another filing holding it long) never leaves the filing in flight for ever."""
     sf, fds = cf.SF, []
-    try:
-        fd, e = tempfile.mkstemp(prefix="end.", dir=sf)
-        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
-            f.write(f"{run.SID}\t{common.FD}\t{cf.TID}\n")
-        os.makedirs(sf + "/ended", exist_ok=True)
-        os.rename(e, f"{sf}/ended/{os.path.basename(e)}")
-    except OSError:
-        pass
+    _record_end(sf)
     sl = _lockfd(sf + "/lock")
     if sl is not None:
         cf.ends()
@@ -360,24 +408,49 @@ def queue_again():
 # The issue links an output gives, and a filing command's `issue create` calls, as filed counts them.
 ISSUE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/issues/[1-9][0-9]*")
 CREATE = re.compile(r"(?:^|[^\w-])gh(?:-write)?(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+issue(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:create|new)\b")
+BACKGROUNDED = re.compile(r"Tool is running as a background task", re.IGNORECASE)
+
+
+def _response_texts(value):
+    """Yield every string value in a tool_response or error payload (str, dict values, or list items)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _response_texts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _response_texts(item)
+
+
+def _output_text():
+    """All response and error string values from run.VALS, joined by newlines."""
+    parts = []
+    for v in run.VALS:
+        if not isinstance(v, dict):
+            continue
+        for x in (v.get("tool_response"), v.get("error")):
+            if x is not None:
+                parts.extend(_response_texts(x))
+    return "\n".join(parts)
+
+
+def _backgrounded():
+    """Whether any tool_response reports that the command was backgrounded before completing."""
+    for v in run.VALS:
+        if not isinstance(v, dict):
+            continue
+        resp = v.get("tool_response")
+        if resp is not None and any(BACKGROUNDED.search(s) for s in _response_texts(resp)):
+            return True
+    return False
 
 
 def _linked():
     """Every issue the call's output links, as (owner/name, number) sorted, each once: two owners' repositories of one
     name are two projects. A line starting "$ " is an example in gh's help text (on a bad flag): no filed issue."""
-    text = []
-    for v in run.VALS:
-        if not isinstance(v, dict):
-            continue
-        parts = []
-        for x in (v.get("tool_response"), v.get("error")):
-            if x is None:
-                continue
-            parts.append("\n".join(s for s in (x.get("stdout"), x.get("stderr")) if isinstance(s, str))
-                         if isinstance(x, dict) else tostring(x))
-        text.append("\n".join(parts))
     got = set()
-    for line in "\n".join(text).split("\n"):
+    for line in _output_text().split("\n"):
         if re.match(r"\s*\$\s", line):
             continue
         for m in ISSUE.findall(line):
@@ -512,6 +585,10 @@ def filed():
     for gh in dict.fromkeys(x.split(" ")[0] for x in n):
         if pairs:
             _hold(gh, [x.split(" ")[1] for x in n if x.split(" ")[0] == gh], pairs, bad, (said, freed, old))
+    if _backgrounded():
+        _detach_backgrounded(pairs)
+        _tell_backgrounded(bad, (said, freed, old))
+        return 0
     # Only once every issue is held do the records start new issues in the queue again. Of those left held, the Foreman
     # sets back only this filing's (filing-target.sh left: this filing's, then the rest; all the rest when it fails).
     left = run.sub(queue_again()).replace("\n", " ")
@@ -539,6 +616,23 @@ def filed():
             pass
     _tell(ev, bad, own, unlinked, (said, freed, old), lo)
     return 0
+
+
+def _tell_backgrounded(bad, lists):
+    """filed's word when the command was backgrounded before completing: new issues stay held and the filing mark stays
+    on until the background task finishes."""
+    said, freed, old = lists
+    reason = (
+        "The filing command is still running in the background, so Conveyor kept new issues held and left the filing "
+        "mark on. Once the background task finishes, hold each issue it filed (conveyor.sh control hold <issue>, in "
+        "its record) unless the owner has said yes to it, then take the filing mark off (conveyor.sh control filing "
+        "off) and set new issues back to the queue (conveyor.sh control start queue) unless the owner set them held. "
+        + (f"Not held in Conveyor: {' '.join(bad)}. " if bad else "")
+        + (f"Held in Conveyor ({' '.join(said)}). " if said else "")
+        + (f"Not held, as released already ({' '.join(freed)}). " if freed else "")
+        + (f"Not held, as opened before this filing or in the queue ({' '.join(old)}). " if old else "")
+    ).strip()
+    run.say({"decision": "block", "reason": reason})
 
 
 def _tell(ev, bad, own, unlinked, lists, lo):

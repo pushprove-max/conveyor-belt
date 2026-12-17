@@ -62,6 +62,8 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   fi
   # `release <issue>` of the umbrella of a split into cards releases its held parts (umbrellaparts(), control()).
   if [ "$tcact" = release ] && [ ${#tcids[@]} = 0 ]; then . "$HERE/lib/testaction.sh" && . "$HERE/lib/testcardact.sh" || exit 1; fi
+  # `release` (shutback()) and `resume` (signinback()) call retry(), which reads lintrule() for a kept yes-stopped patch.
+  if [ "$tcact" = release ] || [ "$tcact" = resume ]; then declare -F lintrule >/dev/null || . "$HERE/lib/lint.sh" || exit 1; fi
   if [ ${#tcids[@]} != 0 ]; then
     for tcx in "${tcnums[@]}"; do [[ $tcx =~ ^[1-9][0-9]{0,8}$ ]] || { echo "conveyor: control $tcact: \"$tcx\" is neither an issue number nor a card id of a card with no GitHub issue; nothing changed" >&2; exit 2; }; done
     . "$HERE/lib/testaction.sh" || exit 1

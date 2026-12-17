@@ -15,7 +15,7 @@ import sys
 
 from ..rowsview import wholeend
 from . import procs
-from .acts import Bad, values
+from .acts import Bad, actrecords, markdead, values
 from .declined import one as _one
 from .facts import PackError, lastline, readjson, readtext
 from .jqv import (
@@ -319,7 +319,7 @@ def healssnap(f, cards=(), ended=None, snap=None):
         dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
         return {"entries": o, "areas": _areas(o), "batched": _held(es), "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f),
-                "fixable": fixable(f, es, m), "stepModels": stepmodels(f)}
+                "fixable": fixable(f, es, m), "stepModels": stepmodels(f), "ssot": ssotpart(f)}
     except JqError:
         return None
 
@@ -454,6 +454,79 @@ def fixpart(f):
     if "landing" in r:
         r = {**r, "landing": _fixland(f, i, r["landing"])}
     return {**r, "entries": es}
+
+
+SSOT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "modelSkipped", "watermarkHeld", "reason")
+SSOT_FILED_STATES = frozenset({"Filed", "Landed", "Verified", "Still present", "Could not verify"})
+
+
+def _ssot_cov(v):
+    """Normalized SSOT coverage/truncation stats from a store or action record, None when v is not an object
+    or lacks a numeric scannedFiles count."""
+    if not isinstance(v, dict) or not isnum(v.get("scannedFiles")):
+        return None
+    sk = v.get("skipped")
+    return {
+        "scannedFiles": v["scannedFiles"],
+        "skipped": {k: n for k, n in sk.items() if isinstance(k, str) and isnum(n)} if isinstance(sk, dict) else {},
+        "candidateGroupsTotal": v["candidateGroupsTotal"] if isnum(v.get("candidateGroupsTotal")) else 0,
+        "includedGroups": v["includedGroups"] if isnum(v.get("includedGroups")) else 0,
+        "truncated": v.get("truncated") is True,
+        "truncationReason": v["truncationReason"] if isinstance(v.get("truncationReason"), str) else None,
+    }
+
+
+def _ssot_run(r, acts):
+    """Compact ssot-audit run summary for selfheals.ssot.run, including this run's own coverage (from the record,
+    or for a running audit from $TESTACTS/ssot/<id>.facts once the pre-scanner writes it)."""
+    out = {k: r.get(k) for k in SSOT_RUN_KEYS}
+    rid = r.get("id")
+    rcov = _ssot_cov(r.get("coverage"))
+    if rcov is None and r.get("state") == "running" and isinstance(rid, str) and re.fullmatch("[0-9a-f]{12}", rid):
+        rcov = _ssot_cov(readjson(os.path.join(acts, "ssot", f"{rid}.facts")))
+    out["coverage"] = rcov
+    out["cards"] = [c for c in r["cards"] if isinstance(c, dict)] if isinstance(r.get("cards"), list) else []
+    out["skipped"] = [s for s in r["skipped"] if isinstance(s, dict)] if isinstance(r.get("skipped"), list) else []
+    out["filed"] = {k: v for k, v in r["filed"].items() if isinstance(k, str) and isinstance(v, str)} if isinstance(r.get("filed"), dict) else {}
+    return out
+
+
+def ssotpart(f):
+    """healssnap's ssot: {run, coverage, open, dismissed, filed} from $TESTACTS/ssot/findings.json and ssot-audit
+    action records. Missing or malformed files yield a clean empty payload."""
+    acts = os.path.join(f.st, "testactions")
+    recs = markdead([x for x in actrecords(acts, strict=False) if x.get("action") == "ssot-audit"])
+    card_ns = {}
+    for r in recs:
+        rid = r.get("id")
+        if isinstance(rid, str) and isinstance(r.get("cards"), list):
+            for c in r["cards"]:
+                if isinstance(c, dict) and isinstance(c.get("pairId"), str) and type(c.get("n")) is int:
+                    card_ns[(rid, c["pairId"])] = c["n"]
+    running = sort_by([r for r in recs if r.get("state") == "running"], lambda r: [r.get("start"), r.get("asked")])
+    queued = sort_by([r for r in recs if r.get("state") == "queued"], lambda r: [r.get("asked"), r.get("start")])
+    ended = sort_by([r for r in recs if r.get("state") not in ("running", "queued")], lambda r: [r.get("end") or r.get("start"), r.get("start"), r.get("asked")])
+    raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
+    store = readjson(os.path.join(acts, "ssot", "findings.json"))
+    store = store if isinstance(store, dict) else {}
+    cov = _ssot_cov(store.get("lastCoverage")) or (_ssot_cov(raw_run.get("coverage")) if raw_run is not None else None)
+    opened, dismissed, filed = [], [], []
+    raw_fs = store.get("findings")
+    for x in raw_fs if isinstance(raw_fs, list) else ():
+        if not (isinstance(x, dict) and isinstance(x.get("pairId"), str)):
+            continue
+        sid = x.get("scanId")
+        cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) else None
+        item = {**x, "cardN": cn} if cn is not None else x
+        st = x.get("status")
+        if st == "Open":
+            opened.append(item)
+        elif st == "Dismissed":
+            dismissed.append(item)
+        elif st in SSOT_FILED_STATES:
+            filed.append(item)
+    return {"run": None if raw_run is None else _ssot_run(raw_run, acts), "coverage": cov,
+            "open": opened, "dismissed": dismissed, "filed": filed}
 
 
 def main(argv):

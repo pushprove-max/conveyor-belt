@@ -245,6 +245,20 @@ testedits() { # <worktree>: its staged change's testedits, a JSON list (empty wh
   done < <(jq -j '.[] | . + "\u0000"' <<<"$n")
   jq -sc '.' <<<"$out"
 }
+# Formats testedits() JSON on stdin into one bounded advisory line (<= 175 bytes including the leading blank line
+# reviewseen() prepends). Includes only read == true entries; emits nothing unless at least one of the 5 counters is
+# > 0; aggregates the 5 counters in fixed order capped at 999+ with no paths, snippets, test names, or issue text.
+testeditsfmt() {
+  jq -rs '
+    if length == 1 and (.[0] | type) == "array" then .[0] else error("expected testedits array") end
+    | map(select(type == "object" and .read == true))
+    | def sum($k): map(.[$k] | select(type == "number" and . > 0)) | add // 0 | floor;
+      def cap: if . > 999 then "999+" else tostring end;
+      [sum("removedAsserts"), sum("changedExpected"), sum("skipsAdded"), sum("timeoutsRaised"), sum("casesDeleted")]
+    | if (add // 0) == 0 then empty
+      else "Test edits (clues only). Check for lost coverage in scope. Assertions removed \(.[0] | cap), expected values changed \(.[1] | cap), skips added \(.[2] | cap), timeouts raised \(.[3] | cap), cases deleted \(.[4] | cap)."
+      end'
+}
 # The cheap check for hollow cases (#77), with no model: in each JavaScript or TypeScript test file of main's checkout
 # (HOLLOWFILES), a case (a line that starts `it(` or `test(` with its name, `.only` or `.concurrent` too) is its line
 # after the name and the lines up to the next case, skipped case, describe or hook (a hook is its bare call, such as
