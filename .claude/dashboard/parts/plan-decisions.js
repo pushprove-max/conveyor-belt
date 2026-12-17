@@ -195,18 +195,10 @@
     return Boolean(typeof selectionText === 'string' && selectionText.length > 0);
   }
   function sendChoicesHelp(ready, bad = 0) {
-    const n = Number.isInteger(bad) && bad > 0 ? bad : 0;
-    if (n) return `Cannot send choices while ${n} decision${n === 1 ? '' : 's'} of the plan could not be read.`;
+    if (bad) return `Cannot send choices while ${bad} decision${bad === 1 ? '' : 's'} of the plan could not be read.`;
     return ready
       ? 'Send all picks and notes to the planner for follow-up questions before drafting (paid).'
       : 'Pick every decision first to send all choices to the planner for follow-up questions before drafting.';
-  }
-  // The adjacent decision when stepping by delta (-1 for ArrowLeft, +1 for ArrowRight) from activeId, or null at bounds.
-  function stepDecision(list, activeId, delta) {
-    if (!Array.isArray(list) || list.length < 2 || (delta !== -1 && delta !== 1)) return null;
-    const cur = list.findIndex((d) => obj(d) && d.id === activeId);
-    const at = cur >= 0 ? cur : 0;
-    return list[at + delta] || null;
   }
   // Classify a Plan Decisions shortcut keydown event (after field/overlay guards): pick option A-H or step -1/+1, else null.
   function decisionKeyAction(e) {
@@ -385,17 +377,17 @@ body>* { max-width:100% }
   function footerEl(h, ctx, d, st, list, bad, chosen, api) {
     const footer = h('div', 'plan-dec-footer'), btns = h('div', 'plan-dec-btns'), sendBox = h('div', 'plan-dec-send');
     const ready = !bad && list.every((x) => x.chosen);
-    const keyHint = h('span', 'board-from plan-key-hint');
-    keyHint.append(
+    const keyHint = window.PLAN_STATE.submitHint(h, 'apply note');
+    keyHint.prepend(
       h('kbd', null, 'Alt+1'), '–', h('kbd', null, 'Alt+8'), ' pick · ',
       h('kbd', null, '←'), ' / ', h('kbd', null, '→'), ' switch decision · ',
-      h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' apply note',
     );
     btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')),
       keyHint);
     const sendBtn = api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
     sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
-    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready), '', new Set(), 'why'), sendBtn);
+    sendBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
+    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready, bad), '', new Set(), 'why'), sendBtn);
     footer.append(btns, sendBox);
     return footer;
   }
@@ -436,14 +428,9 @@ body>* { max-width:100% }
       compare.append(table(h, ctx, d, chosen));
       main.append(h('h2', null, 'How They Compare'), compare);
     }
-    const footer = footerEl(h, ctx, d, st, list, bad, chosen, api);
-    const sendBtn = footer?.querySelector?.('#plan-send-choices');
-    if (sendBtn) sendBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
-    const note = bad && footer?.querySelector?.('.plan-dec-send-note');
-    if (note) note.parentNode.replaceChild(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(false, bad), '', new Set(), 'why'), note);
-    main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footer);
+    main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footerEl(h, ctx, d, st, list, bad, chosen, api));
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, reviewSeatUsd, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, stepDecision, decisionKeyAction, previewTheme, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, reviewSeatUsd, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, decisionKeyAction, previewTheme, el };
 })();

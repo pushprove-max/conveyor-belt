@@ -531,8 +531,8 @@
     }
     const p = planOf(view.repo);
     if (!p) return;
-    const D = window.PLAN_DEC, dr = draftOf(view.repo);
-    const target = D.stepDecision(D.decisionsOf(p).list, D.stateOf(dr, p.id).active, act.delta);
+    const D = window.PLAN_DEC, list = D.decisionsOf(p).list, cur = D.activeOf(D.stateOf(draftOf(view.repo), p.id), list);
+    const target = act.delta < 0 ? D.prevOf(list, cur) : D.nextOf(list, cur);
     if (!target) return;
     e.preventDefault();
     goDecision(target.id);

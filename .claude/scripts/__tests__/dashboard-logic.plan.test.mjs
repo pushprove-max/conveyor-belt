@@ -1068,9 +1068,9 @@ test('planShowLocalPicker and planSameSeat hide duplicate pickers and matching s
 
 // Bug it catches (#3611): Plan keyboard helpers misclassified modified/composing Enter or Arrow keys, failed to map
 // Alt+1..Alt+8 by layout-independent e.code, or wrapped/crashed when stepping decisions at bounds or with stale/empty lists.
-test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: classify shortcuts and clamp decision steps', () => {
+test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / activeOf / prevOf / nextOf: classify shortcuts and clamp decision steps', () => {
   const { isSubmitKey } = ctx.window.PLAN_STATE;
-  const { decisionKeyAction, stepDecision } = rvCtx.window.PLAN_DEC;
+  const { decisionKeyAction, activeOf, prevOf, nextOf } = rvCtx.window.PLAN_DEC;
 
   assert.equal(isSubmitKey({ key: 'Enter', metaKey: true }), true);
   assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true }), true);
@@ -1098,18 +1098,17 @@ test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: clas
   assert.equal(decisionKeyAction(null), null);
 
   const list = [{ id: 'D-01' }, { id: 'D-02' }, { id: 'D-03' }];
-  assert.equal(stepDecision(list, 'D-01', -1), null, 'clamps before first decision');
-  assert.equal(stepDecision(list, 'D-01', 1).id, 'D-02');
-  assert.equal(stepDecision(list, 'D-02', -1).id, 'D-01');
-  assert.equal(stepDecision(list, 'D-02', 1).id, 'D-03');
-  assert.equal(stepDecision(list, 'D-03', 1), null, 'clamps past last decision');
-  assert.equal(stepDecision(list, '', 1).id, 'D-02', 'empty activeId defaults to first decision');
-  assert.equal(stepDecision(list, 'stale', 1).id, 'D-02', 'stale activeId defaults to first decision');
-  assert.equal(stepDecision(list, 'stale', -1), null);
-  assert.equal(stepDecision([{ id: 'D-01' }], 'D-01', 1), null, 'single decision does not step');
-  assert.equal(stepDecision([], 'D-01', 1), null);
-  assert.equal(stepDecision(null, 'D-01', 1), null);
-  assert.equal(stepDecision(list, 'D-01', 0), null);
+  const step = (items, active, delta) => (delta < 0 ? prevOf : nextOf)(items, activeOf({ active }, items));
+  assert.equal(step(list, 'D-01', -1), undefined, 'clamps before first decision');
+  assert.equal(step(list, 'D-01', 1).id, 'D-02');
+  assert.equal(step(list, 'D-02', -1).id, 'D-01');
+  assert.equal(step(list, 'D-02', 1).id, 'D-03');
+  assert.equal(step(list, 'D-03', 1), undefined, 'clamps past last decision');
+  assert.equal(step(list, '', 1).id, 'D-02', 'empty activeId defaults to first decision');
+  assert.equal(step(list, 'stale', 1).id, 'D-02', 'stale activeId defaults to first decision');
+  assert.equal(step(list, 'stale', -1), undefined);
+  assert.equal(step([{ id: 'D-01' }], 'D-01', 1), undefined, 'single decision does not step');
+  assert.equal(step([], 'D-01', 1), undefined);
 });
 
 // Bug it catches (#3610): start/chat/draft runs lacked a pure activity formatter and event-list builder, and
