@@ -709,9 +709,11 @@ These do not change:
   `release-prep` runs on its draft of the release notes are also as before.
 
 When the setting lists a file, the card rules and the review also ask for fewer new tests. This applies only when
-the rule Skip the Test step is off, as then the Test step runs the Spine, and `pipelineFiles` names a core path.
-When the rule is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed
-behaviour, as with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
+the rule Skip the Test step is off and `pipelineFiles` names a core path. Even with Skip the Test step off, setting **Test step** to **Off with 1 card** (`teststep=solo`) can still skip
+the Test step. When an ordinary card runs alone while Cards at once is one (and **Only the Test step runs tests**
+was off when it started), Conveyor skips that card's own tests, including the Spine. When Skip the Test
+step is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed behaviour, as
+with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file with the line
 `Core: yes`. The line must be one of the first 10 lines of the file, with no other text on it. An area rule file
 without the line is not core, whatever its words say. A project with no `areas` has only `pipelineFiles` as its core.
@@ -744,7 +746,8 @@ Use this setup for a new project, and for a project that moves from a large test
    Each release runs it with every other test file.
 3. Keep the control rule `rules.nightly` off ([The control record](#the-control-record)). It is off at first. Turn
    it on only when you also want `serve` to run the whole test on main (`test.main`) by itself. While the rule is
-   on, `test.mainAt` sets the time of day of its daily run. Without `test.mainAt`, it can run once an hour.
+   on, `test.mainAt` sets the earliest time of day for its daily run, which starts once main has a new commit.
+   Without `test.mainAt`, it can run at most once an hour.
 
 ##### A project with an existing test suite
 
@@ -1004,11 +1007,12 @@ session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
 never more. A build that ends with exit 0, zero output tokens, no reply and no change counts as a model API failure, so
-Conveyor retries it that way and does not resume it. Any other build that exits 0 with no reply and no change (and has a
-session to resume) is resumed one time only, with that same amount. If the resumed build also ends with no reply and no
-change, the card is blocked. A main-red fix card is the exception: its
+Conveyor retries it that way and does not resume it. Any other build that exits 0 with no reply and no change is
+resumed one time only when its output identifies a session to resume (a session ID with a model response or item).
+The resumed build gets that amount less what the earlier tries spent, never more. If Conveyor cannot resume it, or
+if the resumed build also ends with no reply and no change, the card is blocked. A main-red fix card is the exception: its
 cases run again on main, and when they all pass and main did not move while they ran, the card closes as not needed. When the earlier tries left
-less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
+less than one cent of that amount, Conveyor does not try again or resume: the card is blocked, and the reason says
 `its tries spent all that its dollar limit left`. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
 not known and the limits are not checked: the session starts, and the log of the loop says so. The dollars a Claude Code
@@ -1404,8 +1408,9 @@ An entry has `run` or `size`, not both.
 
 `lint.policy` is a list of git pathspecs of the files that are lint policy, for example the config files of your
 linters. The `lint` field itself is always lint policy. With the rule Lint check on, a card that changes lint policy
-stops for your yes after its review. It does not stop when its issue names that file, or when you landed its branch
-with `conveyor.sh land-branch <branch> --lint-policy yes` ([Lint](cards.md#lint)). Conveyor reads `lint.policy` from
+stops for your yes after its review. It does not stop when its issue names that file, or for policy files that the
+branch changed when you ran `conveyor.sh land-branch <branch> --lint-policy yes` ([Lint](cards.md#lint)). A policy
+file that a fix round adds still stops the card. Conveyor reads `lint.policy` from
 the pack of your main checkout, not from the card's change.
 
 Git matches the pathspecs. A `*` also matches a `/`, and `:(exclude)<pathspec>` leaves files out.
@@ -2317,8 +2322,8 @@ is a model and an effort. A seat you do not set uses the project's.
   that `models.allowed` lists for that seat: the builder's models for the builder, the review's models for the reviewer
   and the judge. The review's models also include the Codex models that Codex reports, when `models.allowed` is not set or
   its `codex` list has a model in it. Conveyor refuses any other model and names the allowed ones. The effort is one that the
-  model's CLI takes. With no effort, the seat uses the project's effort, or `medium` when the model's CLI does not
-  take that effort.
+  model's CLI takes. With no effort, an OpenCode builder runs with no variant. Any other seat uses the project's
+  effort, or `medium` (no effort on Antigravity) when the model's CLI does not take that effort.
 - `conveyor.sh control card <issue> <seat> clear` clears one seat. `conveyor.sh control card <issue> clear` clears
   all three.
 - `conveyor.sh control card <issue> pick` asks the project's judge one time to choose the three seats for the issue.
@@ -2447,7 +2452,9 @@ is still a hit. The repository's visibility on GitHub decides what a hit does: `
 internal repository. The pack's `privacy.mode` is not read. Conveyor keeps the visibility in the state folder's `privacy-visibility.json` and reads GitHub again at most once
 an hour. When GitHub does not answer, the kept visibility stays in use. In a public repository, or when Conveyor has
 no visibility kept and GitHub does not answer, a hit posts nothing, and the state folder's `privacy` folder keeps the
-text. In a private repository, Conveyor does not run the check, and it posts the text with no warning. A write gets the check of a public repository when
+text. In a private repository, Conveyor does not run the check, and it posts the text with no warning. Filing a note
+from the Board's Plugin problems pane is an exception: the Board always runs the privacy check first, even in a
+private repository, and files nothing on a hit. A write gets the check of a public repository when
 Conveyor cannot show that it goes to the project's own repository: `--repo`, `-R`, `GH_REPO` or an `api` path
 `repos/<owner>/<name>` names another repository, an argument is a URL of another repository, an `api` path names no
 repository (such as `graphql`), `GH_HOST` names a host other than `github.com`, or the write has an option that
