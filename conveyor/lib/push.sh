@@ -40,8 +40,60 @@ depsmissing() { # <worktree>
   done < <(depdirs "$MAIN")
   [ -z "$m" ] || printf '%s\n' "$m"
 }
+# The missing dependency folders of <worktree> (depsmissing()) that <test output> points to, joined by ", ".
+# Empty when <worktree> misses none, <test output> is missing or empty, or <test output> shows no missing-dependency
+# evidence (an ordinary assertion failure in a repo with an unrelated ignored dependency folder is not a setup block).
+# Explicit missing-path references take precedence; else generic loader, module, binary or ENOENT evidence blames the
+# missing folders whose parent directory appears in <test output>, or all of depsmissing() when none does.
+depsblame() { # <worktree> <test output>
+  local m
+  m=$(depsmissing "$1")
+  [ -n "$m" ] && [ -n "${2:-}" ] && [ -s "$2" ] || return 0
+  tr -d '\000\r' < "$2" 2>/dev/null | DEPS_MISSING=$m awk '
+    function tok(s, needle, slash,   off, p, b, a) {
+      off = 1
+      while ((p = index(substr(s, off), needle)) > 0) {
+        p = off + p - 1
+        b = (p > 1 ? substr(s, p - 1, 1) : "")
+        a = substr(s, p + length(needle), 1)
+        if (b !~ /[A-Za-z0-9_.-]/ && a !~ /[A-Za-z0-9_.-]/ && (!slash || b == "/" || a == "/")) return 1
+        off = p + 1
+      }
+      return 0
+    }
+    BEGIN {
+      m = ENVIRON["DEPS_MISSING"]
+      n = split(m, paths, ", ")
+      for (i = 1; i <= n; i++) {
+        pslash[i] = (index(paths[i], "/") == 0)
+        if (!pslash[i]) {
+          d = paths[i]; sub(/\/[^\/]+$/, "", d)
+          par[i] = d
+          dslash[i] = (index(d, "/") == 0)
+        }
+      }
+      gen = 0
+    }
+    {
+      gsub(/\033\[[0-9;]*m/, "")
+      for (i = 1; i <= n; i++) {
+        if (!hitp[i] && tok($0, paths[i], pslash[i])) hitp[i] = 1
+        if (!hitd[i] && par[i] != "" && tok($0, par[i], dslash[i])) hitd[i] = 1
+      }
+      if (!gen && ($0 ~ /([Cc]annot find (module|package)|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|[Ff]ailed to resolve import|[Cc]annot resolve|[Cc]an'\''t resolve|command not found|(^|[[:space:]\/])sh: ([0-9]+: )?[^:]+: not found$|(^|[^A-Za-z0-9_])ENOENT([^A-Za-z0-9_]|$)|LoadError|cannot load such file|no required module provides package)/)) gen = 1
+    }
+    END {
+      out = ""
+      for (i = 1; i <= n; i++) if (hitp[i]) out = (out == "" ? paths[i] : out ", " paths[i])
+      if (out != "") { print out; exit }
+      if (!gen) exit
+      for (i = 1; i <= n; i++) if (hitd[i]) out = (out == "" ? paths[i] : out ", " paths[i])
+      print (out != "" ? out : m)
+    }
+  '
+}
 # The blocked reason of a card whose tests failed in a worktree that lacks some of main's dependency folders.
-depsreason() { # <the folders, from depsmissing>
+depsreason() { # <the folders, from depsmissing or depsblame>
   echo "tests: $1 $([[ $1 == *", "* ]] && echo are || echo is) missing in the card's worktree; add $([[ $1 == *", "* ]] && echo them || echo it) to linkFromMain or set worktree.setup"
 }
 

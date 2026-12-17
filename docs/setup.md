@@ -677,9 +677,10 @@ load, pressure or free memory. `conveyor.sh doctor` warns when the host file sti
 ## Troubleshooting
 
 A card is blocked with `tests: node_modules is missing in the card's worktree; add it to linkFromMain or set
-worktree.setup`: your checkout has that dependency folder, and the card's worktree does not. Add the folder to the
-pack's `linkFromMain`, or set `worktree.setup` to the command that installs it ([Configuration](configuration.md#the-pack)).
-`conveyor.sh doctor` makes a test worktree and names each folder that is missing there, with the same fix.
+worktree.setup`: your checkout has that dependency folder, the card's worktree does not, and the failed test output
+points to a missing dependency or that folder. Add the folder to the pack's `linkFromMain`, or set `worktree.setup` to
+the command that installs it ([Configuration](configuration.md#the-pack)). `conveyor.sh doctor` makes a test worktree
+and names each folder that is missing there, with the same fix.
 
 Pick for me, the split check or the release notes draft fails with `the judge sent back an empty answer (exit 0, 2
 turns)` (or names the builder or the reviewer): that seat's Claude Code ended its call with no answer and no error.
