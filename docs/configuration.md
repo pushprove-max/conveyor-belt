@@ -1796,7 +1796,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
   `rules.healbatch` reads as off. When it is on, the loop files one Self-heals batch card for each area of the
-  self-heals list that has ready entries that are not harm batch entries and no open Self-heals batch card. The card
+  self-heals list that has ready entries that are not harm batch entries and no open card holding one of those entries
+  for that area (a card filed by hand with harm batch entries alone does not block it). The card
   holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
   off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,

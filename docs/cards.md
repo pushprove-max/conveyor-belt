@@ -190,8 +190,10 @@ then each area rule file that the issue's paths match. The line `Conveyor card <
 rules, then the issue and the rest of the brief. Each review gets this prompt. Builds, fixes and rebuilds get it
 unless you choose the lean build start (below). The rules come first because the
 Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
-prompt start up to the first area rule file. Cards with the lean build start have no area rule file, so they share the
-same prompt start up to the line `Conveyor card`. A new session reads the shared rules from the cache and does not
+prompt start up to the first area rule file when they have the same setting of the rule Only the Test step runs tests.
+Cards with the lean build start have no area rule file, so with the same setting of that rule they share the same prompt
+start up to the line `Conveyor card`. When that rule changes, the test-run paragraph in the rules changes before that
+line. A new session reads the shared rules from the cache and does not
 write them to it again. A fix that continues its session from the cache gets only its new part, not the
 card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
 so reviews of cards with the same rules also share the same prompt start up to the end of the rules.
@@ -297,9 +299,9 @@ exception: it still lands with no new review.
 chips that are in one page only or in a different order. It runs the mockup's scripts in a separate `node` process
 that cannot read your files, write a file, start a program or see your environment. That process can still reach the
 network. It loads no file that the mockup names: when the mockup has a `<script src>`, the output ends with
-`note: the mockup's <script src> files did not load`. A control that such a file draws is not in the mockup's list.
-Compare those controls with the mockup's lines. With `--inert`, no script of either page runs, and the output ends
-with `note: the mockup's scripts did not run` when the mockup has a script.
+`note: the mockup's <script src> files did not load; a control they draw is not in the mockup's list: compare it with the mockup's source`.
+With `--inert`, no script of either page runs. When the mockup has a script or an event attribute, the output ends with
+`note: the mockup's scripts did not run; a control they draw is not in the mockup's list: compare it with the mockup's source`.
 
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query. For an
@@ -435,11 +437,14 @@ script such as `python3 - <<EOF` that opens the file for write. The guard refuse
 session to use the Edit tool, with `replace_all` for the same text many times in one file. Markdown files and files
 under /tmp are allowed. The Edit tool writes text only, so a session writes an image file (.png, .jpg, .jpeg, .gif or
 .webp) with a plain `cp <image>... <folder>/`. The `cp` must be the only command in the call, with no option but
-`-t`. Each source is an image file name with no space or quote, or a glob with no quote such as `out/*.png` or
-`out/page-*.png`. The target is a folder that exists, or one image file name. When the folder does not exist yet,
-make it first with `mkdir -p` in a call of its own. The guard refuses a `mv` of images, a copy joined to another
-command and a copy with another option, and its message names the form that passes. The copy replaces a link at the
-target and does not write through it. A `node --test` call with no heap flag runs with `--max-old-space-size=4096`
+`-t` or `--target-directory`. Each source is an image file name with no space or quote, or a glob with no quote such as
+`out/*.png` or `out/page-*.png`. The target is a folder that exists, or one image file name. When the folder does not
+exist yet, make it first with `mkdir -p` in a call of its own. The guard refuses a `mv` of images, a copy joined to
+another command and a copy with another option, and its message names the form that passes. The copy replaces an
+existing image or a link at the target and does not write through a link. In a Codex session, the guard makes the copy
+itself inside the folders that the Codex sandbox may write, then refuses the `cp` and tells the session that the copy
+is done. A Codex sandbox that may not write copies nothing. A `node --test` call with no heap flag runs with
+`--max-old-space-size=4096`
 added, when it is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped
 call in other cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
 4096, and a call that names no test file. The heap warning suggests npm scripts only if the project has
@@ -1128,8 +1133,8 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   and none comes back after its fix. A P0 or P1 `docs drift` finding does not count here: it goes to the docs list. The card gets no fix session for them: it goes to its tests and lands, and each
   `harm` finding becomes a follow-up card, unless a follow-up card, a pipeline file or `rules.p2followups=batch` sends
   it to the self-heals list (Harm or self-heals and Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
-  review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
-  it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
+  review with a P0 or P1 other than `docs drift`, or with a finding that comes back, does not end the loop this way: the
+  reasons above apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up. A fix round also follows for a finding in the card's
   own change that gets its one fix round at the first review (Harm or self-heals, below). A review with a `harm` P2 finding also gets
   one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
@@ -1193,8 +1198,9 @@ after `tunables.reviewPause`. When it stops a second time, the card is blocked w
 twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
 start, and these limits do not apply to it.
 
-Between its steps, before each review and in the proof check of a speed card, a card runs `git add -A` and `git
-write-tree` in its worktree. Each of these git calls has the pack's `tunables.stuck` as its time limit. A call that
+Between its steps, before each review and in the proof check of a speed card, a card runs `git add -A`,
+`git write-tree` and `git diff --cached --quiet` in its worktree. Each of these git calls has the pack's
+`tunables.stuck` as its time limit. A call that
 does not end in that time is stopped, and the card is blocked with a reason that names the call and the limit, for
 example "fix: git write-tree did not end in", the seconds, and "so the engine stopped it". The engine runs no more git
 in that worktree, so the card's work stays in its worktree. When the card's landing kept its reviewed change as a patch
@@ -1381,8 +1387,9 @@ do not have to release it. The loop also takes a `cleanup` entry that went on th
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 With the rule `rules.healbatch` on (`conveyor.sh control rules healbatch=on`), the loop also files the other
 entries: at a turn that has a free slot, it files one Self-heals batch card for each area that has ready entries that
-are not harm entries and no open Self-heals batch card. The card holds up to `rules.batchsize` (10 at first) of these entries, and it goes to the
-queue. The rule is off at first.
+are not harm batch entries and no open card holding one of those entries for that area (a card filed by hand with harm
+batch entries alone does not block it). The card holds up to `rules.batchsize` (10 at first) of these entries, and it
+goes to the queue. The rule is off at first.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
@@ -1654,8 +1661,9 @@ file's path, sentence, exit and seconds, and whether all passed. The full output
 `hidden/<issue>/runs/<card>.log` in the state folder. When the step cannot write that output, the card stops and
 nothing lands. A hidden file that fails is a failure of the Test step, with the
 same fix rounds and the same limit. When a fix round leaves the change as it was and the same file fails the same way
-on the same `main`, the card stops at once, as it does for its own tests. A file that `put` replaced is a new file
-here, and it gets the next fix round. The fix session gets only the line "A hidden
+on the same `main`, the card stops at once, as it does for its own tests. A file that `put` replaced with different
+bytes is a new file here, and it gets the next fix round. A `put` that keeps the same file bytes, such as changing
+only `--says`, keeps the same failure signature, so the card still stops. The fix session gets only the line "A hidden
 test failed. It checks: " and the sentence stored with the file: no file name, no test name and no output. The step
 runs each file as it was when the step started, with its own sentence, even when a `put` replaces it during the run.
 An issue with no hidden file sees no change.
@@ -1670,8 +1678,9 @@ its test line and in `hidden/<issue>/runs/<card>.log`, under the number of the i
 Hidden files are a pilot and not a security boundary. Conveyor does not stop the builder from reading the state
 folder, so a builder that looks for the files can find them. The pilot does not block that read: it only marks it.
 After each build or fix session, Conveyor searches the session's output for `hidden/<issue>/`. When it finds that
-text, the `hidden` record of the next Test step has `seen: true`. When the card is blocked before that step and
-had a hidden run before, its `blocked` line gets the card's last `hidden` record with `seen: true`. At landing, Conveyor compares the `git patch-id` of
+text, the `hidden` record of the next Test step has `seen: true`. When the card is blocked before that step and its
+last hidden run did not already record `seen: true`, its `blocked` line gets that `hidden` record with `seen: true`.
+When the last hidden run already recorded `seen: true`, the `blocked` line has no `hidden` field. At landing, Conveyor compares the `git patch-id` of
 the change that lands with the `patchId` of the card's last hidden run. When they differ, the `landed` line gets
 `landedDiffers: true`. A rebase onto a newer `main` that leaves the change as it was keeps the same patch-id. The
 Board shows each run in the Card Inspector's Tests row as a **Hidden tests** pill
@@ -1783,9 +1792,9 @@ When main moved after a card's tests passed, and the change that passed still ap
 landing turn. It takes the landing turn, and its change goes onto main (a `fit` line). Its lint, its product checks and
 the project's checks (`test.checkCommand`) run there while it holds the turn. Then it lands in that turn, with no
 `refused` line and no second test run. Other cards wait for the turn. While those checks run, the card counts against
-the card cap. When the cap is full, the checks start only when there is room. When those checks run for more than 120
-seconds, or there is no room in that time, the card gives the turn back. It gets a `refused` line with the reason
-`stale` and runs its checks again outside the turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
+the card cap. When the cap is full, the checks start only when there is room. Waiting for room and running the checks
+share one 120-second timer. When both together run past 120 seconds, the card gives the turn back. It gets a `refused`
+line with the reason `stale` and runs its checks again outside the turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
 line. A card whose change is not the one that passed its tests gets the `stale` line, and its tests run again. When its
 change on main would be another change (main holds some of its lines already), the card goes to the path for a
 conflict, and its tests run again.

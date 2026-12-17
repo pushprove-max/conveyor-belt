@@ -1482,8 +1482,8 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # session, failclass() above). BLOCKFILING, when set, gives the line filing: the card landed, and its filing after the
 # landing failed (landfile(), lib/cardland.sh), so a pushed line after it does not hide it on the Board (jq/rows.jq).
 # A failed session that was resumed (session1()) gives the line resumed. A card whose session named the store of its
-# hidden test files after its last Test step gives the line hidden, that step's record with seen true (hiddenblocked(),
-# lib/hidden.sh), so the mark stays when the card blocks before another Test step. Called in card(), the
+# hidden test files after its last Test step gives the line hidden, that step's record with seen true, when that record
+# did not already have seen true (hiddenblocked(), lib/hidden.sh), so the mark stays when the card blocks before another Test step. Called in card(), the
 # line's waitSec is the seconds the card waited on other cards, for main to change and for the machine hold or the
 # repair lane (card()'s waitsec and mainsec),
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
@@ -1593,7 +1593,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   done
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .bugproved, .covered, .outside, .effects, .stabilised, .assumed]"; }
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced; its .out.unpriced goes here, once for each branch below.
-  sp=$(blockspent "$3") || sp=null; rm -f "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
+  sp=$(blockspent "$3") || sp=null; rm -f "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step and the last hidden record did not already have seen true (lib/hidden.sh)
   reading fresh >/dev/null 2>&1
   # The tail comes on stdin: it can be more than one argument can hold. The line is on disk (RECSYNC: a failed sync ends this process in record(), the worktree kept) before the worktree goes, as the kept patch and base are (stdb sync, above): bug, a power cut kept the removal and lost the line or the kept work.
   RECSYNC=1 record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" --argjson hb "$hb" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)

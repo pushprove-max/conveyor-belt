@@ -98,7 +98,7 @@ hiddenbegin() { # <card> <issue number> <issue json>
 # Board's Hidden tests pill; seen: hiddenseen() marked the card). Exit 1 when a file failed: HIDDENFAIL is then a line
 # HIDDENFIXLINE<says> for each failed file, and HIDDENSIG the failures for testsig() (lib/attempts.sh): {files: [{file:
 # <path>, fail: "exit <rc>", output: "<the stored file's sha256> <the sha256 of its output>"}]}, so a file that put
-# replaced is a new failure, whatever it prints. Exit 2 when the list is refused (hiddenentries()), the worktree could
+# replaced with different bytes is a new failure, whatever it prints (changing only --says keeps the same sha256). Exit 2 when the list is refused (hiddenentries()), the worktree could
 # not be made, a path is through a link there, a run gave no result or its output could not be kept in the log:
 # HIDDENWHY says why, with no path and no output.
 hiddentest() { # <card> <issue number> <worktree> <issue json>
