@@ -19,12 +19,47 @@ from .facts import readjson, readtext
 from .jqv import JqError, each, g, isnum, tostring
 
 ENDED = ("landed", "closed", "blocked")
+DEAD_RUN = "its session ended with no record of how: the engine running it was ended"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DEC = json.JSONDecoder(parse_float=Num, parse_int=integer, parse_constant=nonumber)
 
 
 class Bad(ValueError):
     """A value one of the shell's jq programs stops on: the check that reads it fails."""
+
+
+def actrecords(d, skip=None, *, strict=True):
+    """The objects of the test actions' records in the folder d, in the order of the files' names: each .json file not
+    hidden, as `jq -s` reads them; [] when the folder or (with strict) a file does not read. With skip (a file's name,
+    as pssnap() leaves out the store), that file and each link to nothing (the shell's [ -e ]) are left out. With
+    strict=False, unreadable or malformed files are skipped instead of dropping the folder."""
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith(".") and n != skip)
+    except OSError:
+        return []
+    a = []
+    for n in names:
+        if skip is not None and not os.path.exists(os.path.join(d, n)):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
+                a += [v for v in values(fh.read()) if isinstance(v, dict)]
+        except (OSError, Bad):
+            if strict:
+                return []
+    return a
+
+
+def deadpids(a):
+    """The pids of the records of a that say running whose runner is gone (kill0())."""
+    return [x["pid"] for x in a if x.get("state") == "running" and isnum(x.get("pid")) and not procs.kill0(x["pid"])]
+
+
+def markdead(a):
+    """Normalize running test-action records whose runner is gone (deadpids()) to failed with DEAD_RUN."""
+    dead = deadpids(a)
+    return [{**x, "state": "failed", "reason": DEAD_RUN}
+            if x.get("state") == "running" and x.get("pid") in dead and isnum(x.get("pid")) else x for x in a]
 
 
 def values(text, whole=True):

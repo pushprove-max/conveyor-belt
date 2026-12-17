@@ -11,7 +11,7 @@ import sys
 import time
 
 from . import procs, records
-from .acts import Bad, values
+from .acts import Bad, actrecords, deadpids, values
 from .facts import PackError, readtext
 from .jqv import (
     JqError,
@@ -29,7 +29,6 @@ from .jqv import (
 )
 from .parts import branch, git
 from .testhist import fromstart, jsonl, suitetimed
-from .testmap import actrecords, deadpids
 from .tests import globbed, stream
 
 SHA = r"^[0-9a-f]{7,64}$"

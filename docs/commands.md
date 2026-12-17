@@ -708,8 +708,9 @@ Tests:
   (`conveyor/README.md`, Test actions).
 - `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
   Later scans do not propose it again (`conveyor/README.md`, Test actions).
-- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of an SSOT audit that
-  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. It files no card for a
+- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit that
+  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. `--prio` picks the priority
+  label, and `--held` or `--queue` sets whether the new card or issue starts held or queued. It files no card for a
   dismissed, filed, landed or verified finding (`conveyor/README.md`, Test actions).
 - `ssot-audit dismiss <pair id> --why <reason>` sets an SSOT finding to `Dismissed` by its stable pair id with a
   one-line reason. Dismissals survive line shifts.

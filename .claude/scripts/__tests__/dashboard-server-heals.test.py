@@ -7,18 +7,22 @@ tab's Models & AI (heals <step> <model> [<effort>] | default) runs `conveyor.sh 
 page server's fixes of the Board's self-heals findings."""
 import base64
 import gzip
+import importlib
 import io
 import json
 import math
 import os
 import subprocess
+import sys
+import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
-from dashboard_handlers import HM, F, act, calls, fresh_control
+from dashboard_handlers import HM, PW, F, act, calls, fresh_control
 
 ID = 'h671e9b63eaad'  # an entry of the self-heals list, as healsadd() names one
 
@@ -842,6 +846,127 @@ class BoardServer(unittest.TestCase):
             self.assertEqual(dh.get('/bundle/panels.js', self.jar).status, 404)
         plain_idx = dh.get('/index.html', self.jar)
         self.assertEqual((plain_idx.status, plain_idx.text), (200, 'page\n'))
+
+
+class SsotAuditControls(unittest.TestCase):
+    """selfheals.ssot snapshot serialization and POST /control routing, validation, stop enforcement and auth."""
+    RUN = '0123456789ab'
+    PID = 'duplicate-helper:0123456789abcdef'
+
+    def setUp(self):
+        dh.fresh()
+        dh.control_setup()
+        self.ct = dh.login(trust=True, label='ssot-test')[1]
+
+    def ctl(self, body, jar=None, origin=dh.U):
+        self.out = dh.post('/control', body, self.ct if jar is None else jar, origin=origin)
+        return self.out.status
+
+    def ran(self):
+        return dh.read(os.path.join(F, 'conveyor-argv')).split('\0')[:-1]
+
+    def test_ssot_snapshot_serialization_and_malformed_inputs(self):
+        # Bug it catches (#3671): healssnap() omitted selfheals.ssot, crashed on missing/malformed ssot files, or
+        # kept a dead-PID running ssot-audit as running instead of failed.
+        conv = os.path.join(dh.ROOT, 'conveyor')
+        if conv not in sys.path:
+            sys.path.insert(0, conv)
+        heals = importlib.import_module('pylib.snapshot.heals')
+        acts_mod = importlib.import_module('pylib.snapshot.acts')
+        fake_f = lambda st: types.SimpleNamespace(st=st, cards='', main=st, pack='', healsdefault=None, healsfixre=None, healsfixest=None, o={}, get=lambda _k: None)
+        with tempfile.TemporaryDirectory() as st, mock.patch.object(heals, 'areamap', lambda _f: None), mock.patch.object(heals, 'healsmap', lambda _f: None):
+            self.assertEqual(heals.healssnap(fake_f(st))['ssot'], {'run': None, 'coverage': None, 'open': [], 'dismissed': [], 'filed': []})
+            cov = {'scannedFiles': 12, 'skipped': {'vendored': 3}, 'candidateGroupsTotal': 4, 'includedGroups': 2, 'truncated': True, 'truncationReason': 'max_groups'}
+            store = {'version': 1, 'lastCoverage': cov, 'findings': [
+                {'pairId': self.PID, 'status': 'Open', 'scanId': self.RUN, 'summary': 'dup'},
+                {'pairId': 'diverged-contract:1111111111111111', 'status': 'Dismissed', 'dismissReason': 'ok'},
+                {'pairId': 'wrapper-bypass:2222222222222222', 'status': 'Filed', 'filedIssue': 42},
+                {'pairId': 'duplicate-helper:3333333333333333', 'status': 'Verified', 'verifiedSha': 'a' * 40, 'scanId': []},
+                'bad-item', {'pairId': 7, 'status': 'Open'},
+            ]}
+            ta = os.path.join(st, 'testactions')
+            dh.write(os.path.join(ta, 'ssot', 'findings.json'), json.dumps(store))
+            done_rec = {'id': self.RUN, 'action': 'ssot-audit', 'state': 'done', 'start': '2026-12-17T10:00:00Z',
+                        'end': '2026-12-17T10:01:00Z', 'commit': 'a' * 40, 'cards': [{'n': 2, 'pairId': self.PID, 'title': 'T'}], 'filed': {'1': '#42'}}
+            dh.write(os.path.join(ta, f'{self.RUN}.json'), json.dumps(done_rec))
+            dh.write(os.path.join(ta, 'ffffffffffff.json'), '{broken json')
+            snap = heals.healssnap(fake_f(st))['ssot']
+            self.assertEqual((snap['run']['id'], snap['run']['state'], snap['coverage'], len(snap['open']), snap['open'][0]['cardN'], len(snap['dismissed']), len(snap['filed'])),
+                             (self.RUN, 'done', cov, 1, 2, 1, 2))
+            # Dead PID on a running audit normalizes to failed; malformed findings.json yields empty lists cleanly.
+            dead = subprocess.Popen(['true'])
+            dead.wait()
+            dh.write(os.path.join(ta, 'bbbbbbbbbbbb.json'), json.dumps({'id': 'bbbbbbbbbbbb', 'action': 'ssot-audit', 'state': 'running', 'start': '2026-12-17T11:00:00Z', 'pid': dead.pid}))
+            dh.write(os.path.join(ta, 'ssot', 'findings.json'), '{not-json')
+            bad = heals.healssnap(fake_f(st))['ssot']
+            self.assertEqual((bad['run']['id'], bad['run']['state'], bad['run']['reason'], bad['open'], bad['dismissed'], bad['filed']),
+                             ('bbbbbbbbbbbb', 'failed', acts_mod.DEAD_RUN, [], [], []))
+
+    def test_ssot_valid_control_routing(self):
+        # Bug it catches (#3671): valid ssot-audit, ssot-audit-stop, ssot-dismiss, ssot-restore, or NUL-delimited
+        # ssot-file payloads (including edited title/body, priority, and held/queue flags) refused or misrouted.
+        body_ml = "Line one with 'quotes'\n## Done when\n- Consolidated"
+        cases = (
+            (act('ssot-audit'), ['testaction', 'ssot-audit']),
+            (act('ssot-audit', '--area', 'conveyor/lib', '--model', 'claude:claude-opus-5-5:high'),
+             ['testaction', 'ssot-audit', '--area', 'conveyor/lib', '--model', 'claude:claude-opus-5-5:high']),
+            (act('ssot-audit-stop', self.RUN), ['testaction', 'ssot-audit', 'stop', self.RUN]),
+            (act('ssot-dismiss', self.PID, '--why', 'Intentional parallel'), ['ssot-audit', 'dismiss', self.PID, '--why', 'Intentional parallel']),
+            (act('ssot-restore', self.PID), ['ssot-audit', 'restore', self.PID]),
+            (act('ssot-file', self.RUN, '--cards', '1,2', '--prio', 'P1', '--held', '--edit', '1', 'Consolidate helpers', body_ml),
+             ['ssot-audit', 'file', self.RUN, '--cards', '1,2', '--prio', 'P1', '--held', '--edit', '1', 'Consolidate helpers', body_ml]),
+            (act('ssot-file', self.RUN, '--queue', '--prio', 'P3'), ['ssot-audit', 'file', self.RUN, '--queue', '--prio', 'P3']),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'), self.out)
+
+    def test_ssot_invalid_args_and_stop_bypass_refused(self):
+        # Bug it catches (#3671): malformed ssot-* args, over-limit title/body, conflicting --held/--queue, bad --prio,
+        # missing/bad stop run ID, or `testaction ssot-audit [stop]` bypasses reaching the host instead of returning 400.
+        bad = [
+            act('ssot-audit', '--area', '../etc'), act('ssot-audit', '--area', 'a', '--area', 'b'),
+            act('ssot-audit', '--model', 'claude:opus'), act('ssot-audit', '--since', '30d'),
+            act('ssot-audit', 'stop', self.RUN), act('ssot-audit-stop'), act('ssot-audit-stop', 'short'),
+            act('ssot-audit-stop', 'ZZZZZZZZZZZZ'), act('ssot-audit-stop', self.RUN, 'extra'),
+            act('testaction', 'ssot-audit'), act('testaction', 'ssot-audit', 'stop', self.RUN),
+            act('ssot-dismiss', 'bad-id', '--why', 'ok'), act('ssot-dismiss', self.PID, '--why', ''),
+            act('ssot-dismiss', self.PID, '--why', 'two\nlines'), act('ssot-dismiss', self.PID, '--why', 'x' * 301),
+            act('ssot-dismiss', self.PID, '--reason', 'ok'), act('ssot-restore'), act('ssot-restore', 'bad:0123456789abcdef'),
+            act('ssot-restore', self.PID, 'extra'), act('ssot-file'), act('ssot-file', 'not-hex'),
+            act('ssot-file', self.RUN, '--held', '--queue'), act('ssot-file', self.RUN, '--held', '--held'),
+            act('ssot-file', self.RUN, '--prio', 'P4'), act('ssot-file', self.RUN, '--prio', 'P1', '--prio', 'P2'),
+            act('ssot-file', self.RUN, '--edit', '1', 't' * (dh.ds.TEST_ISSUE_TITLE + 1), 'body'),
+            act('ssot-file', self.RUN, '--edit', '1', 'Title', 'b' * (dh.ds.TEST_ISSUE_BODY + 1)),
+            act('ssot-file', self.RUN, '--edit', '1', 'Title', 'bad\x1bctrl'), act('ssot-unknown'),
+        ]
+        for b in bad:
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((self.ctl(b), calls()), (400, ''), f'{b} -> {self.out!r}')
+        # Payload over SSOT_FILE_BODY (each edit within title/body char limits) refused with 413.
+        edits = [x for i in range(1, 18) for x in ('--edit', str(i), '€' * 200, '€' * 2500)]
+        over = act('ssot-file', self.RUN, *edits)
+        self.assertGreater(len(json.dumps(over, separators=(',', ':'), ensure_ascii=False).encode()), dh.ds.SSOT_FILE_BODY)
+        fresh_control()
+        self.assertEqual((self.ctl(over), calls()), (413, ''), self.out)
+
+    def test_ssot_auth_enforcement(self):
+        # Bug it catches (#3671): unauthenticated (401), non-admin member (403), or cross-origin (403) callers running
+        # any ssot-* control action.
+        self.assertIsNone(dh.cli_add('quinn', PW))
+        member = dh.login(trust=True, label='ssot-member', user='quinn')[1]
+        bodies = (act('ssot-audit'), act('ssot-audit-stop', self.RUN), act('ssot-dismiss', self.PID, '--why', 'ok'),
+                  act('ssot-restore', self.PID), act('ssot-file', self.RUN))
+        for b in bodies:
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((dh.post('/control', b, None).status, calls()), (401, ''), b)
+                self.assertEqual((self.ctl(b, member), calls()), (403, ''), b)
+                self.assertIn('only an admin', self.out.text)
+        fresh_control()
+        self.assertEqual((self.ctl(act('ssot-audit'), origin='https://evil.example'), calls()), (403, ''))
 
 
 if __name__ == '__main__':

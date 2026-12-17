@@ -65,6 +65,18 @@ def alive(pid, start):
     return bool(start) and started(pid) == start and state(pid) != "Z"
 
 
+def kill0(p):
+    """kill -0 <p> of a pid as jq prints it: the process is there and may be signalled (a number jq prints with a
+    point, or too large, is no pid kill takes)."""
+    if not isinstance(p, int) or isinstance(p, bool):
+        return False
+    try:
+        os.kill(p, 0)
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
 def stopped(pid):
     """p_stopped: held by a stop signal (state T)."""
     return state(pid) == "T"

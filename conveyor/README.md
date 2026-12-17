@@ -3424,8 +3424,9 @@ byte-for-byte against pinned-commit git blobs, reject overlapping spans, require
 and unreviewed findings never enter card build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT
 audit and refuses any other action.
 
-`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a done SSOT
-audit through `spfile()` (diverged first, then bypass, then exact copy), refuses findings that are `Dismissed`, `Filed`,
+`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
+audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
+starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
 `Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed

@@ -6,29 +6,18 @@ import fcntl
 import os
 import subprocess
 
-from .acts import Bad, values
+from .acts import Bad, actrecords, markdead, values
 from .facts import PackError, readtext
 from .heals import mapsources
 from .jqv import JqError, each, g, group_by, isnum, jlen, jround, sort_by, unique
 from .parts import git
+from .procs import kill0
 from .testhist import suitewhole
 
 STOPPED = "its run stopped before it ended"
 # testacts(): the newest records listed whole (TATEXT_SHOWN, with each older one queued or running), the end of each
 # text (TATEXT_MAX) and the debug rounds of a file kept listed (TADEBUGKEPT), lib/testaction.sh.
 SHOWN, TEXTMAX, DEBUGKEPT = 20, 16000, 5
-
-
-def kill0(p):
-    """kill -0 <p> of a pid as jq prints it: the process is there and may be signalled (a number jq prints with a
-    point, or too large, is no pid kill takes)."""
-    if not isinstance(p, int) or isinstance(p, bool):
-        return False
-    try:
-        os.kill(p, 0)
-    except (OSError, OverflowError):
-        return False
-    return True
 
 
 def first(path):
@@ -194,38 +183,10 @@ def mapboard(f, tool=None):
         return None
 
 
-def actrecords(d, skip=None):
-    """The objects of the test actions' records in the folder d, in the order of the files' names: each .json file not
-    hidden, as `jq -s` reads them; [] when the folder or a file does not read. With skip (a file's name, as pssnap()
-    leaves out the store), that file and each link to nothing (the shell's [ -e ]) are left out."""
-    try:
-        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith(".") and n != skip)
-    except OSError:
-        return []
-    a = []
-    for n in names:
-        if skip is not None and not os.path.exists(os.path.join(d, n)):
-            continue
-        try:
-            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
-                a += [v for v in values(fh.read()) if isinstance(v, dict)]
-        except (OSError, Bad):
-            return []
-    return a
-
-
-def deadpids(a):
-    """The pids of the records of a that say running whose runner is gone (kill0())."""
-    return [x["pid"] for x in a if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
-
-
 def testacts(st):
     """testacts(): the test actions' records, newest first, each with the end of its text."""
     d = os.path.join(st, "testactions")
-    a = sort_by(actrecords(d), lambda x: x.get("start"))[::-1]
-    dead = deadpids(a)
-    a = [{**x, "state": "failed", "reason": "its session ended with no record of how: the engine running it was ended"}
-         if x.get("state") == "running" and x.get("pid") in dead and isnum(x.get("pid")) else x for x in a]
+    a = markdead(sort_by(actrecords(d), lambda x: x.get("start"))[::-1])
     top, old = a[:SHOWN], a[SHOWN:]
     rs = [x["round"] for x in top if x.get("action") == "debug" and isinstance(x.get("round"), str)]
     for grp in group_by([x for x in old if x.get("action") == "debug" and isinstance(x.get("round"), str)], lambda x: x.get("file")):

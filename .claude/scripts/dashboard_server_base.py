@@ -390,8 +390,8 @@ HEALS_HARM_MAX = 10  # the most entries one heals harm files (one card each, wit
 # depends reads the open issues and writes the issue's body, each through gh (the write under gh-write's 60 s timeout).
 CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, 'close': 60, 'close-issue': 120, 'start': 90, 'build': 60, 'heals': 60, 'depends': 120,
                    'testaction': 60, 'testmap': 60, 'test-close': 60, 'test-issue': 60, 'card-issue': 150,  # card-issue files and closes, each under gh-write's 60 s; testaction and testmap stop wait up to 40 s for the end
-                   'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60,  # suite-plan and pattern-scan stop wait as testaction stop; apply waits for the control lock
-                   'suite-plan-file': 600, 'pattern-scan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
+                   'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60, 'ssot-audit': 60, 'ssot-audit-stop': 60,  # suite-plan, pattern-scan and ssot-audit stop wait as testaction stop; apply waits for the control lock
+                   'suite-plan-file': 600, 'pattern-scan-file': 600, 'ssot-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
                    'replay': 60, 'heals-check': 120, 'heals-check-stop': 60, 'heals-fix': 120, 'heals-fix-stop': 960,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. heals-fix reads the list against main's files; its stop waits up to 900 s for the run to land what passed (healsfixstop()). replay: the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
@@ -668,31 +668,40 @@ def suite_plan_ok(a, v):
     return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v[1:])
 
 
-def suite_file_rest_ok(v):
+def suite_file_rest_ok(v, ssot=False):
     """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
-    as a test-issue's, a text of printable lines with a character that is not a space."""
-    cards, edited = False, set()
+    as a test-issue's, a text of printable lines with a character that is not a space. With ssot, also allows --held
+    or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    cards, edited, held, prio = False, set(), False, False
     while v:
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
             cards, v = True, v[2:]
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
-              and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip() and all(x.isprintable() for x in v[3].split('\n'))):
+              and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip()
+              and (not ssot or len(v[3]) <= globals()['TEST_ISSUE_BODY'])
+              and all(x.isprintable() for x in v[3].split('\n'))):
             edited.add(v[1])
             v = v[4:]
+        elif ssot and v[0] in ('--held', '--queue') and not held:
+            held, v = True, v[1:]
+        elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):
+            prio, v = True, v[2:]
         else:
             return False
     return True
 
 
 def suite_plan_script(action, args, conv, home):
-    """The command of one checked suite plan action, or of a pattern scan's filing. Filing runs in the record's checkout <home> (gh finds its
-    repository there), with no Foreman mark, as test-issue's: the owner pressed the button."""
+    """The command of one checked suite plan action, or of a pattern scan or SSOT audit filing. Filing runs in the
+    record's checkout <home> (gh finds its repository there), with no Foreman mark, as test-issue's: the owner pressed
+    the button."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     if action == 'suite-plan':  # stop <id> too: testaction suite-plan stop <id>
         return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {" ".join(q(x) for x in args)}'
-    return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {action.removesuffix("-file")} file "${{a[@]}}"'  # suite-plan-file, or pattern-scan-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
+    cmd = 'ssot-audit' if action == 'ssot-file' else action.removesuffix('-file')
+    return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"'  # suite-plan-file, pattern-scan-file or ssot-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

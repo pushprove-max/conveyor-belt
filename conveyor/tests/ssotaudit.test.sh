@@ -493,3 +493,57 @@ EOF
   [ "$RC" = 0 ] && ! grep -Fq 'Already handled pairIds' "$T/$CASE/run.out" \
     || fail "ssotprompt printed Already handled line with no matching held pairId (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#3671): `ssot-audit file` rejecting --prio/--held/--queue or ignoring priority/hold state on cards
+# and GitHub issues, or `suite-plan file` accepting ssot-only flags.
+t_ssotfileflags() {
+  tasetup
+  local ta=$ST/testactions id=abcdef012345 spid=1234567890ab p1=duplicate-helper:1111111111111111 p2=diverged-contract:2222222222222222 p3=wrapper-bypass:3333333333333333 out rc
+  mkdir -p "$ta/ssot"
+  jq -cn --arg id "$id" --arg p1 "$p1" --arg p2 "$p2" --arg p3 "$p3" \
+    '{id: $id, action: "ssot-audit", state: "done", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      findings: [{pairId: $p1}, {pairId: $p2}, {pairId: $p3}],
+      cards: [
+        {n: 1, pairId: $p1, condition: "Diverged", title: "Consolidate A", body: "## Cause\nDup A\n\n## Done when\n- A shared"},
+        {n: 2, pairId: $p2, condition: "Bypass", title: "Consolidate B", body: "## Cause\nDup B\n\n## Done when\n- B shared"},
+        {n: 3, pairId: $p3, condition: "Exact copy", title: "Consolidate C", body: "## Cause\nDup C\n\n## Done when\n- C shared"}]}' \
+    > "$ta/$id.json" || fail "seed ssot record"
+  # Seed a real done suite-plan record so ssot-only flag refusals on suite-plan file fail if spfileargs accepts them.
+  jq -cn --arg id "$spid" \
+    '{id: $id, action: "suite-plan", state: "done",
+      cards: [{n: 1, wave: 1, depends: [], title: "Plan card", body: "## Cause\nSlow\n\n## Done when\n- Faster"}]}' \
+    > "$ta/$spid.json" || fail "seed suite-plan record"
+  # Invalid flags and suite-plan refusal: exit 2 with usage, nothing filed.
+  for bad in "--held --queue" "--prio P4" "--prio P1 --prio P2" "--held --held"; do
+    # shellcheck disable=SC2086 # word-splitting intentional for flag pairs
+    out=$(loop ssot-audit file "$id" $bad 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == "usage: conveyor.sh ssot-audit file "* ]] \
+      || fail "bad ssot-audit file flags '$bad' did not exit 2 with usage ($rc): $out"
+  done
+  for bad in "--held" "--queue" "--prio P1"; do
+    # shellcheck disable=SC2086 # word-splitting intentional for flag pairs
+    out=$(loop suite-plan file "$spid" $bad 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == "usage: conveyor.sh suite-plan file "* ]] \
+      || fail "suite-plan file accepted $bad ($rc): $out"
+  done
+  [ ! -s "$STUB/filed" ] || fail "refused file commands filed an issue: $(cat "$STUB/filed")"
+  # GitHub issue with start=held + --queue + --prio P1 -> labeled P1 and released into startSeen (not held).
+  loop control start held > /dev/null 2>&1 || fail "start held"
+  out=$(loop ssot-audit file "$id" --cards 1 --prio P1 --queue 2>&1) || fail "file card 1 failed: $out"
+  jq -e 'select(.title == "Consolidate A") | any(.labels[]; .name == "P1")' "$STUB/filed" > /dev/null \
+    || fail "card 1 missing P1 label: $(cat "$STUB/filed")"
+  jq -e '(.held | index(100101)) == null and (.startSeen | index(100101)) != null' "$ST/control.json" > /dev/null \
+    || fail "card 1 --queue was not released in control.json: $(cat "$ST/control.json")"
+  # GitHub issue with start=queue + --held + --prio P3 (3-prio pack -> no prio label) -> held in control.json.
+  loop control start queue > /dev/null 2>&1 || fail "start queue"
+  out=$(loop ssot-audit file "$id" --cards 2 --prio P3 --held 2>&1) || fail "file card 2 failed: $out"
+  jq -e 'select(.title == "Consolidate B") | all(.labels[]; .name != "P0" and .name != "P1" and .name != "P2")' "$STUB/filed" > /dev/null \
+    || fail "card 2 --prio P3 had priority label on 3-prio pack: $(cat "$STUB/filed")"
+  jq -e '(.held | index(100102)) != null' "$ST/control.json" > /dev/null \
+    || fail "card 2 --held was not held in control.json: $(cat "$ST/control.json")"
+  # Card with no GitHub issue (rules.testissues=off) + --held + --prio P0 -> held card with P0 label.
+  loop control rules testissues=off > /dev/null 2>&1 || fail "testissues off"
+  out=$(loop ssot-audit file "$id" --cards 3 --prio P0 --held 2>&1) || fail "file card 3 failed: $out"
+  jq -e 'any(.cards[]; .title == "Consolidate C" and .held == true and (.labels | index("P0")) != null)' "$ta/cards.json" > /dev/null \
+    || fail "card 3 --held --prio P0 not recorded in cards.json: $(cat "$ta/cards.json")"
+}

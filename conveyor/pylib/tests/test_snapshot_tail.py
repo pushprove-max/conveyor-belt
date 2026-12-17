@@ -306,7 +306,8 @@ class Heals(unittest.TestCase):
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True, "state": "landed"}},{"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
-            "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None})
+            "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
+            "ssot": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}})
 
     def test_check(self):
         """Bug caught: the snapshot did not give the last `heals check`'s record (selfheals.check) or an entry's own

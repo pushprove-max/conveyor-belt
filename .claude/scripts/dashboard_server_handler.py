@@ -63,12 +63,12 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
-        # The suite plan and the pattern scan start a Tests seat session, set the pack, host file, control record or pattern store, or file cards, and the
+        # The suite plan, pattern scan and SSOT audit start a Tests seat session, set the pack, host file, control record or findings store, or file cards, and the
         # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
-        if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not globals()['is_admin'](user):
+        if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan', 'ssot-')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset'
-                              else 'only an admin stops a suite plan or a pattern scan' if body['args'][:1] == ['stop']
-                              else 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
+                              else 'only an admin stops a suite plan, a pattern scan or an SSOT audit' if body['args'][:1] == ['stop'] or body['action'] == 'ssot-audit-stop'
+                              else 'only an admin plans the suite, scans commit patterns or runs SSOT audits, applies or dismisses their results or files their cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin changes the test command')
@@ -87,7 +87,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # a suite plan's filing, whose edited texts may be up to SUITE_FILE_BODY (the base part's), and a pattern scan's,
         # up to PS_FILE_BODY (the patterns part's), a Card Spine save, up to SPINE_BODY (the spine part's), and a suite reset's Save plan, up to RESET_BODY (the tests reset part's).
         files = None if machine else test_files(body['action'], body['args'])
-        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY', 'spine': 'SPINE_BODY', 'tests-reset': 'RESET_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
+        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY', 'ssot-file': 'SSOT_FILE_BODY', 'spine': 'SPINE_BODY', 'tests-reset': 'RESET_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
         if int(length) > globals()[most] and not files:
             return self.send_error(413)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
@@ -195,7 +195,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
         # it released or held, then the record (post(), parts/rules-moves.js).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file') \
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file', 'ssot-file') \
             or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         if results is None and merged_after(run):
