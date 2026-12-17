@@ -101,6 +101,7 @@ a:hover { text-decoration: underline; }
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
 }
@@ -196,9 +197,12 @@ a:hover { text-decoration: underline; }
   background: var(--bg-alt);
   padding: 0 6px;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 .tab {
-  flex: 1 1 0;
+  flex: 1 0 auto;
   min-width: 0;
   padding: 6px 4px 5px;
   font-size: 11.5px;
@@ -315,6 +319,7 @@ a:hover { text-decoration: underline; }
   box-shadow: inset 3px 0 var(--accent);
 }
 .mx-row {
+  position: relative;
   display: grid;
   width: 100%;
   grid-template-columns: 64px 78px 54px 46px minmax(0, 1fr);
@@ -327,9 +332,19 @@ a:hover { text-decoration: underline; }
 .mx-row.head { padding: 3px 10px; color: var(--muted); }
 .mx-row.head .muted { font-size: 9.5px; }
 .mx-row > :is(.col-age, :nth-child(4)) { text-align: right; }
-@media (width < 365px) {
+@media (width < 440px) {
   .mx-row { grid-template-columns: 62px 78px 46px minmax(0, 1fr); }
   .col-age { display: none; }
+}
+@media (width < 360px) {
+  .mx-row { grid-template-columns: 62px 78px minmax(0, 1fr); row-gap: 2px; }
+  .mx-row > :nth-child(5) { grid-column: 1 / -1; }
+}
+@media (width < 420px) {
+  .row.landed-row { flex-wrap: wrap; row-gap: 3px; justify-content: flex-start; }
+  .row.landed-row > .ident, .row.landed-row > .tag { max-width: none; }
+  .row.landed-row > .grow { order: 10; flex: 1 0 100%; }
+  .row.landed-row > .cost { margin-left: auto; }
 }
 .stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .stepper > span { width: 11px; text-align: center; }
@@ -359,6 +374,7 @@ a:hover { text-decoration: underline; }
   background: var(--bg-alt);
   border-top: 1px solid var(--hair);
   padding: 5px 8px;
+  padding-bottom: max(5px, env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -366,9 +382,12 @@ a:hover { text-decoration: underline; }
 }
 .dock-acts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 .dock-btn {
   padding: 2px 7px;
@@ -423,6 +442,9 @@ button:disabled { cursor: default; opacity: .55; }
 .cbtn.bad { border-color: var(--bad); }
 .cbtn.armed { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+@media (width < 400px) {
+  .shots { grid-template-columns: minmax(0, 1fr); }
+}
 .shot { border: 1px solid var(--hair); border-radius: 5px; overflow: hidden; cursor: zoom-in; }
 .shot .controls { padding: 3px 6px; background: var(--bg-alt); }
 .shot img { display: block; width: 100%; }
@@ -433,9 +455,11 @@ button:disabled { cursor: default; opacity: .55; }
   width: 100%;
   max-width: 100%;
   max-height: 90%;
+  max-height: 90dvh;
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--hair);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .why-block {
@@ -459,10 +483,33 @@ button:disabled { cursor: default; opacity: .55; }
   min-width: 0;
   max-width: 100%;
 }
-.drawer-body { margin-top: 8px; overflow: auto; }
+.unit-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.unit-drawer > .controls { flex: none; }
+.drawer-body {
+  margin-top: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
 .drawer-body .why-block { white-space: pre-wrap; margin-top: 6px; }
-.drawer-body img { display: block; min-width: 100%; }
+.drawer-body img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+@media (max-width: 400px) {
+  .top-main { flex-wrap: wrap; gap: 4px 8px; padding: 5px 8px; }
+  .top-left { flex: 1 1 120px; }
+  .top-right { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 4px; margin-left: auto; }
+}
 @media (max-width: 380px) {
   .dock-btn { padding-inline: 4px; }
-  .top-right { gap: 4px; }
+}
+@media (pointer: coarse) {
+  .tab, .dock-btn, .cbtn, .ico-btn, .unit-drawer button { min-height: 36px; }
+  .ico-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; }
 }

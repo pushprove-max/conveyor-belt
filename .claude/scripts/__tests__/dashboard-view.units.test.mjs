@@ -992,3 +992,150 @@ test('/pulse loads only units.css and shared parts/needs-actions.js with strict 
     w.close();
   }
 });
+
+// Bug it catches (#3629): /pulse clipped the dock behind mobile browser bars (100vh without 100dvh or safe-area
+// inset), clipped Machine/tabs/header on narrow screens, scrolled the drawer header and Close button out of view on
+// tall logs, overflowed wide drawer screenshots (min-width: 100%), and crushed narrow Build Matrix, Landed, and
+// screenshot layouts.
+test('/pulse mobile and narrow layout keeps dock, tabs, pinned open-only drawer, responsive images, and scoped row breakpoints', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s), cs = (el) => w.getComputedStyle(el);
+    // jsdom has no layout or media-query viewport matching; load the exact pulse.html stylesheet cascade so
+    // computed styles and parsed CSSOM media rules verify cascade precedence (ct-shell.css -> units.css) and rules.
+    const unitsCss = read('units.css');
+    let unitsSheet = null;
+    for (const link of [...doc.querySelectorAll('link[rel="stylesheet"]')]) {
+      const href = link.getAttribute('href').slice(1);
+      const style = doc.createElement('style');
+      style.textContent = href === 'units.css' ? unitsCss : read(href);
+      doc.head.append(style);
+      if (href === 'units.css') unitsSheet = style.sheet;
+    }
+    assert.ok(unitsSheet, 'pulse.html must load units.css');
+
+    const scrolled = [];
+    w.HTMLElement.prototype.scrollIntoView = function (opts) {
+      scrolled.push([this.dataset?.tab || this.id, opts && { block: opts.block, inline: opts.inline }]);
+    };
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    let feed;
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+
+    const snap = full();
+    snap.panels.landed.data.byRepo = { sample: { count: 9 } };
+    snap.panels.landed.data.cards = Array.from({ length: 6 }, (_, i) => ({
+      ...snap.panels.landed.data.cards[0], card: 'c' + i, issue: 100 + i, title: 'Landed ' + i,
+    }));
+    const waiting = snap.panels.needs.data.cards.waiting[0];
+    waiting.patch = 'patch';
+    waiting.shots = {
+      patch: 'patch',
+      baseCommit: '4958fb6aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      shots: [{ file: 'a'.repeat(40) + '.png', beforeFile: 'b'.repeat(40) + '.png', caption: 'top bar' }],
+    };
+    feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(snap) }));
+
+    // 100vh fallback + 100dvh shell, safe-area dock padding, wrapping .dock-acts (overriding ct-shell.css flex-shrink: 0),
+    // and horizontally scrollable .tabs with flex: 1 0 auto tabs.
+    const topRule = (selector) => {
+      for (const rule of unitsSheet.cssRules) {
+        if (rule.type === 1 && rule.selectorText?.split(',').some((s) => s.trim() === selector)) return rule.style;
+      }
+      return null;
+    };
+    assert.match(unitsCss, /\.shell\s*\{[^}]*height:\s*100vh;[^}]*height:\s*100dvh;/s);
+    assert.equal(topRule('.shell')?.height, '100dvh');
+    assert.equal(topRule('.dock')?.paddingBottom, 'max(5px, env(safe-area-inset-bottom))');
+    assert.equal(cs($('.dock-acts')).flexWrap, 'wrap');
+    assert.equal(cs($('.dock-acts')).flexShrink, '1');
+    assert.equal(cs($('.tabs')).overflowX, 'auto');
+    assert.equal(cs($('.tabs')).scrollbarWidth, 'none');
+    assert.equal(cs($('.tab')).flexGrow, '1');
+    assert.equal(cs($('.tab')).flexShrink, '0');
+    assert.equal(cs($('.tab')).flexBasis, 'auto');
+
+    // Keyboard tab shortcuts (1-5) keep the selected tab scrolled into view horizontally.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: '5' }));
+    assert.equal($('.tab.active').dataset.tab, 'landed');
+    assert.deepEqual(scrolled.at(-1), ['landed', { block: 'nearest', inline: 'nearest' }]);
+    // Scoped .landed-row class applies only to Landed card rows, not the "+N more" summary or other .row items.
+    const landedRows = [...doc.querySelectorAll('.row.landed-row')];
+    assert.equal(landedRows.length, 6);
+    const moreRow = [...doc.querySelectorAll('.row')].find((r) => r.textContent.includes('+3 more'));
+    assert.ok(moreRow && !moreRow.classList.contains('landed-row'));
+
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: '1' }));
+    assert.equal($('.tab.active').dataset.tab, 'board');
+    assert.deepEqual(scrolled.at(-1), ['board', { block: 'nearest', inline: 'nearest' }]);
+    assert.equal(doc.querySelectorAll('.row.landed-row').length, 5);
+    assert.ok(!$('#pick + .row').classList.contains('landed-row'), 'Pick order .row must stay free of .landed-row');
+    // Build Matrix preserves checkbox input, col-age, and matching header/body 5th-child Title alignment.
+    const mxHead = $('.mx-row.head'), mxBody = $('label.mx-row');
+    assert.equal(cs(mxBody).position, 'relative');
+    assert.ok(mxHead.children[2].classList.contains('col-age'));
+    assert.ok(mxBody.children[2].classList.contains('col-age'));
+    assert.equal(mxHead.children[4].textContent, 'Title');
+    assert.ok(mxBody.children[4].classList.contains('grow'));
+    assert.equal(mxBody.querySelector('input[type="checkbox"]').type, 'checkbox');
+
+    // Open-only flex .unit-drawer[open]: closed dialog must not become display: flex; open drawer pins header and fits img.
+    const closedDrawer = doc.createElement('dialog');
+    closedDrawer.className = 'unit-drawer';
+    doc.body.append(closedDrawer);
+    assert.notEqual(cs(closedDrawer).display, 'flex', 'closed .unit-drawer must never get display: flex');
+    closedDrawer.remove();
+
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: '4' }));
+    const shots = [...doc.querySelectorAll('.shots .shot')];
+    assert.equal(shots.length, 2);
+    assert.ok(shots[0].textContent.startsWith('Before'));
+    assert.ok(shots[1].textContent.startsWith('After'));
+    shots[0].click();
+    const drawer = $('dialog.unit-drawer');
+    assert.ok(drawer && drawer.open);
+    assert.equal(cs(drawer).display, 'flex');
+    assert.equal(cs(drawer).flexDirection, 'column');
+    assert.equal(cs(drawer).overflow, 'hidden');
+    assert.equal(cs(drawer.querySelector(':scope > .controls')).flexShrink, '0');
+    const drawerBody = drawer.querySelector('.drawer-body');
+    assert.equal(cs(drawerBody).flexGrow, '1');
+    assert.equal(cs(drawerBody).minHeight, '0px');
+    assert.equal(cs(drawerBody).overflow, 'auto');
+    const img = drawerBody.querySelector('img');
+    assert.equal(cs(img).display, 'block');
+    assert.equal(cs(img).width, '100%');
+    assert.equal(cs(img).maxWidth, '100%');
+    assert.equal(cs(img).height, 'auto');
+    assert.notEqual(cs(img).minWidth, '100%');
+    drawer.querySelector('button').click();
+    assert.equal($('dialog.unit-drawer'), null);
+
+    // Verify narrow-screen and coarse-pointer @media rules from parsed CSSOM in units.css.
+    const mediaRule = (query, selector) => {
+      for (const rule of unitsSheet.cssRules) {
+        if (rule.type !== 4 || rule.conditionText !== query) continue;
+        for (const inner of rule.cssRules) {
+          if (inner.selectorText?.split(',').some((s) => s.trim() === selector)) return inner.style;
+        }
+      }
+      return null;
+    };
+    assert.equal(mediaRule('(max-width: 400px)', '.top-main')?.flexWrap, 'wrap');
+    assert.equal(mediaRule('(max-width: 400px)', '.top-right')?.flexWrap, 'wrap');
+    for (const sel of ['.tab', '.dock-btn', '.cbtn', '.ico-btn']) {
+      assert.equal(mediaRule('(pointer: coarse)', sel)?.minHeight, '36px', `${sel} touch target`);
+    }
+    assert.equal(mediaRule('(width < 440px)', '.col-age')?.display, 'none');
+    assert.equal(mediaRule('(width < 440px)', '.mx-row')?.gridTemplateColumns, '62px 78px 46px minmax(0px, 1fr)');
+    assert.equal(mediaRule('(width < 360px)', '.mx-row')?.gridTemplateColumns, '62px 78px minmax(0px, 1fr)');
+    assert.equal(mediaRule('(width < 360px)', '.mx-row > :nth-child(5)')?.gridColumn, '1 / -1');
+    assert.equal(mediaRule('(width < 420px)', '.row.landed-row')?.flexWrap, 'wrap');
+    assert.equal(mediaRule('(width < 420px)', '.row.landed-row > .grow')?.flexBasis, '100%');
+    assert.equal(mediaRule('(width < 400px)', '.shots')?.gridTemplateColumns, 'minmax(0px, 1fr)');
+  } finally {
+    w.close();
+  }
+});

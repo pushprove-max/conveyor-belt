@@ -66,7 +66,11 @@
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.defaultPrevented) return;
     if (controls.key(event.key, tab)) return;
     if (event.key === 'm') details.click();
-    if (/^[1-5]$/.test(event.key)) tabs[Number(event.key) - 1].click();
+    if (/^[1-5]$/.test(event.key)) {
+      const target = tabs[Number(event.key) - 1];
+      target.click();
+      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
   });
 
   const NONE = 0, CHROME = 1, BODY = 2, INIT_FALLBACK_MS = 5000;

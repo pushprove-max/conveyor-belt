@@ -290,7 +290,7 @@
   function landings(out, v, full) {
     const list = full ? v.landed : v.landed.slice(0, 5);
     out.append(band('Landed today · ' + v.total, full ? v.spend : list.length + ' of ' + v.total));
-    for (const c of list) out.append(row(dim(c.time && clock(c.time)), part('ok', '✓'), label(c), title(c),
+    for (const c of list) out.append(line('row landed-row', dim(c.time && clock(c.time)), part('ok', '✓'), label(c), title(c),
       part(c.verdict.startsWith('NO-GO') ? 'tag warn' : 'tag ok', c.verdict), cost(c)));
     if (full && v.total > list.length) out.append(row(dim('+' + (v.total - list.length) + ' more landed earlier today')));
   }
