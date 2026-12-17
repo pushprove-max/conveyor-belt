@@ -135,6 +135,8 @@ def _hook(event, sid, prompt, tool=None):
     lease = _activity(lease, prompt, now)
     state = lease["state"]
     settled = state == "DEGRADED" and event in ("PreInvocation", "Stop") and _settle_delivered(lease, consumer)
+    if settled or (event == "PostToolUse" and state != "EXPIRED"):
+        lease["activity"] = now
     cid = _consumer_id(consumer)
     if lease.get("repaired") and (
         state == "ACTIVE" or settled or (cid is not None and cid != lease.get("repaired_consumer"))
@@ -178,6 +180,7 @@ def _poll(sid, own):
         if batch:
             # The next PreInvocation delivers from disk even if the daemon died during this write.
             print(batch["text"], end="", flush=True)
+            own["heartbeat"] = now
             own["files"] = batch["files"]
             own["output"] = hashlib.sha256(batch["text"].encode()).hexdigest()
             _save("wait-consumer.json", own)

@@ -20,17 +20,23 @@ def generation(mark):
     return f"{mark.st_ino}-{mark.st_mtime_ns}"
 
 
+HANDOFF_GRACE = 15 * 60
+
+
 def evaluate(folder, lease, now):
     consumer = read(folder, "wait-consumer.json")
-    healthy = False
+    healthy = handoff = False
     if consumer and consumer["session"] == lease["session"] and consumer["generation"] == lease["generation"]:
         lease["heartbeat"] = consumer["heartbeat"]
-        healthy = "files" not in consumer and now - lease["heartbeat"] < 60 and alive(consumer["pid"], consumer["started"])
+        if "files" in consumer:
+            handoff = now - lease["heartbeat"] < HANDOFF_GRACE
+        else:
+            healthy = now - lease["heartbeat"] < 60 and alive(consumer["pid"], consumer["started"])
     else:
         consumer = {}
     if healthy:
         lease["state"] = "ACTIVE"
-    elif now - lease["activity"] >= 4 * 3600 or now - lease["heartbeat"] >= 60 + 90 * 60:
+    elif not handoff and (now - lease["activity"] >= 4 * 3600 or now - lease["heartbeat"] >= 60 + 90 * 60):
         lease["state"] = "EXPIRED"
     else:
         lease["state"] = "DEGRADED"

@@ -421,9 +421,10 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # or folder could not be made at all (a temp space out of inodes) had no wait, so it is counted: else the step ran
 # again at once, with no cap and no word to anyone.
 cardfailed() {
-  # The worktree lacks a dependency folder main has (depsmissing(), lib/push.sh): the failure is the project's setup,
-  # not the change, and no run on main or fix session mends it. The card is blocked saying so, with no test failures.
-  t=$(depsmissing "$wt"); [ -z "$t" ] || { block "$c" "$n" "$wt" "$(depsreason "$t")"; return; }
+  # The worktree lacks a dependency folder main has and the failed test output points to a missing dependency or that
+  # folder (depsblame(), lib/push.sh): the failure is the project's setup, not the change, and no run on main or fix
+  # session mends it. The card is blocked saying so, with no test failures.
+  t=$(depsblame "$wt" "$wt.test"); [ -z "$t" ] || { block "$c" "$n" "$wt" "$(depsreason "$t")"; return; }
   # A run with no result (voidrun(): killed by a signal, as by the service stopping or restarting, also under a
   # loop that adopted the card) proves nothing: nothing of it runs on main, goes to the main-red record, a wait
   # for main or a fix session. Its test line says so, and the test step runs again; the third such run in a row

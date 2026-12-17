@@ -431,6 +431,83 @@ class Delivery(Interactive):
             self.assertEqual(native.current("s1")["state"], "EXPIRED")
             self.assertEqual(common.locked(native._poll, "s1", own), 0)
 
+    def _native(self, event, data=""):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stdin", io.StringIO(data)):
+            return native.run(event, "s1"), out.getvalue()
+
+    def _deliver_after_4h(self, clock, wake, gap=0):
+        own = {}
+        self.assertIsNone(common.locked(native._poll, "s1", own))
+        clock.return_value = native.current("s1")["activity"] + 4 * 3600
+        own["heartbeat"] = clock.return_value
+        Path(common.FD, "wait-consumer.json").write_text(json.dumps(own))
+        clock.return_value += gap
+        self.assertTrue(common.pending_put(wake))
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(common.locked(native._poll, "s1", own), 0)
+            self.assertEqual(out.getvalue(), wake)
+        return own, clock.return_value
+
+    def test_native_overnight_wake_handoff(self):
+        """After 4h without human input, wake handoff stays DEGRADED for tick and lets Stop settle and re-arm."""
+        # Bug caught (#3656): evaluate() expired leases immediately when foreman wait exited with "files" after 4h
+        # without human input, stopping the watcher and preventing Stop from settling or re-arming foreman wait.
+        Path(common.FD).mkdir()
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
+            clock.return_value = 100
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "hello"}))[0], 0)
+            # 14s (<15s heartbeat interval) after the 4h heartbeat, delivery must record the exact delivery timestamp.
+            own, delivered_at = self._deliver_after_4h(clock, "overnight wake\n", gap=14)
+            saved_hb = json.loads(Path(common.FD, "wait-consumer.json").read_text())["heartbeat"]
+            self.assertEqual((own["heartbeat"], saved_hb), (delivered_at, delivered_at))
+            # tick during the handoff window stays DEGRADED, returns 0, and leaves activity unchanged.
+            clock.return_value = delivered_at + 2
+            self.assertEqual(self._native("tick"), (0, "armed\n"))
+            self.assertEqual((start.running("s1"), wakes.status(common.FD)["monitoring"]), (True, "running"))
+            self.assertEqual((native.current("s1")["state"], native.current("s1")["activity"]), ("DEGRADED", 100))
+            # Stop settles the delivered wake, refreshes activity, and re-arms foreman wait.
+            clock.return_value = delivered_at + 10
+            rc, out = self._native("Stop")
+            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            settled_at = clock.return_value
+            self.assertEqual(native.current("s1")["activity"], settled_at)
+            # Replayed PreInvocation without a delivered wake must not refresh activity.
+            clock.return_value += 30
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "hello"}))[0], 0)
+            self.assertEqual(native.current("s1")["activity"], settled_at)
+
+    def test_native_overnight_wake_tool_and_expiry(self):
+        """PostToolUse keeps a long >4h wake turn alive past HANDOFF_GRACE, while an abandoned session still expires."""
+        # Bug caught (#3656): PostToolUse must refresh activity on a live wake turn without reviving EXPIRED leases,
+        # and an abandoned post-wake session must still expire once HANDOFF_GRACE elapses.
+        Path(common.FD).mkdir()
+        tool = json.dumps({"tool_input": {"CommandLine": "echo hi"}, "tool_response": "hi"})
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
+            clock.return_value = 100
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self._deliver_after_4h(clock, "long turn wake\n")
+            clock.return_value += 60
+            self.assertEqual(self._native("PostToolUse", tool)[0], 0)
+            self.assertEqual(native.current("s1")["activity"], clock.return_value)
+            clock.return_value += wakes.HANDOFF_GRACE
+            self.assertEqual((self._native("tick")[0], native.current("s1")["state"]), (0, "DEGRADED"))
+            rc, out = self._native("Stop")
+            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            # An abandoned post-wake session stays DEGRADED until HANDOFF_GRACE - 1, then expires at HANDOFF_GRACE.
+            abandoned_activity = native.current("s1")["activity"]
+            _, abandoned_at = self._deliver_after_4h(clock, "abandoned wake\n")
+            clock.return_value = abandoned_at + wakes.HANDOFF_GRACE - 1
+            self.assertEqual((self._native("tick")[0], native.current("s1")["state"]), (0, "DEGRADED"))
+            clock.return_value = abandoned_at + wakes.HANDOFF_GRACE
+            self.assertFalse(start.running("s1"))
+            self.assertEqual((self._native("tick")[0], native.current("s1")["state"]), (1, "EXPIRED"))
+            # PostToolUse on an already-EXPIRED lease must not refresh activity or revive the lease.
+            self.assertEqual(self._native("PostToolUse", tool)[0], 1)
+            self.assertEqual((native.current("s1")["state"], native.current("s1")["activity"]), ("EXPIRED", abandoned_activity))
+
     def test_terminal_claim_lock(self):
         """An interactive wait must not acquire claim.lock while the terminal replaces its mark."""
         with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
