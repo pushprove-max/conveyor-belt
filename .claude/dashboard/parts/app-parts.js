@@ -105,10 +105,12 @@
     return said;
   }
   function findingTitle(el) {
-    const plain = Array.from(el.querySelectorAll('*')).every((c) => c.matches(FILLED));
-    const text = untag(el.cloneNode(true)).textContent, trimmed = text.trim(), m = plain ? TITLE.exec(trimmed) : null;
+    const plain = !el.children.length || Array.from(el.querySelectorAll('*')).every((c) => c.matches(FILLED));
+    if (!plain) return;
+    const text = el.children.length && el.querySelector('.chip[data-tag]') ? untag(el.cloneNode(true)).textContent : el.textContent;
+    const trimmed = text.trim(), m = TITLE.exec(trimmed);
     if (!m) return;
-    untag(el);
+    if (el.children.length) untag(el);
     // A title fill drew keeps its sentence's nodes; a plain one is drawn through fill here (no repository is known).
     const at = text.length - text.trimStart().length + trimmed.length - m[4].length;
     const said = el.children.length ? saidOf(el, at) : fill(h('span', 'title-said'), m[4], null, new Set(), 'title');
@@ -162,16 +164,27 @@
   // (.block-more) holds its output (details.output, added after mark() by outputOf()): renewing its children keeps the
   // fold and output in place when a filled-then-closed timeline shell differs on refresh.
   const INNER = '.row-main, .board-deps, .block-more';
-  const plain = (c) => {
+  // Normalized markup of n (live DOM is never mutated): strips <time> words/title and <details> open on a clone only
+  // when n or a descendant is a time or details element.
+  const plain = (n) => {
+    if (n.tagName !== 'TIME' && n.tagName !== 'DETAILS' && (!n.children.length || !n.querySelector('time, details'))) return n.outerHTML;
+    const c = n.cloneNode(true);
     [c, ...c.querySelectorAll('time, details')].forEach((x) => {
       if (x.tagName === 'TIME') { x.textContent = ''; x.removeAttribute('title'); } else if (x.tagName === 'DETAILS') x.removeAttribute('open');
     });
     return c.outerHTML;
   };
+  const shellOf = (n) => {
+    if (!n.childNodes.length && n.tagName !== 'TIME' && n.tagName !== 'DETAILS') return n.outerHTML;
+    const c = n.cloneNode(false);
+    if (c.tagName === 'TIME') c.removeAttribute('title');
+    else if (c.tagName === 'DETAILS') c.removeAttribute('open');
+    return c.outerHTML;
+  };
   // How n was drawn: made, the whole part; shell, the part with no content; partKind, its tag and class, by which a part
   // drawn anew finds the part it was.
   function mark(n) {
-    n.made = plain(n.cloneNode(true)); n.shell = plain(n.cloneNode(false)); n.partKind = `${n.tagName}.${n.className}`;
+    n.made = plain(n); n.shell = shellOf(n); n.partKind = `${n.tagName}.${n.className}`;
     if (n.matches(INNER)) marked(n);
     return n;
   }
@@ -306,18 +319,18 @@
   // hold n, n too, keep how they were drawn (made, by mark) with f in place of n, so a row kept by renew whose card did
   // not change stays as it is at the next redraw, with the focus in it.
   function refill(n, f) {
-    remade(n, plain(n.cloneNode(true)), plain(f.cloneNode(true)));
+    remade(n, plain(n), plain(f));
     patchRow(n, f);
-    if (typeof n.shell === 'string') n.shell = plain(n.cloneNode(false));
+    if (typeof n.shell === 'string') n.shell = shellOf(n);
     return n;
   }
   // n, on the page, as edit changes it after its draw (a list opened with "N more", app-facts.js names): the parts that
   // hold n keep how they were drawn (made, by mark) with n as it is after edit, so a redraw that draws n the same way
   // keeps the part, and n, in place.
   function edited(n, edit) {
-    const was = plain(n.cloneNode(true));
+    const was = plain(n);
     edit();
-    remade(n, was, plain(n.cloneNode(true)));
+    remade(n, was, plain(n));
     return n;
   }
   // The parts that hold n, n too, keep how they were drawn (made) with the markup now in place of was (refill, edited).
@@ -379,7 +392,15 @@
       adopt(f, pool);
       return f;
     });
-    const kept = new Set(out), focus = old.find((n) => put.has(n) && heldFocus(n)), held = focus ? heldFocus(focus) : null;
+    const kept = new Set(out);
+    let focus = null, held = null;
+    if (put.size) {
+      for (const n of old) {
+        if (!put.has(n)) continue;
+        const found = heldFocus(n);
+        if (found) { focus = n; held = found; break; }
+      }
+    }
     // A node that moved into another parent of the box (pool) is no longer box's to take out.
     old.forEach((n) => { if (!kept.has(n) && n.parentNode === box) n.remove(); });
     let at = box.firstChild;

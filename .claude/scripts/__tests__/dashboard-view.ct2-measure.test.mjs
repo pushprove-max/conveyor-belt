@@ -8,7 +8,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, T0 } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, live, aliveBeat } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, live, aliveBeat, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -576,4 +576,233 @@ test('leaving Telemetry Performance for another view on the same tab stops live 
   assert.equal(signals[0].aborted, false, 'read is in flight while on Performance');
   $(w, '#nav-live').click();
   assert.equal(signals[0].aborted, true, 'leaving Performance for Live Floor aborts the in-flight perf read immediately');
+});
+
+// Bug it catches: arrange() only filtered data-view-off and omitted data-ct-off, so hidden shell panels still ran
+// clipPlan() row scans and clipMeasure() (whose zero rect on display:none overwrote maxHeight with the 48px floor).
+test('arrange() skips data-ct-off panels without scanning rows or writing zero-rect heights, and re-measures on reopen', () => {
+  const w = v2({ feed: true, reducedMotion: true, query: '?tab=overview&view=active' });
+  let rowH = 40;
+  const rectCalls = [];
+  w.Element.prototype.getBoundingClientRect = function () {
+    rectCalls.push(this);
+    if (this.closest && this.closest('[data-ct-off]')) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const beltBody = this.closest && this.closest('#panel-belt .panel-body');
+    if (beltBody && this.matches('.rows > li')) {
+      const i = Array.from(beltBody.querySelectorAll('.rows > li')).indexOf(this);
+      return { left: 0, right: 300, width: 300, top: i * rowH, bottom: (i + 1) * rowH, height: rowH };
+    }
+    return { left: 0, top: 0, right: 300, bottom: 90, width: 300, height: 90 };
+  };
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', longBelt());
+  frame(w);
+
+  const beltPanel = w.document.getElementById('panel-belt');
+  const beltBody = beltPanel.querySelector('.panel-body');
+  const healthBody = w.document.getElementById('panel-health').querySelector('.panel-body');
+  assert.equal(beltBody.classList.contains('scrolls'), true, 'visible On the Belt is cut at its default length');
+  assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'cut height reflects visible row geometry');
+
+  // Switching to Queue hides On the Belt behind data-ct-off: arrange() must not overwrite maxHeight with 48px.
+  $(w, '#nav-queue').click();
+  frame(w);
+  assert.equal(beltPanel.hasAttribute('data-ct-off'), true, 'On the Belt is hidden behind data-ct-off');
+  assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'hidden panel keeps its prior height instead of a 48px zero-rect floor');
+
+  // While hidden under data-ct-off, arrange() runs zero row scans and zero rect reads on belt or hidden health.
+  let beltScans = 0, healthScans = 0;
+  const origBeltQsa = beltBody.querySelectorAll.bind(beltBody);
+  beltBody.querySelectorAll = (sel) => { beltScans += 1; return origBeltQsa(sel); };
+  const origHealthQsa = healthBody.querySelectorAll.bind(healthBody);
+  healthBody.querySelectorAll = (sel) => { healthScans += 1; return origHealthQsa(sel); };
+  rectCalls.length = 0;
+  coreOf(w).arrange();
+  assert.equal(beltScans, 0, 'arrange() skips row scans on hidden data-ct-off belt panel');
+  assert.equal(healthScans, 0, 'arrange() skips row scans on hidden data-ct-off health panel');
+  assert.equal(rectCalls.filter((el) => beltPanel.contains(el)).length, 0, 'arrange() skips getBoundingClientRect on hidden data-ct-off panel');
+  assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'hidden panel height remains untouched');
+
+  // Reopening Live Floor removes data-ct-off and re-measures On the Belt cleanly at its new visible height.
+  rowH = 50;
+  $(w, '#nav-live').click();
+  frame(w);
+  assert.equal(beltPanel.hasAttribute('data-ct-off'), false, 'On the Belt is visible again');
+  assert.equal(beltBody.style.maxHeight, `${5 * 50 + 16}px`, 'reopened panel re-measures to updated visible row height');
+});
+
+// Bug it catches: findingTitle() called el.cloneNode(true) on every title even when !plain (already formatted), and a
+// naive text-only guard would break fill()-drawn titles whose [P1] was already turned into a .chip[data-tag="P1"] chip.
+test('findingTitle() skips cloneNode(true) on non-plain titles while preserving preformatted priority chips', () => {
+  const w = v2({ list: [] }), core = coreOf(w);
+  let deepClones = 0;
+  const origClone = w.Node.prototype.cloneNode;
+  w.Node.prototype.cloneNode = function (deep) {
+    if (deep) deepClones += 1;
+    return origClone.call(this, deep);
+  };
+
+  // Preformatted priority + ID chips produced by fill() have no literal "[P" text but still format identically.
+  const title = core.h('span', 'title');
+  core.fill(title, '[P1] [E2] src/app.js:42 fix `code` bug', 'https://github.com/example/sample', new Set(['src/app.js']), 'title');
+  assert.equal(title.textContent.includes('[P'), false, 'fill() replaces [P1] with a chip carrying no literal brackets');
+  assert.ok(title.querySelector('.chip[data-tag="P1"]'), 'preformatted title carries data-tag chip');
+  core.findingTitle(title);
+  assert.deepEqual(Array.from(title.querySelectorAll('.chip'), (c) => c.textContent), ['P1', 'E2'], 'preformatted chips format into level and ID chips');
+  assert.equal(title.querySelector('.chip').classList.contains('chip-warn'), true, 'P1 chip keeps warn style');
+  assert.equal(title.querySelector('.title-said').textContent, 'fix code bug', 'sentence text is preserved');
+  assert.ok(title.querySelector('.title-said code'), 'inline code span is preserved');
+  assert.equal(title.querySelector('a > code.title-at').textContent, 'src/app.js:42', 'file link keeps linked code.title-at');
+
+  // Re-running textParts() on already-formatted non-plain titles and custom titles performs zero deep clones.
+  const box = core.h('div'), head = core.h('div', 'row-main');
+  head.append(title);
+  const custom = core.h('span', 'board-title');
+  custom.append(core.h('em', null, 'Custom'), ' title');
+  box.append(head, custom);
+  const beforeHtml = title.innerHTML;
+  deepClones = 0;
+  core.textParts(box);
+  assert.equal(deepClones, 0, 'already-formatted and non-plain titles skip cloneNode(true)');
+  assert.equal(title.innerHTML, beforeHtml, 'already-formatted finding title stays unchanged');
+
+  // Plain text titles (non-finding and finding) without tag chips also skip cloneNode(true).
+  const plainNormal = core.h('span', 'title', 'Add dark mode');
+  const plainFinding = core.h('span', 'title', '[P2] src/a.js:7 plain finding');
+  deepClones = 0;
+  core.findingTitle(plainNormal);
+  core.findingTitle(plainFinding);
+  assert.equal(deepClones, 0, 'plain text titles without tag chips skip cloneNode(true)');
+  assert.equal(plainNormal.textContent, 'Add dark mode', 'non-finding plain title stays unchanged');
+  assert.equal(plainFinding.querySelector('.chip.chip-quiet').textContent, 'P2', 'plain finding formats P2 chip');
+  assert.equal(plainFinding.querySelector('code.title-at').textContent, 'src/a.js:7', 'plain finding formats place');
+});
+
+// Bug it catches: mark(n) deep-cloned every row part with n.cloneNode(true) even when neither n nor any descendant was
+// a <time> or <details> element; a broken fast path would keep cloning or mutate live <time>/<details> nodes in place.
+test('mark() skips cloneNode(true) on time/details-free nodes while normalizing time and details without mutating live DOM', () => {
+  const w = v2({ list: [] }), core = coreOf(w);
+  let deepClones = 0;
+  const origClone = w.Node.prototype.cloneNode;
+  w.Node.prototype.cloneNode = function (deep) {
+    if (deep) deepClones += 1;
+    return origClone.call(this, deep);
+  };
+
+  const box = core.h('div');
+  const title = core.h('span', 'title', 'Card title');
+  const tags = core.h('div', 'board-tags');
+  tags.append(core.h('span', 'chip', 'P2'), core.h('span', 'chip', 'UI'));
+  box.append(title, tags);
+  deepClones = 0;
+  core.marked(box);
+  assert.equal(deepClones, 0, 'mark() skips cloneNode(true) for nodes with no time or details');
+  assert.equal(title.made, '<span class="title">Card title</span>', 'leaf made matches outerHTML');
+  assert.equal(title.shell, '<span class="title"></span>', 'leaf shell excludes children');
+  assert.equal(tags.made, tags.outerHTML, 'nested time/details-free made matches outerHTML');
+
+  // Direct <time>, direct <details>, and containers with <time>/<details> normalize on a clone without mutating live DOM.
+  const box2 = core.h('div');
+  const tEl = core.h('time', 'ago', '5m ago');
+  tEl.setAttribute('datetime', '2026-12-17T00:00:00Z');
+  tEl.setAttribute('title', '12:00 AM');
+  const dEl = core.h('details', 'fold');
+  dEl.open = true;
+  const innerTime = core.h('time', null, '1m ago');
+  innerTime.setAttribute('title', '11:59 PM');
+  dEl.append(core.h('summary', null, 'More'), innerTime);
+  const meta = core.h('div', 'meta');
+  const metaTime = core.h('time', null, '2m ago');
+  metaTime.setAttribute('title', '11:58 PM');
+  const metaDet = core.h('details', null);
+  metaDet.open = true;
+  metaDet.append(core.h('summary', null, 'Details'));
+  meta.append(metaTime, metaDet);
+  box2.append(tEl, dEl, meta);
+  core.marked(box2);
+
+  assert.equal(tEl.made, '<time class="ago" datetime="2026-12-17T00:00:00Z"></time>', 'direct <time> strips text and title in made');
+  assert.equal(tEl.shell, '<time class="ago" datetime="2026-12-17T00:00:00Z"></time>', 'direct <time> strips title in shell');
+  assert.equal(dEl.made, '<details class="fold"><summary>More</summary><time></time></details>', 'direct <details> strips open and nested <time>');
+  assert.equal(dEl.shell, '<details class="fold"></details>', 'direct <details> strips open in shell');
+  assert.equal(meta.made, '<div class="meta"><time></time><details><summary>Details</summary></details></div>', 'container strips descendant <time> and <details> open');
+  assert.equal(tEl.textContent, '5m ago', 'live <time> keeps its text');
+  assert.equal(tEl.getAttribute('title'), '12:00 AM', 'live <time> keeps its title');
+  assert.equal(dEl.open, true, 'live <details> stays open');
+  assert.equal(innerTime.textContent, '1m ago', 'live nested <time> keeps its text');
+  assert.equal(innerTime.getAttribute('title'), '11:59 PM', 'live nested <time> keeps its title');
+  assert.equal(metaTime.textContent, '2m ago', 'live container <time> keeps its text');
+  assert.equal(metaDet.open, true, 'live container <details> stays open');
+
+  // renew() keeps all three nodes in place when only <time> text/title or <details open> differ.
+  const fresh = core.h('div');
+  const tFresh = core.h('time', 'ago', '6m ago');
+  tFresh.setAttribute('datetime', '2026-12-17T00:00:00Z');
+  tFresh.setAttribute('title', '12:01 AM');
+  const dFresh = core.h('details', 'fold');
+  dFresh.append(core.h('summary', null, 'More'), core.h('time', null, '2m ago'));
+  const metaFresh = core.h('div', 'meta');
+  const mfDet = core.h('details', null);
+  mfDet.append(core.h('summary', null, 'Details'));
+  metaFresh.append(core.h('time', null, '3m ago'), mfDet);
+  fresh.append(tFresh, dFresh, metaFresh);
+  core.renew(box2, fresh);
+  assert.equal(box2.children[0], tEl, 'renew keeps <time> node when only text/title changed');
+  assert.equal(box2.children[1], dEl, 'renew keeps <details> node when only open and nested <time> changed');
+  assert.equal(box2.children[2], meta, 'renew keeps container when only descendant <time>/<details> changed');
+  assert.equal(dEl.open, true, 'open <details> stays open across renew');
+});
+
+// Bug it catches: place() called heldFocus(n) twice for a focused replaced node (once in old.find() and once to capture
+// held), doubling DOM walks (querySelectorAll('*') and contains()) on every focused control replacement.
+test('place() calls heldFocus() once per focused replacement and preserves focus and caret', () => {
+  const w = v2({ list: [] }), core = coreOf(w), d = w.document;
+  const box = core.h('div');
+  d.body.append(box);
+  const makeBtn = (label) => {
+    const b = core.h('button', 'btn', label);
+    b.dataset.key = 'act';
+    return b;
+  };
+  core.patch(box, [makeBtn('Run One')]);
+  const oldBtn = box.firstElementChild;
+  oldBtn.focus();
+  assert.equal(d.activeElement, oldBtn);
+  let qsaStar = 0, containsCalls = 0;
+  const origQsa = oldBtn.querySelectorAll.bind(oldBtn);
+  oldBtn.querySelectorAll = (sel) => { if (sel === '*') qsaStar += 1; return origQsa(sel); };
+  const origContains = oldBtn.contains.bind(oldBtn);
+  oldBtn.contains = (x) => { containsCalls += 1; return origContains(x); };
+
+  core.patch(box, [makeBtn('Run Two')]);
+  const newBtn = box.firstElementChild;
+  assert.notEqual(newBtn, oldBtn, 'changed button is replaced');
+  assert.equal(newBtn.textContent, 'Run Two');
+  assert.equal(d.activeElement, newBtn, 'focus moves to replacement button');
+  assert.equal(qsaStar, 1, 'heldFocus/focusAt scans the replaced focused node once, not twice');
+  assert.equal(containsCalls, 1, 'heldFocus checks contains() on the replaced focused node once, not twice');
+
+  // Focused input inside a replaced container keeps both focus and caret range while scanning once.
+  const wrap1 = core.h('div', 'wrap');
+  wrap1.dataset.key = 'field-wrap';
+  const inp1 = core.h('input', 'field');
+  inp1.type = 'text'; inp1.setAttribute('value', 'hello'); inp1.value = 'hello';
+  wrap1.append(inp1);
+  core.patch(box, [wrap1]);
+  inp1.focus();
+  inp1.setSelectionRange(2, 4);
+  let wrapQsaStar = 0;
+  const origWrapQsa = wrap1.querySelectorAll.bind(wrap1);
+  wrap1.querySelectorAll = (sel) => { if (sel === '*') wrapQsaStar += 1; return origWrapQsa(sel); };
+  const wrap2 = core.h('section', 'wrap');
+  wrap2.dataset.key = 'field-wrap';
+  const inp2 = core.h('input', 'field');
+  inp2.type = 'text'; inp2.setAttribute('value', 'hello'); inp2.value = 'hello';
+  wrap2.append(inp2);
+  core.patch(box, [wrap2]);
+  assert.equal(box.firstElementChild, wrap2, 'wrapper with different tag is replaced');
+  assert.equal(d.activeElement, inp2, 'focus moves to replacement input');
+  assert.deepEqual([inp2.selectionStart, inp2.selectionEnd], [2, 4], 'caret range is preserved on replacement input');
+  assert.equal(wrapQsaStar, 1, 'heldFocus/focusAt runs once on replaced focused wrapper');
 });

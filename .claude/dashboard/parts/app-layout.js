@@ -351,8 +351,8 @@
     if (!app.grid || app.arranging) return;
     app.arranging = true;
     try {
-      // A panel the tab's view leaves out (data-view-off: the Rules tab's views, parts/rules-studio.js) is not cut.
-      const vis = shown().map((id) => panels.get(id)).filter((p) => !p.el.hasAttribute('data-view-off'));
+      // A panel the tab's view or shell view leaves out (data-view-off: parts/rules-studio.js; data-ct-off: parts/ct-shell.js) is not cut.
+      const vis = shown().map((id) => panels.get(id)).filter((p) => !p.el.hasAttribute('data-view-off') && !p.el.hasAttribute('data-ct-off'));
       const cuts = vis.map((p) => {
         const c = clipPlan(p);
         clipMeasure(p, c);
