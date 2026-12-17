@@ -691,13 +691,13 @@
       });
     });
   }
-  // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at); a collapsed one when it opens (ctx.later; S.shown forgets it: render).
+  // Draws the tab's panels (only: the one panel with that id; views: false skips paintViews() on filter-only redraws), each in the place the page gave it (S.at); a collapsed one when it opens (ctx.later; S.shown forgets it: render).
   // A collapsed one keeps no [data-armed] (a two-click button waiting, as the page's reload does: busy()): no draw
   // takes it off when its arming ends, and no click can confirm it there. Its draw on open arms it again if S.armed still names it.
   // The Undo on its note line is the one kept: the note is not drawn again on open, and disarmOld, which reads every
   // panel, collapsed or not, puts back its label and takes its mark off once its arming ends. Its mark holds no reload
   // while the panel is collapsed (busy() in app-feed.js skips [data-collapsed="true"]).
-  function draw(only) {
+  function draw(only, views = true) {
     // Show at every project: a panel shows the project choice (its own ctx says so; S.ctx may be the setup's), and no
     // draw (a reply that came back, the suite machine's check) puts a project over it. The setup is drawn all the same.
     const folded = (id, el) => { S.shown.delete(id); el.querySelectorAll('[data-armed]').forEach((b) => { if (!b.matches('.rules-note [data-act="undo"]')) delete b.dataset.armed; }); return false; };
@@ -721,7 +721,7 @@
     const item = from && a.closest('[data-issue]'), grp = from && a.closest('[data-group]');
     const keep = (from && a.dataset.act ? { panel: from[0], act: a.dataset.act, issue: item ? item.dataset.issue : null, group: grp ? grp.dataset.group : null } : null) || S.keep;
     S.keep = null;
-    const all = held();
+    const all = at.some(([id]) => id === `${PART}-produce`) ? held() : null;
     at.forEach(([id, { el, ctx }]) => {
       if (!el.querySelector('.rules')) {
         const note = h('p', 'board-note rules-note');
@@ -740,7 +740,7 @@
       const count = PANELS.find((x) => x[0] === id)[4];
       if (count) ctx.count(count(S.d));
     });
-    refocus(at, keep, from); if (shared.paintViews) shared.paintViews();  // then the tab's views, counts and preset (parts/rules-studio.js)
+    refocus(at, keep, from); if (views && shared.paintViews) shared.paintViews();  // then the tab's views, counts and preset (parts/rules-studio.js)
   }
   // The control that had the focus (keep) has it again, if it is still in a panel drawn now (at); one in a panel
   // not drawn now (from is empty) is kept for later. Its action is matched as text: a Card Spine box's names its file.
