@@ -21,7 +21,8 @@ if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ]; then
   ' <<<"$input" >/dev/null || pass
 fi
 hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath, source:"startup",
-  prompt:.lastUserInput, tool_name:"Bash", tool_use_id:.toolCall.id, tool_input:{command:.toolCall.args.CommandLine},
+  prompt:.lastUserInput, tool_name:"Bash", tool_use_id:.toolCall.id,
+  tool_input:{command:.toolCall.args.CommandLine, run_in_background:(.toolCall.args.IsDaemon == true)},
   tool_response:.toolResponse}' <<<"$input") || pass
 [ -n "$hook" ] || pass
 export CONVEYOR_INTERACTIVE_CLI=agy
@@ -78,6 +79,7 @@ PY
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
     ;;
   PreToolUse | PostToolUse)
+    filed_msg=''
     if jq -e '.toolCall.name == "run_command" and (.toolCall.args.CommandLine | strings | length > 0)' <<<"$input" >/dev/null; then
       if [ "$event" = PreToolUse ]; then
         if ! reply=$(filing_hook filing); then
@@ -88,10 +90,21 @@ PY
           select($d == "deny" or $d == "block") |
           {decision:"deny", reason:(.hookSpecificOutput.permissionDecisionReason // .reason // "Filing refused.")}' <<<"$reply" && exit 0
       else
-        filing_hook filed >/dev/null
+        if reply=$(filing_hook filed); then
+          filed_msg=$(jq -sr '[.[] | objects | .reason, .hookSpecificOutput.additionalContext, .systemMessage]
+            | map(strings | select(length > 0)) | first // empty' <<<"$reply" 2>/dev/null) || filed_msg=$reply
+        else
+          filed_msg=${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}
+        fi
       fi
     fi
-    if [ "$event" = PostToolUse ] && foreman "$sid" && native_hook; then check; fi
+    if [ "$event" = PostToolUse ]; then
+      if foreman "$sid" && native_hook; then check; fi
+      if [ -n "$filed_msg" ]; then
+        jq -cn --arg msg "$filed_msg" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
+        exit 0
+      fi
+    fi
     pass
     ;;
   Stop)

@@ -54,11 +54,15 @@ case $event in
     fi
     ;;
   PostToolUse)
+    reply=''
     if jq -e '.tool_name == "Bash"' <<<"$hook" >/dev/null; then
-      filing_hook filed >/dev/null
+      if ! reply=$(filing_hook filed); then
+        reply=$(jq -cn --arg reason "${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}" \
+          '{decision:"block",reason:$reason}')
+      fi
     fi
     check
-    pass
+    jq -cs 'first(.[] | objects) // {}' <<<"$reply" || pass
     ;;
   Stop)
     check

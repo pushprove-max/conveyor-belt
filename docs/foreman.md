@@ -657,9 +657,13 @@ flag value, or with a glob or a brace list out of quotes in any word, counts as 
 word or split it into more words. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
 told the part it could not read, and files the issue with `gh issue create` in the checkout of its project or with
-`-R <owner>/<name>`. When the last filing in progress ends,
+`-R <owner>/<name>`. A filing command run in the background does not run, including an Antigravity `run_command` call
+with `IsDaemon` set to `true`. When the last filing in progress ends,
 they start new issues in the queue
-again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing
+again, unless you had set them to Held. If Antigravity moves a filing command to the background before it finishes, the
+record keeps new issues held and keeps its filing mark on. Conveyor tells the Foreman to hold each filed issue once the
+task finishes. The Foreman then takes the filing mark off and sets new issues back to the queue unless you had set them
+to Held. Another hook can refuse the filing command before it runs, so that filing
 never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. If a record that
 another filing set to Held cannot be set back, the Foreman is told to change nothing there, and the next filing to
 end tries again. If the engine of the record cannot hold a follow-up, the filing
@@ -673,7 +677,8 @@ such a main checkout, it is the record with the name of the repository, unless i
 repository. Letter case does not count. If no record
 is for the repository, the Foreman tells you the repository, the records it looked at, and the fix: set the `main` of
 the project's record in the host file to its main checkout on this machine, or run `conveyor.sh setup` in that
-checkout.
+checkout. Claude Code, Codex and Antigravity sessions receive the hold report after each filing command. The report
+names what Conveyor held and warns if an issue was not held or if the command moved to the background.
 
 When the Foreman files an issue with `gh issue create`, it writes the body to a temporary file first. Then it files
 the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
