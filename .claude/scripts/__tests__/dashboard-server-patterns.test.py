@@ -307,7 +307,7 @@ class PatternScan(unittest.TestCase):
             os.makedirs(scripts)
             os.makedirs(panels)
             for name in os.listdir(dh.SCRIPTS):
-                if name.startswith('dashboard_server') and name.endswith('.py'):
+                if (name.startswith('dashboard_server') and name.endswith('.py')) or name == 'dashboard_hostcache.py':
                     shutil.copy(os.path.join(dh.SCRIPTS, name), scripts)
             shutil.copy(os.path.join(dh.VIEW, 'panels', 'tests.js'), panels)
             spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
