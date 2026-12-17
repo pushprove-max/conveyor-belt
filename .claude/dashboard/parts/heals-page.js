@@ -138,7 +138,7 @@
   // The moves up to harm of the last HARMED days: the dropped record's harm entries, and the entries (on the list, or
   // dropped again) whose expired mark is a move up to harm, as a review listed them again after it (each with that
   // mark as its dropped record, to draw it the same way). Only the moves whose card has not landed or closed (issue
-  // 2619: the snapshot's ended on the mark): a finished one stays in the Dropped list alone. again: false, an expired mark.
+  // 2619: the snapshot's ended on the mark): a finished one leaves the tile and stays where it is (in Dropped entries, or on the list if a later review put it back). again: false, an expired mark.
   const harmMark = (e) => [e.dropped, e.expired].find((x) => x && x.why === 'harm');
   const harmsOf = (m) => m.dropped.concat(m.lists.flatMap((x) => list(x.entries).filter(Boolean)))
     .map((e) => ({ e, mark: harmMark(e) }))

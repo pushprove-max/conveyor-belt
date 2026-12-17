@@ -75,7 +75,7 @@
 // (the pack's test.report) and, by the engine's plan (the snapshot's settings.cpuTime), either has Record CPU time,
 // which previews the pack's test command wrapped in conveyor/tools/testtime.sh before an admin saves it
 // (`conveyor.sh test-settings cpu-time <file>`), or says why no action is shown (wallWhy()).
-// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check, "—" before one; when it ran and
+// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check with a mutant or more, "—" with none, including failed or 0-mutant checks; when it ran and
 // on which commit on hover; "queued", "running" or "paused" beside it); an opened row's check state (queued with its
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
 // "tests still passed"). Mutation check, in More and in the bar, is one POST control {action: mutate, args: [file...]}

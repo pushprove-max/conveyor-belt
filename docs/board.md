@@ -285,8 +285,9 @@ the note under **Pause all projects** say what the button does, at each width.
     `other` (also a review that gave NO-GO with no finding to fix). A blocked card that you shut later counts as
     `owner-shut`. A blocked card whose issue was closed counts under why it blocked. Each group has `blocked` (the cards that are still blocked or shut) and `retried` (the cards that
     `retry` took again), each with `cards`, `usd` and `leftOut` (the steps with no price).
-  - **Metrics** data also gives `splitOutcome`: the spend of the 7 days after a split check kept an issue whole
-    (`kept`) or split it (`split`). A card counts under the last check of its issue before the card started, or under
+  - **Metrics** data also gives `splitOutcome`: the full spend of the cards counted under split checks from the last 7
+    days. It groups them by whether the check kept an issue whole (`kept`) or split it (`split`). A card counts under
+    the last check of its issue before the card started, or under
     its own check, so a later check changes only the cards after it. Each has `cards` (the checked cards and the
     later cards of the same issue, also the cards of `retry`), `children` (the slice cards of the split, also their
     `retry` cards, or the cards of the issues that it filed), `parentUsd` (the spend of those checked and later
@@ -1640,7 +1641,8 @@ so a reload or a link opens it again. Another tab removes `?view=` from the addr
 opens the Rules panel if it is closed. A link to a group (`?group=`, for example `?group=automation`) does the same at
 that group. `?view=settings` is a second name of the Rules view. **Onboarding & Setup** opens the setup, also when the project has new rules to
 review.
-**Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. The **Lanes** view
+**Set up later** and **Finish** show the Rules view, or the first view with a visible panel when Rules is hidden in
+**Customize**. **Projects** opens **Projects and Foremen**. The **Lanes** view
 shows the lanes of the project (**Belt & lanes**, below). On the right of the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
 when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip
@@ -2181,7 +2183,8 @@ numbers. A **Likely** or **Uncertain** chip marks what the session did not verif
 the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
 "no text". When Conveyor no longer keeps the card's record, the row has no **File on GitHub**, as there is
 nothing to file from. **File on GitHub** files an issue with the title and text of the
-card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
+card. When the text has no Done-when section, Conveyor appends one that names the card and its commit on main.
+Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
 no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
 fixed**: its slices must land before Conveyor closes the issue. The line under it says "Split into" and names the
@@ -2269,7 +2272,7 @@ no row in the editor. A line names them, and a save keeps them as they are.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets. When you have no saved presets yet, a line above
-the list says "No saved presets yet. The list shows the built-in presets."
+the list says "No saved presets yet."
 
 ## Queued cards with no GitHub issue
 
@@ -3273,7 +3276,8 @@ two commands are in [Commands](commands.md).
 
 The Mutants caught column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
 (mutants) to the code that the file tests, and the file failed on 14 of them. The column shows a dash until a check of
-the file ends. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
+the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
+mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
 queue or is paused also shows "running", "queued" or "paused". The Mutation tab of an open row shows the state of its check: queued, with
 its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. It
 lists each mutant that survived: the source file and line, the line before and after the change, and "tests still
@@ -3412,8 +3416,9 @@ not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the rep
 debugger, and Stop all stops all of them. Full report shows the whole report and the diff. A long diff line scrolls sideways in its box. File this fix files an
 issue with the title "Fix <case> in <file>". Its body starts with a "## Done when" section: the case fails no more
 for the cause found, and a test forces that cause. Under the heading "## The debug report" come the Cause, Evidence,
-Fault, Runs and diff of the report. The list
-under the reports shows the earlier debug runs of the file. Click one to show it.
+Fault, Runs and diff of the report. After filing succeeds, the button reads "Filed" and stays off so you cannot file
+the same fix twice. It does the same when the build machine accepts the filing but its reply body is lost on the way.
+The list under the reports shows the earlier debug runs of the file. Click one to show it.
 
 The Timeline lists each Optimize issue filed for the file, each older "Speed up the test file" issue, and each card
 that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state as a
@@ -3721,13 +3726,15 @@ the other did not, with the first step where the two runs went apart. The page s
 each version and the version before it, the newest first and one at a time: then each task shows the engine commits that
 changed that step. `bench swe diff` reads the kept result of a task. A run with `--again` shows its own result, from another try, even when the outcome is the same. A task
 where the result shown is that run's own, or where the two outcomes differ, shows "not kept" in place of its commits, also when no commit changed that step. With one version only, the page says
-that no version can be compared yet; with none, the verdict says "No version has a result yet.".
+that no version can be compared yet. With none, the verdict says "No version has a result yet." when at least one
+unarchived run exists, "Every run is archived." when every run is archived, or "No runs yet." when there are no runs.
 
 **Compare** sets any two arms, or an older version of any Conveyor arm of the study, against each other on the tasks that both graded. The
 verdict says which one is better, when the difference is past the noise, and else how many tasks would show the
 difference. When that is more than the tasks of the set, it gives the size of the set as the number and says that the
 set has fewer, so treat the two as equal. A gap of 0 tasks is that case. With fewer than two arms that have results, the verdict says
-"Fewer than two arms or versions have results to compare.". While the page has not read the two sides, it says "not kept". With one shared task, which both resolved, the verdict says so; for any other result on fewer than 3 shared tasks it says "not kept". Four boxes put each task in one place: both resolve, only the first, only the second, or neither. They add
+"Fewer than two arms or versions have results to compare." when at least one unarchived run exists, "Every run is
+archived." when every run is archived, or "No runs yet." when there are no runs. While the page has not read the two sides, it says "not kept". With one shared task, which both resolved, the verdict says so; for any other result on fewer than 3 shared tasks it says "not kept". Four boxes put each task in one place: both resolve, only the first, only the second, or neither. They add
 up to the shared tasks. **The flipped tasks** lists the tasks that only one resolved, with the first step where the two
 runs went apart. The list shows at most 12 tasks. **Why, in short** has the model's reading of each flipped task, from
 `bench swe diff`, which the page asks for by itself. The page marks it as the model's reading, not a fact. When
@@ -3908,7 +3915,7 @@ With no entry, the tab says what the list is for.
   **Self-heals list**, so a reload and the Back button keep the sub-tab. The tab's count in the top bar does not change.
 - **Tiles**: **On the list**, with the issues and audits the entries come from. **Ready to batch**: the areas with 10
   entries or more. **Seen again, last 7 days**: a sighting starts the days of an entry again. **Leave in 7 days**: the
-  entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or closed, also those that a review found again later. An entry whose card landed or closed stays in the dropped entries with its card.
+  entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or closed, also those that a review found again later. When its card lands or closes, an entry leaves the tile. It stays in **Dropped entries** with its card, or stays on the list if a later review put it back there.
   Click **Seen again** or **Leave in 7 days** to show only the entries that the tile counts. The tile shows as
   pressed, and a line above the rows names the filter. Click **× clear** on that line, or click the tile again, to
   remove the tile filter. The search and the kind chip stay as they are. The tile filter works with the search, the sort and the kind chips. Click **Moved up to harm** to
@@ -3944,8 +3951,8 @@ With no entry, the tab says what the list is for.
   lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.
-- **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
-  days. The legend gives each part's days, or its hours when an entry stays on the list for less than 3 days. A screen reader reads the count of each part. The card also shows the
+- **By area**: a card for each area, with its name, its count, and an age bar in three parts of the
+  days. When the area's group differs from its name, the card shows the group too. The legend gives each part's days, or its hours when an entry stays on the list for less than 3 days. A screen reader reads the count of each part. The card also shows the
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
   **Review batch**, which opens the batch sheet for the area. An entry has the area of the file that its finding names
   ([Harm or self-heals](cards.md#harm-or-self-heals)). The **No area** card shows only when an entry has no area.
@@ -3956,9 +3963,9 @@ With no entry, the tab says what the list is for.
   another project, the filter ends.
 - **Entries**: a search (finding, file or card), **Sort** (**Leaves soonest**, **Newest**, **Seen most**, **Area**)
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
-  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
+  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each list row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "does not expire" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. When more
+  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "does not expire" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Rows shown by the **Moved up to harm** tile draw as dropped rows (below), with no ring, no kind pill and no check box. When more
   than 100 rows match (the search, the chips, the tiles and the sort use all the entries), a line above the first row
   shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 100 more** and **Show all (M)**.
   **Show 100 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
@@ -3982,7 +3989,8 @@ With no entry, the tab says what the list is for.
   such an entry shows only **Landed**. When the judge
   gave a grade other than correct, a chip gives it, such as **Judge: not true**. Under a landed entry, **Was** gives
   the comment lines before the change, struck through, and **Now** gives them after it.
-- **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
+- **Detail panel**: click a list row to show it beside the list. Rows under the **Moved up to harm** tile and rows in
+  **Dropped entries** do not open the detail panel: they show their reason and proof in the row. In a wide window, it stays in view while you scroll the
   list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
