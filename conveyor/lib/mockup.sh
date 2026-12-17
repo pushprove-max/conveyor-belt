@@ -18,7 +18,7 @@
 # Sourced by lib/card.sh.
 # A card that blocks keeps its copy with its patch (block(), lib/push.sh), so a retry that would land that patch on its
 # kept review, with no review, has it reviewed again when its own copy is not the one that review read (mockupsame(),
-# resumeplan() in lib/card.sh).
+# resumeplan() in lib/card.sh), except a legacy review-land retry.
 # A mockup with a <pre> element (a terminal view drawn as fixed-width text, issue 2916) also gets its frames as text
 # (mockupframes(), below) in <worktree>.mockup.frames.txt beside the copy, removed with it as the card ends; block()
 # does not keep it, as a retry makes it again from its copy. Its brief lines follow the mockup line. Frames text over

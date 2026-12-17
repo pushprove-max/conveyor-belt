@@ -332,13 +332,15 @@ partlabels() { # <issue | card id> [<the issue's json>]
 # file, whose cards name the part's entry id (the entry its picked line names, else <card>): its title, Done-when items
 # (those of the part's newest amend line instead, with PARTNOTE before them, when it was amended: partamend())
 # and a `Depends on:` line for each earlier slice it depends on, as splitcards() (lib/slices.sh) makes it, the labels
-# the split line keeps (the open-issue list's, for a split line with none), with card
+# the split line keeps (for a split line with none, the umbrella's labels from the open-issue list or GitHub via
+# PARTLABELS), with card
 # <card>, was the other cards of the entry given back, oldest first, and depBlocks those of them and <card> blocked on a
 # sibling (partshut()), which used up no try. retry() then gives it back as a card given back already, and the loop
 # picks it again. A slice never picked whose entry is gone (a shut of it before its pick) is put back the same way, as
 # its own card. Exit 1 and no line when <card> is no split part given back or has an entry still; 2 and a line when a
 # card of the part landed or closed not shut (in the ended list or the card records), when the split line is not of the
-# shape splitcards() writes (the line names it), or when the record cannot be read or written. Takes TACARDS.lock
+# shape splitcards() writes (the line names it), when the split line keeps no labels and the umbrella's labels cannot be
+# read, or when the record cannot be read or written. Takes TACARDS.lock
 # itself, but not with TACARDSHELD set (testpick() holds it). Asks GitHub nothing: it runs under the lock, which every
 # card record write waits on; a closed parent's labels are those `retry` read before the lock (PARTLABELS, partlabels()).
 partrestore() { # <card>

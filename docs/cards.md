@@ -45,7 +45,9 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   shows the branch of the parent card or its card ID in place of "#<parent>". A split part or a review follow-up card
   that follows up a GitHub issue is the exception: its follow-up shows the number of that issue, as "Review follow-up of
   #7". The card waits until its parent card
-  has landed. A finding that names a file of the pipeline gets no follow-up: it goes on the self-heals list. Conveyor
+  has landed. A finding that names a file of the pipeline goes on the self-heals list and gets no follow-up. The
+  exceptions are `review-followup`, a release fix card, the finding a legacy `review-land` retry's block names, and a
+  P0 or P1 at the follow-up depth cap ([Declined findings and follow-ups](#declined-findings-and-follow-ups)). Conveyor
   files the follow-up only after its parent card lands. While Conveyor files the follow-ups of a card, the Board
   shows each follow-up card as held. When all of them are filed, Conveyor releases each one that does not wait for your yes. A follow-up inherits the
   yes that the owner gave to its parent for a visible change.
@@ -99,8 +101,10 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   the next turn.
   A part that was shut while it waited to be picked again is off the queue. `conveyor.sh retry <card id> --fresh` of
   it puts it back from the split, with its title, its Done-when items and its `Depends on:` lines, and its next card
-  builds from nothing. The parts that depend on it wait for it again. When a card of that part landed already, the
-  retry refuses and names that card.
+  builds from nothing. The parts that depend on it wait for it again. If an older split line keeps no saved labels
+  for the part, Conveyor reads the umbrella's labels from the open-issue list or from GitHub. When Conveyor cannot
+  read those labels, the retry refuses and leaves the part off the queue so its area label is not lost. Retry again
+  when GitHub answers. When a card of that part landed already, the retry refuses and names that card.
   `conveyor.sh retry <umbrella>` gives back each original split part of the umbrella that did not land: a blocked part,
   a part that you shut, and a part that is gone from the queue, each with its own card ID. It does not give back slices
   cut from a grown part. A part that landed or ended `ALREADY-DONE` stays as it is. Each part starts from its kept
@@ -121,9 +125,11 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   releases it, and the loop picks it in its turn.
 - **Depends on**: a line `Depends on: <card id>` in the text of the card holds it until the card of that id lands or is
   already done on main. A line `Depends on: #<issue>` holds it as it holds an issue: until that issue is closed or its
-  card has landed. A `Depends on:` line that is not one card id and not a list of issues in the form #N
-  (`Depends on: repo #12oops`) holds the card until you correct it. The card is not shown as ready, and its rule names
-  the line.
+  card has landed, and until any open follow-ups of that issue land or close. If `#<issue>` was an earlier slice that
+  a split of a grown change closed, the card also waits on that parent issue and on each replacement slice that took
+  its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line
+  that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
+  correct it. The card is not shown as ready, and its rule names the line.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the
@@ -802,9 +808,10 @@ from every option. If two options still match, it numbers only the matching opti
 another option's text), or numbers every option when duplicates remain, and cuts any numbered option over 497
 characters to 500 characters ending in `…`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
-`auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question
-with a recommended option that nothing reserves, logs it, and sends that option to the card. It lists every other one
-once under "Waiting for the owner" in its log. An answer in the ledger goes to the card in the same way as a button. When the card
+`auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question with a recommended option when
+nothing reserves it and it does not go against your latest ruling on the same question. In `narrow` mode, it decides
+only when you gave that answer to the same question before. It logs the pick and sends that option to the card. It
+lists every other question once under "Waiting for the owner" in its log. An answer in the ledger goes to the card in the same way as a button. When the card
 no longer waits on the question, the decision closes.
 `conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
 card and its issue: when they are spent, the answer blocks the card.
@@ -1111,12 +1118,14 @@ sandbox, folders, hooks, model, effort and settings as a new session. It continu
 model, the same time limit and a context under the same limit. When Codex cannot find that session and completes no
 turn, the fix runs one more time as a new session, and its line shows `resumeLost: true`. A Codex build session that
 stops making progress, or that the model API refuses after its first answer, also continues its session once, as a
-Claude build does. The file that Codex keeps for the card's last session stays until the card ends.
+Claude build does. Conveyor keeps the file of the card's last Codex session while that session is the card's last one,
+and removes it when another session replaces it or when the card ends.
 
 An Antigravity fix session does the same with the card's last `agy` conversation (`agy --conversation <id>`), in the
 same cases: the same model, the same time limit and a context under the same limit. The context is the one of the
-last step of that conversation that reports its token use. When `agy` gives no result, or only an error with no turns, the fix runs one more time
-as a new session, and its line shows `resumeLost: true`.
+last step of that conversation that reports its token use. When `agy` gives no result, or only an error with no turns
+that is not a model API error, the fix runs one more time as a new session, and its line shows `resumeLost: true`.
+When the output names a model API error (such as 429 or 5xx), Conveyor waits and tries the same conversation again.
 
 The line of a Claude build, fix or rebase in the card's steps shows `misses`: the requests of its sessions that wrote
 its prompt to the cache again, by cause, each with a count (`n`) and the tokens written again (`tokens`). The cause is
@@ -1294,8 +1303,10 @@ whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once, except in four cases that send it to the self-heals list instead. On a
   follow-up card, a `harm` P2 or P3 goes to the self-heals list. Below the follow-up depth cap, a `harm` finding that
-  names one of the pack's `pipelineFiles` goes to the self-heals list too, unless the standing kind `review-followup`
-  lets it through (Declined findings and follow-ups, below). At the cap, a P0 or P1 gets a card of its own, and a P2 or
+  names one of the pack's `pipelineFiles` goes to the self-heals list too. It gets a follow-up instead when
+  `review-followup` lets it through, when it comes from a release fix card, or when it is the finding a legacy
+  `review-land` retry's block names (Declined findings and follow-ups, below). At the cap, a P0 or P1 gets a card of its
+  own, and a P2 or
   P3 goes to the self-heals list. With the rule `rules.p2followups` set to `batch` ([Configuration](configuration.md))
   and no P0 or P1 finding to file (a finding with no level counts as P1), each open `harm` P2 or P3 finding that would
   be filed unheld goes to the self-heals list with no follow-up card (a finding of a retry by `review-land` keeps its
@@ -1523,7 +1534,10 @@ files of its parent card's change, and no word of `auto.reserved`, gets a follow
 ([Standing yes](foreman.md#standing-yes)). A finding of that kind that holds a word of `auto.reserved` goes on the
 self-heals list, and the reason names `auto.reserved`. If the finding cannot be written to the list, the card lands and then stops, as below.
 A finding of a release fix card on a pipeline file still gets a follow-up. Conveyor holds it unless the standing
-order lets it through. A held follow-up builds only once you release it.
+order lets it through. The matching finding of a legacy `review-land` retry on a pipeline file also gets a follow-up.
+Conveyor files it unheld, whether `review-followup` is on or off. If the finding holds a word of `auto.reserved` or an
+item of your profile, or if Conveyor cannot read them, Conveyor files it held. A held follow-up builds only once you
+release it.
 
 One follow-up holds all the findings of a card that are filed the same way. The findings that are held go in one
 follow-up, the findings that the owner's standing order releases go in a second, and all other findings go in a

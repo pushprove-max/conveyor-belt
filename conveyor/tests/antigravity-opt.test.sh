@@ -14,8 +14,8 @@
 # <worktree>.agyids (agyidkeep(), lib/claudelast.sh), and tidy() cleans them (agypurge()).
 # An agy session resumes the card's last agy conversation (agy --conversation <id>, agyrun()): a review fix or a test
 # fix while its cache is warm (<worktree>.claudelast, claudelast() and fixresume(), lib/claudelast.sh), and a build cut
-# off by a stall or the model API (resumeid(), RESUMEBRIEF); a resumed try that gives no result, or an error of no
-# turns, runs once more fresh (fixlost()). Doctor's warnings about agy's global config: antigravity-doctor.test.sh.
+# off by a stall or the model API (resumeid(), RESUMEBRIEF); a resumed try that gives no result, or a zero-turn error
+# without an API error (which apitries() retries), runs once more fresh (fixlost()). Doctor: antigravity-doctor.test.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
