@@ -6,6 +6,20 @@
 import concurrent.futures  # the files of a Tests page list action run at the same time (control())
 
 
+def dash_env(directory):
+    """Environment for dashboard.sh subprocesses: propagate CONVEYOR_MAIN (resolved via board_main() when unset) and
+    CONVEYOR_DASHBOARD_DIR (the served directory) so child calls skip git rev-parse and state-dir."""
+    g = globals()
+    env = dict(g['os'].environ)
+    if not env.get('CONVEYOR_MAIN'):
+        try:
+            env['CONVEYOR_MAIN'] = g['board_main']()
+        except ValueError:
+            pass
+    env['CONVEYOR_DASHBOARD_DIR'] = directory
+    return env
+
+
 class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.SimpleHTTPRequestHandler):  # Plans: /api/plans
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
@@ -455,7 +469,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 if kept is None:
                     drops = history_lock(self.directory)[1]
                     try:
-                        run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--history'], HISTORY_LIMIT)
+                        run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--history'], g['HISTORY_LIMIT'],
+                                              env=dash_env(self.directory))
                     except subprocess.TimeoutExpired:
                         return self.reply(502, 'the history did not come in %d s' % HISTORY_LIMIT)
                     except OSError as e:
@@ -557,7 +572,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         It writes nothing to the page: kept_read() runs it in the background too."""
         try:
             g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
-            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit,
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return 502, late
         except OSError as e:
@@ -585,8 +601,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         repo, file = (q.get('repo') or [''])[0], (q.get('file') or [''])[0]
         if not REPO.fullmatch(repo) or not TEST_FILE.fullmatch(file):
             return self.reply(400, 'no repo or test file of the shape the Board names')
+        g = globals()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--older', repo, file], OLDER_LIMIT)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--older', repo, file], g['OLDER_LIMIT'],
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the older runs did not come in %d s' % OLDER_LIMIT)
         except OSError as e:
@@ -629,8 +647,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         repo, card = (q.get('repo') or [''])[0], (q.get(key) or [''])[0]
         if not globals()['REPO'].fullmatch(repo) or not (shape or globals()['CARD']).fullmatch(card):
             return self.reply(400, f'no repo or {key} of the shape the Board names')
+        g = globals()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), flag, repo, card], DONEWHEN_LIMIT)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), flag, repo, card], g['DONEWHEN_LIMIT'],
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, '%s did not come in %d s' % (what, DONEWHEN_LIMIT))
         except OSError as e:
@@ -651,8 +671,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         m = SHOT.fullmatch(file)
         if not REPO.fullmatch(repo) or not CARD.fullmatch(card) or not m:
             return self.reply(400, 'no repo, card or screenshot of the shape the Board names')
+        g = globals()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--shot', repo, card, file], SHOT_LIMIT)
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--shot', repo, card, file], g['SHOT_LIMIT'],
+                                  env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the screenshot did not come in %d s' % SHOT_LIMIT)
         except OSError as e:

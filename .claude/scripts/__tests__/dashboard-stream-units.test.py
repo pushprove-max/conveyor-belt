@@ -637,6 +637,40 @@ class FiguresCoalescing(unittest.TestCase):
             self.assertEqual([c["tokens"] for c in published], [{"claude": 20, "codex": 0}, {"claude": 30, "codex": 0}])
             self.assertFalse(f.stream_pending or f.dirty.is_set())
 
+    def test_publish_subprocesses_receive_conveyor_main_and_dashboard_dir(self):
+        # Bug it catches (#3649): dashboard_stream.py invoked dashboard.sh --publish in publish_next() and changed()
+        # without passing CONVEYOR_MAIN and CONVEYOR_DASHBOARD_DIR, forcing every publish to re-run git and state-dir.
+        with tempfile.TemporaryDirectory() as out:
+            main_dir = "/srv/resolved-main"
+            f = ds.Feed(out, "/nonexistent/dashboard.sh", main_dir, "host", main_dir, [("sample", main_dir)], None)
+            f.recs[0].update(up=True, snap={"health": {"loop": True}}, heardAt=time.time())
+            f.dirty.set()
+            f.urgent.set()
+            seen_envs = []
+
+            def fake_run(argv, **kw):
+                seen_envs.append((argv, kw.get("env")))
+                return types.SimpleNamespace(returncode=0, stderr="")
+
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CONVEYOR_MAIN", None)
+                os.environ.pop("CONVEYOR_DASHBOARD_DIR", None)
+                with mock.patch.object(ds, "GAP", 0.0), \
+                        mock.patch.object(ds.subprocess, "run", side_effect=fake_run), \
+                        mock.patch.object(ds, "end"), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    f.publish_next()
+                    f.changed("otherhost")
+                self.assertNotIn("CONVEYOR_MAIN", os.environ)
+                self.assertNotIn("CONVEYOR_DASHBOARD_DIR", os.environ)
+
+            self.assertEqual(len(seen_envs), 2)
+            for label, (argv, env) in zip(("publish_next", "changed"), seen_envs):
+                self.assertEqual(argv, ["bash", "/nonexistent/dashboard.sh", "--publish"], label)
+                self.assertIsInstance(env, dict, f"{label} did not pass env")
+                self.assertEqual(env.get("CONVEYOR_MAIN"), main_dir, f"{label} lost CONVEYOR_MAIN")
+                self.assertEqual(env.get("CONVEYOR_DASHBOARD_DIR"), out, f"{label} lost CONVEYOR_DASHBOARD_DIR")
+
 
 if __name__ == "__main__":
     unittest.main()

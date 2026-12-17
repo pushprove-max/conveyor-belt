@@ -93,7 +93,7 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
                 feed.look()
             return wait(version, 0)
 
-        def evidence(args, timeout):
+        def evidence(args, timeout, env=None):
             flag, repo, *ids = args[2:]
             self.assertEqual(repo, 'sample')
             if flag == '--shot':

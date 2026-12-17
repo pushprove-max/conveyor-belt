@@ -672,6 +672,7 @@ ledger_key() {
   jq -ce '[.records[] | {repo, h: .snap.historySum, day: .snap.day}] | select(all(.[]; .h | type == "string"))' "$1"
 }
 history() {
+  panels_jq_init history || return 1
   local host main engine target recs why remote cmd f=$CACHE/history.json k=$CACHE/history.key at key='' live=''
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   stream_conv > "$RUN/conveyor.json" && live=1 && key=$(ledger_key "$RUN/conveyor.json") || key=''
@@ -877,6 +878,7 @@ case "${1:-}" in
             mkdir -p "$OUT" || exit 1
             update || exit 1 ;;
   --loop) ensure_board; ensure_out
+          export CONVEYOR_MAIN=$PP_MAIN CONVEYOR_DASHBOARD_DIR=$OUT
           mkdir -p "$OUT" || exit 1
           rm -f "$OUT/.cycle"
           scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2

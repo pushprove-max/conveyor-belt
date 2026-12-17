@@ -217,10 +217,10 @@
 # (--history) and PANELS_JQ (full builds) so their shapes and figures never diverge.
 # healof: the one definition of a self-heals entry's way of healing (HEALOFJQ, conveyor/lib/heals.sh), read straight
 # from its source so a kept pre-update snapshot without heal gets the same kind the next snapshot gives.
-HEALOFJQ=$(awk "/^HEALOFJQ='/ { on = 1 } on { print; if (/end;'\$/) exit }" "${HERE%/*/*}/conveyor/lib/heals.sh") || return 1
-HEALOFJQ=${HEALOFJQ#HEALOFJQ=\'}; HEALOFJQ=${HEALOFJQ%\'}
-[[ $HEALOFJQ == "def healof:"*"end;" ]] || { echo "dashboard: HEALOFJQ not found in ${HERE%/*/*}/conveyor/lib/heals.sh" >&2; return 1; }
-PANELS_HISTORY_DEFS_JQ="$HEALOFJQ"'
+# panels_jq_init reads HEALOFJQ and joins PANELS_HISTORY_JQ and PANELS_JQ lazily for render, republish and history so
+# non-panel subcommands skip the awk read and the program joins.
+HEALOFJQ='' PANELS_HISTORY_JQ='' PANELS_JQ=''
+_PANELS_HISTORY_DEFS_JQ='
   def total: if length == 0 then 0 elif any(. == null) then null else add * 10000 | round / 10000 end;
   # A project'"'"'s GOs of first reviews, whole: its cost.firstGoCount, or from an older snapshot its share (to 3 places) of firstGoOf rounded whole (0.14 of 559 is 78); null with none.
   def gocount: if (.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number" then (.firstGoCount | numbers) // (.firstGo * .firstGoOf | round) else null end;
@@ -345,7 +345,7 @@ PANELS_HISTORY_DEFS_JQ="$HEALOFJQ"'
                  | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 | round end end), usd: ([$R[].snap.cost.week] | total), usdLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0), usdEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0), perLandedUsd: ($R | perlanded), perLandedEstimate: ($R | perlandedest)} | . + {cardsPerRunH: per([$R[] | d7.landed] | sum; .runHours; 1000), usdPerRunH: per([$R[] | d7.usd] | sum; .runHours; 10000)})})}} end;
 '
 # The four historical panels alone, for --history: reads only $conv and $lim and skips the other 11 panels.
-PANELS_HISTORY_JQ="$PANELS_HISTORY_DEFS_JQ"'
+_PANELS_HISTORY_JQ='
   $conv.records as $R | $conv.error as $cerr
   | landed_cards($R) as $landed
   | {landed: panel_landed($R; $cerr; $landed),
@@ -354,7 +354,7 @@ PANELS_HISTORY_JQ="$PANELS_HISTORY_DEFS_JQ"'
      declined: panel_declined($R; $cerr)}'
 
 # The page's parts from the five reads. One jq program, so every panel's part is cut from the same answers.
-PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
+_PANELS_JQ='
   def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
   # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
   def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
@@ -735,6 +735,22 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
           todayEstimate: ($s.cost.todayEstimate | numbers // 0)}],
         foremen: ($fm.foremen | if type == "array" then map(objects | fmlive) else . end), foremenError: $fm.error}} end)}'
 
+# panels_jq_init [full|history] -- read HEALOFJQ and join PANELS_HISTORY_JQ and (unless history) PANELS_JQ on first use.
+panels_jq_init() {
+  local mode=${1:-full}
+  if [ -z "$HEALOFJQ" ]; then
+    HEALOFJQ=$(awk "/^HEALOFJQ='/ { on = 1 } on { print; if (/end;'\$/) exit }" "${HERE%/*/*}/conveyor/lib/heals.sh") || { HEALOFJQ=''; return 1; }
+    HEALOFJQ=${HEALOFJQ#HEALOFJQ=\'}; HEALOFJQ=${HEALOFJQ%\'}
+    [[ $HEALOFJQ == "def healof:"*"end;" ]] || { HEALOFJQ=''; echo "dashboard: HEALOFJQ not found in ${HERE%/*/*}/conveyor/lib/heals.sh" >&2; return 1; }
+  fi
+  if [ -z "$PANELS_HISTORY_JQ" ]; then
+    PANELS_HISTORY_JQ="$HEALOFJQ$_PANELS_HISTORY_DEFS_JQ$_PANELS_HISTORY_JQ"
+  fi
+  [ "$mode" != history ] || return 0
+  [ -z "$PANELS_JQ" ] || return 0
+  PANELS_JQ="$HEALOFJQ$_PANELS_HISTORY_DEFS_JQ$_PANELS_JQ"
+}
+
 # stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it or stream-alive.json in the last STREAM_FRESH seconds (it
 # writes stream.json only on a change, the alive file after every line and every 10 s) and it holds a snapshot of every record. Nothing printed and 1 otherwise.
 STREAM_FRESH=60  # the newer of those files older than this: the live feed is not running
@@ -750,6 +766,7 @@ stream_conv() {
 # running is Conveyor read here, by the one ssh command, and that part is marked as no live one (stream.live false,
 # heardAt the time of the read).
 render() {
+  panels_jq_init || return 1
   NOW=$(date +%s)
   mkdir -p "$CACHE" || return 1
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
@@ -790,10 +807,12 @@ render() {
 # before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
   if [ "${1-}" = history ]; then
+    [ -n "${PANELS_HISTORY_JQ-}" ] || panels_jq_init history || return 1
     jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --arg at "$(iso "$NOW")" \
       '$conv[0] as $conv | $lim[0] as $lim | {updatedAt: $at, panels: ('"$PANELS_HISTORY_JQ"')}'
     return
   fi
+  [ -n "${PANELS_JQ-}" ] || panels_jq_init || return 1
   local upd two='' fnt
   [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
@@ -832,6 +851,7 @@ publish() {
 # out) goes on the page as "not read yet", so the feed's first card events never wait for those reads. stream.json is
 # read once, under the lock, so no build publishes an older one than the build before it did.
 republish() {
+  panels_jq_init || return 1
   NOW=$(date +%s)
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   kept_parts || return 1

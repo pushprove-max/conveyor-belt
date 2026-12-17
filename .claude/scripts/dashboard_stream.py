@@ -742,6 +742,9 @@ class Feed:
                 self.stream_pending = False
             return ok
 
+    def _dash_env(self):
+        return {**os.environ, 'CONVEYOR_MAIN': self.main, 'CONVEYOR_DASHBOARD_DIR': self.out}
+
     def changed(self, host):
         """The host file changed: /control reads it per request, so the page stops showing this feed's cards
         before the feed ends. stream.json becomes the new host's, with no card, data.js is built from it at once, and
@@ -755,7 +758,8 @@ class Feed:
             self._write({'host': host, 'reachable': None, 'error': why, 'records': [],
                          'stream': {'live': False, 'heardAt': None, 'since': t, 'error': why}})
         try:
-            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120)
+            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120,
+                                 env=self._dash_env(), check=False)
             if run.returncode != 0:
                 sys.stderr.write('dashboard_stream: publish failed: %s\n' % run.stderr.strip()[-300:])
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -792,7 +796,8 @@ class Feed:
             return
         self.built = time.monotonic()
         try:
-            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120)
+            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120,
+                                 env=self._dash_env(), check=False)
             if run.returncode != 0:
                 sys.stderr.write('dashboard_stream: publish failed: %s\n' % run.stderr.strip()[-300:])
         except (OSError, subprocess.TimeoutExpired) as e:

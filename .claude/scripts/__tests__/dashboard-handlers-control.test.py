@@ -303,5 +303,56 @@ sh -c "$cmd"
             self.assertEqual(sk.read_text().strip(), 'slow', 'healthy shared master must not be evicted on slow command')
 
 
+class DashSubprocessEnv(unittest.TestCase):
+    def test_dashboard_sh_handlers_pass_conveyor_main_and_dashboard_dir(self):
+        # Bug it catches (#3649): dashboard_server_handler.py invoked dashboard.sh for /history, /work (dash_read),
+        # /older, /donewhen (card_read), and /shot without passing CONVEYOR_MAIN and CONVEYOR_DASHBOARD_DIR, causing
+        # each request to re-run git rev-parse and conveyor.sh state-dir.
+        h.fresh()
+        _, jar = h.login()
+        seen = []
+
+        def fake_run(args, timeout, env=None, stdin=None):
+            seen.append((args, env))
+            flag = args[2]
+            out = 'iVBORw0KGgo=' if flag == '--shot' else '{"ok":true}'
+            return subprocess.CompletedProcess(args, 0, out, '')
+
+        shot_file = 'a' * 40 + '.png'
+        routes = [
+            ('/history', '--history'),
+            ('/work', '--work'),
+            ('/older?repo=sample&file=a.test.sh', '--older'),
+            ('/donewhen?repo=sample&card=c20250101T000000-sample-42', '--donewhen'),
+            (f'/shot?repo=sample&card=c20250101T000000-sample-42&file={shot_file}', '--shot'),
+        ]
+        # Inherited CONVEYOR_MAIN: propagated alongside served directory without calling board_main().
+        with patch.object(h.ds, 'run_script', side_effect=fake_run), \
+                patch.object(h.ds, 'board_main', side_effect=AssertionError('board_main called when CONVEYOR_MAIN set')):
+            for url, _flag in routes:
+                reply = h.get(url, jar)
+                self.assertEqual(reply.status, 200, f'{url}: {reply}')
+
+        self.assertEqual([args[2] for args, _ in seen], [flag for _, flag in routes])
+        for (_, flag), (_args, env) in zip(routes, seen):
+            self.assertIsInstance(env, dict, f'{flag} did not pass env')
+            self.assertEqual(env.get('CONVEYOR_MAIN'), h.M, f'{flag} lost CONVEYOR_MAIN')
+            self.assertEqual(env.get('CONVEYOR_DASHBOARD_DIR'), h.OUT, f'{flag} lost CONVEYOR_DASHBOARD_DIR')
+
+        # Unset CONVEYOR_MAIN: dash_env() resolves via board_main() without mutating os.environ, and tolerates ValueError.
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('CONVEYOR_MAIN', None)
+            os.environ.pop('CONVEYOR_DASHBOARD_DIR', None)
+            with patch.object(h.ds, 'board_main', return_value='/resolved/main'):
+                env = h.ds.dash_env(h.OUT)
+            self.assertEqual(env.get('CONVEYOR_MAIN'), '/resolved/main')
+            self.assertEqual(env.get('CONVEYOR_DASHBOARD_DIR'), h.OUT)
+            self.assertNotIn('CONVEYOR_MAIN', os.environ)
+            with patch.object(h.ds, 'board_main', side_effect=ValueError('no git')):
+                fallback = h.ds.dash_env(h.OUT)
+            self.assertNotIn('CONVEYOR_MAIN', fallback)
+            self.assertEqual(fallback.get('CONVEYOR_DASHBOARD_DIR'), h.OUT)
+
+
 if __name__ == '__main__':
     unittest.main()
