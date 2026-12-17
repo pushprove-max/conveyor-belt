@@ -462,10 +462,12 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)' HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
-  nobody is told of; private text is published; a security hole.
+  nobody is told of; private text is published; a security hole; a second copy of an existing helper, parser,
+  formatter, style or fact (never cleanup).
 - self-heals: the failure heals itself (a card waits longer, a step runs again, a slot is briefly over its cap);
   wrong or missing text that the next poll or turn corrects; extra work or cost, with no wrong result.
-- cleanup: its fix changes no behaviour: an unused variable, a redundant check, a misleading name, a stale comment.
+- cleanup: its fix changes no behaviour: an unused variable, a redundant check, a misleading name, a stale comment
+  (never a second copy of an existing helper, parser, formatter, style or fact).
 - already guarded: the finding is real, but another check in the code already stops the bad outcome; it names a
   missing second guard, not an open hole. The reason names that check as file:line; with none, it is harm.
 - docs drift: a guide or README omits or misdescribes what the code does correctly.
@@ -499,7 +501,7 @@ main), `rare case` (only where the rule above allows it), `not this change` or `
 A finding marked `[E<n>]` is the same finding back after its fix: the reviewer found it again after a fix session changed
 the code for it. The findings that fix round was told to fix are listed before the findings, each with your earlier
 reason for accepting it when you gave one that could be read (when there are any). A finding you accepted before is declined now only when the fix made it
-untrue: the reason starts with `other` and says what the fix changed (`fixed` is for a defect already fixed on main). Otherwise judge it as the code stands.
+untrue: the reason starts with `claim wrong` and says what the fix changed (`fixed` is for a defect already fixed on main). Otherwise judge it as the code stands.
 A finding already declined or ruled OUTSIDE on a card of this issue (listed before the findings, with the kind of its decline or its OUTSIDE ruling) and raised again with nothing new is a repeat:
 the same claim about the same code, with only a value in its proof different (a width, a count, a name, a time). A repeat is declined, with the earlier kind, when that kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main.
 A repeat of an OUTSIDE ruling, or of a decline of the kind `not this change`, gets its earlier ruling again: answer OUTSIDE (or DECLINE) as before, and the reason starts with the earlier kind and names the earlier finding by its file:line.

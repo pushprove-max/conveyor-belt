@@ -77,7 +77,7 @@ t_reviewprompt() {
   local a=$STUB/asked l sq rs
   [ -s "$a" ] || fail "the reviewer was asked nothing"
   for l in '- P0: the change breaks main, loses data or opens a security hole.' \
-    '- P1: the change does not do what the issue asks, or breaks behaviour the project uses today.' \
+    '- P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper, parser, formatter or fact in place of using it.' \
     '- P2: a real defect with a limited effect.' \
     '- P3: a real but minor defect with no wrong result that users or the next card meet (for example a misleading'; do
     grep -qxF -- "$l" "$a" || fail "the review prompt does not define the level: $l"
@@ -115,10 +115,12 @@ t_reviewprompt() {
   # redesigns a behaviour deletes or updates its obsolete tests: neither is a finding.
   l='- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.'
   grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
-  # Bug (#1964): the review was not told to look for a copy of a helper the project already has, so a card that drew
-  # text its own way, in place of the shared part, landed with no finding.
-  l='- A change that writes its own copy of a helper, parser, formatter, style or fact the project already has, in place of using it, is a P2 finding that names the existing one by file and line.'
+  # Bug (#1964, #3659): the review was not told to look for a copy of a helper the project already has, and later rated
+  # all copies P2 (letting cold or listable paths land duplicates without fixing them) while [cleanup] conflicted.
+  l='- Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).'
   grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
+  l='A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]`'
+  grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks reconciled [cleanup] rule: $l"
   ! grep -qF 'as its own finding' "$a.flat" || fail "the review prompt still asks for each place of one mistake as its own finding"
   # The card rules the reviewer is handed come after that introduction.
   grep -qx '# Rules' "$a" || fail "the reviewer was not handed the card rules"
@@ -268,7 +270,8 @@ t_fixreviewrule() {
   # loop: only card()'s review loop builds the prompt of the review of a fix alone, FIXREVIEW in place of REVIEWHEAD
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
   grep -q '^Review the fix of the last review.s findings, not the whole staged change' "$STUB/prompt.2" \
-    || fail "the review after the fix was not of the fix alone: $(head -n 1 "$STUB/prompt.2" 2>&1)"
+    && grep -qF 'Leaving a duplicate helper, parser, formatter, style or fact behind still fails the reuse check below.' <<<"$(tr '\n' ' ' < "$STUB/prompt.2" | tr -s ' ')" \
+    || fail "the review after the fix was not of the fix alone or lacked the duplicate reuse note: $(head -n 6 "$STUB/prompt.2" 2>&1)"
   shortrule "$STUB/prompt.2"
 }
 

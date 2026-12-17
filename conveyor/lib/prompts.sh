@@ -302,24 +302,25 @@ files, commands, settings and functions.'
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
 # Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW, card()) is given FIXREVIEW in its place. REUSECHECK is its one reuse check, the judge's too (JUDGE's <reuse>, judgeprompt() in lib/review.sh).
 REVIEWHEAD='Review the staged change in this worktree (`git diff --cached`) against the issue below.'
-REUSECHECK='A change that writes its own copy of a helper, parser, formatter, style or fact the project already has, in place of using it, is a P2 finding that names the existing one by file and line.'
+REUSECHECK='Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).'
 # shellcheck disable=SC2034 # used in lib/card.sh and lib/review.sh
 FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole staged change: the rest of the change passed
 its earlier review. The fix'"'"'s diff and the findings it was told to fix are under `# This review follows a fix`
-below. The staged change (`git diff --cached`) and the issue below are context for the fix only.'
+below. The staged change (`git diff --cached`) and the issue below are context for the fix only. Leaving a duplicate
+helper, parser, formatter, style or fact behind still fails the reuse check below.'
 REVIEWT=$REVIEWHEAD' Do not run tests or
 builds. Do not write that tests or builds were not run. The card rules, under `# Rules` above when a card has them,
 are the builder'"'"'s standard: hold the change to them. Their lines about how to write a reply are for the builder only.
 Report only what is wrong with this change for this issue, one line each: `[P0|P1|P2|P3] file:line what.
 Proof: <proof>`. The levels:
 - P0: the change breaks main, loses data or opens a security hole.
-- P1: the change does not do what the issue asks, or breaks behaviour the project uses today.
+- P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper, parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet (for example a misleading
   name or message, a small inconsistency, or dead code the change left).
 If you cannot read a mockup or visual spec cited by the issue in the worktree or at `<worktree>.mockup.html`
 and the card improvised UI markup without it, report a [P1] finding.
-A finding whose fix changes no behaviour (a comment, dead code, a redundant check) has the mark `[cleanup]` after
+A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
 The proof ends the line: the input or command that fails, or the exact line (code, test, comment

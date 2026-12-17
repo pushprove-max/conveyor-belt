@@ -1285,11 +1285,11 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><code>P1</code></td>
-            <td>Fails to do what the issue asks, or breaks behaviour the project uses today.</td>
+            <td>Fails to do what the issue asks, breaks behaviour the project uses today, or copies an existing helper, parser, formatter or fact in place of using it (<code>harm</code>).</td>
           </tr>
           <tr>
             <td><code>P2</code></td>
-            <td>Real defect with limited effect, including duplicating a helper, parser, style or source of truth the project already has.</td>
+            <td>Real defect with limited effect, including a style-only copy of an existing style (<code>harm</code>).</td>
           </tr>
           <tr>
             <td><code>P3</code></td>
@@ -1347,7 +1347,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
         <tbody>
           <tr>
             <td><code>harm</code></td>
-            <td>Loses or corrupts data, lands wrong code, lets a broken check pass, exposes private text or security holes, or gets the belt stuck until a person acts. Any finding seen in real logs is always <code>harm</code>.</td>
+            <td>Loses or corrupts data, lands wrong code, lets a broken check pass, exposes private text or security holes, gets the belt stuck until a person acts, or writes a second copy of an existing helper, parser, formatter, style or fact (never <code>cleanup</code>). Any finding seen in real logs is always <code>harm</code>.</td>
             <td>Fixed in the card or filed immediately as a follow-up card.</td>
           </tr>
           <tr>
@@ -1357,7 +1357,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><code>cleanup</code></td>
-            <td>Changes nothing about runtime behaviour (unused code, redundant checks, misleading names, stale comments).</td>
+            <td>Changes nothing about runtime behaviour (unused code, redundant checks, misleading names, stale comments; never a second copy of an existing helper, parser, formatter, style or fact).</td>
             <td>Self-heals list.</td>
           </tr>
           <tr>

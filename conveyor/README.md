@@ -530,7 +530,7 @@ its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One s
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
-on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2 finding for the judge, as for the reviewer. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
+on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm` finding for the judge, as for the reviewer. A style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the same contract. A thin wrapper that delegates to the canonical implementation is valid. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. When a fix makes an accepted finding untrue, the judge declines it with `claim wrong` and states what the fix changed. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
@@ -567,9 +567,11 @@ When the pack stops listing the model, the judge judges every review again.
 
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
-or the belt or a card gets stuck and only a person can free it. `self-heals`: the failure heals itself (a longer wait,
+the belt or a card gets stuck and only a person can free it, or the change writes a second copy of an existing helper,
+parser, formatter, style or fact (never `cleanup`). `self-heals`: the failure heals itself (a longer wait,
 a step run again, a slot over its cap for a short time), text that the next poll or turn corrects, or extra work or cost
-with no wrong result. `cleanup`: the fix changes nothing that the code does. `already guarded`: another check, which
+with no wrong result. `cleanup`: the fix changes nothing that the code does, and never a second copy of an existing
+helper, parser, formatter, style or fact. `already guarded`: another check, which
 the reason names as `file:line`, already stops the bad result. `docs drift`: a guide or README leaves out, or
 describes wrongly, what the code does correctly. A finding whose Proof says that it was seen in real logs or records
 is `harm`, and so is a finding with no kind. For `already guarded`, the judge must cite a line of code.
@@ -3691,8 +3693,10 @@ Thirteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test that the change
   deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for
   that test to change or go, is not.
-- A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2
-  finding that names the existing one by file and line.
+- A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm`
+  finding (a style-only copy is a P2 `harm` finding) that names the canonical file and line and proves it serves the
+  same contract. A thin wrapper that delegates to the canonical implementation is valid. Reviewers search the repo for
+  existing equivalents before approving new helpers, and leaving a duplicate behind after a fix still fails this check.
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - Unrequested placeholder UI is a P1 finding.
 - A smaller change that fully solves the issue is a finding.

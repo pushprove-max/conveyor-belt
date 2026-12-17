@@ -187,7 +187,8 @@ six points: odd data (empty, missing, stale and two or more items), a test that 
 changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
 names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
 parser, formatter, style or data source the project already has and use it, and to read each fact from the file
-that owns it, never copy it. The review gives a P2 finding for a change that writes its own copy of one. A card adds
+that owns it, never copy it. The review gives a P1 `harm` finding for a copy of an existing helper, parser, formatter
+or fact, and a P2 `harm` finding for a style-only copy. A card adds
 a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one for each kind of
 input. The review does not give a finding for a missing case of that kind unless it shows an input the change gets
 wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a
@@ -1012,7 +1013,8 @@ The rule `reviewsmax` sets that most, and the rules `reviewsmin` and `minorstop`
 `review.minorStop` holds ([Commands](commands.md#issues)). Each finding has a level:
 
 - P0: it breaks main, loses data or opens a security hole.
-- P1: the change does not do what the issue asks, or breaks behaviour the project uses today.
+- P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper,
+  parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet. While the rule `P3` is on, an
   accepted P3 is handled as a P2 is: fixed and filed, or put on its list when its kind is not `harm` (below). Off, the card only lists it.
@@ -1248,11 +1250,13 @@ then has `sameClass: true`, and the next fix session is told to name the one fac
 change that removes the whole kind, in place of one guard for each finding.
 
 A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real
-defect, not "only a test gap". A change that writes its own copy of a helper, parser, formatter, style or fact the
-project already has is a P2 finding for the judge too.
+defect, not "only a test gap". For the judge too, a copy of an existing helper, parser, formatter or fact is a P1 `harm`
+finding, and a style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the
+same contract. A thin wrapper that delegates to the canonical implementation is valid.
 
 Each decline has a kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case`,
-`not this change` or `other`. The judge rejects `rare case` and `other` for P0 and P1. If the reason does not start with a known kind and a colon, the finding stands. The declined list keeps the kind beside the reason. A finding that repeats a declined one is
+`not this change` or `other`. The judge rejects `rare case` and `other` for P0 and P1. When a fix makes an accepted
+finding untrue, the judge declines it with `claim wrong` and states what the fix changed. If the reason does not start with a known kind and a colon, the finding stands. The declined list keeps the kind beside the reason. A finding that repeats a declined one is
 declined as a repeat, with the earlier kind, when that kind is `claim wrong`, `cannot happen` or `fixed`, or when the
 defect is fixed on main now. A repeat is the same claim about the same code, with only a value in its proof different (a width,
 a count, a name, a time). The judge also sees the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of
@@ -1275,11 +1279,13 @@ about how likely the failure is:
 
 - `harm`: data is lost or written wrong (card records, issues, kept work). Wrong code lands or pushes, or a check
   passes that should fail. The belt or a card gets stuck, and only a person can free it. A step stops and nobody is
-  told. Private text is published, or a security hole opens.
+  told. Private text is published, or a security hole opens. A second copy of an existing helper, parser, formatter,
+  style or fact is also `harm`, never `cleanup`.
 - `self-heals`: the failure heals itself. A card waits longer, a step runs again, or a slot is over its cap for a short
   time. Wrong or missing text is corrected at the next poll or turn. Extra work or cost gives no wrong result.
 - `cleanup`: the fix changes nothing that the code does. Examples are an unused variable, a check that another check
-  repeats, a name that misleads, or a comment that is out of date.
+  repeats, a name that misleads, or a comment that is out of date. A copy of an existing helper, parser, formatter,
+  style or fact is never `cleanup`.
 - `already guarded`: the finding is real, but another check in the code already stops the bad result. The finding
   asks for a second guard, not for a fix of an open hole. The judge's reason names that check as `file:line`.
 - `docs drift`: a guide or README leaves out, or describes wrongly, what the code does correctly.
@@ -1585,7 +1591,8 @@ the filing fails. A card blocked because its filing failed stays on the list of 
 and when it is old, until the card lands again or is closed.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
-after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
+after its level, as `[P3][cleanup] file:line what`. A copy of an existing helper, parser, formatter, style or fact never
+gets `[cleanup]`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
 bug: it does not get the pack's type label (`labels.type`), and its body has a `Cleanup:` line. Its card skips the
 build check of a bug card, so no test must fail on main for it, and its review checks that the change keeps what the
 code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no
