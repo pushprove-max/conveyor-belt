@@ -3155,10 +3155,10 @@ again. To start a scan of the self-heals alone from the Self-heals tab, use **Au
 
 The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.
 When no pattern has landed, the table says "No landed patterns measured yet." A scan counts the commits after the
-landing commit, and the same number of commits before it. The landing commit is on neither side. When the card was
-filed from a scan of one area, the scan counts only the commits and lines of that area. On each side, an exposed
-commit is one that changes a file that the pattern's signature or match reads, and a hit is an exposed commit with a
-line that the signature or match finds. For a match, only an added line is a hit: a removed line is not. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
+landing commit, and the same number of commits before it (or fewer when the history is shorter). The landing commit is
+on neither side. When the card was filed from a scan of one area, the scan counts only the commits and lines of that
+area. On each side, an exposed commit is one that adds or removes a line in a file that the pattern's signature or
+match reads, and a hit is an exposed commit with a line that the signature or match finds. For a match, only an added line is a hit: a removed line is not. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
 chip with one state:
 
 - "Not enough commits": a side has fewer than 30 exposed commits.

@@ -349,7 +349,8 @@
 ## Every command `conveyor.sh` takes
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
-the project's checkout.
+the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
+it cannot find the project's main checkout.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
@@ -661,7 +662,9 @@ Tests:
   A card whose sentence has 60% or more of its content words in one rule gets a note:
   `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
   `REFACTOR` card, the note asks you to say in the card's text if the check replaces that rule. The note changes no
-  card. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a `RULE-AUDIT` card get no note. A rule file that a link puts outside the repository is not read.
+  card. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a `RULE-AUDIT` card get no note. The core
+  card rules are read even when they lie outside the repository, and the note then uses only their file name. Any other
+  rule file that a link puts outside the repository is not read.
   For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
   The scan tests the match on the commits that the pattern's cards cite. A fix shows the pattern when the match finds
   a line that the fix removed and no line that it added. Another commit shows it when the match finds a line that the
@@ -669,8 +672,9 @@ Tests:
   the lines of its files now. Lines under a
   `fixtures` folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A
   matched pattern is counted with its match before and after its card lands: the commits after the landing commit,
-  and the same number of commits before it. The landing commit is on neither side. On each side, the count gives the
-  commits that change a file of the match (exposed) and, of these, the commits that add a line that the match finds
+  and the same number of commits before it (or fewer when the history is shorter). The landing commit is on neither
+  side. On each side, the count gives the commits that add or remove a line in a file of the match (exposed) and, of
+  these, the commits that add a line that the match finds
   (hits). A removed line is not a hit. A match that is not matched is named in
   the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
@@ -727,7 +731,8 @@ Tests:
   when they differ only in upper and lower case, or when one is a file and the other is in a folder with its name.
   A second `put` of a stored path replaces that file. A card of the issue runs the stored files in its Test step
   ([How a card goes](cards.md#tests)), and the Board shows the result as a **Hidden tests** pill in the Card
-  Inspector's Tests row. A part of a split issue runs none of them. The files are a pilot and not a security
+  Inspector's Tests row. When Conveyor splits an issue into parts, only the last part runs them once each other part has
+  ended. The files are a pilot and not a security
   boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
@@ -741,8 +746,8 @@ Tests:
   For a mockup with scripts, it names the missing `jsdom` and exits 1.
   The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
-  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. `--data` gives the
-  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. For a page that runs
+  scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
   that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
@@ -751,11 +756,13 @@ Tests:
   same locked-down process that `mockup-diff.mjs` uses, and that process connects to no host. `shots` serves each view they draw alone
   from 127.0.0.1, with no script in it and scripts off, and the mockup loads nothing else. A picture, style or script file that the
   mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
-  shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
-  checkout's last commit holds, or a copy of a Board file of the plugin that the Board's service runs, of any version.
+  shown. The page runs its own scripts only when it is a file of the worktree, a copy of a file that the main
+  checkout's last commit holds, a copy of a Board file of the plugin that the Board's service runs (of any version), or
+  a copy of a Board file beside the running engine (even with no Board service installed).
   The installed Board's page is such a copy in any folder. The browser shows any other page as
   it shows the mockup, with no scripts. A page shown with no
-  scripts still gets its `--data` file checked, and a file with no `panels` object stops the run. The browser is the Chromium that
+  scripts still gets its `--data` file checked, and a file with no `panels` object stops the run, but `shots` serves
+  only the page's HTML and no `data.js`. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
@@ -1141,7 +1148,8 @@ Plans:
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.
 - `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
-  6 reviewers at the same time, and then with a Judge if you give one. The Judge is not one of the 6. Each seat is
+  6 reviewers, and then with a Judge if you give one. The Judge is not one of the 6. Reviewers on CLIs other than Codex
+  run at the same time. Then each Codex reviewer runs on its own. Each seat is
   checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
   reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
   Judge sees the findings, but not which seat gave each one. Before the seats start, the review keeps a copy of the
@@ -1154,8 +1162,9 @@ Plans:
   start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
   decisions as they are: run plan draft <id>". Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
-  starts, so a stop while the Judge runs keeps them. A Claude or Codex seat keeps no session of its CLI, so no other
-  seat can read its work there.
+  starts, so a stop while the Judge runs keeps them. A Claude seat keeps no session of its CLI. A Codex seat keeps a
+  session file while it runs so Conveyor can price it, and Conveyor removes that file once priced, before the next seat
+  starts, so no other seat can read its work there.
 - `plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]` records
   what you do with a finding of the last review, for example `F1`. `decline` needs a reason with some text, and the
   decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
@@ -1172,7 +1181,9 @@ Plans:
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
   (an item of the plan in no body, a `Mockup lines:` range outside a fenced code block that is not `M<a>-<b>` or `M<a>`,
-  a `Mockup lines:` line outside a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
+  a `Mockup lines:` line outside a fenced code block in a batch with no mockup, a control of the mockup in no range or on
+  no `## Controls` bullet of its issue, an issue with `Mockup lines:` and no `## Controls` section or with a control that
+  needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
 - `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan

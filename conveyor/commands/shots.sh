@@ -13,8 +13,9 @@
 # shotViews()). Those views alone are served over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
 # off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
 # The page argument runs its scripts only when it is a file of the checkout shots runs in or a copy of a file the
-# primary checkout's HEAD or the Board folder of the plugin the Board service runs holds, as the installed Board's page is (shotstrusted(), never by its text); any other page, such as a generated mockup given as the
-# page, is shot as the mockup is.
+# primary checkout's HEAD, the Board folder of the plugin the Board service runs, or the Board folder beside this
+# engine holds, as the installed Board's page is (shotstrusted(), never by its text); any other page, such as a
+# generated mockup given as the page, is shot as the mockup is.
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
 # card on 2026-12-05. So it is limited, and this is the one file .conveyor/no-browser-tests.sh lets name a browser:
