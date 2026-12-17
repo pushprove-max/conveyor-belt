@@ -27,9 +27,8 @@ Some pack settings that this site names:
 - `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them
   ([How test files are found](#how-test-files-are-found)). It is empty by default and takes at most 50 globs. A card whose change changes a file that one of them matches gets a
   security checklist in its review. A change that adds a line with a shell call, a fetch, a file read or write, a
-  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. Such a line in a
-  comment, a Markdown doc, a `docs/` folder or a test file does not, and neither does a word such as `tokens` or
-  `input_tokens`. A file that a glob matches gets the checklist even when it is a doc or a test file. The checklist
+  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. A line that is all comment does not, and neither does a line in a Markdown doc, a `docs/` folder or a test file, or a
+  word such as `tokens` or `input_tokens`. A match in a comment after code on the same line still counts. A file that a glob matches gets the checklist even when it is a doc or a test file. The checklist
   asks the reviewer to trace untrusted input to where it is used, to check who may act, to find a check that fails
   open and to find a secret in code, a log or a fixture. Each such finding needs a concrete attack path, else it is an
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
@@ -80,14 +79,19 @@ Some pack settings that this site names:
   engine code, the loop goes on picking cards with no restart, and its log says "Conveyor commit <sha> changes no
   engine code; the loop goes on without a restart". Until a `serve` loop restarts on a new commit, it goes on picking
   cards into its free slots. Each of these cards goes on with the code it started with, and the restarted loop keeps
-  it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Such a card keeps a copy
-  of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs all of that commit's files
-  from it: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks. A later commit of the
-  checkout does not change them, even when it moves or removes one. When the card takes a newer commit of the
-  checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
+  it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Any card that a loop starts
+  from a checkout on a new commit, or on the loop's current commit when the checkout's engine files match that commit,
+  keeps a copy of that commit's engine files beside its worktree, `<card>.code` in the cards folder. It runs all of that
+  commit's files from that copy: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks.
+  A later commit of the checkout does not change them, even when it moves or removes one. When the card takes a newer
+  commit of the checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
   load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` in the state
   folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. When a card reads these
-  copies at that time, or a running card started to load its code less than 10 minutes before, the loop start removes none, and the next loop start removes them. While a release run is in progress, the loop does not restart:
+  copies at that time, when a running card started to load its code less than 10 minutes before, or when a card was
+  picked less than 10 minutes before with no worktree or closing line yet, the loop start removes none. It also removes
+  none when the card records cannot be read. If any of those
+  still holds at the next loop start, that start removes none either. A later loop start removes the old copies once
+  none of them holds. While a release run is in progress, the loop does not restart:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
@@ -453,7 +457,8 @@ is not a promise that it runs. Of the test files that a last pass adds in this w
 `test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first, and leaves out the rest even
 though their last passes read a changed file; the note says so. A file that
 most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
-does not make its test file run.
+does not make its test file run. A changed test file (a path that `tests.patterns` matches) does not count here either:
+a last pass of a test file that read only another test file that changed does not make it run.
 
 If the change adds or changes no test file, the card runs 5 of the test files linked to the changed files:
 
@@ -1195,7 +1200,8 @@ example a fix card of a red main, are not counted.
   get the hold. This is also true if you changed the slice number in its first line. If the stopped card recorded
   no plan of its slices (an older version of Conveyor), or more slices name it than it planned (for example, you
   copied a slice into a new issue), Conveyor cannot know which slice replaces the closed one. It then holds each open
-  slice that names the stopped card, whatever files the slice lists. If you removed the card's name from a slice and
+  slice that names the stopped card, whatever files the slice lists, unless an earlier card already held that slice for
+  the closed slice. A slice that you released stays released on a retry. If you removed the card's name from a slice and
   then closed it, Conveyor holds in this way each open slice of that card with a higher issue number. These slices do not get `Depends on:` lines from
   the closed slice. Release each of them that can start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
@@ -1289,6 +1295,8 @@ reason and the clamp for each seat the judge chose ([Settings for one card](boar
 With On, the card uses these seats, with these exceptions:
 
 - A seat that you set for the issue (`control card`) keeps your setting.
+- When the project sets a light judge (`control judge light`), it replaces both the picked judge and any judge set for
+  the issue (`control card`) on reviews with no P0 finding and no change to `pipelineFiles`.
 - When a seat of the judge's choice runs on a Claude account at either usage limit, the card uses the project's
   seats, and `asked` has `guard` with the reason.
 
@@ -1750,7 +1758,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
 - the light judge (`conveyor.sh control judge light <model> [effort]`): a model that judges a review in place of the
-  judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
+  judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
   review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review.
   `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
@@ -1814,7 +1822,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it
   waits for your release. With `batch`, Conveyor files no follow-up: each finding goes on the self-heals list as a
-  `harm` entry of the parent issue's area, for a harm batch card. A finding with the mark `[cleanup]` goes on the list
+  `harm` entry for a harm batch card. The entry gets the area of the file that the finding names (when `labels.areaPaths` is set and the finding names a
+  file), else the parent issue's area. A finding with the mark `[cleanup]` goes on the list
   as a `cleanup` entry, and a harm batch card takes it too. A review that has a P0 or P1 finding files its
   follow-ups as `queue` does, whatever the rule.
   `conveyor.sh control rules p2followups=queue|hold|batch` sets it
@@ -2101,8 +2110,8 @@ A `Visible change approved:` line does not release the issue.
 
 ### Rules presets
 
-A Rules preset is a named set of rule values. You apply it to a project in one step, and one Undo puts every rule
-back. A preset holds only the rules that it sets. A rule that is not in the preset stays as the project has it.
+A Rules preset is a named set of rule values. You apply it to a project in one step, and Undo puts back each rule that
+the last apply changed unless a check refuses the restored values. A preset holds only the rules that it sets. A rule that is not in the preset stays as the project has it.
 
 One list of presets serves every project on the machine. Factory default is the only built-in preset. It comes with
 Conveyor, and a release updates it. You cannot edit a built-in preset: **Duplicate to edit** makes your copy. Your presets are in `presets.json` in the
@@ -2158,9 +2167,9 @@ on stays as it is on a machine with no `devbox` command. A named devbox that `de
 too. Apply sets a devbox under this project's own tag, as `conveyor.sh control suite-machine devbox` does. On the Board,
 only an admin changes Release suite runs on. A member's apply or Put back keeps it, and a member's Undo of an apply
 that changed it is refused. The preview marks each of these `kept`. Apply writes Cards at once before the lanes, in the
-same write. When an apply changes Cards at once or the lanes, and the project would then have more lanes than Cards at
-once, apply refuses the preset and changes nothing. This holds when the preset's lanes are the same as the project's,
-and when you skip one of the two. The default of Cards at once applies when the project has Cards at once Off. When the preset's lanes drop a lane that has
+same write. When an apply, Put back or Undo changes Cards at once or the lanes, and the project would then have more
+lanes than Cards at once, Conveyor refuses it and changes nothing. For apply, this holds when the preset's lanes are
+the same as the project's, and when you skip one of the two. The default of Cards at once applies when the project has Cards at once Off. When the preset's lanes drop a lane that has
 kinds, the preview lists that lane as removed. When a preset sends a collaborator's new issues to Held, the
 collaborators' issues that are open now stay where they are, as with `conveyor.sh control start collaborator held`. A rule
 that the checks refuse with the project's other rules, for example Test step Off with 1 card while Only the Test step
@@ -2291,8 +2300,9 @@ use only Serena's search tools: Serena's tools that change files or run commands
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
 project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
 Serena's search tools alone. OpenCode sessions get no Serena. Antigravity sessions that the rule names get Serena from
-`.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there,
-when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it, that session
+`.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there or a symbolic link,
+when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it or to a
+folder that holds a symbolic link that git ignores, that session
 starts without Serena. When Serena is not installed on the build machine, the
 sessions start without it, and the log says `Serena rule on, but serena is not installed`. The Rules tab's row in
 Models sets the rule, as does `conveyor.sh control rules serena=build,fix,testfix`; `serena=off` turns it off.
@@ -2316,7 +2326,8 @@ is a model and an effort. A seat you do not set uses the project's.
   an effort (none for a model whose CLI takes none) and one line of reason for each seat. This changes nothing. To use the choice, set the seats.
 
 The control record keeps these settings by issue number, so a retry of the card keeps them. The card's build, fix
-and fitting sessions use its builder. Its review uses its reviewer, and its judge calls use its judge. A step that
+and fitting sessions use its builder. Its review uses its reviewer, and its judge calls use its judge, except that when the project sets a light judge
+(`control judge light`), the light judge replaces it on reviews with no P0 finding and no change to `pipelineFiles`. A step that
 already runs keeps its settings. The next step uses the new ones. On the Board, each card has Settings and Pick for
 me ([The Board](board.md#settings-for-one-card)).
 

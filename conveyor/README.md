@@ -180,7 +180,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
   runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
-  seats, but a seat that you set for the issue keeps your setting ([Pick settings](../docs/configuration.md#pick-settings)).
+  seats, but a seat that you set for the issue keeps your setting, except that a light judge replaces both the picked
+  judge and a per-card judge on reviews with no P0 finding and no change to `pipelineFiles`
+  ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list or one docs sweep card holds, a whole number
@@ -556,7 +558,7 @@ such a decline starts with "rare case". At each other level, "rare case" is no r
 case. A word that is not a level is refused, and the setting does not change.
 
 `conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
-the judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
+the judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
 other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
 effort one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
 command refuses it and the setting does not change. With no effort, it runs at
