@@ -395,8 +395,10 @@ the note under **Pause all projects** say what the button does, at each width.
     change these figures. With no follow-up card, the Board shows none of these chips, groups or the follow-up row.
     In the first row, the tiles open, queued, held by you, held by a label or skipped by a rule and on the belt are filters. Press
     one to show only the issues it counts: **queued** shows the queued issues in the Queue, **held by you** the
-    issues that only you hold, **held by a label or skipped by a rule** each other held issue (an issue that you
-    and a label hold, or that waits on another issue, is here), and **on the belt** a list of the open issues with
+    issues that only you hold, **held by a label or skipped by a rule** the held issues counted under that tile (an
+    issue that you and a label hold, or that waits on another issue, is here, while held issues counted under
+    **landed, not pushed**, **landed, open for unmet items** or **on the belt** are left out), and **on the belt** a
+    list of the open issues with
     a card in work, with the step of each and **Show its card**. An issue held only by its split counts here while a part is queued or in work. An issue that is on the belt and still in the
     queue shows under **on the belt** only. An issue that you release on the Board shows under **queued**, and an issue
     that you hold shows under **held by you**, and the tiles and the line under them count it there, until the next
@@ -410,9 +412,10 @@ the note under **Pause all projects** say what the button does, at each width.
     for **Umbrellas**, and the address does not keep it.
   - **Time in column** sorts issues by when they entered the column. If you hold an issue and queue it again,
     its time in **Queue** starts when you queue it again. The Board keeps that time when you switch projects and come back.
-  - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. A button shows only while its
-    command can act on the card now. Each button acts on the second press. The first press
-    changes its text to say what the second press does.
+  - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. **Inspect**
+    opens the Card Inspector on the first press and sends no command. Each command button below shows only while its
+    command can act on the card now, and acts on the second press. The first press changes its text to say what the
+    second press does.
     - **Skip tests, land** shows while the test run of the card's Test step runs. It does not show while the card
       waits for a test slot, or while it runs its tests before its first review. It stops the test run, and the card
       lands with no more tests (`conveyor.sh skip-tests <card id> land`).
@@ -1545,8 +1548,10 @@ A step shows only the rules that your Conveyor has. Each rule shows its name, wh
 Rules tab. The default is already selected. There is one exception: when the project's control record marks no rule
 as set, a rule that has a value other than its default shows its value now, and **Next** keeps that value. In a
 review of new rules, the default is selected also when the rule has another value now. Build prompt is an exception:
-in a review too, it shows its value now, and **Next** keeps that value. To keep the default, click the
-selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
+in a review too, it shows its value now, and **Next** keeps that value. Clicking the selected choice confirms the
+value shown. To set the default (for example when a rule shows another saved value, such as Lean for Build prompt),
+choose that default option or click the **default: <value>** button. A rule with no default in the setup shows its
+value now and a
 **Keep this value** button.
 **Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each other preset of the
 **Presets** panel, with what it does and chips of its main rules, and a card for each other project on this machine.
@@ -2332,12 +2337,15 @@ With the rule **Auto-push landed cards** off, an open issue whose card landed is
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
-wait for you. Held (not built) shows it last, in the group **Landed, open for unmet items**, with the chip
+wait for you. Held (not built) shows it after the other issue groups (before **Held cards with no GitHub issue**,
+when there are any), in the group **Landed, open for unmet items**, with the chip
 **Landed, open for <n> item(s)**. The count of open issues names it apart, and "Holds keep N issues back" does not
 count it. The issue stays there when GitHub refuses the comment that names its items. When something else also holds
 the issue, such as your hold or a label, it stays in the group of that hold, with the same chip.
-An issue that already has a card that landed, is blocked or was stopped is in the group **Already has a card**. The
-line under its heading says so, and the chip on each issue, such as **Card landed**, says which.
+An issue whose first hold reason is an existing card that landed, is blocked or was stopped (other than one in
+**Landed, open for unmet items**) is in the group **Already has a card**. When another hold also applies, such as
+your hold or a label, the issue goes in that hold's group instead. The line under **Already has a card** says what
+the group holds, and the chip on each issue, such as **Card landed**, says which card state it has.
 After **Queue** in All open issues, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
 that you queued by removing its label says "Label removed: it goes into the queue in about a minute." instead. If
 the host refuses, the row shows the reason.
@@ -2809,11 +2817,14 @@ issue number, as a link, and the issue title.
   - The effort: grey for low, light blue for medium, amber for high, and red for xhigh and max.
   - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
     steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
-  Hover over a pill to see what it is. A model name too long for its pill is cut; hover over it to see it whole. A step that ran no model (Setup, Lint, Tests, Land, Push) has none of these pills. The
-  rows of an earlier attempt have the same pills.
+  Hover over a pill, or tap it on a phone, to see what it is. A model name too long for its pill is cut. Hover over
+  it or tap it to see it whole. Tap the pill again, tap elsewhere or press Escape to close the tip. A step that ran
+  no model (Setup, Lint, Tests, Land, Push) has none of these pills. The rows of an earlier attempt have the same
+  pills.
 - A Tests row that ran the issue's hidden test files (stored with `conveyor.sh hidden put`,
   [Commands](commands.md)) has one pill, `Hidden tests <passed> of <files>`, for example `Hidden tests 1 of 2`. It is
-  green when each file passed and red when one failed. Hover over it to see each file's sentence and its result. The
+  green when each file passed and red when one failed. Hover over it, or tap it on a phone, to see each file's
+  sentence and its result. The
   tip also says "the builder read the hidden files" when a build or fix session named the store's folder, and "the
   landed change differs from the checked one" when the change that landed is not the change that the run checked. The
   pilot does not block a read of the hidden files: it only marks it. It is not a security boundary
@@ -3021,7 +3032,7 @@ removed and no line that it added. Another commit shows it when the match finds 
 line that it removed. The match must show in 2 or more of these commits, and find 5% or less of the lines of its
 files now. Lines under a `fixtures`
 folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A pattern whose
-match passes shows "Matches <n> of <m> proof commits". A match that does not pass is in the scan's skipped lines, with
+match passes shows `Matches <n> of <m> proof commits`. A match that does not pass is in the scan's skipped lines, with
 the reason, and its pattern stays. Under each pattern are its
 cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
 origin is on GitHub), its text, and a fold where you can edit its title and text. Each card can have a line
@@ -3067,15 +3078,16 @@ not give it." For a filed pattern, it is "Filed as <issue>". For a dismissed pat
 has no checkbox and no button. The fold opens and closes as the Closed patterns fold does. It does not show when there
 is no such pattern.
 
-Under the cards of a pattern with a match or a signature is a line about the recent commits that it also fits:
-`Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads the newest 500 commits
-of its head commit. It does not read merges or the proof commits of the pattern. With no hit, the line is
-`Fits no other commit of the <commits> through <short head> (<days> days)`. When the time limit stopped the count, the
-line ends with "stopped at the time limit", and the numbers are of the commits that it read before the stop. Under the
-line are up to 3 of these commits, the newest first. Each shows its short SHA and the file and line that the pattern
-fits. When the project's origin is on GitHub, the SHA is a link to the commit, and the file and line are a link to
-that line in that commit. A pattern with no match and no signature has no such
-line. Many hits in commits that fixed nothing can show that its match or signature is wrong.
+When the scan counted recent commits for a pattern with a match or a signature, a line under its cards says how many
+it also fits: `Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads up to
+the newest 500 commits of its head commit. It does not read merges or the proof commits of the pattern. With no hit,
+the line is `Fits no other commit of the <commits> through <short head> (<days> days)`. When the time limit stopped
+the count, the line ends with "stopped at the time limit", and the numbers are of the commits that it read before the
+stop. Under the line are up to 3 of these commits, the newest first. Each shows its short SHA and the file and line
+that the pattern fits. When the project's origin is on GitHub, the SHA is a link to the commit, and the file and line
+are a link to that line in that commit. No line shows when a pattern has no match and no signature, when the detector
+could not run or failed, when the pass read no commit, or on a scan saved before this count was recorded. Many hits
+in commits that fixed nothing can show that its match or signature is wrong.
 
 When the scan read the self-heals, its drawer has four more parts:
 
@@ -3139,8 +3151,9 @@ tab, the next warning chip says "The Spine is set, but cards do not run it: Skip
 open that rule. When the pack sets a Card Spine (`test.cardSpine`), a chip below them, in each Tests view too,
 says, for example, "Release Tier: 40 files, last whole run 11/16/2026": the number of test files that the Spine does
 not list, and the date of the last whole-suite run. The chip is a warning when that run is more than 14 days old or there is none. The date
-is the last time that every file ran in one run: a card, a run by hand or the nightly run can have run some of the
-files since then, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
+is the last time that every file ran together in Run full test suite, Push landed or a release (without reusing
+cached passes). A card, a run of chosen files by hand or a nightly whole run can have run files since then without
+moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
 The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of

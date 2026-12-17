@@ -668,8 +668,10 @@ run when `rules.nightly` is on, at Run full test suite and at a release. So whil
 tells you when your Release Tier has gone long without a whole run. When the last whole-suite run is more than 14
 days old, or there is none, `conveyor.sh doctor` prints a line such as "Release Tier: 40 files, last whole run
 2026-11-16". The Tests page on the Board shows the same line at its top at all times, as a warning when the run is
-that old. The date is the last time that every file ran in one run. Some files can have run since then: the
-Tests page shows the last run of each file. A run of chosen files by hand is not a whole run. When `test.cache` is
+that old. The date is the last time that every file ran together in Run full test suite, Push landed or a release
+without reusing cached passes. A nightly whole run (`test.main`) does not move that date, even when it passes. Some
+files can have run since then: the Tests page shows the last run of each file. A run of chosen files by hand is not
+a whole run. When `test.cache` is
 set, a run that uses passes from the cache is not a whole run either. When `test.full` is set,
 `conveyor.sh full-test --no-cache` runs every file and makes a new whole run. With no `test.full`, `full-test` runs
 nothing, so the line of `conveyor.sh doctor` tells you to set `test.full` first. Neither notice starts a run.

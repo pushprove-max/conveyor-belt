@@ -3232,13 +3232,13 @@ cards stay. A matched pattern keeps `match`, `matchGlob` and `matchProof` (`{sho
 
 Each pattern of the scan's record also has `alsoFits`: the recent commits that its detector fits outside its proof
 commits. The detector is its fixed signature or its matched match, with the same rules of files and lines. The tool
-reads the newest 500 commits of the head, without merges and without the proof commits. A hit is a commit with a line
+reads up to the newest 500 commits of the head, without merges and without the proof commits. A hit is a commit with a line
 that the detector fits. The value is `{hits, commits, days, partial, head, sample}`: `commits` is the number of
 commits read in full, `days` is the days from the oldest of them to the head, `head` is the scan's head commit and
 `sample` gives the first hit (`{sha, file, line}`) of each of the 3 newest hit commits. Each pass runs in a child
 process of its own after the match test, and stops after 10 seconds. A pass that stops keeps what it read, with
-`partial` true, and a match that passed its test stays matched. `alsoFits` is null for a pattern with no detector, and
-for a pass that read no commit.
+`partial` true, and a match that passed its test stays matched. `alsoFits` is null for a pattern with no detector,
+when the detector could not run or failed, and for a pass that read no commit.
 
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
 patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
