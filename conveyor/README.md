@@ -3732,7 +3732,7 @@ The reviewer traces each changed branch in the diff before it reads what the iss
 is shown the `Assumed:` lines of the card's last build or fix reply that has any, under their own heading, beside the
 diff. Each later session is shown these lines too. The reply of a fix of review findings with none withdraws them all.
 The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
-its `Cause:` and `Assumed:` lines and the proof of a bug or speed card's tests.
+its `Cause:` and `Assumed:` lines, the quoted `## Reuse` excerpt from the pre-edit plan when present, and the proof of a bug or speed card's tests.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The

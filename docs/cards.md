@@ -445,6 +445,15 @@ and the card's `.conveyor/decision.json`. It refuses a call that it cannot read,
 HTML comment, and a path that a link takes out of the briefs folder. The refusal names each section that is missing or
 too short, with its line.
 
+When the plan file holds a `## Reuse` section, Conveyor includes that excerpt in the review and judge prompt under
+`# The reuse plan the build wrote`. Conveyor quotes each line as untrusted builder testimony, caps the excerpt at 1,500
+characters, and omits the briefs folder path. The builder can edit the plan during the session, and a changed
+`## Reuse` excerpt causes a fresh review instead of reusing an earlier review. When the plan or its `## Reuse` section
+is absent, Conveyor omits the section. That covers `small docs` cards, kept-patch reviews, merge retries and fixes with
+no plan. If the plan file or briefs folder is unsafe, Conveyor blocks the card before review with the plan error. This
+covers a symlink, a FIFO or other special file, an oversized plan, a path escape, invalid Markdown or a second
+`## Reuse` heading.
+
 When the same guard fails a second time in one session, the session stops at once and the card blocks. The reason
 names the guard and the cause, for example `build: guard git-safety.sh is failing: it crashed with exit 1: <error>`. The card
 shows on the Board's Needs you with that reason, so you see `guard <name> is failing`. Repair the guard, then retry the

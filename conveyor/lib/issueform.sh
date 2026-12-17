@@ -312,3 +312,149 @@ heldform() {
   printf -v "$1" '%s' "${3:0:200}"
   printf -v "$2" '%s' "$hf_o"
 }
+# Shared pre-edit plan heading allowlist and section parser (guards/plan-before-edit.sh and planreuse()/reviewseen()).
+# A heading counts only on its own line outside a code fence and a quote; a level-1 or level-2 heading ends a section.
+# A required heading may carry a leading number (`## 1. Design`) and a trailing colon (`## Cause:`).
+# Refuses unparseable Markdown (unfenced()) and duplicate required headings, naming the line in PLAN_ERR (exit 2).
+# Populates caller associative arrays PLAN_AT (<section> -> 1-based line) and PLAN_BODY (<section> -> lines; keeps
+# unfenced()'s \001/\002 markers when <keepmarks> is 1, else strips them). When <only> is non-empty, checks duplicates
+# and collects body lines only for that section (any other level-1 or level-2 heading still ends it).
+PLAN_HEAD_RE='^ {0,3}##?([[:space:]]|$)'
+PLAN_NEED_RE='^ {0,3}##[[:space:]]+([0-9]+\.[[:space:]]+)?(Cause|Design|Invariants|Reuse|Tests):?[[:space:]]*$'
+PLAN_MAX_BYTES=65536
+PLAN_REUSE_MAX=1500
+plansections() { # <text> [<only section>] [<keepmarks: 0|1>]
+  local marked line sec='' ln=0 only=${2:-} marks=${3:-0} err
+  PLAN_AT=() PLAN_BODY=() PLAN_ERR=''
+  if ! marked=$(unfenced 0 '' "$1" 1); then
+    err=$(unfenced 0 '' "$1")
+    PLAN_ERR="cannot be read: ${err:-invalid markdown}"
+    return 2
+  fi
+  while IFS= read -r line; do
+    ln=$((ln + 1))
+    case $line in
+      $'\002'*) [ "$marks" = 1 ] || line=${line#$'\002'} ;;
+      $'\001'*) [ "$marks" = 1 ] || line=${line#$'\001'} ;;
+      *)
+        if [[ $line =~ $PLAN_HEAD_RE ]]; then
+          sec=''
+          if [[ $line =~ $PLAN_NEED_RE ]] && { [ -z "$only" ] || [ "${BASH_REMATCH[2]}" = "$only" ]; }; then
+            sec=${BASH_REMATCH[2]}
+            if [ -n "${PLAN_AT[$sec]:-}" ]; then
+              PLAN_ERR="line $ln: a second '## $sec' heading (the first is on line ${PLAN_AT[$sec]}); keep one of each."
+              return 2
+            fi
+            PLAN_AT[$sec]=$ln PLAN_BODY[$sec]=''
+          fi
+          continue
+        fi ;;
+    esac
+    [ -n "$sec" ] || continue
+    PLAN_BODY[$sec]+=$line$'\n'
+  done <<<"$marked"
+  return 0
+}
+# Safe bounded reader for <worktree>.briefs/plan (planreuse()): rejects unsafe worktree path components, opens the
+# briefs directory and plan file with O_NOFOLLOW|O_NONBLOCK so symlinks are never followed and FIFOs never block,
+# verifies the open fd is a regular file matching lstat and inside realpath(briefs), bounds size to PLAN_MAX_BYTES
+# before and during reading, and validates UTF-8. Exit 0 with text on stdout; exit 3 when absent; exit 2 with an
+# explicit unsafe-plan diagnostic on stdout (never printing the briefs path).
+planread() { # <worktree>
+  python3 -I -S - "$1" "$PLAN_MAX_BYTES" <<'PYEOF'
+import errno, os, stat, sys
+wt, max_bytes = sys.argv[1], int(sys.argv[2])
+def fail(msg):
+    sys.stdout.write("unsafe build plan: " + msg + "\n")
+    sys.exit(2)
+if not wt or "\x00" in wt or "\n" in wt or "\r" in wt or wt.endswith("/") or wt == "." or wt.endswith("/."):
+    fail("invalid worktree path")
+if ".." in wt.split("/"):
+    fail("path contains unsafe parent component '..'")
+briefs = wt + ".briefs"
+dflags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+fflags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+dir_fd = fd = -1
+try:
+    try:
+        dir_fd = os.open(briefs, dflags)
+    except FileNotFoundError:
+        sys.exit(3)
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.ENOTDIR): fail("briefs folder is a symlink or not a directory")
+        fail("cannot open briefs folder safely (%s)" % (e.strerror or e.errno))
+    dst = os.fstat(dir_fd)
+    if not stat.S_ISDIR(dst.st_mode): fail("briefs path is not a directory")
+    try:
+        dlst = os.lstat(briefs)
+    except OSError as e:
+        fail("briefs folder changed after open (%s)" % (e.strerror or e.errno))
+    if stat.S_ISLNK(dlst.st_mode) or (dst.st_dev, dst.st_ino) != (dlst.st_dev, dlst.st_ino):
+        fail("briefs folder is a symlink or changed after open")
+    try:
+        fd = os.open("plan", fflags, dir_fd=dir_fd)
+    except FileNotFoundError:
+        sys.exit(3)
+    except OSError as e:
+        if e.errno == errno.ELOOP: fail("plan file is a symlink")
+        fail("cannot open plan file safely (%s)" % (e.strerror or e.errno))
+    st = os.fstat(fd)
+    if stat.S_ISFIFO(st.st_mode): fail("plan file is a FIFO, not a regular file")
+    if not stat.S_ISREG(st.st_mode): fail("plan file is not a regular file")
+    if st.st_size > max_bytes: fail("plan file exceeds the %d-byte size limit" % max_bytes)
+    try:
+        lst = os.lstat("plan", dir_fd=dir_fd)
+    except OSError as e:
+        fail("plan file changed after open (%s)" % (e.strerror or e.errno))
+    if stat.S_ISLNK(lst.st_mode) or (st.st_dev, st.st_ino) != (lst.st_dev, lst.st_ino):
+        fail("plan file is a symlink or changed after open")
+    if os.path.realpath(os.path.join(briefs, "plan")) != os.path.join(os.path.realpath(briefs), "plan"):
+        fail("plan file escapes the briefs folder")
+    chunks, total = [], 0
+    try:
+        while True:
+            chunk = os.read(fd, min(8192, max_bytes + 1 - total))
+            if not chunk: break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > max_bytes: fail("plan file exceeds the %d-byte size limit" % max_bytes)
+    except OSError as e:
+        fail("cannot read plan file safely (%s)" % (e.strerror or e.errno))
+    data = b"".join(chunks)
+finally:
+    if fd >= 0: os.close(fd)
+    if dir_fd >= 0: os.close(dir_fd)
+if b"\x00" in data: fail("plan file contains a NUL byte")
+try:
+    text = data.decode("utf-8")
+except UnicodeDecodeError:
+    fail("plan file is not valid UTF-8")
+sys.stdout.buffer.write(text.encode("utf-8"))
+PYEOF
+}
+# Extracts the builder's optional `## Reuse` section from <worktree>.briefs/plan for reviewseen(), capped at
+# PLAN_REUSE_MAX UTF-8 characters and quoted line-by-line under REUSEREVIEW without exposing the briefs path.
+# Prints nothing and exits 0 when the plan or section is absent or blank; prints an explicit diagnostic and exits 1
+# when the plan is unsafe, unparseable, or has duplicate `## Reuse` headings.
+planreuse() { # <worktree>
+  local text rc=0 body
+  text=$(planread "$1"); rc=$?
+  case $rc in
+    3) return 0 ;;
+    0) ;;
+    *) printf '%s\n' "${text:-unsafe build plan: could not read the build plan}"; return 1 ;;
+  esac
+  local -A PLAN_AT=() PLAN_BODY=()
+  local PLAN_ERR=''
+  plansections "$text" Reuse 0 || { printf 'unsafe build plan: %s\n' "$PLAN_ERR"; return 1; }
+  [ -n "${PLAN_AT[Reuse]:-}" ] || return 0
+  body=$(jq -Rrs --argjson lim "$PLAN_REUSE_MAX" 'sub("^(?:[ \t]*\n)+"; "") | sub("(?:\n[ \t]*)+$"; "")
+    | if test("\\S") | not then ""
+      else (length > $lim) as $cut
+        | (if $cut then .[:$lim] | sub("(?:\n[ \t]*)+$"; "") else . end)
+        | split("\n") | map(if . == "" then ">" else "> " + . end) | join("\n")
+        | if $cut then . + "\n[truncated to \($lim) characters]" else . end
+      end' <<<"${PLAN_BODY[Reuse]}") || { printf 'unsafe build plan: could not format the ## Reuse section\n'; return 1; }
+  [ -n "$body" ] || return 0
+  printf '%s\n%s' "$REUSEREVIEW" "$body"
+}

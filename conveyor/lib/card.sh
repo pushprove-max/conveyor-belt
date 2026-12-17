@@ -173,11 +173,16 @@ rebaseprompt() { # <card prompt> <worktree> <the conflict message> <the commit i
   printf '%s' "$1"$'\n\n'"$REBASE$p"$'\n\n## The conflict message\n'"$3"$'\n\n## The card\'s patch\nThe file '"$2.patch"$', made against commit '"$4"$'.'
 }
 # What a review is shown after the card's prompt, beside the diff: the card's commit trailers, the D<n> lines of the last checked reply, a bug
-# card's build's `Cause:` lines (bugproof.sh causekept()), the `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
+# card's build's `Cause:` lines (bugproof.sh causekept()), the `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), the optional quoted `## Reuse` section from the pre-edit plan (planreuse(), lib/issueform.sh), and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
 reviewseen() { # <worktree> <the proof's heading>
-  local m; m=$(trailerview "$1") || return 1
+  local m r=''
+  m=$(trailerview "$1") || return 1
+  if [[ -z $1 || $1 == . || $1 == .. || $1 == ../* || $1 == */.. || $1 == */../* || $1 == */. || $1 == *$'\n'* || $1 == *$'\r'* || $1 == */ ]] || [ -e "$1.briefs" ] || [ -L "$1.briefs" ]; then
+    r=$(planreuse "$1") || { printf '%s\n' "$r"; return 1; }
+  fi
   [ ! -s "$1.donewhen" ] || m+=$'\n\n'"$DONEWHENREVIEW"$'\n'"$(<"$1.donewhen")"; [ ! -s "$1.briefs/cause" ] || m+=$'\n\n'"$CAUSEREVIEW"$'\n'"$(<"$1.briefs/cause")"
   [ ! -s "$1.assumed" ] || m+=$'\n\n'"$ASSUMEDREVIEW"$'\n'"$(<"$1.assumed")"
+  [ -z "$r" ] || m+=$'\n\n'"$r"
   [ ! -s "$1.unfixed" ] || m+=$'\n\n'"$2"$'\n'"$(<"$1.unfixed")"
   printf '%s' "$m"
 }
@@ -610,12 +615,12 @@ cardreview() {
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; [ -n "$pk" ] || ps=$(stabilised "$wt")
     fi
-    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply and the Assumed: lines of the card's sessions (<worktree>.assumed).
+    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply, the Assumed: lines of the card's sessions (<worktree>.assumed), and the optional quoted `## Reuse` section from the pre-edit plan.
     more=$(reviewseen "$wt" "$(if [ -n "$sk" ]; then echo "$sk"; elif [ -n "$sf" ]; then echo "$SPEEDREVIEW"; else echo "$BUGREVIEW"; fi)") \
-      || { block "$c" "$n" "$wt" "review $pass: the engine could not read the commit trailers of the card"; return; }
+      || { block "$c" "$n" "$wt" "review $pass: ${more:-the engine could not read the commit trailers of the card}"; return; }
     # What this review reads, kept on its line: the staged change (its patch-id, and its tree, from which a judge replay rebuilds
     # it after a fix round replaced it, lib/replay.sh), the main commit and what it is shown beside the diff (seen: the trailers,
-    # D<n> lines and Assumed: lines above). A review due on the same four (patch-id, tree, main, seen) as the card's last review is that review again
+    # D<n> lines, Assumed: lines and Reuse plan excerpt above). A review due on the same four (patch-id, tree, main, seen) as the card's last review is that review again
     # (reusable()), with no review session. Not the one review of a port, which reads the port's difference, not the change alone.
     # The tree is held (heldtree()) only by a review that reads it: here the one reused, else the call after pretest()
     # below. Bug: it was held here, and a pass that prereview() or pretest() ended with no review kept its tree through git gc.

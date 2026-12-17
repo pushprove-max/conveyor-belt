@@ -40,7 +40,7 @@ BOTHTRIES="$TRYFOLD"'
   | if .alsoUsed == [] then del(.alsoUsed) else . end'
 # A review that would read what the card's last review read is not run again. Each review line holds the card's staged
 # change (patch, as cardpatch() gives it, and tree, heldtree()), the main commit the card sits on (main) and the hash of
-# what it is shown beside the diff, its trailers, D<n> lines and Assumed: lines (seen). When a review is due and all four
+# what it is shown beside the diff, its trailers, D<n> lines, Assumed: lines and Reuse plan excerpt (seen). When a review is due and all four
 # equal those of the card's last review line (a line with no tree never: the patch-id has no line numbers, so an edit moved
 # to another function has the same one), that review stands, and the loop takes it as if the review had returned it again
 # (its verdict, its findings, the repeats and the round count); never one whose judge gave a finding its one fix round (round1 on a judge.accepted line, judged(), issue 3037), as the next review judges it again so it can go to its list. Prints the fields of that line: reused (the time of the
