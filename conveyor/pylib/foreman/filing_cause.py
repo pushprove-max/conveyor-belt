@@ -11,10 +11,11 @@ shape is refused whole (FS_REFUSAL), and its parts are never read. The checks th
 reader of common.py (sections()), in this order, the first that fails giving the refusal:
 - PLAN: a line that starts (after blanks) with `Plan:`. Only `ask <project> planissues` (conveyor/commands/parts.sh)
   ends a body with it, after it finds each item of the plan in the bodies; a body filed with it by hand skips that check.
-- issue_no_cause: a fix issue with no `## Cause` section: it has a `## What happens now` section or a `bug` label
-  (`--label bug`, `-l foo,bug`, `--label=bug`); `testissue` always files with the pack's type label (`bug` in this
-  pack), so it counts as a fix issue too.
-- issue_no_design: a `## What to build` section and no `## Design` section.
+- issue_no_cause: a fix issue with no `## Cause` section holding at least 20 real characters (excluding whitespace,
+  filing metadata lines and placeholder lines): it has a `## What happens now` section or a `bug` label (`--label bug`,
+  `-l foo,bug`, `--label=bug`); `testissue` always files with the pack's type label (`bug` in this pack), so it counts
+  as a fix issue too.
+- issue_no_design: a `## What to build` section and no `## Design` section holding at least 20 real characters.
 - filing_exceptions.issue_no_exceptions: a flat docs rule in `## Done when` with no `Exceptions:` line in `## Design`.
 - issue_no_benefit: no line `Benefit: <text>` or `Guards: <text>`, as lib.sh benefit_line asks of `ask <project> card`
   and `testissue`: a direct `gh issue create` goes through no ask.
@@ -37,19 +38,22 @@ import sys
 from .. import fences
 from . import common, filing_actions, filing_donewhen, filing_exceptions, filing_plan
 
-NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section, and this one has none. Name the source of the problem, not '
-            'only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from '
-            'and why it is there at all. Second, a place in the code that already solves the same problem, or that none '
-            'was found. Third, what the reader sees when the data is stale or missing. Add the section and file it again.')
+NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section with at least 20 characters of real content (spaces, '
+            'placeholders and metadata lines do not count), and this one is missing or too short. Name the source of the '
+            'problem, not only what the reader sees. The section holds three things. First, where the bad data or '
+            'behaviour comes from and why it is there at all. Second, a place in the code that already solves the same '
+            'problem, or that none was found. Third, what the reader sees when the data is stale or missing. Add or fill '
+            'in the section and file it again.')
 PLAN_LINE = ('Not run: this body has a "Plan:" line, and only ask <project> planissues writes that line, after it finds '
              'each item of the plan in the bodies. File the issues of a plan with ask <project> planissues <plan-file> '
              '<title 1> <body 1> <title 2> <body 2>... and no "Plan:" line in a body. An issue that is not part of a '
              'plan: take the "Plan:" line out of the body and file it again.')
-NO_DESIGN = ('Not run: an issue with a "## What to build" section needs a "## Design" section, and this one has none. The '
-             'section decides what "## What to build" leaves open, so the builder does not choose it. It names four '
-             'things. First, where each new piece of data is kept (the file or record) and its key. Second, each limit as '
-             'a number with its unit. Third, the one place that reads it. Fourth, each choice made where the text says '
-             '"for example" or "A or B". Add the section and file the issue again.')
+NO_DESIGN = ('Not run: an issue with a "## What to build" section needs a "## Design" section with at least 20 characters '
+             'of real content (spaces, placeholders and metadata lines do not count), and this one is missing or too '
+             'short. The section decides what "## What to build" leaves open, so the builder does not choose it. It names '
+             'four things. First, where each new piece of data is kept (the file or record) and its key. Second, each '
+             'limit as a number with its unit. Third, the one place that reads it. Fourth, each choice made where the '
+             'text says "for example" or "A or B". Add or fill in the section and file the issue again.')
 NO_BENEFIT = ('Not run: each issue you file needs a line "Benefit: <the live case it fixes, or the gain as measured>" or '
               '"Guards: <the risk>", and this one has none. The benefit hold reads that line to know why the issue is '
               'worth building. Add the line to the body and file it again.')
@@ -75,6 +79,14 @@ FILING_CARD = re.compile(rf"(?:^|[{SP};&|])ask[{SP}]+[^{SP}]+[{SP}]+card(?:[{SP}
 SEARCH_TOOLS = tuple(filing_plan.SEARCH)
 PLAN = re.compile(r"^[ \t]*Plan:", re.MULTILINE)
 BENEFIT = re.compile(r"^[ \t]*(?:Benefit|Guards):[ \t]*[^" + SP + "]", re.MULTILINE)
+# Minimum non-whitespace, non-placeholder, non-metadata characters required in ## Cause and ## Design.
+SECTION_MIN = 20
+META_LINE = re.compile(r"^(?:Benefit|Guards|Depends on|Labels|Mockup lines|Plan|Release fix):")
+LIST_MARK = re.compile(r"^(?:[-*+]|[0-9]+[.)])(?:\s+|$)")
+STUB_LINE = re.compile(
+    r"^(?:(?:todo|tbd|fixme|xxx)(?:[^\w].*)?|n/a|\.{3,}|…|-{3,}|<[^>]*>|\[[^\]]*\])[*_`~]*[.:]?$",
+    re.IGNORECASE,
+)
 REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 PROJECT = re.compile(r"[A-Za-z0-9._-]+")
 # The characters that start a shell construct strict_words does not read, outside a quote.
@@ -637,15 +649,41 @@ def filing_read(raw):
     return f
 
 
+def _section_chars(lines):
+    """Non-whitespace characters in lines, excluding filing metadata lines and placeholder lines."""
+    total = 0
+    for ln in lines:
+        s = ln.strip()
+        if not s or META_LINE.match(s):
+            continue
+        body = LIST_MARK.sub("", s).strip("*_`~")
+        if not body or STUB_LINE.match(body):
+            continue
+        total += len(re.sub(r"\s+", "", ln))
+    return total
+
+
+def _has_section_content(secs, title):
+    """Whether secs (from common.sections) has a section named title holding at least SECTION_MIN real characters."""
+    return any(_section_chars(ls) >= SECTION_MIN for n, ls in secs if n == title)
+
+
 def issue_no_cause(text, fix):
     """Whether text (a body with its fences out) is a fix issue (fix: a testissue or a `bug` label; or a `## What
-    happens now` section) with no `## Cause` section."""
-    return not common.has_heading(text, "Cause") and (fix or common.has_heading(text, "What happens now"))
+    happens now` section) with no `## Cause` section holding at least SECTION_MIN real characters."""
+    secs = common.sections(text)
+    if not (fix or any(n == "What happens now" for n, _ in secs)):
+        return False
+    return not _has_section_content(secs, "Cause")
 
 
 def issue_no_design(text):
-    """Whether text has a `## What to build` section and no `## Design` section."""
-    return common.has_heading(text, "What to build") and not common.has_heading(text, "Design")
+    """Whether text has a `## What to build` section and no `## Design` section holding at least SECTION_MIN real
+    characters."""
+    secs = common.sections(text)
+    if not any(n == "What to build" for n, _ in secs):
+        return False
+    return not _has_section_content(secs, "Design")
 
 
 def issue_no_benefit(text):

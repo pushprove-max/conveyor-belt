@@ -86,12 +86,22 @@ local nc=${GOOD/$'## Cause\nThe file is never trimmed.\n'/} feat='Benefit: x.
 ## Done when
 - y.'
 denied "gh issue create --title t --body-file $(body nc.md "$nc")" 'needs a "## Cause" section'
+# Bug caught: an empty or placeholder ## Cause heading passed because only heading presence was checked.
+denied "gh issue create --title t --body-file $(body ec.md "${GOOD/'The file is never trimmed.'/$''}")" \
+  'needs a "## Cause" section' 'at least 20 characters'
+denied "gh issue create --title t --body-file $(body tc.md "${GOOD/'The file is never trimmed.'/TODO: fill in later}")" \
+  'needs a "## Cause" section' 'at least 20 characters'
 # A `bug` label makes a fix issue, in each form of the option; a label that only holds bug, or a title, does not.
 denied "gh issue create --title t --label bug --body-file $(body f1.md "$feat")" 'needs a "## Cause" section'
 denied "gh issue create --title t -l 'docs, Bug' --body-file $(body f1.md "$feat")" 'needs a "## Cause" section'
 denied "gh issue create --title t --label=bug --body-file $(body f1.md "$feat")" 'needs a "## Cause" section'
 denied "gh issue create --title t --body-file $(body fence.md "${GOOD/'## Cause'/$'```\n## Cause\n```'}")" 'needs a "## Cause" section'
 denied "gh issue create --title t --body-file $(body nd.md "$feat"$'\n## What to build\nA button.')" 'needs a "## Design" section'
+# Bug caught: an empty or placeholder ## Design heading passed because only heading presence was checked.
+denied "gh issue create --title t --body-file $(body ed.md "$feat"$'\n## What to build\nA button.\n## Design\n')" \
+  'needs a "## Design" section' 'at least 20 characters'
+denied "gh issue create --title t --body-file $(body td.md "$feat"$'\n## What to build\nA button.\n## Design\nTBD')" \
+  'needs a "## Design" section' 'at least 20 characters'
 denied "gh issue create --title t --body-file $(body nb.md "${GOOD/Benefit:/Gain:}")" 'needs a line "Benefit:'
 denied "gh issue create --title t --body-file $(body nw.md "${GOOD%%## Done when*}")" '"## Done when" section'
 # A body the fence reader cannot read is refused whole, naming the line. Bug caught: an HTML comment (GitHub shows
@@ -103,6 +113,7 @@ denied "gh issue create --title t --body-file $(body cr.md "${GOOD/'no board.'/$
   'cannot read this body (line 2: a carriage return'
 [ ! -s "$T/calls" ] || fail "a refused filing marked a record: $(cat "$T/calls")"
 filed "gh issue create --title 'see --label bug' --label debug --body-file $(body f1.md "$feat")"
+filed "gh issue create --title 'add button' --body-file $(body gd.md "$feat"$'\n## What to build\nA button.\n## Design\nKeep the button state in panel.json.')"
 }
 
 # Bug caught (review E1): a Done-when bullet `- <no-break space>` is text to both filing gates and no item to DONEWHEN,
