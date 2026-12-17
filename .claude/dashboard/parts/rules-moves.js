@@ -155,12 +155,9 @@
     return [r, action === 'model' ? 'builder' : action];
   };
   // Suite-machine defaults from control-defaults.json via S.d.suiteDefaults (dashboard_panels.sh fills suiteDefaults
-  // from control-defaults.json on older snapshots). SUITE_SIZES and SUITE_FALLBACK are the single client-side
-  // fallback shared with parts/rules-suite.js when S.d.suiteDefaults is absent.
+  // from control-defaults.json when a snapshot omits them). Shared with parts/rules-suite.js.
   const text = (v) => (typeof v === 'string' ? v : '');
-  const SUITE_SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
-  const SUITE_FALLBACK = { dir: '~/conveyor-suite', size: SUITE_SIZES[1], idleStop: '15m' };
-  const suiteDefault = (k) => text(S.d && S.d.suiteDefaults && S.d.suiteDefaults[k]) || SUITE_FALLBACK[k];
+  const suiteDefault = (k) => text(S.d && S.d.suiteDefaults && S.d.suiteDefaults[k]);
   const limitGuess = (r, action, a) => { r[action] = a[0] === 'off' ? null : Number(a[0]); return [r, action]; };
   const GUESS = {
     rules: (r, action, a) => rulesGuess(r, a),
@@ -659,6 +656,6 @@
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS, text, SUITE_SIZES, suiteDefault };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS, text, suiteDefault };
   });
 })();

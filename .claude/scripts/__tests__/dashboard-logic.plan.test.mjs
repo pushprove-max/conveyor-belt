@@ -80,7 +80,7 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.reviewWhy({ ...p, batchFresh: false }));
   assert.ok(RV.draftWhy({ ...p, saved: { ...p.saved, decision: false } }));
   assert.ok(RV.draftWhy({ ...p, state: 'running' }));
-  assert.ok(RV.draftWhy({ ...p, live: { kind: 'draft', run: 2 } }));
+  assert.ok(RV.draftWhy({ ...p, round: { state: 'running' } }));
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
 });
 
@@ -92,7 +92,6 @@ test('reviewDrawerWhy blocks opening before a fresh draft or during a run unless
   assert.equal(RV.reviewDrawerWhy(p), '');
   assert.match(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false }), /Save a current draft/);
   assert.match(RV.reviewDrawerWhy({ ...p, state: 'running' }), /Wait for the run to finish/);
-  assert.match(RV.reviewDrawerWhy({ ...p, live: { kind: 'draft', run: 2 } }), /Wait for the run to finish/);
   assert.equal(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false, round }), '');
   assert.equal(RV.reviewDrawerWhy({ ...p, state: 'running', round }), '');
 });
@@ -1069,9 +1068,9 @@ test('planShowLocalPicker and planSameSeat hide duplicate pickers and matching s
 
 // Bug it catches (#3611): Plan keyboard helpers misclassified modified/composing Enter or Arrow keys, failed to map
 // Alt+1..Alt+8 by layout-independent e.code, or wrapped/crashed when stepping decisions at bounds or with stale/empty lists.
-test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: classify shortcuts and clamp decision steps', () => {
+test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / activeOf / prevOf / nextOf: classify shortcuts and clamp decision steps', () => {
   const { isSubmitKey } = ctx.window.PLAN_STATE;
-  const { decisionKeyAction, stepDecision } = rvCtx.window.PLAN_DEC;
+  const { decisionKeyAction, activeOf, prevOf, nextOf } = rvCtx.window.PLAN_DEC;
 
   assert.equal(isSubmitKey({ key: 'Enter', metaKey: true }), true);
   assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true }), true);
@@ -1099,18 +1098,17 @@ test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: clas
   assert.equal(decisionKeyAction(null), null);
 
   const list = [{ id: 'D-01' }, { id: 'D-02' }, { id: 'D-03' }];
-  assert.equal(stepDecision(list, 'D-01', -1), null, 'clamps before first decision');
-  assert.equal(stepDecision(list, 'D-01', 1).id, 'D-02');
-  assert.equal(stepDecision(list, 'D-02', -1).id, 'D-01');
-  assert.equal(stepDecision(list, 'D-02', 1).id, 'D-03');
-  assert.equal(stepDecision(list, 'D-03', 1), null, 'clamps past last decision');
-  assert.equal(stepDecision(list, '', 1).id, 'D-02', 'empty activeId defaults to first decision');
-  assert.equal(stepDecision(list, 'stale', 1).id, 'D-02', 'stale activeId defaults to first decision');
-  assert.equal(stepDecision(list, 'stale', -1), null);
-  assert.equal(stepDecision([{ id: 'D-01' }], 'D-01', 1), null, 'single decision does not step');
-  assert.equal(stepDecision([], 'D-01', 1), null);
-  assert.equal(stepDecision(null, 'D-01', 1), null);
-  assert.equal(stepDecision(list, 'D-01', 0), null);
+  const step = (items, active, delta) => (delta < 0 ? prevOf : nextOf)(items, activeOf({ active }, items));
+  assert.equal(step(list, 'D-01', -1), undefined, 'clamps before first decision');
+  assert.equal(step(list, 'D-01', 1).id, 'D-02');
+  assert.equal(step(list, 'D-02', -1).id, 'D-01');
+  assert.equal(step(list, 'D-02', 1).id, 'D-03');
+  assert.equal(step(list, 'D-03', 1), undefined, 'clamps past last decision');
+  assert.equal(step(list, '', 1).id, 'D-02', 'empty activeId defaults to first decision');
+  assert.equal(step(list, 'stale', 1).id, 'D-02', 'stale activeId defaults to first decision');
+  assert.equal(step(list, 'stale', -1), undefined);
+  assert.equal(step([{ id: 'D-01' }], 'D-01', 1), undefined, 'single decision does not step');
+  assert.equal(step([], 'D-01', 1), undefined);
 });
 
 // Bug it catches (#3610): start/chat/draft runs lacked a pure activity formatter and event-list builder, and
@@ -1212,4 +1210,16 @@ test('PLAN_START.paidActionHint and PLAN_DEC.moreText: price planner runs from r
     [{ runUsd: Number.NaN }, null], [{ runUsd: Number.POSITIVE_INFINITY }, null], [{ runUsd: '0.08' }, null]]) {
     assert.equal(paidActionHint(moneyCtx, p, s), 'Paid run');
   }
+});
+
+// Bug it catches (review E4 of #3600): the render key read only data-theme, missing OS prefers-color-scheme under the
+// default "system" theme (no data-theme attribute), so preview iframes kept the old color-scheme after an OS switch.
+test('PLAN_DEC.previewTheme: resolves explicit data-theme and system prefers-color-scheme identically for preview and renderKey', () => {
+  const { previewTheme } = rvCtx.window.PLAN_DEC;
+  const mm = (dark) => (q) => ({ matches: dark && q === '(prefers-color-scheme: dark)' });
+  assert.equal(previewTheme({ dataset: {} }, mm(false)), 'light', 'system theme follows light OS');
+  assert.equal(previewTheme({ dataset: {} }, mm(true)), 'dark', 'system theme follows dark OS');
+  assert.equal(previewTheme({ dataset: { theme: 'light' } }, mm(true)), 'light', 'explicit light overrides dark OS');
+  assert.equal(previewTheme({ dataset: { theme: 'dark' } }, mm(false)), 'dark', 'explicit dark overrides light OS');
+  assert.equal(previewTheme({ dataset: {} }, null), 'light', 'missing matchMedia defaults to light');
 });

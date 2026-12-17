@@ -22,7 +22,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    `conveyor.sh heals docs <area>`, or the loop files them while the rule `rules.docsweeps` is on
    ([Harm or self-heals](cards.md#harm-or-self-heals)). Then it scans the changes since the last tag for known bug
    patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
-   `release/run.json` in the cards folder, with at most 20 items. The Board's Release panel lists them above
+   `release/run.json` in the cards folder, with the first 20 in `items` and the rest in `more`. The Board's Release panel lists `items` above
    **Release** ([The Board](board.md#release)). Two of the patterns read only shell code. `raw-realpath` warns
    of the shell command `realpath` in a shell script, outside Conveyor's own portable helpers. It leaves out
    Python's `os.path.realpath`, a word such as `p_realpath`, `realpath` in quoted text (not in a `$(...)` inside
@@ -287,12 +287,13 @@ while that pull request is open, the checkout must be on your local `main` branc
 and the checks read that commit. A checkout of the `conveyor/landing` branch itself is refused. When no pull request from it is open, step 5 uses `main` on GitHub, as step 4 did: the checkout must be at the
 head of `main` on GitHub, as without the rule, and the release merges nothing. When a check stops the release, the
 pull request stays open. When all checks pass and the pull request is open, step 5 merges the pull request and moves
-your local `main` to the merged `main` on GitHub. Step 6 then works on top of that `main`: the release commit follows
-it, and the tag is on that commit. This is the merge, or a later commit on `main` on GitHub that has the same files as
+your local `main` to the merged `main` on GitHub. Step 6 then works on top of that `main`. When step 6 has changes to
+commit, the release commit follows it and the tag is on that commit. When there is no change to commit, the tag is on
+that `main` itself. That `main` is the merge, or a later commit on `main` on GitHub that has the same files as
 the merge. When your local `main` does not reach the merge commit that GitHub shows for the
 pull request, the release tries one more time to move it there. When `main` is still behind the merge, the release
 stops before any commit or tag, and names the merge. The pull request stays merged: move your local `main` to the merge
-and run the release again. When the push fails after the merge, the message names the merge, and the later commit when the release commit follows one. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
+and run the release again. When the push fails after the merge, the message names the merge, and the later commit when the release was made on one. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
 `conveyor/landing` does not have, the release stops before the merge. The release merges only the pull request that
 the checks read. When a different pull request is open by then, the release stops and merges nothing. When GitHub refuses the merge, the release
 stops with GitHub's reason, and the pull request stays open.

@@ -742,7 +742,7 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
 @media (max-width: 400px) { .drawer-selects { grid-template-columns: 1fr; } }
 .plan-file-preview { min-width: 0; }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-#plan-preflight.is-passed, .plan-preflight-btn.is-passed {
+.plan-preflight-btn.is-passed {
   background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok);
 }
 .plan-preflight-summary {

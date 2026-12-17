@@ -10,7 +10,7 @@
 # reason saved first), and, with --sha or --base (the Board sends the scan it drew), a last scan whose commit or tag
 # is another. A dismiss of one in dismissedItems redoes a dismissal that a keep took back after that scan. Each also
 # moves the warning, with each other warning of that key, in the last scan's record (to dismissedItems with its reason,
-# or back to items), under the records' lock and the record's own (relrunjq(), lib/relrun.sh), so that record always
+# or back to items and more: the first RELSCANMAX in items, the rest in more), under the records' lock and the record's own (relrunjq(), lib/relrun.sh), so that record always
 # agrees with the store, even when its scan read the store before the write: the Board
 # keeps what a page sent only until a scan's record agrees with it (parts/release-scan.js). Sourced by conveyor.sh.
 # `conveyor.sh release-scan file <pattern id>:<file>:<line>...` (rsfile()) files one fix card for those warnings of the

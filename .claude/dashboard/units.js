@@ -82,23 +82,14 @@
     select(tab);
     age();
   }
-  function rawPart(part) {
-    if (!part || typeof part !== 'object' || !part.data || typeof part.data !== 'object') return part;
-    return { ...part, data: { ...part.data, others: undefined } };
-  }
-  function sameScope(id, repo, wasRev, wasScopes, sameRun, wasPart, curPart) {
-    if (sameRun) {
-      const curScopes = scopeRevs.get(id);
-      if (curScopes?.size && wasScopes?.size) return wasScopes.get(repo) === curScopes.get(repo);
-      const curSub = curScopes?.get(repo), wasSub = wasScopes?.get(repo);
-      if (curSub) return wasSub === curSub;
-      const curRev = panelRevs.get(id);
-      if (curRev) return wasRev === curRev;
-    }
-    if (!panelRevs.has(id) && wasRev === undefined && wasPart && curPart && (!revsRun || sameRun)) {
-      return JSON.stringify(rawPart(wasPart)) === JSON.stringify(rawPart(curPart));
-    }
-    return false;
+  function sameScope(id, repo, wasRev, wasScopes, sameRun) {
+    if (!sameRun) return false;
+    const curScopes = scopeRevs.get(id);
+    if (curScopes?.size && wasScopes?.size) return wasScopes.get(repo) === curScopes.get(repo);
+    const curSub = curScopes?.get(repo), wasSub = wasScopes?.get(repo);
+    if (curSub) return wasSub === curSub;
+    const curRev = panelRevs.get(id);
+    return Boolean(curRev && wasRev === curRev);
   }
   function mergeOther(id, repo, partData) {
     const cur = panels?.[id]?.data;
@@ -140,7 +131,7 @@
       if (typeof r !== 'string' || !r || r === cur.repo) continue;
       const k = `${id} ${r}`;
       if (own(cur.others, r)) { partStale.delete(k); partOut.delete(k); partFailed.delete(k); continue; }
-      const same = sameScope(id, r, wasRev, wasScopes, sameRun, wasPart, panels[id]);
+      const same = sameScope(id, r, wasRev, wasScopes, sameRun);
       const fresh = !partStale.has(k) && same;
       if (oldMap.has(r)) mergeOther(id, r, oldMap.get(r));
       if (!fresh) {
@@ -197,14 +188,13 @@
     return new Map(Object.entries(raw).filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v)).map(([k, v]) => [k, revMap(v)]));
   }
   function applySnapshot(data, wasPanels) {
-    const wasRun = revsRun;
     const nextRun = typeof data.revsRun === 'string' && data.revsRun ? data.revsRun : null;
-    const sameRun = Boolean(wasRun && nextRun && wasRun === nextRun);
+    const sameRun = Boolean(revsRun && nextRun && revsRun === nextRun);
     const wasRevs = panelRevs, wasScopes = scopeRevs;
     revsRun = nextRun;
     panelRevs = revMap(data.revs);
     scopeRevs = parsePartRevs(data.partRevs);
-    if (wasRun !== nextRun) partOut.clear();
+    if (!sameRun) partOut.clear();
     panels = { ...data.panels };
     if (!project) for (const [id] of PULSE_PARTS) reconcile(id, wasPanels?.[id], wasRevs.get(id), wasScopes.get(id), sameRun);
   }

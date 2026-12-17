@@ -779,9 +779,12 @@ The Foreman row follows the Foreman's folder at once: each second the mod looks 
 alone and redraws the row. So a `/clear`, or a watcher that the waiter stops, shows within about a second, not at the
 next fetch. A second with no change reads nothing.
 
-The fetch is
-`hooks/units-fetch.sh`, run in the main checkout. It reads the machine's host file, `~/.config/conveyor/host.json`
-(under `$XDG_CONFIG_HOME` when that is set; else the checkout's `conveyor/host.json`), as the Board reads it:
+The fetch is `hooks/units-fetch.sh`, run in the main checkout from the project's installed engine copy. When that
+install is missing, `/pulse` falls back to the plugin's own copy. On this machine, if the project's commit is not
+installed, that copy's `conveyor.sh` refuses to run on the project's state and tells you to run `/conveyor-belt:setup`.
+`/pulse` then gets no snapshot for that record, and actions sent from the pane fail with that message. The fetch reads
+the machine's host file, `~/.config/conveyor/host.json` (under `$XDG_CONFIG_HOME` when that is set, else the checkout's
+`conveyor/host.json`), as the Board reads it:
 
 - `conveyor.sh snapshot` of every record the host file names, from the clone its `main` names, in one command, each snapshot cut on that machine to the parts `/pulse` and the pane draw. The
   command runs on this machine when the session's checkout is a record of the host file, or that clone; else over ssh

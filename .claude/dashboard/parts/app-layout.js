@@ -139,7 +139,7 @@
     panels.forEach((p, id) => { if (tabOf(id) !== app.tab && p.el.parentNode === app.grid) p.el.remove(); });
     l.order.forEach((id, i) => {
       const p = panels.get(id);
-      const canCollapse = collapsible(id), collapsed = canCollapse && l.collapsed.includes(id), size = l.sizes[id];
+      const canCollapse = collapsible(id), collapsed = l.collapsed.includes(id), size = l.sizes[id];
       const was = p.el.dataset.collapsed;  // undefined until the layout has been applied once
       if (app.grid.children[i] !== p.el) app.grid.insertBefore(p.el, app.grid.children[i] || null);
       p.el.hidden = l.hidden.includes(id);
@@ -209,7 +209,6 @@
     change(() => { l.order[a] = other; l.order[b] = id; }, `${modules.get(id).title} moved to place ${to + 1} of ${vis.length}`);
   }
   function toggle(key, id, on) {
-    if (key === 'collapsed' && on && !collapsible(id)) return;
     change(() => { const l = lay(); l[key] = l[key].filter((x) => x !== id).concat(on ? [id] : []); });
     // A panel with older entries expanded or shown again reads the history when it is time to (olderShown).
     if (!on && histDue() && olderShown()) readHistory();

@@ -9,7 +9,8 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, SUITE_SIZES, suiteDefault;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault;
+  const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
   // A devbox's default size from control-defaults.json via the snapshot (shared suiteDefault() in parts/rules-moves.js).
   const size0 = () => suiteDefault('size');
   const TARGET = /^[A-Za-z0-9._][A-Za-z0-9._@-]*$/;  // control suite-machine's ssh target
@@ -110,7 +111,7 @@
   // the last check of the record c read them (`devbox list`), or a new one for Conveyor. pick(size, box: '' for a new
   // one) at a change. names: the boxes read, null with no check. The Presets editor's Release suite runs on uses them too.
   function devboxPicks(m, c, pick) {
-    const h = S.ctx.h, size = text(m.size) || size0(), named = text(m.box), sizes = SUITE_SIZES.includes(size) ? SUITE_SIZES : SUITE_SIZES.concat([size]);
+    const h = S.ctx.h, size = text(m.size) || size0(), named = text(m.box), sizes = SIZES.includes(size) ? SIZES : SIZES.concat([size]);
     const sel = h('select');
     sel.dataset.act = 'suite-size'; sel.setAttribute('aria-label', 'Devbox size');
     sizes.forEach((s) => { const o = h('option', null, s); o.value = s; o.selected = s === size; sel.append(o); });
@@ -544,7 +545,7 @@
     rulesBuildPrompt(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, SUITE_SIZES, suiteDefault } = shared);
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault } = shared);
     // MUT_WHEN, MUT_MIN, SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
     return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       MUT_WHEN, MUT_MIN, SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };

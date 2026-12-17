@@ -135,7 +135,7 @@
     if (ps.st === 'resuming') return `${ps.why} ${go}`;
     const own = ownCols(S.d), beyond = own.building.concat(own.review).filter((x) => x && x.beyond === 'control now').length;
     if (num(S.d.nowMax) === null || beyond < S.d.nowMax) return go;
-    return `${t} starts in queue order when a pick has room for it. ${beyond} Start now cards already run beyond the cap, the most`
+    return `${t} starts ahead of the queue, in queue order among Start now items, when a pick has room for it. ${beyond} Start now cards already run beyond the cap, the most`
       + ' Conveyor runs there. Room is a free slot under Cards at once (fewer running cards than Cards at once, as after you'
       + ' raise Cards at once or enough cards end), or a slot beyond the cap after one of those Start now cards ends.'
       + ' The Board shows its card when it starts.';

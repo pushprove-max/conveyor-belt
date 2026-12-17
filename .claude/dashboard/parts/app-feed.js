@@ -820,7 +820,7 @@
   }
   function reload() { reloading = true; window.location.reload(); }
   // Each key a panel holds the reload by (ctx.holdReload): a text the page alone holds, as the browser did not store it
-  // for a reload (the Mockup lab's texts no Undo kept). It holds the reload while the page is hidden too; a Reload click
+  // for a reload (no panel sets a hold now). It holds the reload while the page is hidden too; a Reload click
   // then says that a reload loses those texts, and a second click (sure) loads it: the owner, who may have copied them,
   // chooses. Bug: the hold stayed after the owner copied every text, and Reload never loaded the new version. A busy
   // click replaces the warning, so it clears sure. Bug: a later single click reloaded with no warning shown.

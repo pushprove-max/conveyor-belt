@@ -436,7 +436,9 @@ the project is, its layout, its languages, how its tests run, its conventions an
 only what a session cannot learn from the code, and `AGENTS.md` points to `CLAUDE.md` instead of repeating it. It
 shows you the files it wrote and asks if you want to commit them. On yes, setup commits only those files if the
 main checkout is on the default branch. On no, it leaves them uncommitted. If you decline to write a file, setup
-skips it. Setup never changes a `CLAUDE.md` or an `AGENTS.md` that is already there.
+skips it. Setup never changes a `CLAUDE.md` or an `AGENTS.md` that is already there. Under Conveyor's core card rules,
+a card changes `CLAUDE.md`, `AGENTS.md`, or a file they link only to correct text that its change made wrong, or where
+the issue asks for that change.
 
 - `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md).
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).

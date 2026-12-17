@@ -79,6 +79,29 @@
       patchActivity(row, next[i]);
     });
   }
+  function patchListSpend(el, ctx, list) {
+    if (!Array.isArray(list)) return;
+    const cards = el.querySelectorAll('.saved-card');
+    if (!cards.length) return;
+    const byId = new Map();
+    for (const p of list) if (p?.id) byId.set(p.id, p);
+    for (const card of cards) {
+      const id = card.querySelector('.plan-title')?.id;
+      if (!id?.startsWith('plan-title-')) continue;
+      const item = byId.get(id.slice(11));
+      if (!item) continue;
+      const next = window.CT_SHELL.planCardMeta(item, { money: ctx.money }).spend;
+      const cur = card.querySelector('.saved-card-spend');
+      if (next) {
+        const text = `· ${next}`;
+        if (cur) { if (cur.textContent !== text) cur.textContent = text; }
+        else {
+          const meta = card.querySelector('.saved-card-meta'), time = meta?.querySelector('time');
+          if (meta) meta.insertBefore(ctx.h('span', 'saved-card-spend', text), time ? time.nextSibling : null);
+        }
+      } else if (cur) cur.remove();
+    }
+  }
   function patchLive(view, dr, r, plan, selected, bannerApi) {
     const { el, ctx } = view;
     const spend = el.querySelector('.plan-tools > .fact-measure .fact-value');
@@ -86,6 +109,7 @@
       const nextSpend = window.PLAN_ACTIONS.spendOf(ctx, plan);
       if (spend.textContent !== nextSpend) spend.textContent = nextSpend;
     }
+    patchListSpend(el, ctx, r?.list);
     const nextLive = liveSigOf(selected, dr);
     if (nextLive !== view.liveSig) {
       patchBanners(el, ctx, selected, dr, r, bannerApi);

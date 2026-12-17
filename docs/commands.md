@@ -17,24 +17,31 @@
   at its end. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
 - `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
-  and says what to type. It does not start the work. When Matt Pocock's skills are missing, it asks to install them,
-  and installs them on yes.
+  and says what to type. It does not start the work. When the skills or their router map are missing, it asks to
+  install them. On yes, it runs the install and checks for the map. If the map is there, it says the skills turn on in
+  a new session or after `/reload-plugins`, and stops. If the install fails and does not say the plugin is already
+  installed, it shows the install error word for word and stops. If the map is still missing while the install says the
+  plugin is already installed, it gives the uninstall and install commands to install it again, and stops.
 - `/conveyor-belt:auto on | narrow | off`, in the Foreman session ([Foreman](foreman.md)).
 
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again.
-  When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
-  number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
-  Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
-  comes back held, if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time,
-  an issue you released stays released. Release a held issue again to build it. A release of an issue that Split
+  When Conveyor reads the open issues and an issue is closed, its number leaves the held list when an open issue has a
+  higher number. A number above every open issue stays: that issue can be newer than the list. If you hold or release an
+  issue after Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
+  comes back held if Conveyor read the open issues while it was closed, another open issue had a higher number, and no
+  hold or release ran after that read started. Otherwise, an issue you released stays released. Release a held issue
+  again to build it. A release of an issue that Split
   large issues cut into part cards keeps the issue held as their umbrella, and releases each part that the issue's
   hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
-  own, or a wait for your yes to a visible change) stays held, and its line says why. A hold of an issue that has a
-  card in flight does not stop that card: a line names the card and says that it runs on, and that the hold counts
-  for the next card of the issue. Split parts start held only if the split reads your hold before it queues them.
+  own, or a wait for your yes to a visible change) stays held, and its line says why. When you hold an issue with a
+  card in flight, a line names the card and says that the hold counts for the next card of the issue. If you released
+  the issue with a kept body and the card has not opened its worktree yet, the line warns that the hold drops your
+  release. Then the card blocks before the build and asks for another release if it has not read its brief yet, or
+  runs on if it has. Otherwise the hold does not stop the card, and the line says it runs on. Split parts start held
+  only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
@@ -66,8 +73,9 @@
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
   on still holds it. A line `Depends on: <card id>`, with one card ID and nothing more, makes the issue wait until
   that card lands or is already done on main. When `retry` gives that card back, the issue waits for the next card of
-  the same work to land. A card with no GitHub issue counts as landed only while the main branch (`defaultBranch` in
-  the pack) holds its landed commit. If that branch changes to one without the commit, the issue waits again. When that card is split, the issue waits until the split issue closes. A card of an issue
+  the same work to land. A card with no GitHub issue that landed a commit counts as landed only while the main branch (`defaultBranch` in
+  the pack) holds that commit. If that branch changes to one without the commit, the issue waits again. A split part
+  marked done on main with `conveyor.sh shut <card id> --done` has no landing commit and stays done. When that card is split, the issue waits until the split issue closes. A card of an issue
   also stops holding it when that issue closes. `owner/repo#N` names an issue of another repository
   (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
   owner. A repository that gh cannot read counts as open, and Needs you names the issue. The line must start with
@@ -81,11 +89,15 @@
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
-  the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
-  free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
-  After the turn starts a card with no GitHub issue, or the last issue that the check looked at, the turn continues
-  with the free slots. The check runs again only when the next card to start is an issue.
-  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
+  the same part of the same file. The first check of a turn covers every free slot: it asks about the queued issues
+  that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
+  that list. A card with no GitHub issue can take a lane and make another issue eligible. After the turn starts such a
+  card or the last issue that the check looked at, the turn continues if a slot is still free (for example, when
+  `control cap` opens another slot). In a normal turn, the check runs again only when the next card to start is an
+  issue. While a release run is under way, the check runs again before the next pick even when that pick starts a card
+  with no GitHub issue and no issue is next.
+  If an issue and card or issue #N change the same part of the same file, it adds `Depends on: #N` to the issue, with a
+  comment. The issue then waits on
   #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
   issue that a card on the belt waits on. To remove a wrong
@@ -108,26 +120,34 @@
   answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
   list again, writes the card's `filed` line and ends the card as landed. If the card still had review findings to file
   when it blocked, `retry` files them now as a landing does: as follow-ups, or on the self-heals list at the follow-up
-  depth limit. Its `filed` line then also names the follow-ups it filed. For a card that landed a branch, `retry`
-  changes nothing if git no longer has the branch commit that the card was picked at. If the list still cannot be read, `retry`
+  depth limit. Its `filed` line then also names the follow-ups it filed. When a card that landed a branch still has
+  review findings to file, `retry` changes nothing if git no longer has the branch commit that the card was picked at
+  or the commit it landed. A split part landed by hand reads its part entry instead, and a branch card blocked only on
+  the filed list skips that check. If the list still cannot be read, `retry`
   says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
-  If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
+  This filing-only retry leaves a held issue held.
+  When `retry` gives a blocked card back and the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
   when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
-  you held the issue yourself or the retry has `--no-decision`. It also releases that hold when a retry by an older
-  version of Conveyor gave the card back and left the issue held. If the issue
-  has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
+  you held the issue yourself or the retry has `--no-decision`. For a hold made by an older version of Conveyor, a hold
+  recorded within 10 minutes of the block (including one added on top of the question's hold) is released too, because
+  that version kept no separate record of it. An independent hold added later stays held. It also releases the question's
+  hold when a retry by an older version of Conveyor gave the card back and left the issue held. If the issue
+  has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. When the control record holds that issue, `retry` names the control record too. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
   When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
   issue, you can also answer in the issue: edit its body, or add a comment. An edit or comment counts when it comes from the
-  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. The next card's
+  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. A comment with
+  GitHub's `OWNER` author association counts too. A comment that starts with `**Blocked: ` (Conveyor's block notice)
+  does not count. The next card's
   brief shows your answer under `## Owner decisions`: each such comment after the card blocked, and the text under each
-  `## Owner decision` heading of the body that you wrote, oldest first. A heading in a code block does not count. If
-  `retry` cannot read a line of the body and you edited the body after the card blocked, `retry` names that line and
-  changes nothing. If you did not edit it, `retry` uses only your comments. Without an answer kept after the card blocked,
-  `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
+  `## Owner decision` heading of the body that you wrote, oldest first. A heading in a code block does not count. If the
+  body holds the words `owner decision` (in any case), `retry` cannot read a line of it, and you edited the body after
+  the card blocked, `retry` names that line and changes nothing. Otherwise, when `retry` cannot read a line of the body,
+  it uses only your comments. Without an answer kept after the card blocked,
+  `retry`, `retry --fresh` and `retry <issue> --usd <dollars>` refuse the card, change nothing and exit 2. The refusal names
   `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
   of a split's umbrella checks each slice in the same way: it gives back the other slices and names each slice it
   refuses. A card whose session
@@ -141,8 +161,9 @@
   `retry` gives the card back, it names that line again as its last line of output, which the Board shows.
   `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
-  the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
-  card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
+  the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. Once the card has
+  recorded a pid, the refusal names the card's pid and, one per line, each running process under it with its pid and
+  its command line, cut to 120 characters. Before the card records a pid, it prints `no pid in its lines` for that card.
   `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
   held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
 - `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
@@ -151,12 +172,16 @@
   keeps its card ID, so the `Depends on:` line of another part still names it. A part that landed, ended
   `ALREADY-DONE` or was shut with `--done` is not given back, and neither is a part that is open or still waits in
   the queue. `retry` prints one line for each part that it gives back, followed by the lines that `retry <card id>`
-  prints for that part, then releases the umbrella if it is held. Each part starts from its kept work when it has
+  prints for that part. If the umbrella is held, it stays held by its split until each part lands, is done on main, or
+  has its current card shut by you (a part cut from a grown part must land), and `retry` says so. Each part starts from
+  its kept work when it has
   some. With `--fresh`, each part that it gives back builds from nothing, or from its branch's tip when you landed it
   by hand with `land-branch`.
   When no part is to be given back, `retry` says so and changes nothing.
-- `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It ends the card's processes, keeps
-  its work as `retry` keeps it, and closes the card with the reason "shut by the owner". When a git command in the
+- `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It kills the card's processes and
+  waits up to 30 s for them to exit. If a killed process is still there after 30 s, `shut` warns on stderr with its pid
+  and ends the card anyway. It keeps its work as `retry` keeps it, and closes the card with the reason "shut by the
+  owner". When a git command in the
   card's worktree does not end in 60 s, `shut` stops that command and leaves the card's work in its worktree, with no
   patch, and the card's blocked reason names the git command. It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
@@ -300,12 +325,14 @@
     new and all P2 or P3 does not end the reviews: the card gets a fix round and another review. A clean review
     (`GO`) always ends them. The default is 1. A value over the `reviewsmax` in force is refused with
     `control rules: reviewsmin <n> is more than reviewsmax <m>`, and a `reviewsmax` under the `reviewsmin` in force
-    is refused the same way. The pack check refuses a `review.minReviews` over `review.maxReviews`. If a pack change
-    puts `review.maxReviews` under the `reviewsmin` of this command, the reviews use that `review.maxReviews` as the
-    least too. The other rules stay as you set them.
+    is refused the same way. The pack check refuses a `review.minReviews` over `review.maxReviews`. When this command
+    does not set `reviewsmax` and a pack change puts `review.maxReviews` under `reviewsmin`, the reviews use that
+    `review.maxReviews` as the least too. The other rules stay as you set them.
   - `minorstop=on|off`: whether a review whose findings are all new and all P2 or P3 ends the reviews once the card
-    has had `reviewsmin` reviews. On, the default, the card lands and files them as follow-ups. Off, it gets a fix round and another review, until
-    `reviewsmax`.
+    has had `reviewsmin` reviews. On, the default, the card lands and files each `harm` finding as a follow-up
+    (non-harm findings go to their list). When no other stop applies (such as `reviewsmax`), a review with a `harm` P2
+    still gets one fix round per card while the build session is warm. Off, the card gets a fix round and another
+    review, until `reviewsmax`.
 
   The Board sets the three rules in the **Reviews** part of the Rules tab's **Models & AI** group, and a preset can
   hold them ([The Rules panel](board.md#the-rules-panel)). The last row of that part, **Why the last 50 cards stopped
@@ -313,20 +340,24 @@
   each reason: a clean review (`go`), minor findings (`new-p2`), the `reviewsmax` limit (`max-reviews`), a repeat
   finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
 
-  With the three defaults, a card gets 3 reviews at most, plus the extra reviews after a fix of a privacy hit or of a
-  P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them, unless it has a
-  `harm` P2 and the card has not yet had its one fix round in the warm build session
+  With the three defaults, a card gets 3 reviews at most. Extra reviews can still follow a fix of a privacy hit, of a
+  P0 or P1 on a last review, or of lint findings at the landing gate. The first review whose findings are all new and
+  all P2 or P3 ends the reviews. When no other stop applies (such as `reviewsmax`), a review with a `harm` P2 still
+  gets one fix round per card while the build session is warm
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
 
 ## Every command `conveyor.sh` takes
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
-the project's checkout.
+the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
+it cannot find the project's main checkout.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
-running loop. If the pack's commit or the loop's commit is not installed, the command changes nothing and names the
-two commits. If the pack has no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
+running loop. A plugin copy with no commit of its own counts as older than any commit. If the pack's commit or the
+loop's commit is not installed, the command changes nothing. An older installed copy names both commits. A plugin copy
+with no commit of its own names only the project's commit and tells you to run `/conveyor-belt:setup`. If the pack has
+no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
 command runs on the copy it was started from. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
 `machine-restart` and `state-dir` choose or start their engine themselves, so they always run on the copy they were
 started from. An older copy without this check runs its own code on the project's state, so start each command from
@@ -347,22 +378,15 @@ The loop:
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
   dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
-  has a card running ([Run](setup.md#run)).
+  has a card or release run in progress ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
   (`conveyor/README.md`, Why the machine is busy).
-- `perf --json` prints the machine's load now, its readings and the processes that use it most, as one JSON object.
-  `perf --sample` adds one line of the same readings to `perf.jsonl` in the state folder: run it once a minute to keep
-  a history. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range to the object (`conveyor/README.md`,
-  Why the machine is busy). It also adds `fixRoundsBySession`, the fix rounds by session: for each `fixSession`
-  value of the review and test fixes in the range (`resume`, `fresh` or `lost`), the count of rounds (`rounds`), the
-  median cost in dollars (`usdP50`) and the median seconds with the model (`aiSecP50`). The key is not there when no
-  fix in the range names its session. It also adds `buildsByPrompt`, the builds by prompt: for each `buildPrompt`
-  value of the builds in the range (`full` or `lean`), the count of builds (`builds`), `usdP50`, `aiSecP50`, the
-  median turns (`turnsP50`), the share of cards whose first review is NO-GO (`firstNoGo`) and the share of cards with
-  a lint fix round (`lintFix`). A build that `control stop` stopped counts too. A value with no build in the range is
-  not there.
+- `perf --json` prints the machine's load now and the processes that use it most, as one JSON object. `perf --sample`
+  records the same readings in `perf.jsonl` in the state folder, with a tuning marker line first on Linux when a checked
+  setting changes. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range, including `fixRoundsBySession`
+  and `buildsByPrompt` (`conveyor/README.md`, Why the machine is busy).
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
@@ -432,8 +456,9 @@ Cards:
   `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
   `heals check`. Choose a model that the pack's `models.allowed` lists for the reviewer on claude, codex, opencode or antigravity. A model
   the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
-  An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
-  OpenCode refuses is not saved. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
+  When `opencode` is on PATH, an OpenCode model set with an effort, or with no effort when the host's OpenCode list
+  does not include it, runs one OpenCode check first, as an OpenCode builder seat does. An effort or model that
+  OpenCode refuses is not saved. A listed model with no effort, or a host without `opencode` on PATH, runs no check. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
   and Antigravity uses the model's own effort. `control heals check.first
   default` takes the setting off, and the reader runs on its default model again.
   `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
@@ -443,8 +468,10 @@ Cards:
   model when the pack sets none. On the Board, the **Self-heals** rows of the Rules tab (**Models & AI**) send
   `control heals` for each of the five steps ([Board](board.md)).
   `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
-  An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
-  model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
+  When `opencode` is on PATH, an OpenCode builder, fix or test-fix seat set with an effort, or with no effort when the
+  host's OpenCode list does not include the model, runs one OpenCode check first. An effort or model that OpenCode
+  refuses is not saved. A listed model with no effort runs no check
+  ([OpenCode builder](../conveyor/README.md#opencode-builder)).
   With no effort, `agy` uses its default for the model. An antigravity build runs `agy -p` in the card's worktree.
   A review and its judge run there too. A `testaction judge` or `testaction explain` runs in a copy of main. A
   `control card <issue> pick` call or a split check runs in a scratch folder. A build ends at the pack's
@@ -469,8 +496,10 @@ Tests:
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
   nothing waits for a push but landed cards whose commits are on the remote's default branch have no pushed line (a
   push failed after the commit reached the remote, then the pull request was merged), it marks those cards pushed, with
-  no push, and says how many lines it wrote. When GitHub does not list the merged pull requests, it refuses and says
-  so, and no push starts until GitHub lists them. Use it for
+  no push, and says how many lines it wrote. In that case, if GitHub does not list the merged pull requests, `push-now`
+  refuses and says so. When a commit waits to push, `push-now` starts the push in the background and returns success at
+  once. If GitHub does not list the merged pull requests then, no push starts, and the background job writes that
+  refusal to `pushnow.log` and the last-push record. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
@@ -489,11 +518,13 @@ Tests:
   result: `pass`, `findings: <n>`, `skipped: missing <tool>`, `execution error: <why>` or `no files`. A command that
   has files to check, but whose trigger file main added after the commit of the worktree and the worktree does not
   have, is `skipped: missing <file>` with the rest of the reason that [Lint](configuration.md#lint) gives. Then it
-  lists the findings on the lines that the change added or changed, and every finding of a command with
-  `ratchet: false`. These make it exit 1. A finding with a `complexity` code on such a line is listed under "the gate decides these" and does
-  not change the exit code. Findings on other lines are only counted. In a card's worktree, a finding that the card's
-  lint gate found on its change also makes it exit 1, on any line, while it is still there. It exits 2 when a command
-  ends in an execution error and no finding made it exit 1.
+  lists the findings that fail the check and make it exit 1: findings on lines that the change added or changed (except
+  unreported `complexity` findings of a command without `ratchet: false`), every finding of a command with
+  `ratchet: false`, and, in a card's worktree, any finding on any line that the card's lint gate reported on the change
+  and that is still there. A finding with a `complexity` code on a changed line of a command without `ratchet: false`
+  that the gate did not report is listed under "The gate decides these" and does not change the exit code. Other
+  findings on lines the change did not touch are only counted. It exits 2 when a command ends in an execution error and
+  no finding made it exit 1.
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
@@ -625,12 +656,15 @@ Tests:
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
   them. Each card can have a `RULE: <one sentence>` line: what the card makes sessions do or not do. The scan
   compares it with each paragraph and list item of the core card rules, the project's card rules, and an area rule
-  file when the card's target is that file or a proof commit changed a file of that area. It counts content words:
-  each different word once, with common words such as "the" and "a" left out, and "not", "never" and "without" kept.
+  file when the card's target is that file or a proof commit changed a file of that area. It counts content words. It
+  leaves out common words such as "the" and "a", keeps "not", "never" and "without", cuts plural and tense endings (and
+  a trailing "e") so forms such as "write" and "writing" count as one word, and counts each different word once.
   A card whose sentence has 60% or more of its content words in one rule gets a note:
   `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
   `REFACTOR` card, the note asks you to say in the card's text if the check replaces that rule. The note changes no
-  card. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a `RULE-AUDIT` card get no note. A rule file that a link puts outside the repository is not read.
+  card. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a `RULE-AUDIT` card get no note. The core
+  card rules are read even when they lie outside the repository, and the note then uses only their file name. Any other
+  rule file that a link puts outside the repository is not read.
   For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
   The scan tests the match on the commits that the pattern's cards cite. A fix shows the pattern when the match finds
   a line that the fix removed and no line that it added. Another commit shows it when the match finds a line that the
@@ -638,8 +672,9 @@ Tests:
   the lines of its files now. Lines under a
   `fixtures` folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A
   matched pattern is counted with its match before and after its card lands: the commits after the landing commit,
-  and the same number of commits before it. The landing commit is on neither side. On each side, the count gives the
-  commits that change a file of the match (exposed) and, of these, the commits that add a line that the match finds
+  and the same number of commits before it (or fewer when the history is shorter). The landing commit is on neither
+  side. On each side, the count gives the commits that add or remove a line in a file of the match (exposed) and, of
+  these, the commits that add a line that the match finds
   (hits). A removed line is not a hit. A match that is not matched is named in
   the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
@@ -649,7 +684,7 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
-  that reads the whole history (`--since all`, or no `--since` when no scan has set the store's `watermarkSha` yet) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
+  that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan or a pattern scan (use `testaction suite-plan stop <id>` or `testaction pattern-scan stop <id>` for those;
@@ -670,9 +705,11 @@ Tests:
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
-  Otherwise it files an issue and holds it. A body with a `Labels:` line gets the labels that line names and no
-  others. With no such line, the type label (`labels.type`) goes on only when the body has a `## What happens now`
-  section. A `--release` card always gets the type label.
+  Otherwise it files an issue and holds it. Each card or issue gets the last priority label and the area label of the
+  file its body or title names. For a Foreman order, a `Labels:` line outside a fenced code block controls only the
+  type label (`labels.type`) and the area label. It adds the type label only when the line names it, and replaces the
+  area label when the line names one. With no `Labels:` line, the type label goes on only when the body has a
+  `## What happens now` section. A `--release` card always gets the type label.
 - `mockup <issue> <file>` stores an HTML file as the approved mockup of one issue, as `mockups/<issue>.html` in the
   state folder (`conveyor.sh state-dir`). The file stays on the build machine and does not go to GitHub. A second
   store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
@@ -694,7 +731,8 @@ Tests:
   when they differ only in upper and lower case, or when one is a file and the other is in a folder with its name.
   A second `put` of a stored path replaces that file. A card of the issue runs the stored files in its Test step
   ([How a card goes](cards.md#tests)), and the Board shows the result as a **Hidden tests** pill in the Card
-  Inspector's Tests row. A part of a split issue runs none of them. The files are a pilot and not a security
+  Inspector's Tests row. When Conveyor splits an issue into parts, only the last part runs them once each other part has
+  ended. The files are a pilot and not a security
   boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
@@ -708,8 +746,8 @@ Tests:
   For a mockup with scripts, it names the missing `jsdom` and exits 1.
   The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
-  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. `--data` gives the
-  page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. For a page that runs
+  scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
   that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
@@ -718,11 +756,13 @@ Tests:
   same locked-down process that `mockup-diff.mjs` uses, and that process connects to no host. `shots` serves each view they draw alone
   from 127.0.0.1, with no script in it and scripts off, and the mockup loads nothing else. A picture, style or script file that the
   mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
-  shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
-  checkout's last commit holds, or a copy of a Board file of the plugin that the Board's service runs, of any version.
+  shown. The page runs its own scripts only when it is a file of the worktree, a copy of a file that the main
+  checkout's last commit holds, a copy of a Board file of the plugin that the Board's service runs (of any version), or
+  a copy of a Board file beside the running engine (even with no Board service installed).
   The installed Board's page is such a copy in any folder. The browser shows any other page as
   it shows the mockup, with no scripts. A page shown with no
-  scripts still gets its `--data` file checked, and a file with no `panels` object stops the run. The browser is the Chromium that
+  scripts still gets its `--data` file checked, and a file with no `panels` object stops the run, but `shots` serves
+  only the page's HTML and no `data.js`. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
@@ -736,14 +776,15 @@ Tests:
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
   to a visible change or to a lint policy change. It adds the line, `Visible change approved: ...` or `Visible change declined: ...`, to the
-  card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
-  shuts it (Decline). For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
+  card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) if it still
+  waits for your yes, or shuts it (Decline). If you shut the card while the line is written, the approval line stays
+  saved and the card is not given back. For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
   refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
   takes the commit messages of the branch's tip now. When the branch is gone, the card's text takes no commit messages.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build. `testmap update` brings the map to the head of main. It maps again only the test files that
   changed, or that cover a file that changed, since the commit of the map. For Python, the whole suite runs once. For
-  Go, all the test files of each package that holds one of these files run. When no test file must run again, it
+  Go, all the test files of each package that holds one of these files, or a deleted or renamed-from test file, run. When no test file must run again, it
   writes the map at once and takes no test slot. It builds the whole map in place of an update, and tells you why,
   when there is no map, when the map was made with another test command, when the commit of the map is not in the
   history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
@@ -755,7 +796,8 @@ Tests:
   whether slow files file issues, the test-speed survey (`survey off|weekly|monthly`, off by default) and its hour (`survey-hour <0-23>`), the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
 - `preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] |
   save <name> | export [<id>] | import <file> [--save] | delete <id>` works with the Rules presets that every project on the machine shares. An
-  apply writes the preset's rules to this project in one write, and `preset undo` puts them back
+  apply writes the preset's rules to this project in one write, and `preset undo` puts back the rules that the last
+  apply changed unless a check refuses the restored values
   ([Configuration](configuration.md#rules-presets)).
 - `split-limits` prints the four limits of the rule **Split large issues**, one a line, each with `pack` or
   `default`. `split-limits files=5` sets one limit in the pack (`doneWhen`, `files`, `areas` or `chars`), and
@@ -819,8 +861,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   The id is the dropped entry's. When its card is blocked, the command gives it back, as `retry <card>` does. When
   its card has no record any more, the command files a new card from the entry's finding, as `heals harm` does,
   and the dropped entry then names the new card. When the card is in flight, queued, landed or closed, the command
-  files nothing, says why and exits 2, so a second run right after the first files no second card. A card whose
-  issue is closed on GitHub counts as closed, even when the card blocked before the issue was closed.
+  files nothing, says why and exits 2, so a second run right after the first files no second card. A blocked card, or
+  an issue with no card record, counts as closed when its issue is closed on GitHub. A card that is in flight or landed
+  keeps that state without reading GitHub.
 - `heals drop <id>...` takes entries off the self-heals list now. Each is kept with the dropped entries, and comes
   back when a review finds it again.
 - `heals sort` sorts the queued follow-up cards and the open finding issues: `harm` stays, `docs drift` goes to the
@@ -896,8 +939,11 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   step, the command exits 2 and names it. One run at a time, and none while a `heals check`
   runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
   after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
-  dollars so far and each landing; `healsfix-<run id>.jsonl` gives a line for each entry of the run: the result of
-  each step, its model and dollars, and the comment lines before and after.
+  dollars so far, each landing and, once results are written, `counts` (`judgeLanded`, `secondLanded`, `staleDropped`
+  and `open`). `judgeLanded` and `secondLanded` count entries whose step landed a commit (entries where main already
+  held the change are not counted). `open` counts every entry that stays open, including entries whose own commit
+  landed when the other landing failed, so those entries count in both. `healsfix-<run id>.jsonl` gives a line for
+  each entry of the run: the result of each step, its model and dollars, and the comment lines before and after.
 - `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
@@ -908,8 +954,9 @@ Findings that repeat:
 
 - `pitfalls` prints the kinds of mistake that the review finds again and again, with a rule line for each that you can
   add to the project's card rules. It reads the findings the judge accepted in the last 30 days, also on cards that
-  you gave back with `retry`. A finding that a later review of the same card gives again counts once. A finding that a
-  later review names by its id, such as `[E1]`, counts when its first report is older than 30 days or was declined. It groups them by
+  you gave back with `retry`. A finding that a later review of the same card gives again counts once. This includes a
+  repeat that a later review names by its id, such as `[E1]`, and an unmarked repeat at a line that a fix moved. Such a
+  repeat still counts when its first report is older than 30 days or was declined. It groups them by
   the area of the file each one names and by the judge's kind (`harm`, `self-heals`,
   `cleanup`, `already guarded` or `docs drift`). A `LIMIT CONFLICT:` finding is in the area of its own wrong output,
   not of the listed line that it quotes. The area is the one that `.conveyor/engine-areas.json` in the main checkout
@@ -1082,7 +1129,8 @@ Plans:
   is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
   now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
   `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
-  when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
+  when the plan's last run started on a Claude account that can hold back the cards because every Claude account on the
+  host can, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none.
   While that round runs or if it stops or fails, `previousP0` counts open P0s in the last completed round. The
@@ -1100,7 +1148,8 @@ Plans:
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.
 - `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
-  6 reviewers at the same time, and then with a Judge if you give one. The Judge is not one of the 6. Each seat is
+  6 reviewers, and then with a Judge if you give one. The Judge is not one of the 6. Reviewers on CLIs other than Codex
+  run at the same time. Then each Codex reviewer runs on its own. Each seat is
   checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
   reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
   Judge sees the findings, but not which seat gave each one. Before the seats start, the review keeps a copy of the
@@ -1113,8 +1162,9 @@ Plans:
   start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
   decisions as they are: run plan draft <id>". Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
-  starts, so a stop while the Judge runs keeps them. A Claude or Codex seat keeps no session of its CLI, so no other
-  seat can read its work there.
+  starts, so a stop while the Judge runs keeps them. A Claude seat keeps no session of its CLI. A Codex seat keeps a
+  session file while it runs so Conveyor can price it, and Conveyor removes that file once priced, before the next seat
+  starts, so no other seat can read its work there.
 - `plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]` records
   what you do with a finding of the last review, for example `F1`. `decline` needs a reason with some text, and the
   decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
@@ -1130,8 +1180,10 @@ Plans:
 - `plan preflight <id> [--rev <planRev>]` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
-  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
-  a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
+  (an item of the plan in no body, a `Mockup lines:` range outside a fenced code block that is not `M<a>-<b>` or `M<a>`,
+  a `Mockup lines:` line outside a fenced code block in a batch with no mockup, a control of the mockup in no range or on
+  no `## Controls` bullet of its issue, an issue with `Mockup lines:` and no `## Controls` section or with a control that
+  needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
 - `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
@@ -1240,7 +1292,7 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)).
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
   track, as a card's Test step stops at that file when the step runs. It shows a `warning`
-  line when that rule is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
+  line when the rule Skip the Test step is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
   the note "The Spine takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
@@ -1338,10 +1390,11 @@ Reading the belt:
   wrote at both cache times, when its model has no price, when more than one model ran the step or when its misses
   come from tries on more than one model (`control model` between two tries), and the sum for
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
-  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
-  an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side
-  error), `wake` (a wake came after the turn read the issues, and no card the turn had chosen was left to start, or
-  an order changed the queue's order),
+  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each new line of that file has
+  an `end` field that tells why the turn stopped picking (lines written before an upgrade have none): `full` (the belt got to the cap), `api` (a recent API-side
+  error), `wake` (a wake came after the turn read the issues and no card the turn had chosen was left to start, or
+  an order changed the queue's order after the turn saw a wake, while a pick already under way can still plan again
+  and start a card in the new order),
   `stale` (a pick found the loop's code stale), `judged`
   (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
   or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
@@ -1377,9 +1430,11 @@ GitHub and releases:
 - `release-prep <version> [--parallel | --serial]` prepares a release ([Releases](releases.md)). `--parallel` runs
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless
   set. `release-run [prep] <version>` takes the same choice at the end.
-- `release <version>` makes the release: the tag, the pinned marketplace entry and the GitHub release
-  ([Releases](releases.md)). Its release commit writes the notes draft `release/<version>.md` of the state folder as
-  `docs/releases/<version>.md`. Only the owner decides a release: the Foreman runs it only after the owner says yes in
+- `release <version>` makes the release: the tag, the GitHub release, and for a plugin the pinned marketplace entry
+  ([Releases](releases.md)). When the notes draft (`release/<version>.md` in the state folder), a plugin file,
+  `release.versionCommand` or a coverage map changes files in the checkout, it makes a release commit (writing the draft
+  as `docs/releases/<version>.md`). Otherwise it tags the commit that the suite checked with no release commit. Only the
+  owner decides a release: the Foreman runs it only after the owner says yes in
   chat. `release <version> --anyway --by <who>` releases over the failed suite of `release-prep` on the same commit
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
   `release <version> --allow-commit <sha> [--allow-commit <sha>...] --by <who>` lets the privacy check pass over the
@@ -1409,12 +1464,14 @@ GitHub and releases:
   line's text changes. The file keeps the newest 500 dismissals. A file that cannot be read dismisses nothing, and
   the scan says so. The scan also lists every warning it left out as `dismissedItems`.
   `release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>]` takes a dismissal back, so the next
-  scan gives the warning again. Each exits 2 and writes nothing when the last scan holds no such warning: for `keep`,
-  none that it gave or left out at that line ([Releases](releases.md)). Each also exits 2 and writes nothing when
+  scan gives the warning again. Each exits 2 and writes nothing when the last scan holds no such warning, whether one
+  it gave or one it left out at that line ([Releases](releases.md)). `keep` also exits 2 when no dismissal is stored
+  for that line. Each also exits 2 and writes nothing when
   `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
-  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
+  scan's record in `release/run.json`. `dismiss` moves it to `dismissedItems` with its reason, and `keep` moves it back
+  to the active warnings (`items` for the first 20, and `more` for the rest). A
   dismissal covers each line of that file with the same pattern id and text, so these lines move with it. A scan
   record that an older Conveyor saved keeps only the count of the warnings past its first 20 `items`. On such a
   record, each exits 2 and writes nothing: run the diff scan again, then try again.
@@ -1432,7 +1489,8 @@ GitHub and releases:
   or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.
 - `control suite-mode serial` or `control suite-mode parallel` sets how the release suite runs its test files when a
   run names no mode. The default is `serial`. A `--serial` or `--parallel` flag on one run wins for that run.
-  `full-test` runs its suite in this mode too.
+  `full-test` runs its suite in this mode too, unless the caller sets the suite mode in the environment
+  (`conveyor/README.md`, The full test suite).
 - `control fix-session resume` or `control fix-session fresh` sets where a review fix or a test fix runs: in the
   card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
   ([The control record](configuration.md#the-control-record)).

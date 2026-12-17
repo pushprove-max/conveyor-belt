@@ -87,7 +87,11 @@ const issueUrl = (n) => `${URL}/issues/${n}`;
 const cardId = (n) => `c20261115T0900${String(n).padStart(2, '0')}-${REPO}-${n}`;
 
 // The engine's default control record (conveyor/lib/control-defaults.json): it has every field the Rules pages read.
-const CONTROL_DEFAULTS = JSON.parse(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'conveyor', 'lib', 'control-defaults.json'), 'utf8'));
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const CONTROL_DEFAULTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'conveyor', 'lib', 'control-defaults.json'), 'utf8'));
+// The pack schema's default split limits (conveyor/schema/pack.schema.json), so the demo never drifts from the engine.
+const SPLIT_PROPS = JSON.parse(fs.readFileSync(path.join(ROOT, 'conveyor', 'schema', 'pack.schema.json'), 'utf8')).properties.split.properties;
+const PACK_SPLIT = Object.fromEntries(['doneWhen', 'files', 'areas', 'chars'].map((k) => [k, { n: SPLIT_PROPS[k].default, from: 'default', default: SPLIT_PROPS[k].default }]));
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // What the Rules part carries beside the control record (dashboard_panels.sh rulesOf; snapmain.py out()).
 const PACK = {
@@ -102,7 +106,7 @@ const PACK = {
     },
     efforts: { claude: EFFORTS, codex: ['low', 'medium', 'high', 'xhigh'], antigravity: ['low', 'medium', 'high'] },
   },
-  packSplit: { doneWhen: { n: 5, from: 'default', default: 5 }, files: { n: 8, from: 'default', default: 8 }, areas: { n: 3, from: 'default', default: 3 }, chars: { n: 5000, from: 'default', default: 5000 } },
+  packSplit: PACK_SPLIT,
   standing: ['asked-fix', 'review-followup', 'fixed-block'],
   serena: { installed: true, path: '/usr/local/bin/serena', version: '0.9.1' },
   cores: { reserved: [0, 1], slots: 6 },
@@ -351,14 +355,21 @@ export function createTimeline(wallStart = Date.now()) {
     const lim = { costly, cardUsdLimit: control.rules.cardusd || null };
     const h24 = mWindow(hrs(H24), hrs(H24_PREV), (i) => stamp(hr0 - (23 - i) * H), D, 1500, 6, 8, lim);
     const d7 = mWindow(D7, PREV7, (i) => stamp(day0 + i * D), 7 * D, 1620, 25, 32, lim);
-    const heat = D7.flatMap(([n, , rh], i) => Array.from({ length: 24 }, (_, hour) => {
-      if (i === 6 && hour > nowHour) return { day: ymd(day0 + i * D), hour, landed: null, running: null };
-      const run = hour >= 9 && hour < 9 + rh, k = hour - 9;
-      return { day: ymd(day0 + i * D), hour, landed: run && k % 2 === 1 && (k - 1) / 2 < n ? 1 : 0, running: run };
-    }));
+    const heat = D7.flatMap(([n, , rh], i) => {
+      const end = i === 6 ? Math.min(24, nowHour + 1) : 24;
+      const start = i === 6 ? Math.max(0, Math.min(9, end - rh)) : 9;
+      const span = Math.max(0, Math.min(rh, end - start));
+      return Array.from({ length: 24 }, (_, hour) => {
+        if (i === 6 && hour > nowHour) return { day: ymd(day0 + i * D), hour, landed: null, running: null };
+        const run = hour >= start && hour < start + span, k = hour - start;
+        const landed = run && span > 0 ? Math.floor(((k + 1) * n) / span) - Math.floor((k * n) / span) : 0;
+        return { day: ymd(day0 + i * D), hour, landed, running: run };
+      });
+    });
+    const todayHeat = heat.slice(-24);
     const qh = queuedN ? r4(queuedN / h24.cardsPerHour, 3) : 0, toMid = (mid.getTime() + D - wallStart) / H;
     const rec = { repo: REPO, today: mTotals(fig([{ landed: 5, usd: today, runningHours: 9 }]), 1500, 4, 5), week: d7.totals, prev: d7.prev.totals, days: null, reviewerRates: null,
-      slots: Array.from({ length: nowHour + 1 }, (_, hour) => ({ hour, slots: hour >= 9 ? [2.4, 2.8, 3, 2.6, 2.2][hour % 5] : 0, cap: control.cap })),
+      slots: Array.from({ length: nowHour + 1 }, (_, hour) => ({ hour, slots: todayHeat[hour].running ? [2.4, 2.8, 3, 2.6, 2.2][hour % 5] : 0, cap: control.cap })),
       rates: { h24, d7, heat },
       projection: { queued: queuedN, queueEmptyHours: qh, queueEmptyAt: stamp(wallStart + qh * H), dayUsd: today, dayUsdAtMidnight: r4(today + h24.usdPerHour * toMid), yesterdayUsd: D7[5][1], limitPts24h: pts },
       toReset: { cards: Math.round(h24.cardsPerHour * left * 100) / 100, usd: Math.round(h24.usdPerHour * left * 100) / 100 } };

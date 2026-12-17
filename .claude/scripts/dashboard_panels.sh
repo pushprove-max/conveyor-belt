@@ -153,7 +153,7 @@
 #           with no GitHub issue; null when their record was not read), red (the snapshot's queue.red: the main-red fix
 #           cards the pick would start; [] from a snapshot without it), lanesHeld (the lanes the cards on the belt hold,
 #           1 for Card 1; a card that lands keeps its lane), building (how many cards on the belt count against the
-#           card cap: counted, so not a card that lands), onBelt
+#           card cap: counted, so not a card that is actively landing without waiting), onBelt
 #           (their issues), beltSteps (every card on the belt, landed ones too: issue, step, landed; the waiting list
 #           says where each issue a card waits on is), splitting (the issues on the belt whose card has filed the slices
 #           of a split, as GitHub issues or as cards: their hold is the split's from then on), blocked (the blocked cards), forecast

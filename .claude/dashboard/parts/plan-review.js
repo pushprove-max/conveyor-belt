@@ -137,7 +137,7 @@
   function draftWhy(p) {
     if (!window.CT_SHELL.planSaved(p).decision) return 'Save each decision first.';
     if (p.filing) return 'Filing has started.';
-    if (window.CT_SHELL.planBusy([p]) || Boolean(p?.live)) return 'Wait for the run to finish.';
+    if (window.CT_SHELL.planBusy([p])) return 'Wait for the run to finish.';
     return '';
   }
   function reviewWhy(p) {

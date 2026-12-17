@@ -398,7 +398,7 @@
   // shown when that is Off: the engine refuses solo while it is on (onbOrder). In the same way, Skip the Test step On
   // leads with Only the Test step runs tests as shown when that is Off, and Only the Test step runs tests On leads with
   // Skip the Test step as shown when that is Off and The Test step as shown when that is On (ONB_PAIR). Lanes leads
-  // with Cards at once only when Lanes is copied too (a project's or a preset's lanes) and drawn at the copied count (onbLaneCap): a
+  // with Cards at once only when Lanes is copied too (a project's lanes) and drawn at the copied count (onbLaneCap): a
   // copied Cards at once alone (a preset's: its lanes are not copied), or one that cuts a lane with kinds (a project's 2
   // with Card 3 at Test fixes), would cut the lanes shown, so Lanes keeps Cards at once at its value now. With no whole
   // list of lanes sent after it, the lead is `cap <n> keep`: the host refuses it if a lane saved since the snapshot

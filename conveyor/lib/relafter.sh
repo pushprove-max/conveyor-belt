@@ -9,7 +9,7 @@
 #   CONVEYOR_RELEASE_COMMIT   the commit the tag vX.Y.Z is on
 #   CONVEYOR_RELEASE_SUITE    the state of the conveyor/release-suite status: success
 #   CONVEYOR_RELEASE_TESTED   the commit the suite passed on, which holds that status (the merged pull request's head
-#                             with Merge PR release, else main's head that the release commit is made on top of)
+#                             with Merge PR release, else main's head that is tagged, or that any release commit is made on top of)
 # The command may commit and push on top of main: the run's record then names no main (.main), so the Board does not
 # show main as moved under the release already made (suites(), lib/snapshot.sh). Its output, both streams, is in
 # $CARDS/release/after.out and goes to the release's output; its last line that is not blank is in RELAFTER, for the

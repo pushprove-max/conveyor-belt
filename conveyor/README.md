@@ -9,11 +9,11 @@ the change, run `conveyor.sh control`. A refused action prints nothing on stdout
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
 `conveyor.sh control hold <issue>...` puts issues on the held list of the record. When Conveyor reads the open issues
-and an issue is closed, its number leaves the held list. A number above every open issue stays: that issue can be newer
-than the list. If you hold or release an issue after Conveyor started that read, no number leaves until the next read.
-A closed issue that is opened again comes back held, if Conveyor read the open issues while it was
-closed. If Conveyor did not read them in that time, an issue you released stays released. Release a held issue again
-to build it.
+and an issue is closed, its number leaves the held list when an open issue has a higher number. A number above every
+open issue stays: that issue can be newer than the list. If you hold or release an issue after Conveyor started that
+read, no number leaves until the next read. A closed issue that is opened again comes back held if Conveyor read the
+open issues while it was closed, another open issue had a higher number, and no hold or release ran after that read
+started. Otherwise, an issue you released stays released. Release a held issue again to build it.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
@@ -180,7 +180,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
   runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
-  seats, but a seat that you set for the issue keeps your setting ([Pick settings](../docs/configuration.md#pick-settings)).
+  seats, but a seat that you set for the issue keeps your setting, except that a light judge replaces both the picked
+  judge and a per-card judge on reviews with no P0 finding and no change to `pipelineFiles`
+  ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list or one docs sweep card holds, a whole number
@@ -515,8 +517,8 @@ itself starts with `OUTSIDE:` is a finding. From review `reviewsmin` on (the rul
 by default the first review), and only while `minorstop` is on (the rule, else the pack's `review.minorStop`, by default on), a NO-GO whose findings are all new and all P2 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1), except a `docs drift` finding.
 The card gets no fix session for them. It lands, and each harm finding is filed as a follow-up in the same
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
-review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
-apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
+review with a new P0 or P1 other than `docs drift`, or with a finding that comes back, does not end the loop this way:
+the other reasons apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
 follow-up depth cap, as it files no follow-up, and for a finding in the change that gets its one fix round at the
 first review (below). A review with a harm P2 finding also gets one fix round when
 the fix can continue the warm build session (the session a fix for review findings continues): that fix runs in the build
@@ -556,7 +558,7 @@ such a decline starts with "rare case". At each other level, "rare case" is no r
 case. A word that is not a level is refused, and the setting does not change.
 
 `conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
-the judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
+the judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
 other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
 effort one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
 command refuses it and the setting does not change. With no effort, it runs at
@@ -1382,7 +1384,7 @@ main. When a failed case is a fault of the machine, the line is `held`, not `fai
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
 again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
 again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
-limit of fix rounds. After the fix, the tests run again
+limit of fix rounds and repeat-failure block. After the fix, the tests run again
 before the review. When the change goes onto main as it is now, the checks before a review run again on the new tree:
 the parse check of merged files, the commit trailers and the persisted-contract check. When one of them fails, a fix
 session starts and no review runs on that pass, or the card blocks when the check cannot run or its fix attempt was
@@ -1427,8 +1429,10 @@ failure (`failfast`, above), it runs each failed file, and repeats the cases of 
 command cannot leave them out. Only when a case still does not pass does the
 card go to its fix session; a card whose re-run passes goes on with no fix session. A run where a test file that the
 card's change adds, edits, renames or deletes did not pass does not run again: the card goes to its fix session with
-that run's failures, so one lucky pass cannot land a new flaky test. A card gets 3 such fix sessions
-(fix rounds), and is blocked when a case still does not pass after the third. A fix session that leaves the
+that run's failures, so one lucky pass cannot land a new flaky test. A card gets up to 3 such fix sessions
+(fix rounds). It blocks earlier when a failed run repeats one from before an earlier test-fix round (same base commit,
+`main` commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), and blocks
+when a case still does not pass after the third. A fix session that leaves the
 card's staged change as it was is followed by a run of only the cases that had not passed, not the whole selection.
 A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
 last run (failed, killed or timed out) and the tests the command selects for the files the session changed: the files
@@ -1524,9 +1528,11 @@ failure gets a verdict:
   last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
   that brings it onto main makes no change (main can already hold the same fix, from another card),
   its cases run again on main as it is now. When they all pass and main did not move while they ran, the card closes as
-  not needed, and its `closed` line says so; main is no longer red (if main moved while they ran, the card does not
-  close and is blocked). In both cases, when a case joined the card's entry in the main-red record while
-  its cases ran, that case did not run, so the card does not close: it is blocked, and the reason names that case. When they do not all pass (a case fails, or a run gives no result) and newer
+  not needed, and its `closed` line says main is no longer red. If main moved while they ran, the card does not close
+  and is blocked, and the reason says the cases ran on main before it moved and did not run on main as it is now. In
+  both cases, when a case or a push block joined the card's entry in the main-red record while its cases ran, the card
+  does not close: it is blocked, and the reason names the joined case, or says a push block joined and the cases passing
+  does not make that check pass (stating both when main moved as well). When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes its one run on main, and only while main is still the commit of that run. A card whose build
@@ -1577,7 +1583,10 @@ failure gets a verdict:
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, when main moved since its commit, its change first goes onto
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
-  on to land. When it fails, its failure goes to a fix round, or the card blocks when it has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
+  on to land. When it fails, its failure goes to a fix round, unless the card has had its last test fix round or the run
+  repeats one from before an earlier test-fix round (same base commit, `main` commit, staged tree and failing cases and
+  output, with no flaky verdict, timeout or host failure), in which case the card blocks: also when a file of its run
+  did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
   with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit
@@ -2674,10 +2683,11 @@ without the fix and passes with it, that is the proof, and the card goes on to r
 blocked with that reason, with no second build session and no review, even when the change adds or changes no test file
 (because the worktree is also where Done-when tests would run).
 When the worktree is made and the change adds or changes no test file (and no test named by the issue proves it), the
-reason is "no test file found in the change: the change adds or
-changes no test". When the change has a file in a folder named `tests`, `test`, `__tests__` or `spec`
-that the patterns miss, the reason is "no test file found in the change (patterns: <the patterns>): the change has
-<file>, which the patterns miss; set tests.patterns in .conveyor/project.json". When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does not run: the card is blocked with a reason that names
+reason is `no test file found in the change: the change adds or changes no test`. When the change has a file in a folder
+named `tests`, `test`, `__tests__` or `spec` that the patterns miss, the reason is `no test file found in the change
+(patterns: <the patterns>): the change has <file>, which the patterns miss; set tests.patterns in .conveyor/project.json`.
+When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does
+not run: the card is blocked with a reason that names
 `test.fileCommand`, with no second build session and no review. When the project's test files run alone as plain
 scripts, setup suggests `node`, `bash` or `python3` as `test.fileCommand`. A failed run counts only when a test failed in it: when the runner writes its logs, they must name a
 file that failed (a runner that stops the run with no test failing proves nothing). A run whose test command could not
@@ -2726,9 +2736,10 @@ checked as above.
 
 A change that adds or changes no test file is checked another way. The check runs the test files that the issue's
 `## Done when` section names, and the test files it names as failing (under `## What fails` or in its title), alone, on main's code with the fix and without it. It runs them even when the test map
-or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When
-the issue names no test file and no test links to the changed product code, Conveyor asks for a focused test.
-If the build still supplies none, Conveyor blocks the card.
+or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When the
+issue names no test file and no test links to the change, Conveyor skips the check if the change edits only documents
+(`.md`, `.txt`, `.rst`) or comments (writing a `bugproof` line with result `skipped`). For changed product code with no
+linked or named test, Conveyor asks for a focused test. If the build still supplies none, Conveyor blocks the card.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the
 test file", as the Board's Tests page files it (`conveyor.sh testissue`). The file is the one that filing named, else
@@ -2918,8 +2929,8 @@ A run that ends by itself with no list of its files (`test-full.log`) runs each 
 case's record names. A failed case with no such file is listed as "file not known", not confirmed as a code bug, and
 does not run again. Such a run does not run the whole suite again.
 
-- **Run full test suite** (`full-test`) runs it and shows the result, passed or failed with each failed case, and
-  pushes nothing.
+- **Run full test suite** (`full-test`) runs it and shows the result (passed, failed with each failed case, or cut when
+  it stops at its time limit), and pushes nothing.
 - **Push landed** (`full-test push`) runs it first. Green: every landed commit of the commit it tested is pushed at
   once, through the same push and checks a card's push uses, and never a commit the run did not test (one that landed
   during the run waits for the next push); the Board says so. A remote whose main holds a commit the tested one lacks
@@ -2935,7 +2946,9 @@ does not run again. Such a run does not run the whole suite again.
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
 `--parallel` for the run. With neither, they use the control record's `suiteMode` (`conveyor.sh control suite-mode
 <serial|parallel>`, or **Release suite mode** on the Rules tab), which is `serial` in a record that sets none. The
-record's `mode` keeps the mode the run used.
+record's `mode` keeps the mode the run used. `full-test` passes the control record's `suiteMode` as
+`CONVEYOR_SUITE_MODE` (defaulting to `serial`) and its `suiteAtOnce` as `CONVEYOR_SUITE_AT_ONCE`, keeping any value the
+caller already set in the environment.
 
 When the state folder has no `release/<version>.md` with text and main has no `docs/releases/<version>.md`,
 `release-prep` writes a notes draft to `release/<version>.md` in the state folder. Then it runs the suite on the
@@ -2986,7 +2999,7 @@ A red run's failed cases each run again alone one time on the same commit, at on
 load and no run of the failed cases together (the command is told, in its
 `CONVEYOR_TEST_RERUN` list, that every other file passed and which case of the file to run: a command that ignores the
 list runs its whole selection. `.conveyor/test-full.sh` runs only the named case of an engine case file, a node test
-file or a Python test file; it runs another shell test file whole, and the whole suite when the red run timed out) and judged as the
+file or a Python test file, and runs another shell test file or a single file that timed out whole) and judged as the
 nightly whole test judges them (below). Each rerun starts from the files of the commit:
 tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
 runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that
@@ -3182,7 +3195,8 @@ twice or has no value, or when a value is not one of these:
 - `--since`: `all`, `<N>d` (the last N days, N from 1 to 3650), or a SHA or tag of a commit. A branch name is
   refused. The record keeps the SHA that a tag or a `--diff` side names when you ask, and the scan reads main as it
   was then, also when it waits in the queue. With no `--since` and no
-  `--diff`, the scan starts at the `watermarkSha` of the patterns store, below, or at `all` when it has none.
+  `--diff`, the scan starts at the `watermarkSha` of the patterns store, below, or at `all` when the store has none or
+  that commit is missing from the checkout.
 - `--diff`: `<base>..<head>`, or one `<sha>`, of the characters `A-Z a-z 0-9 _ . / ^ ~ : -`, not starting with `-`,
   each side a commit. It cannot go with `--since`.
 - `--area`: a path of main. The scan reads only the commits and lines of that path.
@@ -3208,7 +3222,9 @@ list item of the core card rules, `.conveyor/card-rules.md` and the area rule fi
 brief, `cardrules()` matches each glob in `areas` against paths named in the issue's title or body as written or by
 their trailing path segments via `cardrulestail()`, adding each matching rule file once in pack order). An area rule
 file is compared only with a card whose target is that file, or whose `PROOF` commit changed a file of that area. A
-`RULE-AUDIT` card, a card with no `RULE` line and a `RULE` of fewer than 5 content words are not compared. The share is
+`RULE-AUDIT` card, a card with no `RULE` line and a `RULE` of fewer than 5 content words are not compared. Content words
+leave out common stop words, keep "not", "never" and "without", cut plural and tense endings and a trailing "e", and
+count each different word once. The share is
 the `RULE`'s content words that the paragraph also has, of all the `RULE`'s content words. When the best share is 0.6
 (`SIMILAR` in `commitaudit.py`) or more, the card gets a note: `Similar to a rule you have, in <file>: <the first 100
 characters of the rule>`. When that cut ends in a code span, the note stops before the span. The note of a `LINT`, `TEST-INVARIANT` or `REFACTOR` card also says to tell in the card's
@@ -3232,13 +3248,13 @@ cards stay. A matched pattern keeps `match`, `matchGlob` and `matchProof` (`{sho
 
 Each pattern of the scan's record also has `alsoFits`: the recent commits that its detector fits outside its proof
 commits. The detector is its fixed signature or its matched match, with the same rules of files and lines. The tool
-reads the newest 500 commits of the head, without merges and without the proof commits. A hit is a commit with a line
+reads up to the newest 500 commits of the head, without merges and without the proof commits. A hit is a commit with a line
 that the detector fits. The value is `{hits, commits, days, partial, head, sample}`: `commits` is the number of
 commits read in full, `days` is the days from the oldest of them to the head, `head` is the scan's head commit and
 `sample` gives the first hit (`{sha, file, line}`) of each of the 3 newest hit commits. Each pass runs in a child
 process of its own after the match test, and stops after 10 seconds. A pass that stops keeps what it read, with
-`partial` true, and a match that passed its test stays matched. `alsoFits` is null for a pattern with no detector, and
-for a pass that read no commit.
+`partial` true, and a match that passed its test stays matched. `alsoFits` is null for a pattern with no detector,
+when the detector could not run or failed, and for a pass that read no commit.
 
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
 patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
@@ -3282,12 +3298,13 @@ the project" (one line, at most 200 characters) and `closedAt` is the time. Then
 does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. A scan
 sets `writtenAt` to its time on each pattern it writes. A proposed pattern that has no `writtenAt` gets the end time
 of the newest done scan that gave it, or the time of the scan when no scan record gives it. Then, after a history scan
-with no `--diff`, no `--area`, the whole history (`--since all`, or no `--since` when the store has no `watermarkSha`) and `source` set to `both` (a record with `--source commits`, `--source selfheals`, or no
+with no `--diff`, no `--area`, the whole history (`--since all`, or no `--since` when the store has no `watermarkSha`
+or that commit is missing from the checkout) and `source` set to `both` (a record with `--source commits`, `--source selfheals`, or no
 `source` field closes none), whose reply has no part that the scan cannot read
 (such as a comment), a proposed pattern that the scan does not give
 again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>".
 Last, after a done scan with no `--diff` and no `--area` that reads the whole history (`--since all`, or no `--since`
-when the store has no `watermarkSha`), of any source, a proposed pattern that the scan's prompt named as
+when the store has no `watermarkSha` or that commit is missing from the checkout), of any source, a proposed pattern that the scan's prompt named as
 known and that the scan does not give again, with a card the scan can read, also becomes `closed`, with the reason
 "the newest scan did not find it again". The store
 keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and
@@ -3835,7 +3852,8 @@ in `picks`) and `wait`. A part that the turn did not get to is 0. `healsparked` 
 self-heals list, and `issues` reads what the pick reads. `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire` and
 `healssweep` are the steps of the self-heals upkeep job, which runs beside the turns. Their seconds go to the first
 turn that finds the job ended, and they are not in that turn's `sec`. A line written before these parts existed has
-one part `ask` in place of `healsparked`, the upkeep steps and `issues`.
+one part `ask` in place of `healsparked`, the upkeep steps and `issues`, and a line written before `end` was added has
+no `end` field.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
 With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 
