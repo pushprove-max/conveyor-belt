@@ -7,7 +7,7 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, live, aliveBeat, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -805,4 +805,192 @@ test('place() calls heldFocus() once per focused replacement and preserves focus
   assert.equal(d.activeElement, inp2, 'focus moves to replacement input');
   assert.deepEqual([inp2.selectionStart, inp2.selectionEnd], [2, 4], 'caret range is preserved on replacement input');
   assert.equal(wrapQsaStar, 1, 'heldFocus/focusAt runs once on replaced focused wrapper');
+});
+
+// Bug it catches (#3633 D1): idle 1 s ticks on desktop serialized #alert-strip.innerHTML in dockStateKey() and read
+// #top-nav geometry on every tick even when destination, badges, density and viewport were unchanged; and a #top-nav
+// ResizeObserver only refreshed fades instead of re-centering the active button while the strip stayed at navSet.
+test('desktop idle 1 s ticks skip dock innerHTML serialization and redundant nav geometry reads while preserving fades and ResizeObserver centering', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 1280, extra: STUB_RO });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+
+  const alerts = w.document.getElementById('alert-strip');
+  const htmlDesc = Object.getOwnPropertyDescriptor(w.Element.prototype, 'innerHTML');
+  let alertHtmlReads = 0;
+  Object.defineProperty(alerts, 'innerHTML', {
+    configurable: true,
+    get() { alertHtmlReads += 1; return htmlDesc.get.call(this); },
+    set(v) { return htmlDesc.set.call(this, v); },
+  });
+
+  const nav = w.document.getElementById('top-nav');
+  const liveBtn = w.document.getElementById('nav-live');
+  const testsBtn = w.document.getElementById('nav-tests');
+  let scrollLeft = 0, clientWidth = 340, scrollWidth = 720, navGeoReads = 0;
+  Object.defineProperty(nav, 'scrollLeft', { configurable: true, get() { navGeoReads += 1; return scrollLeft; }, set(v) { scrollLeft = v; } });
+  Object.defineProperty(nav, 'clientWidth', { configurable: true, get() { navGeoReads += 1; return clientWidth; } });
+  Object.defineProperty(nav, 'scrollWidth', { configurable: true, get() { navGeoReads += 1; return scrollWidth; } });
+  const asked = [];
+  w.Element.prototype.getBoundingClientRect = function () {
+    asked.push(this);
+    if (this === nav) return { left: 0, top: 0, right: clientWidth, bottom: 40, width: clientWidth, height: 40 };
+    if (this === liveBtn) return { left: 10 - scrollLeft, top: 0, right: 90 - scrollLeft, bottom: 40, width: 80, height: 40 };
+    if (this === testsBtn) return { left: 400 - scrollLeft, top: 0, right: 480 - scrollLeft, bottom: 40, width: 80, height: 40 };
+    return { left: 0, top: 0, right: 300, bottom: 90, width: 300, height: 90 };
+  };
+  const navRectReads = () => asked.filter((el) => el === nav || nav.contains(el)).length;
+
+  // Establish initial overflow layout via ResizeObserver (as a browser does on observe), then reset counters before idle 1 s ticks.
+  const navObs = w.observers.find((o) => o.on.includes(nav));
+  assert.ok(navObs, '#top-nav is observed by ResizeObserver');
+  navObs.fn([]);
+  assert.equal(nav.getAttribute('data-fade'), 'right', 'initial overflow layout sets right fade');
+  alertHtmlReads = 0; navGeoReads = 0; asked.length = 0;
+
+  tick(w, 1000);
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(alertHtmlReads, 0, 'desktop idle ticks never read #alert-strip.innerHTML');
+  assert.equal(navGeoReads, 0, 'desktop idle ticks skip #top-nav scroll/width geometry reads');
+  assert.equal(navRectReads(), 0, 'desktop idle ticks skip #top-nav getBoundingClientRect reads');
+  assert.equal(nav.getAttribute('data-fade'), 'right', 'idle ticks preserve existing overflow fade');
+
+  // User scroll updates edge fades immediately and badge changes preserve that scroll position.
+  scrollLeft = 120;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'scroll updates fade to both');
+  navGeoReads = 0; asked.length = 0;
+  const dFault = full(w.clock + 1000);
+  dFault.panels.health.data.host.reachable = false;
+  dFault.panels.health.data.host.error = 'host offline';
+  es.emit('panel', { id: 'health', part: clone(dFault.panels.health), updatedAt: iso(w.clock + 1000) });
+  frame(w);
+  assert.ok(navGeoReads > 0, 'badge change re-checks nav overflow fade');
+  assert.equal(scrollLeft, 120, 'badge change preserves user-controlled scroll position');
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'badge change refreshes overflow fade');
+
+  // Destination switch centers the active button and sets navSet.
+  navGeoReads = 0; asked.length = 0;
+  $(w, '#nav-tests').click();
+  assert.ok(navGeoReads > 0 && navRectReads() > 0, 'destination change centers active button and updates fade');
+  assert.equal(scrollLeft, 270, 'destination change centers #nav-tests in the 340px strip');
+
+  // ResizeObserver on #top-nav re-centers the active button when the strip narrows at navSet, keeps user scroll otherwise, and clears fade when it fits.
+  clientWidth = 280;
+  navObs.fn([]);
+  assert.equal(scrollLeft, 300, 'ResizeObserver re-centers active button when #top-nav narrows while at navSet');
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'ResizeObserver keeps overflow fade accurate after re-centering');
+  scrollLeft = 120;
+  clientWidth = 260;
+  navObs.fn([]);
+  assert.equal(scrollLeft, 120, 'ResizeObserver preserves user-controlled scroll position');
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'ResizeObserver still refreshes fade on user-scrolled strip');
+  scrollWidth = 260; scrollLeft = 0;
+  navObs.fn([]);
+  assert.equal(nav.getAttribute('data-fade'), null, 'ResizeObserver clears fade when nav fits');
+
+  navGeoReads = 0;
+  $(w, '#customize-open').click();
+  const compact = $(w, '#customize input[name="choice-density"][value="compact"]');
+  compact.checked = true;
+  compact.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.ok(navGeoReads > 0, 'density change re-checks nav geometry');
+  assert.equal(alertHtmlReads, 0, 'desktop updates never read #alert-strip.innerHTML');
+});
+
+// Bug it catches (#3633 D1): at phone width (<=559px), dockStateKey() serialized #alert-strip.innerHTML on every 1 s
+// tick instead of using a lightweight alert signature, or failed to invalidate and synchronously measure #kpi-strip
+// when alert text, inner visibility, or scroll changed.
+test('phone idle ticks and alert updates skip #alert-strip.innerHTML serialization while measuring #kpi-strip synchronously', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+  tick(w, 1000); // settle initial Loading -> Live status text before testing idle ticks
+  const alerts = w.document.getElementById('alert-strip');
+  const htmlDesc = Object.getOwnPropertyDescriptor(w.Element.prototype, 'innerHTML');
+  let htmlReads = 0;
+  Object.defineProperty(alerts, 'innerHTML', {
+    configurable: true,
+    get() { htmlReads += 1; return htmlDesc.get.call(this); },
+    set(v) { return htmlDesc.set.call(this, v); },
+  });
+  const asked = counted(w);
+  const kpiReads = () => asked.filter((el) => el.id === 'kpi-strip').length;
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(htmlReads, 0, 'phone idle ticks never read #alert-strip.innerHTML');
+  assert.equal(kpiReads(), 0, 'phone idle ticks skip #kpi-strip measurement');
+  w.document.getElementById('restart-note').textContent = 'Restarting.';
+  tick(w, 1000);
+  assert.equal(htmlReads, 0, 'phone restart note update never reads #alert-strip.innerHTML');
+  assert.equal(kpiReads(), 1, 'phone restart note synchronously measures #kpi-strip');
+  w.document.getElementById('new-view').hidden = false;
+  tick(w, 1000);
+  assert.equal(htmlReads, 0, 'phone visibility change inside visible alert strip never reads innerHTML');
+  assert.equal(kpiReads(), 2, 'visibility change inside visible alert strip invalidates dock key and measures #kpi-strip');
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(kpiReads(), 3, 'phone scroll still measures #kpi-strip synchronously');
+});
+
+// Bug it catches (#3633 D2): tick() called Date.parse(el.dataset.since) on every time[data-since] element every second
+// instead of caching parsed ms against el.dataset.since, or a stale cache ignored mutated data-since / data-offset / minutes.
+test('time[data-since] caches parsed timestamps per data-since value and updates promptly on minutes, data-offset, and data-since changes', () => {
+  const w = v2({ feed: true, reducedMotion: true });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+
+  const el = shown(w, 'belt').querySelector('time[data-since]');
+  assert.ok(el, 'On the Belt renders at least one time[data-since] element');
+  const origParse = w.Date.parse;
+  let parseCalls = 0;
+  w.Date.parse = (...args) => { parseCalls += 1; return origParse(...args); };
+
+  const clock0 = w.document.getElementById('clock').textContent;
+  tick(w, 1000);
+  const clock1 = w.document.getElementById('clock').textContent;
+  assert.notEqual(clock1, clock0, '1 s tick still updates #clock');
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(parseCalls, 0, 'idle 1 s ticks perform zero Date.parse calls for rendered time[data-since] elements');
+
+  // Crossing a minute boundary updates text promptly without re-parsing data-since.
+  const beforeMin = el.textContent;
+  tick(w, 60000);
+  assert.equal(parseCalls, 0, 'elapsed minute update reuses cached timestamp');
+  assert.notEqual(el.textContent, beforeMin, 'time[data-since] text advances when elapsed minutes change');
+
+  // Changing data-offset updates text immediately without re-parsing data-since.
+  const beforeOff = el.textContent;
+  el.dataset.offset = String((Number(el.dataset.offset) || 0) + 120);
+  tick(w, 1000);
+  assert.equal(parseCalls, 0, 'data-offset change reuses cached timestamp');
+  assert.notEqual(el.textContent, beforeOff, 'time[data-since] reflects updated data-offset immediately');
+
+  // Mutating data-since re-parses exactly once and caches the new timestamp for subsequent ticks.
+  const shifted = iso(origParse(el.dataset.since) - 10 * 60000);
+  const beforeMut = el.textContent;
+  el.dataset.since = shifted;
+  tick(w, 1000);
+  assert.equal(parseCalls, 1, 'mutated data-since re-parses exactly once');
+  assert.notEqual(el.textContent, beforeMut, 'mutated data-since updates rendered text promptly');
+  tick(w, 1000);
+  assert.equal(parseCalls, 1, 'subsequent tick hits cache for mutated data-since');
+
+  // A standalone time[data-since] element not created via since() parses once on first tick and caches thereafter.
+  const manual = w.document.createElement('time');
+  manual.dataset.since = iso(w.clock - 125000);
+  manual.dataset.suffix = ' elapsed';
+  w.document.body.append(manual);
+  tick(w, 1000);
+  assert.equal(parseCalls, 2, 'unseeded time[data-since] parses once on first tick');
+  assert.equal(manual.textContent, '2 min elapsed', 'unseeded time[data-since] preserves data-suffix');
+  tick(w, 1000);
+  assert.equal(parseCalls, 2, 'unseeded time[data-since] reuses cached timestamp on next tick');
 });

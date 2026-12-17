@@ -10,13 +10,13 @@
     dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
-    setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
+    setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, sinceMs, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
-    setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when,
+    setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, sinceMs, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   // stale: p was deferred while collapsed or hidden by data-ct-off (defer took its head's actions out), so even the same part draws it.
@@ -534,10 +534,11 @@
   function tick() {
     if (doc.hidden) return;
     if (app.tipAt && !app.tipAt.isConnected) closeTip();
-    setText(byId('clock'), stamp(now(), { seconds: true }));
+    const t = now();
+    setText(byId('clock'), stamp(t, { seconds: true }));
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       const off = Number(el.dataset.offset) || 0;
-      const text = ago(now() - Date.parse(el.dataset.since) + off * 1000) + el.dataset.suffix;
+      const text = ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');
       if (el.textContent !== text) el.textContent = text;
     });
     // A panel with a clock of its own moves with it (an equal part draws nothing). Health with no reading, or a failed
