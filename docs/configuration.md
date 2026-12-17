@@ -318,8 +318,9 @@ lines of its own, then retry the card.
 ## Which tests a card runs
 
 A card never runs the whole suite. It runs each of its test files alone with the pack's `test.fileCommand`, or on the
-workers of `test.poolCommand` (below). Conveyor
-adds the path of the file at the end of the command. The files run at the same time, each on a test slot of its own:
+workers of `test.poolCommand`. With `test.fileCommand`, Conveyor adds the path of the file at the end of the command.
+With `test.poolCommand`, Conveyor sends each file path on the worker's stdin. The files run at the same time, each on a
+test slot of its own:
 a file uses the slot of the card's test run when no other file of the card uses it, else a free slot of the pool. A card never
 runs more files at once than it holds slots. A file waits until a slot is free. The output shows each file whole, in
 the order of the card's list. When the time limit of the run stops it, Conveyor stops every file that runs. The suite command (`test.full`) runs when you click Push landed or
@@ -826,8 +827,11 @@ Set `test.cache` to `"manifest"` in `.conveyor/project.json` to keep the full te
 whose inputs did not change. The default is `"off"`: each file runs. With `"manifest"`, Run full test suite and Push
 landed run each test file under a read tracer one time. The tracer records each file in your checkout that the test
 reads, each path that it looks for and does not find, and each folder that it lists. When the test passes, Conveyor
-keeps that list. In a later run, a test file whose listed paths are all the same is not run again. Its line in the
-output is `-- ok <file> (cached)`, and it counts as passed. An edit to a file that no test reads makes no test run.
+keeps that list and hashes the test's inputs into a cache key. The key covers the test file, those listed paths, and
+the test command. It also covers the system and Bash version, the versions of `git`, `jq`, `node`, `python3`, `ruff`
+and `shellcheck`, and the values of `LANG`, `LC_ALL`, `LC_CTYPE` and `TZ`. In a later run, a test file whose key
+matches a kept pass is not run again. Its line in the output is `-- ok <file> (cached)`, and it counts as passed. An
+edit to a file that no test reads makes no test run.
 
 These test files always run:
 
@@ -1136,35 +1140,43 @@ usage, `tokens` holds those counts and the line also has the token split (`usage
   holds the issue, the loop holds the issue and blocks the card. The issue stays held as the umbrella of its slices,
   and Conveyor closes it when the last slice lands. Do not retry it.
 
-A card can stop while it files the slices of a split. Then the next card of the issue files the slices that are
-missing, if the rule is On, you did not edit the issue, and the issue can still be split (it does not carry the
-follow-up label, and for another person's issue Conveyor can still read the text you released). A kept slice that
-depends on a slice filed again also
+A card can stop while it files the slices of a split. When the rule is On, you did not edit the issue, and the issue
+can still be split (it does not carry the follow-up label, and for another person's issue Conveyor can still read the
+text you released), the next card of the issue files the slices that are missing, unless Conveyor must block the card.
+A kept slice that depends on a slice filed again also
 gets `Depends on:` the new slice. Conveyor does not pick a slice that the stopped card filed until the next card of
 the issue records the split or withdraws that slice. It does not pick a slice that the recorded split does not keep.
 It does not pick a kept slice until its `Depends on:` lines name each new slice that
 it depends on. When Conveyor reads the issues again after the split is recorded, the slice's own `Depends on:`
 lines count, so a change made after the split stays, for example `conveyor.sh control depends <slice> remove
 <issue>`. The Board and a run with `--only` show the split as the reason. An issue that
-only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
-card filed in the pick order, and Conveyor holds those slices and then withdraws them. If you turn the rule Off, or if
-the issue gained the follow-up label or can no longer be split, Conveyor records why it withdrew the slices and skips
+only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, Conveyor ends the
+stopped split. For GitHub issue slices, the issue gets back the place of those slices in the pick order, and Conveyor
+holds them and then withdraws them. For slices that are cards in the queue with no GitHub issue, Conveyor takes them
+out of the queue with no hold and no change to the pick order. If you turn the rule Off, or if
+the issue gained the follow-up label or can no longer be split, Conveyor records why it ended the split and skips
 the split check. With the rule Off or the follow-up label, Conveyor builds the issue whole. If you turn the rule back
 On and retry the same issue, Conveyor checks it again even if you did not edit it. Conveyor blocks the card and does
-not build the
-issue in these conditions:
+not build the issue in these conditions:
 
 - it cannot read the records that tell if a card stopped in a split,
 - it cannot read the issue,
-- it cannot read those slices,
-- GitHub does not confirm that it closed one of them,
-- a card already took one of them.
+- it cannot read those slices or the queue of cards with no GitHub issue,
+- for slices that are cards with no GitHub issue, a part that left the queue cannot be matched to one slice of the plan
+  (its picked line lacks an entry or title, no slice or more than one slice has its title, or another part is already in
+  that slice),
+- for slices that are cards with no GitHub issue, a slice of the plan is missing and a branch landed with `land-branch`
+  that left the queue could be that slice,
+- GitHub does not confirm that it closed one of the GitHub slices,
+- a card already took one of the GitHub slices,
+- when taking slice cards out of the queue, one already left the queue (because a card picked it or it landed: then
+  Conveyor takes none of them out) or one stays in the queue.
 
-When the slices are cards in the queue with no GitHub issue, Conveyor takes them out of the
-queue. If one of them is not in the queue, because a card picked it or it landed, Conveyor takes none of them out and
-blocks the card. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
+When a GitHub slice of a split cannot be filed, Conveyor holds all the other slices of that split,
 filed or kept from the stopped card, and then withdraws them. It blocks the card when a card already took one of
-them, or when GitHub does not confirm that it closed one of them. If GitHub does not confirm a close, the slice can
+them, or when GitHub does not confirm that it closed one of them. When a slice card with no GitHub issue cannot be
+made, Conveyor takes the other slice cards of that split out of the queue, and blocks the card if one already left or
+stays in the queue. If GitHub does not confirm a close, the slice can
 stay held. When a later card files the split whole and the issue is queued, that card queues such a slice again. A
 kept slice that you held stays held until you release it.
 GitHub can save a slice although its create fails, for example
@@ -1213,8 +1225,9 @@ example a fix card of a red main, are not counted.
   copied a slice into a new issue), Conveyor cannot know which slice replaces the closed one. It then holds each open
   slice that names the stopped card, whatever files the slice lists, unless an earlier card already held that slice for
   the closed slice. A slice that you released stays released on a retry. If you removed the card's name from a slice and
-  then closed it, Conveyor holds in this way each open slice of that card with a higher issue number. These slices do not get `Depends on:` lines from
-  the closed slice. Release each of them that can start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
+  then closed it, Conveyor holds in this way each open slice of that card with a higher issue number. Open issues that
+  have `Depends on:` the closed slice do not get `Depends on:` lines for these slices. Release each of them that can
+  start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
   issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices
@@ -1222,17 +1235,18 @@ example a fix card of a red main, are not counted.
   why, and the card's track on the Board shows "kept whole: <n> files" with the judge's why and the reason. If GitHub
   does not confirm that it closed a new slice, Conveyor blocks the card.
 
-A card can start after an earlier card of the issue stopped while it filed slices. If a slice that the stopped card
-filed is still open and takes files of the change, Conveyor blocks the card before each review. This is true with each
+A card can start after an earlier card of the issue stopped while it filed slices. If a slice that you opened and that
+the stopped card filed is still open and takes files of the change, Conveyor blocks the card before each review. Only
+slices that you opened count (your account or a login in `owners`). This is true with each
 setting of Split large issues, also when the judge keeps the change, when the card files slices of its own for other
 files, and when a fix session adds such a file after the first review. If you
 rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. If
 Conveyor cannot find the files of such a slice, it counts all the same, and the blocked line tells you that its files
-cannot be read. A slice
-whose text no longer names the card that filed it also counts, with the files it lists now. When the stopped card
+cannot be read. A slice that you opened whose text no longer names the card that filed it also counts, with the files
+it lists now. When the stopped card
 recorded its plan, such a slice counts if a line of its text still gives its place, such as "slice 1 of 2", and the
-stopped card planned that many slices. If no line gives its place as a number, the slice counts only if you opened it
-and it lists the same files as a slice that the stopped card planned. The blocked line names the slice and its files. Close the slice, and then retry the card.
+stopped card planned that many slices. If no line gives its place as a number, such a slice counts if it lists the same
+files as a slice that the stopped card planned. The blocked line names the slice and its files. Close the slice, and then retry the card.
 
 Conveyor does not count the files of a follow-up or of a fix card that has no issue.
 
@@ -2443,10 +2457,13 @@ To use Antigravity for a seat:
    that `agy models` lists for the model. If it lists no efforts for the model, the effort can be any that `agy` takes.
 
 With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
-can read, list and search the files of the folder it runs in ([Commands](commands.md)). It can also run one search
-command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or `git diff`
-(with `--cached` or two revisions), `show`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
-that writes or a path outside the folder, and every other tool call. A path that is a symbolic link to a file outside that folder is refused.
+can read, list and search the files of the folder it runs in ([Commands](commands.md)). For a review or judge call,
+Conveyor also puts the staged change and any review files in a separate folder beside the worktree (`<worktree>.rv`)
+and gives `agy` read access to it (`--add-dir`). The seat can also run one search command at a time in those folders, in
+the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or (in the worktree alone) `git diff` (with `--cached` or
+two revisions), `show`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a
+flag that writes or a path outside those folders, and every other tool call. A path that is a symbolic link to a file
+outside those folders is refused.
 
 For an Antigravity, Claude or OpenCode review, Conveyor also checks `AGENTS.md` in the worktree first. If `AGENTS.md`
 is a symbolic link to a file outside the worktree, cannot be read, or changes while Conveyor reads it, Conveyor stops
