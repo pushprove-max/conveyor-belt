@@ -223,14 +223,15 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
     | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
 }
 # The release limit (docs/releases.md): while a release run is under way (its record, $CARDS/release/run.json, has not
-# ended, or makes its coverage map, coverage: "running", and its process runs conveyor.sh) or a red one waits on a fix
-# card that is still open, pick takes only that release's fix issues and fix cards and their review follow-ups (the
+# ended, or makes its coverage map, coverage: "running", and its process runs conveyor.sh) or a red one waits on an open
+# fix card or an open, unheld, non-ended review follow-up of its fix cards, pick takes only that release's fix issues
+# and fix cards and their review follow-ups (the
 # follow-ups the card records name, live or in the ended list, and the review follow-up cards with no GitHub issue, by
 # the follow-up label, that follow up one of them or depend on its card; and the GitHub sub-issues of an issue among
 # them, as upnext() never takes the parent itself), at any depth, after the main-red fix card, which it always takes.
 # Prints {issues, cards}: the issues and card ids pick may take (none while a run is under way, also between the
 # release-prep and the release of one `release-run`, while it holds the release hold, and while a red one whose fixes
-# have all landed or closed waits to run again: until its record says restarted or waitStopped);
+# and unheld review follow-ups have all landed, closed or blocked waits to run again: until its record says restarted or waitStopped);
 # nothing while the limit is off: no release, a run that ended or was stopped (`release-run stop`), or a record that
 # does not read. Whether a fix is open is read now (relfixlist(), lib/fulltest.sh), from the open issues the pick was
 # given, the Tests page's cards and the card records: a fix filed since relfixes() last wrote the record's fixes holds
@@ -308,24 +309,7 @@ rellimit() { # <the open issues json, as the pick was given them>
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
       fc=$(endedrecs) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
         && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
-        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile ys <(printf '%s' "$ys") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$DEPS$RELFIXJQ"'
-            $ta[0] as $ta | ($lines | map(select(.followups))) as $fc | def grow: . as $s
-              | ($s.issues + [$fc[] | select((.issue | IN($s.issues[])) or (.card | IN($s.cards[]))) | .followups[] | numbers]
-                  + [$is[0][] | select(.number | IN($s.issues[])) | (.parts // [])[] | .number | numbers]
-                  + [$is[0][] | select(.umbrella | numbers | IN($s.issues[])) | .number] | unique) as $i
-              | ($s.cards + [$ta[] | [.id, .card, (.was // [])[] | strings] as $ids | select(any($ids[]; IN($s.cards[])) or (.parent | IN($i[]))
-                  or ((.labels // []) | index($fu) != null) and any(carddeps[]; IN($s.cards[])))
-                  | $ids[]] | unique) as $c
-              | {issues: $i, cards: $c} | if . == $s then . else grow end;
-            ($is[0] | map(.number)) as $open | [$ta[] | .id, .card, (.was // [])[] | strings] as $tids
-            | .version as $v | .ended as $e | (.notes.card // "") as $n
-            | (.fixesOwn // [] | if type == "array" and all(.[]; type == "number") then . else error("its fixesOwn is not a list of issue numbers") end) as $own
-            | (if .fixes | type == "array" then .fixes else [] end
-              | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
-            | (if $n != "" then [] else $ys[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
-            | if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $old + $now
-              | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
-            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and (($i | IN($own[])) or any($lines[]; .issue == $i)))) then "wait" else empty end' "$f") \
+        && set=$(relfixset "$f" "${1:-[]}" "$ys" "${ta:-[]}" "$hd" "$fc") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
       # No fix holds the limit, but the last pick saw an open fix, or the record's last read (within IDLE, as `run`
       # reads it in the background with no pick) lists a fix issue open that is no longer open: it closed since that

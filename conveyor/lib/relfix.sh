@@ -320,6 +320,39 @@ pickstate() { # <the reading's percent> <retried or "">
   [ -n "${2:-}${BEYOND:-}${NOWONLY:-}" ] || { k=$(pauselift "$c") && [ "$k" != "$c" ] && c=$k MAINRED='' PAUSEONLY=1; } || :
   s=$(state "$c" "${1:-}")
 }
+# The red release's limit set (rellimit(), lib/pick.sh): {issues, cards} while any fix is open and not held, or while
+# an open, unheld, non-ended review follow-up issue or TACARDS follow-up card of the fixes remains; "wait" once each
+# qualifying fix and its follow-ups have ended; nothing when no qualifying fix exists.
+relfixset() { # <the release record file> <the open issues> <the open issues, by the text of the yes> <the cards with no GitHub issue> <the held issues> <the card records' lines>
+  jq -c --arg fu "$FOLLOWUP" --argjson held "$5" --slurpfile is <(printf '%s' "$2") --slurpfile ys <(printf '%s' "$3") --slurpfile lines <(printf '%s' "$6") --slurpfile ta <(printf '%s' "$4") "$DEPS$RELFIXJQ"'
+    $ta[0] as $ta | ($lines | map(select(.followups))) as $fc | def grow: . as $s
+      | ($s.issues + [$fc[] | select((.issue | IN($s.issues[])) or (.card | IN($s.cards[]))) | .followups[] | numbers]
+          + [$is[0][] | select(.number | IN($s.issues[])) | (.parts // [])[] | .number | numbers]
+          + [$is[0][] | select(.umbrella | numbers | IN($s.issues[])) | .number] | unique) as $i
+      | ($s.cards + [$ta[] | [.id, .card, (.was // [])[] | strings] as $ids | select(any($ids[]; IN($s.cards[])) or (.parent | IN($i[]))
+          or ((.labels // []) | index($fu) != null) and any(carddeps[]; IN($s.cards[])))
+          | $ids[]] | unique) as $c
+      | {issues: $i, cards: $c} | if . == $s then . else grow end;
+    ($is[0] | map(.number)) as $open | [$ta[] | .id, .card, (.was // [])[] | strings] as $tids
+    | ($lines | map(select(.step | IN("landed", "closed", "blocked")) | .card | strings) | INDEX(.)) as $endedc
+    | (reduce ($lines[] | select((.issue | type) == "number" and (.card | type) == "string" and .card != "" and (.step | IN("push", "pushed", "issue", "bugproof") | not))) as $l ({};
+        ($l.issue | tostring) as $k | if .[$k].s[$l.card] then . else .[$k].s[$l.card] = true | .[$k].c = $l.card end)
+      | map_values(.c)) as $curc
+    | .version as $v | .ended as $e | (.notes.card // "") as $n
+    | (.fixesOwn // [] | if type == "array" and all(.[]; type == "number") then . else error("its fixesOwn is not a list of issue numbers") end) as $own
+    | (if .fixes | type == "array" then .fixes else [] end
+      | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
+    | (if $n != "" then [] else $ys[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
+    | ($old + $now) as $all
+    | def seed: {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow;
+    if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $all | seed
+    elif any($all[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and (($i | IN($own[])) or any($lines[]; .issue == $i)))) then
+      ($all | seed) as $g
+      | if any($is[0][]; (.number | IN($g.issues[])) and (.number | IN($held[]) | not) and (($curc[.number | tostring] // null) as $c | $c == null or $endedc[$c] == null))
+          or any($ta[]; (.held | not) and ([.id, .card, (.was // [])[] | strings] | any(IN($g.cards[]))) and ((first((.card, .id) | strings | select(. != "")) // null) as $c | $c != null and $endedc[$c] == null))
+        then $g else "wait" end
+    else empty end' "$1"
+}
 # The release limit under a pause (rellimit(), lib/pick.sh, with the control record's mode pause) of a red run whose
 # fix cards hold it: those fix cards alone, with none of their follow-ups. They are those relfixlist() (lib/fulltest.sh) counts and that are still
 # open: the open issues, by the text of the owner's yes (relfixtexts()), and the cards with no GitHub issue, each not
