@@ -4092,7 +4092,9 @@ With no entry, the tab says what the list is for.
   the same check chip as a Self-heals row. A **Fixed, file unchanged** row also shows **Last check** and its two
   buttons, **Drop as fixed** and **Keep (clear the mark)**, as the detail panel does. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
-  one that checks or clears all rows of that area. With one row or more checked, a bar shows "N selected", **File docs
+  one that checks or clears all rows of that area. When an area has more than 50 rows, a line above its rows shows
+  "Showing N of M", **Show 50 more** and **Show all (M)**; the area's check box and **File docs sweep card** still act
+  on all M entries of that area. With one row or more checked, a bar shows "N selected", **File docs
   sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
   after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
   turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the sub-tabs
