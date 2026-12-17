@@ -154,7 +154,8 @@ rule Serena names the session ([The rule Serena](configuration.md#the-rule-seren
 
 A Claude build or fix session cannot use the tools that schedule work, send messages or start other agents:
 `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`, `Monitor`, `RemoteTrigger`, `PushNotification`,
-`SendMessage`, `ListAgents`, `Agent` and the tool that runs a script of steps. It can still use `WebFetch` and
+`SendMessage`, `ListAgents`, `Agent` and the tool that runs a script of steps. It also cannot use `NotebookEdit`,
+because the card's edit guards do not inspect notebook edits. It can still use `WebFetch` and
 `WebSearch`. There is no limit on turns. The session ends at its time limit, or sooner when it makes no
 progress for the pack's `tunables.stuck`. A card and its issue each have a limit on cost
 ([Dollar limits](configuration.md#dollar-limits)).
@@ -261,8 +262,8 @@ accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names t
 on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.
 The section stays under 2,400 characters. Findings that do not fit are left out. The fix session of review findings
 gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
-The review, the judge and the other sessions do not get it. A card with no Done-when item and no such finding gets
-no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
+The review, the judge and the other sessions do not get it. A card with no Done-when item, no such finding and no
+matching active bug pattern (below) gets no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
 or fix line shows `willcheckLockSec`, the seconds it waited for that lock, and `willcheckSec`, the seconds it read and
 sorted the records. Each one shows only when it is 1 second or more.
 
@@ -553,8 +554,13 @@ and the card is blocked. So a test file with named cases, other than an engine c
 for each case that passes. If the file passes but the run gives no result for a red case, the block tells you to
 put the case's original name back.
 
-A main-red fix card whose session changes no file runs its cases again on main. When they pass, the card ends as
-`closed`. When they do not all pass (a case fails, or a run gives no result) and newer main-red fix cards hold
+A main-red fix card whose session changes no file runs its cases again on main. When they all pass, the card ends as
+`closed` only if main did not move while they ran and no new case or push block joined its entry in the main-red record
+during the run. If main moved during the run, the card blocks and its reason says the cases passed on main before it
+moved and did not run on main as it is now. If a new case or a push block joined the entry during the run, the card
+also stays blocked: the reason names the joined case, or says a push block joined and the cases passing does not make
+that check pass. When main moved and a case or push block joined as well, the reason states both. When the cases do not
+all pass (a case fails, or a run gives no result) and newer main-red fix cards hold
 each of its cases, the card ends as `closed`, and its `closed` line names those cards. A newer card on the belt counts
 for each case it holds. A newer card that landed counts only for a case that passes its one run on main,
 and only while main is still the commit of that run. A card that keeps a
@@ -573,7 +579,8 @@ case. Its change is checked as a bug card's change. When its session changes no 
 on main as it is now. Conveyor runs `git push --dry-run` of main from the card's worktree, so git runs main's
 pre-push hook as it does for the push: one run for each push URL, with that URL's own copy of the branch. All
 runs together get one `tunables.pushTimeout`. When the check passes, and any cases of the card also pass on main, the card ends as
-`closed`, and its `closed` line names the check and main's commit. When the check fails, the card is blocked. Its
+`closed` if main did not move and no new case or push block joined the entry during the run. Its `closed` line names
+the check and main's commit. Otherwise the card blocks and the reason says why. When the check fails, the card is blocked. Its
 reason names each failing test that the run names, whatever the session's reply says, and the push block stays.
 When main has no pre-push hook that can run, the card is blocked and its reason says so. The card is also blocked
 when the dry run fails but no hook run fails, for example when a push URL refuses the push or cannot be reached.
@@ -618,6 +625,13 @@ changes nothing again and says `ALREADY-DONE`, the reviewer checks the first fin
 reply from the second build. A second NO-GO blocks the card. The reason of that
 block starts "the second session, told the reviewer's findings, made no change". When the reviewer answers NO-GO to a `DONE-OUTSIDE` line, or gives no clear verdict,
 the card is blocked, and the reason gives what the reviewer found.
+
+Before checking the reviewer's CLI, Conveyor looks up the reviewer's seat. If the pack's `models.allowed` lists no
+reviewer model, the review stops and the card blocks with `the pack's models.allowed lists no reviewer model`. If the
+seat lookup fails with an error instead, or returns a seat that the engine cannot read, the review stops before the CLI
+check with a different reason that names the error: `the reviewer's seat could not be worked out: <error>` (or
+`the reviewer's seat could not be looked up: no temporary file for its errors`, or `the reviewer's seat is not one this
+engine reads: <seat>`).
 
 Before a build, fix or review session starts, Conveyor checks that the CLI of its seat is on PATH. An update or a
 reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyor reads the host's CLIs again for
@@ -760,7 +774,13 @@ ledger are read-only.
 The session needs Bubblewrap (`bwrap`) on Linux or `sandbox-exec` on macOS.
 If the sandbox cannot start, the session cannot start.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
-it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
+it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option up to 497 characters
+starts with its number, for example `2. keep`. On an adopted card from an older Conveyor whose options exceed 497
+characters, the card's own buttons keep the full text, while the ledger puts each option over 497 characters in whole
+with no number so it fits its 500-character limit. If that makes two ledger options match, the ledger drops numbers
+from every option. If two options still match, it numbers only the matching options (unless a numbered form matches
+another option's text), or numbers every option when duplicates remain, and cuts any numbered option over 497
+characters to 500 characters ending in `…`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
 `auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question
 with a recommended option that nothing reserves, logs it, and sends that option to the card. It lists every other one
@@ -984,11 +1004,12 @@ does not exist, and `none` when the finding has no such part. The engine drops n
 it, and reads the code before it accepts a finding marked `differs` or `none`. The review's line in the card's steps
 keeps the number of findings of each mark as `proofLines`.
 
-Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
+A review of a change also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
 the last review's findings, and `reused` when the last review stands and no new review runs. A fix that changes nothing
 keeps the `D<n>` lines the last review read, so that review can stand. It does not keep them when its reply marks a new
 item `not met`, adds an `Assumed:` line or asks the owner a question. The one review of a port,
-which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`.
+which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`. A
+review that checks an `ALREADY-DONE` or `DONE-OUTSIDE` claim has no `scope` either.
 
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
@@ -1101,7 +1122,8 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the
   pack's `review.minReviews` or `review.minorStop`). None of them is P0 or P1,
   and none comes back after its fix. A P0 or P1 `docs drift` finding does not count here: it goes to the docs list. The card gets no fix session for them: it goes to its tests and lands, and each
-  `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
+  `harm` finding becomes a follow-up card, unless a follow-up card, a pipeline file or `rules.p2followups=batch` sends
+  it to the self-heals list (Harm or self-heals and Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up. A fix round also follows for a finding in the card's
@@ -1122,8 +1144,9 @@ reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
 A review finding never blocks a card, except a privacy hit in the card's own change (below). When the loop
-ends, the card goes on to its tests and its landing gate, and lands. Each `harm` finding that is still open, at any level from P0 to P3, becomes a follow-up card, except as a
-follow-up card files them (below). A finding of
+ends, the card goes on to its tests and its landing gate, and lands. Each `harm` finding that is still open, at any
+level from P0 to P3, becomes a follow-up card, unless a follow-up card, a pipeline file or `rules.p2followups=batch`
+sends it to the self-heals list (below). A finding of
 another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
 
 If the last review is a `NO-GO` that holds a `harm` P0 or P1 finding, the card first gets one fix session, once,
@@ -1243,12 +1266,17 @@ with no kind is `harm`, so nothing is lost. For `already guarded`, the reason mu
 or one line above or below it. Without that evidence the finding is `harm`. A finding of a kind that the project always accepts is `harm`,
 whatever kind the judge gives it.
 
-- A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
-  instead. Below the follow-up depth cap, a `harm` finding that names one of the pack's `pipelineFiles` goes to the
-  self-heals list too, unless the standing kind `review-followup` lets it through (Declined findings and follow-ups,
-  below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
-  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip. A P2 or P3 of these with the mark
-  `[cleanup]` (below) goes on the list as `cleanup`.
+- A `harm` finding gets its follow-up at once, except in four cases that send it to the self-heals list instead. On a
+  follow-up card, a `harm` P2 or P3 goes to the self-heals list. Below the follow-up depth cap, a `harm` finding that
+  names one of the pack's `pipelineFiles` goes to the self-heals list too, unless the standing kind `review-followup`
+  lets it through (Declined findings and follow-ups, below). At the cap, a P0 or P1 gets a card of its own, and a P2 or
+  P3 goes to the self-heals list. With the rule `rules.p2followups` set to `batch` ([Configuration](configuration.md))
+  and no P0 or P1 finding to file (a finding with no level counts as P1), each open `harm` P2 or P3 finding that would
+  be filed unheld goes to the self-heals list with no follow-up card (a finding of a retry by `review-land` keeps its
+  own path). With
+  `rules.p2followups` set to `hold`, Conveyor files those follow-ups held instead of queued. A finding parked on the
+  self-heals list in any of these cases keeps the kind `harm` on the list: the Self-heals page shows it under the Real
+  bugs chip. A P2 or P3 of these with the mark `[cleanup]` (below) goes on the list as `cleanup`.
 - A finding that is only about the message or the trailers of the landed commit gets no follow-up, because no card can
   change a commit that is on main. Before its `Proof:`, such a finding names a trailer or the commit message, and no
   file other than the card's trailers file. Its proof can name any file. The card's `filed` line keeps it in its
@@ -1437,7 +1465,9 @@ gets one fix round when the build session is still warm, as `new-p2` says. With 
 fix round for them instead, as it files no follow-up, also for a finding that names one of the pack's `pipelineFiles`.
 It gets no fix round when another reason above ends the loop at that review, such as `max-reviews` at its last
 review or `test-fix` after a fix of failed tests. A finding that the
-judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's
+judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). With `rules.p2followups`
+set to `batch` and no P0 or P1 finding to file, open `harm` P2 and P3 findings also go on the self-heals list with no
+follow-up card ([Harm or self-heals](#harm-or-self-heals)). Each follow-up's
 body says how deep it is, as the line `Follow-up depth: N`: 1 for a follow-up of a first card, 2 for a follow-up of
 a follow-up, and so on. A slice of a split issue has the follow-up label but is at depth 0. Follow-ups go as deep as the rule Follow-up depth, 3 at first (1 to 5:
 `conveyor.sh control rules followupdepth=<1-5>`, or the row **Follow-up depth** on the Board's Rules page, in

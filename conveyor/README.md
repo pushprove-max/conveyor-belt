@@ -1524,9 +1524,11 @@ failure gets a verdict:
   last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
   that brings it onto main makes no change (main can already hold the same fix, from another card),
   its cases run again on main as it is now. When they all pass and main did not move while they ran, the card closes as
-  not needed, and its `closed` line says so; main is no longer red (if main moved while they ran, the card does not
-  close and is blocked). In both cases, when a case joined the card's entry in the main-red record while
-  its cases ran, that case did not run, so the card does not close: it is blocked, and the reason names that case. When they do not all pass (a case fails, or a run gives no result) and newer
+  not needed, and its `closed` line says main is no longer red. If main moved while they ran, the card does not close
+  and is blocked, and the reason says the cases ran on main before it moved and did not run on main as it is now. In
+  both cases, when a case or a push block joined the card's entry in the main-red record while its cases ran, the card
+  does not close: it is blocked, and the reason names the joined case, or says a push block joined and the cases passing
+  does not make that check pass (stating both when main moved as well). When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes its one run on main, and only while main is still the commit of that run. A card whose build
