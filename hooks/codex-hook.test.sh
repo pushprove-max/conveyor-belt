@@ -98,11 +98,17 @@ expect_deny apply-patch-malformed \
 expect_allow benign-bash \
   "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"echo ok"}}')"
 # Bug caught (#3679): bash_guard_payload failed on any string workdir, breaking workdir resolution in Bash pretool checks.
-expect_allow bash-workdir-rel \
-  "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"echo ok",workdir:"src"}}')"
+# dependency-addition-guard.sh denies `npm ci` only when the resolved folder holds a symlinked node_modules.
+mkdir -p "$tmp/sub/pkg" "$tmp/shared-nm"
+ln -s "$tmp/shared-nm" "$tmp/sub/pkg/node_modules"
+expect_deny bash-workdir-rel-deny \
+  "$(jq -cn --arg d "$tmp/sub" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"npm ci",workdir:"pkg"}}')" \
+  'would replace node_modules'
 expect_deny bash-workdir-abs-deny \
-  "$(jq -cn --arg d "$tmp" --arg w "$tmp/src" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"git push --force",workdir:$w}}')" \
-  'force push'
+  "$(jq -cn --arg d "$tmp/sub" --arg w "$tmp/sub/pkg" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"npm ci",workdir:$w}}')" \
+  'would replace node_modules'
+expect_allow bash-workdir-rel-allow \
+  "$(jq -cn --arg d "$tmp/sub/pkg" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"npm ci",workdir:".."}}')"
 expect_allow benign-write \
   "$(jq -cn --arg d "$tmp" --arg f "$tmp/notes.txt" '{cwd:$d,session_id:"one",tool_name:"Write",tool_input:{file_path:$f,content:"hello\n"}}')"
 expect_allow readonly-read \
