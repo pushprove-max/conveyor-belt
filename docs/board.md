@@ -866,8 +866,8 @@ When a card offers **Always do this**, choose it to save a standing rule for thi
 The drawer opens. You still choose what to do on the current card.
 Choose **Close**, press **Escape** or click outside the drawer to close it.
 
-On a phone or a narrow window, the dock is over the page. It fills the width when it shows only failed pushes
-or shut dependencies. Otherwise it is at most 440 pixels wide.
+On a tablet or a phone (1100 pixels wide or less), the dock is over the page. When it shows only failed pushes
+or shut dependencies, it is at most 680 pixels wide (full width on a phone). Otherwise it is at most 440 pixels wide.
 Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.

@@ -762,3 +762,112 @@ test('at 1100px #top-nav applies no edge fade mask when destinations fit and fad
   assert.equal(nav.getAttribute('data-fade'), null);
   assert.deepEqual(maskOf(), ['none', 'none'], 'clearing overflow removes mask again');
 });
+
+// Helper: extract concatenated bodies of all `@container panel-col (max-width: <px>px)` blocks from index.html's stylesheets.
+function containerCss(px) {
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const head = `@container panel-col (max-width: ${px}px)`;
+  let out = '', i = 0;
+  for (let at = src.indexOf(head, i); at >= 0; at = src.indexOf(head, i)) {
+    const open = src.indexOf('{', at);
+    let depth = 1, j = open + 1;
+    for (; depth > 0; j++) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; }
+    out += `${src.slice(open + 1, j - 1)}\n`;
+    i = j;
+  }
+  return out;
+}
+
+// Bug it catches (#3631 D1): Action Dock stayed inline from 861px to 1100px (crushing .main-col to 240-405px), and
+// above 1100px expanded/ops-only widths could still squeeze .main-col below readable width.
+test('at <=1100px Action Dock switches to fixed overlay and above 1100px inline widths clamp to keep .main-col readable', () => {
+  const w = page(1100, 'belt');
+  const style = w.document.head.lastElementChild;
+  const dock = $(w, '#action-dock');
+  assert.equal(dock.hidden, false, 'Action Dock is open by default');
+  for (const width of [861, 1100]) {
+    style.textContent = cssAt(width);
+    for (const expanded of [false, true]) {
+      dock.classList.toggle('expanded', expanded);
+      const s = w.getComputedStyle(dock);
+      assert.equal(s.position, 'fixed', `dock is fixed overlay at ${width}px (expanded=${expanded})`);
+      assert.equal(s.right, '0px', `dock pins to right edge at ${width}px`);
+      assert.equal(s.bottom, '0px', `dock spans to bottom at ${width}px`);
+    }
+  }
+  // Above 1100px, the dock returns to inline sticky layout: normal is 420px (>=681px left for .main-col), and wider modes clamp against calc(100vw - 560px).
+  style.textContent = cssAt(1101);
+  dock.classList.remove('expanded');
+  assert.equal(w.getComputedStyle(dock).position, 'sticky', 'dock is inline sticky at 1101px');
+  assert.equal(w.getComputedStyle(dock).width, '420px', 'normal dock is 420px inline at 1101px');
+  dock.classList.add('expanded');
+  assert.equal(w.getComputedStyle(dock).position, 'sticky', 'expanded dock is inline sticky at 1101px');
+  // jsdom drops min() widths and ignores CSS nesting / :has() media rules, so the wider inline clamps and ops-only dock rules are read from css.
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(plain, /\.action-dock\.expanded\s*\{[^}]*width:\s*min\(1080px,\s*calc\(100vw - 560px\)\);/, 'expanded dock clamps inline width');
+  assert.match(plain, /@media \(min-width: 1101px\)\s*\{\s*&:not\(\.expanded\)\s*\{\s*width:\s*min\(680px,\s*50vw,\s*calc\(100vw - 560px\)\);/, 'ops-only dock clamps above 1100px');
+  assert.match(plain, /@media \(min-width: 1101px\)\s*\{\s*&:not\(\.expanded\)\s*\{\s*width:\s*min\(740px,\s*calc\(100vw - 560px\)\);/, 'auto-filed pipeline dock clamps above 1100px');
+  assert.doesNotMatch(plain, /@media \((?:max-width:\s*860px|min-width:\s*861px)\)/, 'no stale 860/861px dock breakpoint remains');
+});
+
+// Bug it catches (#3631 D2): .main-col was not an inline-size container, panel grids only collapsed on viewport @media
+// rules (clipping when the inline dock narrowed .main-col), .belt-stages enforced a 1,090px min grid, and .pcard-facts did not wrap.
+test('.main-col is an inline-size container and panel grids plus Stages adapt to container width cleanly', () => {
+  const w = page(1440, 'belt');
+  const style = w.document.head.lastElementChild;
+  const mainCol = $(w, '#main-col');
+  const mainStyle = w.getComputedStyle(mainCol);
+  assert.equal(mainStyle.getPropertyValue('container-name'), 'panel-col', '.main-col names its query container panel-col');
+  assert.equal(mainStyle.getPropertyValue('container-type'), 'inline-size', '.main-col is an inline-size container');
+
+  // Switch On the Belt to Stages and check stage order, Push terminus, card facts wrapping, and responsive column steps.
+  panel(w, 'belt').querySelector('button[data-belt-view="stages"]').click();
+  const stages = panel(w, 'belt').querySelector('.belt-stages');
+  assert.equal(stages.hidden, false, 'Stages view is shown');
+  const stageNames = Array.from(stages.querySelectorAll('.stage-col'), (el) => el.dataset.stage);
+  assert.deepEqual(stageNames, ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'], 'Stages keeps exact stage order including Push');
+  assert.ok(stages.querySelector('.stage-col.stage-push'), 'Push terminus column is present');
+  assert.equal(w.getComputedStyle(stages).gridTemplateColumns, 'repeat(6, minmax(0px, 1fr))', 'desktop Stages uses 6 flexible columns without 175px overflow minimum');
+  assert.equal(w.getComputedStyle(stages.querySelector('.stage-col')).minWidth, '0px', 'stage columns can shrink inside grid tracks');
+  const facts = stages.querySelector('.pcard-facts');
+  assert.ok(facts, 'a stage card renders .pcard-facts');
+  assert.equal(w.getComputedStyle(facts).flexWrap, 'wrap', '.pcard-facts wraps at narrow card widths');
+
+  style.textContent = cssAt(680);
+  assert.equal(w.getComputedStyle(stages).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))', 'narrow width collapses Stages to 2 columns');
+  style.textContent = cssAt(390);
+  assert.equal(w.getComputedStyle(stages).gridTemplateColumns, 'minmax(0px, 1fr)', 'phone width collapses Stages to 1 column');
+  assert.equal(w.getComputedStyle(stages.querySelector('.stage-col')).minHeight, '0px', 'phone stage columns drop fixed min-height');
+
+  // jsdom lays nothing out and ignores @container blocks, so the @container panel-col rules are verified on the parsed stylesheet.
+  const c1120 = containerCss(1120), c900 = containerCss(900), c700 = containerCss(700), c520 = containerCss(520);
+  assert.match(c1120, /\.belt-stages\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/, 'Stages drops to 3 columns at <=1120px container');
+  assert.match(c700, /\.belt-stages\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/, 'Stages drops to 2 columns at <=700px container');
+  assert.match(c520, /\.belt-stages\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/, 'Stages drops to 1 column at <=520px container');
+  assert.match(c700, /\.tl-item\s*\{[^}]*grid-template-areas:\s*"name state time" "meta meta meta" "lane lane lane";/, '.tl-item stacks at <=700px container');
+  assert.match(c700, /\.metric-charts\.perf-charts\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/, '.metric-charts.perf-charts stacks at <=700px container');
+  assert.match(c700, /\.metrics-reviewers thead,\s*\.tests-files \.tests-table thead\s*\{[^}]*display:\s*none;/, 'reviewers and tests tables hide thead at <=700px container');
+  assert.match(c700, /\.metrics-reviewers tr,\s*\.tests-files \.tests-table tr\s*\{[^}]*display:\s*grid;\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/, 'reviewers and tests rows stack at <=700px container');
+  assert.match(c700, /\.tests-sort-pick\s*\{[^}]*display:\s*flex;/, '.tests-sort-pick appears when container hides thead');
+  assert.match(c700, /\.tests-files \.tests-table \.tests-status\s*\{[^}]*position:\s*static;/, '.tests-status unsticks when container stacks rows');
+  assert.match(c700, /\.board\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/, '.board stacks at <=700px container');
+  assert.match(c900, /\.sh-split\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/, '.sh-split stacks at <=900px container');
+  assert.match(c900, /\.sh-detail\s*\{[^}]*position:\s*static;/, '.sh-detail unsticks when .sh-split stacks');
+});
+
+// Bug it catches (#3631): shell controls outside .topbar (.sub-tab, .dock-fbtn, .ct-seg button, .seg button) sat below
+// 44px on coarse-pointer/phone screens, while changing .topbar heights would overflow the fixed --ct-top-h phone header.
+test('at 390px and on coarse pointers uncovered shell controls reach 44px without overflowing --ct-top-h', () => {
+  const w = page(390, 'belt');
+  for (const sel of ['.sub-tab', '.dock-fbtn', '.seg button']) {
+    const els = Array.from(w.document.querySelectorAll(sel)).filter((el) => !el.closest('[hidden], [data-ct-off]'));
+    assert.ok(els.length > 0, `overview at 390px draws ${sel}`);
+    for (const el of els) assert.ok(tall(w, el) >= 44, `${sel} "${el.textContent.trim()}" is ${tall(w, el)}px (<44px)`);
+  }
+  // jsdom does not match (pointer: coarse), so the coarse-pointer query covering .ct-seg button too is read from css.
+  assert.match(css.replace(/\/\*[\s\S]*?\*\//g, ''), /@media \(pointer: coarse\),\s*\(max-width: 700px\)\s*\{\s*\.sub-tab,\s*\.dock-fbtn,\s*\.ct-seg button,\s*\.seg button\s*\{\s*min-height:\s*44px;\s*\}\s*\}/);
+  // Fixed-height phone header (--ct-top-h) and its approved control heights remain intact (jsdom drops env() custom properties).
+  assert.match(cssAt(390), /\.ct\s*\{\s*--ct-top-h:\s*calc\(101px \+ env\(safe-area-inset-top\)\);/);
+  assert.equal(w.getComputedStyle(w.document.querySelector('.topbar .nav-btn')).minHeight, '32px');
+  assert.equal(w.getComputedStyle($(w, '#btn-mobile-menu')).height, '36px');
+});
