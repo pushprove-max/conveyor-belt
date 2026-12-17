@@ -6,7 +6,7 @@
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
 // read optKey (an Optimize filing's row key); parts/tests-actions.js, panels/tests.js and parts/tests-mutation.js read
 // runner (a file Optimize leaves out); parts/tests-actions.js reads autoRuleFields (what a rule's measure means);
-// parts/tests-rows.js reads sortFiles (the table's sort); panels/tests.js reads putBack (Put back's texts). Tested with
+// parts/tests-rows.js reads sortFiles (the table's sort); parts/tests-rows.js and panels/tests.js read spineSet / hollowIndex (marks indexes); panels/tests.js reads putBack (Put back's texts). Tested with
 // no page in dashboard-logic.ct2-tests.test.mjs (optKey in dashboard-logic.tests-optkey.test.mjs, sortFiles in
 // dashboard-logic.tests-sort.test.mjs).
 (() => {
@@ -90,5 +90,26 @@
     const more = `, with the other cases of #${c.issue}: ${also.join(', ')}`;
     return { text: `Put back the ${also.length + 1} flaky cases of #${c.issue}: ${[name, ...also].join(', ')}`, label: `Put back the flaky case ${c.case}${more}`, more };
   }
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack };
+  // Per-draw O(1) lookup indexes for Tests marks() (panels/tests.js, parts/tests-rows.js): spineSet holds the Card
+  // Spine's file paths; hollowIndex maps each file to its first completed Judge action with an array hollow (empty
+  // array included, so a cleared judge overrides snapshot f.hollow and hides older judges).
+  function spineSet(spine) {
+    const out = new Set();
+    if (!spine || typeof spine !== 'object' || Array.isArray(spine) || !Array.isArray(spine.files)) return out;
+    spine.files.forEach((x) => {
+      if (x && typeof x === 'object' && !Array.isArray(x)) { const f = x.file; if (typeof f === 'string') out.add(f); }
+    });
+    return out;
+  }
+  function hollowIndex(acts) {
+    const out = new Map();
+    if (!Array.isArray(acts)) return out;
+    acts.forEach((a) => {
+      if (!a || typeof a !== 'object' || Array.isArray(a) || typeof a.id !== 'string' || a.action !== 'judge' || a.state !== 'done' || !Array.isArray(a.hollow)) return;
+      const f = a.file;
+      if (typeof f === 'string' && !out.has(f)) out.set(f, a);
+    });
+    return out;
+  }
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };
 })();
