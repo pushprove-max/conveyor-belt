@@ -153,3 +153,84 @@ t_relprepnotrun() {
     && jq -e '.step == "release-prep" and .state == "failed" and .suiteResult == "failed"' "$run" > /dev/null \
     || fail "release prep with skip.test not run and its only failed case flaky did not fail: $(cat "$run" "$T/$CASE/out" "${run%/*}/run.log" 2>/dev/null)"
 }
+
+# Issue 3685. Bug it catches: under rules.pushbatch: true with pushbatchwhen unmet, pushturn() held landed fix commits
+# of a failed release-prep behind PUSHBATCHWAIT instead of pushing them immediately, deadlocking relfixes(). Also checks
+# that open fixes, waitStopped, restarted, unreadable run.json, rules.push: false, and fixes already at origin do not
+# bypass pushbatch, while both archived issue fixes (endedrecs()) and no-issue card fixes (.ids) do.
+t_relfixpushbatch() {
+  setup "[$(issue 20 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  local run=$T/$CASE/cards/release/run.json c_fix=c20261119T113000-p-0 c_run=c20261119T113100-p-0 fix20 fixc other go turn
+  tune '.test.fileCommand = "true"'
+  loop control rules push=on pushbatch=on pushbatchwhen=5 > /dev/null || fail "control rules pushbatch=on failed"
+  mkdir -p "${run%/*}" "$ST/testactions" "$ST/archive" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" \
+    && jq -n --arg f "$c_fix" '{cards: [
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Fix card", body: "Fix it.\n\nRelease fix: 1.1.0", time: "2026-11-19T11:30:00Z", id: $f, card: null, held: false}]}' \
+      > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  # Land fix #20 on local main while c_fix is still open; pushturn() must still hold for pushbatchwhen=5.
+  echo fix20 > "$R/f20.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'fix #20' && fix20=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg s "$fix20" '{card: "c20261119T112000-p-20", issue: 20, step: "landed", time: "2026-11-19T11:25:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" || fail "fix #20 could not be landed"
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  turn='cd "$R"; nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600; pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"' # wait: pushturn starts push() in the background; wait for it before reading PUSHWAIT and origin
+  fx_in "$go record"
+  [ "$RC" = 0 ] && jq -e '.fixes | length == 2 and any(.[]; .state == "open")' "$run" > /dev/null \
+    || fail "relfixes record did not list both fixes with one open (exit $RC): $(cat "$run" "$T/$CASE/run.out" 2>/dev/null)"
+  fx_in "$turn"
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)' ] \
+    && ! git -C "$T/$CASE/origin" merge-base --is-ancestor "$fix20" main 2>/dev/null \
+    || fail "pushturn did not hold behind pushbatch while c_fix was still open (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Move #20's landed line to ended.jsonl (exercising endedrecs()) and land c_fix under a distinct card id c_run (exercising .ids).
+  mv -f "$ST/cards.jsonl" "$ST/archive/ended.jsonl" && : > "$ST/cards.jsonl" \
+    && echo fixc > "$R/fc.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'fix card' && fixc=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg f "$c_run" --arg s "$fixc" '{card: $f, issue: 0, step: "picked", time: "2026-11-19T11:31:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""},
+      {card: $f, issue: 0, step: "landed", time: "2026-11-19T11:35:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" \
+    && jq -c --arg f "$c_fix" --arg r "$c_run" '.cards |= map(if .id == $f then .card = $r else . end)' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" \
+    && mv -f "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "c_fix could not be landed"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .held.reason == "commit" and all(.fixes[]; .state == "landed")' "$run" > /dev/null \
+    || fail "relfixes did not record all fixes landed and hold for commit (exit $RC): $(cat "$run" "$T/$CASE/run.out" 2>/dev/null)"
+  # Prove both matching paths independently (archived .issue via endedrecs(), and no-issue .ids in live cards.jsonl)
+  # plus guard checks (waitStopped, restarted, empty fixes, malformed run.json).
+  cp "$run" "$run.bak" || fail "could not back up run.json"
+  jq '.fixes |= map(select(.issue == 20))' "$run.bak" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not match archived issue fix via endedrecs()"
+  jq '.fixes |= map(select(.issue == null))' "$run.bak" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not match no-issue fix card via .ids"
+  jq '.fixes = []' "$run.bak" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch when .fixes was empty"
+  jq '.waitStopped = "2026-11-19T11:40:00Z"' "$run.bak" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch when waitStopped was set"
+  jq '.restarted = "2026-11-19T11:40:00Z"' "$run.bak" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch when restarted was set"
+  printf '{broken' > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch on malformed run.json"
+  mv -f "$run.bak" "$run" || fail "could not restore run.json"
+  # Exception: rules.push: false still waits for the owner to push.
+  loop control rules push=off > /dev/null || fail "control rules push=off failed"
+  fx_in "$turn"
+  ! git -C "$T/$CASE/origin" merge-base --is-ancestor "$fixc" main 2>/dev/null \
+    || fail "pushturn pushed while rules.push was off: $(cat "$T/$CASE/run.out")"
+  loop control rules push=on > /dev/null || fail "control rules push=on failed"
+  # Now pushturn() must bypass pushbatchwhen=5 and push both landed release fixes immediately to origin.
+  fx_in "$turn"
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = null ] \
+    && git -C "$T/$CASE/origin" merge-base --is-ancestor "$fix20" main 2>/dev/null \
+    && git -C "$T/$CASE/origin" merge-base --is-ancestor "$fixc" main 2>/dev/null \
+    || fail "pushturn did not push landed release fixes immediately past pushbatchwhen=5 (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Once all release fix commits are at origin (even before relfixes marks restarted), an unrelated landing stays held by pushbatch.
+  echo other > "$R/other.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'other #30' && other=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg s "$other" '{card: "c20261119T115000-p-30", issue: 30, step: "landed", time: "2026-11-19T11:50:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" || fail "unrelated card could not be landed"
+  fx_in "$turn"
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)' ] \
+    && ! git -C "$T/$CASE/origin" merge-base --is-ancestor "$other" main 2>/dev/null \
+    || fail "pushturn bypassed pushbatch for unrelated landing after all release fixes were already at origin (exit $RC): $(cat "$T/$CASE/run.out")"
+  # relfixes() now sees both fix commits at origin/main and restarts release-prep 1.1.0.
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
+    || fail "relfixes did not restart release-prep 1.1.0 after pushturn pushed the fixes (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}

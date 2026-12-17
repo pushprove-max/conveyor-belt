@@ -133,7 +133,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `pushbatch`: the rule Push after a combined test run, off by default. On, the loop pushes no landing until the run
   is due (`pushbatchwhen`). Then it pushes all the landings since the last push together, after their tests pass on
   main (the run before a push, which then runs even with `push.check` off). A file that fails holds them all, and the
-  push line names the landing that broke it, or says that it failed before those landings. Off, the loop pushes each
+  push line names the landing that broke it, or says that it failed before those landings. Landed fix cards of a failed
+  release push without waiting for the batch once every fix card has landed. Off, the loop pushes each
   landing as it comes.
 - `pushbatchwhen`: when the run of Push after a combined test run is due: a number of landings not pushed (1 to 100),
   or a UTC time of day, `HH:MM`. The default is in `lib/control-defaults.json`.

@@ -626,7 +626,8 @@ The rule **Push after a combined test run** is off in a new project. When it is 
 it lands. When it is on, the loop does not push a card when it lands. It waits until the combined run is due, then
 pushes all the cards that landed since the last push, in one push. Before that push, Conveyor runs the tests on main,
 also when Test before a push is off. If a file fails, no card is pushed. The push line names the landing that broke
-the file, or says that the file failed before those landings. The push waits until main moves.
+the file, or says that the file failed before those landings. The push waits until main moves. When every fix card of a
+failed release has landed, Conveyor pushes those fixes without waiting for the batch so `release-prep` can start again.
 
 Two settings in the control record change the run:
 
