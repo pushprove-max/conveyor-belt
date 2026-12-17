@@ -2918,8 +2918,8 @@ A run that ends by itself with no list of its files (`test-full.log`) runs each 
 case's record names. A failed case with no such file is listed as "file not known", not confirmed as a code bug, and
 does not run again. Such a run does not run the whole suite again.
 
-- **Run full test suite** (`full-test`) runs it and shows the result, passed or failed with each failed case, and
-  pushes nothing.
+- **Run full test suite** (`full-test`) runs it and shows the result (passed, failed with each failed case, or cut when
+  it stops at its time limit), and pushes nothing.
 - **Push landed** (`full-test push`) runs it first. Green: every landed commit of the commit it tested is pushed at
   once, through the same push and checks a card's push uses, and never a commit the run did not test (one that landed
   during the run waits for the next push); the Board says so. A remote whose main holds a commit the tested one lacks
@@ -2986,7 +2986,7 @@ A red run's failed cases each run again alone one time on the same commit, at on
 load and no run of the failed cases together (the command is told, in its
 `CONVEYOR_TEST_RERUN` list, that every other file passed and which case of the file to run: a command that ignores the
 list runs its whole selection. `.conveyor/test-full.sh` runs only the named case of an engine case file, a node test
-file or a Python test file; it runs another shell test file whole, and the whole suite when the red run timed out) and judged as the
+file or a Python test file, and runs another shell test file or a single file that timed out whole) and judged as the
 nightly whole test judges them (below). Each rerun starts from the files of the commit:
 tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
 runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that

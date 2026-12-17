@@ -445,10 +445,12 @@ the note under **Pause all projects** say what the button does, at each width.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
-  project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. A Foreman whose note on a
+  project's state line, with **Open its Board** and **Open its rules**, and no pause button or card list for a project
+  (pause a project in Pause and stop). Below the projects are the Foremen. A Foreman whose note on a
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
-  waiting on it. Its row shows the time of its last note, also after the note ends. It has no list of cards
-  and no pause: pause a project in Pause and stop. On Live Floor, Queue and Rules, the line that
+  waiting on it. Its row shows the time of its last note, also after the note ends, and lists each item waiting on it.
+  In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
+  its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
   on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the
   Board, in the same browser or another. It uses the pins as they are when you click it. An Undo that must pin an
@@ -568,8 +570,9 @@ The **Age of the data on this page** row in Health says **Live** when all three 
 
 The build machine sends a short signal on its stream about every 10 seconds, also when no card changes. Each time the
 Board's feed gets a line, it keeps the time in `stream-alive.json`, in the Board's folder. The Board copies that time
-into `alive.js`, and the page reads it about every 15 seconds. The Board makes its data again only when the data
-changes, so a belt with no work stays **Live**. When the build machine stops sending, or the Board's feed stops, the
+into `alive.js`, and the page reads it about every 15 seconds. The live feed rebuilds the Board's data only when a
+stream message changes something, so the 10-second signals leave it alone. The Board's regular cycle still collects and
+publishes every 60 seconds (or every 600 seconds while idle), and a belt with no work stays **Live**. When the build machine stops sending, or the Board's feed stops, the
 row stops saying **Live**. It then shows how long ago the Board last heard from the build machine.
 
 When the feed is live and no card changes for 300 seconds, the Board goes idle. The feed then sets the flag in
@@ -1352,7 +1355,8 @@ The Board records each successful action in the ruling log.
   `plugin-bugs.md` of each project in the note's group on the build machine, with `conveyor.sh foreman note-drop`, so
   its repeated-block limit no longer counts it. If that fails, the note stays removed on this Board, and a line under
   the notes says why until the page loads again. For a filed note, that line also has the link to the issue. For a
-  project that this machine has no checkout of, the Board keeps these copies in `foremen/<project>/` in its own folder.
+  project that this machine has no checkout of, the Board keeps these copies in `<stateDir>/foreman/` when it is the
+  host file's own project and the host file sets `stateDir`, and otherwise in `foremen/<project>/` in the Board's folder.
   When no note is left and no line shows under the notes (a link to a filed issue, or a warning), the pane goes away.
 - To file a note, click **File on GitHub** in its row. A preview opens below the note. The title is the first clause
   of the note. A note made only of an unchecked cause takes its title from the first clause of the cause. The body holds
@@ -2241,8 +2245,9 @@ says so, and **Apply** does not count it or change it in this project. **Also ap
 host decide for its own machine. When the preset has fewer lanes than this project, the **Lanes** row names each
 lane with kinds that **Apply** removes, as "removes Card 3: Test fixes". Clear the box of a row to keep that rule as it is.
 **Apply** writes the changes to this project. Nothing
-changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
-what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
+changes until you press it. Once the build machine saves the write, the **Last change here** line above the list says
+what changed, with **Undo**. When the build machine refuses the write, that line does not change and keeps any earlier
+saved change and its **Undo**. After **Undo** succeeds, the line says what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
 or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. The file can name
@@ -2505,8 +2510,9 @@ them, count tiles show the lanes passed, failed, running and queued. Each failed
 build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
-it runs each failed case again one time, at once, and judges it. Only an engine case or a case of a node test file runs by itself: a Python
-or other shell test file runs whole, and after a suite that timed out the whole suite runs. A case that passes its rerun
+it runs each failed case again one time, at once, and judges it. Only an engine case, a case of a node test file, or a
+case of a Python test file runs by itself: another shell test file runs whole. A suite that stops at its time limit
+ends as cut: it lists its failed cases, runs none of them alone, and does not run the suite again. A case that passes its rerun
 goes on the flaky-test record. A case that fails its rerun, with a landed commit as its likely cause, is
 confirmed. The confirmed cases are grouped by the area of their test file, and each area gets a P1 fix issue for each
 10 of its cases. When the area already has an open issue from an earlier run, all its new cases go to that issue as
@@ -2623,10 +2629,12 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
 2. **Full suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true while the map runs
-   after the suite's status could not be posted. **Stop** still shows, and stops only the map. **Release** and **Release
-   anyway** wait until the map is made. Once the map ends or stops, the suite's result stays, except when the suite's
-   status could not be posted: then the run ends refused, the failure reason shows under Full suite, and **Release**
-   does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
+   after the suite's status could not be posted. When the suite passed on `main`'s head and the version has release notes,
+   a status-post failure still leaves the suite result as passed while the map runs. The step then shows "Runs the suite
+   first" (with "(about N min)" when the suite took at least a minute) because **Release** cannot reuse that run.
+   **Stop** still shows, and stops only the map. **Release** and **Release anyway** wait until the map is made. Once the
+   map ends or stops, the suite's result stays, except when the suite's status could not be posted: then the run ends
+   refused, the failure reason shows under Full suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
    the suite that passed or failed before shows this bar too, from that suite's log, and runs no test file. A red
    count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
@@ -2637,8 +2645,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    failed before shows the mode of that suite. It says no mode for a run that runs no test files and keeps the
    passes of an earlier run, on the same commit or an earlier one. A run that runs only some files again, and keeps
    the passes of the other files, shows its mode. A full test run in progress shows here too. When **Release** is
-   enabled, the step also says what it does: "Uses the suite that passed at <time> on <commit>", or "Runs the suite
-   first (about N min)". When the suite failed and fix cards were filed for it (see `docs/releases.md`), the step says
+   enabled (or waits on the coverage map after a passed suite), the step also says what it does: "Uses the suite that
+   passed at <time> on <commit>", or "Runs the suite first (about N min)". When the suite failed and fix cards were filed for it (see `docs/releases.md`), the step says
    how many of them have landed, and lists each fix card with its issue link and its state: open, landed, or closed with no landed card. One line under them
    says what happens next: "The suite runs again when every fix has landed"; when every fix has landed, that the
    suite runs again when their commits are on the branch it tests and no other card is open; "The suite runs again
@@ -3144,7 +3152,7 @@ run, with its result, and the page says "run by hand" for that run. The page nam
 last whole-suite run, never a run by hand. A file with no time yet shows
 "Not timed yet" in place of its timing figures and comes after the timed files. It still shows its Mutants caught,
 and a sort by Mutants caught puts it among the other files. A file with clock times only shows "Wall
-only": its test runner's report gives no CPU seconds, so its CPU columns are empty. A file that only whole-suite runs run
+only": its test runner's report gives no CPU seconds, so its CPU columns and Last runs show a dash. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
 them is timed on its own. It shows "Runs other test files". It never shows Slower than usual or Waits, and you cannot
 optimize it or mark it slow on purpose.
@@ -3264,8 +3272,8 @@ that starts another test file or the suite runner is a proxy check. The suite ru
 at the chip to see the text of each line. Next to the chip, each line says what it does and gives the comment that
 says why: the comment at the end of the line, or the comment lines just above it. When there is no such comment, the
 line says so. In the Status cell, each chip and each line wraps, so the column stays narrow. When the table is
-wider than the panel (for example, a Small panel), the figures scroll sideways and the Status column stays at the
-right edge of the panel next to the File column, so you can read it without scrolling. Click the "Proxy checks N" filter chip to see only these files. A command that is only text in a
+wider than the panel (for example, a Small panel), the other columns (including File) scroll sideways while the Status
+column stays at the right edge of the panel, so you can read it without scrolling. Click the "Proxy checks N" filter chip to see only these files. A command that is only text in a
 heredoc can also show as a proxy check.
 
 A file with no run on record shows "Never run". A file whose runs are all before the test history start ran, so it
@@ -4078,8 +4086,10 @@ same code:
 
 - Entries close together in one file go in one card. A run of entries, each within 40 lines of the one before, is cut
   only when it has more than `rules.batchsize` entries, in line order.
-- The entries of a source file go in one card with the entries of the test files that the pack's `test.map` gives it,
-  the source file's entries first.
+- The entries of a source file go with the clusters of the test files that the pack's `test.map` gives it, source
+  entries first. Each source cluster starts a part, and each mapped test cluster joins a part for that source file that
+  has room, so it can go with a later cluster of that source file. When none of those parts has room, the test cluster
+  becomes a part of its own and can share a card with other parts that fit.
 - A card then takes the entries in the same folder first, then the entries that leave the list soonest.
 - An entry with no file and line, or in a file that the test map does not name, goes with the other entries of its file.
 
