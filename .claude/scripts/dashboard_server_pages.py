@@ -420,12 +420,12 @@ class Pages:
 
     def reply_head(self, code, ctype, body, headers=None, kept=None):
         """A reply's status and headers for the bytes body, with its Content-Length, so the connection is kept for the
-        next request; gzip-compressed for a client that accepts it. kept, a (path, version) pair, keeps the compressed
-        copy for the next reply of that version (gzipped). It returns the body to send: its caller writes it or not
-        (own_text(), send_json())."""
+        next request; gzip-compressed for a client that accepts it. kept, a (path, version) pair or a compress(body)
+        callable, keeps the compressed copy for the next reply of that version (gzipped). It returns the body to send:
+        its caller writes it or not (own_text(), send_json())."""
         g = globals()  # accepts_gzip and gzipped: the base part's, as this part runs in the server's namespace
         if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
-            body = g['gzipped'](*(kept or (None, None)), body)
+            body = kept(body) if callable(kept) else g['gzipped'](*(kept or (None, None)), body)
             headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
         self.send_response(code)
         self.send_header('Content-Type', ctype)

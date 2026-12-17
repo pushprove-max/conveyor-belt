@@ -10,13 +10,14 @@
 # being [i, n], the n items of the old array from index i, or {v: [<items>]}, items it adds; history_runs()).
 # parts/app-tabs.js applies it (patched()).
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+import math  # already in the namespace run_part() gives, as json above
 import os  # already in the namespace run_part() gives, as json above
 import threading  # already in the namespace run_part() gives, as json above
 
 HISTORY_BASES = 3  # the copies of GET /history a read is answered with a patch against: the last ones sent, per served folder
 HISTORY_SENT = {}  # served folder -> [(ETag, body)] of the last HISTORY_BASES copies sent, the oldest first
 HISTORY_PATCHES = {}  # served folder -> (ETag of the copy now served, {base ETag: the patch body, None: send it whole, or a
-# threading.Event while a read makes it})
+# threading.Event while a read makes it}, {base ETag: gzipped patch bytes})
 HISTORY_SENT_LOCK = threading.Lock()
 # The patch form a page says it reads in X-History-Patch: 2 is the {r} array node. A tab opened before an update sends
 # 1, the {a} splice form its patched() reads, which drops an {r} node, so it gets the whole copy.
@@ -77,9 +78,31 @@ def history_apply(old, node):
     return [y for run in node['r'] for y in (old[run[0]:run[0] + run[1]] if type(run) is list else run['v'])]
 
 
+def json_equal(a, b):
+    """Whether two decoded JSON values serialize to the same JSON text: preserves dict key order, bool vs int, int vs
+    float, signed zero (-0.0 vs 0.0), NaN, and nested structures without allocating serialized strings."""
+    if type(a) is not type(b):
+        return False
+    if a is b:
+        return True
+    if type(a) is dict:
+        return len(a) == len(b) and all(
+            ka == kb and json_equal(va, vb)
+            for (ka, va), (kb, vb) in zip(a.items(), b.items())
+        )
+    if type(a) is list:
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    if type(a) is float:
+        if math.isnan(a):
+            return math.isnan(b)
+        return a == b and (a != 0.0 or math.copysign(1.0, a) == math.copysign(1.0, b))
+    return a == b
+
+
 def history_patch(old, new, base):
     """The body of the patch from the copy old (body bytes, ETag base) to the copy new, or None when it is not smaller
-    than new or does not give new exactly (compared as JSON text, so 1 and true, or keys in another order, differ)."""
+    than new or does not give new exactly (checked with json_equal(), so 1 and true, 1 and 1.0, -0.0 and 0.0, or keys
+    in another order, differ)."""
     try:
         was, now = json.loads(old), json.loads(new)
         if not isinstance(was.get('panels'), dict) or not isinstance(now.get('panels'), dict):
@@ -88,10 +111,53 @@ def history_patch(old, new, base):
         return None
     patch = history_diff(was['panels'], now['panels'])
     got = was['panels'] if patch is None else history_apply(was['panels'], patch)
-    if json.dumps(got) != json.dumps(now['panels']):
+    if not json_equal(got, now['panels']):
         return None
     body = json.dumps({'base': base, 'updatedAt': now.get('updatedAt'), 'patch': patch}, separators=(',', ':')).encode()
     return body if len(body) < len(new) else None
+
+
+def _remember_locked(d, tag, body):
+    """Record (tag, body) in HISTORY_SENT[d], bounded to HISTORY_BASES; caller holds HISTORY_SENT_LOCK."""
+    sent = HISTORY_SENT.setdefault(d, [])
+    if all(t != tag for t, _ in sent):
+        sent.append((tag, body))
+        del sent[:-HISTORY_BASES]
+    return sent
+
+
+def history_cached(directory, *tags):
+    """Validated uncompressed history bytes already held in HISTORY_SENT for directory matching any ETag in tags, else
+    None."""
+    d = os.path.realpath(directory)
+    with HISTORY_SENT_LOCK:
+        for t, b in reversed(HISTORY_SENT.get(d, ())):
+            if t in tags:
+                return b
+    return None
+
+
+def history_remember(directory, tag, body):
+    """Record a validated history copy (tag, body) in HISTORY_SENT for directory, bounded to HISTORY_BASES."""
+    d = os.path.realpath(directory)
+    with HISTORY_SENT_LOCK:
+        _remember_locked(d, tag, body)
+
+
+def history_patch_gzip(directory, tag, since, body):
+    """Gzip-compressed bytes of a cached history patch (directory, tag, since), kept inside HISTORY_PATCHES[d] so it
+    is evicted alongside its uncompressed patch when tag changes."""
+    d = os.path.realpath(directory)
+    with HISTORY_SENT_LOCK:
+        made = HISTORY_PATCHES.get(d)
+        if made is not None and made[0] == tag and since in made[2]:
+            return made[2][since]
+    gz = globals()['gzipped'](None, None, body)  # the base part's: this part runs in the server's namespace
+    with HISTORY_SENT_LOCK:
+        made = HISTORY_PATCHES.get(d)
+        if made is not None and made[0] == tag and made[1].get(since) is body:
+            made[2][since] = gz
+    return gz
 
 
 def history_reply(directory, body, tag, since):
@@ -103,14 +169,11 @@ def history_reply(directory, body, tag, since):
         return body
     d = os.path.realpath(directory)
     with HISTORY_SENT_LOCK:
-        sent = HISTORY_SENT.setdefault(d, [])
-        if all(t != tag for t, _ in sent):
-            sent.append((tag, body))
-            del sent[:-HISTORY_BASES]
+        sent = _remember_locked(d, tag, body)
         old = next((b for t, b in sent if t == since and t != tag), None)
         made = HISTORY_PATCHES.get(d)
         if made is None or made[0] != tag:
-            made = HISTORY_PATCHES[d] = (tag, {})
+            made = HISTORY_PATCHES[d] = (tag, {}, {})
         if old is None:
             return body
         mine = since not in made[1]

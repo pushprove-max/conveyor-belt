@@ -267,7 +267,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
 
     def send_json(self, code, body, headers=None, kept=None):
         """A reply of the JSON bytes body, its status and headers by reply_head() (the pages part's): kept, a (path,
-        version) pair, keeps the compressed copy for the next reply of that version."""
+        version) pair or a compress(body) callable, keeps the compressed copy for the next reply of that version."""
         self.wfile.write(self.reply_head(code, 'application/json', body, headers, kept))
 
     def json_body(self, limit):
@@ -475,9 +475,18 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # older Board drops a body it cannot apply and asks again with the same ETag, so it gets the whole copy.
         since = globals()['history_since'](self.headers)  # the history part's, run in this namespace
         reply = globals()['history_reply'](self.directory, body, self.tag, since)  # the history part's, run in this namespace
-        # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
-        # A patch is not the copy, so it is not kept under the copy's tag.
-        Handler.send_json(self, 200, reply, kept=(g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag) if self.tag and reply is body else None)
+        # The compressed copy is kept by its tag in GZIPPED; a compressed patch is kept inside HISTORY_PATCHES so it is
+        # evicted alongside its uncompressed patch when the copy's tag changes.
+        Handler.send_json(self, 200, reply, kept=Handler._history_gzip_kept(self, reply, body, since))
+
+    def _history_gzip_kept(self, reply, body, since):
+        """Gzip cache target for GET /history: GZIPPED for a full copy, HISTORY_PATCHES for a patch, None when untagged."""
+        if not self.tag:
+            return None
+        g = globals()
+        if reply is body:
+            return (g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag)
+        return g['functools'].partial(g['history_patch_gzip'], self.directory, self.tag, since)
 
     def work(self):
         """GET /work: the Health panel's Work now, what keeps the Conveyor host busy now: dashboard.sh --work's JSON,
