@@ -192,15 +192,16 @@ t_relfixpushbatch() {
   fx_in "$go"
   [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .held.reason == "commit" and all(.fixes[]; .state == "landed")' "$run" > /dev/null \
     || fail "relfixes did not record all fixes landed and hold for commit (exit $RC): $(cat "$run" "$T/$CASE/run.out" 2>/dev/null)"
-  # Prove both matching paths independently (archived .issue via endedrecs(), and no-issue .ids in live cards.jsonl)
-  # plus guard checks (waitStopped, restarted, empty fixes, malformed run.json).
+  # Prove both recorded-fixes matching paths independently of live TACARDS (archived .issue via endedrecs(), and
+  # no-issue .ids in live cards.jsonl) plus guard checks (waitStopped, restarted, empty fixes with no live TACARDS
+  # fixes, malformed run.json). Live TACARDS with stale .fixes is covered by t_relfixpushbatchlive (#3697).
   cp "$run" "$run.bak" || fail "could not back up run.json"
   jq '.fixes |= map(select(.issue == 20))' "$run.bak" > "$run"
-  fx_in 'cd "$R" && pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not match archived issue fix via endedrecs()"
+  fx_in 'cd "$R" && TACARDS=/dev/null pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not match archived issue fix via endedrecs()"
   jq '.fixes |= map(select(.issue == null))' "$run.bak" > "$run"
-  fx_in 'cd "$R" && pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not match no-issue fix card via .ids"
+  fx_in 'cd "$R" && TACARDS=/dev/null pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not match no-issue fix card via .ids"
   jq '.fixes = []' "$run.bak" > "$run"
-  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch when .fixes was empty"
+  fx_in 'cd "$R" && TACARDS=/dev/null pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch when .fixes was empty and TACARDS had no fixes"
   jq '.waitStopped = "2026-11-19T11:40:00Z"' "$run.bak" > "$run"
   fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch when waitStopped was set"
   jq '.restarted = "2026-11-19T11:40:00Z"' "$run.bak" > "$run"
@@ -233,4 +234,100 @@ t_relfixpushbatch() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
     && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
     || fail "relfixes did not restart release-prep 1.1.0 after pushturn pushed the fixes (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 3697. Bugs it catches: (1) when gh issue list --search failed or hit rate limits, relfixes() aborted before
+# reading TACARDS even with rules.releaseissues: false and no GitHub fix issues in run.json.fixes, blocking both
+# relfixes record and automatic release-run prep restart; (2) when rules.releaseissues is true or run.json.fixes holds
+# a GitHub issue, a failing gh issue list must still fail closed and log the exact failing step and stderr; (3) other
+# failing steps (such as corrupt TACARDS) must name the failing step instead of a 3-way catch-all.
+t_relfixnoissueghfail() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json c_fix=c20261119T113000-p-0 c_run=c20261119T113100-p-0 fixc go
+  echo 4102444800 > "$STUB/ratelimit" \
+    && mkdir -p "${run%/*}" "$ST/testactions" \
+    && echo fixc > "$R/fc.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'no-issue fix' \
+    && git -C "$R" push -q origin main && fixc=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg f "$c_run" --arg s "$fixc" '{card: $f, issue: 0, step: "picked", time: "2026-11-19T11:31:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""},
+      {card: $f, issue: 0, step: "landed", time: "2026-11-19T11:35:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" \
+    && jq -n --arg f "$c_fix" --arg r "$c_run" '{cards: [
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Fix card", body: "Fix it.\n\nRelease fix: 1.1.0", time: "2026-11-19T11:30:00Z", id: $f, card: $r, held: false}]}' \
+      > "$ST/testactions/cards.json" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" || fail "the fixture could not be made"
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  # Default rules.releaseissues: true must fail closed and report gh issue list + stderr.
+  fx_in "$go"
+  [ "$RC" = 1 ] && [ ! -e "$STUB/release-run" ] \
+    && grep -qF "could not be read (gh issue list: GraphQL: API rate limit already exceeded for user ID 1.)" "$T/$CASE/run.out" \
+    || fail "with rules.releaseissues true under gh rate limit, relfixes did not fail closed naming gh issue list and stderr (exit $RC): $(cat "$T/$CASE/run.out")"
+  # With rules.releaseissues: false, if run.json.fixes lists a GitHub issue, relfixes must still fail closed.
+  loop control rules releaseissues=off > /dev/null || fail "control rules releaseissues=off failed"
+  cp "$run" "$run.base" || fail "could not back up run.json"
+  jq '.fixes = [{issue: 20, state: "landed"}]' "$run.base" > "$run"
+  fx_in "$go"
+  [ "$RC" = 1 ] && [ ! -e "$STUB/release-run" ] \
+    && grep -qF "could not be read (gh issue list: GraphQL: API rate limit already exceeded for user ID 1.)" "$T/$CASE/run.out" \
+    || fail "with a GitHub issue in run.json.fixes under gh rate limit, relfixes did not fail closed naming gh issue list (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Corrupt TACARDS must fail closed naming TACARDS rather than silently skipping no-issue cards.
+  cp "$run.base" "$run" && cp "$ST/testactions/cards.json" "$ST/testactions/cards.bak" && printf '{"cards":[' > "$ST/testactions/cards.json" || fail "could not corrupt TACARDS"
+  fx_in "$go"
+  [ "$RC" = 1 ] && [ ! -e "$STUB/release-run" ] && grep -q 'could not be read (TACARDS:' "$T/$CASE/run.out" \
+    || fail "corrupt TACARDS did not fail closed naming TACARDS (exit $RC): $(cat "$T/$CASE/run.out")"
+  mv -f "$ST/testactions/cards.bak" "$ST/testactions/cards.json" || fail "could not restore TACARDS"
+  # With rules.releaseissues: false and no GitHub issues in run.json.fixes, relfixes record updates .fixes from TACARDS...
+  fx_in "$go record"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '(.fixes | length) == 1 and .fixes[0].issue == null and .fixes[0].state == "landed"' "$run" > /dev/null \
+    && grep -qF "warning: gh issue list failed for release 1.1.0 (GraphQL: API rate limit already exceeded for user ID 1.)" "$T/$CASE/run.out" \
+    || fail "relfixes record with rules.releaseissues false under gh rate limit did not record TACARDS fix landed (exit $RC): $(cat "$run" "$T/$CASE/run.out" 2>/dev/null)"
+  # ...and relfixes restarts release-run prep 1.1.0 even while gh issue list stays rate-limited.
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '(.restarted | type) == "string" and has("held") == false and all(.fixes[]; .state == "landed")' "$run" > /dev/null \
+    || fail "relfixes with rules.releaseissues false under gh rate limit did not restart release-run prep 1.1.0 (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 3697. Bug it catches: under rules.pushbatch: true with pushbatchwhen unmet, right after a no-issue release fix
+# card landed on local main while run.json.fixes was still stale ([] or open), pushfixowed() returned 1 and pushturn()
+# held the commit behind PUSHBATCHWAIT instead of pushing immediately. Also checks that an open sibling no-issue fix in
+# TACARDS, an open GitHub fix in run.json.fixes, or corrupt TACARDS still holds behind pushbatch.
+t_relfixpushbatchlive() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json c_fix=c20261119T113000-p-0 c_run=c20261119T113100-p-0 c_open=c20261119T113200-p-0 fixc turn
+  tune '.test.fileCommand = "true"'
+  loop control rules push=on pushbatch=on pushbatchwhen=5 releaseissues=off > /dev/null || fail "control rules failed"
+  mkdir -p "${run%/*}" "$ST/testactions" \
+    && echo fixc > "$R/fc.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'no-issue fix' && fixc=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg f "$c_run" --arg s "$fixc" '{card: $f, issue: 0, step: "picked", time: "2026-11-19T11:31:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""},
+      {card: $f, issue: 0, step: "landed", time: "2026-11-19T11:35:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" \
+    && jq -n --arg f "$c_fix" --arg r "$c_run" --arg o "$c_open" '{cards: [
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Fix 1", body: "Fix it.\n\nRelease fix: 1.1.0", time: "2026-11-19T11:30:00Z", id: $f, card: $r, held: false},
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Fix 2", body: "Fix more.\n\nRelease fix: 1.1.0", time: "2026-11-19T11:32:00Z", id: $o, card: null, held: false}]}' \
+      > "$ST/testactions/cards.json" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: [], fixes: []}' > "$run" || fail "the fixture could not be made"
+  turn='cd "$R"; nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600; pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"' # wait: pushturn starts push() in the background; wait for it before reading PUSHWAIT and origin
+  # While sibling no-issue fix card c_open in TACARDS is still open, pushfixowed must not bypass pushbatch.
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch while sibling no-issue fix c_open was still open"
+  # Remove c_open so c_fix is the only no-issue fix (landed), then check guards before pushing.
+  jq -c --arg o "$c_open" '.cards |= map(select(.id != $o))' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" \
+    && mv -f "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "could not remove c_open"
+  # An open GitHub fix issue recorded in run.json.fixes must still hold behind pushbatch.
+  cp "$run" "$run.empty" || fail "could not back up run.json"
+  jq '.fixes = [{issue: 20, state: "open"}]' "$run.empty" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch while run.json.fixes recorded open GitHub fix #20"
+  # Corrupt TACARDS must fail closed (not bypass pushbatch).
+  cp "$run.empty" "$run" && cp "$ST/testactions/cards.json" "$ST/testactions/cards.bak" && printf '{"cards":[' > "$ST/testactions/cards.json" || fail "could not corrupt TACARDS"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" != 0 ] || fail "pushfixowed bypassed pushbatch on corrupt TACARDS"
+  mv -f "$ST/testactions/cards.bak" "$ST/testactions/cards.json" || fail "could not restore TACARDS"
+  # With stale run.json.fixes ([]) and stale open entry both, pushfixowed must return 0.
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not return 0 when run.json.fixes was stale [] and TACARDS fix had landed"
+  jq --arg f "$c_fix" '.fixes = [{issue: null, card: $f, ids: [$f], state: "open"}]' "$run.empty" > "$run"
+  fx_in 'cd "$R" && pushfixowed'; [ "$RC" = 0 ] || fail "pushfixowed did not return 0 when run.json.fixes was stale open and TACARDS fix had landed"
+  # And pushturn() must push fixc immediately to origin/main instead of holding behind PUSHBATCHWAIT.
+  fx_in "$turn"
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = null ] \
+    && git -C "$T/$CASE/origin" merge-base --is-ancestor "$fixc" main 2>/dev/null \
+    || fail "pushturn did not push landed no-issue release fix immediately while run.json.fixes was stale open (exit $RC): $(cat "$T/$CASE/run.out")"
 }

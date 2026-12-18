@@ -1103,17 +1103,19 @@ pushturn() {
   pushheld "$why"
 }
 # Whether the landing of a push block's fix card, or of a landed fix card of a failed release waiting to restart
-# ($CARDS/release/run.json: failed release-prep or release, ended, restarted null, waitStopped null, non-empty fixes all
-# landed), is in main and not at origin (atorigin()), for pushturn(). A push
+# ($CARDS/release/run.json: failed release-prep or release, ended, restarted null, waitStopped null, with non-empty fixes
+# from run.json.fixes and live $TACARDS no-issue release fix cards via relfixlist() all landed), is in main and not at
+# origin (atorigin()), for pushturn(). A push
 # block's fix card: a card a push entry of $MAINRED names (redfix.sh pushred()), or one an entry names that holds a
 # case of the file the last push line names as its failed check (the run before the push files each failed file
 # through mainred(): pushtests(), lib/pushrun.sh; its record's check is the first, cut at 100 characters). Bug: that
 # second kind waited for the batch rule. A transport failure (the remote could not be reached) is no line of that
 # choice: it says nothing of the check, so the fix's landing is tried again after the pack's pushRetry time, not held
 # for the batch. Bug: an immediate push of the fix that met no remote put it back on the batch schedule.
-# When $CARDS/release/run.json is missing or unreadable, this falls back to $MAINRED alone.
+# When $CARDS/release/run.json is missing or unreadable (or non-empty $TACARDS is unreadable), the release branch falls
+# back to $MAINRED alone.
 pushfixowed() {
-  local s rel=$CARDS/release/run.json fx
+  local s rel=$CARDS/release/run.json r tc='[]'
   while read -r s; do
     [ -n "$s" ] && git merge-base --is-ancestor "$s" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "$s" && return 0
   done < <(
@@ -1121,19 +1123,28 @@ pushfixowed() {
       (map(select(.step == "push" and .kind != "transport")) | last // {} | if .result == "fail" and .kind == "check" then (.check | strings) // null else null end) as $k
       | [($r[0] // [])[] | select(.push != null or ($k != null and any(.cases[]?; (.file // "" | tostring | .[0:100]) == $k))) | .card | strings] as $c
       | .[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha' 2>/dev/null
-    if [ -e "$rel" ] && fx=$(jq -ce 'objects
+    if [ -e "$rel" ] && r=$(jq -ce 'objects
       | select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
+        and (.version | type) == "string" and .version != ""
         and (.ended | type) == "string" and .restarted == null and .waitStopped == null
-        and (.fixes | type) == "array" and (.fixes | length) > 0
-        and all(.fixes[]; (type == "object") and .state == "landed"))
-      | .fixes' "$rel" 2>/dev/null); then
-      { endedrecs 2>/dev/null; printf '\n'; stdb ask lines cards 2>/dev/null; } | jq -Rnr --argjson x "$fx" '
-        ($x | map(.issue | numbers | select(. > 0))) as $l
-        | ($x | map(.card, (.ids // [] | arrays | .[]) | strings)) as $k
-        | inputs | fromjson? | objects
-        | select(.step == "landed" and (.sha | type) == "string" and .sha != ""
-          and (((.issue | type) == "number" and (.issue | IN($l[]))) or ((.card | type) == "string" and (.card | IN($k[])))))
-        | .sha' 2>/dev/null
+        and (.fixes == null or ((.fixes | type) == "array" and all(.fixes[]; type == "object"))))
+      | {version, ended, fixes: (.fixes // [])}' "$rel" 2>/dev/null); then
+      if [ -z "${TACARDS:-}" ] || [ ! -s "$TACARDS" ] || tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null); then
+        { endedrecs 2>/dev/null; printf '\n'; stdb ask lines cards 2>/dev/null; } | jq -Rnr --argjson r "$r" --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'
+          [inputs | fromjson? | objects] as $c
+          | ([] | relfixlist($r.version; $r.ended; ""; $c; $t[0] // [])) as $live
+          | ([$live[] | .card, (.ids // [] | arrays | .[]) | strings]) as $live_ids
+          | ([($r.fixes // [])[] | select(.issue != null)]
+            + [($r.fixes // [])[] | select(.issue == null and (any(.card, (.ids // [] | arrays | .[]) | strings; IN($live_ids[])) | not))]
+            + $live) as $fx
+          | select(($fx | length) > 0 and all($fx[]; .state == "landed"))
+          | ($fx | map(.issue | numbers | select(. > 0))) as $l
+          | ($fx | map(.card, (.ids // [] | arrays | .[]) | strings)) as $k
+          | $c[]
+          | select(.step == "landed" and (.sha | type) == "string" and .sha != ""
+            and (((.issue | type) == "number" and (.issue | IN($l[]))) or ((.card | type) == "string" and (.card | IN($k[])))))
+          | .sha'
+      fi
     fi
   )
   return 1
