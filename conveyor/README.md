@@ -3447,10 +3447,16 @@ by pair id across waves, and number accepted cards `1..M`. Truncated, stopped, f
 `watermarkSha` and do not persist partial waves. Omitted findings stay `Open`, and unreviewed findings never enter card
 build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit and refuses any other action.
 
-`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
+`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
 audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
 starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
-`Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
+`Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. With `--batch` and two
+or more unfiled cards, `ssotfilebatch()` validates every selected card through `ssotheld()`, `issueform()` and
+`psprivate()` first, groups findings by `labels.areaPaths`, chunks each area group by `rules.batchsize` (and splits
+further on the body limit), files one combined card per chunk (taking `--prio`, else the highest priority among bundled
+findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records the shared ref on every bundled card in
+`.filed` and via `ssotmark()` for every bundled `pairId`, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.
+`conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
 finding on the default branch as `Verified`, `Still present` or `Could not verify`.

@@ -216,22 +216,24 @@ psheld() { # <cards>
     | if $p | IN($g[]) then "card \(.n) is for the pattern \($p), which the owner dismissed"
       elif $c[$p] != null then "card \(.n) is for the pattern \($p), which a scan closed: \($c[$p])" else empty end] | join("; ")' <<<"$1"
 }
-# The check of one card <card> of `pattern-scan file` (or `ssot-audit file` via ssotcardok()) just before it is filed
-# (spfile(), lib/suiteplan.sh, of <what>, such as "pattern scan <id>" or "SSOT audit <id>"): the store's lock taken on
-# the caller's pslockfd, which closes the one of the card before, and held until the next card's check or the caller's
-# end; then <held fn> (default psheld) of the card. So no scan closes or updates its entry and no dismissal or filing is
-# written between this check and marking it filed, and the mark helper takes the lock no second time. Fails, with why on
-# stderr, when the card may not be filed or the store's lock cannot be taken or its store does not read. Not run in a
-# subshell: the lock is held on the caller's descriptor.
-pscardok() { # <card> <what> [<store> <lock> <held fn>]
-  local out='' store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld}
+# The check of one card or a JSON list of cards <card or cards> of `pattern-scan file` or `ssot-audit file` (via
+# ssotcardok()) just before it is filed (spfile() in lib/suiteplan.sh or ssotfilebatch() in lib/ssotaudit.sh, of
+# <what>, such as "pattern scan <id>" or "SSOT audit <id>"): the store's lock taken on the caller's pslockfd, which
+# closes the one of the item before, and held until the next check or the caller's end; then <held fn> (default
+# psheld) on the cards. So no scan closes or updates an entry and no dismissal or filing is written between this check
+# and marking it filed, and the mark helper takes the lock no second time. Fails, with why on stderr, when a card may
+# not be filed or the store's lock cannot be taken or its store does not read. Not run in a subshell: the lock is held
+# on the caller's descriptor.
+pscardok() { # <card or cards json> <what> [<store> <lock> <held fn> <label> <plural>]
+  local out='' cards=$1 store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld} label=${6:-} plural=${7:-cards}
+  [[ $cards == \[* ]] || cards="[$cards]"
   [ -z "${pslockfd:-}" ] || exec {pslockfd}>&-
   pslockfd=''
   [[ $lock != */* ]] || mkdir -p "$TESTACTS/${lock%/*}" 2>/dev/null
   { exec {pslockfd}>>"$TESTACTS/$lock"; } 2>/dev/null && flock "$pslockfd" || out="the lock of $TESTACTS/$store could not be taken"
-  [ -n "$out" ] || out=$("$held" "[$1]") || out="$TESTACTS/$store does not read, so card $(jq -r .n <<<"$1") cannot be checked"
+  [ -n "$out" ] || out=$("$held" "$cards") || out="$TESTACTS/$store does not read, so ${label:-card $(jq -r '.[0].n' <<<"$cards")} cannot be checked"
   [ -n "$out" ] || return 0
-  echo "conveyor: the $2: $out: it and the cards after it were not filed" >&2
+  echo "conveyor: the $2: $out: it and the $plural after it were not filed" >&2
   return 1
 }
 # Each filed pattern whose card landed, set landed in the store under its lock, as psmark() writes it: landedSha is the
