@@ -15,7 +15,7 @@
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
-  // from that CLI's list with the pack's models for it added, each once (a find field for over 20), then Other… for a name typed in (a
+  // from that CLI's list with the pack's models for it added, each once (a find field for over 50), then Other… for a name typed in (a
   // text box alone for a CLI with neither list), then an effort of those the CLI takes there. A model in force that
   // the list does not have is said to be "(not listed)". A pick sends nothing: the row says Unsaved, and Save sends
   // the CLI, model and effort as one action (Default clears the role); Cancel puts back what is in force. In the setup a
@@ -111,7 +111,7 @@
     pick.addEventListener('change', () => modelEdit(M, pick.value === setCli ? now : { cli: pick.value, model: '', effort: '', other: false }, true));
     return pick;
   }
-  // The model menu of M's role, or its field when the CLI lists no model, and the field of Other… (field, or null). A list of over 20 models is a find field (parts/rules-modelfind.js): a pick there is as the menu's, a text typed as Other…'s. In the setup a text typed there is saved when the focus leaves the field and its rows (leave), not at its change: that came before a click on a row, whose redraw took the row out. A focus that leaves is no event the setup marks its row from (OB.rule, panels/rules.js), so leave marks it: the row saved is set, and Next does not send the preset's model over it.
+  // The model menu of M's role, or its field when the CLI lists no model, and the field of Other… (field, or null). A list of over 50 models is a find field (parts/rules-modelfind.js): a pick there is as the menu's, a text typed as Other…'s. In the setup a text typed there is saved when the focus leaves the field and its rows (leave), not at its change: that came before a click on a row, whose redraw took the row out. A focus that leaves is no event the setup marks its row from (OB.rule, panels/rules.js), so leave marks it: the row saved is set, and Next does not send the preset's model over it.
   function modelPick(M) {
     const h = S.ctx.h, { name, key, v, cli, of, listed, allowed, typed } = M, chosen = (m) => { const own = ownEfforts(M.s, cli, m); return { other: false, model: m, ...(own && !own.includes(v.effort) ? { effort: '' } : {}) }; };
     let model, field = null;

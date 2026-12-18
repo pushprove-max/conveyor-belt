@@ -353,3 +353,67 @@ t_dwfullsuite() {
     && ! grep -qF 'unexpected fix session on broken pack' "$T/$CASE/run.out" \
     || fail "full-suite Done-when handling or strict enforcement failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught: standalone placeholder phrases (pending, not verified, unverified, should work, should pass,
+# looks right, looks correct, seems to work, to be verified, will verify) passed the Done-when evidence gate,
+# while substantive evidence mentioning those words or citing a test awaiting Conveyor Test must stay accepted.
+t_dwplaceholder() {
+  setup '[]'
+  fx_wt 'echo new > page.md' page.md old
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'wt=$FXWT
+    git -C "$wt" add -A
+    issue="{\"number\":12,\"body\":\"## Done when\\n- Update page.md\"}"
+    # Standalone placeholders (empty, existing, all 10 new phrases, case/punctuation/wrapper/whitespace/tag variants).
+    while IFS= read -r ev; do
+      printf "## Done when\nD1 met: %s\n" "$ev" > "$wt.out"
+      got=$(dwform "$wt" "$issue" "$wt.out") || { echo "dwform failed on ($ev)"; exit 1; }
+      [ "$got" = "D1: met, with no evidence" ] || { echo "dwform accepted ($ev): [$got]"; exit 2; }
+      res=$(donewhen "$wt" "$issue" "$(cat "$wt.out")") || { echo "donewhen failed on ($ev)"; exit 3; }
+      jq -e ".failed == [\"D1: met, with no evidence\"] and .met == 0 and .items == 1" <<<"$res" >/dev/null || { echo "donewhen accepted ($ev): $res"; exit 4; }
+    done <<'\''BAD'\''
+
+none
+N/A
+TBD.
+pending
+Pending!
+PENDING?
+pending...
+pending —
+(pending)
+[unverified]
+"should work"
+'\''should pass'\''
+**looks right**
+_looks correct_
+`seems to work`
+not   verified
+to	be verified
+will verify:
+[likely] pending
+[uncertain] should work.
+[likely]
+BAD
+    # Substantive evidence containing placeholder words or citing a test awaiting Conveyor Test stays accepted.
+    while IFS= read -r ev; do
+      printf "## Done when\nD1 met: %s\n" "$ev" > "$wt.out"
+      got=$(dwform "$wt" "$issue" "$wt.out") || { echo "dwform failed on good ($ev)"; exit 5; }
+      [ -z "$got" ] || { echo "dwform rejected good ($ev): [$got]"; exit 6; }
+      res=$(donewhen "$wt" "$issue" "$(cat "$wt.out")") || { echo "donewhen failed on good ($ev)"; exit 7; }
+      jq -e ".failed == [] and .met == 1 and .items == 1" <<<"$res" >/dev/null || { echo "donewhen rejected good ($ev): $res"; exit 8; }
+    done <<'\''GOOD'\''
+[likely] a.test.sh line (sandbox blocked systemd-run --user, pending Conveyor Test)
+pending Conveyor Test: page.md updated and checked
+not verified live; unit test page.test.sh passes
+unverified in sandbox, code at page.md:1 reviewed
+should work; verified by page.test.sh case t_page
+should pass in Test step (page.test.sh:10)
+looks right, diff at page.md:1 inspected
+looks correct per bash page.test.sh output (exit 0)
+seems to work based on page.test.sh result: 1 passed
+to be verified by Conveyor Test: page.test.sh
+will verify in Conveyor Test (page.test.sh:4)
+GOOD'
+  [ "$RC" = 0 ] || fail "done-when placeholder evidence check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

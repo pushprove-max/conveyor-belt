@@ -27,12 +27,12 @@ pause() { # [<seconds left in first tick> <command> [args]]
   done
 }
 
-# The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.
+# The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX; twin of dashboard_term_service.sh's TERM_LAUNCHD_LABEL): --restart and --uninstall find the job by it.
 LABEL_PREFIX=com.conveyor.
 
-# page_files <folder> [find options] -- the page files (.html, .css, .js, .svg and actions.json) relative to the working
-# folder, sorted: view_files (the source's) and prune_view (the installed ones) read the same kinds.
-page_files() { find "$@" -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name actions.json \) | sed 's|^\./||' | LC_ALL=C sort; }
+# page_files <folder> [find options] -- the page files (.html, .css, .js, .svg, .wasm and actions.json) relative to the
+# working folder, sorted: view_files (the source's) and prune_view (the installed ones) read the same kinds.
+page_files() { find "$@" -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name '*.wasm' -o -name actions.json \) | sed 's|^\./||' | LC_ALL=C sort; }
 # The Board's runtime files in $OUT's top folder with a page file's name (data.js, alive's alive.js): prune_view keeps them.
 VIEW_DATA=$'data.js\nalive.js'
 # prune_view <list> -- copy_view's sweep: delete each installed page file that <list> (view_files) does not name, also
@@ -163,7 +163,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_stream.py conveyor/host.json)
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py conveyor/host.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service
 # when one of RESTART_FILES changed. A checkout on another branch, with a merge in progress or with commits

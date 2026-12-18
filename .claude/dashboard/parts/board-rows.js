@@ -104,7 +104,6 @@
       if (S.busy) { if (!b.disabled) { b.disabled = true; b.dataset.busy = ''; } } else if (b.hasAttribute('data-busy')) { b.disabled = false; b.removeAttribute('data-busy'); }
     });
   }
-  const MOTION_MS = 260;
   // Each card under el with its place (its column and its index among that column's cards), worked out in one pass
   // without per-card sibling scans. A card glides only when its place changed; one pushed down by the row that filters
   // or the counts growing above it does not.
@@ -148,11 +147,12 @@
       c.style.transform = `translate(${dx}px, ${dy}px)`;
     });
     void el.offsetWidth;  // one layout commits every start position before the glide is set
+    const motionMs = window.DASH_APP.MOTION_MS;
     moved.forEach(({ c }) => {
-      c.style.transition = `transform ${MOTION_MS}ms cubic-bezier(.2,.7,.2,1)`;
+      c.style.transition = `transform ${motionMs}ms cubic-bezier(.2,.7,.2,1)`;
       c.style.transform = '';
     });
-    window.setTimeout(() => { moved.forEach(({ c }) => { if (glideTag.get(c) === run) c.style.transition = ''; }); }, MOTION_MS + 20);
+    window.setTimeout(() => { moved.forEach(({ c }) => { if (glideTag.get(c) === run) c.style.transition = ''; }); }, motionMs + 20);
   }
   // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place),
   // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since

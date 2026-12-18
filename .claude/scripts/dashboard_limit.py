@@ -128,7 +128,8 @@ run_part(PARTS[0])
 # The gemini-* rows are the Gemini models antigravity (agy) runs, as its model
 # page https://antigravity.google/docs/models lists them, read 2026-11-29, at
 # the Standard paid tier of https://aistudio.google.com/docs/pricing, read
-# 2026-12-12 (gemini-3.1-pro is that page's gemini-3.1-pro-preview). That
+# 2026-12-12 (gemini-3.1-pro is that page's gemini-3.1-pro-preview;
+# gemini-helium is from agy 1.6.0, 2026-12-18). That
 # page doubles Gemini 4 Argon and Gemini 4 Carbon from 2026-12-01, and Gemini
 # 3.8 Flash and Gemini 3.6 Flash from 2027-01-01 (PRICES_FROM). agy's Gemini
 # 3.7 Flash has no price there, so it stays unpriced. An agy slug names its
@@ -189,6 +190,7 @@ PRICES = {
     "gemini-4-argon": (2.0, 10.0, 0.10),
     "gemini-4-carbon": (2.0, 10.0, 0.10),
     "gemini-4-hydrogen": (1.50, 7.50, 0.075),
+    "gemini-helium": (1.50, 7.50, 0.075),
     "gemini-3.8-flash": (0.75, 3.75, 0.075),
     "gemini-3.6-flash": (0.75, 3.75, 0.075),
     "gemini-3.1-pro": (2.0, 12.0, 0.20),

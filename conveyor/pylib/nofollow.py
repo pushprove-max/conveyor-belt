@@ -16,8 +16,11 @@ total bytes, and writes the joined UTF-8 text to stdout. Fails loud on stderr na
 import errno
 import json
 import os
+import secrets
 import stat
 import sys
+from contextlib import contextmanager
+from pathlib import Path
 
 NO = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 # Secret file extensions and path components shared with foreman/files.py (which also blocks .conveyor/).
@@ -75,7 +78,7 @@ def validate_rule_path(path):
     return None
 
 
-def _open_err(err, parent, name, path, is_dir):
+def _open_err(err, parent, name, path, is_dir, label="ruleFiles path"):
     if err.errno == errno.ENOENT:
         reason = "missing"
     elif err.errno == errno.ELOOP:
@@ -92,21 +95,113 @@ def _open_err(err, parent, name, path, is_dir):
         reason = "symlink" if is_link else ("not a directory" if is_dir else "not a regular file")
     else:
         reason = err.strerror or str(err)
-    return ValueError(f"ruleFiles path {path!r}: {reason}")
+    return ValueError(f"{label} {path!r}: {reason}")
 
 
-def _check_regular(fd, path, limit, cap):
+def _check_regular(fd, path, limit, cap, label="ruleFiles path"):
     st = os.fstat(fd)
     if stat.S_ISFIFO(st.st_mode):
-        raise ValueError(f"ruleFiles path {path!r}: FIFO (not a regular file)")
+        raise ValueError(f"{label} {path!r}: FIFO (not a regular file)")
     if stat.S_ISLNK(st.st_mode):
-        raise ValueError(f"ruleFiles path {path!r}: symlink")
+        raise ValueError(f"{label} {path!r}: symlink")
     if stat.S_ISDIR(st.st_mode):
-        raise ValueError(f"ruleFiles path {path!r}: not a regular file (directory)")
+        raise ValueError(f"{label} {path!r}: not a regular file (directory)")
     if not stat.S_ISREG(st.st_mode):
-        raise ValueError(f"ruleFiles path {path!r}: not a regular file")
-    if st.st_size > limit:
-        raise ValueError(f"ruleFiles path {path!r}: exceeds {cap}-byte total cap")
+        raise ValueError(f"{label} {path!r}: not a regular file")
+    if limit is not None and st.st_size > limit:
+        raise ValueError(f"{label} {path!r}: exceeds {cap}-byte total cap")
+
+
+@contextmanager
+def directory(path, rel=""):
+    """Open absolute directory path (allowing symlinked ancestors such as macOS /var), then walk rel with O_NOFOLLOW."""
+    if not os.path.isabs(path) or ".." in Path(path).parts:
+        raise ValueError(f"directory {path!r}: unsafe path")
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if rel:
+            if rel.startswith("/"):
+                raise ValueError(f"directory {rel!r}: unsafe path")
+            parts = rel.split("/")
+            if any(p in ("", ".", "..") for p in parts):
+                raise ValueError(f"directory {rel!r}: unsafe path")
+            for part in parts:
+                try:
+                    child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                except OSError as err:
+                    if err.errno == errno.ENOENT:
+                        raise
+                    raise _open_err(err, fd, part, rel, True, label="directory") from None
+                os.close(fd)
+                fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def open_regular(dir_fd, name, *, flags=NO, mode=0o600, max_bytes=None, single_link=True, label="path"):
+    """Open name under dir_fd without following links or blocking; verify regular file (and single link)."""
+    if not name or "/" in name or name in (".", ".."):
+        raise ValueError(f"{label} {name!r}: invalid file name")
+    try:
+        fd = os.open(name, flags, mode, dir_fd=dir_fd)
+    except OSError as err:
+        if err.errno == errno.ENOENT:
+            raise
+        raise _open_err(err, dir_fd, name, name, False, label=label) from None
+    try:
+        _check_regular(fd, name, max_bytes, max_bytes, label=label)
+        if single_link and os.fstat(fd).st_nlink != 1:
+            raise ValueError(f"{label} {name!r}: hard link (not a single-link regular file)")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_regular_file(dir_fd, name, max_bytes, *, label="path"):
+    """Read name under dir_fd as a single-link regular file bounded to max_bytes bytes."""
+    fd = open_regular(dir_fd, name, max_bytes=max_bytes, label=label)
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"{label} {name!r}: exceeds {max_bytes}-byte cap")
+    return data
+
+
+def replace_atomic(dir_fd, name, data, *, sync, prefix=".tmp-", mode=0o600, check_existing=False, label="path"):
+    """Write data to an exclusive temp file under dir_fd, sync it with sync(fd), atomically replace name, and sync dir_fd."""
+    if not name or "/" in name or name in (".", ".."):
+        raise ValueError(f"{label} {name!r}: invalid file name")
+    if check_existing:
+        try:
+            st = os.lstat(name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISFIFO(st.st_mode):
+                raise ValueError(f"{label} {name!r}: FIFO (not a regular file)")
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError(f"{label} {name!r}: symlink")
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise ValueError(f"{label} {name!r}: not a single-link regular file")
+    tmp = prefix + secrets.token_hex(12)
+    out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+    replaced = False
+    try:
+        with os.fdopen(out, "wb") as f:
+            f.write(data)
+            f.flush()
+            sync(out)
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        replaced = True
+        sync(dir_fd)
+    finally:
+        if not replaced:
+            try:
+                os.unlink(tmp, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
 
 
 def _read_bounded(top, path, limit, cap):

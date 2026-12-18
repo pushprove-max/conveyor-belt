@@ -63,6 +63,7 @@ class Rules(Shape):
     reviewsmax: float | None = ABSENT
     reviewsmin: float | None = ABSENT
     minorstop: bool | None = ABSENT
+    hiddenauthor: bool | None = ABSENT
     serena: list[Literal["build", "fix", "testfix", "review", "judge"]] = ABSENT
 
 

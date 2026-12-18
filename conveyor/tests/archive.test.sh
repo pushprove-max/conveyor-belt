@@ -75,3 +75,18 @@ t_archrewrite() {
   [ ! -e "$ST/archive/cards-$m.jsonl.gz" ] && [ ! -s "$ST/archive/ended.jsonl" ] \
     || fail "the archive run wrote to the archive after the rewrite: $(ls -l "$ST/archive")"
 }
+
+# Bug it catches: overlap.jsonl (OVLLOG, lib/paths.sh) grew without bound because archiverun() never archived lines older
+# than ARCHIVE_DAYS days to archive/overlap-YYYY-MM.jsonl.gz.
+t_archoverlap() {
+  local old fresh m
+  setup '[]'
+  old=$(jq -rn 'now - 100 * 86400 | todate') && fresh=$(jq -rn 'now | todate') && m=${old:0:7}
+  printf '{"time":"%s","admission":"NONE","verdicts":[]}\n{"time":"%s","admission":"NONE","verdicts":[]}\n' "$old" "$fresh" > "$ST/overlap.jsonl"
+  fx_in 'rm -f "$ARCHLAST"; archiverun'
+  [ "$RC" = 0 ] || fail "archiverun failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(gzip -dc "$ST/archive/overlap-$m.jsonl.gz" | jq -c .time)" = "\"$old\"" ] \
+    || fail "old overlap.jsonl line was not moved to archive/overlap-$m.jsonl.gz: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c .time "$ST/overlap.jsonl")" = "\"$fresh\"" ] \
+    || fail "live overlap.jsonl did not keep only the fresh line: $(cat "$ST/overlap.jsonl")"
+}

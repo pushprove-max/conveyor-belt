@@ -161,3 +161,87 @@ t_willcheckreuse() {
   grep -qF "has no reuse bullet" "$d/missing.err" && grep -qF "has no reuse bullet" "$d/empty.err" \
     || fail "willcheck did not report missing reuse bullet cleanly: $(cat "$d/missing.err" "$d/empty.err")"
 }
+
+# Bug it catches (#3722): moved/reworded equivalent findings sharing a corroborating anchor consumed separate
+# willcheck slots instead of folding with ×N and the newest source; round numbers were computed after the 30-day filter
+# (disagreeing with revdetail / history reviews); provenance and unfold hint were omitted; or $own exclusion failed
+# once lines carried counts/provenance or moved line numbers.
+t_willcheckfold() {
+  local d iss own now
+  setup '[]'
+  d=$T/$CASE
+  now=1782777600
+  iss=$(issue 8 2026-01-01 | jq -c '.body = "Update `lib/a.sh` and `lib/b.sh`.\n\n## Done when\n- Keeps state"')
+  jq -cn --argjson now "$now" '
+    def rv($c; $dt; $f): {card: $c, issue: 8, step: "review", time: ($now - $dt | todate), result: "NO-GO",
+      judge: {accepted: [{n: 1, finding: $f, reason: "real", cost: "none"}]}};
+    rv("c2"; 40 * 86400; "[P2] lib/a.sh:5 old unrelated finding."),
+    rv("c1"; 3 * 86400; "[P2] lib/a.sh:10 `parse()` drops empty input lines when reading stdin. Proof: lib/a.sh:10 exits early."),
+    rv("c2"; 1 * 86400; "[P1] lib/a.sh:42 `parse()` drops empty input lines. Proof: lib/a.sh:42 returns early."),
+    rv("c3"; 4 * 86400; "[P2] lib/a.sh:12 handle rejects blank payload. Proof: t_payload fails on blank input."),
+    rv("c4"; 2 * 86400; "[P2] lib/a.sh:55 handle rejects blank payload on retry. Proof: t_payload fails on blank input."),
+    rv("c5"; 5 * 86400; "[P2] lib/b.sh:8 `readlock()` fails with \"missing lock clock\" on empty input."),
+    rv("c6"; 2 * 86400; "[P2] lib/a.sh:91 `readlock()` fails with \"missing lock clock\" for empty input.")' >> "$ST/cards.jsonl" \
+    || fail "the fold review records could not be written"
+  own='{"line":"[P2] lib/a.sh:99 `parse()` drops empty input lines."}'
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss FIXOWN=$own NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    willcheck c99 "$ISS" > "$d/fold.wc" || exit 11
+    willcheck c99 "$ISS" "$FIXOWN" > "$d/fix.wc" || exit 12
+    revdetail c2 > "$d/c2.rev" || exit 13'
+  [ "$RC" = 0 ] || fail "willcheck fold checks failed (exit $RC): $(cat "$d/run.out")"
+  grep -qF 'unfold: conveyor.sh history reviews|excerpts <card>' "$d/fold.wc" \
+    || fail "willcheck heading lacks unfold command hint: $(cat "$d/fold.wc")"
+  [ "$(wc -m < "$d/fold.wc")" -le 2400 ] \
+    || fail "willcheck folded brief exceeds 2,400 chars ($(wc -m < "$d/fold.wc")): $(cat "$d/fold.wc")"
+  # c2's in-window review must be r2 (matching revdetail), not r1 after dropping the 40d-old review.
+  [ "$(jq -r '.reviews | map(select(.verdict == "NO-GO")) | last | .round' "$d/c2.rev")" = 2 ] \
+    || fail "revdetail c2 did not report round 2: $(cat "$d/c2.rev")"
+  grep -qxF -- '- lib/a.sh:42 `parse()` drops empty input lines. ×2 (c2 r2)' "$d/fold.wc" \
+    || fail "file+symbol equivalent findings did not fold to newest source c2 r2 ×2: $(cat "$d/fold.wc")"
+  grep -qxF -- '- lib/a.sh:55 handle rejects blank payload on retry. ×2 (c4 r1)' "$d/fold.wc" \
+    || fail "file+test (Proof:) equivalent findings did not fold to newest source c4 r1 ×2: $(cat "$d/fold.wc")"
+  grep -qxF -- '- lib/a.sh:91 `readlock()` fails with "missing lock clock" for empty input. ×2 (c6 r1)' "$d/fold.wc" \
+    || fail "error+symbol equivalent findings did not fold to newest source c6 r1 ×2: $(cat "$d/fold.wc")"
+  ! grep -qF '(c1 r1)' "$d/fold.wc" && ! grep -qF '(c3 r1)' "$d/fold.wc" && ! grep -qF '(c5 r1)' "$d/fold.wc" \
+    || fail "older folded sources leaked as separate entries: $(cat "$d/fold.wc")"
+  ! grep -qF '(c2 r2)' "$d/fix.wc" && grep -qF '(c4 r1)' "$d/fix.wc" \
+    || fail "fix session did not exclude older equivalent of \$own while keeping unrelated findings: $(cat "$d/fix.wc")"
+}
+
+# Bug it catches (#3722): over-folding collapsed distinct defects sharing a file/line/function/test, merged different
+# R<n> audit findings, folded same quoted errors across different files with no shared symbol or test, or merged two
+# findings of one review (in $own or in an older review) that differed only in their line numbers (E1).
+t_willchecknofold() {
+  local d iss own now
+  setup '[]'
+  d=$T/$CASE
+  now=1782777600
+  iss=$(issue 9 2026-01-01 | jq -c '.body = "Update `lib/a.sh` and `lib/b.sh`.\n\n## Done when\n- Keeps state"')
+  jq -cn --argjson now "$now" '
+    def rv($c; $dt; $fs): {card: $c, issue: 9, step: "review", time: ($now - $dt | todate), result: "NO-GO",
+      judge: {accepted: [$fs | to_entries[] | {n: (.key + 1), finding: .value, reason: "real", cost: "none"}]}};
+    rv("c1"; 1 * 86400; ["[P2] lib/a.sh:42 `parse()` drops empty input lines. Proof: t_payload fails."]),
+    rv("c2"; 2 * 86400; ["[P2] lib/a.sh:42 `parse()` allows path traversal via ../ in filename. Proof: t_payload accepts ../x."]),
+    rv("c3"; 3 * 86400; ["R1 [P2] lib/a.sh:77 verify fails."]),
+    rv("c4"; 4 * 86400; ["R2 [P2] lib/a.sh:77 verify fails."]),
+    rv("c5"; 5 * 86400; ["[P2] lib/a.sh:66 fails with \"bad config value\" during startup."]),
+    rv("c6"; 6 * 86400; ["[P2] lib/b.sh:66 fails with \"bad config value\" during startup."]),
+    rv("c7"; 7 * 86400; ["[P2] lib/a.sh:10 `y()` skips the lock.", "[P2] lib/a.sh:50 `y()` skips the lock."])' >> "$ST/cards.jsonl" \
+    || fail "the nofold review records could not be written"
+  own=$'{"line":"[P2] lib/a.sh:10 `x()` skips the lock."}\n{"line":"[P2] lib/a.sh:50 `x()` skips the lock."}'
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss FIXOWN=$own NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    WILLCHECK_TOP=8 willcheck c99 "$ISS" "$FIXOWN" > "$d/nofold.wc" || exit 11'
+  [ "$RC" = 0 ] || fail "willcheck nofold check failed (exit $RC): $(cat "$d/run.out")"
+  [ "$(grep -cE '^- lib/[ab]\.sh:' "$d/nofold.wc")" = 10 ] \
+    || fail "distinct or same-review findings were wrongly folded (expected 10): $(cat "$d/nofold.wc")"
+  grep -qxF -- '- lib/a.sh:10 `x()` skips the lock.' "$d/nofold.wc" \
+    && grep -qxF -- '- lib/a.sh:50 `x()` skips the lock.' "$d/nofold.wc" \
+    || fail "fix session own findings differing only in line numbers were folded: $(cat "$d/nofold.wc")"
+  grep -qxF -- '- lib/a.sh:10 `y()` skips the lock. (c7 r1)' "$d/nofold.wc" \
+    && grep -qxF -- '- lib/a.sh:50 `y()` skips the lock. (c7 r1)' "$d/nofold.wc" \
+    || fail "older review findings differing only in line numbers were folded: $(cat "$d/nofold.wc")"
+  ! grep -qF '×' "$d/nofold.wc" \
+    || fail "distinct or same-review findings got a recurrence count: $(cat "$d/nofold.wc")"
+}

@@ -85,4 +85,40 @@ dispatch "$WW, \"exclude_tmpdir_env_var\": true}" 'the folders this Codex run ma
 # A policy key the dispatcher does not read could narrow what the run may write, so no copy is made, and it is named.
 dispatch '{"type": "workspace-write", "readable_roots": []}' 'workspace-write with an unread readable_roots' "cp b.jpg $T/tmp/c.jpg"
 [ ! -e "$T/tmp/c.jpg" ] || { echo "FAIL the hook wrote tmp/c.jpg, which the record does not let the run write$(said)"; FAIL=1; }
+
+# #3716: Codex img_put copies allowlisted vendor assets into vendor/ within sandbox rules, and blocks read-only,
+# outside-sandbox vendor/ folders, and symlink escapes out of vendor/.
+VN=.claude/dashboard/vendor/pkg
+mkdir -p "$T/p/$VN" "$T/p/pkg" "$T/vendor"
+printf '\x00asm\x01\x00\x00\x00' > "$T/p/pkg/app.wasm"
+echo 'vendor js' > "$T/p/pkg/app.js"; echo 'MIT' > "$T/p/pkg/LICENSE"
+echo 'old js' > "$T/p/$VN/app.js"
+ln -s ../../../../conveyor/conveyor.sh "$T/p/$VN/app.wasm"
+ln -s ../../../conveyor "$T/p/.claude/dashboard/vendor/out"
+# Bug caught: Codex read-only run must not copy vendor assets into vendor/ or emit image-only refusal wording.
+codex read-only '' "cp pkg/app.js $VN/" 'not one that may write files, so the hook copied no files' 'read-only run gets no vendor copy from hook'
+if grep -qiF 'image' "$T/err"; then echo "FAIL vendor read-only refusal still mentions image$(said)"; FAIL=1; fi
+holds "p/$VN/app.js" 'old js'
+# Bug caught: Codex workspace-write must copy vendor assets into vendor/ inside the sandbox and unlink symlinks safely.
+codex workspace-write '' "cp pkg/app.wasm pkg/app.js pkg/LICENSE $VN/" 'The copy is done' 'workspace-write copies vendor assets inside sandbox'
+holds "p/$VN/app.js" 'vendor js'
+holds "p/$VN/LICENSE" 'MIT'
+holds p/conveyor/conveyor.sh code
+if [ ! -L "$T/p/$VN/app.wasm" ] && cmp -s "$T/p/pkg/app.wasm" "$T/p/$VN/app.wasm"; then
+  echo "ok   codex vendor copy preserved binary wasm bytes and replaced symlink"
+else
+  echo "FAIL codex vendor copy corrupted wasm or left symlink$(said)"; FAIL=1
+fi
+# Bug caught: Codex workspace-write must refuse copying vendor assets into a vendor/ folder outside its writable roots.
+ROOTS='' codex workspace-write '' 'cp pkg/app.wasm ../vendor/' 'the folders this Codex run may write' 'no vendor write outside Codex sandbox'
+[ ! -e "$T/vendor/app.wasm" ] || { echo "FAIL the hook wrote ../vendor/app.wasm outside the Codex sandbox$(said)"; FAIL=1; }
+# Bug caught: Codex workspace-write must refuse a symlink inside vendor/ pointing outside vendor/.
+codex workspace-write '' 'cp pkg/app.js .claude/dashboard/vendor/out/' 'an in-place write to' 'symlink escaping vendor/ stays blocked on Codex'
+[ ! -e "$T/p/conveyor/app.js" ] || { echo "FAIL the hook wrote conveyor/app.js through vendor/out symlink$(said)"; FAIL=1; }
+# Bug caught: Codex dispatcher enforces read-only vs workspace-write on vendor copies end-to-end.
+echo 'old js' > "$T/p/$VN/app.js"
+dispatch '{"type": "read-only"}' 'not one that may write files' "cp pkg/app.js $VN/"
+holds "p/$VN/app.js" 'old js'
+dispatch '{"type": "workspace-write"}' 'The copy is done' "cp pkg/app.js $VN/"
+holds "p/$VN/app.js" 'vendor js'
 exit $FAIL

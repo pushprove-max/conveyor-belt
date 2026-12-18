@@ -74,14 +74,13 @@ import tempfile
 
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pylib.healaudit import healrates, healtimes, selfheals
+from pylib.healaudit import MAXSAMPLES, healrates, healtimes, selfheals
 from pylib.landrate import COUNTSEC, TIMELIMIT, landedlist, limited, outcome
 from pylib.ruletext import defenses, notes
 from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
 from pylib.snapshot.facts import writeatomic
 
 MAXCOMMITS = 20000
-MAXSAMPLES = 8
 MAXCASCADES = 20
 MAXHOTSPOTS = 30
 MAXBYTES = 131072

@@ -8,6 +8,8 @@
 # shellcheck disable=SC2154,SC2034 # hiddenfailed() reads and sets card()'s locals (c, n, wt, issue, br, sprompt, sec,
 # tfix, fixed, lintfixed, go), as cardfailed() does (lib/cardland.sh); HIDDENREC, HIDDENFAIL and HIDDENWHY are read there
 HIDDEN=$ST/hidden # the store, one folder an issue: hidden.json, files/<path>, runs/<card>.log (the Test step's output)
+HIDDENFILES=5     # the most files one issue's store holds
+HIDDENSAYS=200    # the longest --says text, in characters
 # The fixer's whole text for one failed hidden file, its says after it: no path, no test name and no output.
 HIDDENFIXLINE='A hidden test failed. It checks: '
 
@@ -164,7 +166,55 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
   r=true; [ -z "$fail" ] || r=false
   s=false; [ ! -e "$3.hiddenseen" ] || s=true # hiddenseen(): a build or fix session of the card named the store's folder
   HIDDENREC=$(jq -cn --arg c "$head" --arg p "$pid" --argjson f "$rec" --argjson ok "$r" --argjson s "$s" '{commit: $c, patchId: (if $p == "" then null else $p end), files: $f, pass: $ok, seen: $s}')
-  [ -z "$fail" ] || { HIDDENFAIL=${fail%$'\n'} HIDDENSIG=$(jq -c '{files: .}' <<<"$sig"); return 1; }
+  [ -z "$fail" ] || { hiddenauthorcaught "${d##*/}" "$rec" "$j"; HIDDENFAIL=${fail%$'\n'} HIDDENSIG=$(jq -c '{files: .}' <<<"$sig"); return 1; }
+}
+# Updates pilot hidden-test author artifacts ($ST/kept/<card>/<card>.hiddenauthor.json, or under
+# $ST/kept-dropped/<time>-<issue>/<card>/ after `retry --fresh`, lib/hiddenauthor.sh) for all author cards recorded
+# on <issue> (active, retried or archived). Matches <entries json> ([{path, sha256}]) strictly against each artifact's
+# acceptedSha256 so owner-supplied files are never counted. Mode `caught` updates caughtPaths and defectsCaught; mode
+# `fp` updates falsePositivePaths and falsePositives. Warns when a recorded author card's artifact is missing from both
+# locations (leaving rc 0 so `hidden drop` still completes). Caller holds $HIDDEN/.lock.
+hiddenauthormark() { # <issue> <entries json> <caught | fp>
+  local n=$1 entries=$2 mode=$3 cs ac af m hit tmp rc=0
+  [[ $n =~ ^[1-9][0-9]*$ ]] || return 0
+  cs=$(set -o pipefail; { stdb ask issue cards "$n" && stdb ask issue retried "$n" && endedrecs; } \
+    | jq -rR --argjson n "$n" --arg repo "$REPO" \
+        'fromjson? | objects | select(.step == "hiddenauthor" and .issue == $n and .repo == $repo) | .card | strings' | sort -u) \
+    || { echo "conveyor: issue $n: could not read card records for hidden-test author yield" >&2; return 1; }
+  [ -n "$cs" ] || return 0
+  while IFS= read -r ac; do
+    [ -n "$ac" ] || continue
+    af=''
+    for m in "$ST/kept/$ac/$ac.hiddenauthor.json" "$ST"/kept-dropped/*/"$ac/$ac.hiddenauthor.json"; do
+      [ -e "$m" ] || [ -L "$m" ] || continue
+      af=$m; break
+    done
+    [ -n "$af" ] || { echo "conveyor: card $ac: hidden-test author artifact $ac.hiddenauthor.json not found in $ST/kept or $ST/kept-dropped" >&2; continue; }
+    [ -f "$af" ] && [ ! -L "$af" ] || { echo "conveyor: card $ac: hidden-test author artifact $af is not a regular file" >&2; rc=1; continue; }
+    hit=$(jq -r --argjson e "$entries" '(.acceptedSha256 // {}) as $ah
+      | [$e[] | select((.path | type) == "string" and (.sha256 | type) == "string" and $ah[.path] == .sha256) | .path] | length' "$af" 2>/dev/null) \
+      || { echo "conveyor: card $ac: could not read hidden-test author artifact $af" >&2; rc=1; continue; }
+    [ "${hit:-0}" -gt 0 ] || continue
+    tmp=$(mktemp "${af%/*}/.hiddenauthor.XXXXXX" 2>/dev/null) || { echo "conveyor: card $ac: could not update hidden-test author yield in $af" >&2; rc=1; continue; }
+    jq --argjson e "$entries" --arg m "$mode" '(.acceptedSha256 // {}) as $ah
+      | ([$e[] | select((.path | type) == "string" and (.sha256 | type) == "string" and $ah[.path] == .sha256) | .path]) as $hit
+      | if $m == "caught" then (((.caughtPaths // []) + $hit) | unique) as $all | .caughtPaths = $all | .defectsCaught = ($all | length)
+        else (((.falsePositivePaths // []) + $hit) | unique) as $all | .falsePositivePaths = $all | .falsePositives = ($all | length) end' "$af" > "$tmp" 2>/dev/null \
+      && mv -f "$tmp" "$af" 2>/dev/null \
+      || { rm -f "$tmp"; echo "conveyor: card $ac: could not update hidden-test author yield in $af" >&2; rc=1; }
+  done <<<"$cs"
+  return "$rc"
+}
+# Records failed authored hidden tests after the builder's own tests passed without blocking the Test step.
+hiddenauthorcaught() { # <issue> <rec json> <entries json>
+  local n=$1 failed
+  failed=$(jq -cn --argjson r "$2" --argjson e "$3" '([$e[] | {(.path): .sha256}] | add // {}) as $h
+    | [$r[] | select(.rc != 0) | {path: .path, sha256: $h[.path]} | select(.sha256 != null)]') || return 0
+  [ "$failed" != '[]' ] || return 0
+  mkdir -p "$HIDDEN" || return 0
+  ( flock 9 && hiddenauthormark "$n" "$failed" caught ) 9>>"$HIDDEN/.lock" \
+    || echo "conveyor: issue $n: could not update hidden-test author yield" >&2
+  return 0
 }
 # A passing test line's fields (on jq's input) with the hidden run's record (HIDDENREC) when the step ran one.
 hiddenmark() { jq -c --argjson h "${HIDDENREC:-null}" 'if $h == null then . else . + {hidden: $h} end'; }

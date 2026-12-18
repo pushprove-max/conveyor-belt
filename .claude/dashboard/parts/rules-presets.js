@@ -667,7 +667,7 @@
     cli.addEventListener('change', () => { P.edit.other.delete(k); put(cli.value ? { cli: cli.value, model: '', effort: null } : null); });
     return [cli, ...seatModel(k, name, f, put), seatEffort(k, name, f, put)];
   }
-  // The model menu of a seat (none for a CLI with no list: its field alone; a find field for over 20, parts/rules-modelfind.js), and the field of a model typed in. A fix
+  // The model menu of a seat (none for a CLI with no list: its field alone; a find field for over 50, parts/rules-modelfind.js), and the field of a model typed in. A fix
   // seat with no CLI (alone) picks Default model (the card's builder: null) or a model alone ({model, effort}).
   function seatModel(k, name, { cur, of, listed, alone, typed }, put) {
     const out = [], typeIn = (x) => { P.edit.set[k] = { ...cur, model: x.trim() }; P.edit.on.add(k); P.mark(); };

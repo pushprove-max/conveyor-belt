@@ -4,6 +4,7 @@
 # dashboard_server_pages.py): POST /control and /machine, the routes of GET and POST, the users, the reads the page
 # asks for and the live feed.
 import concurrent.futures  # the files of a Tests page list action run at the same time (control())
+from typing import ClassVar
 
 
 def dash_env(directory):
@@ -20,11 +21,15 @@ def dash_env(directory):
     return env
 
 
-class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.SimpleHTTPRequestHandler):  # Plans: /api/plans
+class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], globals()['http'].server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Plans: /api/plans
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
-    # own table of types says.
-    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, '.js': 'text/javascript'}
+    # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.
+    extensions_map: ClassVar[dict[str, str]] = {
+        **globals()['http'].server.SimpleHTTPRequestHandler.extensions_map,
+        '.js': 'text/javascript',
+        '.wasm': 'application/wasm',
+    }
     # A browser keeps its connection for the page's next file, so the first load is not a TLS handshake a file. Every
     # reply so has a Content-Length; the /events stream, which has none, says Connection: close and closes.
     protocol_version = 'HTTP/1.1'
@@ -832,7 +837,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         if self.path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(self.path[len('/plugin-'):])
         if self.path != '/answer' or not self.own_page():
-            return self.send_error(403) if self.path == '/answer' else super().do_POST()  # Plans' routes, else 403
+            return self.send_error(403) if self.path == '/answer' else super().do_POST()  # Terms', then Plans' routes, else 403
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to answer')

@@ -20,7 +20,9 @@ found and where.
 - jq 1.8 or newer. Apple's `/usr/bin/jq` 1.7.1 is too old.
 - git.
 - `flock` (on Linux, from util-linux).
-- Python 3 with its `venv` module (on Debian or Ubuntu, the `python3-venv` package), for the Board's virtualenv.
+- Python 3 with its `venv` module (on Debian or Ubuntu, the `python3-venv` package), for the Board's virtualenv. Setup
+  installs the Board's Python packages there (`pyotp`, `segno`, `cryptography`, `wsproto` and `h11`) and checks that
+  each imports. `conveyor.sh doctor` reports each package as `ok:` or `missing:`.
 - The GitHub CLI, `gh`, signed in. When it is not signed in, setup starts `gh auth login`.
 - The Claude Code CLI, 2.1.337 or newer, signed in (`npm install -g @anthropic-ai/claude-code`). When it is not
   signed in, setup starts `claude auth login`. The card's guard hooks need Claude Code 2.1.329 or newer. On those
@@ -57,6 +59,13 @@ found and where.
   worktree, a copy of main for a test action or a scratch folder for a judge call. A project that tracks its own
   `.agents/hooks.json` cannot run an `agy` session. Neither can a folder whose `.agents` or `.agents/hooks.json` is a
   symbolic link.
+- `tmux` 3.2 or newer (with `-D` and `-N` support) and the `conveyor-term` user service, only when standalone terminals
+  are enabled in `dashboard-term.json` beside the Board's login store. Setup does not install `tmux`. When terminal mode
+  is `off` or `dashboard-term.json` is absent, setup and `conveyor.sh doctor` skip the `tmux` and `conveyor-term` checks.
+  When terminal mode is `local` or `admin-mfa`, setup prints the terminal checks and `conveyor.sh doctor` checks `tmux`
+  and `conveyor-term`. `conveyor.sh doctor` fails if `dashboard-term.json` is not valid, `tmux` is missing or lacks `-D`
+  or `-N` support, or `conveyor-term` is stopped. When the `tmux-256color` terminfo entry is missing, `conveyor.sh doctor`
+  prints a warning (`conveyor-term` uses `screen-256color`).
 
 Conveyor runs on macOS and Linux.
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// A seat's model, when its CLI's list (with the pack's models after it) holds more than 20 models (OpenCode lists
+// A seat's model, when its CLI's list (with the pack's models after it) holds more than 50 models (OpenCode lists
 // hundreds): the Prices panel's find field (parts/rules-prices.js) in place of a menu, with the models that hold the
 // typed text under it. Used by the Rules tab's seat rows (modelPick, parts/rules-rows.js) and the Presets editor's
 // seats (seatModel, parts/rules-presets.js). Part of panels/rules.js, which asks for it by name (DASH_APP.use).
 (() => {
   'use strict';
   let S;
-  const OVER = 20, ROWS = 12;
+  const OVER = 50, ROWS = 12;
   // Whether the list of models is a find field and not a menu.
   const findsModel = (listed) => listed.length > OVER;
   // The models of listed that hold q (case ignored, any part of the name), the one that is q first: the first ROWS of
@@ -25,14 +25,17 @@
   // gives the focus back to the row that had it (refocus, panels/rules.js).
   function modelFind({ cli, listed, value, act, label, pick, type, leave = null }) {
     const h = S.ctx.h, box = h('span', 'rules-model-find'), find = h('input', 'field rules-field rules-price-search');
+    const clear = h('button', 'btn btn-quiet rules-model-clear', '×');
     const out = h('ul', 'rules-price-lines'), more = h('p', 'board-from rules-model-more'), note = h('p', 'board-from rules-model-note');
     box.setAttribute('role', 'group'); box.setAttribute('aria-label', label);
     find.type = 'text'; find.value = value; find.placeholder = `Find a ${cli} model`; find.dataset.act = `${act}-find`;
     find.setAttribute('aria-label', `${label}: find one, or type one in`);
+    clear.type = 'button'; clear.dataset.act = `${act}-clear`; clear.setAttribute('aria-label', 'Clear model filter');
     let first = null;
     const fill = () => {
       const q = find.value.trim(), { rows: shown, more: n, unlisted } = modelHits(listed, q);
       first = shown[0] || null;
+      clear.hidden = find.value === '';
       out.replaceChildren(...shown.map((m) => {
         const li = h('li', 'rules-price-line'), b = h('button', 'rules-price-linebtn');
         b.type = 'button'; b.dataset.act = `${act}-hit-${m}`; b.dataset.model = m;
@@ -48,13 +51,15 @@
       note.textContent = unlisted ? `${q} (not listed)` : '';
       note.hidden = !unlisted;
     };
+    clear.addEventListener('mousedown', (ev) => ev.preventDefault());
+    clear.addEventListener('click', () => { find.value = ''; S.ctx.focusInto(find); fill(); });
     find.addEventListener('input', () => { type(find.value); fill(); });
     find.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Enter') return;
       if (first) { ev.preventDefault(); pick(first); } else if (leave) leave();
     });
     if (leave) box.addEventListener('focusout', (ev) => { if (!box.contains(ev.relatedTarget)) leave(); });
-    box.append(find, out, more, note);
+    box.append(find, clear, out, more, note);
     fill();
     return box;
   }

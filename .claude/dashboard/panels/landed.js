@@ -133,7 +133,7 @@ window.DASH_APP.panel({
         FILING.set(keyOf(c), { busy: true, said: 'Asking the build machine…' }); ctx.redraw();
         ctx.post('control', { action: 'card-issue', args: [c.card], repo: c.repo })
           .then((r) => r.text().then((t) => done(r.ok, String(t).trim() || `the build machine answered ${r.status}`)),
-            () => done(false, 'the build machine did not answer. Make sure that it is on. Then try again'));
+            () => done(false, window.DASH_APP.NO_ANSWER));
       });
       box.append(b);
       if (f && f.said) box.append(h('span', 'board-from', f.said));

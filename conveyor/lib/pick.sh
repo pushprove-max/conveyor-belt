@@ -871,7 +871,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   local batch
   batch=$(jq -r 'join(" ")' <<<"$q") || return 0
   if [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$ans"; return 0; }
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$(ovlhistory "$all" "$q" "$belt" "$qc" "$bc")") || { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$ans"; return 0; }
   for n in $batch; do OVL_SEEN[$n $bk]=" $batch "; done
   for n in "${nq[@]}"; do OVL_SEEN[c:$n $bk]=1; done
   ovlrel "$o" "$bk" "$q"
@@ -927,6 +927,8 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
   s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model && modelsallowed a \
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   [ -n "${ASKSEAT:-}" ] || model=$(jq -r --arg g "$agent" --arg m "$model" "$OKMODELS"'okmodels("builder")[$g] // [] | last // $m' <<<"$a") || model=''
+  # Record the model askmodel() chose so callers that log usage (overlapcall(), splitcall(), pickcall()) do not repeat this rule.
+  printf '%s\n' "$model" > "$d/model"
   case $agent in
     claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudebare "$d" || { echo "no settings file for the call"; return 1; } # CLAUDE_ARGS (lib/control.sh)
       [ -z "${6:-}" ] || [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || { js=(--json-schema "$6"); so=true; }

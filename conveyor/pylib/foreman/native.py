@@ -108,36 +108,31 @@ def _arm(lease, drain):
           "IsDaemon: true, WaitMsBeforeAsync: 500. Leave it running in the background.")
 
 
+def _unsettled(consumer):
+    files = consumer.get("files")
+    if not delivery.valid(files):
+        return False
+    return any(not (p := Path(common.PENDING, name)).is_symlink() and p.is_file() for name in files)
+
+
 def _dispatch(event, lease, consumer, arm):
     if event == "tick":
         # A wait that returned files still needs the tool response to acknowledge them.
-        files = consumer.get("files")
-        waiting = delivery.valid(files) and any(Path(common.PENDING, name).is_file() for name in files)
-        print("armed" if lease["state"] == "ACTIVE" or waiting else "missing")
+        print("armed" if lease["state"] == "ACTIVE" or _unsettled(consumer) else "missing")
         return
     if arm:
         _arm(lease, event == "PreInvocation")
 
 
-def _hook(event, sid, prompt, tool=None):
-    if common.marked() != sid or common.terminal(sid):
-        return 1 if event == "tick" else 0
-    lease = current(sid)
-    if not lease:
-        if event == "tick":
-            return 1
-        lease = begin(sid)
-    before = lease.copy()
-    now = int(time.time())
-    consumer = _status(lease, now)
-    if tool:
-        _ack(lease, consumer, tool)
-    lease = _activity(lease, prompt, now)
-    state = lease["state"]
-    settled = state == "DEGRADED" and event in ("PreInvocation", "Stop") and _settle_delivered(lease, consumer)
-    if settled or (event == "PostToolUse" and state != "EXPIRED"):
-        lease["activity"] = now
-    cid = _consumer_id(consumer)
+def _skip_reactive(event, lease, consumer, cid):
+    if lease["state"] != "DEGRADED":
+        return True
+    if _unsettled(consumer):
+        return False
+    return not (event == "Stop" and cid is not None and cid != lease.get("repaired_consumer"))
+
+
+def _update_repair(event, lease, state, settled, cid):
     if lease.get("repaired") and (
         state == "ACTIVE" or settled or (cid is not None and cid != lease.get("repaired_consumer"))
     ):
@@ -147,6 +142,32 @@ def _hook(event, sid, prompt, tool=None):
     if arm and event == "Stop":
         lease["repaired"] = True
         lease["repaired_consumer"] = cid
+    return arm
+
+
+def _hook(event, sid, prompt, tool=None, reactive=False):
+    if common.marked() != sid or common.terminal(sid):
+        return int(event == "tick")
+    lease = current(sid)
+    if not lease:
+        if event == "tick" or reactive:
+            return int(event == "tick")
+        lease = begin(sid)
+    before = lease.copy()
+    now = int(time.time())
+    consumer = _status(lease, now)
+    if tool:
+        _ack(lease, consumer, tool)
+    if not reactive:
+        lease = _activity(lease, prompt, now)
+    state = lease["state"]
+    cid = _consumer_id(consumer)
+    if reactive and _skip_reactive(event, lease, consumer, cid):
+        return int(state == "EXPIRED")
+    settled = state == "DEGRADED" and event in ("PreInvocation", "Stop") and _settle_delivered(lease, consumer)
+    if settled or (event == "PostToolUse" and state != "EXPIRED"):
+        lease["activity"] = now
+    arm = _update_repair(event, lease, state, settled, cid)
     if before != lease:
         _save("delivery.json", lease)
     _dispatch(event, lease, consumer, arm)
@@ -205,9 +226,10 @@ def run(event, sid):
             finally:
                 os.close(fd)
         data = json.load(sys.stdin) if event in ("PreInvocation", "PostToolUse") else {}
-        prompt = data.get("prompt") if event == "PreInvocation" else ""
+        reactive = event in ("PreInvocation", "Stop") and os.environ.get("CONVEYOR_FOREMAN_REACTIVE") == "1"
+        prompt = data.get("prompt") if event == "PreInvocation" and not reactive else ""
         return common.locked(_hook, event, sid, prompt if isinstance(prompt, str) and prompt.strip() else "",
-                             data if event == "PostToolUse" else None)
+                             data if event == "PostToolUse" else None, reactive)
     except (OSError, ValueError, step.Pause) as exc:
         print(f"foreman wait: {exc}", file=sys.stderr)
         return 1

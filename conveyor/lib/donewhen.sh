@@ -104,7 +104,8 @@ trailerview() { # <worktree>
 # has a bullet per item; the session's reply ends with its own `## Done when` section, a line `D<n> met: <evidence>`
 # or `D<n> not met: <why>` per item (card-core.md); a bracketed tag, as [uncertain: <why>] or [likely], may stand before
 # the colon as well as after it, and the line, tag and all, is what the review sees. Each item needs its line; a met line needs evidence that is not
-# empty, none, n/a or tbd. A file it names (a path with a folder and an extension, a bare file name with an
+# empty, none, n/a, tbd or a standalone placeholder phrase (pending, not verified, unverified, should work, should pass,
+# looks right, looks correct, seems to work, to be verified, will verify). A file it names (a path with a folder and an extension, a bare file name with an
 # extension, as missing.c or x.c, but not e.g. or i.e., or any name with a :line after it that has a folder, an
 # extension or a capital first letter, as src/Makefile:1 or missing.c:1; a pytest ::case after a path is dropped) that
 # is not in the worktree (a bare name may
@@ -153,6 +154,13 @@ DWITEMS="$DWINLINE$DWSECT$DWLINE$DWFULLSUITE"'def dwtexts: (.body // "") as $b
 DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; "") | capture("^(?<p>.*?)(?<l>:[0-9]+(-[0-9]+)?)?[.,:;]*$")
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
+  def dwplaceholder:
+    gsub("^[\\s`*_]+|[\\s`*_.]+$"; "")
+    | ascii_downcase
+    | sub("^\\[(?:likely|uncertain)\\]\\s*"; "")
+    | gsub("^[\\s`*_~([{\"\u0027–—…-]+|[\\s`*_~.)\\]}\"\u0027!?,;:–—…-]+$"; "")
+    | gsub("\\s+"; " ")
+    | test("^(?:(?:none|n/a|tbd|pending|not verified|unverified|should work|should pass|looks right|looks correct|seems to work|to be verified|will verify)[^a-z]*)?$");
   (.body // "") as $b | dwtexts as $texts | ($texts | length) as $items
   | select($items > 0) | ($texts | dwaccepted($b)) as $accepted | ($texts | dwfullsuite) as $owned
   | (($texts | dwgone($b)) + $accepted + $owned | unique) as $gone
@@ -165,7 +173,7 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
         elif $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
         elif $x.k == "not met" then {n: $n, why: "D\($n) was reported not met: \($x.e)"}
-        elif ($x.e | gsub("^[\\s`*_]+|[\\s`*_.]+$"; "") | ascii_downcase | IN("", "none", "n/a", "tbd")) then {n: $n, why: "D\($n): met, with no evidence"}
+        elif ($x.e | dwplaceholder) then {n: $n, why: "D\($n): met, with no evidence"}
         else {n: $n, met: true, paths: [refs($x.e)[] | select((.p | test("/") and test("\\.[A-Za-z][A-Za-z0-9]*$"))
             or (.p | test("^[A-Za-z0-9_][A-Za-z0-9_.-]*\\.[A-Za-z][A-Za-z0-9]*$") and (ascii_downcase | IN("e.g", "i.e") | not)) or (.l != null and (.p | test("/|\\.[A-Za-z]|^[A-Z]"))))
             | .p | select(test("://|^[$]") | not)] | unique} end] as $c

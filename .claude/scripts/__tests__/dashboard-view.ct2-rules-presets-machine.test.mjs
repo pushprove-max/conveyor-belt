@@ -59,6 +59,33 @@ test('Find a preset: a key typed clips the Presets panel alone', () => {
   assert.deepEqual([...clipped], ['panel-rules-presets-body']);
 });
 
+// Bug it catches (#3710): Projects and Foremen offered no deep link to /terminal?open=foreman&repo=<repo>, or linked
+// a grouped Foreman to a secondary project instead of its first project.
+test('Projects and Foremen link Open Foreman to /terminal?open=foreman&repo=<repo>', () => {
+  const d = full();
+  d.panels.machine.data.repos = ['api', 'web'];
+  d.panels.machine.data.projects = [
+    { ...d.panels.machine.data.projects[0], repo: 'api' },
+    { ...d.panels.machine.data.projects[0], repo: 'web' },
+  ];
+  d.panels.machine.data.foremen = [
+    { projects: ['api', 'web'], group: true, held: false, waiting: [] },
+  ];
+  const w = v2({ query: '?tab=overview&view=projects' });
+  deliver(w, d);
+  const p = panel(w, 'machine');
+  const apiLink = p.querySelector('.project[data-project="api"] a[data-act="open-foreman"]');
+  const webLink = p.querySelector('.project[data-project="web"] a[data-act="open-foreman"]');
+  const fmLink = p.querySelector('.foremen > li[data-projects="api web"] a[data-act="open-foreman"]');
+  assert.ok(apiLink && webLink && fmLink, 'expected Open Foreman links on both projects and the Foreman row');
+  assert.equal(apiLink.textContent, 'Open Foreman');
+  assert.equal(apiLink.getAttribute('href'), '/terminal?open=foreman&repo=api');
+  assert.equal(webLink.getAttribute('href'), '/terminal?open=foreman&repo=web');
+  assert.equal(fmLink.getAttribute('href'), '/terminal?open=foreman&repo=api');
+  assert.equal(apiLink.target, '_blank');
+  assert.equal(apiLink.rel, 'noopener');
+});
+
 // Self-heals entry h71d21e472ce6. Bug it catches: apSpend() (panels/machine.js) passed d.todayUsd instead of
 // d.todayExact to meterOver(), so with $450 exact and $1 estimated ($451 total), saving a new limit of $501 (pause
 // mark $450.90) kept the warning colour on .allp-meter though the engine counts the exact $450 alone.

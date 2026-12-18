@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+// Unit tests for pure /terminal UI helpers (terminal-ui.js, window.DASH_TERM_UI, #3709).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
+
+function loadUi() {
+  const window = {};
+  new Function('window', SRC)(window);
+  return window.DASH_TERM_UI;
+}
+
+// Bug it catches (#3709): Send key mapped a chord to wrong control bytes or accepted prototype properties.
+test('controlBytesForKey maps the 8 Send key chords and rejects unknown or prototype keys', () => {
+  const ui = loadUi();
+  assert.deepEqual(ui.SEND_KEYS.map((k) => k.label), [
+    'Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+C', 'Ctrl+D', 'Ctrl+L', 'Ctrl+Z', 'Esc',
+  ]);
+  assert.equal(ui.controlBytesForKey('Ctrl+W'), '\x17');
+  assert.equal(ui.controlBytesForKey('Ctrl+T'), '\x14');
+  assert.equal(ui.controlBytesForKey('Ctrl+N'), '\x0e');
+  assert.equal(ui.controlBytesForKey('Ctrl+C'), '\x03');
+  assert.equal(ui.controlBytesForKey('Ctrl+D'), '\x04');
+  assert.equal(ui.controlBytesForKey('Ctrl+L'), '\x0c');
+  assert.equal(ui.controlBytesForKey('Ctrl+Z'), '\x1a');
+  assert.equal(ui.controlBytesForKey('Esc'), '\x1b');
+  assert.equal(ui.controlBytesForKey('Ctrl+Q'), null);
+  assert.equal(ui.controlBytesForKey('toString'), null);
+  assert.equal(ui.controlBytesForKey('__proto__'), null);
+});
+
+// Bug it catches (#3709): CR/CRLF pastes slipped past multiline guard or miscounted trailing newlines.
+test('splitPasteLines detects CR/LF/CRLF breaks and strips only one trailing empty line from count', () => {
+  const ui = loadUi();
+  assert.deepEqual(ui.splitPasteLines(''), { text: '', lineCount: 0, isMultiline: false });
+  assert.deepEqual(ui.splitPasteLines('ls -la'), { text: 'ls -la', lineCount: 1, isMultiline: false });
+  assert.deepEqual(ui.splitPasteLines('a\r\nb\r\nc'), { text: 'a\r\nb\r\nc', lineCount: 3, isMultiline: true });
+  assert.deepEqual(ui.splitPasteLines('a\rb'), { text: 'a\rb', lineCount: 2, isMultiline: true });
+  assert.deepEqual(ui.splitPasteLines('echo hi\n'), { text: 'echo hi\n', lineCount: 1, isMultiline: true });
+  assert.equal(ui.pasteHeading(1, 'Foreman · api'), 'Send 1 line to Foreman · api?');
+  assert.equal(ui.pasteHeading(4, 'Foreman · api'), 'Send 4 lines to Foreman · api?');
+  assert.equal(ui.endHeading('Foreman · api'), 'End Foreman · api?');
+});
+
+// Bug it catches (#3709): History filter threw on regex metacharacters, dropped case, or broke empty inputs.
+test('filterHistoryLines handles empty input, case-insensitive substrings, multiple matches, and metacharacters', () => {
+  const ui = loadUi();
+  assert.deepEqual(ui.filterHistoryLines([], 'foo'), []);
+  assert.deepEqual(ui.filterHistoryLines(null, 'foo'), []);
+  assert.deepEqual(ui.filterHistoryLines(['one', 'two'], '   '), [
+    { text: 'one', parts: [{ text: 'one', match: false }] },
+    { text: 'two', parts: [{ text: 'two', match: false }] },
+  ]);
+  assert.deepEqual(ui.filterHistoryLines(['Foo foo bar', 'baz'], 'FOO'), [
+    {
+      text: 'Foo foo bar',
+      parts: [
+        { text: 'Foo', match: true },
+        { text: ' ', match: false },
+        { text: 'foo', match: true },
+        { text: ' bar', match: false },
+      ],
+    },
+  ]);
+  assert.deepEqual(ui.filterHistoryLines(['check (a+b).* here', 'plain'], '(a+b).*'), [
+    {
+      text: 'check (a+b).* here',
+      parts: [
+        { text: 'check ', match: false },
+        { text: '(a+b).*', match: true },
+        { text: ' here', match: false },
+      ],
+    },
+  ]);
+});
+
+// Bug it catches (#3709): Disconnected/takeover banner state showed Reconnect while locked or wrong title.
+test('bannerKindForStatus and formatHistoryTitle match lock state and line limits', () => {
+  const ui = loadUi();
+  assert.deepEqual(ui.bannerKindForStatus('disconnected', true), {
+    kind: 'disconnected',
+    showReconnect: true,
+    showUnlock: false,
+  });
+  assert.deepEqual(ui.bannerKindForStatus('disconnected', false), {
+    kind: 'disconnected',
+    showReconnect: false,
+    showUnlock: true,
+  });
+  assert.deepEqual(ui.bannerKindForStatus('taken-over', true), {
+    kind: 'takeover',
+    showReconnect: false,
+    showUnlock: false,
+  });
+  assert.equal(ui.bannerKindForStatus('connected', true), null);
+  assert.equal(ui.formatHistoryTitle(2000), 'History · Last 2,000 lines');
+  assert.equal(ui.formatHistoryTitle(10000), 'History · Last 10,000 lines');
+});
+
+// Bug it catches (#3714): touch keys mapped to wrong ANSI bytes, Ctrl mapping accepted non-ASCII or prototype keys,
+// or split/phone viewport thresholds drifted from 1100px / 700px.
+test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair enforce layout and ANSI contracts', () => {
+  const ui = loadUi();
+  assert.equal(ui.SPLIT_MIN_WIDTH, 1100);
+  assert.equal(ui.PHONE_MAX_WIDTH, 700);
+  assert.equal(ui.isSplitViewport(1100), true);
+  assert.equal(ui.isSplitViewport(1099), false);
+  assert.equal(ui.isPhoneViewport(700), true);
+  assert.equal(ui.isPhoneViewport(701), false);
+  assert.equal(ui.touchBytesForKey('Esc'), '\x1b');
+  assert.equal(ui.touchBytesForKey('Tab'), '\t');
+  assert.equal(ui.touchBytesForKey('Up'), '\x1b[A');
+  assert.equal(ui.touchBytesForKey('Down'), '\x1b[B');
+  assert.equal(ui.touchBytesForKey('Left'), '\x1b[D');
+  assert.equal(ui.touchBytesForKey('Right'), '\x1b[C');
+  assert.equal(ui.touchBytesForKey('Ctrl'), null);
+  assert.equal(ui.touchBytesForKey('toString'), null);
+  assert.equal(ui.ctrlByteForChar('c'), '\x03');
+  assert.equal(ui.ctrlByteForChar('C'), '\x03');
+  assert.equal(ui.ctrlByteForChar('['), '\x1b');
+  assert.equal(ui.ctrlByteForChar('?'), '\x7f');
+  assert.equal(ui.ctrlByteForChar('1'), null);
+  assert.equal(ui.ctrlByteForChar('cd'), null);
+  assert.equal(ui.pickSplitPair([{ id: 'a' }], 'a'), null);
+  assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'b'), ['b', 'a']);
+  assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'missing'), ['a', 'b']);
+});
+
+// Bug it catches (#3714 F3): Split pane headers displayed raw session.kind ids instead of mapped CLI labels,
+// or leaked Object.prototype properties on unexpected cli/kind values.
+test('sessionCliLabel maps known cli and kind values to display labels and guards prototype keys', () => {
+  const ui = loadUi();
+  assert.equal(ui.sessionCliLabel({ id: 's-1', kind: 'foreman', cli: 'claude' }), 'Claude Code');
+  assert.equal(ui.sessionCliLabel({ id: 's-2', kind: 'foreman', cli: 'codex' }), 'Codex');
+  assert.equal(ui.sessionCliLabel({ id: 's-3', kind: 'foreman', cli: 'opencode' }), 'OpenCode');
+  assert.equal(ui.sessionCliLabel({ id: 's-4', kind: 'foreman', cli: 'antigravity' }), 'Antigravity');
+  assert.equal(ui.sessionCliLabel({ id: 's-5', kind: 'shell-local' }), 'Login shell');
+  assert.equal(ui.sessionCliLabel({ id: 's-6', kind: 'foreman' }), 'foreman');
+  assert.equal(ui.sessionCliLabel({ id: 's-7', kind: 'foreman', cli: 'custom-cli' }), 'custom-cli');
+  assert.equal(ui.sessionCliLabel({ id: 's-8', kind: 'foreman', cli: 'toString' }), 'toString');
+  assert.equal(ui.sessionCliLabel({ id: 's-9', kind: 'foreman', cli: '__proto__' }), '__proto__');
+  assert.equal(ui.sessionCliLabel(null), 'Login shell');
+});

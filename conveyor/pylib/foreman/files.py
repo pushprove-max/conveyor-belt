@@ -3,14 +3,17 @@
 import json
 import os
 import re
-import secrets
-import stat
 import subprocess
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
-from ..nofollow import SECRET_EXTS, SECRET_PARTS
+from ..nofollow import (
+    SECRET_EXTS,
+    SECRET_PARTS,
+    open_regular,
+    replace_atomic,
+)
+from ..nofollow import directory as _directory
 from ..tables import flushed
 from . import client, common, picker, step
 
@@ -24,28 +27,8 @@ PRIVATE = re.compile(r"(?i)(?:password|credential|api[_-]?key|token|secret)['\"]
                      r"\b(?:bearer\s+\S+|gh[pousr]_|github_pat_|sk-[\w-]{12,})|://[^/ ]+@")
 
 
-@contextmanager
-def _directory(path):
-    if not os.path.isabs(path) or ".." in Path(path).parts:
-        raise ValueError
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for part in Path(path).parts[1:]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        yield fd
-    finally:
-        os.close(fd)
-
-
 def _open(fd, name):
-    f = os.fdopen(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd), "rb")
-    info = os.fstat(f.fileno())
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        f.close()
-        raise ValueError
-    return f
+    return os.fdopen(open_regular(fd, name, label="evidence file"), "rb")
 
 
 def _wait(path):
@@ -102,7 +85,7 @@ def read(history, value):
         suffix = Path(name).suffix.lower()
         if length > (IMAGE_LIMIT if suffix in IMAGES else LIMIT):
             return "Check the evidence path and byte range."
-        with _directory(os.path.join(folder, directory)) as fd, _open(fd, name) as f:
+        with _directory(folder, directory) as fd, _open(fd, name) as f:
             size = os.fstat(f.fileno()).st_size
             history._put("read", {"root": root, "path": path, "size": size, "utc": int(time.time())})
             if root == "procedures":
@@ -173,20 +156,7 @@ def _citations(fd, path, before, changed, current):
 
 
 def _replace(fd, path, body):
-    tmp = ".edit-" + secrets.token_hex(12)
-    out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
-    try:
-        with os.fdopen(out, "wb") as f:
-            f.write(body.encode())
-            f.flush()
-            flushed(out)
-        os.replace(tmp, path, src_dir_fd=fd, dst_dir_fd=fd)
-        flushed(fd)
-    finally:
-        try:
-            os.unlink(tmp, dir_fd=fd)
-        except FileNotFoundError:
-            pass
+    replace_atomic(fd, path, body.encode(), sync=flushed, prefix=".edit-", label="note file")
 
 
 def edit(value):

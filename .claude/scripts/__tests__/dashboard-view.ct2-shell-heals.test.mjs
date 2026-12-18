@@ -3,7 +3,7 @@
 // fails and a draw that changes nothing: what the sub-view ribbon, Menu, the Action Dock and the Tests panel show.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { cssAt, full, next, tick, cases, panel, iso, settle, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, full, next, tick, cases, panel, iso, settle, deliver, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -25,9 +25,130 @@ test('Open Pulse on desktop opens /pulse without replacing the full Board', () =
   const w = v2({ width: 1381 });
   w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1381);
   const link = $(w, '#customize-open + a[aria-label="Open Pulse"]');
-  assert.equal(link.nextElementSibling.id, 'btn-keys');
+  assert.equal(link.nextElementSibling.id, 'btn-terminal');
+  assert.equal(link.nextElementSibling.nextElementSibling.id, 'btn-keys');
   assert.notEqual(w.getComputedStyle(link).display, 'none');
   checkPulse(w, link);
+});
+
+// Bug it catches (#3710): Terminal utility link showed while terminals mode was off, or failed to show the active
+// running session count when enabled and unlocked (or leaked a count while locked).
+test('Terminal link hides when mode is off and shows running session count when enabled', async () => {
+  const wOff = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wOff, '#btn-terminal').hidden, true);
+  assert.equal($(wOff, '#btn-terminal').getAttribute('href'), '/terminal');
+
+  const wLocked = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wLocked, '#btn-terminal').hidden, false);
+  assert.equal($(wLocked, '#term-count').hidden, true);
+  assert.equal($(wLocked, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals');
+
+  const wOn = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wOn, '#btn-terminal').hidden, false);
+  assert.equal($(wOn, '#term-count').hidden, false);
+  assert.equal($(wOn, '#term-count').textContent, '2');
+  assert.equal($(wOn, '#btn-terminal').classList.contains('has-count'), true);
+  assert.equal($(wOn, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals (2 running)');
+
+  // Bug it catches (E5): returning to the Board tab never re-read /api/terms, so the badge stayed at 2.
+  $(wOn, '#btn-mobile-menu').click();
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').hidden, false);
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (2)');
+  wOn.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: true, sessions: [{ id: 'ct-1' }] }) };
+  wOn.dispatchEvent(new wOn.Event('focus'));
+  await settle();
+  await settle();
+  assert.equal($(wOn, '#term-count').textContent, '1');
+  assert.equal($(wOn, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals (1 running)');
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (1)');
+});
+
+// Bug it catches (E6): at 1380px or less, #btn-terminal collapsed with util-collapse while Menu had no Terminal entry.
+test('Terminal link appears in narrow Menu when enabled and stays hidden when mode is off', async () => {
+  const wOff = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
+  await settle();
+  await settle();
+  $(wOff, '#btn-mobile-menu').click();
+  assert.equal($(wOff, '#menu-pop a[href="/terminal"]').hidden, true);
+
+  const wOn = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  wOn.document.head.appendChild(wOn.document.createElement('style')).textContent = cssAt(1380);
+  await settle();
+  await settle();
+  assert.equal(wOn.getComputedStyle($(wOn, '#btn-terminal')).display, 'none');
+  $(wOn, '#btn-mobile-menu').click();
+  const link = $(wOn, '#menu-pop a[href="/terminal"]');
+  assert.equal(link.hidden, false);
+  assert.equal(link.textContent, 'Terminal (2)');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener');
+});
+
+// Bug it catches (#3711, #3712): Lanes panel showed Open in Terminal while terminals were off, on absent Fast or
+// Research lanes, or on No-lanes cards; or failed to redraw when /api/terms toggled terminals on/off.
+test('Lanes panel shows Open in Terminal link only for present Fast and Research lanes when terminals are enabled', async () => {
+  const data = full();
+  data.panels.lanes.data = {
+    cardsError: null,
+    records: [
+      {
+        repo: 'api',
+        fast: { present: true, branch: 'fast-lane', ahead: 1, dirty: 0, landing: { state: 'none' } },
+        research: { present: true, branch: 'research', ahead: 0, dirty: 0, run: null },
+      },
+      {
+        repo: 'web',
+        fast: { present: false, branch: null, ahead: null, dirty: null, landing: null },
+        research: { present: false, branch: null, ahead: null, dirty: null, run: null },
+      },
+      { repo: 'docs', fast: null, research: null },
+    ],
+  };
+  const w = v2({
+    query: '?tab=overview&view=lanes',
+    open: ['lanes'],
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };',
+  });
+  deliver(w, data);
+  await settle();
+  await settle();
+  const lanes = () => panel(w, 'lanes');
+  assert.equal(lanes().querySelectorAll('a[data-act="open-fast-lane"]').length, 0);
+  assert.equal(lanes().querySelectorAll('a[data-act="open-research-lane"]').length, 0);
+
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: false }) };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  await settle();
+  const fastLinks = lanes().querySelectorAll('a[data-act="open-fast-lane"]');
+  assert.equal(fastLinks.length, 1);
+  assert.equal(fastLinks[0].textContent, 'Open in Terminal');
+  assert.equal(fastLinks[0].getAttribute('href'), '/terminal?open=lane-fast&repo=api');
+  assert.equal(fastLinks[0].target, '_blank');
+  assert.equal(fastLinks[0].rel, 'noopener');
+  const researchLinks = lanes().querySelectorAll('a[data-act="open-research-lane"]');
+  assert.equal(researchLinks.length, 1);
+  assert.equal(researchLinks[0].textContent, 'Open in Terminal');
+  assert.equal(researchLinks[0].getAttribute('href'), '/terminal?open=lane-research&repo=api');
+  assert.equal(researchLinks[0].target, '_blank');
+  assert.equal(researchLinks[0].rel, 'noopener');
+  assert.equal(lanes().querySelector('[data-key="web:Fast lane"] a[data-act="open-fast-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="web:Research lane"] a[data-act="open-research-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="docs:none"] a[data-act="open-fast-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="docs:none"] a[data-act="open-research-lane"]'), null);
+
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'off', enrolled: false, unlocked: false }) };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  await settle();
+  assert.equal(lanes().querySelectorAll('a[data-act="open-fast-lane"]').length, 0);
+  assert.equal(lanes().querySelectorAll('a[data-act="open-research-lane"]').length, 0);
 });
 
 test('Open Pulse in the narrow Menu opens /pulse without a duplicate shortcut or replacing the Board', () => {

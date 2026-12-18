@@ -33,6 +33,7 @@ assemble = importlib.import_module("pylib.snapshot.assemble")
 facts = importlib.import_module("pylib.snapshot.facts")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 metrics = importlib.import_module("pylib.snapshot.metrics")
+snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
 timerates = importlib.import_module("pylib.snapshot.timerates")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc, write, gitdo = jqv.enc, snapfix.write, snapfix.gitdo
@@ -357,6 +358,11 @@ class Same(unittest.TestCase):
             with self.subTest(arg=bad), self.assertRaisesRegex(facts.Refused, f"^pylib.snapshot: quiet is not 1 or empty: quiet={bad}$"):
                 facts.parse([*base, f"quiet={bad}"])
         self.assertEqual([facts.parse([*base, f"quiet={v}"])["quiet"] for v in ("1", "")], ["1", ""])
+
+    def test_snapdefs_reuses_metrics_runsof(self):
+        """Bug caught: snapdefs.py kept its own copy of runsof() instead of importing metrics.runsof(), so a change
+        to run splitting in metrics.py would make Snap.runsOf drift from metrics.py's per-card run sums."""
+        self.assertIs(snapdefs.runsof, metrics.runsof)
 
 
 if __name__ == "__main__":

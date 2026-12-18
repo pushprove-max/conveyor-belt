@@ -52,7 +52,7 @@ const saidOf = (r) => r.text().then((t) => String(t).trim(), () => '').then((t) 
   taken: r.ok || (r.status >= 500 && /ruling NOT logged$/.test(t)) }));
 // POST /control <body>, read by saidOf.
 const controlSaid = (ctx, body) => ctx.post('control', body).then(saidOf,
-  () => ({ ok: false, taken: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
+  () => ({ ok: false, taken: false, said: window.DASH_APP.NO_ANSWER }));
 window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send through it too (panels/belt.js cardActs)
 // The step a blocked card's next-step line names, by its kind of block (docs/board.md, Needs you), read from the first line
 // of its reason: the rest of it is a review finding or test output, which can hold any words. A review, test or
@@ -748,7 +748,7 @@ window.DASH_APP.panel({
           if (taken) ctx.keep('draft', draftOf(x), '');
           if (ok) return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' };
           return { ok: false, msg: status >= 500 ? said : `Not recorded: ${said}` };
-        }), () => ({ ok: false, msg: 'Not recorded: the build machine did not answer. Make sure that it is on. Then try again.' }))
+        }), () => ({ ok: false, msg: `Not recorded: ${window.DASH_APP.NO_ANSWER}.` }))
         .then(({ ok, msg }) => {
           if (!ok) lock(false);
           if (ok && note.closest('.triage')) note.replaceChildren(ctx.chip('Handled', 'ok'));

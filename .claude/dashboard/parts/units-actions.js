@@ -193,6 +193,13 @@
     for (const c of v.needs) out.append(line('stack accent-' + c.tone,
       line('inline compact', dim(v.groups.length > 1 ? c.repo : ''), label(c), title(c)), cardButtons(c, false)));
   }
+  function boardLink(link) {
+    if (window.self !== window.top) {
+      link.target = '_blank';
+      link.rel = 'noopener';
+    }
+    return link;
+  }
   function pushTests(out, v, act) {
     const { repo, board, release } = v;
     out.append(band('Push & tests · ' + repo));
@@ -216,7 +223,7 @@
     const notes = release?.drafts?.filter(v => VERSION.test(v) && !notAbove(v, release.tag))
       .reduce((a, v) => a && notAbove(v, 'v' + a) ? a : v, '');
     if (notes) {
-      const link = h('a', '', 'Edit on Board ↗');
+      const link = boardLink(h('a', '', 'Edit on Board ↗'));
       link.href = '/index.html?' + new URLSearchParams({ notesOf: repo, notes }) + '#release-notes';
       out.append(line('row', part('grow', 'Release notes ' + notes), link));
     }
@@ -361,5 +368,5 @@
     }
     box.append(cardButtons(c, true));
   }
-  Object.assign(window.UNITS, { actions, controls, cardBody });
+  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody });
 })();

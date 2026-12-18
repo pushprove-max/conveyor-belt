@@ -398,6 +398,13 @@ entry has, while the parent is still open. The check reads two queued issues tog
 side. If you hold an issue that the check read, or `control order` moves an issue ahead of them, and the pick would start an issue that the check did not read, that
 turn starts no card. The next turn checks the queue again.
 
+The same-file check also writes one log-only line per judged batch to `overlap.jsonl` in the state folder. Its prompt
+includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
+the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
+(`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
+These verdicts do not change scheduling. When the check refuses an outcome line, the loop's log shows
+`conveyor: overlap outcome line <n> refused (<reason>): <text>`, and the `NONE` or `DEPENDS` result still stands.
+
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
 push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
@@ -418,8 +425,8 @@ month of the card's last line. A landed card also gets one line in `landed.tsv` 
 issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
-card's test runs. The same run moves each line of `turns.jsonl` that is more than 2 days old to
-`archive/turns-YYYY-MM.jsonl.gz`, for the month of the line.
+card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jsonl` that is more than 2 days old to
+`archive/turns-YYYY-MM.jsonl.gz` and `archive/overlap-YYYY-MM.jsonl.gz`, for the month of the line.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
@@ -778,7 +785,7 @@ judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot c
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
 `conveyor.sh control model opencode <provider>/<model> [effort]` (the provider and model as `opencode models` names them; one
 it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab, where a list of more
-than 20 models is a find field: type a part of the name, then click the model; the pack's `models.allowed.opencode`,
+than 50 models is a find field: type a part of the name, then click the model, or press × to clear the filter; the pack's `models.allowed.opencode`,
 as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 2.x,
 with `--standalone` and `--archived`, must be on PATH (`npm install -g @opencode/cli`; OpenCode 1.x is no longer
 supported: to upgrade, run that command, then `conveyor.sh doctor`) and signed in to the provider (`opencode auth login`). A step it
@@ -1115,7 +1122,9 @@ file's `lanes.research.worktree` (default: `<main checkout>-research`). If `lane
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
 prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
-effort, 1-hour prompt cache, shell and hooks.
+effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity>`
+prepares those settings, hooks and environment and runs the CLI directly when the worktree exists and `--cli` matches
+`lanes.research.cli`.
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each

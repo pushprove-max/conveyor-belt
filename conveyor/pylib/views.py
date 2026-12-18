@@ -6,8 +6,8 @@ for byte (jq -c, numbers as jq 1.7 and later keep them, and as jq 1.8 writes the
 Usage: python3 -S -m pylib.views <view> [<arg>...]    (the card lines on stdin; the engine runs it as pyview(),
        lib/records.sh, and the daemon serves it as its module views: pylib/daemon.py)
   steps                 the steps spent() prices (SPENTSTEPS, lib/records.sh): each seats, build, review, fix, rebase or whole
-                        line whole, and each warm, grown or fit line that holds a usage (a ping with none reached no
-                        model and costs nothing; a grown or fit line's is its judge call's, and one with unread in its
+                        line whole, and each warm, grown, fit or hiddenauthor line that holds a usage (a ping with none reached no
+                        model and costs nothing; a grown, fit or hiddenauthor line's is its call's, and one with unread in its
                         place is that call too, with no price); of a blocked line, its spent object, with the line's time first ({time} + spent);
                         and after each of those that holds a judge with sec, the judge call {step: "judge", model,
                         usage, tokens, time: the line's time, or of a review line the time of the card's judge line
@@ -38,7 +38,7 @@ from .cardruns import Memo, epoch
 from .jsontype import ABSENT
 
 SPEND = ("seats", "build", "review", "fix", "rebase", "whole")
-SPEND_UNREAD = ("grown", "fit")
+SPEND_UNREAD = ("grown", "fit", "hiddenauthor")
 SPEND_USAGE = ("warm", *SPEND_UNREAD)
 SPEND_JUDGE = "judge"
 

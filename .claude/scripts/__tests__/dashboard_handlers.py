@@ -20,6 +20,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import types
 
 try:
@@ -55,8 +56,10 @@ L2 = os.path.join(M, 'ledgers', 'widgetshop', 'decisions.jsonl')
 _ENV = dict(os.environ)
 os.environ.update(HOME=os.path.join(M, 'home'), XDG_CONFIG_HOME=os.path.join(M, 'config'), CONVEYOR_DASHBOARD_AUTH=AUTH,
                   CONVEYOR_MAIN=M, CONVEYOR_RULING_LOG=RULINGS, CONVEYOR_WORKSPACES=os.path.join(M, 'ws'),
-                  CONVEYOR_SCRATCH=os.path.join(M, 'scratch'), PATH=BIN + os.pathsep + os.environ.get('PATH', ''))
-for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CONVEYOR_FOREMAN', 'CLAUDE_CODE_SESSION_ID'):
+                  CONVEYOR_SCRATCH=os.path.join(M, 'scratch'), CONVEYOR_TERM_SOCKET_DIR=os.path.join(M, 'term-sock'),
+                  PATH=BIN + os.pathsep + os.environ.get('PATH', ''))
+for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CONVEYOR_FOREMAN', 'CLAUDE_CODE_SESSION_ID',
+           'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_CONFIG', 'CONVEYOR_TERM_TMUX_BIN'):
     os.environ.pop(_k, None)
 
 
@@ -200,6 +203,30 @@ def code_with(jar, code, headers=()):
     return call('POST', '/login', {'code': code}, page() + list(headers), None if headers else jar, jar)
 
 
+def enable_mfa(user, password=PW):
+    """Turn on TOTP MFA for user via the real /me mfa-setup and mfa-on routes; return (secret, jar, recovery)."""
+    r, jar = login(password=password, user=user)
+    assert r.status == 200, f'login failed for {user}: {r!r}'
+    as_user = as_of(jar)
+    setup = post('/me', {'action': 'mfa-setup', 'as': as_user}, jar)
+    assert setup.status == 200, f'mfa-setup failed: {setup!r}'
+    secret = setup.json()['secret']
+    step = int(time.time()) // 30
+    code = pyotp.TOTP(secret).generate_otp(step)
+    on = post('/me', {'action': 'mfa-on', 'code': code, 'as': as_user}, jar)
+    assert on.status == 200, f'mfa-on failed: {on!r}'
+    return secret, jar, on.json()['recovery']
+
+
+def next_totp(user, secret, now=None):
+    """Return a fresh (unused) TOTP code and matching timestamp for user's current totpStep."""
+    last = store()['users'][user].get('totpStep', -1)
+    base = int(time.time()) if now is None else int(now)
+    step = max(base // 30, last + 1)
+    t = step * 30 + 1
+    return pyotp.TOTP(secret).generate_otp(step), float(t)
+
+
 def quiet(fn, *a, **k):
     """A command-line action of the server, its printing kept from the test's output; its exit text, or None."""
     with contextlib.redirect_stdout(io.StringIO()):
@@ -252,6 +279,9 @@ def restart():
     ds.LOCKED[0] = 0.0
     ds.MFA_PENDING.clear()
     ds.STORE[:] = [None, None]
+    ds.TERM_GRANTS.clear()
+    ds.TERM_TICKETS.clear()
+    ds.TERM_POLICY_CACHE[:] = [None, None]
 
 
 def write(path, text, mode=None):

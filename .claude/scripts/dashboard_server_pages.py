@@ -171,6 +171,35 @@ def notes_script(engine, main, version, save):
                   f'elif git -C {q(main)} cat-file -e {doc} 2>/dev/null; then echo main; git -C {q(main)} show {doc}; else echo none; fi')
 
 
+def own_origin_ok(origin, host, server_port):
+    """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost or *.local on
+    server_port, stopping DNS rebinding): shared by JSON writes (own_page()) and WebSocket upgrades."""
+    if not isinstance(origin, str) or not isinstance(host, str) or not host or origin != 'https://' + host:
+        return False
+    if host.startswith('[') and host.endswith(']'):
+        name, port = host, '443'
+    else:
+        name, sep, port = host.rpartition(':')
+        if not sep:
+            name, port = host, '443'
+    if port != str(server_port):
+        return False
+    g = globals()
+    bracketed = name.startswith('[') and name.endswith(']')
+    bare = name[1:-1] if bracketed else name
+    try:
+        ip = g['ipaddress'].ip_address(bare)
+        return (ip.version == 6) if bracketed else (ip.version == 4)
+    except ValueError:
+        return (not bracketed and (bare == 'localhost'
+                                   or g['re'].fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', bare or '') is not None))
+
+
+TERMINAL_PATHS = frozenset({'/terminal', '/terminal/', '/terminal.html'})
+LOGIN_PATHS = frozenset({'/login', '/login.html'})
+PULSE_PATHS = frozenset({'/pulse', '/pulse/', '/pulse.html'})
+
+
 class Pages:
     """Handler's methods that serve the page's files and the login, and take POST /time, POST /open-at-start, the
     plugin notes, GET and POST /release-notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
@@ -200,6 +229,9 @@ class Pages:
         tag, self.tag = getattr(self, 'tag', None), None
         if tag:
             self.send_header('ETag', tag)
+        csp, self._csp = getattr(self, '_csp', None), None
+        if csp:
+            self.send_header('Content-Security-Policy', csp)
         super().end_headers()
 
     def resolve_dir(self, path):
@@ -329,9 +361,7 @@ class Pages:
         jar = own_cookies(self.headers.get('Cookie', ''))
         if 'pp_session' in jar:
             s = SESSIONS.get(sha(jar['pp_session']))
-            u = users.get(s['user']) if s else None
-            if u is not None and now < s['exp'] and s['epoch'] == u.get('epoch') and (
-                    s['device'] is None or (isinstance(devices_of(u).get(s['device']), dict) and device_ok(devices_of(u)[s['device']], now))):
+            if globals()['session_ok'](s, users, now):  # the auth part's
                 return s['user'] if s['device'] is None else used(s['user'], s['device'])
         if 'pp_device' in jar:
             h = sha(jar['pp_device'])
@@ -365,6 +395,10 @@ class Pages:
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
         asked = parse.urlsplit(self.path)
         path = asked.path
+        if path in TERMINAL_PATHS or path in LOGIN_PATHS:
+            self._csp = "frame-ancestors 'none'"
+        elif path in PULSE_PATHS:
+            self._csp = "frame-ancestors 'self'"
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
         if path == '/login' and self.authed() not in (None, LOCAL):
@@ -393,6 +427,8 @@ class Pages:
     def send_authed_head(self, asked, path):
         if path in ('/pulse', '/pulse/'):
             self.path = asked._replace(path='/pulse.html').geturl()
+        elif path in ('/terminal', '/terminal/'):
+            self.path = asked._replace(path='/terminal.html').geturl()
         if path in globals()['BUNDLE_ROUTES']:
             return globals()['serve_bundle'](self, path)
         if path in ('/', '/index.html'):
@@ -435,23 +471,16 @@ class Pages:
         self.end_headers()
         return body
 
+    def own_origin(self):
+        """Whether Origin, Host and port match this server's own page: shared by own_page() and WebSocket upgrades."""
+        return own_origin_ok(self.headers.get('Origin'), self.headers.get('Host', ''), self.server.server_address[1])
+
     def own_page(self):
         """Whether a write comes from this server's own page. A JSON content type makes a browser ask first (a
         preflight this server never answers), so another site's page cannot send it from the owner's browser; the Origin
         must be this page's; and the Host must be a name no other site can point here (DNS rebinding gives its
         page a matching Origin), on this server's port."""
-        host = self.headers.get('Host', '')
-        name, _, port = host.rpartition(':')
-        name = name[1:-1] if name.startswith('[') and name.endswith(']') else name
-        try:
-            ipaddress.ip_address(name)
-            literal = True
-        except ValueError:
-            literal = False
-        return (self.headers.get('Content-Type') == 'application/json'
-                and self.headers.get('Origin') == 'https://' + host
-                and port == str(self.server.server_address[1])
-                and (literal or name == 'localhost' or re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', name or '') is not None))
+        return self.headers.get('Content-Type') == 'application/json' and self.own_origin()
 
     def reply(self, code, text, headers=None):
         body = text.encode()
@@ -511,15 +540,13 @@ class Pages:
 
     def failed(self, text, now):
         """A failed password or code: counted toward the lockout (under LOGIN); the reply is 401 text."""
-        FAILS[:] = [t for t in FAILS if now - t < LOCK_WINDOW] + [now]
-        if len(FAILS) >= LOCK_AFTER:
-            LOCKED[0], FAILS[:] = now + LOCK_WINDOW, []
+        globals()['record_login_failure'](now)  # the auth part's
         return self.reply(401, text)
 
     def login_code(self, code):
         """The code step: the login the pp_mfa cookie names, if it has not expired, ends in a session when code is the
         user's TOTP code or one of their recovery codes (mfa_passes)."""
-        if not (isinstance(code, str) and 1 <= len(code) <= 40 and code.isprintable()):
+        if not globals()['mfa_code_ok'](code):  # the auth part's
             return self.send_error(400)
         jar = own_cookies(self.headers.get('Cookie', ''))
         key = sha(jar['pp_mfa']) if 'pp_mfa' in jar else None

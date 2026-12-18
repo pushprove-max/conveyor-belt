@@ -6,7 +6,8 @@
 # text file, a move or a glob past the guard; and a passed cp that writes through a symlink or a hard link at the
 # destination onto code, also one made after the hook approved the call.
 set -u
-HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
+SRC=$(cd "$(dirname "$0")/../../.." && pwd)
+HOOK=$SRC/conveyor/guards/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 EV=.claude/plans/x-evidence
 mkdir -p "$T/p/.conveyor" "$T/p/conveyor" "$T/p/$EV" "$T/state"
@@ -131,4 +132,100 @@ copied conveyor/x.png 'codex a.png'
 # F2 for Codex: a copy of a file onto itself is refused before the rm, so the image keeps its content.
 codex "cp $EV/a.png $EV/" 'same file' 'the copy onto itself fails as cp does'
 copied "$EV/a.png" 'codex a.png'
+
+# #3716: vendored static assets and license files copied into an existing physically resolved vendor/ folder pass with
+# the same symlink/hardlink-safe rewrite; non-vendor destinations, traversal/symlink escapes, and disallowed file types
+# stay blocked.
+VN=.claude/dashboard/vendor/pkg
+mkdir -p "$T/p/$VN" "$T/p/.claude/dashboard/myvendor" "$T/p/.claude/scripts" "$T/p/pkg" "$T/p/$VN/.codex"
+ln -s ../../../conveyor "$T/p/.claude/dashboard/vendor/out" # directory symlink inside vendor/ pointing outside vendor/
+printf '\x00asm\x01\x00\x00\x00' > "$T/p/pkg/ghostty-vt.wasm" # raw binary wasm payload
+for F in a.js b.mjs c.cjs d.css e.map f.woff g.woff2 h.ttf i.otf j.svg k.ico l.txt LICENSE LICENSE.MIT LICENCE NOTICE COPYING; do
+  echo "vendor $F" > "$T/p/pkg/$F"
+done
+for F in package.json settings.json a.sh a.py a.ts LICENSE.sh LICENSE.json; do
+  echo "bad $F" > "$T/p/pkg/$F"
+done
+ln -s ../../../../conveyor/conveyor.sh "$T/p/$VN/ghostty-vt.wasm" # file symlink onto code
+ln "$T/p/conveyor/conveyor.sh" "$T/p/$VN/a.js" # hard link onto code
+# Bug caught: vendor cp of binary .wasm, bundles, fonts, and license files into vendor/ used to block with write_block.
+check 0 "cp pkg/ghostty-vt.wasm pkg/a.js pkg/d.css pkg/g.woff2 pkg/LICENSE $VN/" \
+  'allowlisted vendor assets and LICENSE pass into an existing vendor/ folder'
+if [ -n "$OUT" ] && (cd "$T/p" && POSIXLY_CORRECT=1 bash -c "$OUT") 2> "$T/cperr" \
+  && [ "$(cat "$T/p/conveyor/conveyor.sh")" = code ] && [ ! -L "$T/p/$VN/ghostty-vt.wasm" ] \
+  && cmp -s "$T/p/pkg/ghostty-vt.wasm" "$T/p/$VN/ghostty-vt.wasm" \
+  && [ "$(cat "$T/p/$VN/a.js")" = 'vendor a.js' ] && [ "$(cat "$T/p/$VN/LICENSE")" = 'vendor LICENSE' ]; then
+  echo "ok   vendor cp preserved binary wasm bytes, wrote assets, and left code untouched"
+else
+  echo "FAIL vendor cp rewrite failed or corrupted code/bytes: $OUT$(said)"; sed 's/^/     /' "$T/cperr"; FAIL=1
+fi
+# Bug caught: single-extension vendor glob, -t flag, and license variants in vendor/ failed allowlist matching.
+check 0 "cp -t $VN pkg/*.wasm pkg/b.mjs pkg/c.cjs pkg/e.map pkg/f.woff pkg/h.ttf pkg/i.otf pkg/j.svg pkg/k.ico pkg/l.txt pkg/LICENSE.MIT pkg/LICENCE pkg/NOTICE pkg/COPYING" \
+  'vendor single-extension glob, -t target, and remaining allowlisted extensions/licenses pass'
+ran_safe "$VN/LICENSE.MIT" 'vendor LICENSE.MIT'
+# Bug caught: single-file target inside vendor/ replacing a symlink onto code must still unlink, never write through.
+rm -f "$T/p/$VN/x.wasm"; ln -s ../../../../conveyor/conveyor.sh "$T/p/$VN/x.wasm"
+check 0 "cp pkg/ghostty-vt.wasm $VN/x.wasm" 'single-file vendor copy replaces symlink instead of writing through'
+if [ -n "$OUT" ] && (cd "$T/p" && POSIXLY_CORRECT=1 bash -c "$OUT") 2> "$T/cperr" \
+  && [ "$(cat "$T/p/conveyor/conveyor.sh")" = code ] && [ ! -L "$T/p/$VN/x.wasm" ] \
+  && cmp -s "$T/p/pkg/ghostty-vt.wasm" "$T/p/$VN/x.wasm"; then
+  echo "ok   single-file vendor copy replaced symlink safely"
+else
+  echo "FAIL single-file vendor copy failed: $OUT$(said)"; sed 's/^/     /' "$T/cperr"; FAIL=1
+fi
+# Bug caught: self-copy inside vendor/ must fail before rm so the file keeps its content.
+check 0 "cp $VN/a.js $VN/" 'vendor copy of a file onto itself fails safely before rm'
+kept_self "$VN/a.js"
+# Bug caught: TOCTOU symlink swap on the parent vendor/ directory after the hook checks must refuse before rm/write.
+mkdir -p "$T/p/.claude/dashboard/vendor/swap"
+check 0 "cp pkg/a.js .claude/dashboard/vendor/swap/conveyor.sh.js" 'approved vendor copy before parent dir swap'
+rmdir "$T/p/.claude/dashboard/vendor/swap"
+ln -s ../../../conveyor "$T/p/.claude/dashboard/vendor/swap"
+TOCTOU_RC=0
+(cd "$T/p" && POSIXLY_CORRECT=1 bash -c "$OUT") > "$T/cperr" 2>&1 || TOCTOU_RC=$?
+if [ "$TOCTOU_RC" != 0 ] && [ ! -e "$T/p/conveyor/conveyor.sh.js" ] && [ "$(cat "$T/p/conveyor/conveyor.sh")" = code ]; then
+  echo "ok   swapped parent dir symlink outside vendor/ failed before writing"
+else
+  echo "FAIL swapped parent dir symlink wrote outside vendor/ (exit $TOCTOU_RC)$(said)"; sed 's/^/     /' "$T/cperr"; FAIL=1
+fi
+# Bug caught: non-vendor tracked destinations and substring lookalikes must stay blocked for vendor assets.
+check 2 'cp pkg/a.js conveyor/' 'vendor asset into non-vendor tracked folder stays blocked'
+check 2 'cp pkg/ghostty-vt.wasm .claude/scripts/' 'wasm into non-vendor tracked folder stays blocked'
+check 2 'cp pkg/a.js .claude/dashboard/myvendor/' 'substring lookalike myvendor/ is not a vendor/ path component'
+# Bug caught: .. traversal, directory symlink escape, and .codex/.git destinations inside vendor/ must stay blocked.
+# Run .. traversal against $SRC's vendor/ folder because src_form treats resolved /tmp paths as scratch; $T/p's tracked
+# roots (.claude, conveyor) still judge the resolved paths outside /tmp without reading $SRC/.git.
+check 2 "cp pkg/a.js $SRC/.claude/dashboard/vendor/../../scripts/a.js" '.. traversal out of vendor/ into .claude/scripts stays blocked'
+check 2 "cp pkg/a.js $SRC/.claude/dashboard/vendor/../../../conveyor/a.js" '.. traversal out of vendor/ into conveyor stays blocked'
+# Bug caught: src_form must keep allowing explicit temp-folder paths even when the checkout lives under a temp folder.
+case "$T" in /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*)
+  check 0 "cp pkg/a.js $T/p/.claude/scripts/a.js" 'explicit temp-folder path stays allowed by src_form' ;;
+esac
+check 2 'cp pkg/a.js .claude/dashboard/vendor/out/' 'directory symlink inside vendor/ pointing outside stays blocked'
+check 2 'cp pkg/a.js .claude/dashboard/vendor/out/a.js' 'file target behind directory symlink escaping vendor/ stays blocked'
+check 2 "cp pkg/a.js $VN/.codex/" 'vendor copy into .codex/ stays blocked'
+# Bug caught: config/script/manifest file types and disallowed single-file targets must stay blocked even in vendor/.
+check 2 "cp pkg/package.json $VN/" 'package.json stays blocked in vendor/'
+check 2 "cp pkg/settings.json $VN/" 'settings.json stays blocked in vendor/'
+check 2 "cp pkg/a.sh $VN/" '.sh stays blocked in vendor/'
+check 2 "cp pkg/a.py $VN/" '.py stays blocked in vendor/'
+check 2 "cp pkg/a.ts $VN/" '.ts stays blocked in vendor/'
+check 2 "cp pkg/LICENSE.sh $VN/" 'LICENSE.sh with disallowed extension stays blocked in vendor/'
+check 2 "cp pkg/LICENSE.json $VN/" 'LICENSE.json with disallowed extension stays blocked in vendor/'
+check 2 "cp pkg/a.js $VN/evil.sh" 'single-file copy onto disallowed target extension stays blocked'
+if grep -qF 'mkdir -p' "$T/err"; then echo "FAIL disallowed file target emitted mkdir -p hint$(said)"; FAIL=1; else echo "ok   disallowed file target omits mkdir -p hint"; fi
+# Bug caught: quotes, heredoc, pipe, and chained commands with vendor cp must stay blocked by the allowlist.
+check 2 "cp 'pkg/*.wasm' $VN/" 'quoted vendor glob stays blocked'
+check 2 "cp pkg/a.js $VN/ <<EOF
+x
+EOF" 'heredoc on vendor cp stays blocked'
+check 2 "echo x | cp pkg/a.js $VN/" 'piped vendor cp stays blocked'
+check 2 "true && cp pkg/a.js $VN/" 'chained && vendor cp stays blocked'
+check 2 "true; cp pkg/a.js $VN/" 'chained ; vendor cp stays blocked'
+# Bug caught: missing vendor/ subfolder and mv into vendor/ must surface the vendor cp form and mkdir -p hint.
+check 2 'cp pkg/ghostty-vt.wasm .claude/dashboard/vendor/newpkg/' 'missing vendor/ subfolder stays blocked with hint'
+told 'cp <asset>... <vendor-folder>/'
+told 'make the folder first: mkdir -p .claude/dashboard/vendor/newpkg'
+check 2 "mv pkg/a.js $VN/" 'mv of vendor asset into vendor/ stays blocked with vendor cp hint'
+told 'cp <asset>... <vendor-folder>/'
 exit $FAIL

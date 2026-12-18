@@ -11,11 +11,12 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from pylib import shellline
+from pylib import healaudit, shellline
 
 TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'tools',
                     'commitaudit.py')
@@ -402,6 +403,19 @@ class Similar(unittest.TestCase):
                          {'.conveyor/rules/src.md': len(SRCRULE.split()), '.conveyor/rules/web.md': len(WEBRULE.split()) + len(WEBHEAD.split()) + 2,
                           'linked.md': None})
         self.assertIsInstance(got['cardRulesWords'], int)
+
+
+class SamplesCap(unittest.TestCase):
+    def test_samples_uses_healaudit_maxsamples(self):
+        # Bug caught: commitaudit.py redefined MAXSAMPLES instead of importing pylib.healaudit.MAXSAMPLES, so a
+        # change to healaudit.MAXSAMPLES left sampleShas capped differently from selfHeals sampleIds.
+        assert SPEC and SPEC.loader
+        self.assertEqual(ca.MAXSAMPLES, healaudit.MAXSAMPLES)
+        with mock.patch.object(sys, 'path', list(sys.path)), mock.patch.object(healaudit, 'MAXSAMPLES', 3):
+            fresh = importlib.util.module_from_spec(SPEC)
+            SPEC.loader.exec_module(fresh)
+        commits = [{'sha': f's{i}', 'time': i} for i in range(6)]
+        self.assertEqual(fresh.samples(commits), ['s5', 's4', 's3'])
 
 
 if __name__ == '__main__':

@@ -278,7 +278,12 @@ names the items of that kind by number: `D1` is the first item of the issue's Do
 kind behaviour, it also appends the reuse rule from those instructions. It then lists up to 5 review
 findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
 accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
-on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.
+on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line`, its first sentence,
+newest first, followed by its card ID and review round so you can inspect the full evidence with
+`conveyor.sh history reviews <card>` or `conveyor.sh history excerpts <card>`. Equivalent findings that share a
+corroborating code anchor (the same file with the same line, symbol or test, or the same quoted error with one of
+those) fold into one line with a `×N` count and keep the newest source. Distinct findings in the same file or function
+stay separate.
 The section stays under 2,400 characters. Findings that do not fit are left out. The fix session of review findings
 gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
 The review, the judge and the other sessions do not get it. A card with no Done-when item, no such finding and no
@@ -471,7 +476,18 @@ exist yet, make it first with `mkdir -p` in a call of its own. The guard refuses
 another command and a copy with another option, and its message names the form that passes. The copy replaces an
 existing image or a link at the target and does not write through a link. In a Codex session, the guard makes the copy
 itself inside the folders that the Codex sandbox may write, then refuses the `cp` and tells the session that the copy
-is done. A Codex sandbox that may not write copies nothing. A `node --test` call with no heap flag runs with
+is done. A Codex sandbox that may not write copies nothing.
+
+A session can also copy vendored static assets into an existing `vendor/` folder with a plain
+`cp <asset>... <vendor-folder>/`. The same single-command, option, symlink, and Codex sandbox rules apply. Each source
+is an allowlisted asset (`.wasm`, `.js`, `.mjs`, `.cjs`, `.css`, `.map`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.svg`,
+`.ico`, `.txt`, or an image extension), a single-extension glob of one of those such as `pkg/*.wasm`, or an exact
+`LICENSE`, `LICENCE`, `NOTICE`, or `COPYING` file (with or without a safe suffix). The target resolves physically to a
+`vendor/` folder outside `.git` and `.codex`, or to one allowlisted file inside that folder. The guard refuses config
+and code formats such as `.json`, `.sh`, `.bash`, `.py`, `.ts`, and `.tsx`, copies outside `vendor/`, and `..` or
+symlink escapes out of `vendor/`.
+
+A `node --test` call with no heap flag runs with
 `--max-old-space-size=4096`
 added, when it is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped
 call in other cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
@@ -1781,6 +1797,19 @@ the change that lands with the `patchId` of the card's last hidden run. When the
 `landedDiffers: true`. A rebase onto a newer `main` that leaves the change as it was keeps the same patch-id. The
 Board shows each run in the Card Inspector's Tests row as a **Hidden tests** pill
 ([The Board](board.md)).
+
+To test automatic hidden-test authorship on bug cards, turn on the opt-in pilot rule with
+`conveyor.sh control rules hiddenauthor=on`. It is off by default. Before a fresh build starts on a bug card that has
+Done-when criteria and no stored hidden files yet, one independent agent reads only the issue body, its Done-when
+criteria, and a baseline checkout of `main`. It submits candidate test files through `conveyor.sh hidden put`. Any
+candidate that passes on `main`, fails identically to an empty file, or breaks another `hidden put` check is rejected
+without blocking the card from building. Pilot yield metrics (candidates submitted, accepted, rejected, defects caught
+beyond the builder's tests, false positives, and incremental cost) go to `kept/<card>/<card>.hiddenauthor.json` in the
+state folder, so `hidden drop` keeps them. `defectsCaught` counts only authored files (matched by path and sha256),
+including when a retried card of the same issue fails them. `falsePositives` stays `null` until you drop the store with
+`conveyor.sh hidden drop <issue> --false-positive`, which counts the authored files still in that store. Conveyor also
+records a `hiddenauthor` step line in the card records so card, issue and daily dollar limits count the author call's
+cost. Files written by the author stay inspectable by a determined builder, just like hidden files stored by hand.
 
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a

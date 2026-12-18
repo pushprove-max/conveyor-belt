@@ -67,7 +67,8 @@ def rulesok(r):
              ("pushbatchwhen", lambda: within(r.get("pushbatchwhen"), 1, 100, True) or test("^([01][0-9]|2[0-3]):[0-5][0-9]$", r.get("pushbatchwhen"))),
              ("mutmin", lambda: within(r.get("mutmin"), 1, 100, True)),
              ("reviewsmax or reviewsmin", lambda: all(nullor(r.get(k), lambda v: within(v, 1, 50, True)) for k in ("reviewsmax", "reviewsmin"))),
-             ("minorstop", lambda: nullor(r.get("minorstop"), lambda v: isinstance(v, bool))))
+             ("minorstop", lambda: nullor(r.get("minorstop"), lambda v: isinstance(v, bool))),
+             ("hiddenauthor", lambda: nullor(r.get("hiddenauthor"), lambda v: isinstance(v, bool))))
     return next((name for name, t in tests if not t()), None)
 
 

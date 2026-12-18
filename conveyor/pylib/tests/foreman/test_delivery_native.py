@@ -2,9 +2,11 @@
 """Native Antigravity lease, wake handoff, Stop settlement and acknowledgement tests."""
 # unit: conveyor/pylib/foreman/delivery.py
 # unit: conveyor/pylib/foreman/native.py
+# unit: hooks/agy-hook.sh
 import io
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,8 +21,10 @@ class DeliveryNative(Interactive):
         super().setUp()
         self.pending = Path(common.PENDING)
 
-    def _native(self, event, data=""):
-        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stdin", io.StringIO(data)):
+    def _native(self, event, data="", reactive=False):
+        env = {"CONVEYOR_FOREMAN_REACTIVE": "1"} if reactive else {}
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch("sys.stdin", io.StringIO(data)):
             return native.run(event, "s1"), out.getvalue()
 
     def _deliver_after_4h(self, clock, wake, gap=0):
@@ -296,6 +300,154 @@ class DeliveryNative(Interactive):
             with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
                 self.assertEqual(native.run("PostToolUse", "s1"), 0)
             self.assertFalse(list(self.pending.glob("*.wake")))
+
+    def _run_daemon_wake(self, pid, birth, wake):
+        self.assertTrue(common.pending_put(wake))
+        with mock.patch("os.getpid", return_value=pid), mock.patch.object(native, "started", return_value=birth), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(native.run("--session", "s1"), 0)
+            self.assertEqual(out.getvalue(), wake)
+
+    def test_native_reactive_wake_after_stop_rearm(self):
+        """Reactive Stop after a Stop re-arm settles daemon #2's wake, re-arms once, and backs off when ignored."""
+        # Bug caught (#3726): Stop continuation turns with continuationActive=True dropped reactive settlement and
+        # re-arming when daemon #2 exited with a wake right after Stop #1; ignoring re-arm must still back off.
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("s1"), 0)
+            Path(common.FD, "delivery.json").unlink()
+            self.assertEqual(self._native("Stop", reactive=True), (0, ""))
+            self.assertIsNone(native.current("s1"))
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}))[0], 0)
+            self._run_daemon_wake(301, "t1", "wake one\n")
+            rc, out = self._native("Stop")
+            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            # With no new consumer and no unsettled wake, reactive Stop must stay silent (infinite-loop guard).
+            self.assertEqual(self._native("Stop", reactive=True), (0, ""))
+            # Daemon #2 starts after Stop #1 and exits with a wake; reactive Stop settles and re-arms once.
+            self._run_daemon_wake(302, "t2", "wake two\n")
+            self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
+            rc, out = self._native("Stop", reactive=True)
+            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
+            self.assertNotIn("wake two", out)
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            # A wake arriving after daemon #2 exited stays pending until the new daemon starts and does not loop Stop.
+            self.assertTrue(common.pending_put("post-exit wake\n"))
+            self.assertEqual(self._native("Stop", reactive=True), (0, ""))
+            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["post-exit wake\n"])
+            # If PostToolUse already settled daemon #3's wake, reactive Stop still re-arms once for daemon #3.
+            self.assertTrue(common.pending_put("wake three\n"))
+            with mock.patch("os.getpid", return_value=303), mock.patch.object(native, "started", return_value="t3"), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("--session", "s1"), 0)
+                batch_out = out.getvalue()
+            self.assertIn("post-exit wake\n", batch_out)
+            self.assertIn("wake three\n", batch_out)
+            tool = {"tool_input": {"CommandLine": native._command(native.current("s1"))}, "tool_response": batch_out}
+            self.assertEqual(self._native("PostToolUse", json.dumps(tool))[0], 0)
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            rc, out = self._native("Stop", reactive=True)
+            self.assertEqual((rc, "foreman wait --session s1" in out), (0, True))
+            self.assertEqual(self._native("Stop", reactive=True), (0, ""))
+            # Reactive Stop must stay silent on ACTIVE and EXPIRED leases.
+            with mock.patch.object(native.time, "time", return_value=100):
+                self.assertIsNone(common.locked(native._poll, "s1", {}))
+                self.assertEqual(wakes.status(common.FD, now=100)["delivery"], "armed")
+                self.assertEqual(self._native("Stop", reactive=True), (0, ""))
+            with mock.patch.object(native.time, "time", return_value=100 + 60 + 90 * 60):
+                self.assertEqual(self._native("Stop", reactive=True), (1, ""))
+
+    def test_native_reactive_preinvocation(self):
+        """Reactive PreInvocation acts only on an unsettled wake batch without creating a lease or refreshing activity."""
+        # Bug caught (#3726): reactive PreInvocation must settle delivered wakes and re-arm without starting a lease,
+        # bumping activity on replayed prompts, or bypassing Stop back-off when nothing is unsettled.
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
+            clock.return_value = 100
+            self.assertEqual(common_claim.claim("s1"), 0)
+            Path(common.FD, "delivery.json").unlink()
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "stale"}), reactive=True), (0, ""))
+            self.assertIsNone(native.current("s1"))
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}))[0], 0)
+            clock.return_value = 200
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "changed"}), reactive=True), (0, ""))
+            self.assertEqual(native.current("s1")["activity"], 100)
+            # Daemon delivers wake at t=210; reactive PreInvocation settles it, drains any post-exit wake, and re-arms.
+            clock.return_value = 210
+            self._run_daemon_wake(401, "t1", "delivered wake\n")
+            self.assertTrue(common.pending_put("after exit\n"))
+            rc, out = self._native("PreInvocation", json.dumps({"prompt": "changed"}), reactive=True)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("delivered wake", out)
+            self.assertIn("after exit", out)
+            self.assertIn("foreman wait --session s1", out)
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            self.assertEqual(native.current("s1")["activity"], 210)
+            # Once settled, another reactive PreInvocation does nothing even when repaired is set.
+            self.assertEqual(self._native("Stop")[0], 0)
+            clock.return_value = 250
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "changed"}), reactive=True), (0, ""))
+            self.assertEqual(native.current("s1")["activity"], 210)
+            # EXPIRED lease stays silent on reactive PreInvocation even if a wake file remains pending.
+            self._run_daemon_wake(402, "t2", "expired wake\n")
+            clock.return_value = 250 + 60 + 90 * 60
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "changed"}), reactive=True), (1, ""))
+            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["expired wake\n"])
+
+    def test_agy_hook_reactive_background_exit(self):
+        """Installed agy-hook.sh settles and re-arms on reactive turns without injecting words or touching subagents."""
+        # Bug caught (#3726): agy-hook.sh dropped PreInvocation (invocationNum > 0) and Stop (continuationActive=True)
+        # after a Stop re-arm, leaving pending/*.wake stuck and foreman wait dead for 30 minutes.
+        self.interactive_engine()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+
+        # Only the installed hook exercises stdin jq guards and event routing together.
+        def hook(event, sid="s1", root="", **fields):
+            payload = dict(conversationId=sid, cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
+            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=root),
+                                                      cwd=self.t, text=True, timeout=30))
+
+        hook("SessionStart", root="s1", rootConversationId="s1")
+        self.assertEqual(hook("PreInvocation", invocationNum=1), {})
+        hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+        stop_cont = {"continuationActive": True, "terminationReason": "NO_TOOL_CALL"}
+
+        # Stop #1 re-arms after daemon #1 exits with a wake; daemon #2 exits with a wake; reactive PreInvocation settles.
+        self._run_daemon_wake(501, "t1", "wake one\n")
+        repair = hook("Stop", **stop)
+        self.assertEqual(repair["decision"], "continue")
+        self.assertFalse(list(self.pending.glob("*.wake")))
+        self._run_daemon_wake(502, "t2", "wake two\n")
+        # Subagents and invalid invocationNum values must be ignored even while a wake is unsettled.
+        for signal in ({"sid": "child", "root": "s1"},
+                       {"sid": "s1", "parentConversationId": "parent"},
+                       {"sid": "s1", "rootConversationId": "parent"}):
+            self.assertEqual(hook("PreInvocation", invocationNum=1, **signal), {})
+            self.assertEqual(hook("Stop", **stop_cont, **signal), {"decision": ""})
+        for bad in (-1, 1.5, "1", None):
+            self.assertEqual(hook("PreInvocation", invocationNum=bad), {})
+        self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
+        reply = hook("PreInvocation", invocationNum=1, lastUserInput="hello")
+        message = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("foreman wait --session s1", message)
+        self.assertNotIn("wake two", message)
+        self.assertNotIn("This session is now the Foreman", message)
+        self.assertFalse(list(self.pending.glob("*.wake")))
+        self.assertEqual(hook("PreInvocation", invocationNum=2, lastUserInput="hello"), {})
+
+        # Without PreInvocation, Stop with continuationActive=True settles daemon #3's wake, continues once, then stops.
+        self._run_daemon_wake(503, "t3", "wake three\n")
+        for reason in ("CANCELLED", "ERROR"):
+            self.assertEqual(hook("Stop", continuationActive=True, terminationReason=reason), {"decision": ""})
+        self.assertEqual(hook("Stop", continuationActive="yes", terminationReason="NO_TOOL_CALL"), {"decision": ""})
+        self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
+        repair = hook("Stop", **stop_cont)
+        self.assertEqual(repair["decision"], "continue")
+        self.assertIn("foreman wait --session s1", repair["reason"])
+        self.assertFalse(list(self.pending.glob("*.wake")))
+        self.assertEqual(hook("Stop", **stop_cont), {"decision": ""})
 
 
 if __name__ == "__main__":

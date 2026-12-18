@@ -27,7 +27,7 @@ from .jqv import (
     tostring,
     truth,
 )
-from .metrics import landed, med
+from .metrics import med, runsof
 from .snapopen import unmet
 from .track import reviews, track
 from .upnext import openedby
@@ -88,18 +88,6 @@ def sofar(c):
 def fromline(x):
     m = capture(alt(g(x, "body"), ""), FROMLINE)
     return None if m is None else m.get("l")
-
-
-def runsof(al):
-    out = {}
-    for grp in group_by([c for c in al if c.get("issue") != 0], lambda c: c.get("issue")):
-        run = []
-        for k in sort_by(grp, lambda c: [c.get("startedAt"), c.get("card")]):
-            run = [*run, k]
-            out[k.get("card")] = run
-            if landed(k):
-                run = []
-    return out
 
 
 def reasonof(c):

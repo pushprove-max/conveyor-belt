@@ -49,6 +49,69 @@ Choose a changed file, test, log or finding to open the evidence drawer in the p
 Read the saved lines. For a file, choose **Copy Path** to copy its path. Choose **Before** or **After** to enlarge
 a screenshot. Choose **Close** or press **Esc** to return to the card.
 
+## Standalone terminals
+
+`/terminal` opens interactive shells, Foremen and lane sessions in a full-screen page powered by Ghostty in WebAssembly
+(`ghostty-web` 0.4.0). You can open it from **Terminal** beside **Open Pulse** on desktop, from **Menu → Terminal** at
+1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
+**New terminal** modal with a target selected:
+
+- **Open Foreman** opens `/terminal?open=foreman&repo=<project>`.
+- **Open in Terminal** on a Fast lane or Research lane card opens `/terminal?open=lane-fast&repo=<repo>` or
+  `/terminal?open=lane-research&repo=<repo>`.
+
+**Terminal** stays hidden when terminal mode is `off` ([Standalone terminals](configuration.md#standalone-terminals)).
+
+### Unlocking and locking
+
+Select **Unlock** to open the **Unlock terminals** modal. Terminals use a separate cookie (`pp_term`) from ordinary
+Board pages. In `local` mode on this machine, enter the owner password (and an authenticator code if enabled). In
+`admin-mfa` mode, sign in as the enrolled admin and enter an authenticator code on the enrolled HTTPS origin.
+
+An unlock grant expires after 15 minutes of inactivity or 8 hours total. Only your typing and pasted input extend the
+15-minute timer. Polling, window resizes, flow-control acknowledgements, pings and terminal reply frames do not extend
+it. Each WebSocket connection uses a 15-second single-use ticket. Select **Lock** to revoke the grant and close this
+window's tabs right away. Other windows using the same `pp_term` cookie disconnect on their next keystroke or grant
+recheck (up to 5 seconds later).
+
+### Sessions and controls
+
+The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
+terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. When a Foreman
+already runs in another terminal, the page displays a notice with takeover instructions.
+
+- **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
+  terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
+  to use that program's own history controls.
+- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
+- Pasting text with line breaks opens **Send paste?** with a preview before anything runs.
+- **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
+- On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
+  keys and **Paste**.
+- **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
+  process and deletes the tmux session.
+- If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
+- Only one window writes to a session at a time. A second window sees **Another window controls this terminal.** and
+  can select **Take control** to disconnect the first window and take ownership.
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas.
+
+### Embedded Pulse side pane
+
+Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
+terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
+and saved-log evidence). `/terminal` does not open a second live event feed of its own.
+
+- Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
+- Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
+  the viewport width).
+- In **Split** mode, Pulse docks beside the panes when at least 1,100 pixels remain and overlays them otherwise.
+- On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal and disables input to the
+  terminal panes and touch bar until closed.
+- If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
+  Live terminal sessions stay connected.
+- Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
+  to the active terminal.
+
 ## Install the Board
 
 By default, Conveyor and the Board run on one machine. The Board reads the belt, the queue, the costs, the usage and
@@ -455,10 +518,12 @@ the note under **Pause all projects** say what the button does, at each width.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
-  project's state line, with **Open its Board** and **Open its rules**, and no pause button or card list for a project
-  (pause a project in Pause and stop). Below the projects are the Foremen. A Foreman whose note on a
+  project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
+  (pause a project in Pause and stop). **Open Foreman** opens `/terminal?open=foreman&repo=<project>` in a new tab
+  with that project picked in the **New terminal** dialog without starting a session. Below the projects are the Foremen. A Foreman whose note on a
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
-  waiting on it. Its row shows the time of its last note, also after the note ends, and lists each item waiting on it.
+  waiting on it. Its row shows the time of its last note, also after the note ends, lists each item waiting on it,
+  and includes **Open Foreman** for the Foreman's first project.
   In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -736,13 +801,16 @@ On the right of the strip:
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width.
+- **Terminal**, beside **Open Pulse**, opens `/terminal` in a new tab when browser terminals are enabled
+  (`dashboard_server.py terminals`). It stays hidden when terminal mode is `off`, and shows the running session count
+  while unlocked. The count refreshes when you return to the Board tab.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
-**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**.
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Terminal** (when terminals are enabled), **Keys** and **User Guide** move into **Menu**.
 On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
@@ -778,7 +846,7 @@ the button that opened the earlier overlay. For example, when you open **Live Ac
 **now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
 
 At 1380 pixels wide or less, **Menu** holds the command palette, **Account and security**,
-**Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
+**Preferences**, **Open Pulse**, **Terminal** (with the running session count, when terminals are enabled), the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 **Needs You Command Deck**
@@ -1521,6 +1589,7 @@ The Board records each successful action in the ruling log.
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
   `land` or `reset` command: commit the change first. A new file alone does not stop `land`, and stops `reset` only when `main` tracks that path. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
+  When terminals are enabled, a Fast lane or Research lane card with a worktree also shows **Open in Terminal**, which opens `/terminal?open=lane-fast&repo=<repo>` or `/terminal?open=lane-research&repo=<repo>` in a new tab.
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.
@@ -1790,9 +1859,9 @@ one control, and the value in force is the selected part.
      the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
      If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
      pick or type does not take the effort you chose, the effort goes back to the default. When a CLI lists more than
-     20 models (OpenCode can list hundreds), the model menu is a find field, "Find a <cli> model". Type a part of the
+     50 models (OpenCode can list hundreds), the model menu is a find field, "Find a <cli> model". Type a part of the
      name, in any case: the first 12 models that hold it show under the field, then "and N more: type more" when more
-     match. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
+     match. Click × to clear the filter and browse the list without changing the saved model. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
      type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
      seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on

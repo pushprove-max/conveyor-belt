@@ -5,10 +5,10 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 
-from ..tables import dirflushed, flushed
+from .. import nofollow
+from ..tables import flushed
 from . import (
     actions,
     common,
@@ -25,6 +25,8 @@ from . import (
 )
 
 LIMIT = 16_777_216
+MAX_LINE_BYTES = 16_777_216
+MAX_FILE_BYTES = 32 * 1024 * 1024
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
 SECRET = re.compile(files.PRIVATE.pattern + r"|authorization['\"]?\s*[:=]|\bsk-[\w-]+")
 PRIVATE_OUTPUT = re.compile(SECRET.pattern + r"|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
@@ -249,32 +251,44 @@ class History:
                 yield row, self.active[i - 1]["data"]
 
     def _compact(self):
-        with tempfile.NamedTemporaryFile(dir=common.FD, delete=False) as f:
-            try:
-                for row in sorted(self.keep.values(), key=lambda r: r["seq"]):
-                    f.write(_line(row))
-                f.write(_line(self.last))
-                f.flush()
-                flushed(f.fileno())
-                self.size = f.tell()
-                os.replace(f.name, self.path)
-            finally:
-                if os.path.exists(f.name):
-                    os.unlink(f.name)
-        dirflushed(common.FD)
+        chunks = [_line(row) for row in sorted(self.keep.values(), key=lambda r: r["seq"])]
+        chunks.append(_line(self.last))
+        data = b"".join(chunks)
+        folder, name = os.path.split(self.path)
+        try:
+            with files._directory(folder) as dir_fd:
+                nofollow.replace_atomic(dir_fd, name, data, sync=flushed, prefix=".turns-", check_existing=True, label="turn history")
+        except (OSError, ValueError) as exc:
+            raise step.Pause(f"Check {self.path}. {exc}") from exc
+        self.size = len(data)
         if self.size >= LIMIT:
             raise step.Pause(f"{self.path} is full. Check outstanding work before starting another turn.")
 
     def _load(self):
+        folder, name = os.path.split(self.path)
         try:
-            with open(self.path, "rb") as f:
-                self._read(f)
+            with files._directory(folder) as dir_fd:
+                fd = nofollow.open_regular(dir_fd, name, max_bytes=MAX_FILE_BYTES, label="turn history")
+                with os.fdopen(fd, "rb") as f:
+                    self._read(f)
         except FileNotFoundError:
             return
+        except ValueError as exc:
+            raise step.Pause(f"Check {self.path}. {exc}") from exc
 
     def _read(self, f):
         n = 0
-        for n, line in enumerate(f, 1):
+        while True:
+            remaining = MAX_FILE_BYTES - self.size
+            limit = min(MAX_LINE_BYTES, remaining)
+            line = f.readline(limit + 1)
+            if not line:
+                break
+            n += 1
+            if len(line) > remaining:
+                raise step.Pause(f"Check {self.path} line {n}. Turn history exceeds {MAX_FILE_BYTES} bytes.")
+            if len(line) > MAX_LINE_BYTES:
+                raise step.Pause(f"Check {self.path} line {n}. Line exceeds {MAX_LINE_BYTES} bytes.")
             try:
                 if not line.endswith(b"\n"):
                     raise ValueError
@@ -307,15 +321,25 @@ class History:
                 self._compact()
             if self.size + len(line) > LIMIT:
                 raise step.Pause("The wake exceeds the turn history limit. Check the files in pending.")
-        fd = os.open(self.path, os.O_APPEND | os.O_WRONLY | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "ab") as f:
-            if os.fstat(fd).st_size != self.size:
-                raise step.Pause(f"Check {self.path}. The turn changed.")
-            f.write(line)
-            f.flush()
-            flushed(fd)
-        if not self.size:
-            dirflushed(common.FD)
+        folder, name = os.path.split(self.path)
+        try:
+            with files._directory(folder) as dir_fd:
+                fd = nofollow.open_regular(
+                    dir_fd, name,
+                    flags=os.O_APPEND | os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW,
+                    mode=0o600,
+                    label="turn history",
+                )
+                with os.fdopen(fd, "ab") as f:
+                    if os.fstat(fd).st_size != self.size:
+                        raise step.Pause(f"Check {self.path}. The turn changed.")
+                    f.write(line)
+                    f.flush()
+                    flushed(fd)
+                if not self.size:
+                    flushed(dir_fd)
+        except ValueError as exc:
+            raise step.Pause(f"Check {self.path}. {exc}") from exc
         self.size += len(line)
         if opening and not data and opening["kind"] == "wake" and "files" in opening["data"]:
             delivery.settle(opening["mark"], opening["data"]["files"])

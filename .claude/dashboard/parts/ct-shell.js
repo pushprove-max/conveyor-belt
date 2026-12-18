@@ -221,6 +221,7 @@
       },
       // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
+      terminalsOn: () => termState.on === true,
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
@@ -616,6 +617,8 @@
     // No project picker here: it is in view in a row at every width (#pill-scope, parts/ct-top.js).
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     body.append(link('Open Pulse', '/pulse', true));
+    const term = link('Terminal', '/terminal', true); term.dataset.act = 'menu-terminal';
+    body.append(term);
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
     const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart';
@@ -623,6 +626,7 @@
     body.append(r, item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
     menuRestart();
+    menuTerminal();
   }
   // Menu's Restart feed shows while the feed has a fault (#restart shows, app-feed.js status()), set in place as Menu is
   // drawn and each time #restart shows or hides (watchRestart): an open Menu follows a fault that starts or clears at
@@ -630,6 +634,14 @@
   function menuRestart() {
     const r = byId('menu-pop').querySelector('[data-act="menu-restart"]');
     if (r) app.setHidden(r, byId('restart').hidden);
+  }
+  let termState = { on: false, count: 0 };
+  let termLoading = false;
+  function menuTerminal() {
+    const t = byId('menu-pop').querySelector('[data-act="menu-terminal"]');
+    if (!t) return;
+    app.setHidden(t, !termState.on);
+    app.setText(t, termState.count > 0 ? `Terminal (${termState.count})` : 'Terminal');
   }
   function watchRestart() {
     const rs = byId('restart');
@@ -880,6 +892,39 @@
     try { const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to); } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
+  // Terminal utility link (#3710): hidden when mode is off (or unread); shows active session count when enabled and unlocked.
+  function drawTerminal(data) {
+    const btn = byId('btn-terminal'), badge = byId('term-count');
+    if (!btn) return;
+    const on = Boolean(data && data.mode && data.mode !== 'off');
+    app.setHidden(btn, !on);
+    const n = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
+    if (badge) {
+      app.setText(badge, n > 0 ? String(n) : '');
+      app.setHidden(badge, n <= 0);
+    }
+    btn.classList.toggle('has-count', n > 0);
+    app.setAttr(btn, 'aria-label', n > 0 ? `Open Terminals (${n} running)` : 'Open Terminals');
+    const wasOn = termState.on;
+    termState = { on, count: n };
+    menuTerminal();
+    if (wasOn !== on && app.panels && app.panels.has('lanes')) app.panels.get('lanes').ctx.redraw();
+  }
+  function loadTerminalCapability() {
+    if (!byId('btn-terminal') || typeof window.fetch !== 'function' || termLoading) return;
+    termLoading = true;
+    window.fetch('/api/terms')
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => drawTerminal(data))
+      .catch(() => drawTerminal(null))
+      .finally(() => { termLoading = false; });
+  }
+  function watchTerminal() {
+    window.addEventListener('focus', () => loadTerminalCapability());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') loadTerminalCapability();
+    });
+  }
   function shell() {
     fixLayout();
     mountDock();
@@ -893,6 +938,8 @@
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();
+    watchTerminal();
+    loadTerminalCapability();
     started = true;
     draw();
   }

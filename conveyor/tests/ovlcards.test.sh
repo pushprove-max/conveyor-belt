@@ -198,3 +198,157 @@ t_ovlnow() {
   [ "$RC" = 0 ] && grep -q '#7' <<<"$q" && ! grep -q '#6' <<<"$q" \
     || fail "the same-file check did not judge #7 alone, leaving #6 of the now list out (exit $RC): $(cat "$STUB/asked" 2>&1) $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: semantic OUTCOME verdicts (none|marginal|large|complete) and covering refs were dropped or broke NONE
+# admission; overlap() must log all valid verdicts, latency, and history ids to overlap.jsonl.
+t_ovloutcomes() {
+  ovlcsetup "printf '%s\n' 'NONE' '#7 OUTCOME complete BY c20261101T000500-p-12: already implements lock check' '#8 OUTCOME large BY #4: overlaps pick logic' '#9 OUTCOME none: distinct task' 'cQ OUTCOME marginal BY $OVB: touches related helper'"
+  printf '[%s,%s,%s,%s]\n' "$(issue 4 2000-01-01T00:00:00Z P1)" "$(issue 7 2000-01-02T00:00:00Z P1)" "$(issue 8 2000-01-03T00:00:00Z P1)" "$(issue 9 2000-01-04T00:00:00Z P1)" > "$STUB/issues.json"
+  printf '%s\n' \
+    '{"card":"c4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","title":"Belt 4"}' \
+    '{"card":"c20261101T000500-p-12","issue":12,"step":"picked","time":"2026-11-01T00:04:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","title":"Done 12"}' \
+    '{"card":"c20261101T000500-p-12","issue":12,"step":"landed","time":"2026-11-01T00:05:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc1234567890","reason":""}' \
+    '{"card":"c20261101T000300-p-13","issue":13,"step":"picked","time":"2026-11-01T00:02:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","title":"Already done 13"}' \
+    '{"card":"c20261101T000300-p-13","issue":13,"step":"closed","time":"2026-11-01T00:03:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"ALREADY-DONE: fixed in lib/x.sh"}' >> "$ST/cards.jsonl"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 4'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlap.jsonl missing or overlap failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -q '^# Recently finished work$' "$STUB/asked" && grep -q 'c20261101T000500-p-12 #12 (landed' "$STUB/asked" && grep -q 'c20261101T000300-p-13 #13 (already-done' "$STUB/asked" \
+    || fail "prompt missing recently finished work section: $(cat "$STUB/asked")"
+  jq -e --arg ovb "$OVB" '
+    .mode == "log-only" and .admission == "NONE" and .rc == 0 and .error == null and .cli == "stub"
+    and (.latencyMs | type == "number" and . >= 0) and (.sec | type == "number" and . >= 0)
+    and (.history == ["c20261101T000500-p-12", "c20261101T000300-p-13"])
+    and (.refused == [])
+    and (.verdicts == [
+      {target: "#7", targetKind: "issue", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "already implements lock check"},
+      {target: "#8", targetKind: "issue", verdict: "large", ref: "#4", evidence: "overlaps pick logic"},
+      {target: "#9", targetKind: "issue", verdict: "none", ref: null, evidence: "distinct task"},
+      {target: "cQ", targetKind: "card", verdict: "marginal", ref: $ovb, evidence: "touches related helper"}
+    ])' "$ST/overlap.jsonl" >/dev/null || fail "unexpected overlap.jsonl record: $(cat "$ST/overlap.jsonl")"
+}
+
+# Bug it catches: malformed OUTCOME lines (bad verdict, missing/spurious BY, unknown/self ref, unknown/duplicate target)
+# were either silently accepted or broke valid DEPENDS admission control.
+t_ovloutcomebad() {
+  setup "[$(issue 4 2000-01-01T00:00:00Z P1),$(issue 7 2000-01-02T00:00:00Z P1),$(issue 8 2000-01-03T00:00:00Z P1)]"
+  echo '{"card":"c4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' "printf '%s\n' '#7 DEPENDS #4: conveyor/lib/pick.sh' '#7 OUTCOME partial BY #4: bad' '#7 OUTCOME complete: no ref' '#7 OUTCOME none BY #4: extra' '#7 OUTCOME large BY #999: unknown' '#7 OUTCOME large BY #7: self' '#999 OUTCOME none: unknown target' '#8 OUTCOME none: first' '#8 OUTCOME marginal BY #4: second'" > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2 && echo "ovln=${OVLN:-}"'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && grep -qx 'ovln=1' "$T/$CASE/run.out" || fail "valid DEPENDS admission broke on bad OUTCOME lines (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.admission == "DEPENDS" and (.verdicts == []) and (.refused | length == 8)
+    and (.depends == [{q: 7, n: 4, file: "conveyor/lib/pick.sh"}])
+    and ([.refused[].reason] | any(test("duplicate target #8")) and any(test("invalid covering ref #999")) and any(test("invalid covering ref #7")) and any(test("unknown target #999")) and any(test("malformed OUTCOME line")))' "$ST/overlap.jsonl" >/dev/null \
+    || fail "refused OUTCOME lines not recorded cleanly: $(cat "$ST/overlap.jsonl")"
+  grep -q 'conveyor: overlap outcome line .* refused' "$T/$CASE/run.out" || fail "refused OUTCOME lines were not reported on stderr: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: finished-work history treated every closed card as landed, included retries of active/queued work,
+# dropped landed.tsv-only archived rows (first(empty)), failed to deduplicate by [time, card], or lacked a bound.
+t_ovlhistory() {
+  ovlcsetup 'echo NONE'
+  printf '[%s,%s]\n' "$(issue 4 2000-01-01T00:00:00Z P1)" "$(issue 7 2000-01-02T00:00:00Z P1)" > "$STUB/issues.json"
+  mkdir -p "$ST/archive"
+  # Active belt #4, queued #7, queued entry cQ, belt entry eB; plus one card of each closure type.
+  printf '%s\n' \
+    '{"card":"c4-cur","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c4-old","issue":4,"step":"landed","time":"2026-11-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"aaa","reason":""}' \
+    '{"card":"c7-old","issue":7,"step":"landed","time":"2026-11-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"bbb","reason":""}' \
+    '{"card":"cQ-old","issue":0,"step":"picked","time":"2026-11-01T00:00:30Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","entry":"cQ","title":"Old cQ"}' \
+    '{"card":"cQ-old","issue":0,"step":"landed","time":"2026-11-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"ccc","reason":""}' \
+    '{"card":"eB-old","issue":0,"step":"picked","time":"2026-11-01T00:00:30Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","entry":"eB","title":"Old eB"}' \
+    '{"card":"eB-old","issue":0,"step":"landed","time":"2026-11-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"ddd","reason":""}' \
+    '{"card":"c-shut","issue":30,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"the issue was closed by hand while the card was blocked"}' \
+    '{"card":"c-own","issue":31,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"shut by the owner"}' \
+    '{"card":"c-eng","issue":32,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"shut by the engine"}' \
+    '{"card":"c-mv","issue":0,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"moved out of its issue by the owner: not built"}' \
+    '{"card":"c-wf","issue":33,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"Won'\''t fix: owner chose to end"}' \
+    '{"card":"c-rep","issue":34,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"Replaced: the push block of x"}' \
+    '{"card":"c-unk","issue":35,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"custom unknown closure"}' \
+    '{"card":"c-blk","issue":36,"step":"blocked","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"blocked","sha":"","reason":"tests failed"}' \
+    '{"card":"c-umb","issue":37,"step":"split","time":"2026-11-01T00:08:00Z","tokens":{"claude":0,"codex":0},"result":"split","sha":"","reason":""}' \
+    '{"card":"c-umb","issue":37,"step":"closed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"split into #38, #39"}' \
+    '{"card":"c20-a","issue":20,"step":"landed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"s1","reason":""}' \
+    '{"card":"c20-z","issue":20,"step":"landed","time":"2026-11-01T00:09:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"s2","reason":""}' \
+    '{"card":"c-ad","issue":40,"step":"closed","time":"2026-11-01T00:09:01Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"ALREADY-DONE: fixed earlier"}' \
+    '{"card":"c-green","issue":0,"step":"closed","time":"2026-11-01T00:09:02Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"Main is no longer red for t_foo"}' \
+    '{"card":"c-nn","issue":0,"step":"closed","time":"2026-11-01T00:09:03Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"Not needed: cases pass on main"}' \
+    '{"card":"c-dm","issue":0,"step":"landed","time":"2026-11-01T00:09:04Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","done":"main"}' >> "$ST/cards.jsonl"
+  printf '%s\n' \
+    '{"card":"c-arch-ad","issue":41,"step":"picked","time":"2026-11-01T00:08:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","title":"Archived already done"}' \
+    '{"card":"c-arch-ad","issue":41,"step":"closed","time":"2026-11-01T00:09:05Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"ALREADY-DONE: on main"}' > "$ST/archive/ended.jsonl"
+  printf 'c-tsv-only\t42\tdeadbeef1234\t2026-11-01T00:09:06Z\n' > "$ST/landed.tsv"
+  # Add 20 older landed cards to verify OVERLAP_HISTORY=20 bound drops the oldest ones.
+  for i in $(seq 100 119); do
+    printf '{"card":"c-old-%s","issue":%s,"step":"landed","time":"2026-11-01T00:02:%02dZ","tokens":{"claude":0,"codex":0},"result":"ok","sha":"s%s","reason":""}\n' "$i" "$i" "$((i - 100))" "$i" >> "$ST/cards.jsonl"
+  done
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlap failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '
+    .history as $h
+    | ($h | length == 20)
+    and ($h[0:6] == ["c-tsv-only", "c-arch-ad", "c-dm", "c-nn", "c-green", "c-ad"])
+    and ($h | index("c20-z") != null and index("c20-a") == null)
+    and (all(["c4-old","c7-old","cQ-old","eB-old","c-shut","c-own","c-eng","c-mv","c-wf","c-rep","c-unk","c-blk","c-umb","c-old-100","c-old-101","c-old-102","c-old-103","c-old-104","c-old-105","c-old-106"][]; . as $bad | $h | index($bad) == null))
+  ' "$ST/overlap.jsonl" >/dev/null || fail "history filtering/dedup/bound wrong: $(jq -c .history "$ST/overlap.jsonl")"
+}
+
+# Bug it catches: log-only OUTCOME complete must NOT add Depends on or prevent the queued card from starting in turn 1.
+t_ovloutcomesched() {
+  ovlcsetup "printf '%s\n' 'NONE' 'cQ OUTCOME complete BY c20261101T000500-p-12: exact duplicate outcome'"
+  echo '{"card":"c20261101T000500-p-12","issue":12,"step":"landed","time":"2026-11-01T00:05:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc123","reason":""}' >> "$ST/cards.jsonl"
+  ovlcturns 'echo "q1 $(ovlcq)"'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcq)" = 1 ] \
+    && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
+    || fail "log-only OUTCOME complete altered scheduling (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
+  jq -e '.admission == "NONE" and .verdicts == [{target: "cQ", targetKind: "card", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "exact duplicate outcome"}]' "$ST/overlap.jsonl" >/dev/null \
+    || fail "turnpick() did not record OUTCOME complete in overlap.jsonl: $(cat "$ST/overlap.jsonl")"
+}
+
+# Bug it catches: validref() rejected an OUTCOME from a queued card naming an earlier queued card or queued issue (even
+# though the prompt allows "queued before it"), and the prompt contradicted itself with "and nothing else:" / "exactly one line:".
+t_ovloutcomequeued() {
+  ovlcsetup "printf '%s\n' 'NONE' 'cF OUTCOME complete BY cQ: same fix' 'cQ OUTCOME large BY #7: matches queued issue' 'cQ OUTCOME marginal BY cF: later card' '#7 OUTCOME marginal BY cQ: later card'"
+  ovlcadd cF 'Split part F' 2026-11-01T00:00:02Z
+  printf '[%s,%s]\n' "$(issue 4 2000-01-01T00:00:00Z P1)" "$(issue 7 2000-01-02T00:00:00Z P1)" > "$STUB/issues.json"
+  echo '{"card":"c4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' >> "$ST/cards.jsonl"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 3'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlap failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  ! grep -q 'exactly one line:' "$STUB/asked" && ! grep -q 'and nothing else:' "$STUB/asked" \
+    || fail "prompt still contains contradictory NONE/DEPENDS wording: $(head -n 25 "$STUB/asked")"
+  jq -e '
+    .queuedCards == ["cQ", "cF"]
+    and .verdicts == [
+      {target: "cF", targetKind: "card", verdict: "complete", ref: "cQ", evidence: "same fix"},
+      {target: "cQ", targetKind: "card", verdict: "large", ref: "#7", evidence: "matches queued issue"}
+    ]
+    and ([.refused[].reason] | length == 2 and any(. == "invalid covering ref cF") and any(. == "invalid covering ref cQ"))
+  ' "$ST/overlap.jsonl" >/dev/null || fail "queued-card outcome refs wrong: $(cat "$ST/overlap.jsonl")"
+}
+
+# Bug it catches: overlapcall() copied askmodel()'s okmodels("builder") rule instead of reading $d/model written by
+# askmodel(), so the two could drift and log a model the call did not run on.
+t_ovlmodel() {
+  ovlcsetup 'echo NONE'
+  unset CONVEYOR_OVERLAP_CMD
+  echo NONE > "$STUB/claude-answer"
+  jq -c '.models.allowed.claude = ["claude-sonnet-4-5", "claude-opus-4-6"]' "$R/.conveyor/project.json" > "$R/.conveyor/project.new" \
+    && mv "$R/.conveyor/project.new" "$R/.conveyor/project.json" || fail "pack models not updated"
+  loop control model claude claude-sonnet-4-5 medium >/dev/null || fail "control model not set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "real_$(declare -f modelsallowed)"
+    modelsallowed() {
+      if [ "${FUNCNAME[1]}" = overlapcall ]; then printf -v "$1" "%s" "{\"claude\":[\"claude-wrong\"]}"; return 0; fi
+      real_modelsallowed "$@"
+    }
+    cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with claude stub failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -q -- '--model claude-opus-4-6' "$STUB/ask-args" || fail "askmodel() did not run claude-opus-4-6: $(cat "$STUB/ask-args" 2>&1)"
+  jq -e '.model == "claude-opus-4-6" and .cli == "claude"' "$ST/overlap.jsonl" >/dev/null \
+    || fail "overlap.jsonl did not record askmodel()'s model claude-opus-4-6: $(cat "$ST/overlap.jsonl")"
+}

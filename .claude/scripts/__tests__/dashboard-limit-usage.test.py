@@ -26,6 +26,18 @@ class UsagePricing(unittest.TestCase):
         row[2] += 1
         self.assertAlmostEqual(board.price(row), 4.400816)
 
+    def test_gemini_helium_slugs_price_without_pack_override(self):
+        # Bug: agy 1.6.0 gemini-helium slugs reported as unpriced without a built-in PRICES row.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        slugs = ["gemini-helium", "gemini-helium-low", "gemini-helium-medium",
+                 "gemini-helium-high", "gemini-helium-xhigh"]
+        for slug in slugs:
+            with self.subTest(slug=slug):
+                self.assertEqual(board.known(slug), "gemini-helium")
+                self.assertEqual(board.rate_at(board.known(slug), "2026-12-18T00:00:00Z"), (1.50, 7.50, 0.075))
+        self.assertEqual(board.unpriced({"models": slugs, "prices": {}}), [])
+
 
 class UsageHistory(unittest.TestCase):
     def test_poll_keeps_five_hour_samples_once_without_changing_weekly_rows(self):

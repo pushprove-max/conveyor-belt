@@ -1,0 +1,278 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>Terminals · Conveyor</title>
+<link rel="stylesheet" href="/terminal.css">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<script defer src="/focus.js"></script>
+<script defer src="/parts/ct-term.js"></script>
+<script defer src="/terminal-ui.js"></script>
+<script defer src="/terminal-chrome.js"></script>
+<script defer src="/terminal-modals.js"></script>
+<script defer src="/terminal-pulse.js"></script>
+<script defer src="/terminal.js"></script>
+</head>
+<body>
+<div id="term-shell" class="shell-app">
+  <header class="tbar">
+    <div class="tbar-left">
+      <a class="brand-mini" href="/" title="Back to Board (/)">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <defs><linearGradient id="cg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b8cf8"/><stop offset="1" stop-color="#4ade80"/></linearGradient></defs>
+          <rect x="1.5" y="1.5" width="61" height="61" rx="17" fill="#151821" stroke="url(#cg)" stroke-width="3"/>
+          <path d="M42.5 20.5A16 16 0 1 0 42.5 43.5" fill="none" stroke="url(#cg)" stroke-width="7.5" stroke-linecap="round"/>
+          <rect x="35" y="26.5" width="16" height="11" rx="3" fill="#4ade80"/>
+        </svg>
+        <span class="hide-phone">Conveyor</span>
+      </a>
+      <a class="nav-link hide-phone" href="/" title="Back to Board (/)">Board ↗</a>
+      <a class="nav-link hide-phone" href="/pulse" title="Open Pulse (/pulse)">Pulse ↗</a>
+      <button type="button" class="tbtn on btn-rail hide-phone" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
+    </div>
+
+    <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
+      <div class="tab-list" id="tab-list"></div>
+      <button type="button" class="gtab-plus" id="btn-new" title="New terminal" aria-label="New terminal">+</button>
+    </nav>
+
+    <div class="tbar-right">
+      <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
+      <details class="sendkey hide-phone" id="sendkey-menu">
+        <summary class="tbtn" id="sendkey-summary" aria-disabled="true">Send key ▾</summary>
+        <div class="sendkey-menu" id="sendkey-list">
+          <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+N" disabled>Ctrl+N</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+C" disabled>Ctrl+C</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+D" disabled>Ctrl+D</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+L" disabled>Ctrl+L</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+Z" disabled>Ctrl+Z</button>
+          <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
+        </div>
+      </details>
+      <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
+      <button type="button" class="tbtn btn-pulse" id="btn-pulse" aria-controls="pulse-pane" aria-expanded="false" title="Toggle Pulse dock">Pulse</button>
+      <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
+    </div>
+  </header>
+
+  <div class="tbody">
+    <aside class="srail" id="srail" aria-label="Managed terminal sessions">
+      <div class="srail-list" id="srail-list"></div>
+      <div class="srail-foot">
+        <button type="button" class="quick-btn" id="btn-rail-new"><span>+ New terminal</span><span>⌘</span></button>
+        <button type="button" class="quick-btn" id="btn-rail-hide"><span>Hide rail</span><span>◧</span></button>
+      </div>
+    </aside>
+    <div class="srail-backdrop" id="srail-backdrop" hidden></div>
+
+    <main class="panes" id="panes" aria-label="Terminal workspace">
+      <div class="tbanner warn" id="term-notice" role="status" hidden></div>
+      <div class="tbanner warn" id="banner-disc" role="status" hidden>
+        <span><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
+        <span class="banner-actions">
+          <button type="button" class="btn btn-primary" id="btn-reconnect">Reconnect</button>
+          <button type="button" class="btn" id="btn-unlock-reconnect" hidden>Unlock to reconnect</button>
+        </span>
+      </div>
+      <div class="tbanner info" id="banner-takeover" role="status" hidden>
+        <span><strong>Another window controls this terminal.</strong> Taking control disconnects the other window.</span>
+        <button type="button" class="btn btn-primary" id="btn-take-control">Take control</button>
+      </div>
+      <div class="term-empty" id="term-empty">
+        <h1 id="empty-title">Terminals</h1>
+        <p id="empty-text">Checking terminal status…</p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-primary" id="btn-empty-unlock" hidden>Unlock terminals</button>
+          <button type="button" class="btn btn-primary" id="btn-empty-new" hidden>New terminal</button>
+          <a class="btn" id="btn-empty-login" href="/login?next=%2Fterminal" hidden>Log in</a>
+        </div>
+      </div>
+      <div class="pane-host" id="pane-host" hidden></div>
+      <section class="history-ov" id="history-ov" aria-label="Terminal history" hidden>
+        <div class="history-head">
+          <div class="history-head-group">
+            <strong id="history-title">History · Last 2,000 lines</strong>
+            <span class="chip chip-info">Plain text · Live terminal stays attached</span>
+          </div>
+          <div class="history-head-group">
+            <input class="history-search" id="history-search" type="search" placeholder="Search history…" aria-label="Search terminal history">
+            <button type="button" class="btn" id="btn-history-more">Load 10,000 lines</button>
+            <button type="button" class="btn btn-primary" id="btn-history-close">Back to live</button>
+          </div>
+        </div>
+        <details class="history-note" id="history-note">
+          <summary class="history-note-summary" id="history-note-summary">Preview alternate-screen notice (when <code>#{alternate_on}</code> is active)</summary>
+          <div class="history-note-body" id="history-note-body">This CLI uses the alternate screen. Use its own history controls to see earlier messages.</div>
+        </details>
+        <p class="err-box history-err" id="history-error" role="alert" hidden></p>
+        <div class="history-body" id="history-body"></div>
+      </section>
+    </main>
+
+    <div class="pulse-resizer" id="pulse-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Pulse pane" aria-controls="pulse-pane" aria-valuemin="280" aria-valuemax="560" aria-valuenow="360" tabindex="0" hidden></div>
+    <aside class="pulse-dock" id="pulse-pane" aria-label="Conveyor Pulse" hidden>
+      <div class="pulse-dock-bar">
+        <div class="pulse-scope" role="group" aria-label="Pulse project scope">
+          <button type="button" class="pulse-scope-btn active" id="btn-pulse-all" data-scope="all" aria-pressed="true">All projects</button>
+          <button type="button" class="pulse-scope-btn" id="btn-pulse-repo" data-scope="repo" aria-pressed="false" disabled>This repo</button>
+        </div>
+        <div class="pulse-dock-acts">
+          <a class="tbtn pulse-open-link" id="pulse-open-link" href="/pulse" target="_blank" rel="noopener" title="Open Pulse in a new tab">Open Pulse</a>
+          <button type="button" class="tbtn pulse-close-btn" id="btn-pulse-close" aria-label="Close" title="Close">×</button>
+        </div>
+      </div>
+      <div class="pulse-notice" id="pulse-notice" role="status" hidden></div>
+      <div class="pulse-auth" id="pulse-auth" hidden>
+        <strong>Board session expired (401)</strong>
+        <span>Sign in again to reload Pulse. Your live terminal stays connected.</span>
+        <a class="btn btn-primary" id="pulse-signin-link" href="/login?next=%2Fterminal%3Fpulse%3D1" target="_blank" rel="noopener">Sign in again</a>
+      </div>
+      <div class="pulse-frame-host" id="pulse-frame-host"></div>
+    </aside>
+  </div>
+
+  <div class="touch-bar" id="touch-bar" role="toolbar" aria-label="Touch terminal keys">
+    <button type="button" class="touch-key" data-touch-key="Esc" aria-label="Escape" disabled>Esc</button>
+    <button type="button" class="touch-key" data-touch-key="Ctrl" aria-label="Control modifier" aria-pressed="false" disabled>Ctrl</button>
+    <button type="button" class="touch-key" data-touch-key="Tab" aria-label="Tab" disabled>Tab</button>
+    <button type="button" class="touch-key" data-touch-key="Up" aria-label="Arrow Up" disabled>↑</button>
+    <button type="button" class="touch-key" data-touch-key="Down" aria-label="Arrow Down" disabled>↓</button>
+    <button type="button" class="touch-key" data-touch-key="Left" aria-label="Arrow Left" disabled>←</button>
+    <button type="button" class="touch-key" data-touch-key="Right" aria-label="Arrow Right" disabled>→</button>
+    <button type="button" class="touch-key" data-touch-key="Paste" aria-label="Paste from clipboard" disabled>Paste</button>
+  </div>
+
+  <footer class="sbar" id="sbar">
+    <div class="sbar-group">
+      <span class="dot dot-muted" id="sbar-dot"></span>
+      <span id="sbar-session">No active session</span>
+      <span class="chip chip-info" id="sbar-state" hidden></span>
+    </div>
+    <div class="sbar-group">
+      <span class="hide-phone" id="sbar-dims">—</span>
+      <span class="hide-phone">ghostty-vt WASM</span>
+      <span id="sbar-lock">Locked</span>
+      <button type="button" class="sbar-act hide-phone" id="btn-sbar-disconnect" hidden>Disconnect</button>
+      <button type="button" class="sbar-act danger" id="btn-sbar-end" hidden>End</button>
+    </div>
+  </footer>
+</div>
+
+<div class="ov-bg" id="modal-unlock" hidden>
+  <form class="modal" id="form-unlock" role="dialog" aria-modal="true" aria-labelledby="unlock-title" novalidate>
+    <div class="mhead">
+      <h2 id="unlock-title">Unlock terminals</h2>
+      <button type="button" class="btn" id="unlock-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="warn-box">
+        <strong>Terminals can run commands as your computer account.</strong><br>
+        Unlocks this browser for 15 minutes of inactivity (8 hours maximum). Ordinary Board pages stay unlocked on this device.
+      </div>
+      <div class="field" id="unlock-mode-row">
+        <label for="unlock-mode">Access mode</label>
+        <input id="unlock-mode" type="text" value="This machine (local)" readonly>
+      </div>
+      <div class="field" id="unlock-password-row">
+        <label for="unlock-password">Password</label>
+        <input id="unlock-password" name="password" type="password" autocomplete="current-password">
+      </div>
+      <div class="field" id="unlock-code-row">
+        <label for="unlock-code">Authenticator code (required remotely; used when configured)</label>
+        <input id="unlock-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000">
+      </div>
+      <p class="err-box" id="unlock-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="unlock-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="unlock-submit">Unlock</button>
+    </div>
+  </form>
+</div>
+
+<div class="ov-bg" id="modal-new" hidden>
+  <form class="modal wide" id="form-new" role="dialog" aria-modal="true" aria-labelledby="new-title" novalidate>
+    <div class="mhead">
+      <h2 id="new-title">New terminal</h2>
+      <button type="button" class="btn" id="new-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="field-grid">
+        <div class="field">
+          <label for="new-project">Project</label>
+          <select id="new-project" name="project"></select>
+        </div>
+        <div class="field">
+          <label for="new-cli">CLI</label>
+          <select id="new-cli" name="cli">
+            <option value="shell-host" id="new-cli-host" hidden disabled>Build-host shell (SSH)</option>
+          </select>
+        </div>
+      </div>
+      <div class="choice picked">
+        <strong>Local shell · Local</strong>
+        <span>Interactive login shell in the selected project checkout.</span>
+      </div>
+      <div class="info-box" id="new-cli-note" hidden>
+        Starting here opens a local shell in the selected project checkout.
+      </div>
+      <p class="err-box" id="new-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="new-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="new-submit">Start terminal</button>
+    </div>
+  </form>
+</div>
+
+<div class="ov-bg" id="modal-end" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="end-title">
+    <div class="mhead">
+      <h2 id="end-title">End session?</h2>
+      <button type="button" class="btn" id="end-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="choice">
+        <strong>Disconnect</strong>
+        <span>Closes this browser link. The session keeps running in tmux.</span>
+        <div class="choice-act">
+          <button type="button" class="btn" id="end-disconnect">Disconnect</button>
+        </div>
+      </div>
+      <div class="choice choice-danger">
+        <strong>End session</strong>
+        <span>Stops the process and removes the tmux session.</span>
+      </div>
+      <p class="err-box" id="end-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="end-cancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="end-confirm">End session</button>
+    </div>
+  </div>
+</div>
+
+<div class="ov-bg" id="modal-paste" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="paste-title">
+    <div class="mhead">
+      <h2 id="paste-title">Send paste?</h2>
+      <button type="button" class="btn" id="paste-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="warn-box">This paste contains line breaks. Lines may run immediately in the shell.</div>
+      <pre class="paste-pre" id="paste-preview"></pre>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="paste-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="paste-submit">Send paste</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -204,7 +204,7 @@
         const text = String(t).trim();
         said.set(repo, r.ok ? `${what} The Board shows it in about a minute.` : `Not done: ${text ? ctx.refusal(text) : `the build machine answered ${r.status}`}`);
       }))
-      .catch(() => said.set(repo, 'Not done: the build machine did not answer. Make sure that it is on. Then try again.'))
+      .catch(() => said.set(repo, `Not done: ${window.DASH_APP.NO_ANSWER}.`))
       .then(() => { if (out.get(repo) > 1) out.set(repo, out.get(repo) - 1); else out.delete(repo); ctx.redraw(); });
   }
 

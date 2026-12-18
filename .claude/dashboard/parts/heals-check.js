@@ -23,7 +23,6 @@
     ['files', () => '3. Did the file change?', () => 'For each fixed entry: did main change its file since the entry?']];
   const STATE = { running: ['Running', 'info'], done: ['Done', 'ok'], stopped: ['Stopped', 'quiet'], failed: ['Failed', 'bad'] };
   const VERDICT = { 'fixed-unchanged': ['Fixed, file unchanged', 'warn'], open: ['Open', 'quiet'], unsure: ['Unsure', 'quiet'], kept: ['Kept open', 'quiet'] };
-  const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
   let S, h, said, plural, patch, send, audit, num, seats;
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   // The name of model id m a label gives: "Haiku" for claude-haiku-5-5; another id as it is.
@@ -108,7 +107,7 @@
     const ctx = S.ctx;
     S.busy = true; S.note = 'Sending…'; ctx.redraw();
     return ctx.post('control', { action, args, repo })
-      .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })), () => ({ ok: false, said: NO_ANSWER }))
+      .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })), () => ({ ok: false, said: window.DASH_APP.NO_ANSWER }))
       .then((a) => { S.note = a.ok ? a.said : `${fail}: ${ctx.refusal(a.said)}`; S.busy = false; ctx.redraw(); });
   }
 

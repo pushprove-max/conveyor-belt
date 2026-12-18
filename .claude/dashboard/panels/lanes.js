@@ -86,6 +86,18 @@
     box.append(ctx.h('code', null, cmd), ctx.copyActs(cmd, 'Copy'));
     return box;
   }
+  // Whether a lane card shows Open in Terminal: Fast lane or Research lane with a present worktree while terminals are enabled.
+  const canOpenTerminal = (name, l, terminalsOn) => (name === 'Fast lane' || name === 'Research lane') && Boolean(l && l.present) && terminalsOn === true;
+  const laneOpenKind = (name) => (name === 'Research lane' ? 'lane-research' : 'lane-fast');
+  const laneHref = (name, repo) => `/terminal?open=${laneOpenKind(name)}&repo=${encodeURIComponent(String(repo))}`;
+  function openLaneLink(ctx, name, repo) {
+    const a = ctx.h('a', 'btn btn-quiet lane-term-link', 'Open in Terminal');
+    a.href = laneHref(name, repo);
+    a.dataset.act = name === 'Research lane' ? 'open-research-lane' : 'open-fast-lane';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    return a;
+  }
   function lane(name, repo, l, ctx, more) {
     const h = ctx.h, li = h('li', 'row finding-card lane-card');
     const head = h('div', 'row-main');
@@ -100,10 +112,15 @@
     } else more(li, head);
     const cmd = commandOf(name, l);
     if (cmd) li.insertBefore(command(cmd, ctx), li.querySelector(':scope > .lane-landing'));
+    if (canOpenTerminal(name, l, ctx.terminalsOn())) {
+      const acts = h('div', 'row-acts lane-acts');
+      acts.append(openLaneLink(ctx, name, repo));
+      li.append(acts);
+    }
     return li;
   }
-  // The rule, for its plain tests (dashboard-logic.lanes.test.mjs).
-  window.DASH_APP.part('lanes-rules', () => ({ commandOf, MAKE, LAND, RESET, RESEARCH }));
+  // The rules, for their plain tests (dashboard-logic.lanes.test.mjs).
+  window.DASH_APP.part('lanes-rules', () => ({ commandOf, canOpenTerminal, laneHref, MAKE, LAND, RESET, RESEARCH }));
   window.DASH_APP.panel({
     id: 'lanes',
     title: 'Lanes',

@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 180
+# Engine cases: guard-preserving `lane research exec --cli <cli>`.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Install recording stubs for claude, codex, opencode, and agy so exec captures cwd, argv, and guard env.
+researchexec_stubs() {
+  # stub: record exact exec'd cwd, argv, and guard/isolation env vars instead of calling real CLIs.
+  cat > "$STUB/record-cli" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+name=${1:?}; shift
+if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0'; exit 0; fi
+if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
+if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
+if [ "$name" = opencode ] && [ "$*" = 'run --help' ]; then printf '%s\n' '  --standalone' '  --archived'; exit 0; fi
+python3 -I -c '
+import json, os, sys
+keys = [
+  "CONVEYOR_CODEX_RESEARCH_GUARD",
+  "XDG_CONFIG_HOME",
+  "OPENCODE_CONFIG",
+  "OPENCODE_CONFIG_DIR",
+  "OPENCODE_CONFIG_CONTENT",
+  "OPENCODE_CLI_CONFIG_CONTENT",
+  "OPENCODE_PERMISSION",
+  "OPENCODE_DISABLE_PROJECT_CONFIG",
+  "OPENCODE_DISABLE_CLAUDE_CODE",
+  "CONVEYOR_GUARD_SETTINGS",
+  "CONVEYOR_PROJECT_DIR",
+  "CONVEYOR_RESEARCH_CLI",
+  "CONVEYOR_RESEARCH_REPORTS",
+  "CONVEYOR_RESEARCH_DIR",
+]
+out = {
+  "cwd": os.getcwd(),
+  "args": sys.argv[3:],
+  "env": {k: os.environ.get(k) for k in keys},
+}
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+  json.dump(out, f)
+' "$STUB/exec-$name.json" "$name" "$@"
+EOF
+  chmod +x "$STUB/record-cli"
+  local c
+  for c in claude codex opencode agy; do
+    # stub: wrapper invokes record-cli so each CLI's exec contract is captured without network calls.
+    printf '#!/usr/bin/env bash\nexec "%s/record-cli" %s "$@"\n' "$STUB" "$c" > "$STUB/$c"
+    chmod +x "$STUB/$c"
+  done
+}
+
+# Bug caught (#3712): `conveyor/lanes/research.sh` only printed a launch command after cliwire(), so there was no
+# exec subcommand that prepares per-CLI settings/hooks/env and execs Claude, Codex, OpenCode, or Antigravity directly
+# without parsing printed shell strings.
+t_researchexec() {
+  local pin=4234567890123456789012345678901234567890 engine ver w ld cfg out rec hook
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home" CODEX_HOME=$STUB/codex-home
+  ver=$XDG_DATA_HOME/conveyor/versions/$pin
+  engine=$ver/conveyor
+  w=$R-research
+  ld=$ST/lanes/research
+  cfg=$ST/lanes/research-config
+  mkdir -p "$engine/lanes" "$CODEX_HOME"
+  # The probe needs a working shell even on hosts without a sandbox.
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  researchexec_stubs
+
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
+    | .models.allowed += {"codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
+
+  # 1. Claude: prepare settings, hooks, env, and exec from inside the research worktree.
+  out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
+  (cd "$w" && loop lane research exec --cli claude) > "$STUB/exec-claude.out" 2>&1 \
+    || fail "claude exec failed: $(cat "$STUB/exec-claude.out")"
+  rec=$STUB/exec-claude.json
+  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$rec" >/dev/null \
+    || fail "claude exec wrong cwd or argv: $(cat "$rec")"
+  jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports" --arg ld "$ld" \
+    '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}
+     and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
+     and (.hooks.SessionStart | length == 1) and (.hooks.PreToolUse | length == 2)
+     and (.hooks.PostToolUse | length == 1) and (.hooks.PostToolUseFailure | length == 1)' \
+    "$w/.claude/settings.local.json" >/dev/null || fail "claude settings missing guard hooks/env"
+  [ ! -w "$w/a.txt" ] || fail "claude exec left tracked file writable"
+
+  # 2. Codex: guard hook passed directly via -c hooks.PreToolUse, research env set, home/project MCP disabled.
+  printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
+  chmod u+w "$w" && mkdir -p "$w/.codex"
+  printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
+  tune '.lanes.research = {cli:"codex", model:"x", effort:"high"}'
+  loop lane research exec --cli codex > "$STUB/exec-codex.out" 2>&1 \
+    || fail "codex exec failed: $(cat "$STUB/exec-codex.out")"
+  rec=$STUB/exec-codex.json
+  jq -e --arg w "$(cd "$w" && pwd -P)" \
+    '.cwd == $w and .env.CONVEYOR_CODEX_RESEARCH_GUARD == "1"
+     and (.args | index("--sandbox") != null and index("danger-full-access") != null)
+     and (.args | index("--enable") != null and index("hooks") != null)
+     and (.args | index("--dangerously-bypass-hook-trust") != null)
+     and (.args | index("--disable") != null and index("unified_exec_tty") != null)
+     and (.args | any(startswith("hooks.PreToolUse=")))
+     and (.args | any(. == "mcp_servers.mail.enabled=false"))
+     and (.args | any(. == "mcp_servers.drive.enabled=false"))' "$rec" >/dev/null \
+    || fail "codex exec missing guard hook, env, or MCP disable: $(cat "$rec")"
+  jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
+    || fail "codex exec did not write research.settings PreToolUse hooks"
+  [ ! -w "$w/a.txt" ] || fail "codex exec left tracked file writable"
+
+  # 3. OpenCode: isolated config/home, ambient override env vars stripped, guard plugin and env vars set.
+  tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
+  OPENCODE_CONFIG_DIR=/bad/dir OPENCODE_CONFIG_CONTENT='{}' OPENCODE_CLI_CONFIG_CONTENT='{}' OPENCODE_PERMISSION=allow \
+    loop lane research exec --cli opencode > "$STUB/exec-opencode.out" 2>&1 \
+    || fail "opencode exec failed: $(cat "$STUB/exec-opencode.out")"
+  rec=$STUB/exec-opencode.json
+  jq -e --arg w "$(cd "$w" && pwd -P)" --arg cfg "$cfg" --arg ld "$ld" \
+    '.cwd == $w and .args == ["--model", "p/model#high"]
+     and .env.OPENCODE_CONFIG_DIR == null and .env.OPENCODE_CONFIG_CONTENT == null
+     and .env.OPENCODE_CLI_CONFIG_CONTENT == null and .env.OPENCODE_PERMISSION == null
+     and .env.XDG_CONFIG_HOME == ($cfg + "/research.ochome")
+     and .env.OPENCODE_CONFIG == ($cfg + "/research.opencode.json")
+     and .env.OPENCODE_DISABLE_PROJECT_CONFIG == "1"
+     and .env.OPENCODE_DISABLE_CLAUDE_CODE == "1"
+     and .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings")
+     and .env.CONVEYOR_PROJECT_DIR == $w
+     and .env.CONVEYOR_RESEARCH_CLI == "opencode"
+     and .env.CONVEYOR_RESEARCH_REPORTS == ($w + "/reports")
+     and .env.CONVEYOR_RESEARCH_DIR == $ld' "$rec" >/dev/null \
+    || fail "opencode exec missing isolation/guard env: $(cat "$rec")"
+  jq -e --arg p "file://$engine/opencode/v2" '.mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' \
+    "$cfg/research.opencode.json" >/dev/null || fail "opencode exec config missing v2 guard plugin"
+  [ ! -w "$w/a.txt" ] || fail "opencode exec left tracked file writable"
+
+  # 4. Antigravity: empty workspace MCP config, guard hook wired to $cfg/research.settings, exec'd with model/effort.
+  tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
+  loop lane research exec --cli antigravity > "$STUB/exec-agy.out" 2>&1 \
+    || fail "antigravity exec failed: $(cat "$STUB/exec-agy.out")"
+  rec=$STUB/exec-agy.json
+  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high"]' "$rec" >/dev/null \
+    || fail "antigravity exec wrong cwd or argv: $(cat "$rec")"
+  jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null || fail "antigravity exec missing empty mcp_config.json"
+  hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") \
+    || fail "antigravity exec missing hooks.json"
+  [[ $hook == *"agy/guard.mjs"* && $hook == *"research.settings"* ]] || fail "antigravity hook missing guard/settings: $hook"
+  [ ! -w "$w/a.txt" ] || fail "antigravity exec left tracked file writable"
+}
+
+# Bug caught (#3712): starting from the default pack, `lane research exec` must refuse missing/invalid CLIs,
+# extra arguments, a missing worktree, or a --cli that disagrees with lanes.research.cli instead of bypassing guards
+# or inventing an unconfigured model/effort.
+t_researchexecrefuse() {
+  local pin=5234567890123456789012345678901234567890 engine out
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  mkdir -p "$engine/lanes"
+  # The probe needs a working shell even on hosts without a sandbox.
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
+
+  for bad in "lane research exec" "lane research exec --cli" "lane research exec --cli shell-local" "lane research exec --cli claude extra"; do
+    # shellcheck disable=SC2086
+    out=$(loop $bad 2>&1) && fail "accepted invalid invocation: $bad ($out)"
+  done
+
+  out=$(loop lane research exec --cli codex 2>&1) && fail "accepted mismatched --cli codex on claude pack: $out"
+  [[ $out == *"lanes.research"* && $out == *"set to claude, not codex"* && $out == *"--cli claude"* ]] \
+    || fail "mismatch refusal missing actionable guidance: $out"
+
+  out=$(loop lane research exec --cli claude 2>&1) && fail "accepted missing research worktree: $out"
+  [[ $out == *"does not exist"* && $out == *"conveyor.sh lane research create"* ]] \
+    || fail "missing worktree refusal missing create command: $out"
+}

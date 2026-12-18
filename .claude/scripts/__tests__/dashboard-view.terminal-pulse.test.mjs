@@ -1,0 +1,613 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom tests for the collapsible, resizable /pulse dock on /terminal (#3718).
+import assert from 'node:assert/strict';
+import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
+import { bootTerminalPage, jsonResp, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+function bootPulsePage({
+  url = 'https://localhost:8443/terminal',
+  width = 1440,
+  sessions = [],
+  meHandler = () => jsonResp({ user: 'local', role: 'admin', local: true }),
+  clipboard = null,
+  setup = null,
+} = {}) {
+  const eventSources = [];
+  const observers = [];
+  return bootTerminalPage({
+    url,
+    width,
+    clipboard,
+    setup(w) {
+      w.EventSource = class FakeEventSource {
+        constructor(target) {
+          this.url = target;
+          eventSources.push(this);
+        }
+        close() {}
+      };
+      w.ResizeObserver = class FakeResizeObserver {
+        constructor(cb) {
+          this.cb = cb;
+          this.targets = [];
+          observers.push(this);
+        }
+        observe(el) { this.targets.push(el); }
+        disconnect() {}
+        trigger() { this.cb([]); }
+      };
+      if (typeof setup === 'function') setup(w);
+    },
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/me' && method === 'GET') return meHandler();
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  }).then((page) => ({ ...page, eventSources, observers }));
+}
+
+function resizeWindow(w, width) {
+  setViewportWidth(w, width);
+  w.dispatchEvent(new w.Event('resize'));
+}
+
+// Bug it catches (#3718, D1): Pulse mounted an iframe or hit /me while closed, sandboxed the iframe, opened a
+// duplicate parent /events EventSource, failed to remove the iframe on close, or lost Ghostty focus on close.
+test('Pulse starts closed without an iframe, toggles via /me to mount unsandboxed /pulse, and close removes it and restores Ghostty focus', async () => {
+  const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootPulsePage({ width: 1280, sessions });
+  try {
+    const { doc, calls, sockets, adapters, eventSources } = page;
+    const btnPulse = doc.getElementById('btn-pulse');
+    const pulsePane = doc.getElementById('pulse-pane');
+
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
+    assert.equal(pulsePane.hidden, true);
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(calls.filter((c) => c.url === '/me').length, 0);
+    assert.equal(eventSources.length, 0);
+
+    // Activate a terminal session so Ghostty focus restoration can be verified.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const focusBefore = adapters[0].focusCalls;
+
+    // Open Pulse -> checks /me and mounts unsandboxed iframe pointing to /pulse.
+    btnPulse.click();
+    await settle();
+    await settle();
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'true');
+    assert.equal(pulsePane.hidden, false);
+    assert.equal(calls.filter((c) => c.url === '/me').length, 1);
+    assert.equal(eventSources.length, 0);
+    const iframe = doc.querySelector('#pulse-frame-host iframe');
+    assert.ok(iframe, 'expected iframe to mount when Pulse opens');
+    assert.equal(iframe.getAttribute('src'), '/pulse');
+    assert.equal(iframe.getAttribute('title'), 'Conveyor Pulse');
+    assert.equal(iframe.hasAttribute('sandbox'), false);
+
+    // Close button removes iframe, hides dock, persists open:false, and restores Ghostty focus.
+    doc.getElementById('btn-pulse-close').click();
+    await settle();
+    assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
+    assert.equal(pulsePane.hidden, true);
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(adapters[0].focusCalls, focusBefore + 1);
+    assert.equal(JSON.parse(page.w.localStorage.getItem('conveyor-terminal-pulse-1')).open, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D1): ?pulse=1 failed to open Pulse on load or spawned a shell automatically.
+test('?pulse=1 checks /me and mounts /pulse on load without spawning a shell', async () => {
+  const page = await bootPulsePage({ url: 'https://localhost:8443/terminal?pulse=1', width: 1280 });
+  try {
+    const { doc, calls, eventSources } = page;
+    assert.equal(doc.getElementById('btn-pulse').getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.getElementById('pulse-pane').hidden, false);
+    assert.equal(calls.filter((c) => c.url === '/me').length, 1);
+    assert.equal(calls.filter((c) => c.url === '/api/terms' && c.opts.method === 'POST').length, 0);
+    assert.equal(eventSources.length, 0);
+    const iframe = doc.querySelector('#pulse-frame-host iframe');
+    assert.ok(iframe);
+    assert.equal(iframe.getAttribute('src'), '/pulse');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D1): 401 from /me dropped live terminal WebSockets or failed to show Sign in again,
+// or a transient non-401/network error was wrongly treated as logout.
+test('/me 401 shows Sign in again without dropping terminals, and network/500 errors do not log out', async () => {
+  const sessions = [{ id: 's-live', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let meResult = () => jsonResp({ error: 'unauthorized' }, 401);
+  const page = await bootPulsePage({ width: 1280, sessions, meHandler: () => meResult() });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-live"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(sockets[0].readyState, 1);
+
+    // 401 shows Sign in again and mounts no iframe while keeping terminal WS open.
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(doc.getElementById('pulse-auth').hidden, false);
+    const signinLink = doc.getElementById('pulse-signin-link');
+    assert.equal(signinLink.textContent.trim(), 'Sign in again');
+    assert.equal(signinLink.getAttribute('target'), '_blank');
+    assert.match(signinLink.getAttribute('rel') || '', /noopener/);
+    assert.equal(sockets[0].readyState, 1);
+
+    // Returning focus after re-auth recovers when /me succeeds again.
+    meResult = () => jsonResp({ user: 'owner', role: 'admin' }, 200);
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('pulse-auth').hidden, true);
+    assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
+
+    // Network error on re-check shows a notice without showing Sign in again or dropping WS.
+    doc.getElementById('btn-pulse-close').click();
+    meResult = () => Promise.reject(new TypeError('network down'));
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('pulse-auth').hidden, true);
+    assert.equal(doc.getElementById('pulse-notice').hidden, false);
+    assert.equal(sockets[0].readyState, 1);
+
+    // HTTP 500 on re-check likewise does not show Sign in again or drop WS.
+    doc.getElementById('btn-pulse-close').click();
+    meResult = () => jsonResp({ error: 'server error' }, 500);
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('pulse-auth').hidden, true);
+    assert.equal(doc.getElementById('pulse-notice').hidden, false);
+    assert.equal(sockets[0].readyState, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, E2): after Pulse mounted, signing out in another tab left a blocked or stale frame
+// because blocked /login loads threw on contentWindow.location and focus only rechecked when authExpired was true.
+test('session expiry after mount shows Sign in again on blocked frame load, window focus, and frame focus without dropping terminals', async () => {
+  const sessions = [{ id: 's-live', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let meResult = () => jsonResp({ user: 'owner', role: 'admin' }, 200);
+  const page = await bootPulsePage({ width: 1280, sessions, meHandler: () => meResult() });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-live"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    const firstIframe = doc.querySelector('#pulse-frame-host iframe');
+    assert.ok(firstIframe);
+
+    // 1. Blocked /login frame (frame-ancestors 'none') throws reading contentWindow.location -> checks /me -> 401.
+    meResult = () => jsonResp({ error: 'unauthorized' }, 401);
+    Object.defineProperty(firstIframe, 'contentWindow', {
+      configurable: true,
+      get: () => ({ location: { get pathname() { throw new w.Error('SecurityError'); } } }),
+    });
+    firstIframe.dispatchEvent(new w.Event('load'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(doc.getElementById('pulse-auth').hidden, false);
+    assert.equal(doc.getElementById('pulse-signin-link').textContent.trim(), 'Sign in again');
+    assert.equal(sockets[0].readyState, 1);
+
+    // Re-auth recovers on window focus.
+    meResult = () => jsonResp({ user: 'owner', role: 'admin' }, 200);
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    const secondIframe = doc.querySelector('#pulse-frame-host iframe');
+    assert.ok(secondIframe);
+    assert.equal(doc.getElementById('pulse-auth').hidden, true);
+
+    // 2. Non-401 (500) on window focus keeps the mounted iframe and shows a notice without logging out.
+    meResult = () => jsonResp({ error: 'server error' }, 500);
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), secondIframe);
+    assert.equal(doc.getElementById('pulse-auth').hidden, true);
+    assert.equal(doc.getElementById('pulse-notice').hidden, false);
+
+    // 3. 401 on window focus while authExpired is false shows Sign in again without dropping WS.
+    meResult = () => jsonResp({ error: 'unauthorized' }, 401);
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(doc.getElementById('pulse-auth').hidden, false);
+    assert.equal(sockets[0].readyState, 1);
+
+    // Re-auth and fire same-origin load to bind frame focus listener.
+    meResult = () => jsonResp({ user: 'owner', role: 'admin' }, 200);
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    const thirdIframe = doc.querySelector('#pulse-frame-host iframe');
+    assert.ok(thirdIframe);
+    const frameWin = thirdIframe.contentWindow;
+    thirdIframe.dispatchEvent(new w.Event('load'));
+    await settle();
+
+    // 4. 401 on iframe focus shows Sign in again without dropping WS.
+    meResult = () => jsonResp({ error: 'unauthorized' }, 401);
+    frameWin.dispatchEvent(new frameWin.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+    assert.equal(doc.getElementById('pulse-auth').hidden, false);
+    assert.equal(sockets[0].readyState, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D2): scope toggle failed to encode repo into /pulse?project=<repo> or update Open Pulse,
+// or remounted the iframe automatically when switching terminal tabs instead of on click only.
+test('scope switches between /pulse and /pulse?project=<encoded repo> on click only', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'org/my repo', label: 'repo one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'repo two' },
+  ];
+  const page = await bootPulsePage({ width: 1280, sessions });
+  try {
+    const { doc, sockets } = page;
+    const btnRepo = doc.getElementById('btn-pulse-repo');
+    const btnAll = doc.getElementById('btn-pulse-all');
+    const openLink = doc.getElementById('pulse-open-link');
+
+    assert.equal(btnRepo.disabled, true);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(btnRepo.disabled, false);
+
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
+    assert.equal(openLink.getAttribute('href'), '/pulse');
+    assert.equal(openLink.getAttribute('target'), '_blank');
+    assert.match(openLink.getAttribute('rel') || '', /noopener/);
+
+    // Switch to This repo -> remounts with encoded repo query and updates Open Pulse link.
+    btnRepo.click();
+    await settle();
+    await settle();
+    const repoIframe = doc.querySelector('#pulse-frame-host iframe');
+    assert.equal(repoIframe.getAttribute('src'), '/pulse?project=org%2Fmy%20repo');
+    assert.equal(openLink.getAttribute('href'), '/pulse?project=org%2Fmy%20repo');
+
+    // Switching terminal tab does NOT remount the iframe.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    const afterTabSwitch = doc.querySelector('#pulse-frame-host iframe');
+    assert.equal(afterTabSwitch, repoIframe);
+    assert.equal(afterTabSwitch.getAttribute('src'), '/pulse?project=org%2Fmy%20repo');
+
+    // Clicking This repo now switches to the newly active repo; All projects switches back to /pulse.
+    btnRepo.click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse?project=web');
+
+    btnAll.click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('#pulse-frame-host iframe').getAttribute('src'), '/pulse');
+    assert.equal(openLink.getAttribute('href'), '/pulse');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D2): resize separator failed to clamp to [280, min(560, 45vw)], failed to persist width,
+// or failed to refit Ghostty during drag, keyboard resize, and ResizeObserver callbacks.
+test('resize separator clamps width via pointer drag and keyboard, persists width, and refits Ghostty', async () => {
+  const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootPulsePage({ width: 1400, sessions });
+  try {
+    const { w, doc, sockets, adapters, observers } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+
+    const pane = doc.getElementById('pulse-pane');
+    const resizer = doc.getElementById('pulse-resizer');
+    assert.equal(pane.style.width, '360px');
+    assert.equal(resizer.getAttribute('aria-valuenow'), '360');
+
+    // Drag left 400px -> would be 760px, clamped to 560px at 1400px viewport.
+    const fitsBefore = adapters[0].fitCalls;
+    resizer.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, clientX: 1000, bubbles: true, cancelable: true }));
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 600, bubbles: true }));
+    w.dispatchEvent(new w.MouseEvent('pointerup', { clientX: 600, bubbles: true }));
+    assert.equal(pane.style.width, '560px');
+    assert.equal(resizer.getAttribute('aria-valuenow'), '560');
+    assert.ok(adapters[0].fitCalls > fitsBefore);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-pulse-1')).width, 560);
+
+    // Narrow viewport to 1000px -> max becomes min(560, floor(450)) = 450px.
+    resizeWindow(w, 1000);
+    assert.equal(pane.style.width, '450px');
+    assert.equal(resizer.getAttribute('aria-valuemax'), '450');
+
+    // Keyboard ArrowRight narrows and Home clamps to 280px; End jumps to 450px.
+    resizer.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    assert.equal(pane.style.width, '280px');
+    resizer.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal(pane.style.width, '300px');
+    resizer.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    assert.equal(pane.style.width, '450px');
+
+    // ResizeObserver watching pane-host also refits Ghostty.
+    const paneHost = doc.getElementById('pane-host');
+    const obs = observers.find((o) => o.targets.includes(paneHost));
+    assert.ok(obs, 'expected ResizeObserver on #pane-host');
+    const obsFitsBefore = adapters[0].fitCalls;
+    obs.trigger();
+    assert.equal(adapters[0].fitCalls, obsFitsBefore + 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D2, E1): storage events on conveyor-board-layout-2 failed to update /terminal data-theme,
+// unrelated keys / sessionStorage erroneously changed it, or theme 'system' set data-theme instead of removing it.
+test('storage events for conveyor-board-layout-2 sync /terminal data-theme and remove it for system', async () => {
+  const page = await bootPulsePage({
+    width: 1280,
+    setup(w) {
+      w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ theme: 'dark' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+
+    w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ theme: 'light' }));
+    w.dispatchEvent(new w.StorageEvent('storage', { key: 'unrelated', storageArea: w.localStorage }));
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+    w.dispatchEvent(new w.StorageEvent('storage', { key: 'conveyor-board-layout-2', storageArea: w.sessionStorage }));
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+
+    w.dispatchEvent(new w.StorageEvent('storage', { key: 'conveyor-board-layout-2', storageArea: w.localStorage }));
+    assert.equal(doc.documentElement.dataset.theme, 'light');
+
+    // Theme 'system' removes data-theme so @media (prefers-color-scheme: light) switches live.
+    w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ theme: 'system' }));
+    w.dispatchEvent(new w.StorageEvent('storage', { key: 'conveyor-board-layout-2', storageArea: w.localStorage }));
+    assert.equal(doc.documentElement.hasAttribute('data-theme'), false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D3): Split squeezed both terminal panes below 1100px instead of overlaying Pulse,
+// or stayed in overlay even when remaining width reached >= 1100px.
+test('Split uses pulse-overlay when remaining width < 1100px and docks at >= 1100px while keeping both panes visible', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'Pane 1' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'Pane 2' },
+  ];
+  const page = await bootPulsePage({ width: 1400, sessions });
+  try {
+    const { w, doc, sockets } = page;
+    const shell = doc.getElementById('term-shell');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    // 1400 - 360 = 1040 < 1100 -> overlay, both split panes stay visible.
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('pulse-overlay'), true);
+    assert.equal(doc.querySelector('.pane[data-session-id="s-1"]').hidden, false);
+    assert.equal(doc.querySelector('.pane[data-session-id="s-2"]').hidden, false);
+
+    // 1460 - 360 = 1100 >= 1100 -> docked beside Split panes.
+    resizeWindow(w, 1460);
+    assert.equal(shell.classList.contains('pulse-overlay'), false);
+    assert.equal(shell.classList.contains('pulse-open'), true);
+    assert.equal(doc.querySelector('.pane[data-session-id="s-1"]').hidden, false);
+    assert.equal(doc.querySelector('.pane[data-session-id="s-2"]').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718, D3): phone Pulse sheet left Ghostty interactive, dropped WS/backpressure while open,
+// or let closing a modal clear inert from #panes while the sheet remained open.
+test('phone viewport renders Pulse sheet with Ghostty inert while WS writes and acks stay live', async () => {
+  const sessions = [{ id: 's-p', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
+  const page = await bootPulsePage({ width: 390, sessions });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const shell = doc.getElementById('term-shell');
+    const panes = doc.getElementById('panes');
+    const resizer = doc.getElementById('pulse-resizer');
+
+    doc.getElementById('btn-rail').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-p"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(shell.classList.contains('pulse-sheet'), true);
+    assert.equal(resizer.hidden, true);
+    assert.equal(panes.hasAttribute('inert'), true);
+
+    // WebSocket output still renders and sends backpressure acks while sheet is open.
+    const sentBefore = sockets[0].sent.length;
+    const bytes = new TextEncoder().encode('still live');
+    sockets[0].receive(bytes.buffer);
+    assert.deepEqual(adapters[0].writes, ['still live']);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), { type: 'ack', bytes: bytes.byteLength });
+
+    // Opening and closing a modal while sheet is open keeps #panes inert.
+    doc.getElementById('btn-new').click();
+    doc.getElementById('new-cancel').click();
+    assert.equal(shell.classList.contains('pulse-sheet'), true);
+    assert.equal(panes.hasAttribute('inert'), true);
+
+    // Escape closes the phone Pulse sheet, removes iframe, and clears inert.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(shell.classList.contains('pulse-sheet'), false);
+    assert.equal(panes.hasAttribute('inert'), false);
+    assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718 follow-up): phone Pulse sheet left #touch-bar enabled and interactive, so Esc,
+// Ctrl+C, Paste (including an in-flight clipboard read), or paste events could still reach the hidden PTY.
+test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste until closed', async () => {
+  const sessions = [{ id: 's-touch', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
+  let readCalls = 0;
+  let resolveClip = null;
+  let nextClip = 'echo leaked';
+  const clipboard = {
+    readText: () => {
+      readCalls += 1;
+      if (nextClip === 'DEFERRED') {
+        return new Promise((resolve) => { resolveClip = resolve; });
+      }
+      return Promise.resolve(nextClip);
+    },
+  };
+  const page = await bootPulsePage({ width: 390, sessions, clipboard });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const touchBar = doc.getElementById('touch-bar');
+    const keys = () => [...touchBar.querySelectorAll('.touch-key')];
+    const keyBtn = (id) => touchBar.querySelector(`.touch-key[data-touch-key="${id}"]`);
+    const userInputs = () => sockets[0].sent.map((raw) => JSON.parse(raw)).filter((m) => m.type === 'userInput');
+
+    doc.getElementById('btn-rail').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-touch"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(touchBar.hasAttribute('inert'), false);
+    assert.ok(keys().every((btn) => !btn.disabled));
+
+    // Start an in-flight clipboard read, arm Ctrl, then open Pulse sheet before readText resolves.
+    nextClip = 'DEFERRED';
+    keyBtn('Paste').click();
+    assert.equal(readCalls, 1);
+    keyBtn('Ctrl').click();
+    assert.equal(keyBtn('Ctrl').getAttribute('aria-pressed'), 'true');
+
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('term-shell').classList.contains('pulse-sheet'), true);
+    assert.equal(touchBar.hasAttribute('inert'), true);
+    assert.ok(keys().every((btn) => btn.disabled));
+    assert.equal(keyBtn('Ctrl').getAttribute('aria-pressed'), 'false');
+    assert.equal(keyBtn('Ctrl').classList.contains('on'), false);
+
+    // Resolving the earlier clipboard read while the sheet is open must not paste or open the modal.
+    resolveClip('line1\nline2');
+    await settle();
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // Tapping Esc, Ctrl+C, or Paste on the touch bar while the sheet is open sends nothing to the PTY.
+    const inputsBefore = userInputs().length;
+    nextClip = 'echo from-sheet';
+    keyBtn('Esc').click();
+    keyBtn('Ctrl').click();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+    keyBtn('Paste').click();
+    await settle();
+    assert.equal(userInputs().length, inputsBefore);
+    assert.equal(readCalls, 1);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // A paste event on #panes while the sheet is open does not open the multiline paste modal.
+    const pasteEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: () => 'a\nb' };
+    doc.getElementById('panes').dispatchEvent(pasteEv);
+    assert.equal(pasteEv.defaultPrevented, false);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+
+    // Opening and closing a modal while the sheet stays open keeps #touch-bar inert and disabled.
+    doc.getElementById('btn-new').click();
+    doc.getElementById('new-cancel').click();
+    assert.equal(touchBar.hasAttribute('inert'), true);
+    assert.ok(keys().every((btn) => btn.disabled));
+
+    // Closing the Pulse sheet clears inert, re-enables touch keys, and restores Esc input.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(touchBar.hasAttribute('inert'), false);
+    assert.ok(keys().every((btn) => !btn.disabled));
+    keyBtn('Esc').click();
+    assert.deepEqual(userInputs().slice(inputsBefore), [{ type: 'userInput', data: '\x1b' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// CSP/stylesheet check: jsdom enforces neither <meta> CSP nor CSS layout rules, so check text directly.
+// Bug it catches (#3718): terminal.html omitted frame-src 'self' or dropped wasm-unsafe-eval, or terminal.css
+// missed pulse-overlay, pulse-sheet, or data-theme rules.
+test('terminal.html CSP allows same-origin frames with wasm-unsafe-eval and terminal.css defines dock/theme rules', () => {
+  const html = read('terminal.html');
+  assert.match(html, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.match(html, /frame-src 'self'/);
+
+  const sheet = read('terminal.css');
+  assert.match(sheet, /:root\[data-theme="dark"\]/);
+  assert.match(sheet, /:root\[data-theme="light"\]/);
+  assert.match(sheet, /\.shell-app\.pulse-overlay\s+\.pulse-dock/);
+  assert.match(cssAt(700, sheet), /\.shell-app\.pulse-sheet\s+\.pulse-dock/);
+  assert.match(cssAt(700, sheet), /\.shell-app\.pulse-sheet\s+\.pulse-resizer\s*\{\s*display:\s*none;\s*\}/);
+});

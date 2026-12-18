@@ -521,12 +521,14 @@ def _mockup_max():
     raise Pause(f"{path}: expected one valid MOCKUP_MAX assignment, found on lines {lines}.")
 
 
-def _local(path, limit):
+def _local(main, rel, limit):
     from . import files
     from .step import Pause
 
+    path = os.path.join(main, rel)
+    sub, name = os.path.split(path.removeprefix(main + "/"))
     try:
-        with files._directory(os.path.dirname(path)) as fd, files._open(fd, os.path.basename(path)) as f:
+        with files._directory(main, sub) as fd, files._open(fd, name) as f:
             body = f.read(limit + 1)
     except (OSError, ValueError) as exc:
         raise Pause(f"Check {path} and read it again.") from exc
@@ -554,7 +556,7 @@ def terminal(history, proposal, argv, rid):
         if path not in first:
             raise Pause("Read the plan in this project before filing.")
         argv[1] = path
-        digest = hashlib.sha256(_local(path, PLAN_MAX)).hexdigest()[:12]
+        digest = hashlib.sha256(_local(main, args[0], PLAN_MAX)).hexdigest()[:12]
         if args[1] != "--mockup":
             why = _mockup(shown, history.mark, path, first[path])
             if why:
@@ -565,7 +567,7 @@ def terminal(history, proposal, argv, rid):
     path = os.path.join(main, argv[index])
     if path not in shown:
         raise Pause("Read the mockup in this project before sending it.")
-    body = _local(path, _mockup_max())
+    body = _local(main, argv[index], _mockup_max())
     proposal["files"] = digest + hashlib.sha256(body).hexdigest()
     argv[index] = "-"
     return body

@@ -37,6 +37,7 @@
   // What every panel says when the page has had no data at all: what is not seen, and the one thing to try.
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';
+  const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
   const MOTION_MS = 260;    // every animation this script runs stays under 300 ms
   const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-panels.css .folding), then the panels below close up
   const SVG = 'http://www.w3.org/2000/svg';
@@ -482,6 +483,8 @@
       picking: () => app.needsPick(mod),
       // steering(): true while the shell's single-project steering bar is shown for this view (parts/ct-shell.js).
       steering: () => Boolean(app.steering && app.steering()),
+      // terminalsOn(): true when /api/terms reports terminals are enabled (parts/ct-shell.js).
+      terminalsOn: () => Boolean(app.terminalsOn && app.terminalsOn()),
       // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
       // changed in its part: a panel that keeps its rows as they were draws each again then. rev(): the live feed's rev
       // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js). unfiltered(): the data of that part before Show's filter (shownData), or null.
@@ -819,6 +822,6 @@
     },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());
