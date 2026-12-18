@@ -364,3 +364,52 @@ test('Presets on this machine: Change preset for another project shows the new p
   next(w, d2); await settle();
   assert.equal(cur(), 'Custom rules', 'a newer snapshot\'s record of widgetshop did not replace the answer\'s');
 });
+
+// Bug it catches: Antigravity's 23-model list crossed the old 20-model cutoff and switched to modelFind instead of a select dropdown.
+test('Builder row with 23 Antigravity models: renders a select dropdown and not modelFind', async () => {
+  const agy = Array.from({ length: 23 }, (_, i) => `gemini-4-model-${i}`);
+  const d = snapOf();
+  Object.values(d.panels).forEach((p) => { const b = p.data && p.data.modelSettings && p.data.modelSettings.builder; if (b) b.clis.antigravity = { models: agy, efforts: ['low', 'medium', 'high'] }; });
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  pick(act(builderRow(w), 'builder-cli'), 'antigravity');
+  await settle();
+  const sel = act(builderRow(w), 'builder-model');
+  assert.equal(sel.tagName, 'SELECT', 'a 23-model Antigravity list should render a select dropdown');
+  assert.deepEqual([...sel.options].map((o) => o.value).slice(1, 24), agy);
+  assert.equal(act(builderRow(w), 'builder-model-find'), null, 'modelFind must not render for 23 models');
+});
+
+// Bug it catches: modelFind pre-filled with the selected model hides all other models with no clear button, or clearing
+// overwrites the seat draft with an empty string before the user picks or types a new model.
+test('Builder row with 344 OpenCode models: clear button empties the filter and shows browsable rows without wiping the seat draft', async () => {
+  const w = shown(undefined, MANY);
+  pick(act(builderRow(w), 'builder-cli'), 'opencode');
+  await settle();
+  assert.equal(act(builderRow(w), 'builder-model-clear').hidden, true, 'clear button should be hidden when the input is empty');
+  const find0 = act(builderRow(w), 'builder-model-find');
+  type(find0, MANY[25]);
+  find0.closest('.rules-model-find').querySelector(`.rules-price-linebtn[data-model="${MANY[25]}"]`).click();
+  await settle();
+  const find = act(builderRow(w), 'builder-model-find'), clear = act(builderRow(w), 'builder-model-clear');
+  const box = find.closest('.rules-model-find');
+  assert.equal(find.value, MANY[25]);
+  assert.equal(clear.type, 'button');
+  assert.equal(clear.getAttribute('aria-label'), 'Clear model filter');
+  assert.equal(clear.hidden, false, 'clear button should show when the input has text');
+  assert.deepEqual(hits(box), [MANY[25]], 'pre-filled exact match hides other models until cleared');
+  const press = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+  clear.dispatchEvent(press);
+  assert.equal(press.defaultPrevented, true, 'mousedown on clear must keep focus inside .rules-model-find');
+  clear.focus();
+  clear.click();
+  assert.equal(find.value, '', 'clear button did not empty the search input');
+  assert.equal(clear.hidden, true, 'clear button should hide after clearing');
+  assert.equal(w.document.activeElement, find, 'focus should return to the find input after clearing');
+  assert.deepEqual(hits(box), MANY.slice(0, 12), 'clearing should show the first 12 browsable models');
+  assert.equal(box.querySelector('.rules-model-more').textContent, 'and 332 more: type more');
+  assert.equal(box.querySelector('.rules-model-more').hidden, false);
+  assert.equal(box.querySelector('.rules-model-note').hidden, true);
+  assert.deepEqual(await savedArgs(w, () => builderRow(w), 'builder-save'),
+    [{ action: 'model', args: ['opencode', MANY[25]], repo: 'sample' }], 'clearing to browse must not wipe the seat draft');
+});

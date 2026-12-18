@@ -1790,9 +1790,9 @@ one control, and the value in force is the selected part.
      the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
      If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
      pick or type does not take the effort you chose, the effort goes back to the default. When a CLI lists more than
-     20 models (OpenCode can list hundreds), the model menu is a find field, "Find a <cli> model". Type a part of the
+     50 models (OpenCode can list hundreds), the model menu is a find field, "Find a <cli> model". Type a part of the
      name, in any case: the first 12 models that hold it show under the field, then "and N more: type more" when more
-     match. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
+     match. Click × to clear the filter and browse the list without changing the saved model. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
      type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
      seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on

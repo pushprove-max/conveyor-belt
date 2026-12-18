@@ -435,10 +435,11 @@
 .rules-price-rest > summary { cursor: pointer; font-weight: 700; font-size: var(--fs-sm); min-height: 32px; display: flex; align-items: center; }
 .rules-price-rest[open] { display: grid; gap: var(--sp-2); }
 .rules-price-search { flex: 1 1 20ch; max-width: 40ch; }
-/* A seat's model as a find field (parts/rules-modelfind.js): the field, then the models that hold its text, in one column. */
-.rules-model-find { display: grid; gap: var(--sp-1); flex: 1 1 28ch; max-width: 48ch; min-width: 0; }
-.rules-model-find > .rules-price-search { max-width: none; }
-.rules-model-find > .board-from { margin: 0; }
+/* A seat's model as a find field (parts/rules-modelfind.js): the field and its clear button, then the models that hold its text. */
+.rules-model-find { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) 0; align-items: center; flex: 1 1 28ch; max-width: 48ch; min-width: 0; }
+.rules-model-find > .rules-price-search { max-width: none; min-width: 0; }
+.rules-model-find > .rules-model-clear { justify-content: center; margin-left: var(--sp-1); min-width: 32px; padding: 0 var(--sp-2); }
+.rules-model-find > .rules-price-lines, .rules-model-find > .board-from { grid-column: 1 / -1; margin: 0; }
 .rules-price-fastline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
 .rules-price-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .rules-price-acts:empty { display: none; }

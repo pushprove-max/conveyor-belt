@@ -14,10 +14,11 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-modelfind.j
 const hits = (...a) => JSON.parse(JSON.stringify(api.modelHits(...a)));
 const models = (n) => Array.from({ length: n }, (_, i) => `p/m-${i}`);
 
-// Bug it catches: a list of 20 models drawn as a find field (the issue keeps the menu for 20 or fewer), or one of 21 as a menu.
-test('findsModel: a find field over 20 models, a menu for 20', () => {
-  assert.equal(api.findsModel(models(20)), false);
-  assert.equal(api.findsModel(models(21)), true);
+// Bug it catches: a list of 23 (Antigravity) or 50 models drawn as a find field (the menu holds up to 50), or one of 51 as a menu.
+test('findsModel: a find field over 50 models, a menu for 50', () => {
+  assert.equal(api.findsModel(models(23)), false);
+  assert.equal(api.findsModel(models(50)), false);
+  assert.equal(api.findsModel(models(51)), true);
 });
 
 // Bug it catches: Enter picks another model than the one typed in full (the first row is not the exact name), a
