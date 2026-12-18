@@ -84,7 +84,7 @@
       newCliHost: byId('new-cli-host'),
       newCliNote: byId('new-cli-note'),
       newError: byId('new-error'),
-    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
+    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_MODALS.collectPolicyEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
   }
 
   function createState() {
@@ -93,6 +93,12 @@
       enrolled: false,
       unlocked: false,
       unauth: false,
+      me: null,
+      meError: '',
+      meLoading: false,
+      policyOpening: false,
+      policyAdmins: [],
+      policyAdminsError: '',
       sessions: [],
       targets: [],
       foremen: [],
@@ -183,6 +189,10 @@
       state.newKind = null;
       termModals.syncCliOptions();
       setErr(els.newError, '');
+    } else if (modalEl === els.modalPolicy) {
+      els.policyCode.value = '';
+      setErr(els.policyError, '');
+      els.policySubmit.disabled = false;
     } else if (termUi) {
       termUi.clearModalState(modalEl);
     }
@@ -272,13 +282,26 @@
   }
 
   async function loadTerms() {
+    let loaded = false;
     try {
       const data = await fetchJson('/api/terms');
       applyCapability(data);
+      loaded = true;
       showNotice('');
     } catch (err) {
-      if (err && err.status === 401) state.unauth = true;
+      if (err && err.status === 401) {
+        state.unauth = true;
+        state.me = null;
+        state.meError = '';
+        state.policyAdmins = [];
+        state.policyAdminsError = '';
+      }
       showNotice(err && err.message ? err.message : 'Could not load terminal status.');
+    }
+    if (loaded && (!state.enrolled || state.mode === 'off')) {
+      const mePromise = termModals.loadMe();
+      renderChrome();
+      await mePromise;
     }
     renderChrome();
     maybeApplyPendingOpen();
@@ -684,6 +707,17 @@
     await loadTerms();
   }
 
+  function resetUnlockedState() {
+    state.unlocked = false;
+    state.sessions = [];
+    state.targets = [];
+    state.foremen = [];
+    state.foremenError = '';
+    state.hostError = '';
+    state.researchClis = {};
+    closeAllTabs();
+  }
+
   async function handleLockClick() {
     if (!state.unlocked) {
       termModals.openUnlockModal();
@@ -695,14 +729,7 @@
       showNotice(err && err.message ? err.message : 'Could not lock terminals.');
       return;
     }
-    state.unlocked = false;
-    state.sessions = [];
-    state.targets = [];
-    state.foremen = [];
-    state.foremenError = '';
-    state.hostError = '';
-    state.researchClis = {};
-    closeAllTabs();
+    resetUnlockedState();
     showNotice('');
     renderChrome();
   }
@@ -852,6 +879,12 @@
     els.emptyNew.addEventListener('click', () => termModals.openNewModal(null));
     els.emptyUnlock.addEventListener('click', () => termModals.openUnlockModal());
     els.btnLock.addEventListener('click', handleLockClick);
+    els.btnPolicy.addEventListener('click', () => termModals.openPolicy());
+    els.emptyPolicy.addEventListener('click', () => termModals.openPolicy());
+    els.policyClose.addEventListener('click', () => setModalState(els.modalPolicy, false));
+    els.policyCancel.addEventListener('click', () => setModalState(els.modalPolicy, false));
+    els.policyMode.addEventListener('change', () => termModals.syncPolicyFields());
+    els.formPolicy.addEventListener('submit', (ev) => termModals.handlePolicySubmit(ev));
     els.unlockClose.addEventListener('click', () => setModalState(els.modalUnlock, false));
     els.unlockCancel.addEventListener('click', () => setModalState(els.modalUnlock, false));
     els.formUnlock.addEventListener('submit', handleUnlockSubmit);
@@ -885,6 +918,13 @@
     actions: {
       setText,
       setErr,
+      showNotice,
+      focusQuiet,
+      fetchJson,
+      postJson,
+      renderChrome,
+      resetUnlockedState,
+      loadTerms,
       setModalState,
     },
   });

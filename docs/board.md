@@ -62,6 +62,21 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 **Terminal** stays hidden when terminal mode is `off` ([Standalone terminals](configuration.md#standalone-terminals)).
 
+### Terminal policy
+
+Admins can change terminal mode from `/terminal`. Select **Terminal policy** when terminals are disabled, or **Policy**
+in the top bar when terminals are enabled.
+
+- **Off** disables browser terminals, revokes active unlock grants and hides the **Terminal** link on the Board.
+- **Local** allows loopback connections on this machine. When you are not signed in and more than one admin account
+  exists, pick an owner admin before saving.
+- **Remote** (`admin-mfa`) allows remote HTTPS access on an exact origin URL. It requires a signed-in named admin
+  session and a fresh authenticator code before saving.
+
+Saving updates the policy with `POST /api/terms/policy` and refreshes `/terminal` right away, without a reload. Server
+errors appear in the modal. Authenticator codes are never saved to browser storage. Non-admins see a read-only notice
+and cannot edit the policy. You can also set the policy from the command line with `dashboard_server.py terminals`.
+
 ### Unlocking and locking
 
 Select **Unlock** to open the **Unlock terminals** modal. Terminals use a separate cookie (`pp_term`) from ordinary
