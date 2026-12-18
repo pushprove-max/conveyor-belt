@@ -285,8 +285,16 @@ def term_create_host_shell(repo, owner):
     with g['TERM_SESSIONS_LOCK']:
         existing = term_host_list_sessions(target=target, host=host, remote_sock=remote_sock, require_service=True)
         if len(existing) >= g['MAX_TERM_SESSIONS']:
-            raise refuse(f'maximum of {g["MAX_TERM_SESSIONS"]} remote terminal sessions reached: end a session first',
-                         409, 'session-limit')
+            existing = g['_term_reclaim_sessions'](
+                existing,
+                max_sessions=g['MAX_TERM_SESSIONS'],
+                run_fn=lambda *a: term_tmux_host_run(target, remote_sock, list(a)),
+                check_rc_fn=lambda r, sid, msg: _term_host_check_rc(r, sid, target, msg),
+                drop_tickets_fn=g['_term_drop_tickets_for_session'],
+                id_prefix=TERM_HOST_SESSION_PREFIX,
+                scope='remote terminal',
+                owner=owner,
+            )
         existing_raw = {s['id'][len(TERM_HOST_SESSION_PREFIX):] for s in existing}
         raw_sid = f'ct-{secrets.token_hex(6)}'
         while raw_sid in existing_raw:

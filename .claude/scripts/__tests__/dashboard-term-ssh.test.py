@@ -263,17 +263,22 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(r_hist.status, 200)
         self.assertIn('lines', r_hist.json())
 
-        # Remote MAX_TERM_SESSIONS cap is enforced on POST /api/terms.
+        # Remote MAX_TERM_SESSIONS cap auto-recovers on POST /api/terms by evicting oldest unattached session (s1).
         for _ in range(ds.MAX_TERM_SESSIONS - 1):
             self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).status, 201)
-        r_cap = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
-        self.assertEqual(r_cap.status, 409)
-        self.assertIn('end a session', r_cap.text)
-
-        # Kill ends the remote session and returns 404 on repeat kill.
-        r_kill = dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar)
-        self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s1['id']}))
+        r_ninth = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
+        self.assertEqual(r_ninth.status, 201)
+        remote_ids = [s['id'] for s in dh.get('/api/terms', jar).json()['sessions']]
+        self.assertEqual(len(remote_ids), ds.MAX_TERM_SESSIONS)
+        self.assertNotIn(s1['id'], remote_ids)
+        self.assertIn(r_ninth.json()['id'], remote_ids)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar).status, 404)
+
+        # Kill ends an active remote session and returns 404 on repeat kill.
+        s_last = r_ninth.json()
+        r_kill = dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar)
+        self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s_last['id']}))
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar).status, 404)
         self._assert_all_ssh_isolated(log_path)
 
         # RESTART_FILES includes dashboard_server_term_host.py.

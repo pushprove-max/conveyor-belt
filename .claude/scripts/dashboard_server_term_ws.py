@@ -39,6 +39,7 @@ TERM_WS_STALL_TIMEOUT = 30.0      # detach after 30 s stalled at backpressure wa
 TERM_WS_RECHECK_INTERVAL = 5.0    # recheck exact grant every 5 s against live store/policy/session
 TERM_WS_HANDSHAKE_TIMEOUT = 10.0  # blocking send timeout for HTTP 101 response
 TERM_WS_CLOSE_TIMEOUT = 2.0       # best-effort flush window when sending a WS close frame
+TERM_WS_EVICT_WAIT = TERM_WS_CLOSE_TIMEOUT + 3.0  # wait budget for an evicted attachment to release its slot
 TERM_WS_MAX_WS_OUT = 512 * 1024   # cap queued outgoing WS bytes even before client stops ACKing
 TERM_WS_MAX_PTY_IN = 256 * 1024   # cap queued incoming PTY bytes
 TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming text JSON control message bytes
@@ -49,6 +50,86 @@ TERM_PTY_EXEC = os.path.join(globals()['HERE'], 'conveyor_pty_exec.py')
 
 TERM_ATTACH_LOCK = threading.Lock()
 TERM_ATTACHMENTS = set()
+_TERM_ATTACH_SEQ = 0
+
+
+class _TermAttachment:
+    """Tracked active WebSocket PTY attachment with staleness metadata and immediate eviction wake pipe."""
+
+    def __init__(self, session_id, user, seq):
+        now = time.monotonic()
+        self.session_id = session_id
+        self.user = user
+        self.seq = seq
+        self.created_at = now
+        self.last_activity = now
+        self.stall_since = None
+        self.disconnected = False
+        self.evicting = False
+        self.evicted = threading.Event()
+        self.released = threading.Event()
+        self._wake_lock = threading.Lock()
+        self.wake_r = -1
+        self.wake_w = -1
+
+    def touch(self):
+        self.last_activity = time.monotonic()
+
+    def attach_wake_pipe(self):
+        """Create and return the nonblocking read fd used to wake selector.select() on eviction."""
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        with self._wake_lock:
+            if self.evicted.is_set():
+                close_now = True
+            else:
+                self.wake_r = r_fd
+                self.wake_w = w_fd
+                close_now = False
+        if close_now:
+            os.close(r_fd)
+            os.close(w_fd)
+            return -1
+        return r_fd
+
+    def trigger_evict(self):
+        """Mark this attachment evicted and wake its selector loop immediately."""
+        self.evicted.set()
+        with self._wake_lock:
+            if self.wake_w >= 0:
+                try:
+                    os.write(self.wake_w, b'1')
+                except (BlockingIOError, OSError):
+                    pass
+
+    def close_wake_pipe(self):
+        """Close the wake pipe fds once (idempotent)."""
+        with self._wake_lock:
+            r_fd, w_fd = self.wake_r, self.wake_w
+            self.wake_r = -1
+            self.wake_w = -1
+        for fd in (r_fd, w_fd):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+
+def _term_evict_rank(att):
+    """Order attachment candidates for eviction: disconnected first, then longest-stalled, then stalest/oldest."""
+    if att.disconnected:
+        return (0, att.last_activity, att.created_at, att.seq)
+    if att.stall_since is not None:
+        return (1, att.stall_since, att.created_at, att.seq)
+    return (2, att.last_activity, att.created_at, att.seq)
+
+
+def term_attached_session_ids():
+    """Return session IDs with an active non-evicting WebSocket attachment."""
+    with TERM_ATTACH_LOCK:
+        return frozenset(att.session_id for att in TERM_ATTACHMENTS if not att.evicting)
 
 
 def _term_ws_subprotocols(headers):
@@ -260,7 +341,7 @@ class _TermWsPump:
     """Single-thread nonblocking SSLSocket + PTY DefaultSelector pump."""
 
     def __init__(self, sock, master_fd, ws, ws_events, ws_utils, *,
-                 cookies, peer_ip, host, server_port, origin):
+                 cookies, peer_ip, host, server_port, origin, slot=None):
         g = globals()
         self.sock = sock
         self.master_fd = master_fd
@@ -272,6 +353,8 @@ class _TermWsPump:
         self.host = host
         self.server_port = server_port
         self.origin = origin
+        self.slot = slot
+        self.wake_fd = -1
         self.chunk_size = g['TERM_WS_CHUNK_SIZE']
         self.high_water = g['TERM_WS_HIGH_WATER']
         self.low_water = g['TERM_WS_LOW_WATER']
@@ -325,6 +408,8 @@ class _TermWsPump:
         elif self.unacked_bytes <= self.low_water and queued < self.max_ws_out // 2:
             self.pty_paused = False
             self.stall_since = None
+        if self.slot is not None:
+            self.slot.stall_since = self.stall_since
 
     def _begin_close(self, code, text, reason):
         if self.closing:
@@ -332,8 +417,18 @@ class _TermWsPump:
         self.closing = True
         self.close_reason = reason
         self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
+        if self.slot is not None:
+            self.slot.disconnected = True
         self._close_pty()
         self._queue_event(self.ws_events.CloseConnection(code=code, reason=text))
+
+    def _begin_evict_close(self):
+        if self.slot is None or not self.slot.evicted.is_set():
+            return
+        if not self.closing:
+            self._begin_close(1000, 'attachment evicted', 'evicted')
+        if self.stall_since is not None or self.sock_eof:
+            self.close_deadline = time.monotonic()
 
     def _close_pty(self):
         if not self.pty_open:
@@ -354,6 +449,19 @@ class _TermWsPump:
             return
         self.pty_in.extend(raw)
 
+    def _touch_slot(self):
+        if self.slot is not None:
+            self.slot.touch()
+
+    def _handle_resize(self, val):
+        if not self.pty_open:
+            return
+        try:
+            _term_set_winsize(self.master_fd, val[0], val[1])
+        except OSError:
+            self._close_pty()
+            self._begin_close(1000, 'session detached', 'pty-error')
+
     def _handle_control(self, text):
         if self.closing:
             return
@@ -362,23 +470,22 @@ class _TermWsPump:
             self._begin_close(1003, val, val)
             return
         if kind == 'resize':
-            if self.pty_open:
-                try:
-                    _term_set_winsize(self.master_fd, val[0], val[1])
-                except OSError:
-                    self._close_pty()
-                    self._begin_close(1000, 'session detached', 'pty-error')
+            self._touch_slot()
+            self._handle_resize(val)
             return
         if kind == 'ack':
+            self._touch_slot()
             self.unacked_bytes = max(0, self.unacked_bytes - val)
             self._update_backpressure()
             return
         if kind == 'ping':
+            self._touch_slot()
             self._queue_event(self.ws_events.TextMessage(data='{"type":"pong"}'))
             return
         if not self._grant_ok():
             self._begin_close(1008, 'terminal grant invalid', 'grant-revoked')
             return
+        self._touch_slot()
         self._queue_pty_input(val)
 
     def _handle_text_event(self, ev):
@@ -395,19 +502,27 @@ class _TermWsPump:
             self.text_len = 0
             self._handle_control(full)
 
+    def _handle_close_event(self, ev):
+        if self.closing:
+            return
+        self.closing = True
+        self.close_reason = 'client-closed'
+        self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
+        if self.slot is not None:
+            self.slot.disconnected = True
+        self._queue_event(ev.response())
+
     def _handle_ws_events(self):
         ev_mod = self.ws_events
         for ev in self.ws.events():
             if isinstance(ev, ev_mod.Ping):
+                self._touch_slot()
                 self._queue_event(ev.response())
             elif isinstance(ev, ev_mod.CloseConnection):
-                if not self.closing:
-                    self.closing = True
-                    self.close_reason = 'client-closed'
-                    self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
-                    self._queue_event(ev.response())
+                self._handle_close_event(ev)
             elif isinstance(ev, ev_mod.BytesMessage):
                 if not self.closing:
+                    self._touch_slot()
                     self._queue_pty_input(ev.data)
             elif isinstance(ev, ev_mod.TextMessage):
                 self._handle_text_event(ev)
@@ -428,6 +543,8 @@ class _TermWsPump:
     def _mark_sock_eof(self, reason):
         self.sock_read_want_write = False
         self.sock_eof = True
+        if self.slot is not None:
+            self.slot.disconnected = True
         if not self.closing:
             self.close_reason = reason
 
@@ -562,6 +679,7 @@ class _TermWsPump:
                 and not self.closing and _term_ssl_pending(self.sock) > 0)
 
     def _check_timers(self, now):
+        self._begin_evict_close()
         if not self.closing and now >= self.next_recheck:
             if not self._grant_ok():
                 self._begin_close(1008, 'terminal grant invalid', 'grant-revoked')
@@ -607,20 +725,50 @@ class _TermWsPump:
             self._opportunistic_flush()
 
     def _dispatch_event(self, label, mask):
-        if label == 'sock':
+        if label == 'wake':
+            if self.wake_fd >= 0:
+                try:
+                    os.read(self.wake_fd, 64)
+                except (BlockingIOError, OSError):
+                    pass
+            self._begin_evict_close()
+        elif label == 'sock':
             self._dispatch_sock(mask)
         elif label == 'pty' and self.pty_open:
             self._dispatch_pty(mask)
 
+    def _attach_wake(self):
+        if self.slot is None:
+            return
+        self.wake_fd = self.slot.attach_wake_pipe()
+        if self.wake_fd >= 0:
+            self.sel.register(self.wake_fd, selectors.EVENT_READ, data='wake')
+
+    def _detach_wake(self):
+        if self.wake_fd >= 0:
+            try:
+                self.sel.unregister(self.wake_fd)
+            except (KeyError, ValueError, OSError):
+                pass
+            self.wake_fd = -1
+
+    def _should_stop(self, now):
+        if self.sock_eof:
+            return True
+        if not self.closing:
+            return False
+        if self.close_reason == 'evicted' and self.stall_since is not None:
+            return True
+        return not (self.ws_inflight or self.ws_out) or now >= self.close_deadline
+
     def run(self, initial_bytes):
         try:
+            self._attach_wake()
             self._pump_start(initial_bytes)
             while True:
                 now = time.monotonic()
                 self._check_timers(now)
-                if self.closing and (not (self.ws_inflight or self.ws_out) or now >= self.close_deadline):
-                    break
-                if self.sock_eof:
+                if self._should_stop(now):
                     break
                 # Drain OpenSSL buffered bytes before sleeping in selector.select().
                 if self._pending_ready():
@@ -635,6 +783,7 @@ class _TermWsPump:
                 self._opportunistic_flush()
             return self.close_reason
         finally:
+            self._detach_wake()
             self.sel.close()
 
 
@@ -732,22 +881,42 @@ def _term_ws_validate_upgrade(handler, path, user, store):
 
 
 def _term_ws_acquire_slot(handler, user, target, session_id):
-    """Reserve a global attachment slot under TERM_ATTACH_LOCK, or reply 503 and return None."""
+    """Reserve a global attachment slot under TERM_ATTACH_LOCK, evicting the stalest/disconnected slot if full."""
+    global _TERM_ATTACH_SEQ
     g = globals()
-    cand_slot = object()
-    with TERM_ATTACH_LOCK:
-        if len(TERM_ATTACHMENTS) >= g['MAX_TERM_ATTACHMENTS']:
+    limit = g['MAX_TERM_ATTACHMENTS']
+    while True:
+        victim = None
+        wait_on = None
+        with TERM_ATTACH_LOCK:
+            if len(TERM_ATTACHMENTS) < limit:
+                _TERM_ATTACH_SEQ += 1
+                cand = _TermAttachment(session_id, target, _TERM_ATTACH_SEQ)
+                TERM_ATTACHMENTS.add(cand)
+                return cand
+            evicting_slots = [att for att in TERM_ATTACHMENTS if att.evicting]
+            if evicting_slots:
+                wait_on = evicting_slots[0]
+            else:
+                candidates = list(TERM_ATTACHMENTS)
+                if candidates:
+                    victim = min(candidates, key=_term_evict_rank)
+                    victim.evicting = True
+        if victim is not None:
+            handler._term_audit('term-ws-evict', user, target, result='ok',
+                                sessionId=session_id, evictedSessionId=victim.session_id)
+            victim.trigger_evict()
+            wait_on = victim
+        if wait_on is None or not wait_on.released.wait(timeout=TERM_WS_EVICT_WAIT):
             handler._term_audit('term-ws', user, target, result='refused', status=503,
                                 reason='attachment-limit', sessionId=session_id)
-            handler.reply(503, f"maximum of {g['MAX_TERM_ATTACHMENTS']} terminal attachments reached",
+            handler.reply(503, f'maximum of {limit} terminal attachments reached',
                           {'Cache-Control': 'no-store'})
             return None
-        TERM_ATTACHMENTS.add(cand_slot)
-        return cand_slot
 
 
 def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason):
-    """Release this WebSocket's PTY fd, attach child, and slot after an upgrade."""
+    """Release this WebSocket's PTY fd, attach child, wake pipe, and slot after an upgrade."""
     if master_fd >= 0:
         try:
             os.close(master_fd)
@@ -755,8 +924,10 @@ def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slo
             pass
     _term_reap_attach(proc)
     if slot is not None:
+        slot.close_wake_pipe()
         with TERM_ATTACH_LOCK:
             TERM_ATTACHMENTS.discard(slot)
+        slot.released.set()
     if proc is not None:
         handler._term_audit('term-ws-close', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id, reason=reason)
@@ -777,9 +948,6 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         ok, attach_argv = _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
         if not ok:
             return None
-        slot = _term_ws_acquire_slot(handler, user, ticket_rec['user'], session_id)
-        if slot is None:
-            return None
         ws, ws_events, ws_utils, resp = _term_ws_accept(
             wsproto_mod, urllib.parse.urlsplit(path).path, handler.headers
         )
@@ -787,6 +955,9 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
             handler._term_audit('term-ws', user, ticket_rec['user'], result='refused', status=400,
                                 reason='bad-upgrade', sessionId=session_id)
             return handler.reply(400, 'invalid WebSocket upgrade request', {'Cache-Control': 'no-store'})
+        slot = _term_ws_acquire_slot(handler, user, ticket_rec['user'], session_id)
+        if slot is None:
+            return None
 
         handler.close_connection = True
         conn = handler.connection
@@ -800,10 +971,14 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
                                 mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
             return None
 
+        if slot.evicted.is_set():
+            reason = 'evicted'
+            return None
+
         master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)
-        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx)
+        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, slot=slot, **ctx)
         return None
     finally:
         _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason)

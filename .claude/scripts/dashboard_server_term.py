@@ -27,6 +27,9 @@ TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}'
 )
+TERM_TMUX_PANES_FMT = (
+    '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
+)
 
 # Serializes session cap checks with session creation/kill against the conveyor-term tmux server.
 TERM_SESSIONS_LOCK = threading.Lock()
@@ -149,18 +152,115 @@ def term_local_targets():
     return out
 
 
+def _term_parse_pane_rows(stdout):
+    """Parse tmux list-panes -a output into per-session liveness and activity metadata."""
+    info = {}
+    for line in stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) < 6:
+            continue
+        raw_sid, pane_dead, activity_s, created_s, attached_s, tmux_id = parts[:6]
+        if not raw_sid:
+            continue
+        rec = info.get(raw_sid)
+        if rec is None:
+            sid_num = int(tmux_id[1:]) if tmux_id.startswith('$') and tmux_id[1:].isdigit() else -1
+            rec = {
+                'all_dead': True,
+                'activity': int(activity_s) if activity_s.isdigit() else 0,
+                'created': int(created_s) if created_s.isdigit() else 0,
+                'attached': int(attached_s) if attached_s.isdigit() else 0,
+                'sid_num': sid_num,
+            }
+            info[raw_sid] = rec
+        if pane_dead != '1':
+            rec['all_dead'] = False
+    return info
+
+
+def _term_kill_for_reclaim(raw_sid, session_id, *, run_fn, check_rc_fn, drop_tickets_fn, owner, reason):
+    """Kill one session during cap auto-recovery, ignoring not-found if it already exited."""
+    g = globals()
+    run = run_fn('kill-session', '-t', f'={raw_sid}')
+    if run.returncode != 0 and not g['_term_tmux_matches'](run.stderr, g['_TERM_TMUX_NOT_FOUND']):
+        check_rc_fn(run, session_id, f'could not reclaim terminal session {session_id}')
+    drop_tickets_fn(session_id)
+    g['audit'](owner or '-', 'term-reclaim', session_id, result='ok', sessionId=session_id, reason=reason)
+
+
+def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_tickets_fn, id_prefix='',
+                           scope='terminal', owner='-'):
+    """Under TERM_SESSIONS_LOCK: reap dead/exited sessions first, then evict the oldest unattached idle session
+    until fewer than max_sessions remain. Raises Refused(409, 'session-limit') naming active sessions only when
+    all remaining sessions are live and currently attached."""
+    g = globals()
+    refuse = g['_term_refuse']
+    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
+    if panes_run.returncode != 0:
+        if panes_run.returncode == 1 and 'no sessions' in (panes_run.stderr or '').lower():
+            return []
+        check_rc_fn(panes_run, None, f'could not inspect {scope} sessions')
+    pane_info = _term_parse_pane_rows(panes_run.stdout)
+
+    remaining = []
+    for s in existing:
+        sid = s['id']
+        raw_sid = sid[len(id_prefix):] if id_prefix and sid.startswith(id_prefix) else sid
+        meta = pane_info.get(raw_sid)
+        if meta is None or meta['all_dead']:
+            _term_kill_for_reclaim(raw_sid, sid, run_fn=run_fn, check_rc_fn=check_rc_fn,
+                                   drop_tickets_fn=drop_tickets_fn, owner=owner, reason='dead-session')
+        else:
+            remaining.append((s, raw_sid, meta))
+
+    ws_attached = g['term_attached_session_ids']()
+    while len(remaining) >= max_sessions:
+        unattached = [
+            entry for entry in remaining
+            if entry[2]['attached'] == 0 and entry[0]['id'] not in ws_attached
+        ]
+        if not unattached:
+            names = ', '.join(entry[0]['id'] for entry in remaining)
+            raise refuse(
+                f'maximum of {max_sessions} {scope} sessions reached and all are live and attached '
+                f'({names}): end a session first',
+                409, 'session-limit',
+            )
+        victim = min(
+            unattached,
+            key=lambda entry: (
+                entry[2]['activity'] or entry[2]['created'],
+                entry[2]['created'],
+                entry[2]['sid_num'],
+                entry[0]['id'],
+            ),
+        )
+        _term_kill_for_reclaim(victim[1], victim[0]['id'], run_fn=run_fn, check_rc_fn=check_rc_fn,
+                               drop_tickets_fn=drop_tickets_fn, owner=owner, reason='idle-evict')
+        remaining.remove(victim)
+
+    return [entry[0] for entry in remaining]
+
+
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
                          extra_fields=None):
-    """Under TERM_SESSIONS_LOCK: enforce MAX_TERM_SESSIONS, allocate a unique ct-<hex> id, optionally inspect existing
-    sessions via before_create(existing), spawn a detached tmux session with optional command and @conveyor_* options,
-    map tmux errors, and return the session dict."""
+    """Under TERM_SESSIONS_LOCK: auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, optionally
+    inspect existing sessions via before_create(existing), spawn a detached tmux session with optional command and
+    @conveyor_* options, map tmux errors, and return the session dict."""
     g = globals()
     refuse = g['_term_refuse']
     with TERM_SESSIONS_LOCK:
         existing = term_list_sessions(require_service=True, auto_start=True)
         if len(existing) >= MAX_TERM_SESSIONS:
-            raise refuse(f'maximum of {MAX_TERM_SESSIONS} terminal sessions reached: end a session first',
-                         409, 'session-limit')
+            existing = _term_reclaim_sessions(
+                existing,
+                max_sessions=MAX_TERM_SESSIONS,
+                run_fn=term_tmux_run,
+                check_rc_fn=_term_check_tmux_rc,
+                drop_tickets_fn=g['_term_drop_tickets_for_session'],
+                scope='terminal',
+                owner=owner,
+            )
         extra = dict(extra_fields or {})
         if before_create is not None:
             extra.update(before_create(existing) or {})

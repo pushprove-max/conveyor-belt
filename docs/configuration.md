@@ -1772,8 +1772,11 @@ secrets.
 - Terminal access follows the Board auth session (no 15-minute idle or 8-hour absolute grant expiry).
 - WebSocket ticket TTL: 15 seconds, single-use, bound to session or grant, terminal session, origin and peer IP.
 - Active WebSocket auth recheck interval: every 5 seconds.
-- Concurrent tmux sessions on `conveyor-term`: up to 8.
-- Concurrent WebSocket attachments: up to 4.
+- Concurrent tmux sessions on `conveyor-term`: up to 8. When the limit is reached on create, Conveyor reaps dead
+  sessions first and then ends the oldest unattached idle session. It returns an error naming the active sessions only
+  when all 8 are live and attached.
+- Concurrent WebSocket attachments: up to 4. When the limit is reached on upgrade, Conveyor disconnects the stalest or
+  disconnected attachment before accepting the new connection.
 - History capture sizes: 2,000 or 10,000 plain-text lines.
 - Output flow control: 16 KiB binary frames, pause PTY reads at 256 KiB unacknowledged, resume at 64 KiB, detach after
   30 seconds stalled.
