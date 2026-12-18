@@ -84,14 +84,18 @@ class Steps(unittest.TestCase):
         data = "\n".join([line("grown", result="kept", sec=4, model="m", usage=u), line("grown", result="kept"),
                           line("fit", result="failed", fitKind="judge", sec=2, model="m", usage=u),
                           line("fit", result="ok", fitKind="clean", sec=0), line("split", result="kept", sec=3, usage=u),
-                          line("grown", result="kept", sec=7, model="m", unread="x"), line("fit", result="ok", fitKind="judge", sec=8, model="m", unread="x"), ""])
+                          line("grown", result="kept", sec=7, model="m", unread="x"), line("fit", result="ok", fitKind="judge", sec=8, model="m", unread="x"),
+                          line("hiddenauthor", result="ok", sec=5, model="m", usage=u),
+                          line("hiddenauthor", result="failed", sec=6, model="m", unread="x"),
+                          line("hiddenauthor", result="skipped"), ""])
         code, out, err = run("steps", data=data)
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual([[s["step"], s.get("sec")] for s in json.loads(out)], [["grown", 4], ["fit", 2], ["grown", 7], ["fit", 8]])
+        self.assertEqual([[s["step"], s.get("sec")] for s in json.loads(out)],
+                         [["grown", 4], ["fit", 2], ["grown", 7], ["fit", 8], ["hiddenauthor", 5], ["hiddenauthor", 6]])
         records = os.path.join(CONVEYOR, "lib", "records.sh")
         jq = subprocess.run(["bash", "-c", 'eval "$(sed -n "/^SPENTSTEPS=/,/]\'$/p" "$1")"; jq -cs "$SPENTSTEPS"', "_", records],
                             input=data, capture_output=True, text=True, check=True)
-        self.assertEqual(jq.stdout, out, "SPENTSTEPS's steps of the grown and fit lines")
+        self.assertEqual(jq.stdout, out, "SPENTSTEPS's steps of the grown, fit and hiddenauthor lines")
 
     def test_strings_as_jq_writes_them(self):
         """Bug caught: a string is escaped otherwise than jq -c escapes it: DEL as \\u007f, other text as it is."""

@@ -363,6 +363,16 @@ class Actions(Base):
         self.assertIn("control rules: reviewsmin 3 is more than reviewsmax 2", err)
         self.assertEqual(self.rec("rules", "minorstop=on", keys=["prefix=area:"])["rules"]["minorstop"], True)
 
+    def test_hiddenauthor_rule(self):
+        """Bug caught: rules.hiddenauthor could not be toggled via control rules or accepted a non-boolean value."""
+        k = ["prefix=area:"]
+        self.assertEqual(self.rec("rules", "hiddenauthor=on", keys=k)["rules"]["hiddenauthor"], True)
+        self.assertEqual(self.rec("rules", "hiddenauthor=off", keys=k)["rules"]["hiddenauthor"], False)
+        self.put({"rules": {"hiddenauthor": "on"}})
+        rc, _, err = self.act("pause")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("field rules", err)
+
 
 class RuleBoundaries(Base):
     def setUp(self):

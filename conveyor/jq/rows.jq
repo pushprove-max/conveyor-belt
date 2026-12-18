@@ -22,7 +22,7 @@ def filingfail: .step == "blocked" and (.filing == true or (.filing == null and 
 # notstage: a line that leaves the card at its stage (fold's .l below; rowsview.py NOTL): a closing line, a call beside
 # the review, a refused landing, a fit, a loopend or the parent's whole-feature review (wrrec(), lib/whole.sh), written
 # after its card ended. health() in lib/views.sh reads this def and filingfail from here.
-def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole");
+def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole", "hiddenauthor");
 # wholeend: the whole line of a whole-feature review that ended (kept, none or failed: WRLINE, lib/whole.sh). As a
 # card's first line (whole-<parent>, a parent with no card of its own) it is that card's closing line: no line follows
 # it. One after a card's other lines (the parent's own newest card) closes nothing. Bug (issue 3246): health and the
@@ -270,7 +270,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # So is a fit line (fitrec(), lib/claim.sh): one with a usage holds the fast resolver's judge call, and one with
            # unread a call whose usage could not be read, a step with no price.
            elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
-             or (($x.step | IN("warm", "fit")) and ($x.usage | type) == "object") or ($x.step == "fit" and ($x.unread | type) == "string")
+             or (($x.step | IN("warm", "fit", "hiddenauthor")) and ($x.usage | type) == "object") or (($x.step | IN("fit", "hiddenauthor")) and ($x.unread | type) == "string")
              then .s1 += [(if .n == 0 then $x.time else $gt end) as $p | $x | stepline($p)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)

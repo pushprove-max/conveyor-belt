@@ -949,7 +949,7 @@ recordsnow() { # <snapshotAt> [<counts>]
          # landed card), else the last line but a push and the lines rowsview.NOTL leaves out (a start line: its step).
          holds: ([$new | group_by(.card)[] | select((.[0].issue // 0) == 0) | .[0].card as $h
            | (if $ended[$h] != null then ($ended[$h].step | if . == "pushed" then "landed" else . end)
-              else map(select(.step | IN("push", "landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend") | not)) | last
+              else map(select(.step | IN("push", "landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "hiddenauthor") | not)) | last
                 | if . == null then null elif .step == "start" then (.of | strings) // null else .step end end) as $st
            | select($st != null) | {key: $h, value: {state: $st, needsYou: (($st | IN("blocked", "closed")) or ($st == "landed" and $push == false))}}] | from_entries),
          gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]

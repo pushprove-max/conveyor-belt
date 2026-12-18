@@ -1798,6 +1798,19 @@ the change that lands with the `patchId` of the card's last hidden run. When the
 Board shows each run in the Card Inspector's Tests row as a **Hidden tests** pill
 ([The Board](board.md)).
 
+To test automatic hidden-test authorship on bug cards, turn on the opt-in pilot rule with
+`conveyor.sh control rules hiddenauthor=on`. It is off by default. Before a fresh build starts on a bug card that has
+Done-when criteria and no stored hidden files yet, one independent agent reads only the issue body, its Done-when
+criteria, and a baseline checkout of `main`. It submits candidate test files through `conveyor.sh hidden put`. Any
+candidate that passes on `main`, fails identically to an empty file, or breaks another `hidden put` check is rejected
+without blocking the card from building. Pilot yield metrics (candidates submitted, accepted, rejected, defects caught
+beyond the builder's tests, false positives, and incremental cost) go to `kept/<card>/<card>.hiddenauthor.json` in the
+state folder, so `hidden drop` keeps them. `defectsCaught` counts only authored files (matched by path and sha256),
+including when a retried card of the same issue fails them. `falsePositives` stays `null` until you drop the store with
+`conveyor.sh hidden drop <issue> --false-positive`, which counts the authored files still in that store. Conveyor also
+records a `hiddenauthor` step line in the card records so card, issue and daily dollar limits count the author call's
+cost. Files written by the author stay inspectable by a determined builder, just like hidden files stored by hand.
+
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a
 file of the checkout. For a Python traceback, it is the last such frame. So an assertion with no message of its own,

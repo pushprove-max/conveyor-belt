@@ -22,7 +22,7 @@ ENDS = ("landed", "closed", "blocked", "pushed")
 # landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), and a loopend line (the stop of the review
 # before it: cardfix(), lib/card.sh), and the parent's whole-feature review (wrrec(), lib/whole.sh), written after its
 # card ended, which leave the card at its stage.
-NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole")
+NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole", "hiddenauthor")
 # The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
@@ -520,8 +520,8 @@ def _nomark(s, x, gt):
     # still a priced step, timed from its own time, as no line is before it.
     if first and step != "whole":
         pass
-    elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit") and isinstance(x.get("usage"), dict)) \
-            or (step == "fit" and isinstance(x.get("unread"), str)):
+    elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "hiddenauthor") and isinstance(x.get("usage"), dict)) \
+            or (step in ("fit", "hiddenauthor") and isinstance(x.get("unread"), str)):
         s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first else gt)])
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])
