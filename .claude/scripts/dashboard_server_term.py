@@ -37,7 +37,7 @@ TERM_USAGE = 'usage: dashboard_server.py terminals off|local|admin-mfa --owner <
 TERM_SERVICE_SCRIPT = os.path.join(globals()['HERE'], 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
-    '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}'
+    '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}'
 )
 
 # Cached policy file: ((mtime_ns, size, ino), dict). Cleared on OSError or symlink/non-regular file so a later repair
@@ -459,12 +459,12 @@ def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT):
 
 def _term_parse_session_line(line):
     parts = line.split('\t')
-    if len(parts) < 7:
-        parts += [''] * (7 - len(parts))
-    sid, created_s, attached_s, kind, repo, owner, label = parts[:7]
+    if len(parts) < 8:
+        parts += [''] * (8 - len(parts))
+    sid, created_s, attached_s, kind, repo, owner, label, cli = parts[:8]
     if not sid:
         return None
-    return {
+    item = {
         'id': sid,
         'kind': kind or 'external',
         'repo': repo or None,
@@ -473,6 +473,9 @@ def _term_parse_session_line(line):
         'createdAt': globals()['stamp'](int(created_s)) if created_s.isdigit() else None,
         'attached': int(attached_s) if attached_s.isdigit() else 0,
     }
+    if cli:
+        item['cli'] = cli
+    return item
 
 
 def term_list_sessions(*, require_service=False):
@@ -512,6 +515,56 @@ def term_local_targets():
     return out
 
 
+def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
+                         extra_fields=None):
+    """Under TERM_SESSIONS_LOCK: enforce MAX_TERM_SESSIONS, allocate a unique ct-<hex> id, optionally inspect existing
+    sessions via before_create(existing), spawn a detached tmux session with optional command and @conveyor_* options,
+    map tmux errors, and return the session dict."""
+    g = globals()
+    refuse = g['_term_refuse']
+    with TERM_SESSIONS_LOCK:
+        existing = term_list_sessions(require_service=True)
+        if len(existing) >= MAX_TERM_SESSIONS:
+            raise refuse(f'maximum of {MAX_TERM_SESSIONS} terminal sessions reached: end a session first',
+                         409, 'session-limit')
+        extra = dict(extra_fields or {})
+        if before_create is not None:
+            extra.update(before_create(existing) or {})
+        existing_ids = {s['id'] for s in existing}
+        sid = f'ct-{secrets.token_hex(6)}'
+        while sid in existing_ids:
+            sid = f'ct-{secrets.token_hex(6)}'
+        args = ['new-session', '-d', '-P', '-F', '#{session_created}', '-s', sid, '-c', cwd]
+        if command is not None:
+            args.append(command)
+        args.extend([
+            ';', 'set-option', '-t', f'={sid}:', '@conveyor_kind', kind,
+            ';', 'set-option', '-t', f'={sid}:', '@conveyor_repo', repo,
+            ';', 'set-option', '-t', f'={sid}:', '@conveyor_owner', owner,
+            ';', 'set-option', '-t', f'={sid}:', '@conveyor_label', label,
+        ])
+        for opt_name, opt_val in extra_options:
+            args.extend([';', 'set-option', '-t', f'={sid}:', opt_name, opt_val])
+        run = term_tmux_run(*args)
+    if run.returncode != 0:
+        if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+            raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
+        raise refuse('could not create terminal session', 502, 'tmux-failed')
+    created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
+    created_at = g['stamp'](int(created_s)) if created_s.isdigit() else g['stamp'](time.time())
+    session = {
+        'id': sid,
+        'kind': kind,
+        'repo': repo,
+        'label': label,
+        'owner': owner,
+        'createdAt': created_at,
+        'attached': 0,
+    }
+    session.update(extra)
+    return session
+
+
 def term_create_local_shell(repo, owner):
     """Validate repo from conveyor/host.json, enforce MAX_TERM_SESSIONS = 8 under TERM_SESSIONS_LOCK, and create a
     detached shell-local tmux session via term_tmux() (`tmux -N -S`)."""
@@ -526,38 +579,7 @@ def term_create_local_shell(repo, owner):
         raise refuse(f'conveyor/host.json has no record {repo}; nothing changed', 409, 'invalid-repo')
     if not (isinstance(cwd, str) and os.path.isabs(cwd) and not g['CONTROL_CHAR'].search(cwd) and os.path.isdir(cwd)):
         raise refuse(f'local checkout for {repo} does not exist on this machine', 409, 'invalid-repo')
-    label = f'{repo} shell'
-    with TERM_SESSIONS_LOCK:
-        existing = term_list_sessions(require_service=True)
-        if len(existing) >= MAX_TERM_SESSIONS:
-            raise refuse(f'maximum of {MAX_TERM_SESSIONS} terminal sessions reached: end a session first',
-                         409, 'session-limit')
-        existing_ids = {s['id'] for s in existing}
-        sid = f'ct-{secrets.token_hex(6)}'
-        while sid in existing_ids:
-            sid = f'ct-{secrets.token_hex(6)}'
-        run = term_tmux_run(
-            'new-session', '-d', '-P', '-F', '#{session_created}', '-s', sid, '-c', cwd,
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_kind', 'shell-local',
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_repo', repo,
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_owner', owner,
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_label', label,
-        )
-    if run.returncode != 0:
-        if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
-            raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
-        raise refuse('could not create terminal session', 502, 'tmux-failed')
-    created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
-    created_at = g['stamp'](int(created_s)) if created_s.isdigit() else g['stamp'](time.time())
-    return {
-        'id': sid,
-        'kind': 'shell-local',
-        'repo': repo,
-        'label': label,
-        'owner': owner,
-        'createdAt': created_at,
-        'attached': 0,
-    }
+    return _term_create_session(kind='shell-local', repo=repo, label=f'{repo} shell', owner=owner, cwd=cwd)
 
 
 def term_kill_session(session_id):
@@ -731,6 +753,7 @@ class Terms:
             'unlocked': True,
             'sessions': sessions,
             'targets': self.term_targets(),
+            'foremen': g['term_foreman_statuses'](sessions),
             'expiresAt': g['stamp'](grant['idleExp']),
             'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})
@@ -801,16 +824,20 @@ class Terms:
         return self.send_error(404)
 
     def terms_create(self, user, store):
-        """POST /api/terms {kind: 'shell-local', repo}: create a local shell tmux session in a validated repo."""
+        """POST /api/terms {kind: 'shell-local', repo} or {kind: 'foreman', repo, cli}: create a managed tmux session."""
         g = globals()
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
             return None
-        kind, repo = body.get('kind'), body.get('repo')
-        if (set(body) != {'kind', 'repo'} or kind != 'shell-local'
-                or not (isinstance(repo, str) and g['REPO'].fullmatch(repo))):
+        kind, repo, cli = body.get('kind'), body.get('repo'), body.get('cli')
+        repo_ok = isinstance(repo, str) and bool(g['REPO'].fullmatch(repo))
+        shell_ok = kind == 'shell-local' and set(body) == {'kind', 'repo'} and repo_ok
+        foreman_ok = (kind == 'foreman' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
+                      and isinstance(cli, str) and cli in g['TERM_FOREMAN_CLIS'])
+        if not (shell_ok or foreman_ok):
             self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
+        more = {'cli': cli} if kind == 'foreman' else {}
         try:
             _, grant = g['term_require_grant'](
                 self.headers.get('Cookie', ''),
@@ -820,13 +847,14 @@ class Terms:
                 origin=self.headers.get('Origin'),
                 store=store,
             )
-            session = term_create_local_shell(repo, grant['user'])
+            session = (g['term_create_foreman'](repo, cli, grant['user']) if kind == 'foreman'
+                       else term_create_local_shell(repo, grant['user']))
         except g['Refused'] as e:
             self._term_audit('term-create', user, '-', result='refused', status=e.code,
-                             reason=_term_refusal_reason(e), kind=kind, repo=repo)
+                             reason=_term_refusal_reason(e), kind=kind, repo=repo, **more)
             return self.reply(e.code, str(e))
         self._term_audit('term-create', user, grant['user'], result='ok', mode=grant['mode'],
-                         kind=kind, repo=repo, sessionId=session['id'])
+                         kind=kind, repo=session['repo'], sessionId=session['id'], **more)
         return self.json_reply(201, session, {'Cache-Control': 'no-store'})
 
     def terms_kill(self, user, store):

@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+// Chrome rendering for /terminal: status dots and labels, tab strip, session rail
+// (including external Foremen), empty state, and status bar.
+(() => {
+  'use strict';
+
+  function dotClassForStatus(status) {
+    if (status === 'connected') return 'dot dot-ok';
+    if (status === 'connecting' || status === 'taken-over') return 'dot dot-warn';
+    if (status === 'error') return 'dot dot-bad';
+    return 'dot dot-muted';
+  }
+
+  function statusLabel(status) {
+    if (status === 'connected') return 'Connected';
+    if (status === 'connecting') return 'Connecting…';
+    if (status === 'taken-over') return 'Taken over';
+    if (status === 'disconnected') return 'Disconnected';
+    if (status === 'error') return 'Error';
+    return 'Ready';
+  }
+
+  function renderTabs(ctx) {
+    const { els, state, actions } = ctx;
+    els.tabList.textContent = '';
+    for (const session of state.sessions) {
+      const entry = state.tabs.get(session.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'gtab' + (session.id === state.activeId ? ' active' : '');
+      btn.dataset.sessionId = session.id;
+      const dot = document.createElement('span');
+      dot.className = dotClassForStatus(entry ? entry.status : 'idle');
+      const label = document.createElement('span');
+      label.textContent = session.label || session.id;
+      btn.append(dot, label);
+      btn.addEventListener('click', () => { actions.activateSession(session.id); });
+      els.tabList.appendChild(btn);
+    }
+  }
+
+  function groupSessionsByRepo(state) {
+    const groups = new Map();
+    for (const session of state.sessions) {
+      const key = session.repo || 'other';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(session);
+    }
+    return groups;
+  }
+
+  function renderRail(ctx) {
+    const { els, state } = ctx;
+    els.srailList.textContent = '';
+    const groups = groupSessionsByRepo(state);
+    const externalForemen = state.unlocked ? state.foremen.filter((f) => f && f.external && !f.managed) : [];
+    if (groups.size === 0 && externalForemen.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'srail-empty';
+      empty.textContent = state.unlocked ? 'No open sessions.' : 'Unlock to view sessions.';
+      els.srailList.appendChild(empty);
+      return;
+    }
+    for (const [repo, list] of groups.entries()) {
+      els.srailList.appendChild(buildRailSection(ctx, repo, list));
+    }
+    for (const fm of externalForemen) {
+      const box = document.createElement('div');
+      box.className = 'srail-ext';
+      box.dataset.repo = fm.repo || '';
+      const name = document.createElement('span');
+      name.className = 'srail-ext-name';
+      name.textContent = fm.group && Array.isArray(fm.projects) ? fm.projects.join(', ') : (fm.repo || 'Foreman');
+      const note = document.createElement('span');
+      note.className = 'srail-ext-note';
+      note.textContent = 'Running in another terminal';
+      box.append(name, note);
+      els.srailList.appendChild(box);
+    }
+  }
+
+  function buildRailSection(ctx, repo, list) {
+    const sec = document.createElement('div');
+    sec.className = 'srail-sec';
+    const head = document.createElement('div');
+    head.className = 'srail-head';
+    const name = document.createElement('span');
+    name.textContent = repo;
+    const tag = document.createElement('span');
+    tag.textContent = 'local';
+    head.append(name, tag);
+    sec.appendChild(head);
+    for (const session of list) sec.appendChild(buildRailItem(ctx, session));
+    return sec;
+  }
+
+  function buildRailItem(ctx, session) {
+    const { state, actions } = ctx;
+    const entry = state.tabs.get(session.id);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sitem' + (session.id === state.activeId ? ' active' : '');
+    btn.dataset.sessionId = session.id;
+    const top = document.createElement('span');
+    top.className = 'sitem-top';
+    const dot = document.createElement('span');
+    dot.className = dotClassForStatus(entry ? entry.status : 'idle');
+    const lbl = document.createElement('span');
+    lbl.textContent = session.label || session.id;
+    top.append(dot, lbl);
+    const sub = document.createElement('span');
+    sub.className = 'sitem-sub';
+    sub.textContent = session.kind || 'shell-local';
+    btn.append(top, sub);
+    btn.addEventListener('click', () => { actions.activateSession(session.id); });
+    return btn;
+  }
+
+  function renderEmptyState(ctx) {
+    const { els, state, actions } = ctx;
+    const hasActive = Boolean(state.activeId && state.tabs.has(state.activeId));
+    els.paneHost.hidden = !hasActive;
+    els.empty.hidden = hasActive;
+    if (hasActive) return;
+    els.emptyUnlock.hidden = true;
+    els.emptyNew.hidden = true;
+    els.emptyLogin.hidden = true;
+    if (state.unauth) {
+      actions.setText(els.emptyTitle, 'Log in required');
+      actions.setText(els.emptyText, 'Log in to the Board to open terminals.');
+      els.emptyLogin.hidden = false;
+    } else if (!state.enrolled || state.mode === 'off') {
+      actions.setText(els.emptyTitle, 'Terminals disabled');
+      actions.setText(els.emptyText, 'Enable terminals from the CLI with dashboard_server.py terminals local --owner <admin>.');
+    } else if (!state.unlocked) {
+      actions.setText(els.emptyTitle, 'Terminals locked');
+      actions.setText(els.emptyText, 'Unlock this browser to view and open terminal sessions.');
+      els.emptyUnlock.hidden = false;
+    } else {
+      actions.setText(els.emptyTitle, 'No terminal open');
+      actions.setText(els.emptyText, 'Start a local shell or pick an existing session from the rail.');
+      els.emptyNew.hidden = false;
+    }
+  }
+
+  function renderStatusBar(ctx) {
+    const { els, state, actions } = ctx;
+    actions.setText(els.sbarLock, state.unlocked ? 'Unlocked' : 'Locked');
+    actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
+    els.btnLock.disabled = state.unauth || !state.enrolled || state.mode === 'off';
+    const session = state.sessions.find((s) => s.id === state.activeId);
+    const entry = session ? state.tabs.get(session.id) : null;
+    if (!session || !entry) {
+      els.sbarDot.className = 'dot dot-muted';
+      actions.setText(els.sbarSession, 'No active session');
+      els.sbarState.hidden = true;
+      actions.setText(els.sbarDims, '—');
+      return;
+    }
+    els.sbarDot.className = dotClassForStatus(entry.status);
+    actions.setText(els.sbarSession, session.repo ? `LOCAL · ${session.repo}` : (session.label || session.id));
+    els.sbarState.hidden = false;
+    els.sbarState.className = 'chip ' + (entry.status === 'connected' ? 'chip-ok' : entry.status === 'error' ? 'chip-bad' : 'chip-warn');
+    actions.setText(els.sbarState, statusLabel(entry.status));
+    actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
+  }
+
+  function createTermChrome(deps) {
+    const ctx = {
+      els: deps.els,
+      state: deps.state,
+      actions: deps.actions,
+    };
+    return {
+      renderTabs: () => renderTabs(ctx),
+      renderRail: () => renderRail(ctx),
+      renderEmptyState: () => renderEmptyState(ctx),
+      renderStatusBar: () => renderStatusBar(ctx),
+    };
+  }
+
+  window.DASH_TERM_CHROME = Object.freeze({ createTermChrome });
+})();

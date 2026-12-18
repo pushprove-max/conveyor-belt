@@ -455,10 +455,12 @@ the note under **Pause all projects** say what the button does, at each width.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
-  project's state line, with **Open its Board** and **Open its rules**, and no pause button or card list for a project
-  (pause a project in Pause and stop). Below the projects are the Foremen. A Foreman whose note on a
+  project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
+  (pause a project in Pause and stop). **Open Foreman** opens `/terminal?open=foreman&repo=<project>` in a new tab
+  with that project picked in the **New terminal** dialog without starting a session. Below the projects are the Foremen. A Foreman whose note on a
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
-  waiting on it. Its row shows the time of its last note, also after the note ends, and lists each item waiting on it.
+  waiting on it. Its row shows the time of its last note, also after the note ends, lists each item waiting on it,
+  and includes **Open Foreman** for the Foreman's first project.
   In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -736,13 +738,16 @@ On the right of the strip:
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width.
+- **Terminal**, beside **Open Pulse**, opens `/terminal` in a new tab when browser terminals are enabled
+  (`dashboard_server.py terminals`). It stays hidden when terminal mode is `off`, and shows the running session count
+  while unlocked. The count refreshes when you return to the Board tab.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
-**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**.
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Terminal** (when terminals are enabled), **Keys** and **User Guide** move into **Menu**.
 On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
@@ -778,7 +783,7 @@ the button that opened the earlier overlay. For example, when you open **Live Ac
 **now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
 
 At 1380 pixels wide or less, **Menu** holds the command palette, **Account and security**,
-**Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
+**Preferences**, **Open Pulse**, **Terminal** (with the running session count, when terminals are enabled), the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 **Needs You Command Deck**

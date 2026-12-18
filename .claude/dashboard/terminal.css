@@ -286,6 +286,26 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   color: var(--chrome-muted);
 }
 
+.srail-ext {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--chrome-border);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.srail-ext-name {
+  font-weight: 600;
+}
+
+.srail-ext-note {
+  font-size: 11px;
+}
+
 .sitem {
   display: flex;
   flex-direction: column;

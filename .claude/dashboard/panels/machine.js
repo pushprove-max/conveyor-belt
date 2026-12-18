@@ -64,6 +64,16 @@
     return p;
   }
 
+  const foremanHref = (repo) => `/terminal?open=foreman&repo=${encodeURIComponent(String(repo))}`;
+  function openForemanLink(ctx, repo) {
+    const a = ctx.h('a', 'btn btn-quiet', 'Open Foreman');
+    a.href = foremanHref(repo);
+    a.dataset.act = 'open-foreman';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    return a;
+  }
+
   function project(p, ctx) {
     const h = ctx.h, li = h('li', 'project'), measure = ctx.text.measure;
     li.dataset.project = p.repo; li.dataset.state = String(p.state); li.dataset.key = `project:${p.repo}`;
@@ -94,7 +104,7 @@
       b.addEventListener('click', () => { ctx.pickRepo(p.repo); ctx.setTab(tab, true, tab === 'rules' ? { view: 'rules' } : undefined); });
       return b;
     };
-    acts.append(open('Open its Board', 'open-board', 'overview'), open('Open its rules', 'open-rules', 'rules'));
+    acts.append(open('Open its Board', 'open-board', 'overview'), open('Open its rules', 'open-rules', 'rules'), openForemanLink(ctx, p.repo));
     li.append(acts);
     return li;
   }
@@ -126,6 +136,11 @@
     meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
     if (waiting.length) li.append(ctx.text.wakeList(waiting));
+    if (names.length) {
+      const acts = h('div', 'row-acts');
+      acts.append(openForemanLink(ctx, names[0]));
+      li.append(acts);
+    }
     return li;
   }
 

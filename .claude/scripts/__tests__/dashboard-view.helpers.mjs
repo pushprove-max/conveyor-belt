@@ -551,6 +551,10 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.openJson || { openAtStart: true }) });
     }
+    if (url === '/api/terms') {
+      assert.equal(opt, undefined, 'terminal capability is read with a plain GET');
+      return Promise.resolve(w.termsReply || { ok: true, status: 200, json: () => Promise.resolve({ mode: 'off', enrolled: false, unlocked: false }) });
+    }
     assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file and release-notes addresses: ${url}`);
     assert.equal(opt.method, 'POST');
     assert.equal(opt.headers['Content-Type'], 'application/json');

@@ -1,0 +1,372 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Foreman terminal launcher tests (dashboard_server_term_foreman.py): strict git remote identity matching,
+directory ownership verification, grouped Foreman resolution, official `foreman --cli <cli>` launch inside
+conveyor-term tmux, external-terminal detection, and RESTART_FILES tracking."""
+import fcntl
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import PW, ds
+
+REAL_TMUX = shutil.which('tmux')
+
+
+def unlock_local(jar, password=PW):
+    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+
+
+def init_git_repo(path, remote_url, remote_name='origin', with_pack=True, with_conveyor=False):
+    os.makedirs(path, exist_ok=True)
+    subprocess.run(['git', 'init', '-q', path], check=True)
+    if remote_url:
+        subprocess.run(['git', '-C', path, 'remote', 'add', remote_name, remote_url], check=True)
+    if with_pack:
+        pack = {'remote': remote_name} if remote_name != 'origin' else {}
+        dh.write(os.path.join(path, '.conveyor', 'project.json'), json.dumps(pack))
+    if with_conveyor:
+        dh.write(os.path.join(path, 'conveyor', 'conveyor.sh'), '#!/usr/bin/env bash\nread -r _ || true\n', mode=0o755)
+    return path
+
+
+class TerminalForemanLauncher(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+
+    def _start_tmux_fixture(self):
+        if not REAL_TMUX:
+            self.skipTest('tmux not installed')
+        sock_dir = tempfile.mkdtemp(prefix='ctf.')
+        os.chmod(sock_dir, 0o700)
+        sock = os.path.join(sock_dir, 'tmux.sock')
+        cfg = os.path.join(sock_dir, 'term.conf')
+        log = os.path.join(sock_dir, 'tmux.log')
+        wrap = os.path.join(sock_dir, 'tmux-wrap')
+        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\n', mode=0o600)
+        dh.write(
+            wrap,
+            '#!/usr/bin/env bash\n'
+            f'printf "TMUX=%s\\t" "${{TMUX-<unset>}}" >> "{log}"\n'
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            f'exec "{REAL_TMUX}" "$@"\n',
+            mode=0o755,
+        )
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
+                             env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
+        saved = {k: os.environ.get(k) for k in ('CONVEYOR_TERM_SOCKET_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_TMUX_BIN')}
+        os.environ['CONVEYOR_TERM_SOCKET_DIR'] = sock_dir
+        os.environ.pop('CONVEYOR_TERM_SOCKET', None)
+        os.environ['CONVEYOR_TERM_TMUX_BIN'] = wrap
+
+        def cleanup():
+            subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'],
+                           env=env, capture_output=True, check=False)
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            shutil.rmtree(sock_dir, ignore_errors=True)
+
+        self.addCleanup(cleanup)
+        return sock_dir, sock, log
+
+    def test_parse_git_remote_requires_exact_host_owner_and_name(self):
+        # Bug: basename-only matching conflated evil/app or gitlab.example.com/org/app with github.com/org/app.
+        parse = ds.term_parse_git_remote
+        self.assertEqual(parse('git@github.com:Org/App.git'), ('github.com', 'org', 'app'))
+        self.assertEqual(parse('https://github.com/Org/App.git'), ('github.com', 'org', 'app'))
+        self.assertEqual(parse('https://github.com:443/org/app/'), ('github.com', 'org', 'app'))
+        self.assertEqual(parse('ssh://git@github.com:22/org/app.git'), ('github.com', 'org', 'app'))
+        self.assertEqual(parse('ssh://git@gitlab.example.com:2222/org/app.git'), ('gitlab.example.com:2222', 'org', 'app'))
+        self.assertNotEqual(parse('https://github.com/evil/app.git'), parse('https://github.com/org/app.git'))
+        self.assertNotEqual(parse('https://gitlab.example.com/org/app.git'), parse('https://github.com/org/app.git'))
+        for bad in ('', '/tmp/app', '../app', '~/app', 'file:///tmp/app.git', 'https://github.com/app',
+                    'https://github.com/org/../app.git', 'https://github.com/org/app.git?x=1',
+                    'https://github.com:notport/org/app.git'):
+            self.assertIsNone(parse(bad), f'must reject invalid remote {bad!r}')
+
+    def test_foreman_cli_validation_and_grouped_checkout_launch(self):
+        # Bug: POST /api/terms refused kind=foreman, accepted invalid clis, failed to resolve a group's first project,
+        # or did not launch the official `foreman --cli <cli>` command inside conveyor-term tmux.
+        _, _, log = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'api-repo'), 'git@github.com:org/api.git', with_conveyor=True)
+        web = init_git_repo(os.path.join(dh.M, 'web-repo'), 'git@github.com:org/web.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [
+                {'repo': 'api', 'main': api},
+                {'repo': 'web', 'main': web},
+            ],
+            'foreman': {'groups': [['api', 'web']]},
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        for bad in (
+            {'kind': 'foreman', 'repo': 'api'},
+            {'kind': 'foreman', 'repo': 'api', 'cli': 'bash'},
+            {'kind': 'foreman', 'repo': 'api', 'cli': 'claude', 'extra': '1'},
+            {'kind': 'foreman', 'repo': '../bad', 'cli': 'claude'},
+            {'kind': 'shell-local', 'repo': 'api', 'cli': 'claude'},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+
+        # Requesting the group's secondary project ('web') resolves to first project ('api').
+        r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'web', 'cli': 'codex'}, jar)
+        self.assertEqual((r.status, r.headers.get('Cache-Control')), (201, 'no-store'))
+        sess = r.json()
+        self.assertEqual(sess['kind'], 'foreman')
+        self.assertEqual(sess['repo'], 'api')
+        self.assertEqual(sess['cli'], 'codex')
+        self.assertEqual(sess['group'], True)
+        self.assertEqual(sess['projects'], ['api', 'web'])
+        self.assertEqual(sess['external'], False)
+        self.assertEqual(sess['label'], 'api foreman (codex)')
+
+        tmux_lines = dh.lines(log)
+        launch_line = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {os.path.realpath(api)}' in ln), '')
+        self.assertTrue(launch_line, f'expected tmux new-session in {os.path.realpath(api)}: {tmux_lines!r}')
+        self.assertIn('foreman --cli codex', launch_line)
+        self.assertIn(os.path.join(os.path.realpath(api), 'conveyor', 'conveyor.sh'), launch_line)
+        self.assertIn('@conveyor_kind foreman', launch_line)
+        self.assertIn('@conveyor_repo api', launch_line)
+        self.assertIn('@conveyor_cli codex', launch_line)
+
+        listed = dh.get('/api/terms', jar).json()
+        self.assertEqual(len(listed['sessions']), 1)
+        self.assertEqual(listed['sessions'][0]['cli'], 'codex')
+        self.assertEqual(listed['foremen'], [{
+            'repo': 'api',
+            'projects': ['api', 'web'],
+            'group': True,
+            'external': False,
+            'managed': True,
+            'sessionId': sess['id'],
+        }])
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+    def test_foreman_rejects_symlink_wrong_owner_and_basename_only_remote_collisions(self):
+        # Bug: resolving a Foreman checkout by URL basename or accepting a symlink/wrong-owner directory allowed
+        # launching in an attacker's or wrong project's repository.
+        self._start_tmux_fixture()
+        parent = os.path.dirname(dh.M)
+        evil = init_git_repo(os.path.join(parent, 'a-evil-app'), 'https://github.com/evil/app.git', with_conveyor=True)
+        other_host = init_git_repo(os.path.join(parent, 'b-other-app'), 'https://gitlab.example.com/org/app.git', with_conveyor=True)
+        good = init_git_repo(os.path.join(parent, 'c-good-app'), 'git@github.com:org/app.git', with_conveyor=True)
+        symlink_app = os.path.join(parent, 'd-symlink-app')
+        os.symlink(good, symlink_app)
+        self.addCleanup(lambda: [shutil.rmtree(p, ignore_errors=True) for p in (evil, other_host, good)]
+                        + ([os.unlink(symlink_app)] if os.path.islink(symlink_app) else []))
+
+        # Single-machine symlink checkout must be refused.
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': symlink_app,
+            'records': [{'repo': 'app', 'main': symlink_app}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        self.assertEqual(dh.post('/api/terms', {'kind': 'foreman', 'repo': 'app', 'cli': 'claude'}, jar).status, 409)
+
+        # Wrong-owner directory must be refused.
+        real_lstat = os.lstat
+        with mock.patch.object(os, 'lstat', side_effect=lambda p: mock.Mock(
+            st_mode=real_lstat(p).st_mode, st_uid=os.getuid() + 1 if p == good else real_lstat(p).st_uid
+        )):
+            self.assertIsNone(ds._term_dir_owned_by_me(good))
+
+        # SSH build-host mode: evil/app and gitlab.example.com/org/app sort before good (github.com/org/app)
+        # and share basename "app"; exact remote verification must pick good only.
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': 'buildhost',
+            'ssh': 'buildhost',
+            'main': '/remote/app',
+            'records': [{'repo': 'app', 'main': '/remote/app'}],
+        }))
+        orig_run = ds.run_script
+
+        def fake_ssh(args, timeout, env=None, stdin=None):
+            if args and args[0] == 'ssh':
+                return subprocess.CompletedProcess(args, 0, 'https://github.com/org/app.git\n', '')
+            return orig_run(args, timeout, env=env, stdin=stdin)
+
+        with mock.patch.object(ds, 'run_script', side_effect=fake_ssh):
+            resolved = ds._term_resolve_foreman_checkout('app')
+        self.assertEqual(resolved['cwd'], os.path.realpath(good))
+
+        # When SSH cannot read the remote identity, refuse rather than falling back to basename matching.
+        def fail_ssh(args, timeout, env=None, stdin=None):
+            if args and args[0] == 'ssh':
+                return subprocess.CompletedProcess(args, 1, '', 'unreachable')
+            return orig_run(args, timeout, env=env, stdin=stdin)
+
+        with mock.patch.object(ds, 'run_script', side_effect=fail_ssh), self.assertRaises(ds.Refused) as ctx:
+            ds._term_resolve_foreman_checkout('app')
+        self.assertEqual(ctx.exception.code, 409)
+
+    def test_external_foreman_detection_and_restart_files(self):
+        # Bug: live external Foreman (lock file or waiter.pid) was not reported as external: true, or a dead mark /
+        # managed conveyor-term session was falsely flagged as external.
+        _, _, _ = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'ext-api'), 'git@github.com:org/ext-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'ext-api', 'main': api}],
+        }))
+        fd = os.path.join(api, 'conveyor', 'state', 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        # Case 1: live terminal Foreman lock (fm-codex-<32hex>.lock held exclusively).
+        sid = 'fm-codex-' + 'a' * 32
+        dh.write(os.path.join(fd, 'session'), f'{sid} 2026-12-18T12:00:00Z\n')
+        lock_path = os.path.join(fd, f'{sid}.lock')
+        with open(lock_path, 'wb') as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                got = dh.get('/api/terms', jar).json()
+                self.assertEqual(got['foremen'][0]['external'], True)
+                self.assertEqual(got['foremen'][0]['managed'], False)
+
+                # Launching inside conveyor-term surfaces external: true on creation, then managed: true on GET.
+                r_new = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'ext-api', 'cli': 'claude'}, jar)
+                self.assertEqual(r_new.status, 201)
+                self.assertEqual(r_new.json()['external'], True)
+                after = dh.get('/api/terms', jar).json()
+                self.assertEqual(after['foremen'][0]['managed'], True)
+                self.assertEqual(after['foremen'][0]['external'], False)
+                self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r_new.json()['id']}, jar).status, 200)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+        # Released lock is no longer external.
+        self.assertEqual(dh.get('/api/terms', jar).json()['foremen'][0]['external'], False)
+
+        # Case 2: delegate to engine start.running() — a reused non-waiter PID is rejected, while a real waiter.sh
+        # process is detected as external (E1).
+        claude_sid = '11111111-2222-3333-4444-555555555555'
+        dh.write(os.path.join(fd, 'session'), f'{claude_sid} 2026-12-18T12:00:00Z\n')
+        dh.write(os.path.join(fd, 'waiter.pid'), f'{os.getpid()} deadbeef {os.getpid()} {claude_sid}\n')
+        self.assertEqual(dh.get('/api/terms', jar).json()['foremen'][0]['external'], False)
+        fake_waiter = subprocess.Popen(
+            [sys.executable, '-c', 'import time; time.sleep(60)', '/tmp/test/conveyor/foreman/waiter.sh'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: (fake_waiter.poll() is None and fake_waiter.terminate(), fake_waiter.wait()))
+        dh.write(os.path.join(fd, 'waiter.pid'), f'{fake_waiter.pid} deadbeef {os.getpid()} {claude_sid}\n')
+        self.assertEqual(dh.get('/api/terms', jar).json()['foremen'][0]['external'], True)
+        dh.write(os.path.join(fd, 'waiter.pid'), f'999999 deadbeef 999999 {claude_sid}\n')
+        self.assertEqual(dh.get('/api/terms', jar).json()['foremen'][0]['external'], False)
+
+    def test_external_foreman_stale_claude_transcript_and_restart_files(self):
+        # Bug (E1): a Claude Foreman whose transcript is older than GONE (86400 s) is gone to the engine, but the old
+        # copied holder check still reported external: true.
+        self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'ext-stale'), 'git@github.com:org/ext-stale.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'ext-stale', 'main': api}],
+        }))
+        fd = os.path.join(api, 'conveyor', 'state', 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        claude_sid = '11111111-2222-3333-4444-555555555555'
+        dh.write(os.path.join(fd, 'session'), f'{claude_sid} 2026-12-18T12:00:00Z\n')
+        cc_dir = os.path.join(dh.M, 'claude-cfg')
+        proj_dir = os.path.join(cc_dir, 'projects', 'ext-stale')
+        os.makedirs(proj_dir, exist_ok=True)
+        dh.write(os.path.join(cc_dir, 'sessions', f'{os.getpid()}.json'),
+                 json.dumps({'sessionId': claude_sid, 'pid': os.getpid()}))
+        transcript = os.path.join(proj_dir, f'{claude_sid}.jsonl')
+        dh.write(transcript, '{}\n')
+        saved_cc = os.environ.get('CLAUDE_CONFIG_DIR')
+        os.environ['CLAUDE_CONFIG_DIR'] = cc_dir
+        self.addCleanup(lambda: os.environ.pop('CLAUDE_CONFIG_DIR', None) if saved_cc is None
+                        else os.environ.__setitem__('CLAUDE_CONFIG_DIR', saved_cc))
+        self.assertEqual(dh.get('/api/terms', jar).json()['foremen'][0]['external'], True)
+        old_t = os.path.getmtime(transcript) - 86401
+        os.utime(transcript, (old_t, old_t))
+        self.assertEqual(dh.get('/api/terms', jar).json()['foremen'][0]['external'], False)
+
+        # Verify RESTART_FILES includes the new Foreman terminal server part.
+        svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
+        res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('.claude/scripts/dashboard_server_term_foreman.py', set(res.stdout.splitlines()))
+
+    def test_ssh_mode_detects_local_external_foreman_and_symlink_pack_returns_none(self):
+        # Bug (E2): with an ssh target in host.json, GET /api/terms ignored the local checkout's Foreman folder and
+        # reported external: false.
+        # Bug (E4): _term_read_json_nofollow called os.open outside its try, leaking ELOOP on a symlinked project.json.
+        self._start_tmux_fixture()
+        parent = os.path.dirname(dh.M)
+        local_app = init_git_repo(os.path.join(parent, 'ssh-local-app'), 'git@github.com:org/sshapp.git',
+                                  with_conveyor=True)
+        self.addCleanup(lambda: shutil.rmtree(local_app, ignore_errors=True))
+        xdg = os.path.join(dh.M, 'xdg')
+        fd = os.path.join(local_app, 'conveyor', 'state', 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        dh.write(os.path.join(xdg, 'conveyor', 'foremen'), f'{fd}\n')
+        saved_xdg = os.environ.get('XDG_DATA_HOME')
+        os.environ['XDG_DATA_HOME'] = xdg
+        self.addCleanup(lambda: os.environ.pop('XDG_DATA_HOME', None) if saved_xdg is None
+                        else os.environ.__setitem__('XDG_DATA_HOME', saved_xdg))
+
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': 'buildhost',
+            'ssh': 'buildhost',
+            'main': '/remote/sshapp',
+            'records': [{'repo': 'sshapp', 'main': '/remote/sshapp'}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        sid = 'fm-codex-' + 'b' * 32
+        dh.write(os.path.join(fd, 'session'), f'{sid} 2026-12-18T12:00:00Z\n')
+        lock_path = os.path.join(fd, f'{sid}.lock')
+        with open(lock_path, 'wb') as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                got = dh.get('/api/terms', jar).json()
+                self.assertEqual(got['foremen'][0]['repo'], 'sshapp')
+                self.assertEqual(got['foremen'][0]['external'], True)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+        # Symlinked .conveyor/project.json must return None rather than raising ELOOP.
+        pack = os.path.join(local_app, '.conveyor', 'project.json')
+        target = os.path.join(local_app, '.conveyor', 'real.json')
+        os.replace(pack, target)
+        os.symlink(target, pack)
+        self.assertIsNone(ds._term_read_json_nofollow(pack))
+        self.assertIsNone(ds._term_checkout_remote(local_app))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -113,6 +113,7 @@ async function bootPage(url, fetchHandler, termAdapter) {
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
   w.eval(read('terminal-ui.js'));
+  w.eval(read('terminal-chrome.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();
@@ -145,7 +146,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     }
     if (url === '/api/terms' && opts.method === 'POST') {
       const body = JSON.parse(opts.body);
-      assert.deepEqual(body, { kind: 'shell-local', repo: 'api' });
+      assert.deepEqual(body, { kind: 'foreman', repo: 'api', cli: 'claude' });
       sessions.push(created);
       return jsonResp(created, 201);
     }
@@ -182,7 +183,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     cliSel.dispatchEvent(new page.w.Event('change'));
     assert.equal(doc.getElementById('new-cli-note').hidden, false);
     assert.doesNotMatch(doc.getElementById('modal-new').textContent, /Following|later updates/i);
-    assert.match(doc.getElementById('new-cli-note').textContent, /opens a local shell/i);
+    assert.match(doc.getElementById('new-cli-note').textContent, /launches the official Foreman/i);
 
     findButton(doc, 'Start terminal').click();
     await settle();
@@ -815,6 +816,63 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 0);
     assert.equal(doc.querySelectorAll('#srail-list .sitem').length, 0);
     assert.equal(adapters[0].disposed, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3710): /terminal?open=foreman&repo=<repo> failed to parse query format, auto-spawned on load,
+// hid "Running in another terminal" for external Foremen, or submitted shell-local instead of foreman + cli.
+test('?open=foreman&repo= preselects without spawning, shows external Foreman notice, and posts foreman cli', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'web', label: 'web shell' },
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+  ];
+  const foremen = [
+    { repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null },
+    { repo: 'web', projects: ['web'], group: false, external: false, managed: false, sessionId: null },
+  ];
+  const created = { id: 's-fm', kind: 'foreman', repo: 'api', cli: 'codex', external: true, label: 'api foreman (codex)' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal?open=foreman&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen });
+    }
+    if (url === '/api/terms' && opts.method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-fm' });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, w } = page;
+    assert.deepEqual(posted, [], 'deep link must not auto-spawn POST /api/terms on load');
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+    assert.match(doc.getElementById('new-cli-note').textContent, /Running in another terminal/);
+    assert.match(doc.getElementById('srail-list').textContent, /Running in another terminal/);
+
+    // Switching to web clears the external-terminal warning; switching back restores it.
+    doc.getElementById('new-project').value = 'web';
+    doc.getElementById('new-project').dispatchEvent(new w.Event('change'));
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /Running in another terminal/);
+    doc.getElementById('new-project').value = 'api';
+    doc.getElementById('new-project').dispatchEvent(new w.Event('change'));
+    assert.match(doc.getElementById('new-cli-note').textContent, /Running in another terminal/);
+
+    doc.getElementById('new-cli').value = 'codex';
+    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'foreman', repo: 'api', cli: 'codex' }]);
+    assert.match(doc.getElementById('term-notice').textContent, /Running in another terminal/);
   } finally {
     page.close();
   }

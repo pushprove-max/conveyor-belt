@@ -25,9 +25,69 @@ test('Open Pulse on desktop opens /pulse without replacing the full Board', () =
   const w = v2({ width: 1381 });
   w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1381);
   const link = $(w, '#customize-open + a[aria-label="Open Pulse"]');
-  assert.equal(link.nextElementSibling.id, 'btn-keys');
+  assert.equal(link.nextElementSibling.id, 'btn-terminal');
+  assert.equal(link.nextElementSibling.nextElementSibling.id, 'btn-keys');
   assert.notEqual(w.getComputedStyle(link).display, 'none');
   checkPulse(w, link);
+});
+
+// Bug it catches (#3710): Terminal utility link showed while terminals mode was off, or failed to show the active
+// running session count when enabled and unlocked (or leaked a count while locked).
+test('Terminal link hides when mode is off and shows running session count when enabled', async () => {
+  const wOff = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wOff, '#btn-terminal').hidden, true);
+  assert.equal($(wOff, '#btn-terminal').getAttribute('href'), '/terminal');
+
+  const wLocked = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wLocked, '#btn-terminal').hidden, false);
+  assert.equal($(wLocked, '#term-count').hidden, true);
+  assert.equal($(wLocked, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals');
+
+  const wOn = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wOn, '#btn-terminal').hidden, false);
+  assert.equal($(wOn, '#term-count').hidden, false);
+  assert.equal($(wOn, '#term-count').textContent, '2');
+  assert.equal($(wOn, '#btn-terminal').classList.contains('has-count'), true);
+  assert.equal($(wOn, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals (2 running)');
+
+  // Bug it catches (E5): returning to the Board tab never re-read /api/terms, so the badge stayed at 2.
+  $(wOn, '#btn-mobile-menu').click();
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').hidden, false);
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (2)');
+  wOn.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: true, sessions: [{ id: 'ct-1' }] }) };
+  wOn.dispatchEvent(new wOn.Event('focus'));
+  await settle();
+  await settle();
+  assert.equal($(wOn, '#term-count').textContent, '1');
+  assert.equal($(wOn, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals (1 running)');
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (1)');
+});
+
+// Bug it catches (E6): at 1380px or less, #btn-terminal collapsed with util-collapse while Menu had no Terminal entry.
+test('Terminal link appears in narrow Menu when enabled and stays hidden when mode is off', async () => {
+  const wOff = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
+  await settle();
+  await settle();
+  $(wOff, '#btn-mobile-menu').click();
+  assert.equal($(wOff, '#menu-pop a[href="/terminal"]').hidden, true);
+
+  const wOn = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  wOn.document.head.appendChild(wOn.document.createElement('style')).textContent = cssAt(1380);
+  await settle();
+  await settle();
+  assert.equal(wOn.getComputedStyle($(wOn, '#btn-terminal')).display, 'none');
+  $(wOn, '#btn-mobile-menu').click();
+  const link = $(wOn, '#menu-pop a[href="/terminal"]');
+  assert.equal(link.hidden, false);
+  assert.equal(link.textContent, 'Terminal (2)');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener');
 });
 
 test('Open Pulse in the narrow Menu opens /pulse without a duplicate shortcut or replacing the Board', () => {
