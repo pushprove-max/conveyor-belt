@@ -108,6 +108,59 @@ class Terminal(unittest.TestCase):
                     proposal = {"main": main, "act": act}
                     self.assertIsNone(filing_plan.terminal(history, proposal, actions.arguments(verb, args), None))
 
+    def test_terminal_accepts_absolute_checkout_paths_and_rejects_outside_or_symlinked(self):
+        # Bug caught (E5): _local() passed an absolute path inside the checkout straight to directory() as rel,
+        # pausing valid planissues/mockup calls that used the full checkout path logged by files.read().
+        from pylib.foreman.step import Pause
+
+        with tempfile.TemporaryDirectory() as tmp:
+            main = os.path.join(tmp, "repo")
+            other = os.path.join(tmp, "other")
+            os.makedirs(os.path.join(main, "docs"))
+            os.makedirs(other)
+            plan = os.path.join(main, "docs", "plan.md")
+            html = os.path.join(main, "docs", "view.html")
+            outside = os.path.join(other, "plan.md")
+            with open(plan, "wb") as f:
+                f.write(b"# Plan\n")
+            with open(html, "wb") as f:
+                f.write(b"<html>ok</html>")
+            with open(outside, "wb") as f:
+                f.write(b"# Outside\n")
+            os.symlink(other, os.path.join(main, "link"))
+            linked = os.path.join(main, "link", "plan.md")
+
+            class FakeHistory:
+                mark = "s1"
+
+                def evidence(self):
+                    return [
+                        ({"kind": "read"}, {"root": "repo", "path": plan, "size": 7, "utc": 1}),
+                        ({"kind": "read"}, {"root": "repo", "path": html, "size": 15, "utc": 2}),
+                        ({"kind": "read"}, {"root": "repo", "path": linked, "size": 10, "utc": 3}),
+                    ]
+
+            with mock.patch.object(filing_plan, "_mockup_max", return_value=1024):
+                proposal = {"main": main, "act": {"project": "repo", "verb": "planissues",
+                            "args": [plan, "--mockup", html, "One", "Body"]}}
+                argv = ["planissues", plan, "--mockup", html, "One", "Body"]
+                self.assertEqual(filing_plan.terminal(FakeHistory(), proposal, argv, None), b"<html>ok</html>")
+                self.assertEqual(argv[1], plan)
+                self.assertEqual(argv[3], "-")
+
+                proposal = {"main": main, "act": {"project": "repo", "verb": "mockup", "args": [1, html]}}
+                argv = ["mockup", "1", html]
+                self.assertEqual(filing_plan.terminal(FakeHistory(), proposal, argv, None), b"<html>ok</html>")
+                self.assertEqual(argv[2], "-")
+
+                # A symlinked folder inside the checkout pauses through terminal(); an outside path pauses in _local().
+                proposal = {"main": main, "act": {"project": "repo", "verb": "planissues",
+                            "args": [linked, "One", "Body"]}}
+                with self.assertRaisesRegex(Pause, "Check .* and read it again"):
+                    filing_plan.terminal(FakeHistory(), proposal, ["planissues", linked, "One", "Body"], None)
+                with self.assertRaisesRegex(Pause, "Check .* and read it again"):
+                    filing_plan._local(main, outside, 1024)
+
 
 class MockupLeft(unittest.TestCase):
     def setUp(self):

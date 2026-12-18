@@ -22,6 +22,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 locks = importlib.import_module("pylib.locks")
 cs = importlib.import_module("pylib.claim.state")
+procs = importlib.import_module("pylib.snapshot.procs")
 
 WAIT = 10  # seconds an event barrier waits at most, so a broken lock fails the case rather than hangs it
 
@@ -114,8 +115,10 @@ class Claims(Folder):
             b.join(WAIT)
         self.assertEqual(probe, ["held"], "the lock was free while #7's claim was inside it")
         self.assertEqual(log, ["c7-7 in", "c7-7 last", "c8-8 in", "c8-8 last"], "the two claims ran at once")
+        st = procs.started(os.getpid())
+        want_start = {"started": st} if st else {}
         for c in ("c7-7", "c8-8"):
-            self.assertEqual(self.get(c + ".claim"), {"pid": os.getpid(), "paths": ["a.txt"], "held": True, "gave": 0, "passed": False})
+            self.assertEqual(self.get(c + ".claim"), {"pid": os.getpid(), **want_start, "paths": ["a.txt"], "held": True, "gave": 0, "passed": False})
             self.assertTrue(os.path.exists(os.path.join(self.cards, c + ".cpatch")), f"{c}'s change was not kept")
         self.assertEqual(self.get("c9-9.claim"), {"pid": os.getpid(), "paths": ["a.txt"], "held": False, "passed": True, "fit": False})
 
@@ -184,6 +187,144 @@ class Calls(Folder):
                 self.assertEqual(rc, 2, f"{argv} with stdin {stdin!r} was not refused: {err}")
                 self.assertIn(named, err, f"{argv} with stdin {stdin!r} was refused without naming {named}")
                 self.assertEqual(sorted(os.listdir(self.cards)), [], f"{argv} wrote a file")
+
+
+class Safety(Folder):
+    def cli(self, *argv):
+        err = io.StringIO()
+        out = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            return cs.main(list(argv)), out.getvalue(), err.getvalue()
+
+    # Bug it catches: unrestricted open()/json.load() followed symlinks (including dangling ones), blocked on FIFOs,
+    # accepted hard links, and read unbounded files, while turnon collapsed unsafe/corrupt land.turn into exit 1
+    # (which claim.sh read as "no card holds the turn").
+    def test_load_put_turnon_and_read_reject_unsafe_files(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = os.path.join(outside.name, "secret.claim")
+        with open(target, "w", encoding="utf-8") as f:
+            json.dump({"card": "c1-1", "pid": os.getpid(), "paths": ["a.txt"], "held": True}, f)
+
+        sym = os.path.join(self.cards, "sym.claim")
+        os.symlink(target, sym)
+        dangle = os.path.join(self.cards, "dangle.claim")
+        os.symlink(os.path.join(outside.name, "missing.claim"), dangle)
+        fifo = os.path.join(self.cards, "fifo.claim")
+        os.mkfifo(fifo)
+        hard_src = os.path.join(self.cards, "orig.json")
+        hard = os.path.join(self.cards, "hard.claim")
+        self.put("orig.json", {"pid": os.getpid(), "paths": ["a.txt"], "held": True})
+        os.link(hard_src, hard)
+        big = os.path.join(self.cards, "big.claim")
+        with open(big, "w", encoding="utf-8") as f:
+            f.write('{"pad":"' + ("x" * cs.LIMIT) + '"}')
+
+        for bad in (sym, dangle, fifo, hard, big):
+            with self.subTest(path=os.path.basename(bad)):
+                with self.assertRaises(cs.UnsafeState):
+                    cs.load(bad)
+                if bad != big:
+                    with self.assertRaises(cs.UnsafeState):
+                        cs.put(bad, {"pid": os.getpid(), "paths": []})
+                rc, _, err = self.cli("read", self.cards, bad)
+                self.assertEqual(rc, 1, f"read accepted {bad}: {err}")
+        with self.assertRaises(cs.UnsafeState):
+            cs.put(os.path.join(self.cards, "too-big.claim"), {"pad": "x" * cs.LIMIT})
+
+        # Symlinked cards directory (e.g., macOS /var -> /private/var or symlinked CONVEYOR_CARDS) must still work;
+        # symlinks inside it must still fail closed.
+        symdir = os.path.join(outside.name, "cards-link")
+        os.symlink(self.cards, symdir)
+        linked = os.path.join(symdir, "via-link.claim")
+        cs.put(linked, {"pid": os.getpid(), "paths": ["a.txt"], "held": True})
+        self.assertEqual(cs.load(linked)["paths"], ["a.txt"])
+        with self.assertRaises(cs.UnsafeState):
+            cs.load(os.path.join(symdir, "sym.claim"))
+
+        # Genuinely missing claim returns exit 0 with empty stdout; corrupt JSON fails closed with exit 1.
+        rc, out, err = self.cli("read", self.cards, os.path.join(self.cards, "nope.claim"))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        corrupt = os.path.join(self.cards, "corrupt.claim")
+        self.put("corrupt.claim", "{not json")
+        rc, _, _ = self.cli("read", self.cards, corrupt)
+        self.assertEqual(rc, 1)
+
+        # turnon must exit 3 (distinct from 1 = no holder) on symlink, FIFO, corrupt JSON, or unsafe referenced claim.
+        lt = os.path.join(self.cards, "land.turn")
+        for name, setup_fn in (
+            ("symlink", lambda: os.symlink(target, lt)),
+            ("fifo", lambda: os.mkfifo(lt)),
+            ("corrupt", lambda: self.put("land.turn", "{bad")),
+            ("bad-pid", lambda: self.put("land.turn", {"card": "c1-1", "pid": "bad"})),
+            ("empty-started", lambda: self.put("land.turn", {"card": "c1-1", "pid": os.getpid(), "started": ""})),
+            ("sym-claim", lambda: self.put("land.turn", {"card": "sym", "pid": os.getpid()})),
+        ):
+            if os.path.lexists(lt):
+                os.unlink(lt)
+            setup_fn()
+            rc, _, err = self.cli("turnon", self.cards)
+            self.assertEqual(rc, 3, f"turnon did not exit 3 on unsafe land.turn ({name}): rc={rc} err={err}")
+            if name != "sym-claim":
+                with self.assertRaises(cs.UnsafeState):
+                    cs.turnfree(self.cards, "c1-1")
+
+    # Bug it catches: put() wrote to predictable <path>.new paths, allowing a pre-planted symlink to redirect writes.
+    def test_put_ignores_predictable_dot_new_and_leaves_none(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        victim = os.path.join(outside.name, "victim")
+        with open(victim, "w", encoding="utf-8") as f:
+            f.write("untouched")
+        dest = os.path.join(self.cards, "c7-7.claim")
+        os.symlink(victim, dest + ".new")
+        cs.put(dest, {"pid": os.getpid(), "paths": ["a.txt"], "held": True})
+        with open(victim, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "untouched")
+        self.assertEqual(self.get("c7-7.claim"), {"pid": os.getpid(), "paths": ["a.txt"], "held": True})
+        self.assertEqual(os.stat(dest).st_mode & 0o777, 0o600)
+
+    # Bug it catches: checking PID liveness alone and releasing land.turn by card name alone lets a reused PID hold
+    # another card's claim or release an active card's landing turn.
+    def test_start_identity_rejects_stale_pid_reuse(self):
+        pid = os.getpid()
+        real = procs.started(pid)
+        self.assertTrue(real)
+        stale = "Mon Jan  1 00:00:00 2024"
+        self.assertNotEqual(real, stale)
+
+        self.put("c1-1.claim", cs.record(pid, ["a.txt"], {"past": [], "fit": []}, {"gave": 0, "passed": False}, {"gave": 0}, cs.NONE))
+        self.assertEqual(self.get("c1-1.claim")["started"], real)
+        self.put("c2-2.claim", {"pid": pid, "started": stale, "paths": ["b.txt"], "held": True})
+        self.put("c3-3.claim", {"pid": pid, "started": "", "paths": ["c.txt"], "held": True})
+        self.assertEqual([c["card"] for c in cs.claims(self.cards, "none")], ["c1-1"])
+
+        self.assertTrue(cs.turntake(self.cards, "c1-1", pid))
+        self.assertEqual(self.get("land.turn")["started"], real)
+        self.assertEqual(cs.turnon(self.cards), "c1-1")
+
+        # Stale started value simulating PID reuse cannot appear live or release the turn.
+        self.put("land.turn", {"card": "c1-1", "pid": pid, "started": stale})
+        self.assertIsNone(cs.turnon(self.cards))
+        self.assertFalse(cs.turnfree(self.cards, "c1-1"))
+        self.assertFalse(cs.turnfree(self.cards, "c1-1", pid=pid, started=real))
+        self.assertTrue(os.path.exists(os.path.join(self.cards, "land.turn")))
+
+        # Matching caller identity releases the turn; giveway preserves started and checks it on turnfree.
+        self.assertTrue(cs.turnfree(self.cards, "c1-1", pid=pid, started=stale))
+        self.assertFalse(os.path.exists(os.path.join(self.cards, "land.turn")))
+
+        self.assertTrue(cs.turntake(self.cards, "c1-1", pid))
+        self.put("c1-1.claim", {"pid": pid, "started": stale, "paths": ["a.txt"], "held": True, "gave": 0})
+        self.assertTrue(cs.giveway(self.cards, "c1-1", os.path.join(self.cards, "c1-1"), "", 3))
+        self.assertEqual(self.get("c1-1.claim")["started"], stale)
+        self.assertTrue(os.path.exists(os.path.join(self.cards, "land.turn")))
+
+        rc, _, err = self.cli("turnfree", self.cards, "c1-1")
+        self.assertEqual(rc, 0, f"turnfree exited {rc} when removing land.turn: {err}")
+        self.assertFalse(os.path.exists(os.path.join(self.cards, "land.turn")))
+        rc, _, err = self.cli("turnfree", self.cards, "c1-1")
+        self.assertEqual(rc, 0, f"turnfree exited {rc} when land.turn was already absent: {err}")
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@
 # back to it (leads()), or the two would wait on each other.
 claim() { # <card> <worktree> <the card's pid>; under the lock
   local mine others raw o c w ord cl away af for='[]' apart='[]' notready=0 unready='' t ms=null rdy='' kh kn mr r s
-  { cl=$(<"$2.claim"); } 2>/dev/null || cl=''; ord=$(ctl 2>/dev/null) || ord='{"order": []}' # the control record whole: the jq below reads its order (#595)
+  cl=$(claimread "$2.claim") || return 1; ord=$(ctl 2>/dev/null) || ord='{"order": []}' # the control record whole: the jq below reads its order (#595)
   # From one jq (#595): its change's files, its claim's give-way (away; none when it did not give way), what the new claim keeps of it (kh held, kn not; record() in pylib/claim/state.py) and af.
   t=$(git -C "$2" diff --cached --name-only --no-renames -z | jq -rRsc --rawfile cl <(printf '%s' "$cl") '(split("\u0000") | map(select(. != "" and (endswith(".md") | not)))),
     (([$cl | try fromjson catch null | objects] | first // {}) as $c | ($c.passed == true) as $was | ($was and $c.fit == true) as $f | ([$c.gave // 0 | numbers] | first // 0) as $g
@@ -414,8 +414,9 @@ waitlap() { # <card> <worktree> [name] [new]
 # claim (it needs a review), else 0. Each merge here (a clean three-way one, the fast resolver's or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf mk docs dp onto=refs/heads/$BRANCH fs ff fj=''
-  ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
+  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf mk docs dp onto=refs/heads/$BRANCH fs ff fj='' cl
+  cl=$(claimread "$3.claim") || { block "$1" "$2" "$3" "$5: the engine could not read the claim on the files of the card"; return 1; }
+  [ -z "$cl" ] || ! jq -e '.away == true and (.to | type) == "number"' <<<"$cl" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
     # In a wait, what the card has waited is brought up to date each time round, the last one of the wait too: a wait
@@ -462,7 +463,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     [ "$old" != "$(git rev-parse "$onto" 2>/dev/null)" ] || return $moved
     # A card an ordered card went past is reviewed again on main as it is now, even when its patch applies there, and
     # even when that card landed before this claim.
-    ! jq -e '.was == true' "$3.claim" >/dev/null 2>&1 || moved=2
+    cl=$(claimread "$3.claim") || { block "$1" "$2" "$3" "$5: the engine could not read the claim on the files of the card"; return 1; }
+    [ -z "$cl" ] || ! jq -e '.was == true' <<<"$cl" >/dev/null 2>&1 || moved=2
     # Its change outside documentation (*.md: docs), and as its tests passed on it (dp: testedhere()), for the session below.
     docs=$(cardpatch "$3" ':(exclude)*.md'); dp=''; ! testedhere "$3" || dp=$docs
     # The move onto main (pylib/claim/settle.py, move): the change goes to <worktree>.patch and the worktree onto <onto>.
@@ -761,13 +763,14 @@ REDGONE="a card that held a case it fails on main is no longer open, so no card 
 # persisted-contract refusal, CONTRACTNO), and sec, the seconds since its land step began. Any other answer (a
 # conflict, an error) is no refusal: no line. Outside the lock: record() takes it.
 landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s arguments: five a card>
-  local r i a=("${@:3}")
+  local r i cl a=("${@:3}")
   case $1 in
     "$STALE") r=stale ;; "$PASSED") r=passed ;; "$RELHELD") r=release ;; "$TURNHELD") r=turn ;; "$REDGONE") r=redgone ;; 'contract: '*) r=contract ;; *) return 0 ;;
   esac
   for ((i = 0; i < ${#a[@]}; i += 5)); do
     case $r in
-      passed) jq -e '.passed == true' "${a[i + 2]}.claim" >/dev/null 2>&1 || continue ;;
+      passed) cl=$(claimread "${a[i + 2]}.claim") || { echo "claim: cannot read ${a[i + 2]}.claim" >&2; continue; }
+        [ -n "$cl" ] && jq -e '.passed == true' <<<"$cl" >/dev/null 2>&1 || continue ;;
       contract) [[ $1 == "$CONTRACTNO${a[i]}'s "* ]] || continue ;;
     esac
     record "${a[i]}" "${a[i + 1]}" land refused "$(jq -cn --arg r "$r" --argjson s "$((SECONDS - $2))" '{reason: $r, sec: $s}')"
@@ -842,7 +845,8 @@ turnchecks() { # <card> <issue> <worktree> <the move's exit: 3 after a three-way
 }
 # The landing turn (land.turn: {card, pid}) is read and written in pylib/claim/state.py: a turn counts while its card's
 # process runs and its claim is there.
-turnon() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turnon "$CARDS"; } # prints the card that has the landing turn; fails when none has it
+claimread() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state read "$CARDS" "$1"; } # <path>: prints compact claim JSON, empty if missing; fails if unsafe/corrupt
+turnon() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turnon "$CARDS"; } # prints the card that has the landing turn; exit 1 when none, 3 when unsafe/corrupt
 turntake() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turntake "$CARDS" "$1" "$2"; } # <card> <the card's pid>; under the lock: fails when another card has the turn
 turnfree() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turnfree "$CARDS" "$1"; } # <card>; under the lock
 # The order of the cards that wait on the files of <card>, fixed as <card> starts its Test step (cardtest(),
@@ -874,17 +878,19 @@ orderfix() { # <card>
 # Board's step line says "waiting on #<its issue>", as for a wait at a claim), brought up to date as it waits, and
 # <worktree>.idle standing. Its seconds are noted as the wait turn (waitnote(), lib/records.sh).
 landwait() { # <card> <issue> <worktree>
-  local at o ws
-  o=$(turnon) && [ "$o" != "$1" ] || return 0
+  local at o ws rc
+  o=$(turnon); rc=$?
+  [ $rc = 0 ] && [ "$o" != "$1" ] || { [ $rc -le 1 ] && return 0 || return $rc; }
   record "$1" "$2" start ok '{"of":"land","waitFor":"turn"}'
   at=$(date -u +%FT%TZ) ws=$SECONDS
-  while o=$(turnon) && [ "$o" != "$1" ]; do
+  while o=$(turnon); rc=$?; [ $rc = 0 ] && [ "$o" != "$1" ]; do
     jq -cn --arg at "$at" --arg o "$o" '{step: "land", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null, waits: {on: $o, paths: []},
       action: "waiting for card \($o) to land first: it has the landing turn, as it lands first"}' > "$3.live.tmp" 2>/dev/null && mv -f "$3.live.tmp" "$3.live"
     : > "$3.idle"; sleep "$LIVE"
   done
   rm -f "$3.live" "$3.idle"
   [ $((SECONDS - ws)) = 0 ] || waitnote "$1" turn "$((SECONDS - ws))" || :
+  [ $rc -le 1 ] || return $rc
 }
 # The landing holds its share of RELLANDING (holdtake(), lib/push.sh) throughout, so a release run that begins
 # meanwhile waits for it to end before its suite reads main.
@@ -896,9 +902,15 @@ land() { # <card> <issue> <worktree> <commit message> [extra json for the landed
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-; return $rc
 }
 landone() { # <the arguments of land()>
-  local err sha l p base want x h tn o cw wv='' paths=() # wv: its commit when the push reads it as waived
+  local err sha l p base want x h tn trc cl o cw wv='' paths=() # wv: its commit when the push reads it as waived
   # Another card has the landing turn (turnon()): this one does not land before it.
-  if tn=$(turnon) && [ "$tn" != "$1" ]; then echo "$TURNHELD"; return 1; fi
+  # Fail closed when land.turn or its claim is unsafe or corrupt (exit > 1).
+  tn=$(turnon); trc=$?
+  case $trc in
+    0) [ "$tn" = "$1" ] || { echo "$TURNHELD"; return 1; } ;;
+    1) ;;
+    *) echo "cannot read the landing turn; nothing was landed"; return 1 ;;
+  esac
   # A main-red fix card that went on as other open cards held each case it still fails (redt, redout: cardfailed(),
   # lib/cardland.sh) asks again here, under the records' lock that `conveyor.sh shut` and redreplaced()
   # (lib/bugproof.sh) take to close a card: one of those cards may have closed while it waited to land, main
@@ -910,7 +922,8 @@ landone() { # <the arguments of land()>
   [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || { echo "$NOTWORK"; return 1; }
   onmain && base=$(git rev-parse "refs/heads/$BRANCH") || return 1
   x=${5:-}; [ -n "$x" ] || x='{}'
-  ! jq -e '.passed == true' "$3.claim" >/dev/null 2>&1 || { echo "$PASSED"; return 1; }
+  cl=$(claimread "$3.claim") || { echo "cannot read the card's claim; nothing was landed"; return 1; }
+  [ -z "$cl" ] || ! jq -e '.passed == true' <<<"$cl" >/dev/null 2>&1 || { echo "$PASSED"; return 1; }
   # testedits: what it did to the test files main had (testedits(), lib/testfiles.sh), when it changed any.
   x=$(jq -c --argjson d "$(diffsize "$3")" --argjson e "$(ending)" --argjson te "$(testedits "$3")" \
     '. + {diff: $d} + $e + if $te == [] then {} else {testedits: $te} end' <<<"$x") \

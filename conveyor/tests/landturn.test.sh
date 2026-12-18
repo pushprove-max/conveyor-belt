@@ -389,3 +389,56 @@ t_releasewaitnote() {
   [ "$(jq -c 'select(.name == "release") | .sec' "$T/$CASE/run.out" 2>/dev/null)" = 30 ] \
     || fail "the wait for the release was not noted as 30 s (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: claim.sh swallowed claim read errors and treated any non-zero turnon exit as "no card holds the turn",
+# letting a symlink, FIFO, or corrupt ownership record fall through as missing and permit landing.
+t_claimunsafe() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_wt 'echo seven >> a.txt' a.txt $'one\ntwo\nthree'
+  local before; before=$(git -C "$R" rev-parse main)
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    echo "{\"pid\":$BASHPID,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" || exit 3
+    check_case() {
+      local label=$1
+      land c7 7 "$FXWT" "title 7 (#7)" "{}" >"$FXWT.land.out" 2>&1
+      [ $? = 1 ] || { echo "FAIL $label: land succeeded"; return 1; }
+      cat "$FXWT.land.out"
+    }
+    # 1. Corrupt land.turn stops land().
+    printf "{bad\n" > "$CARDS/land.turn"
+    echo "turn-corrupt: $(check_case turn-corrupt)"
+    # 2. Symlink land.turn stops land().
+    rm -f "$CARDS/land.turn"; ln -s "$FXWT.claim" "$CARDS/land.turn"
+    echo "turn-symlink: $(check_case turn-symlink)"
+    # 3. FIFO land.turn stops land() without blocking.
+    rm -f "$CARDS/land.turn"; mkfifo "$CARDS/land.turn"
+    echo "turn-fifo: $(check_case turn-fifo)"
+    rm -f "$CARDS/land.turn"
+    # 4. Corrupt/symlink/FIFO claim stops both land() and claim().
+    printf "{bad\n" > "$FXWT.claim"
+    echo "claim-corrupt: $(check_case claim-corrupt)"
+    claim c7 "$FXWT" "$BASHPID" >/dev/null 2>&1 && echo "FAIL claim-corrupt-allowed" || echo "claim-corrupt-blocked"
+    rm -f "$FXWT.claim"; ln -s "$R/a.txt" "$FXWT.claim"
+    echo "claim-symlink: $(check_case claim-symlink)"
+    claim c7 "$FXWT" "$BASHPID" >/dev/null 2>&1 && echo "FAIL claim-symlink-allowed" || echo "claim-symlink-blocked"
+    rm -f "$FXWT.claim"; mkfifo "$FXWT.claim"
+    echo "claim-fifo: $(check_case claim-fifo)"
+    claim c7 "$FXWT" "$BASHPID" >/dev/null 2>&1 && echo "FAIL claim-fifo-allowed" || echo "claim-fifo-blocked"
+    rm -f "$FXWT.land.out"'
+  [ "$RC" = 0 ] || fail "unsafe claim check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  ! grep -q '^FAIL ' "$T/$CASE/run.out" || fail "unsafe ownership record was allowed: $(cat "$T/$CASE/run.out")"
+  grep -q "turn-corrupt: .*invalid JSON" "$T/$CASE/run.out" \
+    && grep -q "turn-symlink: .*symlink" "$T/$CASE/run.out" \
+    && grep -q "turn-fifo: .*FIFO" "$T/$CASE/run.out" \
+    && grep -q "claim-corrupt: .*invalid JSON" "$T/$CASE/run.out" \
+    && grep -q "claim-symlink: .*symlink" "$T/$CASE/run.out" \
+    && grep -q "claim-fifo: .*FIFO" "$T/$CASE/run.out" \
+    && [ "$(grep -cx 'cannot read the landing turn; nothing was landed' "$T/$CASE/run.out")" = 3 ] \
+    && [ "$(grep -cx "cannot read the card's claim; nothing was landed" "$T/$CASE/run.out")" = 3 ] \
+    && grep -q '^claim-corrupt-blocked$' "$T/$CASE/run.out" \
+    && grep -q '^claim-symlink-blocked$' "$T/$CASE/run.out" \
+    && grep -q '^claim-fifo-blocked$' "$T/$CASE/run.out" \
+    || fail "unexpected output: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" rev-parse main)" = "$before" ] || fail "main moved despite unsafe ownership records"
+}
