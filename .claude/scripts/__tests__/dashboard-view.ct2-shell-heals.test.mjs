@@ -25,36 +25,45 @@ test('Open Pulse on desktop opens /pulse without replacing the full Board', () =
   const w = v2({ width: 1381 });
   w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1381);
   const link = $(w, '#customize-open + a[aria-label="Open Pulse"]');
-  assert.equal(link.nextElementSibling.id, 'btn-terminal');
-  assert.equal(link.nextElementSibling.nextElementSibling.id, 'btn-keys');
+  assert.equal(link.nextElementSibling.id, 'btn-keys');
+  assert.equal($(w, '#btn-terminal'), null, 'unlabeled #btn-terminal icon is removed');
   assert.notEqual(w.getComputedStyle(link).display, 'none');
   checkPulse(w, link);
 });
 
-// Bug it catches (#3710): Terminal utility link showed while terminals mode was off, or failed to show the active
-// running session count when enabled and unlocked (or leaked a count while locked).
-test('Terminal link hides when mode is off and shows running session count when enabled', async () => {
-  const wOff = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
-  await settle();
-  await settle();
-  assert.equal($(wOff, '#btn-terminal').hidden, true);
-  assert.equal($(wOff, '#btn-terminal').getAttribute('href'), '/terminal');
-
-  const wLocked = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };' });
-  await settle();
-  await settle();
-  assert.equal($(wLocked, '#btn-terminal').hidden, false);
-  assert.equal($(wLocked, '#term-count').hidden, true);
-  assert.equal($(wLocked, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals');
-
+// Bug it catches (#3735): Terminal tab was missing from #top-nav, not placed before Live Floor, shown while mode was
+// explicitly off, failed to open by default when enabled without ?tab=, or recreated its iframe across tab switches.
+test('Terminal tab is first before Live Floor, opens by default when enabled, and keeps its iframe mounted', async () => {
   const wOn = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
   await settle();
   await settle();
-  assert.equal($(wOn, '#btn-terminal').hidden, false);
-  assert.equal($(wOn, '#term-count').hidden, false);
-  assert.equal($(wOn, '#term-count').textContent, '2');
-  assert.equal($(wOn, '#btn-terminal').classList.contains('has-count'), true);
-  assert.equal($(wOn, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals (2 running)');
+  const navBtns = Array.from(wOn.document.querySelectorAll('#top-nav > .nav-btn'), (b) => b.id);
+  assert.deepEqual(navBtns.slice(0, 2), ['nav-terminal', 'nav-live']);
+  assert.equal($(wOn, '#nav-terminal').hidden, false);
+  assert.equal($(wOn, '#nav-terminal').classList.contains('active'), true);
+  assert.equal($(wOn, '#nav-terminal .nav-badge').hidden, false);
+  assert.equal($(wOn, '#nav-terminal .nav-badge').textContent, '2');
+  assert.equal($(wOn, '#nav-terminal').getAttribute('aria-label'), 'Terminal: 2 running');
+  assert.equal(wOn.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal($(wOn, '#term-view').hidden, false);
+  assert.equal($(wOn, '#kpi-strip').hidden, true);
+  assert.equal($(wOn, '#workspace').hidden, true);
+
+  const frame = $(wOn, '#term-frame');
+  assert.ok(frame, 'terminal iframe created on default open');
+  assert.equal(frame.getAttribute('src'), '/terminal');
+  assert.equal(frame.getAttribute('title'), 'Conveyor Terminal');
+
+  // Switching to Live Floor, Queue, and 3D View and back keeps the exact same iframe node mounted.
+  for (const id of ['nav-live', 'nav-queue', 'nav-belt3d']) {
+    $(wOn, `#${id}`).click();
+    assert.equal($(wOn, '#term-view').hidden, true, `${id} hides #term-view`);
+    assert.equal($(wOn, '#workspace').hidden, false, `${id} shows #workspace`);
+    assert.equal($(wOn, '#term-frame'), frame, `${id} keeps #term-frame mounted`);
+  }
+  $(wOn, '#nav-terminal').click();
+  assert.equal($(wOn, '#term-view').hidden, false);
+  assert.equal($(wOn, '#term-frame'), frame, 'returning to Terminal reuses the same iframe');
 
   // Bug it catches (E5): returning to the Board tab never re-read /api/terms, so the badge stayed at 2.
   $(wOn, '#btn-mobile-menu').click();
@@ -64,12 +73,35 @@ test('Terminal link hides when mode is off and shows running session count when 
   wOn.dispatchEvent(new wOn.Event('focus'));
   await settle();
   await settle();
-  assert.equal($(wOn, '#term-count').textContent, '1');
-  assert.equal($(wOn, '#btn-terminal').getAttribute('aria-label'), 'Open Terminals (1 running)');
+  assert.equal($(wOn, '#nav-terminal .nav-badge').textContent, '1');
+  assert.equal($(wOn, '#nav-terminal').getAttribute('aria-label'), 'Terminal: 1 running');
   assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (1)');
 });
 
-// Bug it catches (E6): at 1380px or less, #btn-terminal collapsed with util-collapse while Menu had no Terminal entry.
+// Bug it catches (#3735): explicit mode=off failed to hide Terminal or left ?tab=terminal active instead of Live Floor,
+// or an explicit ?tab=overview was overridden to Terminal when /api/terms resolved.
+test('Terminal hides and falls back to Live Floor when mode is off, and explicit ?tab= is preserved', async () => {
+  const wOff = v2({ width: 1381, query: '?tab=terminal', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wOff, '#nav-terminal').hidden, true);
+  assert.equal(wOff.document.documentElement.dataset.ctDest, 'live');
+  assert.equal($(wOff, '#term-view').hidden, true);
+  assert.equal($(wOff, '#term-frame'), null, 'iframe removed when mode is explicitly off');
+  assert.equal($(wOff, '#workspace').hidden, false);
+
+  const wExplicit = v2({ width: 1381, query: '?tab=overview', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };' });
+  await settle();
+  await settle();
+  assert.equal($(wExplicit, '#nav-terminal').hidden, false);
+  assert.equal($(wExplicit, '#nav-terminal .nav-badge').hidden, true);
+  assert.equal(wExplicit.document.documentElement.dataset.ctDest, 'live');
+  assert.equal($(wExplicit, '#term-frame'), null, 'iframe is lazy-created only on first visit');
+  $(wExplicit, '#nav-terminal').click();
+  assert.ok($(wExplicit, '#term-frame'), 'iframe created on first click');
+});
+
+// Bug it catches (E6): Menu lacked a Terminal entry or showed it while mode was off.
 test('Terminal link appears in narrow Menu when enabled and stays hidden when mode is off', async () => {
   const wOff = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
   await settle();
@@ -81,7 +113,7 @@ test('Terminal link appears in narrow Menu when enabled and stays hidden when mo
   wOn.document.head.appendChild(wOn.document.createElement('style')).textContent = cssAt(1380);
   await settle();
   await settle();
-  assert.equal(wOn.getComputedStyle($(wOn, '#btn-terminal')).display, 'none');
+  assert.equal($(wOn, '#nav-terminal').hidden, false);
   $(wOn, '#btn-mobile-menu').click();
   const link = $(wOn, '#menu-pop a[href="/terminal"]');
   assert.equal(link.hidden, false);

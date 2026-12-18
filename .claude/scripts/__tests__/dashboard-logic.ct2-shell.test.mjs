@@ -68,6 +68,15 @@ test('destByKey: 1 to 9 in the owner\'s order, 4 is Plan, 9 is Benchmarks, any o
   ['0', '10', 'n', '', null].forEach((k) => assert.equal(CT.destByKey(k), null, `key ${k}`));
 });
 
+// Bug it catches (#3735): Terminal was not the first destination before Live Floor, had an undefined palette group,
+// or failed to route ?tab=terminal.
+test('Terminal destination: first before Live Floor, routes cleanly, palette group Operate', () => {
+  assert.deepEqual(plain(CT.DESTS.slice(0, 2).map((d) => d[0])), ['terminal', 'live']);
+  assert.deepEqual(plain(CT.route('terminal', null, '', {})), { dest: 'terminal', sub: null });
+  assert.equal(CT.PALETTE.find((e) => e.dest === 'terminal')?.group, 'Operate');
+  assert.deepEqual(plain(CT.badges({ terms: 2 }).terminal), [2, 'info']);
+});
+
 // Bug it catches: the dock open over the stepper on entry, a move inside Plan reopening it (so n's choice is lost), or
 // a move out of Plan not putting back the state it had before.
 test('dockMove: entry to Plan folds and keeps the state, a move in Plan keeps n\'s choice, leaving puts it back', () => {

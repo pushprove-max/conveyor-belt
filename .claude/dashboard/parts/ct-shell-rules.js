@@ -9,12 +9,13 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const obj = (v) => (v && typeof v === 'object' ? v : null);
   // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
-  // The strip draws them in this order and the keys 1 to 9 open them by position in it (destByKey).
-  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['plan', 'Plan', 'plan'],
+  // The strip draws them in this order. Keys 1 to 9 map to the 9 panel destinations (Live Floor through Benchmarks).
+  const DESTS = [['terminal', 'Terminal', 'terminal'], ['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['plan', 'Plan', 'plan'],
     ['rules', 'Rules', 'rules'], ['tests', 'Tests', 'tests'], ['selfheals', 'Self-heals', 'selfheals'], ['telemetry', 'Telemetry', 'overview'],
     ['benchmarks', 'Benchmarks', 'bench']];
-  // The destination one key opens ('1' to '9', in DESTS' order), or null.
-  const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? DESTS[Number(key) - 1] || null : null);
+  const KEY_DESTS = DESTS.filter((d) => d[0] !== 'terminal');
+  // The destination one key opens ('1' to '9', in Live Floor..Benchmarks order), or null.
+  const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? KEY_DESTS[Number(key) - 1] || null : null);
   // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
   // Foremen shows the machine's projects panel, which index.html puts on the Overview tab (parts/ct-shell.js). Rules'
   // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
@@ -142,6 +143,7 @@
     const out = {}, put = (k, n, tone) => { if (num(n) && n > 0) out[k] = [n, tone]; };
     const projects = Array.isArray(f.projects) ? f.projects.filter((p) => obj(p)) : [];
     const files = Array.isArray(f.files) ? f.files.filter((x) => activeTestFile(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
+    put('terminal', f.terms, 'info');
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
     put('tests', files.length, 'warn');
     put('selfheals', f.heals, 'info');
@@ -257,7 +259,7 @@
   }
   // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
   // destination with no views by its name), and the actions. Group: the chip.
-  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
+  const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },

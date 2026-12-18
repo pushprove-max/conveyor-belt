@@ -1472,3 +1472,37 @@ test('failed /me shows read-only policy notice without editable controls', async
     failedMe.close();
   }
 });
+
+// Bug it catches (#3735): embedded /terminal kept duplicate Board/Pulse links and Pulse dock toggle, lacked Pop out,
+// or auto-opened a nested /pulse iframe from saved standalone state.
+test('embedded /terminal hides duplicate chrome, shows Pop out with query, and suppresses nested Pulse dock', async () => {
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api',
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-pulse-1', JSON.stringify({ open: true, width: 360 }));
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+    },
+  });
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('term-shell').classList.contains('embedded'), true);
+    assert.equal(doc.querySelector('.tbar .brand-mini').hidden, true);
+    assert.equal(doc.querySelector('.tbar a.nav-link[href="/"]').hidden, true);
+    assert.equal(doc.querySelector('.tbar a.nav-link[href="/pulse"]').hidden, true);
+    assert.equal(doc.getElementById('btn-pulse').hidden, true);
+    assert.equal(doc.getElementById('pulse-pane').hidden, true, 'nested Pulse dock must not auto-open when embedded');
+    const popout = doc.getElementById('btn-popout');
+    assert.equal(popout.hidden, false);
+    assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api');
+    assert.equal(popout.getAttribute('target'), '_blank');
+  } finally {
+    page.close();
+  }
+});

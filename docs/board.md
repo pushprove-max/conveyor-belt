@@ -51,8 +51,12 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 ## Standalone terminals
 
-`/terminal` opens interactive shells, Foremen and lane sessions in a full-screen page powered by Ghostty in WebAssembly
-(`ghostty-web` 0.4.0). You can open it from **Terminal** beside **Open Pulse** on desktop, from **Menu → Terminal** at
+`/terminal` opens interactive shells, Foremen and lane sessions in a page powered by Ghostty in WebAssembly
+(`ghostty-web` 0.4.0). When terminals are enabled (the default `local` mode), **Terminal** appears as the first tab in
+the Board's top strip, before **Live Floor**, and opens by default when you visit the Board without a `?tab=`
+parameter. Switching to **Live Floor**, **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
+shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
+hidden, and **Pop out ↗** opens the standalone page in a new tab. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
@@ -60,7 +64,8 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 - **Open in Terminal** on a Fast lane or Research lane card opens `/terminal?open=lane-fast&repo=<repo>` or
   `/terminal?open=lane-research&repo=<repo>`.
 
-**Terminal** stays hidden when terminal mode is `off` ([Standalone terminals](configuration.md#standalone-terminals)).
+**Terminal** stays hidden only when terminal mode is explicitly `off`, and **Live Floor** then opens by default
+([Standalone terminals](configuration.md#standalone-terminals)).
 
 ### Terminal policy
 
@@ -219,10 +224,11 @@ the Cost panel's **Cost by card group and builder model** table.
 
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
-The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
-Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. On this page, a tab is the destination of the same
-name, and the live, queue and telemetry panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
-thing and act on it there. Rules holds each thing that you set once.
+The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are **Terminal**
+(first, when terminals are enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and
+Benchmarks. On this page, a tab is the destination of the same name, and the live, queue and telemetry panels are on
+Live Floor, Queue and Telemetry. Live Floor is the live page: you see a thing and act on it there. Rules holds each
+thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
@@ -772,10 +778,12 @@ The top left shows the Conveyor logo and the name **Conveyor** on its moving bel
 to open **Live Floor**. On a small phone (420 pixels wide or less), only the name and its belt show. When your system asks for less motion, the belt
 stands still.
 
-The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **Plan**, **Rules**,
-**Tests**, **Self-heals**, **Telemetry** and **Benchmarks**. The keys `1` to `9` open them in this order. A badge on a
-destination counts what to look at there:
+The top strip shows **Terminal** first (when terminals are enabled), followed by **Live Floor**, **Queue**, **3D View**,
+**Plan**, **Rules**, **Tests**, **Self-heals**, **Telemetry** and **Benchmarks**. The keys `1` to `9` open **Live
+Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
+Board shortcuts. A badge on a destination counts what to look at there:
 
+- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
@@ -824,16 +832,13 @@ On the right of the strip:
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width.
-- **Terminal**, beside **Open Pulse**, opens `/terminal` in a new tab when browser terminals are enabled
-  (`dashboard_server.py terminals`). It stays hidden when terminal mode is `off`, and shows the running session count
-  while unlocked. The count refreshes when you return to the Board tab.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
-**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Terminal** (when terminals are enabled), **Keys** and **User Guide** move into **Menu**.
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**, along with a **Terminal** pop-out link when terminals are enabled.
 On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The

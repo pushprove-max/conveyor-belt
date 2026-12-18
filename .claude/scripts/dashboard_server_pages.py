@@ -395,9 +395,9 @@ class Pages:
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
         asked = parse.urlsplit(self.path)
         path = asked.path
-        if path in TERMINAL_PATHS or path in LOGIN_PATHS:
+        if path in LOGIN_PATHS:
             self._csp = "frame-ancestors 'none'"
-        elif path in PULSE_PATHS:
+        elif path in TERMINAL_PATHS or path in PULSE_PATHS:
             self._csp = "frame-ancestors 'self'"
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
