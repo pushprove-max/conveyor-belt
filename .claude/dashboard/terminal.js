@@ -8,17 +8,6 @@
 
   const WS_PROTO = 'conveyor-term-v1';
   const WS_TICKET_PREFIX = 'conveyor-ticket-';
-  const OPEN_CLI_MAP = Object.freeze({
-    foreman: 'claude',
-    claude: 'claude',
-    'lane-fast': 'codex',
-    fast: 'codex',
-    codex: 'codex',
-    opencode: 'opencode',
-    antigravity: 'antigravity',
-    'shell-local': 'shell-local',
-    shell: 'shell-local',
-  });
 
   function parseOpenParam(search) {
     const params = new URLSearchParams(search);
@@ -94,7 +83,7 @@
       newCli: byId('new-cli'),
       newCliNote: byId('new-cli-note'),
       newError: byId('new-error'),
-    }, window.DASH_TERM_UI.collectUiEls(byId));
+    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
   }
 
   function createState() {
@@ -125,6 +114,8 @@
   const state = createState();
   let termUi = null;
   let termChrome = null;
+  let termModals = null;
+  let termPulse = null;
 
   function setText(el, text) { if (el) el.textContent = text; }
 
@@ -141,13 +132,21 @@
     el.hidden = !text;
   }
 
+  function syncPanesInert() {
+    if (!els.panes) return;
+    const on = Boolean(state.openModal) || Boolean(termPulse && termPulse.isSheetOpen());
+    els.panes.inert = on;
+    if (on) els.panes.setAttribute('inert', '');
+    else els.panes.removeAttribute('inert');
+  }
+
   function setBackgroundInert(on) {
-    for (const el of [els.shell, els.panes]) {
-      if (!el) continue;
-      el.inert = on;
-      if (on) el.setAttribute('inert', '');
-      else el.removeAttribute('inert');
+    if (els.shell) {
+      els.shell.inert = on;
+      if (on) els.shell.setAttribute('inert', '');
+      else els.shell.removeAttribute('inert');
     }
+    syncPanesInert();
   }
 
   function setModalState(modalEl, open, focusTarget) {
@@ -192,96 +191,21 @@
     return Boolean(el && !el.hidden && !el.disabled && el.closest && !el.closest('[hidden]'));
   }
 
-  function restoreFocusAfterModal(opener) {
-    if (opener && opener !== document.body && document.documentElement.contains(opener) && isVisible(opener)) {
-      focusQuiet(opener);
-      return;
-    }
+  function restoreGhosttyFocus(fallbackEl) {
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
     if (entry && entry.adapter) {
       focusEntry(entry);
       return;
     }
-    focusQuiet(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
+    focusQuiet(fallbackEl);
   }
 
-  function openUnlockModal() {
-    setErr(els.unlockError, '');
-    const remote = state.mode === 'admin-mfa';
-    els.unlockPwRow.hidden = remote;
-    els.unlockMode.value = remote ? 'Remote (admin + authenticator)' : 'This machine (local)';
-    setModalState(els.modalUnlock, true, remote ? els.unlockCode : els.unlockPw);
-  }
-
-  function foremanForRepo(repo) {
-    if (!repo) return null;
-    return state.foremen.find((f) => f && (f.repo === repo || (Array.isArray(f.projects) && f.projects.includes(repo)))) || null;
-  }
-
-  function updateCliNote() {
-    if (state.newKind === 'lane-fast') {
-      setText(els.newCliNote, 'Starting here opens the verified Fast lane worktree for the selected project.');
-      els.newCliNote.hidden = false;
+  function restoreFocusAfterModal(opener) {
+    if (opener && opener !== document.body && document.documentElement.contains(opener) && isVisible(opener)) {
+      focusQuiet(opener);
       return;
     }
-    if (els.newCli.value === 'shell-local') {
-      els.newCliNote.hidden = true;
-      return;
-    }
-    const fm = foremanForRepo(els.newProject.value);
-    if (fm && fm.external) {
-      setText(els.newCliNote, 'Running in another terminal. Starting here runs the official Foreman takeover prompt interactively.');
-    } else {
-      setText(els.newCliNote, 'Starting here launches the official Foreman in the selected project checkout.');
-    }
-    els.newCliNote.hidden = false;
-  }
-
-  function fillNewProjectSelect(openSpec) {
-    els.newProject.textContent = '';
-    const seen = new Set();
-    const addOption = (repo, label) => {
-      if (!repo || seen.has(repo)) return;
-      seen.add(repo);
-      const opt = document.createElement('option');
-      opt.value = repo;
-      opt.textContent = label || repo;
-      els.newProject.appendChild(opt);
-    };
-    for (const target of state.targets) {
-      if (target) addOption(target.repo, target.label);
-    }
-    for (const fm of state.foremen) {
-      if (!fm) continue;
-      if (fm.repo) addOption(fm.repo, fm.group ? `${fm.repo} (group)` : fm.repo);
-      if (Array.isArray(fm.projects)) {
-        for (const proj of fm.projects) addOption(proj, proj);
-      }
-    }
-    if (seen.size === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.disabled = true;
-      opt.selected = true;
-      opt.textContent = 'No local checkouts available';
-      els.newProject.appendChild(opt);
-      els.newSubmit.disabled = true;
-      return;
-    }
-    els.newSubmit.disabled = false;
-    if (openSpec && openSpec.repo && seen.has(openSpec.repo)) {
-      els.newProject.value = openSpec.repo;
-    }
-  }
-
-  function openNewModal(openSpec) {
-    setErr(els.newError, '');
-    state.newKind = openSpec && openSpec.kind === 'lane-fast' ? 'lane-fast' : null;
-    fillNewProjectSelect(openSpec);
-    const mapped = openSpec && openSpec.kind ? OPEN_CLI_MAP[openSpec.kind] : null;
-    if (mapped) els.newCli.value = mapped;
-    updateCliNote();
-    setModalState(els.modalNew, true, els.newSubmit.disabled ? els.newCancel : els.newProject);
+    restoreGhosttyFocus(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
   }
 
   function renderChrome() {
@@ -290,6 +214,7 @@
     termChrome.renderEmptyState();
     termChrome.renderStatusBar();
     if (termUi) termUi.syncToolbar();
+    if (termPulse) termPulse.syncScopeUi();
   }
 
   async function readErrorText(res, fallback) {
@@ -354,7 +279,7 @@
     if (!state.pendingOpen || !state.unlocked || state.openModal) return;
     const spec = state.pendingOpen;
     state.pendingOpen = null;
-    openNewModal(spec);
+    termModals.openNewModal(spec);
   }
 
   function sendWsJson(entry, payload) {
@@ -753,7 +678,7 @@
 
   async function handleLockClick() {
     if (!state.unlocked) {
-      openUnlockModal();
+      termModals.openUnlockModal();
       return;
     }
     try {
@@ -826,6 +751,7 @@
     const expanded = phone ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
     els.btnRail.setAttribute('aria-expanded', String(expanded));
     els.btnRail.classList.toggle('on', expanded);
+    if (termPulse) termPulse.syncLayout();
   }
 
   function toggleSplit() {
@@ -900,6 +826,10 @@
         focusQuiet(els.btnRail);
         return;
       }
+      if (termPulse && termPulse.handleEscape()) {
+        ev.preventDefault();
+        return;
+      }
       if (termUi && termUi.handleEscape()) ev.preventDefault();
     }
   }
@@ -909,18 +839,18 @@
     els.btnRailHide.addEventListener('click', toggleRail);
     els.btnSplit.addEventListener('click', toggleSplit);
     els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
-    els.btnNew.addEventListener('click', () => (state.unlocked ? openNewModal(null) : openUnlockModal()));
-    els.btnRailNew.addEventListener('click', () => (state.unlocked ? openNewModal(null) : openUnlockModal()));
-    els.emptyNew.addEventListener('click', () => openNewModal(null));
-    els.emptyUnlock.addEventListener('click', openUnlockModal);
+    els.btnNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
+    els.btnRailNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
+    els.emptyNew.addEventListener('click', () => termModals.openNewModal(null));
+    els.emptyUnlock.addEventListener('click', () => termModals.openUnlockModal());
     els.btnLock.addEventListener('click', handleLockClick);
     els.unlockClose.addEventListener('click', () => setModalState(els.modalUnlock, false));
     els.unlockCancel.addEventListener('click', () => setModalState(els.modalUnlock, false));
     els.formUnlock.addEventListener('submit', handleUnlockSubmit);
     els.newClose.addEventListener('click', () => setModalState(els.modalNew, false));
     els.newCancel.addEventListener('click', () => setModalState(els.modalNew, false));
-    els.newProject.addEventListener('change', updateCliNote);
-    els.newCli.addEventListener('change', updateCliNote);
+    els.newProject.addEventListener('change', () => termModals.updateCliNote());
+    els.newCli.addEventListener('change', () => termModals.updateCliNote());
     els.formNew.addEventListener('submit', handleNewSubmit);
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', () => {
@@ -938,6 +868,15 @@
     }
   }
 
+  termModals = window.DASH_TERM_MODALS.createTermModals({
+    els,
+    state,
+    actions: {
+      setText,
+      setErr,
+      setModalState,
+    },
+  });
   termChrome = window.DASH_TERM_CHROME.createTermChrome({
     els,
     state,
@@ -962,7 +901,17 @@
       connectSession,
       disconnectEntry,
       removeSession,
-      openUnlockModal,
+      openUnlockModal: () => termModals.openUnlockModal(),
+    },
+  });
+  termPulse = window.DASH_TERM_PULSE.createTermPulse({
+    els,
+    state,
+    actions: {
+      setText,
+      syncPanesInert,
+      fitVisibleEntries,
+      restoreFocus: restoreGhosttyFocus,
     },
   });
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });

@@ -14,6 +14,10 @@ When you change the light or dark theme in another Board or Pulse tab or frame, 
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.
 When you open `/pulse` on its own, those links open in the same tab.
 
+On `/terminal`, select **Pulse** to open Pulse in a right-hand dock beside your terminals.
+You can also open `/terminal?pulse=1`. Switch between **All projects** and **This repo** inside the dock header,
+or drag the divider to resize it. On a phone, Pulse opens as a full-height sheet over the terminal.
+
 On the actions tab, press **p** to pause or resume the project, **a** for all projects or **s** to stop the project.
 Press **l** to test and push, **n** to push now, **t** for the full test suite or **g** to merge the pull request.
 To confirm, press the same key again within five seconds. Press **u** while **Undo** shows.

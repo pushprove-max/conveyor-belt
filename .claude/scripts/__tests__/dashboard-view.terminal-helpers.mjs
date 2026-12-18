@@ -99,6 +99,7 @@ export async function bootTerminalPage({
   fetchHandler,
   termAdapter,
   clipboard = null,
+  setup = null,
 } = {}) {
   const dom = new JSDOM(read('terminal.html'), { url, runScripts: 'outside-only' });
   const w = dom.window;
@@ -116,6 +117,7 @@ export async function bootTerminalPage({
   };
   w.WebSocket = makeFakeWsClass(sockets);
   w.CT_TERM = termAdapter || makeFakeTermAdapter(adapters);
+  if (typeof setup === 'function') setup(w);
   w.eval(read('focus.js'));
   const origQuiet = w.DASH_FOCUS.focusQuiet;
   w.DASH_FOCUS = Object.freeze({
@@ -124,6 +126,8 @@ export async function bootTerminalPage({
   });
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-chrome.js'));
+  w.eval(read('terminal-modals.js'));
+  w.eval(read('terminal-pulse.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();

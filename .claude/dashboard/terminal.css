@@ -24,7 +24,7 @@
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme]) {
     color-scheme: light;
     --chrome-bg: #eef0f5;
     --chrome-2: #ffffff;
@@ -44,6 +44,31 @@
     --term-bg: #fbfcfe;
     --term-text: #171c26;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --chrome-bg: #eef0f5;
+  --chrome-2: #ffffff;
+  --chrome-border: #cdd3de;
+  --chrome-text: #14171f;
+  --chrome-muted: #505a6c;
+  --accent: #2a4fcf;
+  --on-accent: #ffffff;
+  --ok: #0e6537;
+  --ok-bg: #e0f3e8;
+  --warn: #804400;
+  --warn-bg: #fcefd6;
+  --bad: #a8201a;
+  --bad-bg: #fde6e4;
+  --info: #2a4fcf;
+  --info-bg: #e5ebfd;
+  --term-bg: #fbfcfe;
+  --term-text: #171c26;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -722,6 +747,104 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   word-break: break-word;
 }
 
+/* Collapsible, drag-resizable /pulse dock */
+.pulse-resizer {
+  width: 6px;
+  flex-shrink: 0;
+  background: var(--chrome-bg);
+  border-left: 1px solid var(--chrome-border);
+  cursor: col-resize;
+}
+.pulse-resizer:hover, .pulse-resizer:focus-visible {
+  background: var(--info-bg);
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
+}
+.pulse-dock {
+  width: 360px;
+  min-width: 0;
+  min-height: 0;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--term-bg);
+  border-left: 1px solid var(--chrome-border);
+}
+.pulse-dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--chrome-border);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.pulse-scope {
+  display: inline-flex;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-border);
+  border-radius: 4px;
+  padding: 1px;
+  gap: 1px;
+}
+.pulse-scope-btn {
+  padding: 2px 7px;
+  border-radius: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--chrome-muted);
+  font: 600 11px var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pulse-scope-btn.active { background: var(--info-bg); color: var(--info); }
+.pulse-scope-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pulse-dock-acts { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.pulse-open-link { text-decoration: none; height: 22px; padding: 0 6px; font-size: 11px; }
+.pulse-close-btn { height: 22px; padding: 0 6px; font-size: 12px; }
+.pulse-notice {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--warn);
+  background: var(--warn-bg);
+  color: var(--warn);
+  flex-shrink: 0;
+}
+.pulse-auth {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--chrome-muted);
+}
+.pulse-auth strong { color: var(--chrome-text); font-size: 13px; }
+.pulse-frame-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pulse-iframe { flex: 1; width: 100%; height: 100%; border: 0; display: block; background: var(--term-bg); }
+.shell-app.pulse-resizing { user-select: none; cursor: col-resize; }
+.shell-app.pulse-resizing .pulse-iframe { pointer-events: none; }
+.shell-app.pulse-overlay .pulse-dock {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, .55);
+}
+.shell-app.pulse-overlay .pulse-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: var(--pulse-width, 360px);
+  z-index: 26;
+}
+
 @media (max-width: 1099px) {
   .btn-split { display: none; }
 }
@@ -743,6 +866,14 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   }
   .shell-app.rail-collapsed .srail { display: none; }
   .shell-app.rail-sheet-open .srail { display: flex; }
+  .shell-app.pulse-sheet .pulse-resizer { display: none; }
+  .shell-app.pulse-sheet .pulse-dock {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 35;
+    border-left: 0;
+  }
   .touch-bar { display: flex; }
   .gcanvas { padding: 10px 12px; font-size: 12px; }
 }

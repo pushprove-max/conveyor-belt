@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Terminals · Conveyor</title>
 <link rel="stylesheet" href="/terminal.css">
@@ -13,6 +13,8 @@
 <script defer src="/parts/ct-term.js"></script>
 <script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal-chrome.js"></script>
+<script defer src="/terminal-modals.js"></script>
+<script defer src="/terminal-pulse.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
 <body>
@@ -54,6 +56,7 @@
         </div>
       </details>
       <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
+      <button type="button" class="tbtn btn-pulse" id="btn-pulse" aria-controls="pulse-pane" aria-expanded="false" title="Toggle Pulse dock">Pulse</button>
       <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
     </div>
   </header>
@@ -111,6 +114,27 @@
         <div class="history-body" id="history-body"></div>
       </section>
     </main>
+
+    <div class="pulse-resizer" id="pulse-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Pulse pane" aria-controls="pulse-pane" aria-valuemin="280" aria-valuemax="560" aria-valuenow="360" tabindex="0" hidden></div>
+    <aside class="pulse-dock" id="pulse-pane" aria-label="Conveyor Pulse" hidden>
+      <div class="pulse-dock-bar">
+        <div class="pulse-scope" role="group" aria-label="Pulse project scope">
+          <button type="button" class="pulse-scope-btn active" id="btn-pulse-all" data-scope="all" aria-pressed="true">All projects</button>
+          <button type="button" class="pulse-scope-btn" id="btn-pulse-repo" data-scope="repo" aria-pressed="false" disabled>This repo</button>
+        </div>
+        <div class="pulse-dock-acts">
+          <a class="tbtn pulse-open-link" id="pulse-open-link" href="/pulse" target="_blank" rel="noopener" title="Open Pulse in a new tab">Open Pulse</a>
+          <button type="button" class="tbtn pulse-close-btn" id="btn-pulse-close" aria-label="Close" title="Close">×</button>
+        </div>
+      </div>
+      <div class="pulse-notice" id="pulse-notice" role="status" hidden></div>
+      <div class="pulse-auth" id="pulse-auth" hidden>
+        <strong>Board session expired (401)</strong>
+        <span>Sign in again to reload Pulse. Your live terminal stays connected.</span>
+        <a class="btn btn-primary" id="pulse-signin-link" href="/login?next=%2Fterminal%3Fpulse%3D1" target="_blank" rel="noopener">Sign in again</a>
+      </div>
+      <div class="pulse-frame-host" id="pulse-frame-host"></div>
+    </aside>
   </div>
 
   <div class="touch-bar" id="touch-bar" role="toolbar" aria-label="Touch terminal keys">
