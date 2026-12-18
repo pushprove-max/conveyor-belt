@@ -56,6 +56,11 @@ t_agybuild() {
     ["replace_file_content", {TargetFile: "a.txt", TargetContent: "one", ReplacementContent: "three"}]' > "$STUB/calls"
   cat > "$STUB/agy-cmd" <<'EOF'
 cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[] | select(.matcher == "*") | .hooks[0].command' .agents/hooks.json)
+# Bug #3687: CONVEYOR_PLAN_REQUIRED=1 blocks edits until $CONVEYOR_BRIEFS/plan holds all four sections; verify refusal
+# before writing the plan, then write a valid plan before the allowed replace_file_content call on a.txt.
+jq -cn --arg d "$PWD" '{conversationId: "c1", workspacePaths: [$d], stepIdx: 1, toolCall: {name: "replace_file_content", args: {TargetFile: "a.txt", TargetContent: "one", ReplacementContent: "three"}}}' \
+  | bash -c "$cmd" > "$STUB/o" 2>/dev/null; printf 'preplan\t%s\n' "$(cat "$STUB/o")" >> "$STUB/agy-guard"
+mkdir -p "$CONVEYOR_BRIEFS" && printf '%s\n' '## Design' 'Append the second line to a.txt for issue 7.' '## Invariants' 'Existing lines of a.txt stay unchanged.' '## Reuse' 'Reuse the existing a.txt file in the worktree.' '## Tests' 'Verify a.txt contains the second line after build.' > "$CONVEYOR_BRIEFS/plan"
 while IFS= read -r c; do
   jq -c --arg d "$PWD" '{conversationId: "c1", workspacePaths: [$d], stepIdx: 1, toolCall: {name: .[0], args: .[1]}}' <<<"$c" \
     | bash -c "$cmd" > "$STUB/o" 2>/dev/null; printf '%s\t%s\n' "$(jq -r '.[0]' <<<"$c")" "$(cat "$STUB/o")" >> "$STUB/agy-guard"
@@ -85,6 +90,8 @@ EOF
   g=$(cat "$STUB/agy-guard")
   [ "$(grep -c '^run_command	$' <<<"$g")" = 1 ] || fail "the allowed command (cat a.txt) was refused, or more than one command was let through: $g"
   [ "$(grep -c '^replace_file_content	$' <<<"$g")" = 1 ] || fail "an allowed edit of a.txt was refused: $g"
+  grep -qF 'preplan	{"decision":"deny","reason":"BLOCKED (plan-before-edit): there is no plan yet,' <<<"$g" \
+    || fail "the call replace_file_content {TargetFile: a.txt} before writing the plan was not refused by plan-before-edit: $g"
   grep -qF 'run_command	{"decision":"deny","reason":"BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "the call run_command {CommandLine: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   # A rewrite is given back for agy to run (overwrite), never refused: a guard that counts a command's runs as it

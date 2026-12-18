@@ -129,14 +129,15 @@ ocrefused() { # <error event> ...
 
 # Write $STUB/oc-cmd so a 2.x OpenCode run loads the configured guard plugin folder via Node as OpenCode 2.x does
 # (package.json "./server" export, default {id, setup}, execute.before hook) and runs the JSON array of [tool, input]
-# pairs in $STUB/oc-guard-calls, writing each allowed/refused line to $STUB/oc-guard.
+# pairs in $STUB/oc-guard-calls, writing each allowed/refused line to $STUB/oc-guard. A write call with path "$PLAN"
+# resolves to $CONVEYOR_BRIEFS/plan and writes its content to disk when execute.before allows it.
 ocv2stub() { # <calls json>
   printf '%s\n' "$1" > "$STUB/oc-guard-calls"
   cat > "$STUB/oc-cmd" <<'EOF'
 p=$(jq -r '.plugin[0]' "$OPENCODE_CONFIG"); p=${p#file://}
 node --input-type=module -e '
-import { readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 const p = process.argv[1], calls = JSON.parse(readFileSync(process.argv[2], "utf8"))
 if (!statSync(p).isDirectory()) { console.log("dropped: the configured plugin path must be a directory: " + p); process.exit(0) }
 const e = (JSON.parse(readFileSync(join(p, "package.json"), "utf8")).exports || {})["./server"]
@@ -146,8 +147,17 @@ const hooks = {}
 await m.setup({ tool: { hook: async (name, fn) => { hooks[name] = fn } } })
 if (!hooks["execute.before"]) { console.log("no execute.before hook: " + Object.keys(hooks)); process.exit(0) }
 for (const [tool, input] of calls) {
+  const isPlan = tool === "write" && input.path === "$PLAN"
   const call = { tool, sessionID: "s1", id: "c1", input }
-  try { await hooks["execute.before"](call); console.log("allowed " + tool + ": " + (call.input.command ?? call.input.path ?? call.input.patchText.split("\n")[1])) }
+  try {
+    if (isPlan) {
+      if (!process.env.CONVEYOR_BRIEFS) throw new Error("CONVEYOR_BRIEFS is unset")
+      call.input = { ...input, path: join(process.env.CONVEYOR_BRIEFS, "plan") }
+    }
+    await hooks["execute.before"](call)
+    if (isPlan) { mkdirSync(dirname(call.input.path), { recursive: true }); writeFileSync(call.input.path, call.input.content) }
+    console.log("allowed " + tool + ": " + (call.input.command ?? call.input.path ?? call.input.patchText.split("\n")[1]))
+  }
   catch (x) { console.log("refused " + tool + ": " + x.message.split("\n")[0]) }
 }' "$p" "$STUB/oc-guard-calls" > "$STUB/oc-guard" 2>&1
 echo '{"type":"text","timestamp":1,"sessionID":"s1","part":{"type":"text","text":"Done."}}'
