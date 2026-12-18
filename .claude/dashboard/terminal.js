@@ -81,6 +81,7 @@
       newSubmit: byId('new-submit'),
       newProject: byId('new-project'),
       newCli: byId('new-cli'),
+      newCliHost: byId('new-cli-host'),
       newCliNote: byId('new-cli-note'),
       newError: byId('new-error'),
     }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
@@ -96,6 +97,7 @@
       targets: [],
       foremen: [],
       foremenError: '',
+      hostError: '',
       activeId: null,
       splitIds: null,
       tabs: new Map(),
@@ -122,7 +124,7 @@
   const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
 
   function showNotice(text) {
-    const msg = text || state.foremenError || '';
+    const msg = text || state.foremenError || state.hostError || '';
     setText(els.notice, msg);
     els.notice.hidden = !msg;
   }
@@ -256,6 +258,7 @@
     state.targets = Array.isArray(data.targets) ? data.targets : [];
     state.foremen = Array.isArray(data.foremen) ? data.foremen : [];
     state.foremenError = typeof data.foremenError === 'string' ? data.foremenError : '';
+    state.hostError = typeof data.hostError === 'string' ? data.hostError : '';
     if (!state.unlocked) closeAllTabs();
     else if (state.splitIds && !state.splitIds.every((id) => state.sessions.some((s) => s.id === id))) {
       state.splitIds = null;
@@ -694,6 +697,7 @@
     state.targets = [];
     state.foremen = [];
     state.foremenError = '';
+    state.hostError = '';
     closeAllTabs();
     showNotice('');
     renderChrome();
@@ -710,7 +714,7 @@
     const cli = els.newCli.value;
     const payload = state.newKind === 'lane-fast'
       ? { kind: 'lane-fast', repo, cli }
-      : (cli === 'shell-local' ? { kind: 'shell-local', repo } : { kind: 'foreman', repo, cli });
+      : (cli === 'shell-local' || cli === 'shell-host' ? { kind: cli, repo } : { kind: 'foreman', repo, cli });
     els.newSubmit.disabled = true;
     let session;
     try {

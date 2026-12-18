@@ -534,17 +534,8 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         sid = f'ct-{secrets.token_hex(6)}'
         while sid in existing_ids:
             sid = f'ct-{secrets.token_hex(6)}'
-        args = ['new-session', '-d', '-P', '-F', '#{session_created}', '-s', sid, '-c', cwd]
-        if command is not None:
-            args.append(command)
-        args.extend([
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_kind', kind,
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_repo', repo,
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_owner', owner,
-            ';', 'set-option', '-t', f'={sid}:', '@conveyor_label', label,
-        ])
-        for opt_name, opt_val in extra_options:
-            args.extend([';', 'set-option', '-t', f'={sid}:', opt_name, opt_val])
+        args = g['_term_new_session_args'](sid, cwd, kind, repo, owner, label, command=command,
+                                           extra_options=extra_options)
         run = term_tmux_run(*args)
     if run.returncode != 0:
         if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
@@ -588,6 +579,8 @@ def term_kill_session(session_id):
     refuse = g['_term_refuse']
     if not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id)):
         raise refuse('invalid terminal session id', 400, 'bad-body')
+    if g['term_is_remote_session_id'](session_id):
+        return g['term_host_kill_session'](session_id)
     with TERM_SESSIONS_LOCK:
         run = term_tmux_run('kill-session', '-t', f'={session_id}')
     _term_check_tmux_rc(run, session_id, 'could not end terminal session')
@@ -629,25 +622,15 @@ def _term_check_tmux_rc(run, session_id, fallback_msg):
 
 
 def term_capture_history(session_id, line_count):
-    """Query #{history_size} and #{alternate_on} and capture plain-text scrollback (omitting -e) via term_tmux().
-    Caller validates session_id and line_count."""
-    refuse = globals()['_term_refuse']
-    target = f'={session_id}:'
-    meta = term_tmux_run(
-        'has-session', '-t', f'={session_id}', ';',
-        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}',
+    """Query #{history_size} and #{alternate_on} and capture plain-text scrollback (omitting -e) via term_tmux()
+    or isolated remote SSH. Caller validates session_id and line_count."""
+    g = globals()
+    if g['term_is_remote_session_id'](session_id):
+        return g['term_host_capture_history'](session_id, line_count)
+    return g['_term_capture_history_with'](
+        term_tmux_run, session_id, line_count,
+        lambda run, msg: _term_check_tmux_rc(run, session_id, msg),
     )
-    _term_check_tmux_rc(meta, session_id, 'could not read terminal history metadata')
-    parts = meta.stdout.strip().split('\t')
-    if len(parts) != 2 or not parts[0].isdigit() or parts[1] not in ('0', '1'):
-        raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
-    history_size, alternate_on = int(parts[0]), parts[1] == '1'
-    if history_size == 0:
-        return {'lines': [], 'historySize': 0, 'alternateOn': alternate_on}
-    cap = term_tmux_run('capture-pane', '-p', '-S', f'-{line_count}', '-E', '-1', '-t', target)
-    _term_check_tmux_rc(cap, session_id, 'could not capture terminal history')
-    lines = cap.stdout.removesuffix('\n').split('\n') if cap.stdout else []
-    return {'lines': lines, 'historySize': history_size, 'alternateOn': alternate_on}
 
 
 def _term_refusal_reason(err):
@@ -690,8 +673,8 @@ class Terms:
         return term_list_sessions(require_service=False)
 
     def term_targets(self):
-        """Available terminal launch targets (local shell repos from the host file reader)."""
-        return term_local_targets()
+        """Available terminal launch targets (local checkouts and remote build-host SSH targets)."""
+        return term_local_targets() + globals()['term_host_targets']()
 
     def terms_ws(self, path):
         """GET /ws/term/<id>: lazily imports wsproto so older venvs still start and serve ordinary Board routes,
@@ -747,13 +730,15 @@ class Terms:
             self._term_audit('term-status', user, result='refused', status=e.code,
                              reason=_term_refusal_reason(e))
             return self.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        host_sessions, host_error = g['term_host_status_sessions']()
         return self.json_reply(200, {
             'mode': state['mode'],
             'enrolled': True,
             'unlocked': True,
-            'sessions': sessions,
+            'sessions': sessions + host_sessions,
             'targets': self.term_targets(),
             **g['term_foreman_status_fields'](sessions),
+            **({'hostError': host_error} if host_error else {}),
             'expiresAt': g['stamp'](grant['idleExp']),
             'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})
@@ -824,14 +809,14 @@ class Terms:
         return self.send_error(404)
 
     def terms_create(self, user, store):
-        """POST /api/terms {kind: 'shell-local', repo}, {kind: 'foreman', repo, cli}, or {kind: 'lane-fast', repo, cli}."""
+        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast', repo, cli}."""
         g = globals()
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
             return None
         kind, repo, cli = body.get('kind'), body.get('repo'), body.get('cli')
         repo_ok = isinstance(repo, str) and bool(g['REPO'].fullmatch(repo))
-        shell_ok = kind == 'shell-local' and set(body) == {'kind', 'repo'} and repo_ok
+        shell_ok = kind in ('shell-local', 'shell-host') and set(body) == {'kind', 'repo'} and repo_ok
         foreman_ok = (kind == 'foreman' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
                       and isinstance(cli, str) and cli in g['TERM_FOREMAN_CLIS'])
         lane_fast_ok = (kind == 'lane-fast' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
@@ -853,6 +838,8 @@ class Terms:
                 session = g['term_create_foreman'](repo, cli, grant['user'])
             elif kind == 'lane-fast':
                 session = g['term_create_lane_fast'](repo, cli, grant['user'])
+            elif kind == 'shell-host':
+                session = g['term_create_host_shell'](repo, grant['user'])
             else:
                 session = term_create_local_shell(repo, grant['user'])
         except g['Refused'] as e:

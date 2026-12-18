@@ -885,3 +885,105 @@ test('?open=lane-fast&repo= preselects without spawning and posts lane-fast with
     page.close();
   }
 });
+
+// Bug it catches (#3713, E1): New terminal modal kept #new-cli-host hidden and disabled even when GET /api/terms
+// returned a shell-host target, showed no SSH note, or failed to map ?open=shell-host.
+test('?open=shell-host&repo= enables build-host option when configured, shows SSH note, and posts shell-host', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' },
+  ];
+  const created = { id: 'host-ct-0123456789ab', kind: 'shell-host', repo: 'api', host: 'buildbox', label: 'api (buildbox shell)' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal?open=shell-host&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [] });
+    }
+    if (url === '/api/terms' && opts.method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-sh' });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, w } = page;
+    const hostOpt = doc.getElementById('new-cli-host');
+    assert.deepEqual(posted, [], 'deep link must not auto-spawn on load');
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(hostOpt.hidden, false);
+    assert.equal(hostOpt.disabled, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+    assert.equal(doc.getElementById('new-cli').value, 'shell-host');
+    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+    assert.match(doc.getElementById('new-cli-note').textContent, /isolated SSH shell/i);
+
+    doc.getElementById('new-cli').value = 'shell-local';
+    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-cli-note').hidden, true);
+    doc.getElementById('new-cli').value = 'shell-host';
+    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'shell-host', repo: 'api' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3713, E1): single-machine installs with no shell-host target or lane-fast modal still exposed
+// or preselected the shell-host CLI option.
+test('shell-host option stays hidden and disabled without a shell-host target or in lane-fast modal', async () => {
+  const localOnly = await bootPage('https://localhost:8443/terminal?open=shell-host&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets: [{ kind: 'shell-local', repo: 'api', label: 'api shell' }],
+        foremen: [],
+      });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc } = localOnly;
+    const hostOpt = doc.getElementById('new-cli-host');
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(hostOpt.hidden, true);
+    assert.equal(hostOpt.disabled, true);
+    assert.notEqual(doc.getElementById('new-cli').value, 'shell-host');
+  } finally {
+    localOnly.close();
+  }
+
+  const laneFast = await bootPage('https://localhost:8443/terminal?open=lane-fast&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets: [{ kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' }],
+        foremen: [],
+      });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc } = laneFast;
+    const hostOpt = doc.getElementById('new-cli-host');
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(hostOpt.hidden, true);
+    assert.equal(hostOpt.disabled, true);
+    assert.equal(doc.getElementById('new-cli').value, 'codex');
+  } finally {
+    laneFast.close();
+  }
+});

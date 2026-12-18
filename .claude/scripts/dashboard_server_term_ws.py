@@ -320,8 +320,9 @@ def _term_parse_control_msg(text):
     return parser(msg) if parser is not None else (None, 'unknown-type')
 
 
-def _term_spawn_attach(session_id):
-    """Open a nonblocking PTY pair and launch tmux attach-session via conveyor_pty_exec.py (no preexec_fn)."""
+def _term_spawn_attach(session_id, attach_argv=None):
+    """Open a nonblocking PTY pair and launch tmux attach-session (or an isolated ssh -tt attach argv) via
+    conveyor_pty_exec.py (no preexec_fn)."""
     g = globals()
     master_fd, slave_fd = os.openpty()
     proc = None
@@ -329,10 +330,12 @@ def _term_spawn_attach(session_id):
     env.pop('TMUX', None)
     if not env.get('TERM') or env.get('TERM') == 'dumb':
         env['TERM'] = 'xterm-256color'
+    cmd = attach_argv if attach_argv is not None else [
+        'bash', g['TERM_SERVICE_SCRIPT'], 'tmux', 'attach-session', '-t', f'={session_id}',
+    ]
     try:
         proc = subprocess.Popen(
-            [sys.executable, g['TERM_PTY_EXEC'], '--slave-fd', str(slave_fd), '--',
-             'bash', g['TERM_SERVICE_SCRIPT'], 'tmux', 'attach-session', '-t', f'={session_id}'],
+            [sys.executable, g['TERM_PTY_EXEC'], '--slave-fd', str(slave_fd), '--', *cmd],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             pass_fds=(slave_fd,), close_fds=True, env=env,
         )
@@ -806,18 +809,34 @@ def _term_ws_pump(sock, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx
     return _TermWsPump(sock, master_fd, ws, ws_events, ws_utils, **ctx).run(initial_bytes)
 
 
-def _term_ws_check_session(handler, user, target, session_id):
-    """Verify the target tmux session exists on conveyor-term before sending HTTP 101."""
+def _term_ws_check_host_session(handler, user, target, session_id):
+    """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
     g = globals()
+    try:
+        return g['term_host_check_session'](session_id)
+    except g['Refused'] as e:
+        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
+                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return None
+
+
+def _term_ws_check_session(handler, user, target, session_id):
+    """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
+    Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
+    g = globals()
+    if g['term_is_remote_session_id'](session_id):
+        attach_argv = _term_ws_check_host_session(handler, user, target, session_id)
+        return (attach_argv is not None, attach_argv)
     try:
         chk = g['term_tmux_run']('has-session', '-t', f'={session_id}')
     except g['Refused'] as e:
         handler._term_audit('term-ws', user, target, result='refused', status=e.code,
                             reason=g['_term_refusal_reason'](e), sessionId=session_id)
         handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return False
+        return False, None
     if chk.returncode == 0:
-        return True
+        return True, None
     if g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_ABSENT']):
         status, reason, msg = 503, 'service-unavailable', 'conveyor-term service is not running: run /conveyor-belt:setup'
     elif g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_NOT_FOUND']):
@@ -826,7 +845,7 @@ def _term_ws_check_session(handler, user, target, session_id):
         status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
     handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
     handler.reply(status, msg, {'Cache-Control': 'no-store'})
-    return False
+    return False, None
 
 
 def _term_ws_validate_upgrade(handler, path, user, store):
@@ -924,7 +943,8 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     slot = None
     reason = 'error'
     try:
-        if not _term_ws_check_session(handler, user, ticket_rec['user'], session_id):
+        ok, attach_argv = _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
+        if not ok:
             return None
         writer, busy_owner, displaced_owner = _term_claim_writer(session_id, ticket_rec)
         if writer is None:
@@ -959,7 +979,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
             return None
 
         if not writer['taken_over'].is_set():
-            master_fd, proc = _term_spawn_attach(session_id)
+            master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)
         reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes,

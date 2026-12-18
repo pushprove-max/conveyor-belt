@@ -174,6 +174,7 @@ run_part(os.path.join(HERE, 'dashboard_server_term_grants.py'))
 run_part(os.path.join(HERE, 'dashboard_server_term.py'))
 run_part(os.path.join(HERE, 'dashboard_server_term_foreman.py'))
 run_part(os.path.join(HERE, 'dashboard_server_term_lane.py'))
+run_part(os.path.join(HERE, 'dashboard_server_term_host.py'))
 run_part(os.path.join(HERE, 'dashboard_server_term_ws.py'))
 run_part(os.path.join(HERE, 'dashboard_server_handler.py'))
 

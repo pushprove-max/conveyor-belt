@@ -14,6 +14,7 @@
     antigravity: 'antigravity',
     'shell-local': 'shell-local',
     shell: 'shell-local',
+    'shell-host': 'shell-host',
   });
 
   function openUnlockModal(ctx) {
@@ -39,6 +40,11 @@
     }
     if (els.newCli.value === 'shell-local') {
       els.newCliNote.hidden = true;
+      return;
+    }
+    if (els.newCli.value === 'shell-host') {
+      actions.setText(els.newCliNote, 'Opens an isolated SSH shell on the remote build host conveyor-term service.');
+      els.newCliNote.hidden = false;
       return;
     }
     const fm = foremanForRepo(state, els.newProject.value);
@@ -92,9 +98,16 @@
     const { els, state, actions } = ctx;
     actions.setErr(els.newError, '');
     state.newKind = openSpec && openSpec.kind === 'lane-fast' ? 'lane-fast' : null;
+    const hasHostTarget = state.targets.some((t) => t && t.kind === 'shell-host');
+    const allowHost = hasHostTarget && state.newKind !== 'lane-fast';
+    if (els.newCliHost) {
+      els.newCliHost.hidden = !allowHost;
+      els.newCliHost.disabled = !allowHost;
+    }
     fillNewProjectSelect(ctx, openSpec);
     const mapped = openSpec && openSpec.kind ? OPEN_CLI_MAP[openSpec.kind] : null;
-    if (mapped) els.newCli.value = mapped;
+    if (mapped && (mapped !== 'shell-host' || allowHost)) els.newCli.value = mapped;
+    else if (!allowHost && els.newCli.value === 'shell-host') els.newCli.value = 'shell-local';
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newSubmit.disabled ? els.newCancel : els.newProject);
   }

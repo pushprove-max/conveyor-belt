@@ -1,0 +1,345 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Isolated build-host SSH terminal launcher tests (dashboard_server_term_host.py):
+- Non-multiplexed SSH argv invariants (ControlMaster=no, ControlPath=none, ForwardAgent=no,
+  ClearAllForwardings=yes, EscapeChar=none, StrictHostKeyChecking=yes, and -tt on attach).
+- ssh_mux_clear() and polling failures/timeouts leave interactive SSH terminal connections untouched.
+- Remote shell-host create/list/history/kill, hostError surfacing, MAX_TERM_SESSIONS cap, and
+  disconnect/reap leaving the remote conveyor-term tmux session alive for reconnect.
+- Single-machine installs with no remote SSH target omit shell-host targets and refuse shell-host requests."""
+import json
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import PW, ds
+
+REAL_TMUX = shutil.which('tmux')
+REQUIRED_SSH_OPTS = (
+    'BatchMode=yes',
+    'ConnectTimeout=5',
+    'ServerAliveInterval=15',
+    'ServerAliveCountMax=3',
+    'ControlMaster=no',
+    'ControlPath=none',
+    'ForwardAgent=no',
+    'ClearAllForwardings=yes',
+    'EscapeChar=none',
+    'StrictHostKeyChecking=yes',
+)
+
+
+def _opt_pairs(argv):
+    return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == '-o']
+
+
+def _unlock_local(jar, password=PW):
+    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+
+
+class RemoteHostSshTerminals(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+
+    def _short_dir(self, prefix):
+        # Short dir under /tmp (not $TMPDIR, which test-file.sh nests deeply) so
+        # <dir>/c/conveyor/board-ssh stays <= SSH_MUX_MAX (45 bytes) on Linux and macOS.
+        d = tempfile.mkdtemp(prefix=prefix, dir='/tmp')
+        os.chmod(d, 0o700)
+        self.addCleanup(shutil.rmtree, d, True)
+        return d
+
+    def _start_remote_tmux(self):
+        """Start an isolated 0700 tmux server acting as the remote build host's conveyor-term service."""
+        if not REAL_TMUX:
+            self.skipTest('tmux not installed')
+        sock_dir = self._short_dir('cth.')
+        sock = os.path.join(sock_dir, 'tmux.sock')
+        cfg = os.path.join(sock_dir, 'term.conf')
+        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\n', mode=0o600)
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
+                             env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
+        self.addCleanup(
+            lambda: subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'],
+                                   env=env, capture_output=True, check=False)
+        )
+        return sock_dir, sock, env
+
+    def _write_remote_host(self, records, *, target='ops@buildbox.example.com', host='buildbox'):
+        data = {'host': host, 'ssh': target, 'main': records[0]['main'], 'records': records}
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps(data))
+
+    def _write_default_local_host(self):
+        local_repo = os.path.join(dh.M, 'project-repo')
+        os.makedirs(local_repo, exist_ok=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({'host': short_host, 'main': local_repo}))
+        return local_repo
+
+    def _install_ssh_stub(self, log_path, *, remote_sock=None, mode_file=None):
+        # Local ssh stub executes remote commands against the isolated tmux fixture and records exact argv/mux ops.
+        stub = f'''#!/usr/bin/env python3
+import json, os, subprocess, sys
+log_path = {log_path!r}
+mode_file = {mode_file!r}
+remote_sock = {remote_sock!r}
+argv = sys.argv[1:]
+opts = []
+tty = False
+ctrl_op = None
+i = 0
+while i < len(argv):
+    a = argv[i]
+    if a == '-tt':
+        tty = True
+        i += 1
+    elif a == '-o' and i + 1 < len(argv):
+        opts.append(argv[i + 1])
+        i += 2
+    elif a == '-O' and i + 1 < len(argv):
+        ctrl_op = argv[i + 1]
+        i += 2
+    else:
+        break
+rest = argv[i:]
+target = rest[0] if rest else ''
+cmd = ' '.join(rest[1:]) if len(rest) > 1 else ''
+with open(log_path, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({{'argv': argv, 'opts': opts, 'tty': tty, 'op': ctrl_op, 'target': target, 'cmd': cmd}}) + '\\n')
+cp = next((o[len('ControlPath='):] for o in opts if o.startswith('ControlPath=')), '')
+sk = cp.replace('%C', 'sock') if cp and cp != 'none' else ''
+if ctrl_op == 'check':
+    sys.exit(0 if sk and os.path.exists(sk) else 1)
+if ctrl_op == 'exit':
+    if sk and os.path.exists(sk):
+        os.unlink(sk)
+    sys.exit(0)
+if mode_file and os.path.exists(mode_file):
+    mode = open(mode_file, encoding='utf-8').read().strip()
+    if mode == 'fail255':
+        sys.stderr.write('ssh: connect to host failed\\n')
+        sys.exit(255)
+    if mode == 'absent':
+        sys.stderr.write('conveyor-term: tmux socket absent: ' + (remote_sock or '') + '\\n')
+        sys.exit(1)
+env = dict(os.environ)
+env.pop('TMUX', None)
+if remote_sock:
+    env['CONVEYOR_TERM_SOCKET'] = remote_sock
+sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
+'''
+        dh.write(os.path.join(dh.BIN, 'ssh'), stub, mode=0o755)
+
+    def _enroll_and_unlock(self):
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(_unlock_local(jar).status, 200)
+        return jar
+
+    def test_remote_ssh_argv_sets_all_isolation_options_and_rejects_bad_inputs(self):
+        # Bug: remote terminal SSH commands omitting ControlMaster=no, ControlPath=none, ForwardAgent=no,
+        # ClearAllForwardings=yes, EscapeChar=none, StrictHostKeyChecking=yes, or -tt on attach, or accepting unsafe
+        # targets/socket paths.
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        ctl_argv = ds.term_ssh_tmux_argv('ops@buildbox.example.com', sock, ['list-sessions'], tty=False)
+        att_argv = ds.term_ssh_tmux_argv('ops@buildbox.example.com', sock, ['attach-session', '-t', '=ct-1'], tty=True)
+
+        self.assertEqual(ctl_argv[0], 'ssh')
+        self.assertNotIn('-tt', ctl_argv)
+        self.assertEqual(att_argv[:2], ['ssh', '-tt'])
+        for label, argv in (('control', ctl_argv), ('attach', att_argv)):
+            opts = _opt_pairs(argv)
+            for want in REQUIRED_SSH_OPTS:
+                self.assertIn(want, opts, f'{label} argv missing {want}: {argv!r}')
+            self.assertEqual(argv[-2], 'ops@buildbox.example.com')
+        self.assertEqual(att_argv[-1], f'tmux -N -S {sock} attach-session -t =ct-1')
+        self.assertEqual(ctl_argv[-1], f'tmux -N -S {sock} list-sessions')
+
+        for bad_target in ('', '-oProxyCommand=id', 'user@host;id', 'user host', '../bad'):
+            with self.assertRaises(ValueError, msg=f'should reject target {bad_target!r}'):
+                ds.term_ssh_argv(bad_target, 'true')
+        for bad_sock in ('', 'relative/tmux.sock', '/tmp/a/../tmux.sock', '/tmp/dir/', '/tmp/a b/tmux.sock', '/tmp/$x'):
+            with self.assertRaises(ValueError, msg=f'should reject socket {bad_sock!r}'):
+                ds.term_ssh_tmux_argv('ops@buildbox.example.com', bad_sock, ['list-sessions'])
+
+    def test_ssh_mux_clear_and_polling_failures_leave_interactive_terminal_untouched(self):
+        # Bug: polling exit 255 or TimeoutExpired calling ssh_mux_clear() tore down an interactive SSH terminal
+        # connection or issued -O check/-O exit against an isolated ControlPath=none session.
+        base = self._short_dir('dmx.')
+        cache = os.path.join(base, 'c')
+        sockd = os.path.join(cache, 'conveyor', 'board-ssh')
+        os.makedirs(sockd, mode=0o700)
+        mux_sock = Path(sockd, 'sock')
+        mux_sock.write_text('broken')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        self._install_ssh_stub(log_path)
+
+        # Direct call with isolated terminal argv: ssh_mux_clear() must be a complete no-op.
+        term_argv = ds.term_ssh_tmux_argv(
+            'ops@buildbox.example.com', '/run/user/1000/conveyor-term/tmux.sock',
+            ['attach-session', '-t', '=ct-1'], tty=True,
+        )
+        ds.ssh_mux_clear(term_argv, probe=False)
+        ds.ssh_mux_clear(term_argv, probe=True)
+        self.assertEqual(dh.lines(log_path), [], 'ssh_mux_clear must never run ssh on ControlPath=none argv')
+        self.assertTrue(mux_sock.exists(), 'polling mux socket must remain untouched when term argv is passed')
+
+        # Start an independent interactive SSH terminal process (isolated ControlMaster=no, ControlPath=none)
+        # while a polling call fails with exit 255 and triggers ssh_mux_clear() on the shared ControlMaster socket.
+        inter_argv = ds.term_ssh_argv('ops@buildbox.example.com', 'sleep 30', tty=True)
+        inter_proc = subprocess.Popen(inter_argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: (inter_proc.poll() is None and inter_proc.kill(), inter_proc.wait()))
+
+        with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': cache}):
+            poll_argv = ds.host_argv('ops@buildbox.example.com', 'exit 255')
+            self.assertIn(f'ControlPath={sockd}/%C', _opt_pairs(poll_argv))
+            ds.run_script(poll_argv, 5)
+            # Polling failure evicted the polling ControlMaster socket via -O exit.
+            self.assertFalse(mux_sock.exists(), 'broken polling ControlMaster socket must be evicted')
+            # The isolated interactive SSH terminal process is still alive.
+            self.assertIsNone(inter_proc.poll(), 'polling ssh_mux_clear must not terminate interactive SSH terminal')
+
+        rows = [json.loads(line) for line in dh.lines(log_path)]
+        ops = [r['op'] for r in rows if r['op']]
+        self.assertEqual(ops, ['exit'], f'expected only polling -O exit, got {rows!r}')
+        inter_rows = [r for r in rows if r['tty']]
+        self.assertEqual(len(inter_rows), 1)
+        for want in REQUIRED_SSH_OPTS:
+            self.assertIn(want, inter_rows[0]['opts'])
+
+    def _assert_all_ssh_isolated(self, log_path):
+        rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertTrue(rows)
+        for row in rows:
+            for want in REQUIRED_SSH_OPTS:
+                self.assertIn(want, row['opts'], f'SSH call lacked {want}: {row!r}')
+
+    def test_remote_shell_host_create_list_history_cap_and_kill(self):
+        # Bug: shell-host create/list/history/kill failing over isolated SSH, losing host- prefixing,
+        # ignoring MAX_TERM_SESSIONS, or omitting dashboard_server_term_host.py from RESTART_FILES.
+        _, remote_sock, _ = self._start_remote_tmux()
+        base = self._short_dir('dhr.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        remote_cwd = os.path.join(base, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock=remote_sock)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+
+        # GET /api/terms exposes shell-host target when remote SSH target is configured.
+        r_init = dh.get('/api/terms', jar)
+        self.assertEqual(r_init.status, 200)
+        self.assertIn({'kind': 'shell-host', 'repo': 'api', 'label': 'api (buildbox shell)'}, r_init.json()['targets'])
+
+        # Body validation rejects extra keys or unknown repos.
+        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api', 'cli': 'claude'}, jar).status, 400)
+        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api', 'cwd': '/tmp'}, jar).status, 400)
+        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'unknown'}, jar).status, 409)
+
+        # Create, list, and capture history for the remote session.
+        r1 = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
+        self.assertEqual((r1.status, r1.headers.get('Cache-Control')), (201, 'no-store'))
+        s1 = r1.json()
+        self.assertRegex(s1['id'], r'^host-ct-[0-9a-f]{12}$')
+        self.assertEqual((s1['kind'], s1['repo'], s1['host'], s1['owner']), ('shell-host', 'api', 'buildbox', 'max'))
+        self.assertEqual([s['id'] for s in dh.get('/api/terms', jar).json()['sessions']], [s1['id']])
+        r_hist = dh.get(f'/api/terms/{s1["id"]}/history', jar)
+        self.assertEqual(r_hist.status, 200)
+        self.assertIn('lines', r_hist.json())
+
+        # Remote MAX_TERM_SESSIONS cap is enforced on POST /api/terms.
+        for _ in range(ds.MAX_TERM_SESSIONS - 1):
+            self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).status, 201)
+        r_cap = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
+        self.assertEqual(r_cap.status, 409)
+        self.assertIn('end a session', r_cap.text)
+
+        # Kill ends the remote session and returns 404 on repeat kill.
+        r_kill = dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar)
+        self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s1['id']}))
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar).status, 404)
+        self._assert_all_ssh_isolated(log_path)
+
+        # RESTART_FILES includes dashboard_server_term_host.py.
+        svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
+        res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('.claude/scripts/dashboard_server_term_host.py', set(res.stdout.splitlines()))
+
+    def test_remote_attach_disconnect_keeps_tmux_alive_and_surfaces_host_error(self):
+        # Bug: disconnecting an interactive SSH attach child killed the remote conveyor-term tmux session instead
+        # of leaving it alive for reconnect, or GET /api/terms silently hid SSH failures (exit 255).
+        _, remote_sock, env = self._start_remote_tmux()
+        base = self._short_dir('dha.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        mode_file = os.path.join(base, 'mode')
+        remote_cwd = os.path.join(base, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock=remote_sock, mode_file=mode_file)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+
+        s1 = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).json()
+        raw_sid = s1['id'][len(ds.TERM_HOST_SESSION_PREFIX):]
+
+        # Attach via isolated ssh -tt, disconnect/reap child, and verify remote tmux session survives for reconnect.
+        attach_argv = ds.term_host_check_session(s1['id'])
+        self.assertEqual(attach_argv[:2], ['ssh', '-tt'])
+        for want in REQUIRED_SSH_OPTS:
+            self.assertIn(want, _opt_pairs(attach_argv))
+        self.assertEqual(attach_argv[-1], shlex.join(['tmux', '-N', '-S', remote_sock, 'attach-session', '-t', f'={raw_sid}']))
+
+        master_fd, proc = ds._term_spawn_attach(s1['id'], attach_argv=attach_argv)
+        try:
+            ds._term_reap_attach(proc)
+        finally:
+            os.close(master_fd)
+        chk = subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'has-session', '-t', f'={raw_sid}'],
+                             env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(chk.returncode, 0, 'SSH disconnect must leave the remote conveyor-term tmux session alive')
+        self.assertEqual(ds.term_host_check_session(s1['id']), attach_argv)
+
+        # Remote SSH failure (exit 255) surfaces as hostError on GET /api/terms and logs to stderr.
+        dh.write(mode_file, 'fail255')
+        r_err = dh.get('/api/terms', jar)
+        self.assertEqual(r_err.status, 200)
+        self.assertIn('buildbox', r_err.json().get('hostError', ''))
+        self.assertIn('term_host_status_sessions failed', dh.LOG.getvalue())
+        self._assert_all_ssh_isolated(log_path)
+
+    def test_shell_host_refused_and_hidden_on_single_machine_install(self):
+        # Bug: single-machine installs with no remote ssh target exposing shell-host targets or allowing shell-host
+        # creation/kill/history/attach instead of refusing cleanly.
+        self._write_default_local_host()
+        jar = self._enroll_and_unlock()
+
+        r_get = dh.get('/api/terms', jar)
+        self.assertEqual(r_get.status, 200)
+        targets = r_get.json()['targets']
+        self.assertEqual(targets, [{'kind': 'shell-local', 'repo': 'project', 'label': 'project shell'}])
+        self.assertFalse(any(t.get('kind') == 'shell-host' for t in targets))
+
+        r_create = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'project'}, jar)
+        self.assertEqual(r_create.status, 409)
+        self.assertIn('shell-local', r_create.text)
+        self.assertIn('conveyor/host.json', r_create.text)
+
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': 'host-ct-0123456789ab'}, jar).status, 409)
+        self.assertEqual(dh.get('/api/terms/host-ct-0123456789ab/history', jar).status, 409)
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_host_check_session('host-ct-0123456789ab')
+        self.assertEqual(ctx.exception.code, 409)
+
+
+if __name__ == '__main__':
+    unittest.main()
