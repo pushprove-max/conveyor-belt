@@ -180,11 +180,14 @@ file and show the record, the file name and the file the link goes to. Conveyor 
 in other Claude Code folders in `conveyor/lean-profiles.json` beside it. When the record does not have `"v": 2` and
 its `added` list names a setting, a version of Conveyor from before the record had `v` saved it, and Conveyor cannot
 know which files it changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
-in that case, take away only the settings that `added` names and that still have the value that Conveyor wrote
-(above) from the file that Conveyor changed. A setting that you changed since then stays. When `added` names
-`serena:web_dashboard` and Serena's line is `web_dashboard: false`, set it back to `web_dashboard: true`. Keep your
-other changes in that file.
-Then remove the record. When `added` is empty, the updates and the undo work as they do for a new record. `conveyor.sh
+in that case, remove only the settings that still hold the value Conveyor wrote (above) from the files Conveyor
+changed: the ones in `added`, and each file's list in `conveyor/lean-profiles.json` if it is there. A setting that
+you changed since then stays. When `added` names `serena:web_dashboard` and Serena's line is
+`web_dashboard: false`, set it back to `web_dashboard: true`. Keep your other changes in that file.
+Then remove `conveyor/lean-settings.json`, and `conveyor/lean-profiles.json` if it is there. When `added` is empty,
+Conveyor still reads `conveyor/lean-profiles.json` if it is there, so an undo still removes the settings listed
+there and updates keep them recorded for those folders. Only when `added` is empty and `conveyor/lean-profiles.json`
+is absent or empty do the updates and the undo work as they do for a new record. `conveyor.sh
 doctor` shows your answer, and each setting as `set`, `set by the user` or `missing`.
 
 Setup also reads the names of your project's tracked files and your test command, to find how your test files are
@@ -413,8 +416,10 @@ pushes it when the Rules tab's **Push on landing** rule is On. Your other change
 pack stays on this machine: cards read the pack from the default branch, so they do not get it until you commit it.
 When your checkout is on another branch, or the pack has a conflict, setup says so and does not ask. The Foreman asks
 the same question when it finds the pack not committed. `doctor` prints one `ok:` line for each thing in place. It prints a
-`missing:` line, with its fix, for each thing that is not. You can run `setup` again: it changes only what is not there
-yet.
+`missing:` line, with its fix, for each thing that is not. It prints a `warning:` line for a non-blocking problem
+(with a fix when there is one), a `not checked:` line for a check it could not run (for example, the host file when
+`jq` is not on `PATH`, or the Board without `curl`), and a `note:` line for optional status or unused settings. You
+can run `setup` again: it changes only what is not there yet.
 
 Setup also turns on Git settings that make Git faster in your main checkout and in each card's worktree. It writes
 them only in the main checkout's own Git config, never in `~/.gitconfig`. It does not change a key that this config
@@ -544,7 +549,7 @@ user unit on Linux, a launchd agent on macOS. Install it while no card is in fli
 
 When the service already runs, `install-service` writes its file on the project's commit. If the running service is
 on an older commit, `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
-bootout` and `launchctl bootstrap` on macOS. The restart stops every project's loop and the cards in flight. Conveyor
+bootout` and `launchctl bootstrap` on macOS. The restart stops every project's loop and the cards the service runs. Conveyor
 picks those cards again, and their work is kept. If the old service left a loop or a card process behind, for example
 stopped (state T in `ps`) because the service manager killed it during its stop, the new service stops those processes
 when it starts. The log then shows the line `the machine's Conveyor before this one (pid <pid>) left processes of its
@@ -570,8 +575,9 @@ run. If cards or a release run still run after 120 minutes, the command does not
 project that has cards or a release run, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
 --cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
 cannot stop it, and it says so. `conveyor.sh machine-restart --now`
-restarts the service at once: the cards in flight stop, and Conveyor picks them again with their work kept.
-A reboot, or a stop or restart of the service by hand, also stops the cards in flight. When the loop starts again, it
+restarts the service at once: the cards the service runs stop, and Conveyor picks them again with their work kept. A
+card started in a terminal, such as `conveyor.sh land-branch <branch>`, keeps running through the restart.
+A reboot stops every card in flight, and stopping or restarting the service by hand stops the cards the service runs. When the loop starts again, it
 blocks each one with the reason "its process was gone: the machine or the loop stopped", keeps its work and gives it
 back. This includes a card with no GitHub issue, such as a review follow-up. Two kinds of card stay blocked: a card
 whose change could not be kept, with its worktree left where it is, and a card that split its issue into slices. The

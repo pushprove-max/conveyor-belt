@@ -41,10 +41,15 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   out `.conveyor/lint-funcs.sh`, `.conveyor/lint-shell.sh`, `.conveyor/lint-js.sh` and `.conveyor/lint-traps.sh`: a
   change that only removes lines from a file those `files` match needs no owner's yes, which is right for the exempt
   file and wrong for a linter.
-- ruff is the linter of the Python files: the pack's `lint` field runs `ruff check` on each changed `.py` file, read
-  only (`--no-fix`). Its config, `ruff.toml`, keeps ruff's default rules and adds the complexity rules `C901` and
-  `PLR0915`, with their limits. ruff is a tool of the build machine, not a dependency of the Board or the engine; with
-  no ruff on `PATH`, the command is skipped as `missing ruff`. A change to `ruff.toml` is lint policy.
+- ruff and `.conveyor/lint-py-traps.py` lint the Python files: the pack's `lint` field runs both on each changed
+  `.py` file. `ruff check` runs read only (`--no-fix`). Its config, `ruff.toml`, keeps ruff's default rules and adds
+  the complexity rules `C901` and `PLR0915`, with their limits. ruff is a tool of the build machine, not a dependency
+  of the Board or the engine. With no ruff on `PATH`, the command is skipped as `missing ruff`.
+  `.conveyor/lint-py-traps.py` checks non-test Python files for `raw-fsync` (`os.fsync` in a function that does not
+  ask for `F_FULLFSYNC`: call `flushed()` in `conveyor/pylib/tables.py` instead) and `realpath-contain` (an
+  `os.path.realpath` result used in a containment check, except a path made from `__file__` alone). A line opts out
+  with a `# lint-traps: <why>` comment on that line or the line above, with a reason required. A change to `ruff.toml`
+  or `.conveyor/lint-py-traps.py` is lint policy.
 - ESLint is the linter of the Board's JavaScript: the pack's `lint` field runs `.conveyor/lint-js.sh` on each changed
   `.js` file under `.claude/dashboard` (not the files under `.claude/dashboard/vendor`), read only, and a warning is a
   finding too. Its config, `eslint.config.js`, keeps ESLint's recommended rules, adds the complexity rules

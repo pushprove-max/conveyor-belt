@@ -862,8 +862,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
   (`control rules docsweeps=on`), the loop files them too, at most one sweep for each area in 24 hours.
 - The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
-  `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
-  Self-heals batch card. The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
+  `heals batch` card for each area of the self-heals list with ready entries that are not harm batch entries and no
+  open card holding one of those entries for that area (a card filed by hand with harm batch entries alone does not
+  block it). The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
 - The rule Batch card size (`control rules batchsize=<1-20>`, 10 at first) sets `rules.batchsize`: the most entries one
   batch card or docs sweep card holds, for `heals batch`, `heals docs`, their `--count`, and the rules Auto-file docs sweeps, Auto-file harm batches and
   Auto-file self-heals batches. Any other value is refused with the usage text, and the record keeps its value. A card

@@ -192,8 +192,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list or one docs sweep card holds, a whole number
   from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`, or Batch card size on the Board's Rules tab; [Batch card size](../docs/configuration.md#batch-card-size)). A card filed before a change keeps its entries.
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
-  to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
-  (`conveyor.sh control rules healbatch=on|off`).
+  to `rules.batchsize` (10 at first) ready entries that are not harm batch entries for each area of the self-heals list
+  with no open card holding one of those entries for that area. A card filed by hand with harm batch entries alone does
+  not block it (`conveyor.sh control rules healbatch=on|off`).
 - `followupdepth`: the follow-up depth cap, a whole number from 1 to 5. The card of a follow-up at this depth files no
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
@@ -1596,12 +1597,13 @@ failure gets a verdict:
   When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
-  reaches landing, the landing is refused and the card runs its tests again. Otherwise, when main moved since its commit, its change first goes onto
-  main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
-  on to land. When it fails, its failure goes to a fix round, unless the card has had its last test fix round or the run
-  repeats one from before an earlier test-fix round (same base commit, `main` commit, staged tree and failing cases and
-  output, with no flaky verdict, timeout or host failure), in which case the card blocks: also when a file of its run
-  did not run or start, or ran out of time. A card that
+  reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
+  did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
+  goes onto main as it is now and what failed runs again there, once before each fix round. When that run passes, the
+  card goes on to land. When it fails, or when main did not move, its failure goes to a fix round, unless the card has
+  had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
+  commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), in which case the
+  card blocks. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
   with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit
