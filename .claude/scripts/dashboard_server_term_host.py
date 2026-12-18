@@ -22,10 +22,8 @@ TERM_SSH_ISOLATED_OPTS = (
     '-o', 'ServerAliveCountMax=3',
     '-o', 'ControlMaster=no',
     '-o', 'ControlPath=none',
-    '-o', 'ForwardAgent=no',
-    '-o', 'ClearAllForwardings=yes',
     '-o', 'EscapeChar=none',
-    '-o', 'StrictHostKeyChecking=yes',
+    '-o', 'StrictHostKeyChecking=accept-new',
 )
 
 # Read-only POSIX script run over non-interactive isolated SSH to locate and verify the remote conveyor-term socket
@@ -75,7 +73,7 @@ def _term_valid_remote_sock(sock):
 
 
 def term_ssh_argv(target, remote_cmd, *, tty=False):
-    """Build an isolated non-multiplexed ssh argv (never using ControlMaster or agent/port forwarding)."""
+    """Build a non-multiplexed ssh argv (disables ControlMaster; leaves forwarding to ~/.ssh/config)."""
     if not _term_valid_ssh_target(target):
         raise ValueError(f'invalid ssh target: {target!r}')
     if not isinstance(remote_cmd, str) or not remote_cmd or '\x00' in remote_cmd:

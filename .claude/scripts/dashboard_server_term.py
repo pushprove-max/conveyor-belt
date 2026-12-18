@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_policy.py and before
 # dashboard_server_handler.py, not a module of its own: lazy wsproto import, local tmux session lifecycle (via
-# dashboard_term_service.sh term_tmux()), and the Terms HTTP mixin (/api/terms*, /ws/term*). Policy storage, origin
-# checks, and CLI enrollment live in dashboard_server_term_policy.py.
+# dashboard_term_service.sh ensure / term_tmux()), and the Terms HTTP mixin (/api/terms*, /ws/term*). Policy storage,
+# origin checks, and CLI enrollment live in dashboard_server_term_policy.py.
 import importlib
 import os
 import re
@@ -63,16 +63,29 @@ def _term_tmux_matches(stderr, needles):
     return any(n in low for n in needles)
 
 
-def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT):
-    """Run a tmux command against the verified conveyor-term socket via dashboard_term_service.sh term_tmux()."""
+def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT, action='tmux'):
+    """Run a dashboard_term_service.sh subcommand (default `tmux`) and map TimeoutExpired/OSError to Refused."""
     g = globals()
     refuse = g['_term_refuse']
     try:
-        return g['run_script'](['bash', TERM_SERVICE_SCRIPT, 'tmux', *args], timeout)
+        return g['run_script'](['bash', TERM_SERVICE_SCRIPT, action, *args], timeout)
     except subprocess.TimeoutExpired:
         raise refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
         raise refuse(f'could not run conveyor-term tmux helper: {e}', 503, 'service-unavailable') from None
+
+
+def term_ensure_service():
+    """Auto-start the detached conveyor-term tmux server via dashboard_term_service.sh ensure."""
+    run = term_tmux_run(action='ensure')
+    if run.returncode == 0:
+        return
+    print(f'dashboard: term_ensure_service failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
+    refuse = globals()['_term_refuse']
+    if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+        raise refuse('could not start conveyor-term tmux server: install tmux 3.2+ and check XDG_RUNTIME_DIR',
+                     503, 'service-unavailable')
+    raise refuse('could not start conveyor-term tmux server', 502, 'tmux-failed')
 
 
 def _term_parse_session_line(line):
@@ -96,10 +109,10 @@ def _term_parse_session_line(line):
     return item
 
 
-def term_list_sessions(*, require_service=False):
+def term_list_sessions(*, require_service=False, auto_start=False):
     """List active tmux sessions on the conveyor-term socket via term_tmux() (`tmux -N -S`).
     When require_service is False (GET /api/terms), returns [] only when the conveyor-term service is absent;
-    when True (POST /api/terms), fails closed with 503 so MAX_TERM_SESSIONS can never be bypassed.
+    when True (POST /api/terms), fails closed with 503 unless auto_start starts the server once first.
     Other failures (timeout, helper error, socket checks, tmux errors) raise Refused in both modes."""
     refuse = globals()['_term_refuse']
     run = term_tmux_run('list-sessions', '-F', TERM_TMUX_LIST_FMT)
@@ -107,6 +120,9 @@ def term_list_sessions(*, require_service=False):
         if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
             return []
         if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+            if auto_start:
+                term_ensure_service()
+                return term_list_sessions(require_service=True, auto_start=False)
             if not require_service:
                 return []
             raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
@@ -141,7 +157,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
     g = globals()
     refuse = g['_term_refuse']
     with TERM_SESSIONS_LOCK:
-        existing = term_list_sessions(require_service=True)
+        existing = term_list_sessions(require_service=True, auto_start=True)
         if len(existing) >= MAX_TERM_SESSIONS:
             raise refuse(f'maximum of {MAX_TERM_SESSIONS} terminal sessions reached: end a session first',
                          409, 'session-limit')

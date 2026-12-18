@@ -1783,8 +1783,11 @@ Terminal sessions run inside a dedicated per-user foreground `tmux` service name
 (`conveyor-term.service` on Linux, `com.conveyor.term` on macOS). Keeping terminals outside the Board service lets
 sessions survive Board restarts.
 
-- Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `render-unit`,
-  `render-config`, `write-config`, `probe`, `socket-path`, `tmux`).
+- Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `ensure`,
+  `render-unit`, `render-config`, `write-config`, `probe`, `socket-path`, `tmux`). Creating a local terminal session
+  starts `conveyor-term` detached on demand when the socket is not yet running (on Linux, via `conveyor-term.service`
+  when installed or a transient `systemd-run --user --scope` unit outside `dashboard.service`); use `install` for boot
+  persistence.
 - The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
   Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS.
 - The service requires `tmux` 3.2 or newer (with `-D` and `-N` support) and `wsproto` and `h11` in the Board's
@@ -1792,10 +1795,10 @@ sessions survive Board restarts.
 
 ### Build-host SSH launcher
 
-The build-host shell target (`shell-host`) connects with isolated, non-multiplexed SSH (`ssh -tt` with
-`ControlMaster=no`, `ControlPath=none`, `ForwardAgent=no`, `ClearAllForwardings=yes`, `EscapeChar=none` and
-`StrictHostKeyChecking=yes`). Polling errors and multiplexed socket resets leave active terminal sessions running. The
-remote build host must run its own `conveyor-term` service.
+The build-host shell target (`shell-host`) connects with non-multiplexed SSH (`ssh -tt` with `ControlMaster=no`,
+`ControlPath=none`, `EscapeChar=none` and `StrictHostKeyChecking=accept-new`). Forwarding follows the user's
+`~/.ssh/config`. Polling errors and multiplexed socket resets leave active terminal sessions running. The remote build
+host must run its own `conveyor-term` service.
 
 ### Ghostty WASM isolation
 

@@ -274,7 +274,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
 
     def test_kill_validation_audit_and_absent_service_behaviour(self):
         # Bug: missing audit entries for create/kill, leaking secrets on create/kill, accepting bad sessionId on kill,
-        # or crashing GET /api/terms / failing to return 503 on POST create/kill when conveyor-term is absent.
+        # or crashing GET /api/terms / failing to return 503 on POST /api/terms/kill when conveyor-term is absent.
         _, sock, _, env = self._start_tmux_fixture()
         self._setup_default_host()
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
@@ -300,16 +300,78 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         for secret_val in (PW, jar['pp_term'], jar['pp_session']):
             self.assertNotIn(secret_val, raw, 'secret leaked into audit log or stderr')
 
-        # When conveyor-term stops (socket absent): GET /api/terms returns empty sessions, POST create/kill return 503.
+        # When conveyor-term stops (socket absent): GET /api/terms returns empty sessions, POST /api/terms/kill returns 503.
         subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'], env=env, capture_output=True, check=False)
         if os.path.exists(sock):
             os.unlink(sock)
         self.assertEqual(dh.get('/api/terms', jar).json()['sessions'], [])
-        r_down_create = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
         r_down_kill = dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar)
-        self.assertEqual((r_down_create.status, r_down_kill.status), (503, 503))
-        self.assertIn('/conveyor-belt:setup', r_down_create.text)
+        self.assertEqual(r_down_kill.status, 503)
         self.assertIn('/conveyor-belt:setup', r_down_kill.text)
+
+    def test_create_local_shell_auto_starts_tmux_on_private_socket(self):
+        # Bug: POST /api/terms failing with 503 when conveyor-term has not been manually installed or started,
+        # or GET /api/terms / POST /api/terms/kill auto-starting tmux when the socket directory is absent.
+        if not REAL_TMUX:
+            self.skipTest('tmux not installed')
+        # Keep socket path short (< 85 bytes) for Unix domain socket sun_path limits on macOS and Linux.
+        base = tempfile.mkdtemp(prefix='cta.')
+        sock_dir = os.path.join(base, 's')
+        sock = os.path.join(sock_dir, 'tmux.sock')
+        cfg = os.path.join(base, 'conveyor-term.conf')
+        stub_bin = os.path.join(base, 'bin')
+        os.makedirs(stub_bin)
+        # Force the direct detached tmux path so this test never depends on or creates units in the host's user bus.
+        dh.write(os.path.join(stub_bin, 'systemctl'), '#!/usr/bin/env bash\nexit 1\n', mode=0o755)
+        dh.write(
+            os.path.join(stub_bin, 'systemd-run'),
+            '#!/usr/bin/env bash\necho "unexpected systemd-run call in direct-start test" >&2\nexit 1\n',
+            mode=0o755,
+        )
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        keys = ('CONVEYOR_TERM_SOCKET_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_CONFIG', 'CONVEYOR_TERM_TMUX_BIN', 'PATH')
+        saved = {k: os.environ.get(k) for k in keys}
+        os.environ['CONVEYOR_TERM_SOCKET_DIR'] = sock_dir
+        os.environ.pop('CONVEYOR_TERM_SOCKET', None)
+        os.environ['CONVEYOR_TERM_CONFIG'] = cfg
+        os.environ['CONVEYOR_TERM_TMUX_BIN'] = REAL_TMUX
+        os.environ['PATH'] = stub_bin + os.pathsep + saved['PATH'] if saved['PATH'] else stub_bin
+
+        def cleanup():
+            subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'],
+                           env=env, capture_output=True, check=False)
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            shutil.rmtree(base, ignore_errors=True)
+
+        self.addCleanup(cleanup)
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        # GET /api/terms and POST /api/terms/kill must not auto-start tmux when the socket directory is missing.
+        self.assertEqual(dh.get('/api/terms', jar).json()['sessions'], [])
+        self.assertFalse(os.path.exists(sock_dir), 'GET /api/terms must not create conveyor-term socket dir')
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': 'ct-0123456789ab'}, jar).status, 503)
+        self.assertFalse(os.path.exists(sock_dir), 'POST /api/terms/kill must not create conveyor-term socket dir')
+
+        # POST /api/terms auto-starts detached tmux on a private 0700 socket with 0600 config and succeeds.
+        r_create = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_create.status, 201, f'auto-start create failed: {r_create!r}')
+        sid = r_create.json()['id']
+        self.assertEqual(os.lstat(sock_dir).st_mode & 0o777, 0o700)
+        self.assertEqual(os.lstat(cfg).st_mode & 0o777, 0o600)
+        self.assertTrue(os.path.exists(sock))
+
+        # Session survives a Board server restart on the dedicated conveyor-term socket.
+        dh.restart()
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        self.assertEqual([s['id'] for s in dh.get('/api/terms', jar).json()['sessions']], [sid])
 
     def test_refusal_audit_reasons_and_list_errors_are_not_hidden(self):
         # Bug: audit reason matching words inside client repo names or tmux error messages (E1), and GET /api/terms

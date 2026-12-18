@@ -13,7 +13,11 @@ SCRIPT=$HERE/../dashboard_term_service.sh
 
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/cts.XXXXXX)" && pwd -P)
 REAL_TMUX_PID=''
+ENSURE_TMUX_SOCK=''
 cleanup() {
+  if [ -n "$ENSURE_TMUX_SOCK" ]; then
+    env -u TMUX tmux -N -S "$ENSURE_TMUX_SOCK" kill-server >/dev/null 2>&1 || true
+  fi
   if [ -n "$REAL_TMUX_PID" ]; then
     kill -TERM "$REAL_TMUX_PID" 2>/dev/null || true
     wait "$REAL_TMUX_PID" 2>/dev/null || true
@@ -470,12 +474,191 @@ case_real_tmux_lifecycle() {
   REAL_TMUX_PID=''
 }
 
+# Case 7 (D1, D3): On-demand term_ensure_server creates a private 0700 socket dir, starts tmux detached, and is idempotent.
+# Bug it catches: ensure failing to create a missing 0700 socket dir / 0600 config, failing to keep tmux alive with
+# exit-empty off, restarting an active server on repeat ensure, or following a symlinked socket directory.
+case_term_ensure_server() {
+  local real_tmux
+  real_tmux=$(command -v tmux 2>/dev/null) || return 0
+  local d=$T/ensure sock_dir sock cfg st srv_pid inode_before inode_after rc=0 err=''
+  mkdir -p "$d/bin" "$d/cfg" "$d/target"
+  # Force the direct detached tmux path so this case never depends on or creates units in the host's user bus.
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$d/bin/systemctl"
+  printf '#!/usr/bin/env bash\necho "unexpected systemd-run call in direct-start test" >&2\nexit 1\n' > "$d/bin/systemd-run"
+  chmod +x "$d/bin/systemctl" "$d/bin/systemd-run"
+  sock_dir=$d/sockdir
+  sock=$sock_dir/tmux.sock
+  cfg=$d/cfg/conveyor-term.conf
+  ENSURE_TMUX_SOCK=$sock
+
+  # 7a: Missing socket dir + absent server -> ensure creates 0700 dir, 0600 config, and starts detached tmux.
+  CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    PATH="$d/bin:$PATH" bash "$SCRIPT" ensure || { fail "ensure failed to start detached tmux server"; return; }
+  st=$(term_stat_uid_mode "$sock_dir") || st=''
+  check_eq "${st##* }" "700" "ensure creates socket dir with mode 0700"
+  st=$(term_stat_uid_mode "$cfg") || st=''
+  check_eq "${st##* }" "600" "ensure writes managed config with mode 0600"
+  checks=$((checks + 1))
+  term_socket_active "$sock" "$real_tmux" || { fail "ensure did not leave active tmux server"; return; }
+
+  local opts_s
+  opts_s=$(CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    bash -c '. "$1"; term_tmux show-options -s' _ "$SCRIPT")
+  check_has "$opts_s" 'exit-empty off' "ensure server has exit-empty off"
+  check_has "$opts_s" 'exit-unattached off' "ensure server has exit-unattached off"
+
+  # 7b: Repeat ensure is idempotent (same PID and socket inode).
+  srv_pid=$(CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    bash -c '. "$1"; term_tmux display-message -p "#{pid}"' _ "$SCRIPT")
+  inode_before=$(python3 -c 'import os, sys; print(os.lstat(sys.argv[1]).st_ino)' "$sock")
+  CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    PATH="$d/bin:$PATH" bash "$SCRIPT" ensure || { fail "repeat ensure failed"; return; }
+  inode_after=$(python3 -c 'import os, sys; print(os.lstat(sys.argv[1]).st_ino)' "$sock")
+  check_eq "$inode_after" "$inode_before" "repeat ensure keeps active socket inode"
+  check_eq "$(CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    bash -c '. "$1"; term_tmux display-message -p "#{pid}"' _ "$SCRIPT")" "$srv_pid" "repeat ensure keeps same tmux PID"
+
+  env -u TMUX "$real_tmux" -N -S "$sock" kill-server >/dev/null 2>&1 || true
+  ENSURE_TMUX_SOCK=''
+
+  # 7c: Symlink socket directory refused by ensure.
+  ln -s "$d/target" "$d/linkdir"
+  rc=0
+  err=$(CONVEYOR_TERM_SOCKET_DIR="$d/linkdir" CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    PATH="$d/bin:$PATH" bash "$SCRIPT" ensure 2>&1) || rc=$?
+  check_eq "$rc" "1" "ensure refuses symlink socket directory"
+  check_has "$err" 'refusing symlink socket directory' "ensure symlink error text"
+  checks=$((checks + 1))
+  [ ! -e "$d/target/tmux.sock" ] || fail "ensure created socket inside symlink target"
+}
+
+# Helper: writes stub tmux, infocmp, systemctl, and systemd-run binaries for case_term_ensure_server_systemd.
+make_systemd_ensure_stubs() {
+  local d=$1
+  mkdir -p "$d/home" "$d/config/systemd/user" "$d/run" "$d/bin"
+  make_infocmp_stub "$d/bin/infocmp" 0
+
+  # Stub tmux binds the Unix socket on real start-server calls (ignoring window-size probe calls using /dev/null).
+  cat > "$d/bin/tmux" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = -N ] && [ "\${2:-}" = -S ] && [ "\${3:-}" = /dev/null/conveyor-term-probe ]; then
+  printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2
+  exit 1
+fi
+sock=''
+args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do
+  if [ "\${args[i]}" = -S ] && [ \$((i + 1)) -lt \${#args[@]} ]; then
+    sock=\${args[i + 1]}
+  fi
+done
+case " \$* " in
+  *" -f /dev/null "*) exit 0 ;;
+  *" start-server "*)
+    printf '%s\n' "\$*" >> "$d/tmux-start.log"
+    python3 -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "\$sock"
+    exit 0 ;;
+  *" display-message "*)
+    [ -S "\$sock" ] && { printf '4242\n'; exit 0; } || exit 1 ;;
+esac
+exit 0
+EOF
+  chmod +x "$d/bin/tmux"
+
+  cat > "$d/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$d/systemctl.log"
+if [ "\${2:-}" = start ] && [ "\${3:-}" = conveyor-term.service ]; then
+  mkdir -p -m 700 "$d/run/conveyor-term"
+  python3 -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "$d/run/conveyor-term/tmux.sock"
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$d/bin/systemctl"
+
+  cat > "$d/bin/systemd-run" <<EOF
+#!/usr/bin/env bash
+printf 'TMUX=%s\n%s\n' "\${TMUX-<unset>}" "\$*" >> "$d/systemd-run.log"
+[ -e "$d/sdrun-fail" ] && { echo "Failed to connect to bus" >&2; exit 1; }
+while [ "\$#" -gt 0 ]; do
+  if [ "\$1" = "--" ]; then shift; exec "\$@"; fi
+  shift
+done
+exit 2
+EOF
+  chmod +x "$d/bin/systemd-run"
+}
+
+# Case 8 (D1, D3): Linux ensure starts conveyor-term outside dashboard.service (via unit or systemd-run --user --scope).
+# Bug it catches: term_ensure_server spawning tmux directly inside dashboard.service where restart kills all shells and
+# MemoryMax=256M caps terminals, ignoring an installed conveyor-term.service, or silently falling back inside the unit.
+case_term_ensure_server_systemd() {
+  local d=$T/ensure-sd err='' rc=0 sd_log sc_log
+  make_systemd_ensure_stubs "$d"
+
+  # 8a: When conveyor-term.service is installed (default socket/config), ensure starts that unit directly.
+  : > "$d/config/systemd/user/conveyor-term.service"
+  rm -f "$d/systemctl.log" "$d/systemd-run.log" "$d/tmux-start.log"
+  env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
+    CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash "$SCRIPT" ensure || { fail "ensure with installed conveyor-term.service failed"; return; }
+  sc_log=$(<"$d/systemctl.log")
+  check_has "$sc_log" '--user start conveyor-term.service' "ensure starts installed conveyor-term.service"
+  checks=$((checks + 1))
+  [ ! -e "$d/systemd-run.log" ] || fail "ensure invoked systemd-run despite installed conveyor-term.service"
+  checks=$((checks + 1))
+  [ ! -e "$d/tmux-start.log" ] || fail "ensure invoked tmux start-server directly despite installed unit"
+
+  # 8b: Without an installed unit, ensure launches tmux inside systemd-run --user --scope --collect.
+  rm -f "$d/config/systemd/user/conveyor-term.service" "$d/run/conveyor-term/tmux.sock"
+  rm -f "$d/systemctl.log" "$d/systemd-run.log" "$d/tmux-start.log"
+  TMUX="/tmp/outer,1,0" env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
+    CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash "$SCRIPT" ensure || { fail "ensure via systemd-run --user --scope failed"; return; }
+  sd_log=$(<"$d/systemd-run.log")
+  check_has "$sd_log" '--user --scope --quiet --collect' "ensure uses systemd-run --user --scope --quiet --collect"
+  check_has "$sd_log" '-- env -u TMUX' "ensure unsets TMUX inside transient scope"
+  check_has "$sd_log" "start-server" "ensure passes start-server to tmux inside scope"
+  check_has "$(<"$d/tmux-start.log")" "-S $d/run/conveyor-term/tmux.sock" "scoped tmux used private socket path"
+
+  # 8c: Inside dashboard.service, systemd-run failure must fail loudly without spawning tmux inside the unit.
+  rm -f "$d/run/conveyor-term/tmux.sock" "$d/systemd-run.log" "$d/tmux-start.log"
+  : > "$d/sdrun-fail"
+  rc=0
+  err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
+    CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash -c '. "$1"; term_in_systemd_unit() { return 0; }; term_ensure_server' _ "$SCRIPT" 2>&1) || rc=$?
+  check_eq "$rc" "1" "ensure inside dashboard.service fails when systemd-run fails"
+  check_has "$err" 'Failed to connect to bus' "ensure preserves systemd-run error"
+  checks=$((checks + 1))
+  [ ! -e "$d/tmux-start.log" ] || fail "ensure fell back to tmux start-server inside dashboard.service"
+  rm -f "$d/sdrun-fail"
+
+  # 8d: Inside dashboard.service, missing systemd-run must fail loudly naming dashboard_term_service.sh install.
+  rm -f "$d/run/conveyor-term/tmux.sock" "$d/tmux-start.log"
+  rc=0
+  err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
+    CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash -c '. "$1"; term_in_systemd_unit() { return 0; }; command() { [ "${1:-}" = -v ] && [ "${2:-}" = systemd-run ] && return 1; builtin command "$@"; }; term_ensure_server' _ "$SCRIPT" 2>&1) || rc=$?
+  check_eq "$rc" "1" "ensure inside dashboard.service fails when systemd-run is missing"
+  check_has "$err" 'dashboard_term_service.sh install' "missing systemd-run error names install step"
+  checks=$((checks + 1))
+  [ ! -e "$d/tmux-start.log" ] || fail "ensure spawned tmux inside dashboard.service without systemd-run"
+}
+
 case_systemd_unit_and_install
 case_launchd_unit_and_install
 case_socket_symlink_owner_mode_guards
 case_config_terminfo_and_probes
 case_term_tmux_args_and_absent
 case_real_tmux_lifecycle
+case_term_ensure_server
+case_term_ensure_server_systemd
 
 [ "$fails" -eq 0 ] || exit 1
 echo "PASS: dashboard-term-service ($checks checks)"

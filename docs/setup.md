@@ -59,16 +59,18 @@ found and where.
   worktree, a copy of main for a test action or a scratch folder for a judge call. A project that tracks its own
   `.agents/hooks.json` cannot run an `agy` session. Neither can a folder whose `.agents` or `.agents/hooks.json` is a
   symbolic link.
-- `tmux` 3.2 or newer (with `-D` and `-N` support) and the `conveyor-term` user service, for standalone terminals on
+- `tmux` 3.2 or newer (with `-D` and `-N` support), for standalone terminals on
   `/terminal` (enabled by default in `local` mode on loopback when `dashboard-term.json` is absent, or when set to `local`
-  or `admin-mfa` in `dashboard-term.json` beside the Board's login store). Setup does not install `tmux`. When terminal
-  mode is `off`, setup and `conveyor.sh doctor` skip the `tmux` and `conveyor-term` checks. When `dashboard-term.json` is
-  absent, setup and `conveyor.sh doctor` report that standalone terminals default to `local` on loopback and skip the
-  `tmux` and `conveyor-term` checks (even though the default `local` mode still needs `tmux` and `conveyor-term` to start
-  a session). When `dashboard-term.json` sets `local` or `admin-mfa`, setup prints the terminal checks and
-  `conveyor.sh doctor` checks `tmux` and `conveyor-term`. `conveyor.sh doctor` fails if `dashboard-term.json` is not
-  valid, `tmux` is missing or lacks `-D` or `-N` support, or `conveyor-term` is stopped. When the `tmux-256color`
-  terminfo entry is missing, `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).
+  or `admin-mfa` in `dashboard-term.json` beside the Board's login store). Setup does not install `tmux`. Creating a
+  local session starts the `conveyor-term` tmux server on demand; install the `conveyor-term` user service with
+  `.claude/scripts/dashboard_term_service.sh install` only for boot persistence. When terminal mode is `off`, setup and
+  `conveyor.sh doctor` skip the `tmux` and `conveyor-term` checks. When `dashboard-term.json` is absent, setup and
+  `conveyor.sh doctor` report that standalone terminals default to `local` on loopback and skip the `tmux` and
+  `conveyor-term` checks (even though the default `local` mode still needs `tmux` to start a session). When
+  `dashboard-term.json` sets `local` or `admin-mfa`, setup prints the terminal checks and `conveyor.sh doctor` checks
+  `tmux` and `conveyor-term`. `conveyor.sh doctor` fails if `dashboard-term.json` is not valid, `tmux` is missing or
+  lacks `-D` or `-N` support, or `conveyor-term` is stopped. When the `tmux-256color` terminfo entry is missing,
+  `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).
 
 Conveyor runs on macOS and Linux.
 
