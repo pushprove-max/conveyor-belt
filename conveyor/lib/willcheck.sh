@@ -24,10 +24,15 @@
 #   (moveout(), lib/issues.sh) move lines under, so a move never falls between two of the reads, and freed before the
 #   records are filtered; given times, willcheck() prints first a line of JSON with the seconds it waited for that
 #   lock (willcheckLockSec) and the seconds of the reads and the filter after it (willcheckSec), each one only when
-#   1 s or more, which willsplit() takes off and willtimed() puts on the build or fix step line; newest first, each
-#   once, as `file:line` and its first sentence. A fix session's own review findings
-#   (numbered() lines, lib/donewhen.sh) come first, all of them, whatever file they name; WILLCHECK_TOP counts the
-#   others only.
+#   1 s or more, which willsplit() takes off and willtimed() puts on the build or fix step line; newest first, equivalent
+#   findings folded with `×N` (by normalized text from HEALSKEYS in lib/healslist.sh and corroborating code anchors:
+#   file + line/symbol/test, or error + file/symbol/test, keeping the newest source and never collapsing distinct defects,
+#   different R<n> audit numbers, or two lines of one review with different line numbers), as `file:line`, its first
+#   sentence, optional `×N`, and `(<card> r<round>)` so a
+#   builder can unfold full evidence with `conveyor.sh history reviews <card>` or `conveyor.sh history excerpts <card>`.
+#   The review round is numbered from all review lines of each card (matching revdetail(), lib/donewhen.sh) before the
+#   window filter. A fix session's own review findings (numbered() lines, lib/donewhen.sh) come first, all of them,
+#   whatever file they name; WILLCHECK_TOP counts the others only.
 # - after them, before the older findings, the active bug patterns of the patterns store that a file the issue names
 #   matches (WILLCHECK_PATTERNS), as `- Pattern [<id>]: <summary>`: none when the store is missing; a store that does not
 #   read fails willcheck(), so the build or fix is blocked rather than given a section that leaves a pattern out.
@@ -38,6 +43,7 @@
 . "${BASH_SOURCE[0]%/*}/slices.sh" || return 1 # SPLITSIZE
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which a LIMIT CONFLICT finding is read through
 . "${BASH_SOURCE[0]%/*}/patternscan.sh" || return 1 # PSSTORE and PSSTOREONE, the patterns store's name and shape
+. "${BASH_SOURCE[0]%/*}/healslist.sh" || return 1 # HEALSKEYS (exk, key, rno, healskeys), finding normalization
 WILLCHECK_DAYS=30 WILLCHECK_TOP=5 WILLCHECK_MAX=2400
 WILLCHECK_HEAD='# What the review will check'
 # Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
@@ -61,6 +67,43 @@ WILLCHECK_PATTERNS='['"$PSSTOREONE"'] | if . == [] then error("it is not one obj
       else select(.target as $t | (.area // "" | sub("/+$"; "")) as $a | any($names[]; . == $t or ($a != "" and (. == $a or startswith($a + "/")))))
         | {severity, line: ("- Pattern [\(.id)]: \(.summary | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; ""))" | .[0:180])} end]
   | sort_by(.severity) | .[:'"$WILLCHECK_PATTERNS_TOP"'] | map(.line)'
+# Anchor-folding jq helpers for willcheck(): reuse HEALSKEYS (exk, rno, key, healskeys) from lib/healslist.sh and keep
+# the full limitcut text for anchor extraction while keeping the rendered summary to its first sentence (<= 140 chars)
+# so 5 Spine findings with provenance and the unfold hint still fit inside WILLCHECK_MAX (2,400 chars).
+WILLCHECK_FOLD='def inwin: (try (.time | fromdateiso8601) catch null) as $t | $t != null and $t >= $now - $days * 86400 and $t <= $now;
+  def shown: limitcut as $full
+    | ($full | sub("^\\s*(\\[[^\\]]*\\]\\s*)*"; "")) as $t
+    | ($t | capture("(?<w>(?<p>[A-Za-z0-9_./-]+):(?<l>[0-9]{1,9}))")) as $m | ($m.p | repopath($c)) as $p
+    | ($t | if startswith($m.w) then .[($m.w | length):] else . end | split("Proof:")[0] | gsub("\\s+"; " ") | sub("^ "; "")
+      | (capture("^(?<s>.*?[.!?])(\\s|$)").s // sub(" $"; "")) | .[0:140]) as $s
+    | ($full | healskeys) as $hk
+    | ($hk.key | (if $m.p != $p then split($m.p) | join($p) else . end) | ascii_downcase) as $key
+    | ($full | ascii_downcase) as $fl
+    | ([$fl | scan("\\b(?:t_[a-z][a-z0-9_]+|test_[a-z0-9_]+|[a-z0-9_.-]+\\.test\\.(?:sh|mjs|js|ts|py))\\b")] | unique) as $tests
+    | ([($fl | scan("\\b([a-z_][a-z0-9_]{1,})\\(\\)") | .[0]), ($fl | scan("`([a-z_][a-z0-9_]{1,})`") | .[0])] | unique
+      | map(select(. as $x | (IN("true","false","null","none","empty","json","stdout","stderr","stdin","exit","return") | not) and (any($tests[]; . == $x) | not)))) as $syms
+    | ([($full | scan("\"([^\"]{4,120})\"") | .[0]), ($full | scan("(?<![A-Za-z0-9])'"'"'([^'"'"'\\n]{4,120})'"'"'(?![A-Za-z0-9])") | .[0])]
+      | map(one | ascii_downcase | select(test("\\S") and (IN("error","failed","invalid","missing","unknown","true","false","null","none") | not))) | unique) as $errs
+    | ([$key | split($p | ascii_downcase) | join(" ") | scan("[a-z0-9_]+")] | unique
+      | map(select(. as $w | (IN("a","an","the","in","on","at","of","to","for","by","with","from","is","are","was","were","be","been","that","this","it","its","as","or","and","if","when","while","then","into","onto","does","do","did","can","will","would","should","has","have","had","only","also","so","than","still","already","there","here","which","who","whose","where","what","function","method","line","lines","file","code") | not)
+        and (any($syms[]; . == $w) | not) and (any($tests[]; . == $w) | not)))) as $toks
+    | {p: $p, l: $m.l, key: $key, rno: $hk.rno, syms: $syms, tests: $tests, errs: $errs, toks: $toks, line: "- \($p):\($m.l) \($s)"};
+  def shared($x; $y): any($x[]; . as $v | any($y[]; . == $v));
+  def similar($a; $b):
+    ([$a[] | . as $w | select(any($b[]; . == $w))] | length) as $c
+    | (($a + $b | unique) | length) as $u
+    | $c >= 2 and $c * 5 >= $u * 3;
+  def anchor($a; $b):
+    ($a.p == $b.p and ($a.l == $b.l or shared($a.syms; $b.syms) or shared($a.tests; $b.tests)))
+    or (shared($a.errs; $b.errs) and ($a.p == $b.p or shared($a.syms; $b.syms) or shared($a.tests; $b.tests)));
+  def equiv($a; $b):
+    ($a.rno == null or $b.rno == null or $a.rno == $b.rno)
+    and (($a.p == $b.p and $a.key == $b.key) or (anchor($a; $b) and similar($a.toks; $b.toks)));
+  def fold: reduce .[] as $x ([];
+    (. as $g | first(range($g | length) | select(($g[.].card != $x.card or $g[.].round != $x.round or $g[.].f.line == $x.f.line) and equiv($g[.].f; $x.f))) // null) as $i
+    | if $i == null then . + [$x + {count: 1}]
+      elif .[$i].card == $x.card and .[$i].round == $x.round then .
+      else .[$i].count += 1 end);'
 # The REVIEWT bullet that starts with <start>, its wrapped lines joined, without its "- " and a <start> that ends with a
 # colon, its <spine> place filled with SPINEBRIEF when names() set SPINE (lib/spine.sh); fails when REVIEWT has no such
 # bullet.
@@ -104,25 +147,29 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
   [[ $t1 =~ ^[0-9]+$ ]] || { echo "willcheck: the card records' read gave no lock clock" >&2; return 1; }
   out=$(jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson pats "$pats" --argjson rules "$rules" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
     --argjson now "$now" --argjson days "$WILLCHECK_DAYS" --argjson top "$WILLCHECK_TOP" --argjson max "$WILLCHECK_MAX" \
-    "$AREAJQ$LIMITCUT"'
+    "$AREAJQ$LIMITCUT$HEALSKEYS$WILLCHECK_FOLD"'
     def kind: if test("\\btests?\\b"; "i") then "test" elif test("\\b(docs?|readme|comments?)\\b|docs/"; "i") then "docs" else "behaviour" end;
-    def shown: limitcut | sub("^\\s*(\\[[^\\]]*\\]\\s*)*"; "") as $t
-      | ($t | capture("(?<w>(?<p>[A-Za-z0-9_./-]+):(?<l>[0-9]{1,9}))")) as $m | ($m.p | repopath($c)) as $p
-      | ($t | if startswith($m.w) then .[($m.w | length):] else . end | split("Proof:")[0] | gsub("\\s+"; " ") | sub("^ "; "")
-        | (capture("^(?<s>.*?[.!?])(\\s|$)").s // sub(" $"; "")) | .[0:200]) as $s
-      | {p: $p, line: "- \($p):\($m.l) \($s)"};
     def uniq: reduce .[] as $f ([]; if any(.[]; . == $f) then . else . + [$f] end);
-    [inputs | fromjson? | objects | select(.step == "review" and (.card | type) == "string")
-      | select((try (.time | fromdateiso8601) catch null) as $t | $t != null and $t >= $now - $days * 86400 and $t <= $now)
-      | .time as $time
+    [inputs | fromjson? | objects | select(.step == "review" and (.card | type) == "string")]
+    | group_by(.card)
+    | map(select(any(.[]; inwin)) | sort_by(.time // "") | to_entries | map(.value + {round: (.key + 1)}))
+    | add // []
+    | [.[]
+      | select(inwin)
+      | .time as $time | .card as $card | .round as $round
       | ((.judge | objects) // {}) as $j
       | (if ($j.accepted | type) == "array" then [$j.accepted[] | objects | .finding | strings]
          elif (.reused | type) == "string" then []
          else [$j.declined | arrays[] | objects | .finding | strings] as $no
            | [(.tail // .reason) | strings | splits("\n") | select(test("^\\s*\\[P[0-9]+\\]")) | select(. as $f | any($no[]; . == $f) | not)] end)[]
-      | {time: $time, f: (try shown catch null)} | select(.f != null and (.f.p | IN($names[])))]
-    | ([$own[] | try shown catch null | objects | .line] | uniq) as $o
-    | ($o + $pats + (sort_by(.time) | reverse | map(.f.line) | uniq | map(select(. as $f | any($o[]; . == $f) | not)) | .[:$top])) as $found
+      | {time: $time, card: $card, round: $round, f: (try shown catch null)} | select(.f != null and (.f.p | IN($names[])))]
+    | [$own[] | try shown catch null | objects] as $o
+    | ($o | map(.line) | uniq) as $ol
+    | (sort_by([.time, .card, .round]) | reverse | fold
+       | map(select(.f as $f | any($o[]; equiv(.; $f)) | not))
+       | .[:$top]
+       | map("\(.f.line)\(if .count > 1 then " ×\(.count)" else "" end) (\(.card) r\(.round))")) as $older
+    | ($ol + $pats + $older) as $found
     | ($dw | to_entries | map({n: (.key + 1), k: (.value | kind)})) as $dw
     | ([$dw[].k] | uniq) as $kinds
     | ([$head]
@@ -131,10 +178,11 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
            + [$kinds[] as $k | "- \([$dw[] | select(.k == $k) | "D\(.n)"] | join(", ")) (\($k)): \($rules[$k])"]
            + (if any($kinds[]; . == "behaviour") then ["- reuse: \($rules.reuse)"] else [] end) end)) as $fixed
     | ($fixed | join("\n") | length) as $used
-    | (if $own == [] and $pats == [] then "Accepted findings (\($days)d):"
-       elif $pats == [] then "This review, then accepted findings (\($days)d):"
-       elif $own == [] then "Active patterns, then accepted findings (\($days)d):"
-       else "This review, active patterns, then accepted findings (\($days)d):" end) as $fh
+    | "unfold: conveyor.sh history reviews|excerpts <card>" as $uh
+    | (if $own == [] and $pats == [] then "Accepted findings (\($days)d; \($uh)):"
+       elif $pats == [] then "This review, then accepted findings (\($days)d; \($uh)):"
+       elif $own == [] then "Active patterns, then accepted findings (\($days)d; \($uh)):"
+       else "This review, active patterns, then accepted findings (\($days)d; \($uh)):" end) as $fh
     | (reduce $found[] as $f ({n: ($used + 1 + ($fh | length)), l: [], full: false};
         if .full or .n + 1 + ($f | length) >= $max then .full = true else .n += 1 + ($f | length) | .l += [$f] end) | .l) as $fl
     | if $dw == [] and $fl == [] then empty

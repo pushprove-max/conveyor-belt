@@ -278,7 +278,12 @@ names the items of that kind by number: `D1` is the first item of the issue's Do
 kind behaviour, it also appends the reuse rule from those instructions. It then lists up to 5 review
 findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
 accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
-on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.
+on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line`, its first sentence,
+newest first, followed by its card ID and review round so you can inspect the full evidence with
+`conveyor.sh history reviews <card>` or `conveyor.sh history excerpts <card>`. Equivalent findings that share a
+corroborating code anchor (the same file with the same line, symbol or test, or the same quoted error with one of
+those) fold into one line with a `×N` count and keep the newest source. Distinct findings in the same file or function
+stay separate.
 The section stays under 2,400 characters. Findings that do not fit are left out. The fix session of review findings
 gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
 The review, the judge and the other sessions do not get it. A card with no Done-when item, no such finding and no
