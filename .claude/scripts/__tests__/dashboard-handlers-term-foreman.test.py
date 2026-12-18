@@ -367,6 +367,54 @@ class TerminalForemanLauncher(unittest.TestCase):
         self.assertIsNone(ds._term_read_json_nofollow(pack))
         self.assertIsNone(ds._term_checkout_remote(local_app))
 
+    def test_invalid_foreman_groups_refused_in_get_and_post(self):
+        # Bug (F2, #3710 follow-up): malformed or duplicate foreman.groups silently fell back to [], reporting
+        # group: false rows with no error on GET /api/terms and launching a failing Foreman on POST /api/terms.
+        self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'grp-api'), 'git@github.com:org/grp-api.git', with_conveyor=True)
+        web = init_git_repo(os.path.join(dh.M, 'grp-web'), 'git@github.com:org/grp-web.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        for bad_groups in ([['api', 'web'], ['web']], 'bad', ['api'], [['api', 1]]):
+            dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+                'host': short_host,
+                'main': api,
+                'records': [
+                    {'repo': 'api', 'main': api},
+                    {'repo': 'web', 'main': web},
+                ],
+                'foreman': {'groups': bad_groups},
+            }))
+            r_get = dh.get('/api/terms', jar)
+            self.assertEqual(r_get.status, 200)
+            body = r_get.json()
+            self.assertEqual(body['foremen'], [], f'must not list ungrouped rows for {bad_groups!r}: {body!r}')
+            self.assertIn('foreman.groups', body.get('foremenError', ''), f'missing foremenError for {bad_groups!r}')
+            self.assertEqual(body['sessions'], [])
+
+            r_post = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'api', 'cli': 'claude'}, jar)
+            self.assertEqual(r_post.status, 503, f'must refuse launch for {bad_groups!r}: {r_post.text!r}')
+            self.assertIn('foreman.groups', r_post.text)
+            self.assertEqual(dh.get('/api/terms', jar).json()['sessions'], [])
+
+        # null and false remain valid "no groups" values matching pylib/foreman/common.py and foreman/lib.sh.
+        for empty_groups in (None, False):
+            dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+                'host': short_host,
+                'main': api,
+                'records': [
+                    {'repo': 'api', 'main': api},
+                    {'repo': 'web', 'main': web},
+                ],
+                'foreman': {'groups': empty_groups},
+            }))
+            body = dh.get('/api/terms', jar).json()
+            self.assertNotIn('foremenError', body)
+            self.assertEqual([f['repo'] for f in body['foremen']], ['api', 'web'])
+
 
 if __name__ == '__main__':
     unittest.main()

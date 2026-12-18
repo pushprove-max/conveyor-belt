@@ -769,3 +769,82 @@ test('?open=foreman&repo= preselects without spawning, shows external Foreman no
     page.close();
   }
 });
+
+// Bug it catches (F1, #3710 follow-up): showNotice('') restored stale external notice from state.sessions[].external
+// on WebSocket open, reconnect, or switching to another tab and back after takeover.
+test('external Foreman notice clears on open, tab switch back, and reconnect instead of sticking', async () => {
+  const existing = { id: 's-web', kind: 'shell-local', repo: 'web', label: 'web shell' };
+  const foremen = [
+    { repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null },
+  ];
+  const created = { id: 's-fm', kind: 'foreman', repo: 'api', cli: 'codex', external: true, label: 'api foreman (codex)' };
+  const page = await bootPage('https://localhost:8443/terminal?open=foreman&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [existing], targets: [], foremen });
+    }
+    if (url === '/api/terms' && opts.method === 'POST') return jsonResp(created, 201);
+    if (url === '/api/terms/ticket' && opts.method === 'POST') return jsonResp({ ticket: 'tok-fm' });
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, sockets } = page;
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.match(doc.getElementById('term-notice').textContent, /Running in another terminal/);
+
+    // WebSocket open clears the launch-time notice.
+    sockets[0].open();
+    await settle();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    assert.equal(doc.getElementById('term-notice').textContent, '');
+
+    // Switching to another tab and back must not restore the stale notice.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-web"]').click();
+    await settle();
+    await settle();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-fm"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    assert.equal(doc.getElementById('term-notice').textContent, '');
+
+    // Disconnecting and reconnecting must not restore the stale notice.
+    sockets[0].close(1006, 'lost');
+    await settle();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    assert.equal(doc.getElementById('term-notice').textContent, '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F2, #3710 follow-up): invalid foreman.groups error returned as foremenError by GET /api/terms
+// was ignored by /terminal instead of being shown in #term-notice.
+test('GET /api/terms foremenError displays in notice banner and stays across tab switches', async () => {
+  const errMsg = 'conveyor/host.json foreman.groups must name each project once at most';
+  const existing = { id: 's-web', kind: 'shell-local', repo: 'web', label: 'web shell' };
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [existing], targets: [], foremen: [], foremenError: errMsg });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') return jsonResp({ ticket: 'tok-web' });
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.equal(doc.getElementById('term-notice').textContent, errMsg);
+    doc.querySelector('#tab-list .gtab[data-session-id="s-web"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.equal(doc.getElementById('term-notice').textContent, errMsg);
+  } finally {
+    page.close();
+  }
+});

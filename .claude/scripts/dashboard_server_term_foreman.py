@@ -139,12 +139,15 @@ def _term_expand_tilde(path):
 
 
 def _term_valid_groups(raw_groups):
-    if not isinstance(raw_groups, list):
+    if raw_groups is None or raw_groups is False:
         return []
-    if not all(isinstance(grp, list) and all(isinstance(x, str) for x in grp) for grp in raw_groups):
-        return []
+    if not (isinstance(raw_groups, list)
+            and all(isinstance(grp, list) and all(isinstance(x, str) for x in grp) for grp in raw_groups)):
+        raise ValueError('conveyor/host.json foreman.groups must be lists of strings naming each project once at most')
     flat = [x for grp in raw_groups for x in grp]
-    return raw_groups if len(flat) == len(set(flat)) else []
+    if len(flat) != len(set(flat)):
+        raise ValueError('conveyor/host.json foreman.groups must name each project once at most')
+    return raw_groups
 
 
 def _term_host_meta():
@@ -437,10 +440,7 @@ def _term_local_foreman_dir(primary, primary_main, meta):
 
 def term_foreman_statuses(sessions):
     """Read-only Foreman status list for unlocked GET /api/terms (never runs SSH or spawns Foremen)."""
-    try:
-        meta = _term_host_meta()
-    except ValueError:
-        return []
+    meta = _term_host_meta()
     seen, out = set(), []
     for repo, _ in meta['records']:
         projects = _term_group_for_repo(meta, repo)
@@ -462,6 +462,14 @@ def term_foreman_statuses(sessions):
             'sessionId': matched['id'] if matched else None,
         })
     return out
+
+
+def term_foreman_status_fields(sessions):
+    """Return {'foremen': [...]} or {'foremen': [], 'foremenError': '<reason>'} for GET /api/terms."""
+    try:
+        return {'foremen': term_foreman_statuses(sessions)}
+    except ValueError as e:
+        return {'foremen': [], 'foremenError': str(e)}
 
 
 def _term_foreman_script(cwd):

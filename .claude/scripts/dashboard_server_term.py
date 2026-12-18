@@ -753,7 +753,7 @@ class Terms:
             'unlocked': True,
             'sessions': sessions,
             'targets': self.term_targets(),
-            'foremen': g['term_foreman_statuses'](sessions),
+            **g['term_foreman_status_fields'](sessions),
             'expiresAt': g['stamp'](grant['idleExp']),
             'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})

@@ -105,6 +105,7 @@
       sessions: [],
       targets: [],
       foremen: [],
+      foremenError: '',
       activeId: null,
       splitIds: null,
       tabs: new Map(),
@@ -127,13 +128,8 @@
 
   const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
 
-  function activeExternalNotice() {
-    const active = state.activeId ? state.sessions.find((s) => s.id === state.activeId) : null;
-    return active && active.external ? EXTERNAL_NOTICE : '';
-  }
-
   function showNotice(text) {
-    const msg = text || activeExternalNotice();
+    const msg = text || state.foremenError || '';
     setText(els.notice, msg);
     els.notice.hidden = !msg;
   }
@@ -323,6 +319,7 @@
     state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
     state.targets = Array.isArray(data.targets) ? data.targets : [];
     state.foremen = Array.isArray(data.foremen) ? data.foremen : [];
+    state.foremenError = typeof data.foremenError === 'string' ? data.foremenError : '';
     if (!state.unlocked) closeAllTabs();
     else if (state.splitIds && !state.splitIds.every((id) => state.sessions.some((s) => s.id === id))) {
       state.splitIds = null;
@@ -760,6 +757,7 @@
     state.sessions = [];
     state.targets = [];
     state.foremen = [];
+    state.foremenError = '';
     closeAllTabs();
     showNotice('');
     renderChrome();
@@ -792,6 +790,10 @@
     if (!state.sessions.some((s) => s.id === session.id)) state.sessions.push(session);
     setModalState(els.modalNew, false);
     await activateSession(session.id);
+    if (session.external && state.activeId === session.id) {
+      const entry = state.tabs.get(session.id);
+      if (entry && entry.status === 'connecting') showNotice(EXTERNAL_NOTICE);
+    }
   }
 
   function setRailSheetOpen(open) {
