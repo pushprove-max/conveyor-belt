@@ -612,9 +612,9 @@ test('multiline paste sends directly via adapter.paste() without a confirmation 
   }
 });
 
-// Bug it catches (#3709, D3): End session failed to POST /api/terms/kill or close the tab, Disconnect killed
-// the session, or ws close / 409 failed to update ownership/grant state to show Reconnect or Take control.
-test('End modal separates Disconnect from End session, and ws close updates banners for Reconnect or Take control', async () => {
+// Bug it catches (#3709, D3; #3731): End session failed to POST /api/terms/kill or close the tab, Disconnect killed
+// the session, ws close failed to show Reconnect or Unlock, or the removed takeover lockout banner reappeared.
+test('End modal separates Disconnect from End session, and ws close updates banners for Reconnect without takeover lockout', async () => {
   const sessions = [{ id: 's-e', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
   let ticketCalls = 0;
   let killBody = null;
@@ -624,14 +624,7 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     }
     if (url === '/api/terms/ticket' && opts.method === 'POST') {
       ticketCalls += 1;
-      const body = JSON.parse(opts.body);
-      if (ticketCalls === 2) {
-        assert.deepEqual(body, { sessionId: 's-e' });
-        return jsonResp({ code: 'already_attached', owner: 'owner' }, 409);
-      }
-      if (ticketCalls === 3) {
-        assert.deepEqual(body, { sessionId: 's-e', takeover: true });
-      }
+      assert.deepEqual(JSON.parse(opts.body), { sessionId: 's-e' });
       return jsonResp({ ticket: `tok-${ticketCalls}`, sessionId: 's-e', expiresIn: 15 });
     }
     if (url === '/api/terms/kill' && opts.method === 'POST') {
@@ -642,12 +635,14 @@ test('End modal separates Disconnect from End session, and ws close updates bann
   });
   try {
     const { doc, sockets, adapters } = page;
+    assert.equal(doc.getElementById('banner-takeover'), null);
+    assert.equal(doc.getElementById('btn-take-control'), null);
+
     doc.querySelector('#srail-list .sitem').click();
     await settle();
     await settle();
     sockets[0].open();
     assert.equal(doc.getElementById('banner-disc').hidden, true);
-    assert.equal(doc.getElementById('banner-takeover').hidden, true);
 
     // End modal -> Disconnect keeps tab open, does not call /api/terms/kill, shows Reconnect.
     doc.getElementById('btn-sbar-end').click();
@@ -660,31 +655,15 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     assert.equal(doc.getElementById('btn-reconnect').hidden, false);
     assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, true);
 
-    // Reconnect hits 409 already_attached -> shows Take control banner.
+    // Reconnect sends only { sessionId } and hides Disconnected banner on ws open.
     doc.getElementById('btn-reconnect').click();
-    await settle();
-    assert.equal(doc.getElementById('banner-disc').hidden, true);
-    assert.equal(doc.getElementById('banner-takeover').hidden, false);
-
-    // Take control sends takeover: true and hides banner on ws open.
-    doc.getElementById('btn-take-control').click();
     await settle();
     await settle();
     sockets[1].open();
-    assert.equal(doc.getElementById('banner-takeover').hidden, true);
-
-    // Server sends taken_over and closes WS -> end of ws close keeps Take control banner visible.
-    sockets[1].receive(JSON.stringify({ type: 'taken_over' }));
-    sockets[1].close(1000, 'taken over');
-    assert.equal(doc.getElementById('banner-takeover').hidden, false);
     assert.equal(doc.getElementById('banner-disc').hidden, true);
 
-    // Reconnect succeeds, then ws closes with 1008 (grant revoked) -> shows Unlock to reconnect.
-    doc.getElementById('btn-take-control').click();
-    await settle();
-    await settle();
-    sockets[2].open();
-    sockets[2].close(1008, 'terminal grant invalid');
+    // ws closes with 1008 (grant revoked) -> shows Unlock to reconnect.
+    sockets[1].close(1008, 'terminal grant invalid');
     assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
     assert.equal(doc.getElementById('banner-disc').hidden, false);
     assert.equal(doc.getElementById('btn-reconnect').hidden, true);
@@ -700,6 +679,60 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     assert.equal(adapters[0].disposed, true);
   } finally {
     page.close();
+  }
+});
+
+// Bug it catches (#3731): opening the same session in two windows locked one out with Take control, or closing one
+// window disconnected or stopped input in the other window.
+test('two /terminal windows attach concurrently to one session and closing one leaves the other live and writable', async () => {
+  const sessions = [{ id: 's-shared', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let ticketSeq = 0;
+  const makeFetch = () => (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      assert.deepEqual(JSON.parse(opts.body), { sessionId: 's-shared' });
+      ticketSeq += 1;
+      return jsonResp({ ticket: `tok-${ticketSeq}`, sessionId: 's-shared', expiresIn: 15 });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  };
+  const win1 = await bootPage('https://localhost:8443/terminal', makeFetch());
+  const win2 = await bootPage('https://localhost:8443/terminal', makeFetch());
+  try {
+    assert.equal(win1.doc.getElementById('banner-takeover'), null);
+    assert.equal(win2.doc.getElementById('banner-takeover'), null);
+    assert.equal(win1.doc.getElementById('btn-take-control'), null);
+    assert.equal(win2.doc.getElementById('btn-take-control'), null);
+
+    win1.doc.querySelector('#srail-list .sitem').click();
+    win2.doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    assert.equal(win1.sockets.length, 1);
+    assert.equal(win2.sockets.length, 1);
+    assert.notEqual(win1.sockets[0].protocols[1], win2.sockets[0].protocols[1]);
+    win1.sockets[0].open();
+    win2.sockets[0].open();
+
+    win1.adapters[0].emitInput('from-one\r');
+    win2.adapters[0].emitInput('from-two\r');
+    assert.deepEqual(JSON.parse(win1.sockets[0].sent.at(-1)), { type: 'userInput', data: 'from-one\r' });
+    assert.deepEqual(JSON.parse(win2.sockets[0].sent.at(-1)), { type: 'userInput', data: 'from-two\r' });
+
+    // Closing window 1 leaves window 2 connected, without Disconnected banner, and still writable.
+    win1.w.dispatchEvent(new win1.w.Event('pagehide'));
+    assert.equal(win1.sockets[0].readyState, 3);
+    assert.equal(win2.sockets[0].readyState, 1);
+    assert.equal(win2.doc.getElementById('banner-disc').hidden, true);
+    win2.adapters[0].emitInput('after-close\r');
+    assert.deepEqual(JSON.parse(win2.sockets[0].sent.at(-1)), { type: 'userInput', data: 'after-close\r' });
+    win2.sockets[0].receive(new TextEncoder().encode('OK_TWO').buffer);
+    assert.deepEqual(win2.adapters[0].writes, ['OK_TWO']);
+  } finally {
+    win1.close();
+    win2.close();
   }
 });
 

@@ -14,7 +14,7 @@ import time
 import urllib.parse
 
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
-TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId, takeover?}
+TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
@@ -202,7 +202,6 @@ def term_kill_session(session_id):
         run = term_tmux_run('kill-session', '-t', f'={session_id}')
     _term_check_tmux_rc(run, session_id, 'could not end terminal session')
     g['_term_drop_tickets_for_session'](session_id)
-    g['_term_clear_pending_writer'](session_id)
     return {'killed': True, 'sessionId': session_id}
 
 
@@ -555,17 +554,15 @@ class Terms:
                                {'Set-Cookie': clear_cookie, 'Cache-Control': 'no-store'})
 
     def terms_ticket(self, user):
-        """POST /api/terms/ticket {sessionId, takeover?}: issue a 15-second single-use opaque ticket bound to grant,
-        session, origin, and peer IP. Refuses a second writer with 409 already_attached unless takeover is true."""
+        """POST /api/terms/ticket {sessionId}: issue a 15-second single-use opaque ticket bound to grant,
+        session, origin, and peer IP."""
         g = globals()
         body = self._term_read_json(TERM_TICKET_BODY, 'term-ticket', user)
         if body is None:
             return None
         session_id = body.get('sessionId')
-        takeover = body.get('takeover', False)
-        if (not ({'sessionId'} <= set(body) <= {'sessionId', 'takeover'})
-                or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id))
-                or not isinstance(takeover, bool)):
+        if (set(body) != {'sessionId'}
+                or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id))):
             self._term_audit('term-ticket', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         req_kw = {
@@ -581,27 +578,14 @@ class Terms:
             self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
                              reason=_term_refusal_reason(e), sessionId=session_id)
             return self.reply(e.code, str(e))
-        if not takeover:
-            owner = g['_term_active_writer'](session_id)
-            if owner is not None:
-                self._term_audit('term-ticket', user, owner, result='refused', status=409,
-                                 reason='already_attached', sessionId=session_id)
-                return self.json_reply(409, {'code': 'already_attached', 'owner': owner},
-                                       {'Cache-Control': 'no-store'})
         try:
-            issued = g['term_issue_ticket'](cookies, session_id, takeover=takeover, **req_kw)
+            issued = g['term_issue_ticket'](cookies, session_id, **req_kw)
         except g['Refused'] as e:
             self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
                              reason=_term_refusal_reason(e), sessionId=session_id)
             return self.reply(e.code, str(e))
-        if takeover:
-            prior_owner = g['_term_request_takeover'](session_id, issued['user'], issued['ticketKey'])
-            if prior_owner is not None:
-                self._term_audit('term-takeover', user, issued['user'], result='ok',
-                                 mode=issued['mode'], sessionId=session_id, priorOwner=prior_owner)
-        more = {'takeover': True} if takeover else {}
         self._term_audit('term-ticket', user, issued['user'], result='ok',
-                         mode=issued['mode'], sessionId=session_id, **more)
+                         mode=issued['mode'], sessionId=session_id)
         return self.json_reply(200, {
             'ticket': issued['ticket'],
             'sessionId': issued['sessionId'],

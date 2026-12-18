@@ -386,34 +386,34 @@ async function run() {
       return;
     }
 
-    if (scenario === 'attachment_ownership_and_takeover') {
+    if (scenario === 'multi_window_concurrent_attach') {
       const { adapter } = await openFirstTab(page, sessionId);
+      assert.equal(doc.getElementById('banner-takeover'), null);
+      assert.equal(doc.getElementById('btn-take-control'), null);
       adapter.emitInput('echo "OWNER_"$(echo "ONE")\r');
       await adapter.waitForOutput('OWNER_ONE');
 
-      // Second window without takeover must receive 409 already_attached.
-      const refused = await rpc('second_ticket', { sessionId, takeover: false });
-      assert.equal(refused.status, 409);
-      assert.equal(JSON.parse(refused.body).code, 'already_attached');
-      assert.equal(doc.getElementById('banner-takeover').hidden, true);
+      // Second window receives a 200 ticket and attaches concurrently without disconnecting the first.
+      const second = await rpc('second_ticket', { sessionId });
+      assert.equal(second.status, 200);
+      const secondTicket = JSON.parse(second.body).ticket;
+      const ws2 = await rpc('ws_open', {
+        connId: 99,
+        url: `${page.w.location.origin.replace(/^https:/, 'wss:')}/ws/term/${encodeURIComponent(sessionId)}`,
+        protocols: ['conveyor-term-v1', `conveyor-ticket-${secondTicket}`],
+      });
+      assert.equal(ws2.status, 101);
+      await rpc('ws_send', { connId: 99, kind: 'text', data: JSON.stringify({ type: 'userInput', data: 'echo "WIN_"$(echo "TWO")\r' }) });
+      await adapter.waitForOutput('WIN_TWO');
+      assert.equal(sockets[0].readyState, 1, 'first window must stay open when second window attaches');
+      assert.equal(doc.getElementById('banner-disc').hidden, true);
 
-      // Second window with takeover displaces the first WebSocket and displays Take control banner.
-      const taken = await rpc('second_ticket', { sessionId, takeover: true });
-      assert.equal(taken.status, 200);
-      await waitForCondition(() => !doc.getElementById('banner-takeover').hidden, 'takeover banner');
-      assert.equal(doc.getElementById('banner-disc').hidden, true, 'takeover must not show generic disconnected banner');
-      assert.equal(doc.getElementById('btn-take-control').textContent, 'Take control');
-
-      // Clicking Take control calls POST /api/terms/ticket with takeover:true and reconnects cleanly.
-      const prevWsCount = sockets.length;
-      doc.getElementById('btn-take-control').click();
-      await waitForCondition(() => sockets.length > prevWsCount && sockets.at(-1).readyState === 1, 'reattach after take control');
+      // Closing the second window leaves the first window live and writable.
+      await rpc('ws_close', { connId: 99, code: 1000, reason: '' });
       await settle();
-      assert.equal(doc.getElementById('banner-takeover').hidden, true);
-      const ticketCall = calls.filter((c) => c.method === 'POST' && c.url === '/api/terms/ticket').at(-1);
-      assert.equal(JSON.parse(ticketCall.body).takeover, true);
-      adapter.emitInput('echo "OWNER_"$(echo "BACK")\r');
-      await adapter.waitForOutput('OWNER_BACK');
+      assert.equal(sockets[0].readyState, 1, 'first window must stay open when second window closes');
+      adapter.emitInput('echo "STILL_"$(echo "OPEN")\r');
+      await adapter.waitForOutput('STILL_OPEN');
       return;
     }
 

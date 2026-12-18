@@ -91,8 +91,9 @@ already runs in another terminal, the page displays a notice with takeover instr
 - **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
   process and deletes the tmux session.
 - If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
-- Only one window writes to a session at a time. A second window sees **Another window controls this terminal.** and
-  can select **Take control** to disconnect the first window and take ownership.
+- More than one window can attach to and type in the same session at the same time (up to the attachment limit in
+  [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
+  and writable.
 - Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas.
 
 ### Embedded Pulse side pane

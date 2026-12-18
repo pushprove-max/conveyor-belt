@@ -459,16 +459,7 @@
   }
 
   function handleWsMessage(entry, ev) {
-    if (typeof ev.data === 'string') {
-      let msg;
-      try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg && msg.type === 'taken_over') {
-        entry.status = 'taken-over';
-        showNotice('');
-        renderChrome();
-      }
-      return;
-    }
+    if (typeof ev.data === 'string') return;
     if (!entry.adapter || !ev.data) return;
     const bytes = window.ArrayBuffer.isView(ev.data)
       ? new window.Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
@@ -500,11 +491,7 @@
       entry.ws = null;
       if (state.unloading) return;
       if (ev && ev.code === 1008) state.unlocked = false;
-      if ((ev && ev.reason === 'taken over') || entry.status === 'taken-over') {
-        entry.status = 'taken-over';
-      } else {
-        entry.status = 'disconnected';
-      }
+      entry.status = 'disconnected';
       showNotice('');
       renderChrome();
     });
@@ -515,24 +502,17 @@
     });
   }
 
-  async function runConnectSession(entry, opts) {
-    const takeover = Boolean(opts && opts.takeover);
+  async function runConnectSession(entry) {
     entry.status = 'connecting';
     showNotice('');
     renderChrome();
     let ticketData;
     try {
-      const body = takeover ? { sessionId: entry.id, takeover: true } : { sessionId: entry.id };
-      ticketData = await postJson('/api/terms/ticket', body);
+      ticketData = await postJson('/api/terms/ticket', { sessionId: entry.id });
     } catch (err) {
       if (entry.disposed) return;
-      if (err && err.status === 409) {
-        entry.status = 'taken-over';
-        showNotice('');
-      } else {
-        entry.status = 'error';
-        showNotice(err && err.message ? err.message : 'Could not open terminal ticket.');
-      }
+      entry.status = 'error';
+      showNotice(err && err.message ? err.message : 'Could not open terminal ticket.');
       renderChrome();
       return;
     }
@@ -552,10 +532,10 @@
     attachWsEvents(entry, ws);
   }
 
-  function connectSession(entry, opts) {
+  function connectSession(entry) {
     if (entry.disposed || entry.ws) return Promise.resolve();
     if (entry.connectPromise) return entry.connectPromise;
-    const promise = runConnectSession(entry, opts).finally(() => {
+    const promise = runConnectSession(entry).finally(() => {
       if (entry.connectPromise === promise) entry.connectPromise = null;
     });
     entry.connectPromise = promise;
@@ -621,7 +601,7 @@
       if (!entry.disposed) renderChrome();
       return;
     }
-    if (entry.status === 'taken-over' || entry.status === 'disconnected') return;
+    if (entry.status === 'disconnected') return;
     await connectSession(entry);
     if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
     if (entry.ws && entry.ws.readyState === 1) {

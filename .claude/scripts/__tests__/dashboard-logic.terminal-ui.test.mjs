@@ -77,7 +77,7 @@ test('filterHistoryLines handles empty input, case-insensitive substrings, multi
   ]);
 });
 
-// Bug it catches (#3709): Disconnected/takeover banner state showed Reconnect while locked or wrong title.
+// Bug it catches (#3709): Disconnected banner state showed Reconnect while locked or wrong title.
 test('bannerKindForStatus and formatHistoryTitle match lock state and line limits', () => {
   const ui = loadUi();
   assert.deepEqual(ui.bannerKindForStatus('disconnected', true), {
@@ -89,11 +89,6 @@ test('bannerKindForStatus and formatHistoryTitle match lock state and line limit
     kind: 'disconnected',
     showReconnect: false,
     showUnlock: true,
-  });
-  assert.deepEqual(ui.bannerKindForStatus('taken-over', true), {
-    kind: 'takeover',
-    showReconnect: false,
-    showUnlock: false,
   });
   assert.equal(ui.bannerKindForStatus('connected', true), null);
   assert.equal(ui.formatHistoryTitle(2000), 'History · Last 2,000 lines');

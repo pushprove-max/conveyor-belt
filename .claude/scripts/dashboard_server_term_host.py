@@ -311,7 +311,7 @@ def term_create_host_shell(repo, owner):
 
 
 def term_host_kill_session(session_id):
-    """End a remote conveyor-term tmux session over isolated SSH and drop its tickets and pending writer."""
+    """End a remote conveyor-term tmux session over isolated SSH and drop its tickets."""
     g = globals()
     refuse = g['_term_refuse']
     raw_sid = term_strip_remote_session_id(session_id)
@@ -323,7 +323,6 @@ def term_host_kill_session(session_id):
         run = term_tmux_host_run(target, remote_sock, ['kill-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}')
     g['_term_drop_tickets_for_session'](session_id)
-    g['_term_clear_pending_writer'](session_id)
     return {'killed': True, 'sessionId': session_id}
 
 

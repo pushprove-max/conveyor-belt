@@ -6,7 +6,7 @@
 
   function dotClassForStatus(status) {
     if (status === 'connected') return 'dot dot-ok';
-    if (status === 'connecting' || status === 'taken-over') return 'dot dot-warn';
+    if (status === 'connecting') return 'dot dot-warn';
     if (status === 'error') return 'dot dot-bad';
     return 'dot dot-muted';
   }
@@ -14,7 +14,6 @@
   function statusLabel(status) {
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
-    if (status === 'taken-over') return 'Taken over';
     if (status === 'disconnected') return 'Disconnected';
     if (status === 'error') return 'Error';
     return 'Ready';

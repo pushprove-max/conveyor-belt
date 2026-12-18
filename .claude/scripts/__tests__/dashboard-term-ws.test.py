@@ -6,7 +6,7 @@
   MAX_TERM_ATTACHMENTS = 4 cap, userInput-only idle refresh, and attach child reaping leaving tmux alive.
 - 5-second exact grant recheck disconnecting on lock, logout, expiry, and MFA/enrollment change.
 - Read-only GET /api/terms/<id>/history plain-text capture (2000/10000 lines, alternateOn) behind pp_term.
-- Single-writer ownership per session (409 already_attached) and explicit takeover handoff (taken_over)."""
+- Concurrent multi-window attach to one session with independent close."""
 import http.client
 import json
 import os
@@ -294,9 +294,8 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self.assertEqual(st, 201, raw.decode('utf-8', 'replace'))
         return json.loads(raw)['id']
 
-    def _issue_ticket(self, jar, sid, *, takeover=False):
-        body = {'sessionId': sid, 'takeover': True} if takeover else {'sessionId': sid}
-        st, _, raw = self._post('/api/terms/ticket', body, jar)
+    def _issue_ticket(self, jar, sid):
+        st, _, raw = self._post('/api/terms/ticket', {'sessionId': sid}, jar)
         self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
         return json.loads(raw)['ticket']
 
@@ -592,20 +591,6 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             self.assertNotIn('HL_0001', blob)
             self.assertNotIn('HL_2099', blob)
 
-    def _assert_takeover_audit_clean(self, sid, tokens):
-        rows = _audit_rows()
-        self.assertTrue(any(r.get('action') == 'term-ticket' and r.get('status') == 409
-                            and r.get('reason') == 'already_attached' and r.get('sessionId') == sid for r in rows))
-        takeovers = [r for r in rows if r.get('action') == 'term-takeover']
-        self.assertEqual(len(takeovers), 1)
-        self.assertEqual((takeovers[0].get('result'), takeovers[0].get('sessionId'), takeovers[0].get('priorOwner')),
-                         ('ok', sid, 'max'))
-        self.assertTrue(any(r.get('action') == 'term-ws-close' and r.get('reason') == 'taken-over'
-                            and r.get('sessionId') == sid for r in rows))
-        for tok in tokens:
-            for r in rows:
-                self.assertNotIn(tok, json.dumps(r))
-
     def test_history_requires_pp_term_plain_text_limits_and_alternate_on(self):
         # Bug: history endpoint exposed without pp_term, accepting bad line counts, leaking ANSI escapes, truncating
         # 10000-line reads to 2000, misreporting alternateOn, extending idleExp, or injecting history into live WS.
@@ -665,87 +650,60 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self._post('/api/terms/lock', {}, jar)
         self.assertEqual(self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)[0], 403)
 
-    def _wait_taken_over(self, client, timeout=5.0):
-        saw_msg, close_ev, deadline = False, None, time.monotonic() + timeout
-        while time.monotonic() < deadline and (not saw_msg or close_ev is None):
-            ev = client.pop_event(timeout=1.0)
-            if isinstance(ev, ws_events.TextMessage) and json.loads(ev.data) == {'type': 'taken_over'}:
-                saw_msg = True
-            elif isinstance(ev, ws_events.CloseConnection):
-                close_ev = ev
-        self.assertTrue(saw_msg, 'prior socket did not receive taken_over control message')
-        self.assertIsNotNone(close_ev)
-        self.assertEqual(close_ev.code, 1000)
+    def _wait_attachments(self, want, timeout=3.0):
+        deadline = time.monotonic() + timeout
+        while True:
+            with ds.TERM_ATTACH_LOCK:
+                count = len(ds.TERM_ATTACHMENTS)
+            if count == want:
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f'timed out waiting for TERM_ATTACHMENTS == {want} (last={count})')
+            time.sleep(0.02)  # wait for server handler thread to release slot after reaping attach child
 
-    def test_single_writer_409_and_takeover_handoff(self):
-        # Bug: allowing two concurrent writers without takeover, disrupting active writer on 409, accepting non-bool
-        # takeover, failing to send taken_over + clean close on takeover, or failing to audit the handoff.
+    def test_multi_attach_concurrent_io_and_independent_close(self):
+        # Bug: single-writer lockout refusing a second tab on the same session, accepting removed takeover fields,
+        # or closing one WebSocket tearing down another attached window or the tmux session.
         jar, sid = self._setup_local_session()
-        for bad in ({'sessionId': sid, 'takeover': 'true'}, {'sessionId': sid, 'takeover': 1},
-                    {'sessionId': sid, 'takeover': True, 'extra': 1}):
+        for bad in ({'sessionId': sid, 'takeover': True}, {'sessionId': sid, 'takeover': False},
+                    {'sessionId': sid, 'extra': 1}):
             self.assertEqual(self._post('/api/terms/ticket', bad, jar)[0], 400)
 
-        t_stale, t1 = self._issue_ticket(jar, sid), self._issue_ticket(jar, sid)
+        t1, t2 = self._issue_ticket(jar, sid), self._issue_ticket(jar, sid)
         c1 = self._connect(sid, t1, jar)
-        self.assertEqual(c1.status, 101)
-        c1.send_json({'type': 'userInput', 'data': 'echo WRITER""_ONE\r'})
-        c1.wait_for_bytes(b'WRITER_ONE')
-
-        want_409 = {'code': 'already_attached', 'owner': 'max'}
-        for body in ({'sessionId': sid}, {'sessionId': sid, 'takeover': False}):
-            st, hdrs, raw = self._post('/api/terms/ticket', body, jar)
-            self.assertEqual((st, hdrs.get('Cache-Control'), json.loads(raw)), (409, 'no-store', want_409))
-        stale_ws = self._connect(sid, t_stale, jar)
-        self.assertEqual((stale_ws.status, json.loads(stale_ws.raw_body)), (409, want_409))
-
-        c1.send_json({'type': 'userInput', 'data': 'echo STILL""_ALIVE\r'})
-        c1.wait_for_bytes(b'STILL_ALIVE')
-
-        t2 = self._issue_ticket(jar, sid, takeover=True)
-        self._wait_taken_over(c1)
-        self.assertTrue(self._tmux_has(sid), 'takeover detach must leave tmux session alive')
-
-        st_pend, _, raw_pend = self._post('/api/terms/ticket', {'sessionId': sid}, jar)
-        self.assertEqual((st_pend, json.loads(raw_pend)), (409, want_409))
-
         c2 = self._connect(sid, t2, jar)
-        self.assertEqual(c2.status, 101)
-        c2.send_json({'type': 'userInput', 'data': 'echo NEW""_OWNER\r'})
-        c2.wait_for_bytes(b'NEW_OWNER')
+        self.assertEqual((c1.status, c2.status), (101, 101))
+        self._wait_tmux(sid, '#{session_attached}', lambda v: v == '2', why='two tmux clients attached')
+        with ds.TERM_ATTACH_LOCK:
+            self.assertEqual(len(ds.TERM_ATTACHMENTS), 2)
+
+        c1.send_json({'type': 'userInput', 'data': 'echo WIN""_ONE\r'})
+        c1.wait_for_bytes(b'WIN_ONE')
+        c2.wait_for_bytes(b'WIN_ONE')
+
+        c2.send_json({'type': 'userInput', 'data': 'echo WIN""_TWO\r'})
+        c1.wait_for_bytes(b'WIN_TWO')
+        c2.wait_for_bytes(b'WIN_TWO')
+
+        # Closing window 1 must leave window 2 attached, live, and writable.
+        c1.close()
+        self._wait_tmux(sid, '#{session_attached}', lambda v: v == '1', why='first client detached')
+        self._wait_attachments(1)
+        self.assertTrue(self._tmux_has(sid), 'closing one WS attachment must leave tmux session alive')
+
+        c2.send_json({'type': 'userInput', 'data': 'echo TWO""_SURVIVED\r'})
+        c2.wait_for_bytes(b'TWO_SURVIVED')
         c2.send_json({'type': 'resize', 'cols': 88, 'rows': 24})
         self._wait_tmux(sid, '#{pane_width} #{pane_height}', lambda v: v == '88 24', why='resize to 88x24')
-        self._assert_takeover_audit_clean(sid, (t_stale, t1, t2))
 
         c2.close()
-        deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline and ds._term_active_writer(sid) is not None:
-            time.sleep(0.05)  # wait for server socket close to release writer ownership
-        self.assertIsNone(ds._term_active_writer(sid))
-        c3 = self._connect(sid, self._issue_ticket(jar, sid), jar)
-        self.assertEqual(c3.status, 101)
-        c3.close()
-
-    def test_upgrade_takeover_audits_displaced_writer(self):
-        # Bug: takeover ticket issued while no writer held the session displaced a writer that attached before
-        # WebSocket upgrade without writing a term-takeover audit row.
-        jar, sid = self._setup_local_session()
-        t_a = self._issue_ticket(jar, sid, takeover=True)
-        t_b = self._issue_ticket(jar, sid)
-        c_b = self._connect(sid, t_b, jar)
-        self.assertEqual(c_b.status, 101)
-        c_b.send_json({'type': 'userInput', 'data': 'echo B""_ACTIVE\r'})
-        c_b.wait_for_bytes(b'B_ACTIVE')
-
-        c_a = self._connect(sid, t_a, jar)
-        self.assertEqual(c_a.status, 101)
-        self._wait_taken_over(c_b)
-        c_a.send_json({'type': 'userInput', 'data': 'echo A""_ACTIVE\r'})
-        c_a.wait_for_bytes(b'A_ACTIVE')
-
-        takeovers = [r for r in _audit_rows() if r.get('action') == 'term-takeover' and r.get('sessionId') == sid]
-        self.assertEqual(len(takeovers), 1)
-        self.assertEqual((takeovers[0].get('result'), takeovers[0].get('priorOwner')), ('ok', 'max'))
-        c_a.close()
+        self._wait_tmux(sid, '#{session_attached}', lambda v: v == '0', why='second client detached')
+        self._wait_attachments(0)
+        self.assertTrue(self._tmux_has(sid), 'closing all WS attachments must leave tmux session alive')
+        rows = _audit_rows()
+        for tok in (t1, t2):
+            for r in rows:
+                self.assertNotIn(tok, json.dumps(r))
 
 
 if __name__ == '__main__':

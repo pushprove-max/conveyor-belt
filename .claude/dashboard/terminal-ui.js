@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure rules and UI controllers for /terminal (#3709): searchable plain-text History overlay
-// with alternate_on notice, Send key chord menu, direct multiline paste, Disconnected /
-// Take control banners, and Disconnect vs End session confirmation modal.
+// with alternate_on notice, Send key chord menu, direct multiline paste, Disconnected
+// banner, and Disconnect vs End session confirmation modal.
 (() => {
   'use strict';
 
@@ -118,8 +118,6 @@
       bannerDisc: byId('banner-disc'),
       btnReconnect: byId('btn-reconnect'),
       btnUnlockReconnect: byId('btn-unlock-reconnect'),
-      bannerTakeover: byId('banner-takeover'),
-      btnTakeControl: byId('btn-take-control'),
       historyOv: byId('history-ov'),
       historyTitle: byId('history-title'),
       historySearch: byId('history-search'),
@@ -185,9 +183,6 @@
   }
 
   function bannerKindForStatus(status, unlocked) {
-    if (status === 'taken-over') {
-      return { kind: 'takeover', showReconnect: false, showUnlock: false };
-    }
     if (status === 'disconnected') {
       return { kind: 'disconnected', showReconnect: Boolean(unlocked), showUnlock: !unlocked };
     }
@@ -254,7 +249,6 @@
     const entry = activeEntryOf(ctx.state);
     const info = entry ? bannerKindForStatus(entry.status, ctx.state.unlocked) : null;
     ctx.els.bannerDisc.hidden = !(info && info.kind === 'disconnected');
-    ctx.els.bannerTakeover.hidden = !(info && info.kind === 'takeover');
     if (info && info.kind === 'disconnected') {
       ctx.els.btnReconnect.hidden = !info.showReconnect;
       ctx.els.btnUnlockReconnect.hidden = !info.showUnlock;
@@ -581,13 +575,9 @@
     els.endConfirm.addEventListener('click', () => handleEndConfirm(ctx));
     els.btnReconnect.addEventListener('click', () => {
       const entry = activeEntryOf(state);
-      if (entry) actions.connectSession(entry, { takeover: false });
+      if (entry) actions.connectSession(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
-    els.btnTakeControl.addEventListener('click', () => {
-      const entry = activeEntryOf(state);
-      if (entry) actions.connectSession(entry, { takeover: true });
-    });
   }
 
   function createTermUi(deps) {

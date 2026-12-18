@@ -49,136 +49,6 @@ TERM_PTY_EXEC = os.path.join(globals()['HERE'], 'conveyor_pty_exec.py')
 
 TERM_ATTACH_LOCK = threading.Lock()
 TERM_ATTACHMENTS = set()
-TERM_WRITERS = {}  # session_id -> active writer or pending takeover reservation (guarded by TERM_ATTACH_LOCK)
-
-
-def _term_writer_expired(entry, now=None):
-    t = time.monotonic() if now is None else now
-    return entry['kind'] == 'pending' and t >= entry['exp']
-
-
-def _term_wake_writer_locked(entry):
-    """Signal an active writer to detach with taken_over (caller holds TERM_ATTACH_LOCK)."""
-    entry['taken_over'].set()
-    wake_w = entry['wake_w']
-    if wake_w >= 0:
-        try:
-            os.write(wake_w, b'\x01')
-        except (BlockingIOError, OSError):
-            pass
-
-
-def _term_close_writer_pipes(writer):
-    """Close writer wakeup pipe fds safely so a concurrent takeover never writes to a recycled fd."""
-    if writer is None:
-        return
-    with TERM_ATTACH_LOCK:
-        wake_w = writer['wake_w']
-        writer['wake_w'] = -1
-        wake_r = writer['wake_r']
-        writer['wake_r'] = -1
-    for fd in (wake_w, wake_r):
-        if fd >= 0:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-
-
-def _term_active_writer(session_id):
-    """Return the owner username of the active writer or unexpired pending takeover for session_id, else None."""
-    with TERM_ATTACH_LOCK:
-        cur = TERM_WRITERS.get(session_id)
-        if cur is None:
-            return None
-        if _term_writer_expired(cur):
-            TERM_WRITERS.pop(session_id, None)
-            return None
-        return cur['owner']
-
-
-def _term_clear_pending_writer(session_id):
-    """Remove an unexpired pending takeover reservation when a session is killed."""
-    with TERM_ATTACH_LOCK:
-        cur = TERM_WRITERS.get(session_id)
-        if cur is not None and cur['kind'] == 'pending':
-            TERM_WRITERS.pop(session_id, None)
-
-
-def _term_request_takeover(session_id, owner, ticket_key):
-    """Replace any active writer or pending reservation with a takeover reservation for ticket_key and wake the
-    prior socket immediately. Returns the displaced owner username, or None if no writer held the session."""
-    with TERM_ATTACH_LOCK:
-        prior = TERM_WRITERS.get(session_id)
-        if prior is not None and _term_writer_expired(prior):
-            TERM_WRITERS.pop(session_id, None)
-            prior = None
-        if prior is None:
-            return None
-        prior_owner = prior['owner']
-        if prior['kind'] == 'active':
-            _term_wake_writer_locked(prior)
-        TERM_WRITERS[session_id] = {
-            'kind': 'pending',
-            'owner': owner,
-            'ticketKey': ticket_key,
-            'exp': time.monotonic() + globals()['TERM_TICKET_TTL'],
-        }
-        return prior_owner
-
-
-def _term_claim_writer(session_id, ticket_rec):
-    """Claim single-writer ownership for session_id. Returns (writer, None, displaced_owner) or (None, busy_owner, None)."""
-    wake_r, wake_w = os.pipe()
-    try:
-        os.set_blocking(wake_r, False)
-        os.set_blocking(wake_w, False)
-    except OSError:
-        os.close(wake_r)
-        os.close(wake_w)
-        raise
-    writer = {
-        'kind': 'active',
-        'session_id': session_id,
-        'owner': ticket_rec['user'],
-        'taken_over': threading.Event(),
-        'wake_r': wake_r,
-        'wake_w': wake_w,
-    }
-    busy_owner = None
-    displaced_owner = None
-    with TERM_ATTACH_LOCK:
-        cur = TERM_WRITERS.get(session_id)
-        if cur is not None and _term_writer_expired(cur):
-            TERM_WRITERS.pop(session_id, None)
-            cur = None
-        if cur is not None:
-            if cur['kind'] == 'active':
-                if ticket_rec.get('takeover'):
-                    _term_wake_writer_locked(cur)
-                    displaced_owner = cur['owner']
-                else:
-                    busy_owner = cur['owner']
-            elif cur['ticketKey'] != ticket_rec.get('ticketKey'):
-                if ticket_rec.get('takeover'):
-                    displaced_owner = cur['owner']
-                else:
-                    busy_owner = cur['owner']
-        if busy_owner is None:
-            TERM_WRITERS[session_id] = writer
-    if busy_owner is not None:
-        _term_close_writer_pipes(writer)
-        return None, busy_owner, None
-    return writer, None, displaced_owner
-
-
-def _term_release_writer(session_id, writer):
-    """Release TERM_WRITERS[session_id] only when it still points to writer (identity-checked)."""
-    if writer is None:
-        return
-    with TERM_ATTACH_LOCK:
-        if TERM_WRITERS.get(session_id) is writer:
-            del TERM_WRITERS[session_id]
 
 
 def _term_ws_subprotocols(headers):
@@ -390,7 +260,7 @@ class _TermWsPump:
     """Single-thread nonblocking SSLSocket + PTY DefaultSelector pump."""
 
     def __init__(self, sock, master_fd, ws, ws_events, ws_utils, *,
-                 cookies, peer_ip, host, server_port, origin, writer=None, session_id=None):
+                 cookies, peer_ip, host, server_port, origin):
         g = globals()
         self.sock = sock
         self.master_fd = master_fd
@@ -402,10 +272,6 @@ class _TermWsPump:
         self.host = host
         self.server_port = server_port
         self.origin = origin
-        self.writer = writer
-        self.session_id = session_id
-        self.taken_over = writer['taken_over'] if writer is not None else None
-        self.wake_r = writer['wake_r'] if writer is not None else -1
         self.chunk_size = g['TERM_WS_CHUNK_SIZE']
         self.high_water = g['TERM_WS_HIGH_WATER']
         self.low_water = g['TERM_WS_LOW_WATER']
@@ -434,7 +300,6 @@ class _TermWsPump:
         self.next_recheck = time.monotonic() + self.recheck_interval
         self.sock_mask = 0
         self.pty_mask = 0
-        self.wake_mask = 0
 
     def _grant_ok(self, *, user_input):
         return globals()['term_touch_grant'](
@@ -461,20 +326,6 @@ class _TermWsPump:
             self.pty_paused = False
             self.stall_since = None
 
-    def _release_writer(self):
-        if self.writer is not None:
-            globals()['_term_release_writer'](self.session_id, self.writer)
-
-    def _is_taken_over(self):
-        return self.taken_over is not None and self.taken_over.is_set()
-
-    def _begin_takeover_close(self):
-        if self.closing:
-            return
-        self._close_pty()
-        self._queue_event(self.ws_events.TextMessage(data='{"type":"taken_over"}'))
-        self._begin_close(1000, 'taken over', 'taken-over')
-
     def _begin_close(self, code, text, reason):
         if self.closing:
             return
@@ -482,7 +333,6 @@ class _TermWsPump:
         self.close_reason = reason
         self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
         self._close_pty()
-        self._release_writer()
         self._queue_event(self.ws_events.CloseConnection(code=code, reason=text))
 
     def _close_pty(self):
@@ -505,7 +355,7 @@ class _TermWsPump:
         self.pty_in.extend(raw)
 
     def _handle_control(self, text):
-        if self.closing or self._is_taken_over():
+        if self.closing:
             return
         kind, val = _term_parse_control_msg(text)
         if kind is None:
@@ -555,11 +405,10 @@ class _TermWsPump:
                     self.closing = True
                     self.close_reason = 'client-closed'
                     self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
-                    self._release_writer()
                     self._queue_event(ev.response())
             elif isinstance(ev, ev_mod.BytesMessage):
                 # Raw binary frames never refresh the 15 m idle timer.
-                if not self.closing and not self._is_taken_over():
+                if not self.closing:
                     self._queue_pty_input(ev.data)
             elif isinstance(ev, ev_mod.TextMessage):
                 self._handle_text_event(ev)
@@ -709,9 +558,6 @@ class _TermWsPump:
                 want_pty |= selectors.EVENT_WRITE
         self.pty_mask = self._update_fd(self.master_fd, self.pty_mask, want_pty, 'pty')
 
-        want_wake = selectors.EVENT_READ if (self.wake_r >= 0 and not self.closing) else 0
-        self.wake_mask = self._update_fd(self.wake_r, self.wake_mask, want_wake, 'wake')
-
     def _pending_ready(self):
         return (not self.sock_read_want_write and not self.sock_eof
                 and not self.closing and _term_ssl_pending(self.sock) > 0)
@@ -757,21 +603,12 @@ class _TermWsPump:
             self._flush_ws()
 
     def _pump_start(self, initial_bytes):
-        if self._is_taken_over():
-            self._begin_takeover_close()
-            self._opportunistic_flush()
-        elif initial_bytes:
+        if initial_bytes:
             self._feed_ws_bytes(initial_bytes)
             self._opportunistic_flush()
 
     def _dispatch_event(self, label, mask):
-        if label == 'wake':
-            try:
-                os.read(self.wake_r, 64)
-            except (BlockingIOError, OSError):
-                pass
-            self._begin_takeover_close()
-        elif label == 'sock':
+        if label == 'sock':
             self._dispatch_sock(mask)
         elif label == 'pty' and self.pty_open:
             self._dispatch_pty(mask)
@@ -780,8 +617,6 @@ class _TermWsPump:
         try:
             self._pump_start(initial_bytes)
             while True:
-                if not self.closing and self._is_taken_over():
-                    self._begin_takeover_close()
                 now = time.monotonic()
                 self._check_timers(now)
                 if self.closing and (not (self.ws_inflight or self.ws_out) or now >= self.close_deadline):
@@ -794,7 +629,7 @@ class _TermWsPump:
                     self._opportunistic_flush()
                     continue
                 self._sync_selector()
-                if not self.sock_mask and not self.pty_mask and not self.wake_mask:
+                if not self.sock_mask and not self.pty_mask:
                     break
                 for key, mask in self.sel.select(self._select_timeout()):
                     self._dispatch_event(key.data, mask)
@@ -912,10 +747,8 @@ def _term_ws_acquire_slot(handler, user, target, session_id):
         return cand_slot
 
 
-def _term_ws_cleanup(handler, user, ticket_rec, session_id, writer, master_fd, proc, slot, reason):
-    """Release writer ownership, wakeup pipes, PTY fd, attach child, and slot after an upgrade."""
-    _term_release_writer(session_id, writer)
-    _term_close_writer_pipes(writer)
+def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason):
+    """Release this WebSocket's PTY fd, attach child, and slot after an upgrade."""
     if master_fd >= 0:
         try:
             os.close(master_fd)
@@ -939,22 +772,12 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
 
     master_fd = -1
     proc = None
-    writer = None
     slot = None
     reason = 'error'
     try:
         ok, attach_argv = _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
         if not ok:
             return None
-        writer, busy_owner, displaced_owner = _term_claim_writer(session_id, ticket_rec)
-        if writer is None:
-            handler._term_audit('term-ws', user, busy_owner, result='refused', status=409,
-                                reason='already_attached', sessionId=session_id)
-            return handler.json_reply(409, {'code': 'already_attached', 'owner': busy_owner},
-                                      {'Cache-Control': 'no-store'})
-        if displaced_owner is not None:
-            handler._term_audit('term-takeover', user, ticket_rec['user'], result='ok',
-                                mode=ticket_rec['mode'], sessionId=session_id, priorOwner=displaced_owner)
         slot = _term_ws_acquire_slot(handler, user, ticket_rec['user'], session_id)
         if slot is None:
             return None
@@ -978,12 +801,10 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
                                 mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
             return None
 
-        if not writer['taken_over'].is_set():
-            master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv)
+        master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)
-        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes,
-                               writer=writer, session_id=session_id, **ctx)
+        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx)
         return None
     finally:
-        _term_ws_cleanup(handler, user, ticket_rec, session_id, writer, master_fd, proc, slot, reason)
+        _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason)
