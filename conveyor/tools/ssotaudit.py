@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>]
-[--max-groups <n>] [--max-bytes <n>] [--out <file>]: deterministic SSOT drift pre-scanner.
+[--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>]
+[--out <file>]: deterministic SSOT drift pre-scanner.
 
 Reads tracked regular files directly from Git blobs at a pinned commit SHA (`git ls-tree` /
 `git cat-file --batch`, skipping symlinks, non-regular entries, untracked files, vendored code,
-generated files, binary blobs, fixtures, and non-source docs) and emits one bounded, reproducible
-JSON candidate dossier (`<= 40` groups, `<= 128 KiB`) with stable pair identities and explicit
-coverage/truncation metadata. Uses Python 3 standard library only (with optional read-only
-`ast-grep` stdin refinement when available, never required)."""
+generated files, binary blobs, fixtures, and non-source docs) and emits either one bounded,
+reproducible JSON candidate dossier (`<= 40` groups, `<= 128 KiB`) or sequential bounded batch
+dossiers under `--batches-dir` with a summary manifest, stable pair identities, handled-group
+exclusion, and explicit coverage/truncation metadata. Uses Python 3 standard library only (with
+optional read-only `ast-grep` stdin refinement when available, never required)."""
 import argparse
 import json
 import os
@@ -29,6 +31,8 @@ from pylib.snapshot.facts import writeatomic
 VERSION = 1
 MAX_GROUPS = 40
 MAX_BYTES = ca.MAXBYTES
+MAX_BATCHES = 10
+MAX_BATCHES_CAP = 100
 MIN_BYTES = 256
 MAX_BLOB_BYTES = 524288
 
@@ -247,16 +251,40 @@ def _serialize(doc):
     return json.dumps(doc, separators=(',', ':'), sort_keys=True) + '\n'
 
 
-def cap_dossier(doc, all_candidates, max_groups, max_bytes):
+def _load_exclude_file(path):
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    if not isinstance(data, list) or any(not isinstance(x, str) for x in data):
+        raise ValueError(f'--exclude-file {path} must be a JSON array of pairId strings')
+    return frozenset(data)
+
+
+def filter_handled(candidates, exclude_ids):
+    """Drop candidate groups whose pairIds are all in exclude_ids; return (actionable, handled_count)."""
+    if not exclude_ids:
+        return list(candidates), 0
+    actionable, handled = [], 0
+    for cand in candidates:
+        pids = cand.get('pairIds') or ()
+        if pids and all(pid in exclude_ids for pid in pids):
+            handled += 1
+        else:
+            actionable.append(cand)
+    return actionable, handled
+
+
+def cap_dossier(doc, all_candidates, max_groups, max_bytes, total=None, handled_groups=0):
     """Apply <= max_groups and <= max_bytes caps and record honest coverage/truncation metadata."""
-    total = len(all_candidates)
-    group_capped = total > max_groups
+    actionable_total = len(all_candidates)
+    cand_total = actionable_total if total is None else total
+    group_capped = actionable_total > max_groups
     kept = list(all_candidates[:max_groups])
 
     def build(items, reason):
-        doc['candidateGroupsTotal'] = total
+        doc['candidateGroupsTotal'] = cand_total
+        doc['handledGroups'] = handled_groups
         doc['includedGroups'] = len(items)
-        doc['truncated'] = len(items) < total
+        doc['truncated'] = len(items) < actionable_total
         doc['truncationReason'] = reason
         doc['candidates'] = items
         return _serialize(doc)
@@ -271,7 +299,76 @@ def cap_dossier(doc, all_candidates, max_groups, max_bytes):
     return text
 
 
-def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES):
+def _pack_one_batch(base, actionable, item_sizes, start, bnum, max_groups, max_bytes):
+    """Pack one batch starting at start under max_groups and max_bytes; return (items, next_index, oversized)."""
+    cur, cur_bytes, i, oversized = [], 0, start, False
+    while i < len(actionable) and len(cur) < max_groups:
+        hdr_len = len(_serialize({**base, 'batch': bnum, 'includedGroups': len(cur) + 1, 'candidates': []}).encode('utf-8'))
+        added = item_sizes[i] + (1 if cur else 0)
+        if hdr_len + cur_bytes + added <= max_bytes:
+            cur.append(actionable[i])
+            cur_bytes += added
+            i += 1
+        elif cur:
+            break
+        else:
+            oversized = True
+            i += 1
+    return cur, i, oversized
+
+
+def partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir):
+    """Partition actionable candidate groups into sequential <= max_groups / <= max_bytes batch files."""
+    base = {
+        **doc,
+        'candidateGroupsTotal': total,
+        'handledGroups': handled_groups,
+        'truncated': False,
+        'truncationReason': None,
+        'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes},
+    }
+    empty_hdr = _serialize({**base, 'batch': 1, 'includedGroups': 0, 'candidates': []})
+    if len(empty_hdr.encode('utf-8')) > max_bytes:
+        raise ValueError(f'dossier header exceeds --max-bytes ({max_bytes}) with 0 candidates')
+    os.makedirs(batches_dir, exist_ok=True)
+    item_sizes = [len(json.dumps(c, separators=(',', ':'), sort_keys=True).encode('utf-8')) for c in actionable]
+    batch_files, included, i, oversized = [], 0, 0, False
+    while i < len(actionable) and len(batch_files) < max_batches:
+        bnum = len(batch_files) + 1
+        cur, i, saw_oversized = _pack_one_batch(base, actionable, item_sizes, i, bnum, max_groups, max_bytes)
+        oversized = oversized or saw_oversized
+        if not cur:
+            continue
+        btext = _serialize({**base, 'batch': bnum, 'includedGroups': len(cur), 'candidates': cur})
+        if len(btext.encode('utf-8')) > max_bytes:
+            raise ValueError(f'batch {bnum} exceeded --max-bytes ({max_bytes})')
+        bname = f'batch-{bnum:02d}.json'
+        bpath = os.path.join(batches_dir, bname)
+        if not writeatomic(bpath, btext):
+            raise ValueError(f'{bpath} could not be written')
+        batch_files.append(bname)
+        included += len(cur)
+    hit_max_batches = i < len(actionable)
+    reason = ('max_batches_and_max_bytes' if hit_max_batches and oversized
+              else 'max_batches' if hit_max_batches
+              else 'max_bytes' if oversized else None)
+    manifest = {
+        **doc,
+        'candidateGroupsTotal': total,
+        'handledGroups': handled_groups,
+        'includedGroups': included,
+        'batchCount': len(batch_files),
+        'batchFiles': batch_files,
+        'truncated': hit_max_batches or oversized,
+        'truncationReason': reason,
+        'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes, 'maxBatches': max_batches},
+    }
+    manifest.pop('candidates', None)
+    return _serialize(manifest)
+
+
+def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES,
+              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES):
     """Run deterministic SSOT drift pre-scan at pinned SHA and return compact JSON string."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
@@ -284,6 +381,8 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROU
                   + scan.detect_diverged_contracts(prepared, proj)
                   + scan.detect_wrapper_bypasses(prepared, spans_by_path, proj))
     candidates.sort(key=lambda c: (-c['score'], c['kind'], c['key'], c['id']))
+    total = len(candidates)
+    actionable, handled_groups = filter_handled(candidates, exclude_ids or frozenset())
     doc = {
         'version': VERSION,
         'project': proj,
@@ -291,14 +390,17 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROU
         'area': area,
         'scannedFiles': len(prepared),
         'skipped': skipped,
-        'candidateGroupsTotal': len(candidates),
+        'candidateGroupsTotal': total,
+        'handledGroups': handled_groups,
         'includedGroups': 0,
         'truncated': False,
         'truncationReason': None,
         'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes},
         'candidates': [],
     }
-    return cap_dossier(doc, candidates, max_groups, max_bytes)
+    if batches_dir is not None:
+        return partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir)
+    return cap_dossier(doc, actionable, max_groups, max_bytes, total=total, handled_groups=handled_groups)
 
 
 def _validate_args(p, a):
@@ -310,6 +412,12 @@ def _validate_args(p, a):
         p.error(f'--max-groups must be between 1 and {MAX_GROUPS}, got {a.max_groups}')
     if not (MIN_BYTES <= a.max_bytes <= MAX_BYTES):
         p.error(f'--max-bytes must be between {MIN_BYTES} and {MAX_BYTES}, got {a.max_bytes}')
+    if not (1 <= a.max_batches <= MAX_BATCHES_CAP):
+        p.error(f'--max-batches must be between 1 and {MAX_BATCHES_CAP}, got {a.max_batches}')
+    if a.batches_dir is not None and not a.batches_dir.strip():
+        p.error('--batches-dir must be a non-empty directory path')
+    if (a.check_judge or a.verify_finding) and (a.batches_dir is not None or a.exclude_file is not None):
+        p.error('--batches-dir and --exclude-file cannot be combined with --check-judge or --verify-finding')
 
 
 def main(argv=None):
@@ -320,6 +428,9 @@ def main(argv=None):
     p.add_argument('--area')
     p.add_argument('--max-groups', type=int, default=MAX_GROUPS)
     p.add_argument('--max-bytes', type=int, default=MAX_BYTES)
+    p.add_argument('--exclude-file')
+    p.add_argument('--batches-dir')
+    p.add_argument('--max-batches', type=int, default=MAX_BATCHES)
     p.add_argument('--out')
     p.add_argument('--check-judge', action='store_true')
     p.add_argument('--dossier')
@@ -341,7 +452,9 @@ def main(argv=None):
             text = gate.verify_finding(a.repo, a.sha, a.project, a.verify_finding,
                                        a.canonical_path, a.copy_path, a.area, a.max_groups, a.max_bytes)
         else:
-            text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes)
+            exclude_ids = _load_exclude_file(a.exclude_file) if a.exclude_file else None
+            text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes,
+                             exclude_ids=exclude_ids, batches_dir=a.batches_dir, max_batches=a.max_batches)
         if a.out:
             if not writeatomic(a.out, text):
                 raise ValueError(f'{a.out} could not be written')

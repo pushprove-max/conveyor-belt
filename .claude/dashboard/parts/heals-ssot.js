@@ -42,6 +42,8 @@
     max_groups: 'candidate group limit reached',
     max_bytes: 'dossier byte limit reached',
     max_groups_and_max_bytes: 'candidate group and dossier byte limits reached',
+    max_batches: 'wave limit reached',
+    max_batches_and_max_bytes: 'wave and dossier byte limits reached',
   };
   const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
 

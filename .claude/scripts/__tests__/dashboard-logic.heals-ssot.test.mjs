@@ -127,9 +127,10 @@ test('parseFileResult separates filed cards from error lines and detects queue w
   assert.equal(qWarn.queueWarn, true);
 });
 
-// Bug it catches (E3, #3691): runningSteps read previous audit coverage before pre-scan finished or omitted wave
-// progress, coverageNote repeated "Truncated coverage", leaked raw camelCase keys / "watermark" jargon, or broke
-// singular/plural labels, or applyLocal failed to clear optimistic overrides once the snapshot caught up.
+// Bug it catches (E1, E3, #3691): runningSteps read previous audit coverage before pre-scan finished or omitted wave
+// progress, coverageNote repeated "Truncated coverage", leaked raw camelCase keys, max_batches /
+// max_batches_and_max_bytes tokens, or "watermark" jargon, or broke singular/plural labels, or applyLocal failed
+// to clear optimistic overrides once the snapshot caught up.
 test('coverageNote, runningSteps, and applyLocal report plain truncation, wave progress, and prune confirmed overrides', () => {
   assert.equal(ssot.coverageNote(null), null);
   assert.equal(ssot.coverageNote({ truncated: false }), null);
@@ -165,6 +166,18 @@ test('coverageNote, runningSteps, and applyLocal report plain truncation, wave p
   assert.match(pluralMsg, /3 parse errors/);
   const noSkip = ssot.coverageNote({ scannedFiles: 12, candidateGroupsTotal: 8, includedGroups: 4, truncated: true, truncationReason: 'max_groups', skipped: {} });
   assert.doesNotMatch(noSkip, /Skipped:/);
+  const waveMsg = ssot.coverageNote({
+    scannedFiles: 80, candidateGroupsTotal: 450, includedGroups: 400,
+    truncated: true, truncationReason: 'max_batches', skipped: {},
+  });
+  assert.match(waveMsg, /\(wave limit reached\)/);
+  assert.doesNotMatch(waveMsg, /max_batches/);
+  const waveBytesMsg = ssot.coverageNote({
+    scannedFiles: 80, candidateGroupsTotal: 450, includedGroups: 380,
+    truncated: true, truncationReason: 'max_batches_and_max_bytes', skipped: {},
+  });
+  assert.match(waveBytesMsg, /\(wave and dossier byte limits reached\)/);
+  assert.doesNotMatch(waveBytesMsg, /max_batches_and_max_bytes/);
 
   assert.equal(ssot.runningSteps({ state: 'queued', coverage: null }).pct, 0.1);
   const preScan = ssot.runningSteps({ state: 'running', coverage: null });

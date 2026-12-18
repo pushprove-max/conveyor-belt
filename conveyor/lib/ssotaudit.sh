@@ -15,6 +15,7 @@ SSOTSUB=ssot
 SSOTSTORE=ssot/findings.json
 SSOTLOCK=ssot/findings.lock
 SSOTPAIRRX='^(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}$'
+SSOTHELD='IN("Dismissed", "Filed", "Landed", "Verified")'
 SSOTDOSSIERPIDS='[objects | .candidates | arrays // [] | .[] | objects | .pairIds | arrays // [] | .[] | strings] | unique'
 SSOTSTOREOK='if length == 1 then .[0] else null end | objects | select(.findings | type == "array") | select(.findings | all(.[]; type == "object" and (.pairId | type) == "string"))'
 SSOTEMPTY='{"version": 1, "watermarkSha": null, "lastScanId": null, "lastScanAt": null, "lastCoverage": null, "findings": []}'
@@ -70,17 +71,18 @@ ssotaudit() { # [--area <path>] [--model <cli>:<model>:<effort>]
   taask "$id"
 }
 
-# Extract coverage summary from a dossier file written by tools/ssotaudit.py.
+# Extract coverage summary from a dossier or batch manifest file written by tools/ssotaudit.py.
 ssotcov() { # <facts file>
-  jq -ce 'objects | {scannedFiles, skipped, candidateGroupsTotal, includedGroups, truncated, truncationReason}' "$1" 2>/dev/null
+  jq -ce 'objects | {scannedFiles, skipped, candidateGroupsTotal, handledGroups: (.handledGroups // 0), includedGroups, truncated, truncationReason}
+    + (if (.batchCount | type) == "number" then {batchCount} else {} end)' "$1" 2>/dev/null
 }
 
-# Finalize an ssot-audit record when ssotrun() completes or stops before tarun().
+# Finalize an ssot-audit record when ssotrun() or ssotwaves() completes or stops.
 ssotfinish() { # <record> <file prefix> <state> <why or null> <extra json>
   local w=null
   [ "$4" = null ] || w=$(jq -cn --arg r "$4" '$r[0:600]')
-  taput "$2.json" "$(jq -c --arg t "$(clock)" --arg s "$3" --argjson w "$w" --argjson hv "$5" \
-    '. + {end: $t, state: $s, verdict: null} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$1")"
+  taput "$2.json" "$(jq -c --arg t "$(clock)" --arg s "$3" --argjson w "$w" --slurpfile hv <(printf '%s' "$5") \
+    '$hv[0] as $hv | . + {end: $t, state: $s, verdict: null} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$1")"
 }
 
 # Build the bounded judge prompt from the filtered dossier and any held pairIds present in it.
@@ -93,38 +95,116 @@ ssotprompt() { # <sha> <area or null> <held map json> <filtered dossier json>
   printf '\nThe candidate dossier:\n%s\n' "$4"
 }
 
-# Background runner launched by tastart() off TALOCK. Writes PID first so taqueue() releases the queue lock, then runs
-# ssotaudit.py. Skips model execution with 0 spend when no actionable candidates remain; otherwise hands off to tarun().
+# Merge one wave's parsed findings, cards, and skipped items into the running multi-wave result, deduplicating by
+# pairId across waves. Reads both payloads via --slurpfile so large multi-wave runs never hit argv limits.
+ssotmerge() { # <merged json> <wave json> <wave number>
+  jq -cn --slurpfile m <(printf '%s' "$1") --slurpfile w <(printf '%s' "$2") --argjson b "$3" '
+    $m[0] as $acc | $w[0] as $cur
+    | ($acc.findings | map({key: .pairId, value: true}) | from_entries) as $seen
+    | [$cur.findings[] | select($seen[.pairId] == null)] as $newf
+    | [$cur.findings[] | select($seen[.pairId] != null) | {line: 0, why: "FINDING \(.pairId) duplicated an earlier wave (wave \($b))"}] as $dups
+    | ($newf | map({key: .pairId, value: true}) | from_entries) as $keep
+    | [$cur.cards[] | select($keep[.pairId])] as $newc
+    | {findings: ($acc.findings + $newf), cards: ($acc.cards + $newc), skipped: ($acc.skipped + $cur.skipped + $dups)}'
+}
+
+# Run multi-wave SSOT judge sessions sequentially in one read-only worktree under one run ID, updating batch/batches
+# progress on $f.json before each wave, checking stop/timeout between waves, gating each wave against its own batch
+# dossier, merging and sequentially numbering cards 1..M, and persisting once via ssotstore() only when all waves finish.
+ssotwaves() { # <the record> <worktree> <coverage json> <batches dir> <batch file>...
+  local r=$1 wt=$2 cov=$3 bdir=$4; shift 4
+  local id sha area cli model effort f lim=$TESTACTION_TIMEOUT acct t0=$EPOCHSECONDS state='done' why=null rc=0 rem i=0 bcount=$#
+  local bf bpath pids gone p wtxt wev wres merged='{"findings":[],"cards":[],"skipped":[]}' hv='{}' me=$BASHPID ssotwh=true
+  jqget "$r" id id commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }
+  f=$TESTACTS/$id
+  acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn
+  for bf in "$@"; do
+    i=$((i + 1))
+    if [ -n "$stopped" ]; then state=stopped; break; fi
+    rem=$((lim - (EPOCHSECONDS - t0)))
+    if [ "$rem" -le 0 ]; then state="timed out"; break; fi
+    r=$(jq -c --argjson b "$i" --argjson n "$bcount" '. + {batch: $b, batches: $n}' <<<"$r")
+    taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" \
+      || { state=failed; why="the record of the SSOT audit could not be updated for wave $i/$bcount"; break; }
+    bpath=$bdir/$bf wtxt=$bdir/wave-$i.txt wev=$bdir/wave-$i.events
+    pids=$(jq -c "$SSOTDOSSIERPIDS" "$bpath" 2>/dev/null) || pids='[]'
+    gone=$(ssotgone "$pids" 2>/dev/null) || gone='{}'
+    p=$(ssotprompt "$sha" "$area" "$gone" "$(cat "$bpath")")
+    : > "$wtxt"; : > "$wev"
+    { [ "$i" -eq 1 ] || printf '\n'; printf -- '--- SSOT audit wave %d/%d ---\n' "$i" "$bcount"; } >> "$f.txt"
+    tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.txt" "$wev" "$f.err" "$rem" "$wtxt"
+    [ ! -s "$wev" ] || cat "$wev" >> "$f.events"
+    if [ -n "$stopped" ]; then state=stopped; break
+    elif [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"; break
+    elif [ "$rc" != 0 ]; then
+      state=failed; why="wave $i/$bcount exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)"; break
+    fi
+    if ! wres=$(ssotparse "$wtxt" "$r" "$bpath"); then
+      if [ -n "$stopped" ]; then state=stopped; break; fi
+      state=failed; why="the text of SSOT audit wave $i/$bcount could not be read"; break
+    fi
+    if [ -n "$stopped" ]; then state=stopped; break; fi
+    merged=$(ssotmerge "$merged" "$wres" "$i") \
+      || { state=failed; why="the results of SSOT audit wave $i/$bcount could not be merged"; break; }
+  done
+  hv=$(jq -cn --argjson cov "$cov" '{findings: [], cards: [], skipped: [], coverage: $cov, modelSkipped: false, watermarkHeld: true}')
+  if [ "$state" = 'done' ] && [ -z "$stopped" ]; then
+    merged=$(jq -c '.cards |= (to_entries | map(.value + {n: (.key + 1)}))' <<<"$merged")
+    ssotstore "$r" "$merged" "$cov"; rc=$?
+    if [ "$rc" = 3 ] || [ -n "$stopped" ]; then
+      state=stopped
+    elif [ "$rc" != 0 ]; then
+      state=failed; why="the findings of the SSOT audit could not be kept in $TESTACTS/$SSOTSTORE"
+    else
+      hv=$(jq -cn --slurpfile m <(printf '%s' "$merged") --argjson cov "$cov" --argjson wh "$ssotwh" '$m[0] + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}')
+    fi
+  else
+    [ -z "$stopped" ] || state=stopped
+  fi
+  ssotfinish "$r" "$f" "$state" "$why" "$hv"
+  tadrop "$wt"
+  taqueue
+}
+
+# Background runner launched by tastart() off TALOCK. Writes PID first so taqueue() releases the queue lock, excludes
+# handled pairs before running ssotaudit.py into bounded batch dossiers, skips model execution with 0 spend when no
+# actionable candidates remain, delegates 1-batch runs to tarun(), and runs multi-batch waves via ssotwaves().
 ssotrun() { # <the record> <worktree>
-  local r=$1 wt=$2 id sha area tc f sdir sp='' rc=0 stopped='' out cov pids gone filtered kept=0 p hv me=$BASHPID ssotwh=false
+  local r=$1 wt=$2 id sha area tc f sdir bdir exfile sp='' rc=0 stopped='' out cov ex bfiles=() bcount=0 bf pids gone p hv me=$BASHPID ssotwh=false
   trap 'stopped=1' TERM
   jqget "$r" id id commit sha area area cli tc || return 1
-  f=$TESTACTS/$id sdir=$TESTACTS/$SSOTSUB
+  f=$TESTACTS/$id sdir=$TESTACTS/$SSOTSUB bdir=$sdir/$id.batches exfile=$sdir/$id.exclude
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || return 1
   : > "$f.txt"
   mkdir -p "$sdir" || { ssotfinish "$r" "$f" failed "the SSOT folder $sdir could not be made" '{}'; taqueue; return 0; }
   ssotland
-  local args=(--repo "$MAIN" --sha "$sha" --project "$REPO" --out "$sdir/$id.facts")
+  ex=$(ssothandled) \
+    || { ssotfinish "$r" "$f" failed "the SSOT findings store $TESTACTS/$SSOTSTORE does not read. Fix or remove that file, then run conveyor.sh testaction ssot-audit again" '{}'; taqueue; return 0; }
+  taput "$exfile" "$ex" \
+    || { rm -f "$exfile"; ssotfinish "$r" "$f" failed "the SSOT exclude list $exfile could not be written" '{}'; taqueue; return 0; }
+  local args=(--repo "$MAIN" --sha "$sha" --project "$REPO" --out "$sdir/$id.facts" --exclude-file "$exfile" --batches-dir "$bdir")
   [ "$area" = null ] || args+=(--area "$area")
   [ -z "${SSOT_MAX_GROUPS:-}" ] || args+=(--max-groups "$SSOT_MAX_GROUPS")
   [ -z "${SSOT_MAX_BYTES:-}" ] || args+=(--max-bytes "$SSOT_MAX_BYTES")
+  [ -z "${SSOT_MAX_BATCHES:-}" ] || args+=(--max-batches "$SSOT_MAX_BATCHES")
   python3 "$CODE/tools/ssotaudit.py" "${args[@]}" > "$f.scan.err" 2>&1 < /dev/null & sp=$!
   [ -n "$stopped" ] || { wait "$sp"; rc=$?; }
   if [ -n "$stopped" ]; then
-    trap '' TERM; taend "$sp"; wait "$sp" 2>/dev/null; rm -f "$f.scan.err"
+    trap '' TERM; taend "$sp"; wait "$sp" 2>/dev/null; rm -f "$f.scan.err" "$exfile"; rm -rf "$bdir"
     ssotfinish "$r" "$f" stopped null '{}'; taqueue; return 0
   fi
-  out=$(cat "$f.scan.err" 2>/dev/null); rm -f "$f.scan.err"
+  out=$(cat "$f.scan.err" 2>/dev/null); rm -f "$f.scan.err" "$exfile"
   if [ "$rc" != 0 ] || ! cov=$(ssotcov "$sdir/$id.facts"); then
+    rm -rf "$bdir"
     ssotfinish "$r" "$f" failed "the SSOT pre-scanner failed: ${out:0:300}" '{}'; taqueue; return 0
   fi
-  pids=$(jq -c "$SSOTDOSSIERPIDS" "$sdir/$id.facts" 2>/dev/null) \
-    || { ssotfinish "$r" "$f" failed "the SSOT dossier could not be read" '{}'; taqueue; return 0; }
-  gone=$(ssotgone "$pids" 2>/dev/null) || gone='{}'
-  filtered=$(jq -c --argjson g "$gone" '.candidates |= map(select((.pairIds | arrays // []) | map(strings) | any(.[]; $g[.] == null))) | .includedGroups = (.candidates | length)' "$sdir/$id.facts" 2>/dev/null) \
-    || { ssotfinish "$r" "$f" failed "the SSOT dossier could not be read" '{}'; taqueue; return 0; }
-  kept=$(jq -r '.candidates | length' <<<"$filtered" 2>/dev/null) || kept=0
-  if [ "$kept" = 0 ]; then
+  if ! jq -e '(.batchFiles | type) == "array" and all(.batchFiles[]; type == "string" and test("^batch-[0-9]+\\.json$"))' "$sdir/$id.facts" > /dev/null 2>&1; then
+    rm -rf "$bdir"
+    ssotfinish "$r" "$f" failed "the SSOT batch manifest could not be read" '{}'; taqueue; return 0
+  fi
+  mapfile -t bfiles < <(jq -r '.batchFiles[]' "$sdir/$id.facts")
+  bcount=${#bfiles[@]}
+  if [ "$bcount" = 0 ]; then
     printf 'No open SSOT drift candidates found at %s (0 model calls).\n' "${sha:0:12}" > "$f.txt"
     ssotstore "$r" '{"findings": [], "cards": [], "skipped": []}' "$cov"; rc=$?
     if [ "$rc" = 3 ] || [ -n "$stopped" ]; then
@@ -142,8 +222,22 @@ ssotrun() { # <the record> <worktree>
   if [ -n "$stopped" ]; then
     tadrop "$wt"; ssotfinish "$r" "$f" stopped null '{}'; taqueue; return 0
   fi
-  p=$(ssotprompt "$sha" "$area" "$gone" "$filtered")
-  tarun "$r" "$wt" "$p"
+  if [ "$bcount" = 1 ]; then
+    bf=$bdir/${bfiles[0]}
+    pids=$(jq -c "$SSOTDOSSIERPIDS" "$bf" 2>/dev/null) || pids='[]'
+    gone=$(ssotgone "$pids" 2>/dev/null) || gone='{}'
+    p=$(ssotprompt "$sha" "$area" "$gone" "$(cat "$bf")")
+    tarun "$r" "$wt" "$p"
+    return
+  fi
+  ssotwaves "$r" "$wt" "$cov" "$bdir" "${bfiles[@]}"
+}
+
+# JSON array of all handled pairIds (Dismissed, Filed, Landed or Verified) in $TESTACTS/ssot/findings.json
+# (`[]` when no store exists). Fails on unreadable store.
+ssothandled() {
+  [ -e "$TESTACTS/$SSOTSTORE" ] || { echo '[]'; return 0; }
+  jq -cse "$SSOTSTOREOK"' | [.findings[] | select(.status | '"$SSOTHELD"') | .pairId] | unique' "$TESTACTS/$SSOTSTORE" 2>/dev/null
 }
 
 # Held statuses ({<pairId>: <status>}) for the given pairIds JSON array (Dismissed, Filed, Landed or Verified) from
@@ -152,19 +246,31 @@ ssotrun() { # <the record> <worktree>
 ssotgone() { # <pairIds json array>
   [ -e "$TESTACTS/$SSOTSTORE" ] || { echo '{}'; return 0; }
   jq -cse --argjson ids "$1" "$SSOTSTOREOK"' | ($ids | arrays // [] | map(strings | {key: ., value: true}) | from_entries) as $want
-    | [.findings[] | select($want[.pairId] and (.status | IN("Dismissed", "Filed", "Landed", "Verified")))
+    | [.findings[] | select($want[.pairId] and (.status | '"$SSOTHELD"'))
       | {key: .pairId, value: .status}] | from_entries' "$TESTACTS/$SSOTSTORE" 2>/dev/null
 }
 
+# Resolve the single dossier file for run <id>: batch-01.json for a 1-batch manifest, else <id>.facts.
+ssotdossier() { # <id>
+  local facts=$TESTACTS/$SSOTSUB/$1.facts bf
+  bf=$(jq -r 'if (.batchFiles | type) == "array" and (.batchFiles | length) == 1 then .batchFiles[0] | strings else empty end' "$facts" 2>/dev/null)
+  if [[ -n $bf && $bf =~ ^batch-[0-9]+\.json$ ]]; then
+    printf '%s\n' "$TESTACTS/$SSOTSUB/$1.batches/$bf"
+  else
+    printf '%s\n' "$facts"
+  fi
+}
+
 # Run pinned-SHA quote, non-overlap, production-file, issueform() and psprivate() gates on judge output <text file>.
-ssotparse() { # <text file> <the record>
-  local id sha pids gone dis raw bad='{}' n ln pid title body sum why st
+ssotparse() { # <text file> <the record> [<dossier file>]
+  local id sha dossier pids gone dis raw bad='{}' n ln pid title body sum why st
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
   sha=$(jq -r '.commit | strings' <<<"$2") && [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || return 1
-  pids=$(jq -c "$SSOTDOSSIERPIDS" "$TESTACTS/$SSOTSUB/$id.facts" 2>/dev/null) || pids='[]'
+  dossier=${3:-$(ssotdossier "$id")}
+  pids=$(jq -c "$SSOTDOSSIERPIDS" "$dossier" 2>/dev/null) || pids='[]'
   gone=$(ssotgone "$pids" 2>/dev/null) || gone='{}'
   dis=$(jq -r 'to_entries | map(select(.value == "Dismissed") | .key) | join(",")' <<<"$gone" 2>/dev/null) || dis=''
-  raw=$(python3 "$CODE/tools/ssotaudit.py" --check-judge --repo "$MAIN" --sha "$sha" --dossier "$TESTACTS/$SSOTSUB/$id.facts" --text "$1" --dismissed "$dis" 2>/dev/null) || return 1
+  raw=$(python3 "$CODE/tools/ssotaudit.py" --check-judge --repo "$MAIN" --sha "$sha" --dossier "$dossier" --text "$1" --dismissed "$dis" 2>/dev/null) || return 1
   while IFS=$'\t' read -r n ln pid title body sum; do
     pid=$(jq -r . <<<"$pid") title=$(jq -r . <<<"$title") body=$(jq -r . <<<"$body") sum=$(jq -r . <<<"$sum")
     st=$(jq -r --arg p "$pid" '.[$p] // empty' <<<"$gone")
@@ -228,11 +334,12 @@ ssotstore() { # <the record> <proposals json> <coverage json>
         adv=$sha ssotwh=false
       fi
     fi
-    if new=$(jq -c --argjson p "$2" --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" '
-      .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov
+    if new=$(jq -c --slurpfile p <(printf '%s' "$2") --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" '
+      $p[0] as $prop
+      | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov
       | (if $w != "" then .watermarkSha = $w else . end)
-      | ($p.cards | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
-      | reduce ($p.findings | arrays // [])[] as $n (.;
+      | ($prop.cards | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
+      | reduce ($prop.findings | arrays // [])[] as $n (.;
           ($n + {area: (if $a == "" then null else $a end), scanId: $id, scanSha: $sha, card: ($cs[$n.pairId] // null), writtenAt: $t}) as $base
           | (.findings | map(.pairId) | index($n.pairId)) as $i
           | if $i == null then

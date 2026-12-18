@@ -466,7 +466,7 @@ def _ssot_cov(v):
     if not isinstance(v, dict) or not isnum(v.get("scannedFiles")):
         return None
     sk = v.get("skipped")
-    return {
+    out = {
         "scannedFiles": v["scannedFiles"],
         "skipped": {k: n for k, n in sk.items() if isinstance(k, str) and isnum(n)} if isinstance(sk, dict) else {},
         "candidateGroupsTotal": v["candidateGroupsTotal"] if isnum(v.get("candidateGroupsTotal")) else 0,
@@ -474,12 +474,21 @@ def _ssot_cov(v):
         "truncated": v.get("truncated") is True,
         "truncationReason": v["truncationReason"] if isinstance(v.get("truncationReason"), str) else None,
     }
+    for k in ("handledGroups", "batchCount"):
+        val = v.get(k)
+        if type(val) is int and val >= 0:
+            out[k] = val
+    return out
 
 
 def _ssot_run(r, acts):
     """Compact ssot-audit run summary for selfheals.ssot.run, including this run's own coverage (from the record,
     or for a running audit from $TESTACTS/ssot/<id>.facts once the pre-scanner writes it)."""
     out = {k: r.get(k) for k in SSOT_RUN_KEYS}
+    for k in ("batch", "batches"):
+        val = r.get(k)
+        if type(val) is int and val > 0:
+            out[k] = val
     rid = r.get("id")
     rcov = _ssot_cov(r.get("coverage"))
     if rcov is None and r.get("state") == "running" and isinstance(rid, str) and re.fullmatch("[0-9a-f]{12}", rid):

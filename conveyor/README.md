@@ -2021,19 +2021,23 @@ more. `dropStale` names open entries whose file is gone, whose quoted line is go
 file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
 
-**The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--out <file>]`
+**The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>] [--out <file>]`
 prints a deterministic JSON dossier of SSOT drift candidates at one commit, or writes it to `<file>` with `--out`. It
 reads only tracked regular source files from git blobs at `--sha` (default `HEAD`) in `--repo` (default `.`), never
 working-tree edits or untracked files. `--area <path>` limits the scan to one relative path in the checkout, and
-`--project <name>` sets the project name in candidate ids (default: the checkout's folder name). The scanner detects
+`--project <name>` sets the project name in candidate ids (default: the checkout's folder name). `--exclude-file <file>`
+reads a JSON array of handled pair ids and drops candidate groups whose pair ids are all handled before capping or
+batching, reporting the count in `handledGroups`. The scanner detects
 three kinds of drift: structurally similar helpers across files (`duplicate-helper`), repeated or diverged constants,
 enums and union types across production files (`diverged-contract`), and direct raw-primitive calls that bypass a local
 wrapper module (`wrapper-bypass`, optionally confirmed with `ast-grep`). Each group carries a stable `id` and `pairIds`
 built from project, kind, normalized key and sorted paths and symbols, so dismissals survive line shifts while a third
 copy adds a new pair id. Candidates rank diverged copies and production files first, capped at `--max-groups` (1 to 40,
-default 40) and `--max-bytes` (256 to 131072, default 128 KiB). `scannedFiles` counts only the files the detectors read,
-`skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
-`nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `includedGroups`, `truncated` and
+default 40) and `--max-bytes` (256 to 131072, default 128 KiB). With `--batches-dir <dir>`, actionable groups split into
+sequential bounded batch dossiers (`batch-01.json`, `batch-02.json`, ...) up to `--max-batches` (default 10), and the
+output is a summary manifest with `batchCount` and `batchFiles`. `scannedFiles` counts only the files the detectors
+read, `skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
+`nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `handledGroups`, `includedGroups`, `truncated` and
 `truncationReason` report any cut.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
@@ -3430,16 +3434,18 @@ line, or when the scan has no such pattern. When the store cannot be written, it
 
 `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
 audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
-`tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. When 0 open candidate groups remain (skipping
-`Dismissed`, `Filed`, `Landed` and `Verified` findings), the run ends `done` with `modelSkipped: true` and 0 model
-calls. Otherwise it opens a read-only worktree at the pinned commit
-and runs one judge pass that classifies `kind` (`Helper`, `Fact`, `State contract`, `Wrapper`, `UI primitive`),
-`condition` (`Diverged`, `Bypass`, `Exact copy`) and `fix` (`CONSOLIDATE` or `EXTRACT`, with optional `LINT-GUARD`).
-Before any finding enters `testactions/ssot/findings.json`, hard proof gates verify canonical and copy quotes
-byte-for-byte against pinned-commit git blobs, reject overlapping spans, require at least one production file, and run
-`issueform()` and `psprivate()`. Truncated runs and `--area` runs hold `watermarkSha`. Omitted findings stay `Open`,
-and unreviewed findings never enter card build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT
-audit and refuses any other action.
+`tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. It passes already handled pair ids (`Dismissed`,
+`Filed`, `Landed` and `Verified`) via `--exclude-file` and partitions remaining open candidate groups into bounded
+batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
+model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
+`batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,
+`State contract`, `Wrapper`, `UI primitive`), `condition` (`Diverged`, `Bypass`, `Exact copy`) and `fix` (`CONSOLIDATE`
+or `EXTRACT`, with optional `LINT-GUARD`). Before any finding enters `testactions/ssot/findings.json`, hard proof gates
+check each wave against its own batch dossier, verify canonical and copy quotes byte-for-byte against pinned-commit git
+blobs, reject overlapping spans, require at least one production file, run `issueform()` and `psprivate()`, deduplicate
+by pair id across waves, and number accepted cards `1..M`. Truncated, stopped, failed, timed-out and `--area` runs hold
+`watermarkSha` and do not persist partial waves. Omitted findings stay `Open`, and unreviewed findings never enter card
+build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit and refuses any other action.
 
 `conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
 audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and

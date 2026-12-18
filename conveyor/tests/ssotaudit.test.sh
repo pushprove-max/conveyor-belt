@@ -9,198 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
-
-# Shared fixture: commits two diverged production helper files (src/a.py, src/b.py) and prints the helper pairId.
-ssot_seed_dup() {
-  mkdir -p "$R/src"
-  cat > "$R/src/a.py" <<'EOF'
-def normalize_slug(raw_text, max_len):
-    cleaned = raw_text.strip().lower()
-    cleaned = cleaned.replace("_", "-")
-    cleaned = cleaned.replace(" ", "-")
-    while "--" in cleaned:
-        cleaned = cleaned.replace("--", "-")
-    return cleaned[:max_len].strip("-")
-EOF
-  cat > "$R/src/b.py" <<'EOF'
-def make_slug(value, limit):
-    out = value.strip().lower()
-    out = out.replace("_", "-")
-    out = out.replace(" ", "-")
-    while "--" in out:
-        out = out.replace("--", "-")
-    return out[:limit].rstrip("-")
-EOF
-  git -C "$R" add src && git -C "$R" commit -qm 'add duplicate slug helpers' || fail "seed duplicate helpers"
-  python3 "$SRC/tools/ssotaudit.py" --repo "$R" --sha HEAD --project "$(basename "$R")" \
-    | jq -r 'first(.candidates[] | select(.kind == "duplicate-helper") | .pairIds[0])'
-}
-
-# Build a valid FINDING + CARD block for src/a.py:1-7 and src/b.py:1-7.
-ssot_valid_block() {
-  local pid=$1
-  cat <<EOF
-FINDING: $pid
-KIND: Helper
-CONDITION: Diverged
-FIX: CONSOLIDATE, LINT-GUARD
-SUMMARY: Consolidate diverged slug normalization helpers into src/a.py
-CANONICAL: src/a.py:1-7 | normalize_slug
-CANONICAL QUOTE:
-$(sed -n '1,7p' "$R/src/a.py")
-END QUOTE
-COPY: src/b.py:1-7 | make_slug
-COPY QUOTE:
-$(sed -n '1,7p' "$R/src/b.py")
-END QUOTE
-END FINDING
-
-CARD: Consolidate slug normalization helpers
-FOR: $pid
-## Cause
-src/b.py duplicates normalize_slug from src/a.py with a diverged strip call.
-
-## Done when
-- src/b.py imports and calls normalize_slug from src/a.py.
-END CARD
-EOF
-}
-
-# Emit judge blocks that violate each proof gate (pinned-SHA mismatch, overlap, non-prod, bad kind, unknown pairId).
-ssot_bad_proofs() {
-  local pid=$1 pid_const=$2
-  cat <<EOF
-$(ssot_valid_block "$pid")
-
-FINDING: $pid_const
-KIND: Fact
-CONDITION: Diverged
-FIX: CONSOLIDATE
-SUMMARY: Uncommitted working tree quote must fail pinned-SHA check
-CANONICAL: src/a.py:8-8 | RETRY_WINDOW
-CANONICAL QUOTE:
-RETRY_WINDOW = 30
-END QUOTE
-COPY: src/b.py:8-8 | RETRY_WINDOW
-COPY QUOTE:
-RETRY_WINDOW = 999
-END QUOTE
-END FINDING
-
-CARD: Sync RETRY_WINDOW from working tree
-FOR: $pid_const
-## Done when
-- RETRY_WINDOW is defined in one file.
-END CARD
-
-FINDING: $pid_const
-KIND: Fact
-CONDITION: Diverged
-FIX: CONSOLIDATE
-SUMMARY: Overlapping spans in same file must fail
-CANONICAL: src/a.py:1-5 | normalize_slug
-CANONICAL QUOTE:
-$(sed -n '1,5p' "$R/src/a.py")
-END QUOTE
-COPY: src/a.py:4-7 | normalize_slug
-COPY QUOTE:
-$(sed -n '4,7p' "$R/src/a.py")
-END QUOTE
-END FINDING
-
-FINDING: $pid_const
-KIND: Helper
-CONDITION: Exact copy
-FIX: EXTRACT
-SUMMARY: Non-production test files only must fail production-file gate
-CANONICAL: tests/test_one.py:1-5 | helper_t
-CANONICAL QUOTE:
-$(sed -n '1,5p' "$R/tests/test_one.py")
-END QUOTE
-COPY: tests/test_two.py:1-5 | helper_u
-COPY QUOTE:
-$(sed -n '1,5p' "$R/tests/test_two.py")
-END QUOTE
-END FINDING
-
-FINDING: $pid_const
-KIND: BadKind
-CONDITION: Diverged
-FIX: CONSOLIDATE
-SUMMARY: Invalid kind must be refused
-CANONICAL: src/a.py:8-8 | RETRY_WINDOW
-CANONICAL QUOTE:
-RETRY_WINDOW = 30
-END QUOTE
-COPY: src/b.py:8-8 | RETRY_WINDOW
-COPY QUOTE:
-RETRY_WINDOW = 60
-END QUOTE
-END FINDING
-
-FINDING: duplicate-helper:0000000000000000
-KIND: Helper
-CONDITION: Diverged
-FIX: CONSOLIDATE
-SUMMARY: Unknown pairId not in dossier must fail
-CANONICAL: src/a.py:8-8 | RETRY_WINDOW
-CANONICAL QUOTE:
-RETRY_WINDOW = 30
-END QUOTE
-COPY: src/b.py:8-8 | RETRY_WINDOW
-COPY QUOTE:
-RETRY_WINDOW = 60
-END QUOTE
-END FINDING
-EOF
-}
-
-# Emit judge blocks failing issueform() (no Done-when) and psprivate() (private email).
-ssot_bad_form_priv() {
-  local pid=$1 pid_const=$2
-  cat <<EOF
-FINDING: $pid_const
-KIND: Fact
-CONDITION: Diverged
-FIX: CONSOLIDATE
-SUMMARY: Sync RETRY_WINDOW
-CANONICAL: src/a.py:8-8 | RETRY_WINDOW
-CANONICAL QUOTE:
-RETRY_WINDOW = 30
-END QUOTE
-COPY: src/b.py:8-8 | RETRY_WINDOW
-COPY QUOTE:
-RETRY_WINDOW = 60
-END QUOTE
-END FINDING
-
-CARD: Sync RETRY_WINDOW
-FOR: $pid_const
-Missing done when section.
-END CARD
-
-FINDING: $pid
-KIND: Helper
-CONDITION: Diverged
-FIX: CONSOLIDATE
-SUMMARY: Contact user@example.com to consolidate
-CANONICAL: src/a.py:1-7 | normalize_slug
-CANONICAL QUOTE:
-$(sed -n '1,7p' "$R/src/a.py")
-END QUOTE
-COPY: src/b.py:1-7 | make_slug
-COPY QUOTE:
-$(sed -n '1,7p' "$R/src/b.py")
-END QUOTE
-END FINDING
-
-CARD: Consolidate slug helpers
-FOR: $pid
-## Done when
-- Helpers share one source.
-END CARD
-EOF
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
 
 # Bug it catches: running ssotaudit.py while holding queue.lock (TALOCK) blocks `testaction ssot-audit` and other
 # actions until the scan ends, invoking a model call at 0 candidates, or polluting top-level $TESTACTS/*.json.
@@ -296,11 +105,11 @@ t_ssottruncated() {
   wait_until "[ \"\$(tarec $id1 .state)\" = done ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "scan1 not done"
   jq -e --arg s "$sha1" --arg p "$pid" '.watermarkSha == $s and any(.findings[]; .pairId == $p and .status == "Open")' "$ta/ssot/findings.json" > /dev/null \
     || fail "scan1 did not set watermark and persist Open finding: $(cat "$ta/ssot/findings.json")"
-  # Second commit + truncated run (SSOT_MAX_GROUPS=1) omitting the earlier finding.
+  # Second commit + truncated run (SSOT_MAX_GROUPS=1, SSOT_MAX_BATCHES=1) omitting the earlier finding.
   printf '# bump\n' >> "$R/src/a.py"
   git -C "$R" add src/a.py && git -C "$R" commit -qm 'bump commit' || fail "bump commit"
   : > "$STUB/ta-last"
-  id2=$(SSOT_MAX_GROUPS=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
+  id2=$(SSOT_MAX_GROUPS=1 SSOT_MAX_BATCHES=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
   # wait_until: background truncated scan completion is reported via action record state.
   wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "scan2 not done"
   jq -e '.coverage.truncated == true and .watermarkHeld == true' "$ta/$id2.json" > /dev/null \
@@ -546,4 +355,132 @@ t_ssotfileflags() {
   out=$(loop ssot-audit file "$id" --cards 3 --prio P0 --held 2>&1) || fail "file card 3 failed: $out"
   jq -e 'any(.cards[]; .title == "Consolidate C" and .held == true and (.labels | index("P0")) != null)' "$ta/cards.json" > /dev/null \
     || fail "card 3 --held --prio P0 not recorded in cards.json: $(cat "$ta/cards.json")"
+}
+
+# Bug it catches (#3690): truncating full-repo audits above SSOT_MAX_GROUPS instead of running sequential bounded
+# waves, failing to merge findings with sequential card numbers 1..M and advance watermarkSha, failing to exclude
+# handled pairs before batching on rerun, or advancing watermarkSha / persisting partial findings on stop between waves.
+t_ssotmultiwave() {
+  tasetup
+  local ta=$ST/testactions py p1 p2 p3 sha1 sha2 sha3 id1 id2 id3 id4 out
+  py=$(command -v python3)
+  mkdir -p "$R/src"
+  printf 'CONTRACT_ALPHA = 10\nCONTRACT_BETA = 20\nCONTRACT_GAMMA = 30\n' > "$R/src/a.py"
+  printf 'CONTRACT_ALPHA = 11\nCONTRACT_BETA = 22\nCONTRACT_GAMMA = 33\n' > "$R/src/b.py"
+  git -C "$R" add src && git -C "$R" commit -qm 'three diverged contracts' || fail "commit three contracts"
+  sha1=$(git -C "$R" rev-parse HEAD)
+  read -r p1 p2 p3 < <(python3 "$SRC/tools/ssotaudit.py" --repo "$R" --sha HEAD --project "$(basename "$R")" \
+    | jq -r '[.candidates[] | .pairIds[0]] | @tsv')
+  [ -n "$p1" ] && [ -n "$p2" ] && [ -n "$p3" ] || fail "missing 3 pairIds: $p1 / $p2 / $p3"
+  ssot_contract_block "$p1" 1 CONTRACT_ALPHA > "$T/$CASE/b1.txt"
+  ssot_contract_block "$p2" 2 CONTRACT_BETA > "$T/$CASE/b2.txt"
+  ssot_contract_block "$p3" 3 CONTRACT_GAMMA > "$T/$CASE/b3.txt"
+  # stub: multi-wave judge replies with findings for each pairId present in its wave dossier and supports a wave-2 barrier.
+  cat > "$STUB/claude" <<EOF
+#!/usr/bin/env bash
+. "$STUB/wait-poll"
+n=\$(wc -l < "$STUB/ta-args" 2>/dev/null || echo 0); n=\$((n + 1))
+printf 'wave-%d %s\n' "\$n" "\$*" >> "$STUB/ta-args"
+prompt=\$(cat); printf '%s' "\$prompt" > "$STUB/ta-prompt.\$n"
+if [ -e "$T/$CASE/hold-wave-2" ] && [ "\$n" = 2 ]; then
+  : > "$T/$CASE/in-wave-2"
+  wait_poll [ -e "$T/$CASE/wave-2-go" ]
+fi
+out=''
+[[ \$prompt != *"$p1"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b1.txt")"; }
+[[ \$prompt != *"$p2"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b2.txt")"; }
+[[ \$prompt != *"$p3"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b3.txt")"; }
+jq -cn --arg t "\$out" '{type: "assistant", message: {content: [{type: "text", text: \$t}]}}'
+echo '{"type":"result","is_error":false,"result":"end"}'
+EOF
+  chmod +x "$STUB/claude" || fail "multi-wave claude stub"
+  # 1. Full-repo audit with SSOT_MAX_GROUPS=2 over 3 groups runs 2 waves, merges 3 findings + cards 1..3, advances watermark.
+  id1=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id1 =~ ^[0-9a-f]{12}$ ]] || fail "scan1: $id1"
+  # wait_until: background multi-wave audit completion is reported via action record state.
+  wait_until "[ \"\$(tarec $id1 .state)\" = done ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "scan1 not done"
+  [ "$(wc -l < "$STUB/ta-args")" = 2 ] || fail "expected 2 judge waves: $(cat "$STUB/ta-args")"
+  jq -e '.coverage.truncated == false and .coverage.batchCount == 2 and .coverage.includedGroups == 3
+    and .watermarkHeld == false and .batch == 2 and .batches == 2
+    and (.findings | length) == 3 and (.cards | map(.n)) == [1, 2, 3]' "$ta/$id1.json" > /dev/null \
+    || fail "multi-wave record wrong: $(cat "$ta/$id1.json")"
+  jq -e --arg s "$sha1" --arg p1 "$p1" --arg p2 "$p2" --arg p3 "$p3" \
+    '.watermarkSha == $s and ([.findings[] | select(.status == "Open") | .pairId] | sort) == ([$p1, $p2, $p3] | sort)' \
+    "$ta/ssot/findings.json" > /dev/null || fail "multi-wave findings store wrong: $(cat "$ta/ssot/findings.json")"
+  [ "$(head -n 1 "$ta/$id1.txt")" = '--- SSOT audit wave 1/2 ---' ] \
+    || fail "wave 1 header should start run log without a leading blank line: $(head -n 3 "$ta/$id1.txt")"
+  awk '/^--- SSOT audit wave 2\/2 ---$/ { found = 1; if (prev != "") exit 1 } { prev = $0 } END { exit !found }' "$ta/$id1.txt" \
+    || fail "wave 2 header missing blank line before it: $(cat "$ta/$id1.txt")"
+  # 2. Dismiss p1 and rerun with SSOT_MAX_GROUPS=2: excluding handled pairs first lets the 2 open groups fit in 1 wave.
+  out=$(loop ssot-audit dismiss "$p1" --why "intentional alpha divergence" 2>&1) || fail "dismiss p1: $out"
+  printf '# bump2\n' >> "$R/src/a.py"
+  git -C "$R" add src/a.py && git -C "$R" commit -qm 'bump2' || fail "commit bump2"
+  sha2=$(git -C "$R" rev-parse HEAD)
+  rm -f "$STUB/ta-args"
+  id2=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
+  # wait_until: background rerun completion is reported via action record state.
+  wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "scan2 not done"
+  [ "$(wc -l < "$STUB/ta-args")" = 1 ] || fail "expected 1 judge wave after pre-exclusion: $(cat "$STUB/ta-args")"
+  jq -e '.coverage.handledGroups == 1 and .coverage.includedGroups == 2 and .coverage.batchCount == 1
+    and .coverage.truncated == false and .watermarkHeld == false' "$ta/$id2.json" > /dev/null \
+    || fail "pre-excluded rerun record wrong: $(cat "$ta/$id2.json")"
+  jq -e --arg s "$sha2" '.watermarkSha == $s' "$ta/ssot/findings.json" > /dev/null \
+    || fail "rerun did not advance watermark to sha2: $(cat "$ta/ssot/findings.json")"
+  # 3. Restore p1, stop cleanly via `ssot-audit stop` while held at wave 2 (live batch=2/batches=2): watermark stays sha2.
+  out=$(loop ssot-audit restore "$p1" 2>&1) || fail "restore p1: $out"
+  printf '# bump3\n' >> "$R/src/a.py"
+  git -C "$R" add src/a.py && git -C "$R" commit -qm 'bump3' || fail "commit bump3"
+  sha3=$(git -C "$R" rev-parse HEAD)
+  rm -f "$STUB/ta-args"; : > "$T/$CASE/hold-wave-2"
+  id3=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id3 =~ ^[0-9a-f]{12}$ ]] || fail "scan3: $id3"
+  # wait_until: wait for background multi-wave audit to reach wave 2 barrier before stopping.
+  wait_until "[ -e '$T/$CASE/in-wave-2' ]" "cat '$ta/$id3.json' '$ta/$id3.err'" || fail "scan3 did not reach wave 2"
+  jq -e '.state == "running" and .batch == 2 and .batches == 2' "$ta/$id3.json" > /dev/null \
+    || fail "live wave progress missing on record: $(cat "$ta/$id3.json")"
+  out=$(loop testaction ssot-audit stop "$id3" 2>&1) || fail "stop scan3: $out"
+  jq -e '.state == "stopped" and .watermarkHeld == true and .findings == []' "$ta/$id3.json" > /dev/null \
+    || fail "stopped multi-wave record wrong: $(cat "$ta/$id3.json")"
+  jq -e --arg s "$sha2" '.watermarkSha == $s' "$ta/ssot/findings.json" > /dev/null \
+    || fail "stopped multi-wave run advanced watermark: $(cat "$ta/ssot/findings.json")"
+  # 4. TERM arriving between wave 1 parse and wave 2 launch stops before wave 2 starts and never advances watermarkSha.
+  rm -f "$T/$CASE/hold-wave-2" "$STUB/ta-args"
+  cat > "$STUB/python3" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == */ssotaudit.py && " \$* " == *" --check-judge "* && ! -e "$T/$CASE/sent-term" ]]; then
+  : > "$T/$CASE/sent-term"
+  p=\$(jq -r '.pid // empty' "$ta/"*.json 2>/dev/null | head -n 1) # pipe: single running record pid
+  [ -z "\$p" ] || kill -TERM "\$p" 2>/dev/null
+fi
+exec "$py" "\$@"
+EOF
+  chmod +x "$STUB/python3" || fail "python3 stop-between-waves wrapper"
+  id4=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id4 =~ ^[0-9a-f]{12}$ ]] || fail "scan4: $id4"
+  # wait_until: background audit transitions to stopped once TERM is observed after wave 1 parse.
+  wait_until "[ \"\$(tarec $id4 .state)\" = stopped ]" "cat '$ta/$id4.json' '$ta/$id4.err'" || fail "scan4 did not stop between waves"
+  [ "$(wc -l < "$STUB/ta-args")" = 1 ] || fail "wave 2 ran despite stop between waves: $(cat "$STUB/ta-args")"
+  jq -e --arg s "$sha2" --arg bad "$sha3" '.watermarkSha == $s and .watermarkSha != $bad' "$ta/ssot/findings.json" > /dev/null \
+    || fail "between-wave stop advanced watermark: $(cat "$ta/ssot/findings.json")"
+}
+
+# Bug it catches (#3690, E2): ssotrun() silently ignoring a corrupt findings.json store or failing without naming a
+# recovery step that works on the default host file and pack.
+t_ssotbadstore() {
+  tasetup
+  local id1 id2 ta=$ST/testactions reason
+  mkdir -p "$ta/ssot"
+  printf '{"findings": []}{"findings": []}\n' > "$ta/ssot/findings.json" || fail "write corrupt store"
+  id1=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id1 =~ ^[0-9a-f]{12}$ ]] || fail "scan1: $id1"
+  # wait_until: background ssotrun transitions the action record to failed once ssothandled() rejects the store.
+  wait_until "[ \"\$(tarec $id1 .state)\" = failed ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "corrupt store did not fail audit"
+  reason=$(tarec "$id1" .reason)
+  [[ $reason == *"$ta/ssot/findings.json"* && $reason == *"Fix or remove that file, then run conveyor.sh testaction ssot-audit again"* ]] \
+    || fail "refusal did not name store path and recovery step: $reason"
+  [ ! -e "$ta/ssot/$id1.facts" ] && [ ! -e "$ta/ssot/$id1.batches" ] && [ ! -e "$ta/ssot/$id1.exclude" ] && [ ! -e "$STUB/ta-args" ] \
+    || fail "pre-scanner or model ran despite corrupt store: $(ls -la "$ta/ssot")"
+  # Following the named recovery step (removing the corrupt store and rerunning) succeeds on the default setup.
+  rm -f "$ta/ssot/findings.json" || fail "remove corrupt store"
+  id2=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
+  # wait_until: background ssotrun completion after recovery is reported via action record state.
+  wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "recovery scan did not end done"
+  jq -e '.modelSkipped == true and .watermarkHeld == false' "$ta/$id2.json" > /dev/null \
+    || fail "recovery scan record unexpected: $(cat "$ta/$id2.json")"
 }

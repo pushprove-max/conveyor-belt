@@ -686,10 +686,12 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
   `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
-  queue lock and starts one bounded read-only judge pass on open candidate groups (skipping dismissed, filed, landed
-  and verified findings). At 0 candidates it finishes with no model call. Verified findings pass pinned-commit quote,
-  non-overlap, production-file, `## Done when` and privacy checks and stay under `testactions/ssot/findings.json`.
-  Truncated runs hold the watermark. Unreviewed findings never go into card build prompts.
+  queue lock, drops candidate groups whose pairs are already dismissed, filed, landed or verified before batching, and
+  judges remaining open candidate groups across sequential bounded waves under one read-only run. At 0 open candidates
+  it finishes with no model call. Verified findings pass pinned-commit quote, non-overlap, production-file, `## Done
+  when` and privacy checks, merge with sequential card numbers across waves, and stay under
+  `testactions/ssot/findings.json`. Truncated, stopped or failed runs hold the watermark and do not store partial
+  waves. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
