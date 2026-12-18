@@ -136,7 +136,7 @@
   // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
   // is out at a time for a project (send()): the bar waits while another is out for the project on screen.
   function run(what, ns = []) {
-    if (S.busy || running()) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
+    if (S.busy || running()) { say(window.DASH_APP.waitLine.text); return Promise.resolve(false); }
     const { m: all } = listed(), repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
     B.running.add(repo);
     const one = (k) => {

@@ -315,20 +315,7 @@
     const n = tabLine(where);
     if (n) n.replaceChildren(undo ? S.ctx.undoLine(text, undo) : text);
   }
-  const wait = (repo = S.d && S.d.repo) => {
-    const same = S.said && S.said.where === S.from;
-    const u = same ? S.said.undo : null, was = same ? (S.said.waiting ? S.said.was : S.said.text) : '';
-    const prev = S.said;
-    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : repo);
-    if (S.said !== prev) Object.assign(S.said, { waiting: repo, was });
-    return Promise.resolve(false);
-  };
-  const clearWait = (repo) => {
-    if (!S.said || S.said.waiting !== repo || S.out.has(repo) || window.DASH_APP.control.out(repo)) return;
-    const { undo, was, where, repo: r } = S.said;
-    if (undo) say(was || '', undo, where, r);
-    else { S.said = null; const n = tabLine(where); if (n) n.replaceChildren(); }
-  };
+  const { wait, clearWait } = window.DASH_APP.waitLine(S, say, (where) => { const n = tabLine(where); if (n) n.replaceChildren(); });
   // Keeps an answered record for repo (the shown project or another, creating its S.kept entry if not yet opened in
   // this tab). When an answer has no time, records the snapshot's replaced keys in was so switching to repo before the
   // next snapshot keeps the answer.

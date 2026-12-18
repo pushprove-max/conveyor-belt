@@ -111,3 +111,32 @@ test('Board: Wait shown while a Rules change is Sending clears once Rules answer
   await settle();
   assert.doesNotMatch(note().textContent, /^Wait:/, 'Wait message must clear once Rules answers');
 });
+
+// Bug it catches: a Board change refused while a Rules change is Sending dropped the Undo from the previous Board
+// change, or replaced its Done text with Wait after a repeated click instead of bringing the Done line and Undo back.
+test('Board: Wait shown while a Rules change is Sending keeps the Undo from before and puts it back once Rules answers', async () => {
+  const d = full();
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  w.reply = record({ held: [76, 20] });
+  act(bcard(w, 20), 'hold').click(); await settle(); await settle();
+  const note = () => shown(w, 'board').querySelector('.board-note');
+  assert.match(note().textContent, /^Done\./, 'Hold Done line shown before Wait');
+  assert.ok(note().querySelector('[data-act="undo"]'), 'Hold Done line has Undo');
+  w.DASH_APP.control.sending(1, 'sample');
+  act(bcard(w, 22), 'up').click(); await settle();
+  assert.match(note().textContent, /^Wait: the build machine did not answer the last change yet\./, 'Board shows Wait while Rules change is out');
+  assert.ok(note().querySelector('[data-act="undo"]'), 'Undo from before stays on the Wait line');
+  // A second refused click while still waiting keeps the original Done text as `was`.
+  act(bcard(w, 22), 'up').click(); await settle();
+  w.DASH_APP.control.answered(null, 'sample', { ...d.panels.board.data.control, held: [76, 20], order: [22] }, T0 + 1000, false);
+  w.DASH_APP.control.sending(-1, 'sample');
+  await settle();
+  assert.doesNotMatch(note().textContent, /^Wait:/, 'Wait message clears once Rules answers');
+  assert.match(note().textContent, /^Done\./, 'Done text from before comes back after Wait clears');
+  const undoBtn = note().querySelector('[data-act="undo"]');
+  assert.ok(undoBtn, 'Undo button stays usable after Wait clears');
+  w.reply = record({ held: [76] });
+  undoBtn.click(); await settle(); await settle();
+  assert.deepEqual(w.posts.at(-1).body, { action: 'release', args: ['20'], repo: 'sample' }, 'restored Undo still sends the opposite change');
+});
