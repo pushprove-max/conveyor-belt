@@ -12,9 +12,10 @@ pass() {
   exit 0
 }
 input=$(cat)
-if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ]; then
+if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ] || [ "$event" = Stop ]; then
   jq -e --arg event "$event" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
-    ($event == "SessionStart" or .invocationNum == 0) and
+    ($event != "PreInvocation" or .invocationNum == 0 or
+      ((.invocationNum | type == "number" and floor == .) and .invocationNum > 0)) and
     ((.parentConversationId // "") == "") and
     ($root == "" or $root == .conversationId) and
     ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
@@ -56,7 +57,11 @@ hook=$(jq -c --arg event "$event" '
 export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 native_hook() {
-  bash "${here:?}/foreman.sh" native "$event" "${sid:?}" <<<"$hook"
+  if [ "${1:-}" = reactive ]; then
+    CONVEYOR_FOREMAN_REACTIVE=1 bash "${here:?}/foreman.sh" native "$event" "${sid:?}" <<<"$hook"
+  else
+    bash "${here:?}/foreman.sh" native "$event" "${sid:?}" <<<"$hook"
+  fi
 }
 case $event in
   SessionStart | PreInvocation)
@@ -101,8 +106,12 @@ with registry.with_suffix(".lock").open("a") as lock:
 PY
       fi
       same_process_holder && pass
-    else
+    elif jq -e '.invocationNum == 0' <<<"$input" >/dev/null; then
       action=words
+    else
+      foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
+      jq -cn --arg msg "$repair" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
+      exit 0
     fi
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
     ;;
@@ -167,8 +176,18 @@ PY
     pass
     ;;
   Stop)
-    jq -e '.continuationActive == false and .terminationReason == "NO_TOOL_CALL"' <<<"$input" >/dev/null || pass
-    foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
+    mode=$(jq -r '
+      select(.terminationReason == "NO_TOOL_CALL") |
+      if .continuationActive == false then "normal"
+      elif .continuationActive == true then "reactive"
+      else empty end
+    ' <<<"$input") || pass
+    [ -n "$mode" ] || pass
+    if [ "$mode" = reactive ]; then
+      foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
+    else
+      foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
+    fi
     jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;
   *) pass ;;
