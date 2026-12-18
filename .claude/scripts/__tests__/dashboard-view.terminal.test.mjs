@@ -548,9 +548,9 @@ test('failed 10,000-line History expansion keeps loaded 2,000 lines and allows r
   }
 });
 
-// Bug it catches (#3709, D2, E1): multiline paste skipped preview and ran immediately, Cancel leaked text over WS,
-// Send paste bypassed adapter.paste() bracketed paste, or single-line paste wrongly triggered the preview dialog.
-test('multiline paste opens preview with line count, Cancel sends nothing, and Send paste transmits text', async () => {
+// Bug it catches (#3732, D1): multiline paste opened a confirmation modal instead of sending directly,
+// bypassed adapter.paste() bracketed paste, or wrongly prevented single-line paste passthrough.
+test('multiline paste sends directly via adapter.paste() without a confirmation modal', async () => {
   const sessions = [{ id: 's-p', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
@@ -577,12 +577,13 @@ test('multiline paste opens preview with line count, Cancel sends nothing, and S
       return ev;
     };
 
-    // Single-line paste passes through without opening preview.
+    // Single-line paste passes through un-prevented so ghostty-web handles it directly.
     const single = firePaste('git status');
     assert.equal(single.defaultPrevented, false);
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.deepEqual(adapters[0].pasteCalls, []);
 
-    // Four-line paste opens preview, marks background inert, and Cancel sends nothing.
+    // Four-line paste routes straight through adapter.paste() with bracketed paste and no modal.
     const multiText = [
       'git status --short',
       'conveyor.sh foreman status api',
@@ -591,30 +592,19 @@ test('multiline paste opens preview with line count, Cancel sends nothing, and S
     ].join('\n');
     const multi = firePaste(multiText);
     assert.equal(multi.defaultPrevented, true);
-    assert.equal(doc.getElementById('modal-paste').hidden, false);
-    assert.equal(doc.getElementById('paste-title').textContent, 'Send 4 lines to Foreman · api?');
-    assert.equal(doc.getElementById('paste-preview').textContent, multiText);
-    assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), true);
-
-    doc.getElementById('paste-cancel').click();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
     assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), false);
-    assert.equal(sockets[0].sent.length, sentBefore);
-
-    // Re-paste and click "Send paste" -> routes through adapter.paste() so bracketed paste wraps the payload.
-    firePaste(multiText);
-    findButton(doc, 'Send paste').click();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, [multiText]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
       type: 'userInput',
       data: `\x1b[200~${multiText}\x1b[201~`,
     });
 
-    // When bracketed paste mode is off, adapter.paste() delivers the raw text.
+    // When bracketed paste mode is off, adapter.paste() delivers the raw text directly.
     adapters[0].bracketedPaste = false;
-    firePaste(multiText);
-    findButton(doc, 'Send paste').click();
+    const rawMulti = firePaste(multiText);
+    assert.equal(rawMulti.defaultPrevented, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
     assert.deepEqual(adapters[0].pasteCalls, [multiText, multiText]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 1]), { type: 'userInput', data: multiText });
   } finally {

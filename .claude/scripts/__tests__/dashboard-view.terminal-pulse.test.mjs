@@ -553,10 +553,9 @@ test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste 
     assert.equal(keyBtn('Ctrl').getAttribute('aria-pressed'), 'false');
     assert.equal(keyBtn('Ctrl').classList.contains('on'), false);
 
-    // Resolving the earlier clipboard read while the sheet is open must not paste or open the modal.
+    // Resolving the earlier clipboard read while the sheet is open must not paste.
     resolveClip('line1\nline2');
     await settle();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, []);
 
     // Tapping Esc, Ctrl+C, or Paste on the touch bar while the sheet is open sends nothing to the PTY.
@@ -569,15 +568,14 @@ test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste 
     await settle();
     assert.equal(userInputs().length, inputsBefore);
     assert.equal(readCalls, 1);
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, []);
 
-    // A paste event on #panes while the sheet is open does not open the multiline paste modal.
+    // A paste event on #panes while the sheet is open is ignored and sends nothing.
     const pasteEv = new w.Event('paste', { bubbles: true, cancelable: true });
     pasteEv.clipboardData = { getData: () => 'a\nb' };
     doc.getElementById('panes').dispatchEvent(pasteEv);
     assert.equal(pasteEv.defaultPrevented, false);
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, []);
 
     // Opening and closing a modal while the sheet stays open keeps #touch-bar inert and disabled.
     doc.getElementById('btn-new').click();

@@ -84,7 +84,7 @@ already runs in another terminal, the page displays a notice with takeover instr
   terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
   to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
-- Pasting text with line breaks opens **Send paste?** with a preview before anything runs.
+- Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
   keys and **Paste**.

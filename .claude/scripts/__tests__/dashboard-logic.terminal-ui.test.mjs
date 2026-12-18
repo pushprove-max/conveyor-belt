@@ -34,16 +34,14 @@ test('controlBytesForKey maps the 8 Send key chords and rejects unknown or proto
   assert.equal(ui.controlBytesForKey('__proto__'), null);
 });
 
-// Bug it catches (#3709): CR/CRLF pastes slipped past multiline guard or miscounted trailing newlines.
-test('splitPasteLines detects CR/LF/CRLF breaks and strips only one trailing empty line from count', () => {
+// Bug it catches (#3732): CR/CRLF/LF pastes slipped past multiline detection or altered raw text.
+test('splitPasteLines detects CR/LF/CRLF breaks and preserves raw paste text', () => {
   const ui = loadUi();
-  assert.deepEqual(ui.splitPasteLines(''), { text: '', lineCount: 0, isMultiline: false });
-  assert.deepEqual(ui.splitPasteLines('ls -la'), { text: 'ls -la', lineCount: 1, isMultiline: false });
-  assert.deepEqual(ui.splitPasteLines('a\r\nb\r\nc'), { text: 'a\r\nb\r\nc', lineCount: 3, isMultiline: true });
-  assert.deepEqual(ui.splitPasteLines('a\rb'), { text: 'a\rb', lineCount: 2, isMultiline: true });
-  assert.deepEqual(ui.splitPasteLines('echo hi\n'), { text: 'echo hi\n', lineCount: 1, isMultiline: true });
-  assert.equal(ui.pasteHeading(1, 'Foreman · api'), 'Send 1 line to Foreman · api?');
-  assert.equal(ui.pasteHeading(4, 'Foreman · api'), 'Send 4 lines to Foreman · api?');
+  assert.deepEqual(ui.splitPasteLines(''), { text: '', isMultiline: false });
+  assert.deepEqual(ui.splitPasteLines('ls -la'), { text: 'ls -la', isMultiline: false });
+  assert.deepEqual(ui.splitPasteLines('a\r\nb\r\nc'), { text: 'a\r\nb\r\nc', isMultiline: true });
+  assert.deepEqual(ui.splitPasteLines('a\rb'), { text: 'a\rb', isMultiline: true });
+  assert.deepEqual(ui.splitPasteLines('echo hi\n'), { text: 'echo hi\n', isMultiline: true });
   assert.equal(ui.endHeading('Foreman · api'), 'End Foreman · api?');
 });
 
