@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom tests for the async Ghostty terminal adapter (parts/ct-term.js, window.CT_TERM, #3707).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
+
+const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
+const ESC = '\u001b';
+// Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
+const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
+
+function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDims = { cols: 120, rows: 40 } } = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>');
+  const { window } = dom;
+  const doc = window.document;
+  let visState = visibility;
+  Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => visState });
+
+  const focusCalls = [];
+  window.DASH_FOCUS = {
+    focusQuiet(el) { focusCalls.push({ kind: 'quiet', el }); },
+    focusInto(el) { focusCalls.push({ kind: 'into', el }); },
+  };
+  vm.runInNewContext(SRC, { window, document: doc, URL });
+
+  const host = doc.getElementById('host');
+  const loadCalls = [];
+  const canceledFrames = [];
+  let nextFrameId = 10;
+  const ghostty = {
+    memory: { buffer: new ArrayBuffer(memBytes) },
+  };
+  const terms = [];
+  const fits = [];
+
+  class FakeTerminal {
+    constructor(opts) {
+      this.opts = opts;
+      this.opened = false;
+      this.disposed = false;
+      this.resizes = [];
+      this.writes = [];
+      this.writeCallbacks = [];
+      this.renderStarts = 0;
+      this.syncWrite = false;
+      this.writeReply = null;
+      this.queuedResponse = null;
+      this.dataListeners = new Set();
+      this.dataSubDisposed = false;
+      this.addons = [];
+      this.bareFocusCalls = 0;
+      this.animationFrameId = undefined;
+      this.scrollAnimationFrame = undefined;
+      this.wasmTerm = { readResponse: () => { const r = this.queuedResponse; this.queuedResponse = null; return r; } };
+      this.onData = (cb) => {
+        this.dataListeners.add(cb);
+        return { dispose: () => { this.dataSubDisposed = true; this.dataListeners.delete(cb); } };
+      };
+      this.emitData = (d) => { for (const cb of this.dataListeners) cb(d); };
+      terms.push(this);
+    }
+    open(el) {
+      this.opened = true;
+      this.element = el;
+      this.textarea = doc.createElement('textarea');
+      this.textarea.focus = () => { this.bareFocusCalls += 1; };
+      el.appendChild(this.textarea);
+      this.providerDisposes = 0;
+      this.detectorDisposed = false;
+      const mkProvider = (name) => ({ name, dispose: () => { this.providerDisposes += 1; } });
+      this.linkDetector = {
+        providers: [mkProvider('osc8'), mkProvider('url')],
+        dispose() {
+          this.disposed = true;
+          for (const p of this.providers) p.dispose();
+          this.providers.length = 0;
+        },
+      };
+      this.startRenderLoop();
+    }
+    startRenderLoop() {
+      this.renderStarts += 1;
+      this.animationFrameId = nextFrameId++;
+    }
+    write(chunk, cb) {
+      this.writes.push(chunk.slice());
+      if (this.writeReply !== null) this.emitData(this.writeReply);
+      this.processTerminalResponses();
+      if (this.syncWrite) {
+        if (cb) cb();
+      } else if (cb) {
+        this.writeCallbacks.push(cb);
+      }
+    }
+    processTerminalResponses() {
+      const r = this.wasmTerm.readResponse();
+      if (r) this.emitData(r);
+    }
+    paste(text) {
+      this.emitData(text);
+    }
+    resize(cols, rows) {
+      this.resizes.push({ cols, rows });
+    }
+    loadAddon(addon) {
+      this.addons.push(addon);
+      addon.activate(this);
+    }
+    dispose() {
+      this.disposed = true;
+    }
+  }
+
+  class FakeFitAddon {
+    constructor() { this.activated = false; this.disposed = false; fits.push(this); }
+    activate(t) { this.activated = Boolean(t); }
+    proposeDimensions() { return proposedDims; }
+    dispose() { this.disposed = true; }
+  }
+
+  const makeAdapter = (extra = {}) => window.CT_TERM.createTermAdapter({
+    win: window,
+    doc,
+    load: async (path) => { loadCalls.push(path); return ghostty; },
+    Terminal: FakeTerminal,
+    FitAddon: FakeFitAddon,
+    caf: (id) => canceledFrames.push(id),
+    encode: (s) => new TextEncoder().encode(s),
+    ...extra,
+  });
+
+  const setVisibility = (next) => {
+    visState = next;
+    doc.dispatchEvent(new window.Event('visibilitychange'));
+  };
+
+  return {
+    dom, window, doc, host, CT: window.CT_TERM, ghostty, terms, fits,
+    loadCalls, focusCalls, canceledFrames, makeAdapter, setVisibility,
+    cleanup: () => window.close(),
+  };
+}
+
+// Bug it catches: default ghostty-web init() fetches a data: URL blocked by connect-src 'self',
+// leaves auto-registered OSC 8/URL link providers active, or allows unbounded scrollback.
+test('mount loads explicit wasm URL, enforces 2000-line scrollback, and disables auto-links', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { terminalOptions: { scrollback: 50000, cursorBlink: true } });
+    const term = env.terms[0];
+    assert.deepEqual(env.loadCalls, ['/vendor/ghostty/ghostty-vt.wasm']);
+    assert.equal(term.opts.ghostty, env.ghostty);
+    assert.equal(term.opts.scrollback, 2000);
+    assert.equal(term.opts.cursorBlink, true);
+    assert.equal(term.linkDetector, null);
+    assert.equal(term.providerDisposes, 2, 'auto-registered OSC 8 and URL providers must be disposed');
+    assert.equal(term.opened, true);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: unclamped dimensions on mount(), resize(), or fit() trigger giant WASM allocations or 0-size crashes.
+test('mount, resize, and fit clamp dimensions and ignore non-finite resize values', async () => {
+  const env = makeEnv({ proposedDims: { cols: 900, rows: 0 } });
+  try {
+    const adapter = env.makeAdapter();
+    const initial = await adapter.mount(env.host, { cols: 0, rows: 999 });
+    assert.deepEqual(plain(initial), { cols: 2, rows: 200 });
+    assert.equal(env.terms[0].opts.cols, 2);
+    assert.equal(env.terms[0].opts.rows, 200);
+
+    assert.deepEqual(plain(adapter.resize(80.9, 24.7)), { cols: 80, rows: 24 });
+    assert.deepEqual(plain(adapter.resize(1000, -3)), { cols: 500, rows: 1 });
+    assert.deepEqual(plain(adapter.resize(Number.NaN, 30)), { cols: 500, rows: 1 });
+    assert.deepEqual(plain(adapter.fit()), { cols: 500, rows: 1 });
+    assert.deepEqual(env.terms[0].resizes, [
+      { cols: 80, rows: 24 },
+      { cols: 500, rows: 1 },
+      { cols: 500, rows: 1 },
+    ]);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: ghostty-vt.wasm has no WASM max_pages limit, so oversized memory or runtime growth must fail closed.
+test('enforces WASM memory max bound on mount and trips before flushing oversized runtime memory', async () => {
+  const env = makeEnv({ memBytes: 2048 });
+  try {
+    const tooBig = env.makeAdapter();
+    await assert.rejects(() => tooBig.mount(env.host, { maxMemoryBytes: 1024 }), /memory exceeded limit/i);
+
+    const badCap = env.makeAdapter();
+    await assert.rejects(() => badCap.mount(env.host, { maxMemoryBytes: 0 }), { name: 'TypeError', message: /positive finite/i });
+
+    const errors = [];
+    const bp = [];
+    const adapter = env.makeAdapter({ onError: (e) => errors.push(e), onBackpressure: (b) => bp.push(b) });
+    await adapter.mount(env.host, { maxMemoryBytes: 4096 });
+    const unguarded = env.makeAdapter();
+    await unguarded.mount(env.host, { maxMemoryBytes: 4096 });
+
+    env.ghostty.memory = { buffer: new ArrayBuffer(8192) };
+    const ok = adapter.write(new Uint8Array(256 * 1024));
+    assert.equal(ok, false, 'failed chunk trip stops the caller from sending more');
+    assert.deepEqual(bp, [true, false], 'failed chunk trip clears backpressure');
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /memory exceeded limit/i);
+    assert.equal(env.terms[0].writes.length, 0);
+    assert.equal(adapter.write(new Uint8Array(64)), false);
+
+    assert.throws(() => unguarded.write(new Uint8Array(64)), /memory exceeded limit/i);
+    assert.throws(() => unguarded.write(new Uint8Array(64)), /memory exceeded limit/i);
+    assert.equal(env.terms[1].writes.length, 0);
+    adapter.dispose();
+    unguarded.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: oversized single write() calls exceed 16 KiB, lose byte order, fire onDone early, or alias caller buffers.
+test('write chunks payloads at 16 KiB, copies input bytes, fires onDone once, and ignores duplicate chunk acks', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const src = new Uint8Array(40 * 1024);
+    for (let i = 0; i < src.length; i += 1) src[i] = i & 0xff;
+    const expected = src.slice();
+    let doneCount = 0;
+
+    adapter.write(src, () => { doneCount += 1; });
+    src.fill(0xaa); // Mutate caller buffer immediately after enqueueing.
+    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384]);
+    assert.equal(doneCount, 0);
+
+    const cb0 = term.writeCallbacks.shift();
+    cb0();
+    cb0(); // Duplicate ack must not double-decrement credit or advance twice.
+    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384, 16384]);
+    assert.equal(doneCount, 0);
+
+    term.writeCallbacks.shift()();
+    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384, 16384, 8192]);
+    assert.equal(doneCount, 0);
+
+    term.writeCallbacks.shift()();
+    assert.equal(doneCount, 1);
+    const got = new Uint8Array(expected.length);
+    let off = 0;
+    for (const c of term.writes) { got.set(c, off); off += c.byteLength; }
+    assert.deepEqual(got, expected);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: missing 256 KiB / 64 KiB hysteresis floods WebSocket backpressure or releases too early above 64 KiB.
+test('write enforces 256 KiB high / 64 KiB low credit backpressure hysteresis', async () => {
+  const env = makeEnv();
+  try {
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    let doneCount = 0;
+
+    assert.equal(adapter.write(new Uint8Array(256 * 1024), () => { doneCount += 1; }), false);
+    assert.deepEqual(bp, [true]);
+
+    // Drain 11 chunks (176 KiB): 80 KiB remains (> 64 KiB), so backpressure stays asserted.
+    for (let i = 0; i < 11; i += 1) term.writeCallbacks.shift()();
+    assert.deepEqual(bp, [true]);
+    assert.equal(doneCount, 0);
+
+    // 12th chunk drops remaining bytes to exactly 64 KiB, releasing backpressure once.
+    term.writeCallbacks.shift()();
+    assert.deepEqual(bp, [true, false]);
+
+    while (term.writeCallbacks.length > 0) term.writeCallbacks.shift()();
+    assert.equal(doneCount, 1);
+    assert.deepEqual(bp, [true, false]);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: synchronous write() callbacks cause recursive overflow or leave inWrite stuck true during onDone.
+test('write drains synchronous callbacks cleanly and normalizes empty, string, and ArrayBuffer inputs', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    term.syncWrite = true;
+    let emptyDone = 0;
+    let bigDone = 0;
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+
+    assert.equal(adapter.write('', () => { emptyDone += 1; }), true);
+    assert.equal(emptyDone, 1);
+    assert.equal(term.writes.length, 0);
+
+    assert.equal(adapter.write('hi'), true);
+    assert.equal(adapter.write(new Uint8Array([65, 66]).buffer), true);
+    assert.equal(adapter.write(new Uint8Array(40 * 1024), () => { bigDone += 1; term.emitData('x'); }), true);
+    assert.equal(bigDone, 1);
+    assert.deepEqual(inputs, ['x'], 'inWrite must be cleared before onDone runs');
+    assert.deepEqual(term.writes.map((c) => c.byteLength), [2, 2, 16384, 16384, 8192]);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: hidden tabs keep spinning Ghostty rAF and accumulate stalled write callbacks.
+test('hidden visibility pauses rAF and queues writes until visible; manual pause stays paused', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const startFrame = term.animationFrameId;
+    term.scrollAnimationFrame = 999;
+
+    env.setVisibility('hidden');
+    assert.deepEqual(env.canceledFrames, [startFrame, 999]);
+    assert.equal(term.animationFrameId, undefined);
+    assert.equal(term.scrollAnimationFrame, undefined);
+
+    adapter.write(new Uint8Array(32 * 1024));
+    assert.equal(term.writes.length, 0, 'no write chunks dispatched while hidden');
+
+    // Manual pause prevents automatic resume when visibility returns.
+    adapter.pause();
+    env.setVisibility('visible');
+    assert.equal(term.writes.length, 0);
+    assert.equal(term.renderStarts, 1);
+
+    adapter.resume();
+    assert.equal(term.renderStarts, 2);
+    assert.equal(term.writes.length, 1);
+    assert.equal(term.writes[0].byteLength, 16384);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: terminal-generated DA/CPR/DSR replies fired via onData refresh the 15m pp_term user-activity timer.
+test('routes terminal replies to onTermReply and keeps keyboard and paste input on onUserInput', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const inputs = [];
+    const replies = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    adapter.onTermReply((d) => replies.push(d));
+
+    // 1. Wrapped processTerminalResponses() reads wasmTerm.readResponse() and emits only onTermReply.
+    term.queuedResponse = `${ESC}[12;34R`;
+    adapter.write(`${ESC}[6n`);
+    term.writeCallbacks.shift()();
+    assert.deepEqual(replies, [`${ESC}[12;34R`]);
+    assert.deepEqual(inputs, []);
+
+    // 2. Synchronous onData fired during term.write() goes to onTermReply even for non-CSI text.
+    term.writeReply = `${ESC}[?62;1;2;6;22c`;
+    adapter.write(`${ESC}[c`);
+    term.writeReply = null;
+    term.writeCallbacks.shift()();
+    assert.deepEqual(replies, [`${ESC}[12;34R`, `${ESC}[?62;1;2;6;22c`]);
+    assert.deepEqual(inputs, []);
+
+    // 3. Direct onData DA1/DA2/CPR/DSR replies go to onTermReply only.
+    for (const seq of [`${ESC}[?1;2c`, `${ESC}[>0;0;0c`, `${ESC}[1;1R`, `${ESC}[0n`, `${ESC}[3n`, `${ESC}[1;1R${ESC}[?1;2c`]) {
+      term.emitData(seq);
+    }
+    assert.equal(replies.length, 8);
+    assert.deepEqual(inputs, []);
+
+    // 4. Genuine keyboard input, bracketed paste, and unbracketed paste stay on onUserInput.
+    term.emitData('a');
+    term.emitData('\r');
+    term.emitData(`${ESC}[A`);
+    term.emitData(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
+    term.paste(`${ESC}[1;1R`);
+    assert.deepEqual(inputs, ['a', '\r', `${ESC}[A`, `${ESC}[200~${ESC}[1;1R${ESC}[201~`, `${ESC}[1;1R`]);
+    assert.equal(replies.length, 8);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: bare focus() scrolls mobile viewports or dispose() leaks listeners, rAFs, and stale callbacks.
+test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames, and queued writes idempotently', async () => {
+  const env = makeEnv({ visibility: 'hidden' });
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    assert.equal(term.animationFrameId, undefined, 'mounting while hidden pauses immediately');
+
+    adapter.focus();
+    assert.equal(term.bareFocusCalls, 0);
+    assert.equal(env.focusCalls.length, 1);
+    assert.equal(env.focusCalls[0].kind, 'quiet');
+    assert.equal(env.focusCalls[0].el, term.textarea);
+
+    let staleDone = 0;
+    adapter.write(new Uint8Array(16 * 1024), () => { staleDone += 1; });
+    adapter.dispose();
+    adapter.dispose(); // idempotent
+
+    env.setVisibility('visible');
+    assert.equal(term.disposed, true);
+    assert.equal(term.dataSubDisposed, true);
+    assert.equal(env.fits[0].disposed, true);
+    assert.equal(staleDone, 0);
+    assert.equal(adapter.write(new Uint8Array(8)), false);
+  } finally {
+    env.cleanup();
+  }
+});
