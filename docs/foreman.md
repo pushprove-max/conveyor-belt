@@ -398,7 +398,7 @@ see only that project. It shows:
   the snapshot is behind the card records only when the snapshot is older than the limit the Health panel uses for
   **Old** ([Board](board.md)). Here the limit counts from the age at which Conveyor starts a new snapshot, not from
   the live feed's next read. A snapshot inside its normal build time is not called behind. When the status shows the
-  last snapshot because a new one failed, its age includes the time since the status last read it. When Conveyor
+  last snapshot because a new one failed, its age includes the time since `foreman status` or the Conveyor watcher last saved it. When Conveyor
   cannot read that age setting, the status says "the snapshot's age limit does not read". The limit is then the
   build time alone, and at least a minute, as on the Health panel.
 - when Conveyor cannot make a new snapshot, "the snapshot could not be made since <time>: <error>". The time is when
@@ -632,12 +632,13 @@ seconds again:
   next stop too.
   While the belt is paused (`control pause`), nothing is on the belt, and released issues or cards wait only on the
   pause, the idle line says "paused: <n> released card(s) wait" in place of "Conveyor is idle: nothing in flight and
-  nothing to pick". `foreman status` shows the same line. This line wakes the Foreman also after an idle wake, and
+  nothing to pick". `foreman status` shows that line without the released-but-held note below. This line wakes the Foreman also after an idle wake, and
   again when the count changes. It is checked again in the same way as the idle line: if the belt runs again, or the
   count is not the same, the Foreman does not get the old line.
-  When a split part is still held after you released its issue (see `released but held` below), the idle line says
+  When a split part is still held after you released its issue (see `released but held` below), the wake's idle line says
   "Conveyor is idle, but <n> released card(s) are held: <card ids>" in place of "nothing to pick". While the belt is
-  paused, the paused line ends ", and <n> released card(s) are held: <card ids>". A part filed as a
+  paused, the wake's paused line ends ", and <n> released card(s) are held: <card ids>". `foreman status` leaves that
+  note off both lines (showing the plain idle or paused line) and lists those parts on its `<project> released but held:` line instead. A part filed as a
   GitHub issue is named as `#M`. A part held for its own reason (a change that waits for your yes, a wait on another
   card, or your hold on that card after the release) is not counted. When only such parts are held, the idle line does
   not change. This line wakes the Foreman also after an idle wake, and again when the cards it names change.
@@ -800,8 +801,10 @@ these forms:
 - `- none: this part draws no data`, as the only bullet.
 
 If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
-form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This is the
-last check of each body. It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
+form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This check
+runs after the Controls check. In `conveyor.sh planissues` (`conveyor.sh plan preflight` and `conveyor.sh plan file`),
+the `Labels:`, `Benefit:` or `Guards:`, privacy, plugin-issue and `Depends on:` checks still run after it on each body.
+It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
 that it files: `conveyor.sh parts <parent> --new`, `conveyor.sh plan preflight`, `conveyor.sh plan file` and a card.
 A body with no `Mockup lines:` line and no `## Controls` section does not get this check.
 
@@ -842,9 +845,12 @@ When the host file sets `ssh`, the checkout is on the build machine. Then `forem
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
 `conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. If you file with
 `gh issue create -R owner/name`, give `check-issue` the same `-R` or `--repo` option. It checks the writers in that
-project's checkout. Without the option, it uses your checkout's repository. When the build machine does not answer, the issue
-is refused. This is also true when the hook cannot find the record of the issue's repository because a record's
-checkout is on the build machine. File it again when the machine answers, or name the writer as `#<issue number>`.
+project's checkout. Without the option, it uses your checkout's repository. When the build machine does not answer, the
+Data check refuses a `<file>:<function>` writer. Try again when the machine answers, or in `check-issue` name the writer
+as `#<issue number>` if the project's record is already known (`gh issue create` still needs the build machine to hold
+new issues). When the hook or `check-issue -R` cannot find the record of the issue's repository because a record's
+checkout is on the build machine, it refuses before the Data check runs. Naming the writer as `#<issue number>` does not
+clear that refusal, so try again when the build machine answers.
 
 A refusal shows each issue link in a bullet with a `#` before the issue number, for example
 `/issues/#7`.
@@ -987,8 +993,9 @@ the hash on the last `Plan:` line outside code blocks. The builder and reviewer 
 If the copy has changed or Conveyor cannot copy it, the card stops. Older issues with no saved plan still run.
 
 Each issue of a plan gets the last priority label. It does not get the type label that `labels.type` in the pack sets
-(such as `bug`), because the issues of a plan are usually features. Its area label is the area of the first file the
-body names, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
+(such as `bug`), because the issues of a plan are usually features. When the pack sets `labels.areaPaths`, its area
+label comes from the first file the body names, else the first word of the title that is a path, else
+`labels.areaPaths.other`, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
 block, for example `Labels: bug, area:engine`. The line holds the type label, one label that starts with
 `labels.areaPrefix`, or both, with a comma between them. The issue gets the type label only when the line names it,
 and gets the area label the line names. Any other `Labels:` line, or a second one in the same body, stops the command
@@ -1072,8 +1079,8 @@ A split part that is still held after you released its issue is named too, as `n
 hold <card id>` or `control hold M`), or asks you a question that names the card. A question names `#M` with its
 project, as `alpha #M`, or with its repository, as `example/alpha#M`: a bare `#M` can be an issue of another project.
 A part held for its own reason is not named: it waits for your yes to a visible change, it waits on another card or
-issue (a part that `control force` lets past that wait does not count), or you held it after the release. To find a
-wait, the check makes a new snapshot when the turn ends, so it sees the same wait as the pick. The check allows
+issue, or you held it after the release. A wait that `control force` lets a part past does not count, so the hook still
+names that part. To find a wait, the check makes a new snapshot when the turn ends, so it sees the same wait as the pick. The check allows
 three minutes for the snapshot, or longer if you set `ASK_LIMIT` above 180 seconds. If the snapshot fails or runs
 out of time, the Foreman names the part.
 An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
