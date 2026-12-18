@@ -127,6 +127,56 @@ test('parseFileResult separates filed cards from error lines and detects queue w
   assert.equal(qWarn.queueWarn, true);
 });
 
+// Bug it catches (#3694): multi-select ssot-file args omitted --batch for 2+ cards or sent --batch for 1 card, or
+// parseFileResult failed to parse Batch <k> (cards <n1,n2,...>): <ref> lines (including partial batch failures) or
+// accepted malformed batch lines.
+test('buildFileArgs and parseFileResult handle --batch mode and Batch output lines', () => {
+  const e1 = { cardN: 1, origTitle: 'T1', origBody: 'B1', title: 'T1', body: 'B1' };
+  const e2 = { cardN: 2, origTitle: 'T2', origBody: 'B2', title: 'T2', body: 'B2' };
+  const multi = ssot.buildFileArgs(RUN, [e1, e2], { prio: 'P1', mode: 'held', batch: true });
+  assert.equal(multi.ok, true);
+  assert.deepEqual(plain(multi.args), [RUN, '--cards', '1,2', '--batch', '--prio', 'P1', '--held']);
+
+  const single = ssot.buildFileArgs(RUN, [e1], { prio: 'P1', mode: 'held', batch: true });
+  assert.equal(single.ok, true);
+  assert.deepEqual(plain(single.args), [RUN, '--cards', '1', '--prio', 'P1', '--held']);
+
+  const parsed = ssot.parseFileResult('Batch 1 (cards 1,2): #42', true, [1, 2]);
+  assert.deepEqual(plain(parsed.filedNs), [1, 2]);
+  assert.deepEqual(plain(parsed.remainingNs), []);
+  assert.equal(parsed.refs.get(1), '#42');
+  assert.equal(parsed.refs.get(2), '#42');
+  assert.equal(parsed.filedSummary, 'Batch 1 (cards 1,2): #42');
+
+  const mixed = ssot.parseFileResult(
+    'Card 1: filed before as #40\nBatch 1 (cards 2,3): https://github.com/example/sample/issues/95\nBatch 2 (cards 4): c20261218T120000-sample-0',
+    true, [1, 2, 3, 4],
+  );
+  assert.deepEqual(plain(mixed.filedNs), [1, 2, 3, 4]);
+  assert.deepEqual(plain(mixed.remainingNs), []);
+  assert.equal(mixed.refs.get(1), '#40');
+  assert.equal(mixed.refs.get(2), 'https://github.com/example/sample/issues/95');
+  assert.equal(mixed.refs.get(3), 'https://github.com/example/sample/issues/95');
+  assert.equal(mixed.refs.get(4), 'c20261218T120000-sample-0');
+
+  const partial = ssot.parseFileResult(
+    'Batch 1 (cards 1,2): https://github.com/example/sample/issues/95\nconveyor: batch 2 failed\nconveyor: it and the batches after it were not filed',
+    false, [1, 2, 3, 4],
+  );
+  assert.deepEqual(plain(partial.filedNs), [1, 2]);
+  assert.deepEqual(plain(partial.remainingNs), [3, 4]);
+  assert.equal(partial.refs.get(1), 'https://github.com/example/sample/issues/95');
+  assert.equal(partial.refs.get(2), 'https://github.com/example/sample/issues/95');
+  assert.equal(partial.errorText, 'conveyor: batch 2 failed; conveyor: it and the batches after it were not filed');
+
+  const malformed = ssot.parseFileResult(
+    'Batch 0 (cards 1,2): #42\nBatch 1 (cards 0): #42\nBatch 1 (cards 1,2):',
+    false, [1, 2],
+  );
+  assert.deepEqual(plain(malformed.filedNs), []);
+  assert.deepEqual(plain(malformed.remainingNs), [1, 2]);
+});
+
 // Bug it catches (E1, E3, #3691): runningSteps read previous audit coverage before pre-scan finished or omitted wave
 // progress, coverageNote repeated "Truncated coverage", leaked raw camelCase keys, max_batches /
 // max_batches_and_max_bytes tokens, or "watermark" jargon, or broke singular/plural labels, or applyLocal failed

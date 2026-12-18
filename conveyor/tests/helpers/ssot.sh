@@ -223,3 +223,41 @@ FOR: $pid
 END CARD
 EOF
 }
+
+# Seed a done ssot-audit record with 5 findings across two areas (src/api/ and src/ui/) and all three conditions
+# (Diverged, Bypass, Exact copy) for testing `ssot-audit file --batch`.
+ssot_seed_batch_rec() { # <output json path> <run id> <sha>
+  local out=$1 id=$2 sha=$3
+  jq -cn --arg id "$id" --arg sha "$sha" '{
+    id: $id, action: "ssot-audit", state: "done", commit: $sha,
+    findings: [
+      {pairId: "duplicate-helper:1111111111111111", kind: "Helper", condition: "Diverged", fix: "CONSOLIDATE", lintGuard: true,
+       summary: "Diverged auth token helper", canonical: {path: "src/api/auth.py", start: 1, end: 8, symbol: "parse_tok"},
+       copy: {path: "src/api/login.py", start: 10, end: 17, symbol: "read_tok"}},
+      {pairId: "diverged-contract:2222222222222222", kind: "Fact", condition: "Exact copy", fix: "CONSOLIDATE", lintGuard: false,
+       summary: "Duplicate API timeout constant", canonical: {path: "src/api/cfg.py", start: 3, end: 3, symbol: "API_TIMEOUT"},
+       copy: {path: "src/api/client.py", start: 5, end: 5, symbol: "API_TIMEOUT"}},
+      {pairId: "wrapper-bypass:3333333333333333", kind: "Wrapper", condition: "Bypass", fix: "CONSOLIDATE", lintGuard: false,
+       summary: "Direct fetch bypassing api wrapper", canonical: {path: "src/api/http.py", start: 20, end: 30, symbol: "api_get"},
+       copy: {path: "src/api/sync.py", start: 40, end: 48, symbol: "sync_now"}},
+      {pairId: "wrapper-bypass:4444444444444444", kind: "Wrapper", condition: "Bypass", fix: "EXTRACT", lintGuard: false,
+       summary: "UI modal bypasses shared dialog helper", canonical: {path: "src/ui/dialog.js", start: 1, end: 12, symbol: "openDialog"},
+       copy: {path: "src/ui/panel.js", start: 15, end: 25, symbol: "showPanel"}},
+      {pairId: "duplicate-helper:5555555555555555", kind: "Helper", condition: "Exact copy", fix: "EXTRACT", lintGuard: false,
+       summary: "Duplicate UI date formatter", canonical: {path: "src/ui/fmt.js", start: 4, end: 11, symbol: "fmtDate"},
+       copy: {path: "src/ui/list.js", start: 8, end: 15, symbol: "showDate"}}
+    ],
+    cards: [
+      {n: 1, pairId: "duplicate-helper:1111111111111111", kind: "Helper", condition: "Diverged", fix: "CONSOLIDATE", lintGuard: true,
+       title: "Consolidate parse_tok", body: "## Cause\nsrc/api/login.py copies parse_tok.\n```bash\n# keep fenced comment\necho ok\n```\n\n## Done when\n- src/api/login.py calls parse_tok."},
+      {n: 2, pairId: "diverged-contract:2222222222222222", kind: "Fact", condition: "Exact copy", fix: "CONSOLIDATE", lintGuard: false,
+       title: "Share API_TIMEOUT", body: "## Cause\nsrc/api/client.py repeats API_TIMEOUT.\n\n## Done when\n- src/api/client.py imports API_TIMEOUT."},
+      {n: 3, pairId: "wrapper-bypass:3333333333333333", kind: "Wrapper", condition: "Bypass", fix: "CONSOLIDATE", lintGuard: false,
+       title: "Use api_get in sync", body: "## Cause\nsrc/api/sync.py bypasses api_get.\n\n## Done when\n- src/api/sync.py calls api_get."},
+      {n: 4, pairId: "wrapper-bypass:4444444444444444", kind: "Wrapper", condition: "Bypass", fix: "EXTRACT", lintGuard: false,
+       title: "Use openDialog in panel", body: "## Cause\nsrc/ui/panel.js bypasses openDialog.\n\n## Done when\n- src/ui/panel.js calls openDialog."},
+      {n: 5, pairId: "duplicate-helper:5555555555555555", kind: "Helper", condition: "Exact copy", fix: "EXTRACT", lintGuard: false,
+       title: "Share fmtDate in list", body: "## Cause\nsrc/ui/list.js copies fmtDate.\n\n## Done when\n- src/ui/list.js imports fmtDate."}
+    ]
+  }' > "$out" || fail "seed batch ssot record $id"
+}

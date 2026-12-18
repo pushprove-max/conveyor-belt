@@ -746,13 +746,13 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   };
   w.posts.splice(0);
   const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
-  assert.match(batchBtn.textContent, /File 2 selected cards/);
+  assert.match(batchBtn.textContent, /File 2 selected as batch/);
   batchBtn.click(); batchBtn.click();
   await settle(); await settle();
   w.reply = origReply;
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
     action: 'ssot-file',
-    args: [SSOT_RUN, '--cards', '2,3', '--prio', 'P0', '--held'],
+    args: [SSOT_RUN, '--cards', '2,3', '--batch', '--prio', 'P0', '--held'],
     repo: 'sample',
   }]);
   assert.deepEqual(rowPairs(), [fEx.pairId], 'partial failure removes filed card 2 and keeps unfiled card 3');
@@ -929,5 +929,209 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(allDoc.querySelector('[data-act="ssot-area"]').disabled, true);
   assert.equal(allDoc.querySelector('[data-act="ssot-run"]').disabled, true);
   assert.equal(allDoc.querySelector('[data-act="ssot-check"]'), null, 'All projects is read-only (no checkboxes)');
+  assert.equal(allDoc.querySelector('.sh-ssot-pick-bar'), null, 'All projects is read-only (no Select all bar)');
+  assert.equal(allDoc.querySelector('[data-act="ssot-pick-all"]'), null, 'All projects is read-only (no Select all checkbox)');
   assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');
+});
+
+// Bug it catches (#3693): SSOT Drift lacked a tri-state Select all control above open findings, morph() dropped
+// checkbox indeterminate state on redraw, condition filtering leaked hidden findings into Select all or kept the bar
+// visible at 0 matches, or Select all / Clear stayed enabled while UI.busy was true during batch filing.
+test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, Clear, and busy disable', async () => {
+  const fDiv1 = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged', { cardN: 1 });
+  const fDiv2 = SSOT_FINDING('diverged-contract:2222222222222222', 'Diverged', { cardN: 2 });
+  const fByp = SSOT_FINDING('wrapper-bypass:3333333333333333', 'Bypass', { cardN: 3, kind: 'Wrapper' });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
+      coverage: null, open: [fDiv1, fDiv2, fByp], dismissed: [], filed: [],
+    },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  const pickBar = () => doc.querySelector('.sh-ssot-pick-bar');
+  const pickAll = () => doc.querySelector('[data-act="ssot-pick-all"]');
+  const pickClear = () => doc.querySelector('[data-act="ssot-pick-clear"]');
+  const rowChecks = () => Array.from(doc.querySelectorAll('.sh-ssot-rows [data-act="ssot-check"]'));
+
+  // 1. Selection bar renders above rows with Select all (3), disabled Clear, and no 400-wave button.
+  assert.ok(pickBar(), 'Select all bar renders above open findings');
+  assert.equal(pickBar().nextElementSibling, doc.querySelector('.sh-ssot-rows'), 'Select all bar sits directly above rows');
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (3)');
+  assert.equal(pickBar().querySelector('[data-act="pick-400"]'), null, 'SSOT Drift omits 400-item wave button');
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickAll().disabled, false);
+  assert.equal(pickClear().disabled, true);
+  assert.equal(doc.querySelector('[data-act="ssot-file-batch"]'), null);
+
+  // 2. Select all (3) checks every shown finding, enables File 3 selected cards + Clear, and toggles back off cleanly.
+  pickAll().click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [true, true, true]);
+  assert.equal(pickAll().checked, true);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickClear().disabled, false);
+  assert.match(doc.querySelector('[data-act="ssot-file-batch"]').textContent, /File 3 selected as batch/);
+  assert.equal(doc.querySelector('[data-act="ssot-file-batch"]').disabled, false);
+
+  pickAll().click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [false, false, false]);
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickClear().disabled, true);
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null);
+
+  // 3. Partial selection sets indeterminate in place; clicking Select all checks all shown and clears indeterminate.
+  const firstCb = doc.querySelector(`.sh-ssot-row[data-pair="${fDiv1.pairId}"] [data-act="ssot-check"]`);
+  firstCb.click();
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, true, 'partial selection sets indeterminate on Select all checkbox');
+  assert.equal(pickClear().disabled, false);
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '1 selected');
+
+  pickAll().click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [true, true, true]);
+  assert.equal(pickAll().checked, true);
+  assert.equal(pickAll().indeterminate, false);
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null);
+
+  // 4. Condition filtering scopes Select all (N) to shown rows, preserves off-filter selections, and hides at 0 matches.
+  doc.querySelector('.sh-ssot-filters [data-cond="Diverged"]').click();
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (2)');
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
+  assert.equal(pickAll().checked, true);
+
+  doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (1)');
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickClear().disabled, false, 'Clear stays enabled when off-filter findings are selected');
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '3 selected', 'Select all adds shown rows without dropping off-filter checks');
+  assert.equal(pickAll().checked, true);
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected', 'unchecking Select all removes only shown rows');
+  assert.equal(pickAll().checked, false);
+
+  // Zero rows match Exact copy -> selection bar is omitted so hidden findings cannot be toggled.
+  doc.querySelector('.sh-ssot-filters [data-cond="Exact copy"]').click();
+  assert.equal(pickBar(), null, 'Select all bar is omitted when condition filter matches 0 rows');
+  assert.equal(pickAll(), null);
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
+
+  // Clear clears selections across all condition filters.
+  doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  pickClear().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'Clear removes off-filter selections too');
+  assert.equal(pickClear().disabled, true);
+  doc.querySelector('.sh-ssot-filters [data-cond="all"]').click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [false, false, false]);
+
+  // 5. While UI.busy is true (batch filing in flight), Select all and Clear are disabled, then re-enable after settlement.
+  pickAll().click();
+  let finishReply;
+  const replyText = new Promise((resolve) => { finishReply = resolve; });
+  const origReply = w.reply;
+  try {
+    w.reply = { ok: false, status: 409, text: () => replyText };
+    const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
+    batchBtn.click(); batchBtn.click();
+    assert.equal(pickAll().disabled, true, 'Select all is disabled while batch filing is in flight');
+    assert.equal(pickClear().disabled, true, 'Clear is disabled while batch filing is in flight');
+    finishReply('conveyor: temporary error');
+    await settle(); await settle();
+  } finally {
+    w.reply = origReply;
+  }
+  assert.equal(pickAll().disabled, false, 'Select all re-enables once busy clears');
+  assert.equal(pickClear().disabled, false, 'Clear re-enables once busy clears');
+});
+
+// Bug it catches (#3694): multi-selecting SSOT Drift findings did not label the button for batch filing, omitted --batch
+// on ssot-file, or failed to mark all bundled findings Filed from Batch <k> (cards <n1,n2,...>): <ref>; or 1-card
+// selection / detail panel File held mistakenly passed --batch.
+test('SSOT Drift: multi-select files with --batch and marks bundled findings filed; single-card selection and detail panel stay single-card', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged', { cardN: 1 });
+  const f2 = SSOT_FINDING('diverged-contract:2222222222222222', 'Diverged', { cardN: 2 });
+  const f3 = SSOT_FINDING('wrapper-bypass:3333333333333333', 'Bypass', { cardN: 3, kind: 'Wrapper' });
+  const f4 = SSOT_FINDING('duplicate-helper:4444444444444444', 'Exact copy', { cardN: 4 });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
+      coverage: null, open: [f1, f2, f3, f4], dismissed: [], filed: [],
+    },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
+
+  // 1. Selecting 1 finding keeps "File 1 selected card" and posts ssot-file without --batch.
+  const cb3 = doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] [data-act="ssot-check"]`);
+  cb3.checked = true; cb3.dispatchEvent(new w.Event('change'));
+  const oneBtn = doc.querySelector('[data-act="ssot-file-batch"]');
+  assert.equal(oneBtn.textContent, 'File 1 selected card');
+  w.posts.splice(0);
+  oneBtn.click();
+  assert.equal(oneBtn.textContent, 'Click again to file 1 selected card held');
+  const origReply = w.reply;
+  try {
+    w.reply = { ok: true, status: 200, text: () => Promise.resolve('Card 3, wave 2: https://github.com/example/sample/issues/41') };
+    oneBtn.click();
+    await settle(); await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
+      action: 'ssot-file',
+      args: [SSOT_RUN, '--cards', '3', '--prio', 'P2', '--held'],
+      repo: 'sample',
+    }]);
+    assert.deepEqual(rowPairs(), [f1.pairId, f2.pairId, f4.pairId]);
+
+    // 2. Selecting 2 findings labels "File 2 selected as batch", posts --batch, and marks both findings Filed with #42.
+    for (const pid of [f1.pairId, f2.pairId]) {
+      const cb = doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-check"]`);
+      cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+    }
+    const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
+    assert.equal(batchBtn.textContent, 'File 2 selected as batch');
+    w.posts.splice(0);
+    batchBtn.click();
+    assert.equal(batchBtn.textContent, 'Click again to file 2 selected findings as batch card(s) held');
+    w.reply = { ok: true, status: 200, text: () => Promise.resolve('Batch 1 (cards 1,2): #42') };
+    batchBtn.click();
+    await settle(); await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
+      action: 'ssot-file',
+      args: [SSOT_RUN, '--cards', '1,2', '--batch', '--prio', 'P1', '--held'],
+      repo: 'sample',
+    }]);
+    assert.deepEqual(rowPairs(), [f4.pairId], 'both bundled findings leave open list immediately');
+    const filedRows = Array.from(doc.querySelectorAll('details[data-fold="filed"] .sh-ssot-fold-row'));
+    assert.equal(filedRows.length, 3);
+    for (const pid of [f1.pairId, f2.pairId]) {
+      const row = doc.querySelector(`details[data-fold="filed"] .sh-ssot-fold-row[data-pair="${pid}"]`);
+      assert.ok(row, `${pid} moved into Filed and landed fold`);
+      assert.match(row.textContent, /#42/, `${pid} points to batch issue #42`);
+    }
+
+    // 3. Single-finding detail panel File held posts without --batch.
+    doc.querySelector(`.sh-ssot-row[data-pair="${f4.pairId}"] [data-act="ssot-open"]`).click();
+    const heldBtn = doc.querySelector('[data-act="ssot-file-held"]');
+    w.posts.splice(0);
+    w.reply = { ok: true, status: 200, text: () => Promise.resolve('Card 4, wave 3: https://github.com/example/sample/issues/43') };
+    heldBtn.click(); heldBtn.click();
+    await settle(); await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
+      action: 'ssot-file',
+      args: [SSOT_RUN, '--cards', '4', '--prio', 'P3', '--held'],
+      repo: 'sample',
+    }]);
+    assert.deepEqual(rowPairs(), []);
+  } finally {
+    w.reply = origReply;
+  }
 });

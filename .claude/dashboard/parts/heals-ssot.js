@@ -156,6 +156,7 @@
     const xs = arr(entries).filter((e) => isObj(e) && Number.isInteger(e.cardN) && e.cardN > 0);
     if (!xs.length) return { ok: false, error: 'No fileable cards selected.' };
     const args = [scanId, '--cards', xs.map((e) => String(e.cardN)).join(',')];
+    if (opts.batch && xs.length >= 2) args.push('--batch');
     if (PRIOS.includes(opts.prio)) args.push('--prio', opts.prio);
     if (opts.mode === 'held') args.push('--held');
     else if (opts.mode === 'queue') args.push('--queue');
@@ -190,6 +191,13 @@
     const lines = raw.split('\n').map((s) => s.trim()).filter(Boolean);
     const filedLines = [], errLines = [];
     for (const ln of lines) {
+      const bm = /^Batch [1-9][0-9]* \(cards ([1-9][0-9]*(?:,[1-9][0-9]*)*)\):\s*(.+)$/.exec(ln);
+      if (bm) {
+        const ref = bm[2].trim();
+        bm[1].split(',').forEach((s) => { const n = Number(s); filedSet.add(n); refs.set(n, ref); });
+        filedLines.push(ln);
+        continue;
+      }
       const m = /^Card ([1-9][0-9]*), wave [0-9]+:\s*(.+)$/.exec(ln)
         || /^Card ([1-9][0-9]*): filed before as (.+)$/.exec(ln);
       if (m) { const n = Number(m[1]); filedSet.add(n); refs.set(n, m[2].trim()); filedLines.push(ln); }
@@ -317,7 +325,7 @@
   };
 
   // ---- UI state and rendering ----
-  let S, h, patch, said, plural, audit, chk, NOT_READ;
+  let S, h, patch, cards, said, plural, audit, chk, NOT_READ;
   const UI = {
     repo: null, cond: 'all', sel: null, checked: new Set(), busy: false, note: '', started: null,
     areas: new Map(), drafts: new Map(), reasons: new Map(), folds: new Map(), local: new Map(), cur: null,
@@ -456,7 +464,7 @@
     }
     const prepared = [];
     for (const g of groups) {
-      const built = buildFileArgs(g.scanId, g.entries, { prio: g.prio, mode: 'held' });
+      const built = buildFileArgs(g.scanId, g.entries, { prio: g.prio, mode: 'held', batch: g.entries.length >= 2 });
       if (!built.ok) { setNote(repo, `Not filed: ${built.error}`); redrawNow(); return; }
       prepared.push({ ...g, args: built.args });
     }
@@ -632,15 +640,43 @@
     const bar = h('div', 'sh-bar sh-ssot-bar');
     bar.dataset.key = 'batch-bar';
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Selected SSOT findings');
-    const label = `File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`;
+    const multi = sel.length >= 2;
+    const label = multi ? `File ${sel.length} selected as batch` : 'File 1 selected card';
+    const ask = multi ? `Click again to file ${sel.length} selected findings as batch card(s) held` : 'Click again to file 1 selected card held';
     const btn = h('button', 'btn btn-primary', label);
     btn.type = 'button'; btn.dataset.act = 'ssot-file-batch'; btn.dataset.key = `batch:${sel.map((f) => f.pairId).join(',')}`;
     btn.dataset.focus = 'ssot-file-batch'; btn.disabled = UI.busy;
-    S.ctx.twice(btn, 'spend', `Click again to file ${plural(sel.length, 'selected card', 'selected cards')} held`, () => fileBatch(repo));
+    S.ctx.twice(btn, 'spend', ask, () => fileBatch(repo));
     const clear = h('button', 'btn btn-quiet', 'Clear');
     clear.type = 'button'; clear.dataset.act = 'ssot-clear'; clear.disabled = UI.busy;
-    clear.addEventListener('click', () => { UI.checked.clear(); redrawNow(); });
+    clear.addEventListener('click', () => { UI.checked = cards.pickKeys(UI.checked, [], [], 'clear'); redrawNow(); });
     bar.append(h('strong', 'sh-bar-n', `${sel.length} selected`), btn, clear);
+    return bar;
+  }
+
+  function pickBarEl(shown) {
+    if (!shown.length) return null;
+    const ids = shown.map((f) => f.pairId), st = cards.visiblePageState(UI.checked, ids);
+    const bar = h('div', 'sh-pick-bar sh-ssot-pick-bar'), lab = h('label', 'rules-check sh-pick'), all = h('input', 'sh-check');
+    bar.dataset.key = 'pick-bar';
+    all.type = 'checkbox'; all.checked = st.checked; all.indeterminate = st.indeterminate; all.disabled = UI.busy;
+    all.dataset.act = 'ssot-pick-all'; all.dataset.focus = 'ssot-pick-all';
+    all.addEventListener('change', (ev) => {
+      if (!UI.cur || UI.busy) return;
+      const vis = filterOpen(UI.cur.ssot.open, UI.cond).map((f) => f.pairId);
+      UI.checked = cards.pickKeys(UI.checked, vis, vis, ev.currentTarget.checked ? 'page-on' : 'page-off');
+      redrawNow();
+    });
+    lab.append(all, h('span', null, `Select all (${st.count})`));
+    const clear = h('button', 'btn btn-quiet', 'Clear');
+    clear.type = 'button'; clear.dataset.act = 'ssot-pick-clear'; clear.dataset.focus = 'ssot-pick-clear';
+    clear.disabled = UI.checked.size === 0 || UI.busy;
+    clear.addEventListener('click', () => {
+      if (UI.busy) return;
+      UI.checked = cards.pickKeys(UI.checked, [], [], 'clear');
+      redrawNow();
+    });
+    bar.append(lab, clear);
     return bar;
   }
 
@@ -826,6 +862,8 @@
     work.dataset.key = 'work';
     const bar = batchBarEl(x.repo, ssot.open);
     if (bar) side.append(bar);
+    const pick = pickBarEl(shown);
+    if (pick) side.append(pick);
     if (shown.length) shown.forEach((f) => ul.append(rowEl(f, x, false)));
     else ul.append(h('li', 'sh-none', 'No open SSOT finding matches this condition filter.'));
     side.append(ul);
@@ -914,7 +952,7 @@
   }
 
   window.DASH_APP.part('heals-ssot', (shared) => {
-    if (shared) ({ S, h, patch, said, plural, audit, chk, NOT_READ } = shared);
+    if (shared) ({ S, h, patch, cards, said, plural, audit, chk, NOT_READ } = shared);
     return { draw, ...logic };
   });
 })();

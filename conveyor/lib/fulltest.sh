@@ -767,6 +767,8 @@ relstopwaiting() { # [<version> | <since>]
 # record` (the release limit, rellimit(), lib/pick.sh) only writes fixes, fixesOwn and fixesRead: it waits up to 10 s for the
 # lock, fails when that runs out, and never starts the run. A fix's landing is read from the card records and from the
 # ended list (endedrecs(), lib/records.sh) both: one whose lines went to the archive is landed, not open or closed.
+# When `gh issue list` fails while rules.releaseissues is false and the record's fixes list no GitHub issue, a warning
+# is logged and local no-issue fix cards ($TACARDS) are still read; any other failure fails closed naming the step.
 # The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $n a notes card
 # (rellimit()'s, of a run that waits on one; "" here), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
 # fixesOwn (relfixown(), lib/relfix.sh): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
@@ -786,8 +788,21 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
         elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));
   def onbelt: map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
     | map(select(any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not));'
+# Trim a step's stderr file to one concise line (up to 300 chars) and report the failing relfixes() step.
+relfixerr() { # <stderr file> [fallback msg]
+  local m
+  m=$(tr '\r\n' '  ' < "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[[:space:]]\{2,\}/ /g')
+  [ -n "$m" ] || m=${2:-}
+  printf '%s' "${m:0:300}"
+}
+relfixfail() { # <version> <step> <stderr file> [fallback msg]
+  local m
+  m=$(relfixerr "$3" "${4:-}"); rm -f "$3"
+  echo "conveyor: the fix cards of release $1's failed suite could not be read ($2${m:+: $m})" >&2
+  return 1
+}
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-}
+  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m=''
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
@@ -807,13 +822,35 @@ relfixes() { # [record]
     esac
   fi
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
-  is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")") \
-    && is=$(relfixtexts "$is") && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
-    && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
-      "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is") \
-    && names && ct=$(ctl) && own=$(relfixown "$fx" "$ct") \
-    && busy=$(printf '%s' "$cs" | jq -s "$RELFIXJQ"'onbelt | length > 0') \
-    || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, the control record, or the card records)" >&2; return 1; }
+  ef=$(mktemp) || { echo "conveyor: the fix cards of release $v's failed suite could not be read (mktemp)" >&2; return 1; }
+  names 2>"$ef" || { relfixfail "$v" names "$ef"; return 1; }
+  ct=$(ctl 2>"$ef") || { relfixfail "$v" ctl "$ef"; return 1; }
+  rc=0; is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>"$ef") || rc=$?
+  if [ "$rc" != 0 ]; then
+    [ "$rc" = 124 ] && m='timed out after 60 s' || m="exit $rc"
+    if jq -e '.rules.releaseissues == false' <<<"$ct" > /dev/null \
+      && jq -e '.fixes == null or ((.fixes | type) == "array" and all(.fixes[]; type == "object" and .issue == null))' <<<"$r" > /dev/null; then
+      m=$(relfixerr "$ef" "$m")
+      echo "conveyor: warning: gh issue list failed for release $v ($m); rules.releaseissues is false with no GitHub fix issues, reading local fix cards" >&2
+      is='[]'
+    else
+      relfixfail "$v" 'gh issue list' "$ef" "$m"; return 1
+    fi
+  fi
+  is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")" 2>"$ef") || { relfixfail "$v" relkept "$ef"; return 1; }
+  [ ! -s "$ef" ] || cat "$ef" >&2
+  is=$(relfixtexts "$is" 2>"$ef") || { relfixfail "$v" relfixtexts "$ef"; return 1; }
+  cs=$(stdb ask lines cards 2>"$ef") || { relfixfail "$v" stdb "$ef"; return 1; }
+  ce=$(endedrecs 2>"$ef") || { relfixfail "$v" endedrecs "$ef"; return 1; }
+  ce=$ce$'\n'$cs
+  if [ -n "${TACARDS:-}" ] && [ -s "$TACARDS" ]; then
+    tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>"$ef") || { relfixfail "$v" TACARDS "$ef"; return 1; }
+  fi
+  fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") \
+    "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is" 2>"$ef") || { relfixfail "$v" relfixlist "$ef"; return 1; }
+  own=$(relfixown "$fx" "$ct" 2>"$ef") || { relfixfail "$v" relfixown "$ef"; return 1; }
+  busy=$(printf '%s' "$cs" | jq -s "$RELFIXJQ"'onbelt | length > 0' 2>"$ef") || { relfixfail "$v" onbelt "$ef"; return 1; }
+  rm -f "$ef"
   # A landed fix whose commit the suite would not run on yet holds the run: busy. Asked only when nothing else holds
   # it, as relhead() fetches; a remote that cannot be read holds it too. That hold is the record's held (relfixgo()):
   # the commit relhead() gave (null when unread) and each fix commit it lacks; why names each fix and its commit.

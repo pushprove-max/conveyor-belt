@@ -56,7 +56,11 @@ reviewactive() { # <issue json>
   jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b) - dwaccepted($b) - dwfullsuite' <<<"$1"
 }
 reviewholds() { # <review file>
-  sed -n 's/^DONE-WHEN: D\([1-9][0-9]*\) holds[[:space:]]*$/\1/p' "$1" | jq -sc 'unique'
+  jq -Rnc --arg re "$DWHOLD" '[inputs | select(test($re)) | capture("DONE-WHEN: D(?<n>[1-9][0-9]*) holds").n | tonumber] | unique' "$1"
+}
+reviewmissing() { # <review file> <active Done-when numbers>
+  [ "$2" != '[]' ] && [ "$(verdict "$1")" = GO ] || return 0
+  reviewholds "$1" | jq -r --argjson active "$2" '$active - . | map("DONE-WHEN: D\(.) holds") | join(", ")'
 }
 reviewverdict() { # <review file> <active Done-when numbers>
   local v
@@ -68,21 +72,24 @@ reviewverdict() { # <review file> <active Done-when numbers>
 }
 reviewproblem() { # <review file> <active Done-when numbers>, after reviewverdict returned none
   local missing
-  if [ "$(verdict "$1")" = GO ]; then
-    missing=$(reviewholds "$1" | jq -r --argjson active "$2" '$active - . | map("DONE-WHEN: D\(.) holds") | join(", ")')
+  missing=$(reviewmissing "$1" "$2")
+  if [ -n "$missing" ]; then
     echo "the GO is missing $missing"
   else
     echo "the review ended without one clear verdict"
   fi
 }
 reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [first attempt promoted to GO without holds]
-  local t u rc x s r kn n=0 ins=${3:-$REVIEW}
+  local t u rc x s r kn n=0 ins=${3:-$REVIEW} ins2 missing=''
   [ "${4:-[]}" = '[]' ] || ins+=$'\nFor both GO and NO-GO, write one line `DONE-WHEN: D<n> holds` for each active Done-when item you verified. Report any item that does not hold as a finding. Use these original item numbers: '"$4"
+  ins2=$ins
   rm -f "$1.stalled"
   if [ -n "${5:-}" ]; then t=$5; rc=0
   else t=$(review "$1" "$2" "$ins"); rc=$?; fi
   if [ $rc = 0 ]; then
     [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { printf '%s\n' "$t"; return 0; }
+    missing=$(reviewmissing "$1.review" "${4:-[]}")
+    [ -z "$missing" ] || ins2+=$'\nThe first attempt returned GO without these required lines: '"$missing"$'. Verify each missing item, then either write each exact `DONE-WHEN: D<n> holds` line with `VERDICT: GO` or report a finding with `VERDICT: NO-GO`.'
     # One that ended cleanly with no verdict keeps its events and err (reviewkeep()); what is not kept is set aside below (reviewleft()).
     kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$(reviewproblem "$1.review" "${4:-[]}")$kn" '{reason: $k, spent: .}' <<<"$t")
   elif [ $rc = 2 ]; then
@@ -96,9 +103,9 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
   # .firsttry.new until its events are gone, so stopped() never reads them on top of it. Its err goes with them, kept or
   # set aside by reviewleft(), so a stop in the pause keeps no err with no events (stopped(), reviewkeep()).
   printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events" "$1.err"; mv -f "$1.firsttry.new" "$1.firsttry"; sleep "$REVIEW_PAUSE"
-  u=$(review "$1" "$2" "$ins"); rc=$?
+  u=$(review "$1" "$2" "$ins2"); rc=$?
   [ $rc != 0 ] || [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
-  [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="the review ended without one clear verdict$kn"; }
+  [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="$(reviewproblem "$1.review" "${4:-[]}")$kn"; }
   [ ! -e "$1.stalled" ] || n=$((n + 1))
   s=$(jq -ce objects "$1.spent" 2>/dev/null) || s='{"step":"review"}'
   jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$s" > "$1.spent"

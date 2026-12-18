@@ -96,7 +96,105 @@ t_dwaccepted() {
 }
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
-# Contract matrix: a GO could omit D3 or count withdrawn D2 in its place, even on a kept review.
+# Bug caught: promoted GO via $5 did not name missing DONE-WHEN holds on retry and masked attempt 2's reason;
+# truly missing verdicts on attempt 2 must still say no clear verdict, and rc=2 retries must keep instructions unchanged.
+dwreviewholds_retry() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'wt=$FXWT REVIEW_PAUSE=0
+    printf "DECLINED: [P2] a.txt:1 not an issue\nDONE-WHEN: D1 holds\nUSER-VISIBLE: no\nVERDICT: GO\n" > "$wt.review"
+    review() {
+      printf "%s\n" "$3" > "$wt.ins.prom"
+      printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n" > "$1.review"
+      echo "{}"
+    }
+    why=$(reviewed "$wt" brief "" "[1,3,5]" "{\"model\":\"m\"}") && exit 1
+    grep -qF "The first attempt returned GO without these required lines: DONE-WHEN: D3 holds, DONE-WHEN: D5 holds." "$wt.ins.prom" \
+      && ! grep -qF "DONE-WHEN: D1 holds" "$wt.ins.prom" || { echo "promoted ins: $(cat "$wt.ins.prom")"; exit 2; }
+    [[ $why == *"the GO is missing DONE-WHEN: D3 holds, DONE-WHEN: D5 holds"*"run again after 0s: the GO is missing DONE-WHEN: D3 holds, DONE-WHEN: D5 holds"* ]] \
+      && [[ $why != *"the review ended without one clear verdict"* ]] || { echo "promoted why: $why"; exit 3; }
+    # Attempt 2 with truly no verdict still reports no clear verdict.
+    review() {
+      printf "%s\n" "$3" > "$wt.ins.nov"
+      printf "No verdict line here.\n" > "$1.review"
+      echo "{}"
+    }
+    printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n" > "$wt.review"
+    why=$(reviewed "$wt" brief "" "[1,3]" "{\"model\":\"m\"}") && exit 4
+    [[ $why == *"the GO is missing DONE-WHEN: D3 holds"*"run again after 0s: the review ended without one clear verdict"* ]] \
+      || { echo "no-verdict why: $why"; exit 5; }
+    # Non-zero exit (rc=2) on attempt 1 leaves retry instructions unchanged even if stale GO is in $wt.review.
+    printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n" > "$wt.review"
+    rm -f "$wt.rc1" "$wt.ins.rc.1" "$wt.ins.rc.2"
+    review() {
+      if [ ! -e "$wt.rc1" ]; then
+        : > "$wt.rc1"
+        printf "%s\n" "$3" > "$wt.ins.rc.1"
+        echo "review timed out"
+        return 2
+      fi
+      printf "%s\n" "$3" > "$wt.ins.rc.2"
+      printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nDONE-WHEN: D3 holds\nVERDICT: GO\n" > "$1.review"
+      echo "{}"
+    }
+    reviewed "$wt" brief "" "[1,3]" >/dev/null || exit 6
+    [ -s "$wt.ins.rc.2" ] && ! grep -qF "The first attempt returned GO" "$wt.ins.rc.2" || { echo "rc=2 ins: $(cat "$wt.ins.rc.2")"; exit 7; }'
+  [ "$RC" = 0 ] || fail "promoted GO retry, true no-verdict reason, or rc=2 retry instructions (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: reviewholds() rejected harmless Markdown wrappers and NOTFINDING let counts()/minor() treat them as findings,
+# while negations, prose, D0, and malformed wrappers must still be rejected.
+dwreviewholds_wrap() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'wt=$FXWT
+    ctl() { echo "{\"rules\":{\"P3\":false}}"; }
+    while IFS= read -r line; do
+      printf "USER-VISIBLE: no\n%s\nVERDICT: GO\n" "$line" > "$wt.review"
+      [ "$(reviewholds "$wt.review")" = "[5]" ] || { echo "good reviewholds ($line): $(reviewholds "$wt.review")"; exit 1; }
+      [ "$(reviewverdict "$wt.review" "[5]")" = GO ] || { echo "good reviewverdict ($line)"; exit 2; }
+      [ -z "$(grep -Ev "$UNRECORDED" "$wt.review")" ] || { echo "good UNRECORDED ($line): $(grep -Ev "$UNRECORDED" "$wt.review")"; exit 3; }
+      printf "[P2] a.txt:1 real bug\n%s\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" "$line" > "$wt.review"
+      [ "$(counts "$wt.review")" = "{\"P0\":0,\"P1\":0,\"P2\":1,\"P3\":0}" ] || { echo "good counts ($line): $(counts "$wt.review")"; exit 4; }
+    done <<'\''GOOD'\''
+`DONE-WHEN: D5 holds`
+- DONE-WHEN: D5 holds
+* DONE-WHEN: D5 holds
+DONE-WHEN: D5 holds.
+- `DONE-WHEN: D5 holds.`
+  - **DONE-WHEN: D5 holds.**  
+- **`DONE-WHEN: D5 holds`**
+GOOD
+    # Multi-item numeric sorting + deduplication + minor() promotion with a wrapped hold.
+    cat <<'\''MINOR'\'' > "$wt.review"
+[P3] a.txt:2 redundant word
+- DONE-WHEN: D10 holds
+`DONE-WHEN: D2 holds`
+- `DONE-WHEN: D2 holds.`
+VERDICT: NO-GO
+MINOR
+    minor "$wt"
+    [ "$(reviewholds "$wt.review")" = "[2,10]" ] && [ "$(reviewverdict "$wt.review" "[2,10]")" = GO ] \
+      && [ "$(counts "$wt.review")" = "{\"P0\":0,\"P1\":0,\"P2\":0,\"P3\":1}" ] || { echo "minor wrap: $(cat "$wt.review")"; exit 8; }
+    while IFS= read -r line; do
+      printf "USER-VISIBLE: no\n%s\nVERDICT: GO\n" "$line" > "$wt.review"
+      [ "$(reviewholds "$wt.review")" = "[]" ] || { echo "bad reviewholds ($line): $(reviewholds "$wt.review")"; exit 5; }
+      [ "$(reviewverdict "$wt.review" "[5]")" = none ] || { echo "bad reviewverdict ($line)"; exit 6; }
+      printf "%s\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" "$line" > "$wt.review"
+      [ "$(counts "$wt.review")" = "{\"P0\":0,\"P1\":1,\"P2\":0,\"P3\":0}" ] || { echo "bad counts ($line): $(counts "$wt.review")"; exit 7; }
+    done <<'\''BAD'\''
+DONE-WHEN: D5 does not hold
+- DONE-WHEN: D5 does not hold
+DONE-WHEN: D5 holds (maybe)
+Note: DONE-WHEN: D5 holds
+DONE-WHEN: D0 holds
+`DONE-WHEN: D5 holds
+`DONE-WHEN: D5 holds**
+DONE-WHEN: D5 holds..
+BAD'
+  [ "$RC" = 0 ] || fail "Markdown wrappers in reviewholds/NOTFINDING/counts (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Contract matrix: a GO could omit D3 or count withdrawn D2 in its place, even on a kept review;
+# retry instructions also omitted the missing D<n> holds line and attempt 2 masked it as no clear verdict.
 t_dwreviewholds() {
   ckpt after_build
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -104,12 +202,17 @@ t_dwreviewholds() {
     REVIEW_PAUSE=0 vmode="" mode=land
     review() {
       echo try >> "$o"
+      printf "%s\n" "$3" > "$wt.ins.$(grep -cx try "$o")"
       printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nDONE-WHEN: D%s holds\nVERDICT: GO\n" "$last" > "$1.review"
       echo "{}"
     }
     last=2
     why=$(reviewed "$wt" brief "" "[1,3]") && exit 1
-    [[ $why == *"missing DONE-WHEN: D3 holds"* ]] || { echo "$why"; exit 4; }
+    ! grep -qF "The first attempt returned GO" "$wt.ins.1" || { echo "attempt 1 ins unexpected: $(cat "$wt.ins.1")"; exit 5; }
+    grep -qF "The first attempt returned GO without these required lines: DONE-WHEN: D3 holds." "$wt.ins.2" \
+      && ! grep -qF "DONE-WHEN: D1 holds" "$wt.ins.2" || { echo "attempt 2 ins: $(cat "$wt.ins.2")"; exit 6; }
+    [[ $why == *"the GO is missing DONE-WHEN: D3 holds"*"run again after 0s: the GO is missing DONE-WHEN: D3 holds"* ]] \
+      && [[ $why != *"the review ended without one clear verdict"* ]] || { echo "$why"; exit 4; }
     cardreview
     [ "$go" = end ] || exit 2
     last=3
@@ -117,7 +220,9 @@ t_dwreviewholds() {
     cardreview
     [ -z "$go" ] && [ "$res" = GO ]'
   [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try" ] \
-    || fail "expected two tries and a kept review block without D3, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+    || fail "expected two tries naming missing D3 on retry and in both reasons, a kept review block, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+  dwreviewholds_retry
+  dwreviewholds_wrap
 
   # GO prose invented findings, but ignoring all GO lines also lost minor P3s.
   # shellcheck disable=SC2016 # expanded in fx_in
