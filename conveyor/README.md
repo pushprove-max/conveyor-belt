@@ -398,6 +398,13 @@ entry has, while the parent is still open. The check reads two queued issues tog
 side. If you hold an issue that the check read, or `control order` moves an issue ahead of them, and the pick would start an issue that the check did not read, that
 turn starts no card. The next turn checks the queue again.
 
+The same-file check also writes one log-only line per judged batch to `overlap.jsonl` in the state folder. Its prompt
+includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
+the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
+(`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
+These verdicts do not change scheduling. When the check refuses an outcome line, the loop's log shows
+`conveyor: overlap outcome line <n> refused (<reason>): <text>`, and the `NONE` or `DEPENDS` result still stands.
+
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
 push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
@@ -418,8 +425,8 @@ month of the card's last line. A landed card also gets one line in `landed.tsv` 
 issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
-card's test runs. The same run moves each line of `turns.jsonl` that is more than 2 days old to
-`archive/turns-YYYY-MM.jsonl.gz`, for the month of the line.
+card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jsonl` that is more than 2 days old to
+`archive/turns-YYYY-MM.jsonl.gz` and `archive/overlap-YYYY-MM.jsonl.gz`, for the month of the line.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.

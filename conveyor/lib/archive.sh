@@ -104,33 +104,35 @@ archprep() { # <folder>
     jq -cR "(fromjson? | objects | select($ENDSEL)) // ($TESTLINE | $ENDTEST)" "$f" >> "$1/ended" && gzip -c < "$f" > "$1/z/${f##*/}" || return 1
   done
 }
-# The loop's turn lines (TURNLOG, lib/turns.sh) whose time is over ARCHIVE_DAYS days old go, at each archive run, to
-# turns-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. Only the loop writes TURNLOG, in
-# this same shell between turns, so no line is added during the move. A line with no time stays live; with none to
-# move, no file changes. The archive is written first: a run stopped before the rewrite leaves lines in both, never in
-# neither.
+# Moves lines of <file> (TURNLOG, lib/turns.sh; OVLLOG, lib/ovlcards.sh) whose time is over ARCHIVE_DAYS days old, at
+# each archive run, to <prefix>-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. Only the
+# loop writes these files, in this same shell between turns, so no line is added during the move. A line with no time
+# stays live; with none to move, no file changes. The archive is written first: a run stopped before the rewrite leaves
+# lines in both, never in neither.
 # shellcheck disable=SC2016 # jq's own variables
 TURNTAG='. as $l | ((fromjson? | objects | .time | strings | select(. < $m[0]) | .[:7]) // "-") | "\(.)\t\($l)"'
-archturns() {
-  [ -s "$TURNLOG" ] || return 0
+archlog() { # <file> <archive prefix> <line label>
+  [ -s "$1" ] || return 0
   local d f moved=''
   d=$(mktemp -d) || return 0
-  if ! { mkdir -p "$ARCHIVE" && jq -n --argjson d "$ARCHIVE_DAYS" 'now - $d * 86400 | todate' > "$d/cut" && archsplit "$TURNLOG" "$d/cut" "$d/t" "$TURNTAG"; }; then
-    echo "conveyor: the archive run could not read $TURNLOG; no turn line moved" >&2
+  if ! { mkdir -p "$ARCHIVE" && jq -n --argjson d "$ARCHIVE_DAYS" 'now - $d * 86400 | todate' > "$d/cut" && archsplit "$1" "$d/cut" "$d/t" "$TURNTAG"; }; then
+    echo "conveyor: the archive run could not read $1; no $3 line moved" >&2
   else
     for f in "$d"/t/[0-9]*; do
       [ -e "$f" ] || break
-      archappend "$ARCHIVE/turns-${f##*/}.jsonl.gz" gzip -c < "$f" || { echo "conveyor: the archive run could not write $ARCHIVE/turns-${f##*/}.jsonl.gz; $TURNLOG is kept whole" >&2; rm -rf "$d"; return 0; }
+      archappend "$ARCHIVE/$2-${f##*/}.jsonl.gz" gzip -c < "$f" || { echo "conveyor: the archive run could not write $ARCHIVE/$2-${f##*/}.jsonl.gz; $1 is kept whole" >&2; rm -rf "$d"; return 0; }
       moved=1
     done
-    [ -z "$moved" ] || { cp "$d/t/-" "$TURNLOG.new" && mv -f "$TURNLOG.new" "$TURNLOG"; } || echo "conveyor: the archive run could not rewrite $TURNLOG" >&2
+    [ -z "$moved" ] || { cp "$d/t/-" "$1.new" && mv -f "$1.new" "$1"; } || echo "conveyor: the archive run could not rewrite $1" >&2
   fi
   rm -rf "$d"; return 0
 }
+archturns() { archlog "$TURNLOG" turns turn; }
 archiverun() {
   [ ! -e "$ARCHLAST" ] || ! p_newer "$ARCHLAST" "$ARCHEVERY" || [ "$(cat "$ARCHLAST" 2>/dev/null)" != 0 ] || return 0
   local d k size ino off sum left b='' ask shut
   archturns
+  archlog "$OVLLOG" overlap "overlap outcome"
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
   # The records' whole lines as they are now, read outside the lock: what the run moves is chosen from them. The landed
   # commits origin's default branch does not hold, as the last fetch of it (prfetch(), lib/push.sh) has it; every
