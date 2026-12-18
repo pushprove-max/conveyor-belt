@@ -209,7 +209,7 @@ class TerminalChainTests(unittest.TestCase):
                                       jar=jar)
         self.assertEqual(status, 200, f'login failed: {status} {body!r}')
         if unlock:
-            status, _, body = self._https('POST', '/api/terms/unlock', json.dumps({'password': PW}), jar=jar)
+            status, _, body = self._https('POST', '/api/terms/unlock', json.dumps({}), jar=jar)
             self.assertEqual(status, 200, f'unlock failed: {status} {body!r}')
         return jar
 
@@ -295,6 +295,10 @@ class TerminalChainTests(unittest.TestCase):
     def test_chain_capability_unlock_and_sessions(self):
         # Bug: POST /api/terms/unlock or GET /api/terms failing to transition /terminal from locked to unlocked rail/tabs.
         # Real TLS/tmux: a direct unit test cannot verify pp_term cookie issuance, live tmux listing, and /terminal DOM together.
+        # Bug: POST /api/terms/unlock {"password":"x"} in local mode returned 200 and silently ignored password.
+        jar = self._login_jar(unlock=False)
+        status, _, body = self._https('POST', '/api/terms/unlock', json.dumps({'password': 'x'}), jar=jar)
+        self.assertEqual(status, 400, f'unlock must refuse unused password field: {status} {body!r}')
         self._run_chain('capability_unlock_and_sessions', unlock=False)
 
     def test_chain_websocket_stream_into_ghostty(self):

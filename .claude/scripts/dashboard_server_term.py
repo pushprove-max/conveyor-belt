@@ -621,13 +621,13 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_unlock(self, user):
-        """POST /api/terms/unlock {password?, code?}: in local mode confirms Board auth; in admin-mfa validates
+        """POST /api/terms/unlock {code?}: in local mode confirms Board auth; in admin-mfa validates
         credentials and issues HttpOnly pp_term cookie."""
         g = globals()
         body = self._term_read_json(g['MAX_LOGIN_BODY'], 'term-unlock', user)
         if body is None:
             return None
-        if not (set(body) <= {'password', 'code'} and all(isinstance(body[k], str) for k in body)):
+        if not (set(body) <= {'code'} and all(isinstance(body[k], str) for k in body)):
             self._term_audit('term-unlock', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         state = g['term_policy_state']()
@@ -638,7 +638,6 @@ class Terms:
                 server_port=self.server.server_address[1],
                 origin=self.headers.get('Origin'),
                 cookies=self.headers.get('Cookie', ''),
-                password=body.get('password'),
                 code=body.get('code'),
             )
         except g['Refused'] as e:

@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import dashboard_handlers as dh
-from dashboard_handlers import PW, ds
+from dashboard_handlers import ds
 
 REAL_TMUX = shutil.which('tmux')
 REQUIRED_SSH_OPTS = (
@@ -42,8 +42,8 @@ def _opt_pairs(argv):
     return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == '-o']
 
 
-def _unlock_local(jar, password=PW):
-    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+def _unlock_local(jar):
+    return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
 
 class RemoteHostSshTerminals(unittest.TestCase):
