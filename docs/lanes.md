@@ -16,11 +16,11 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
 Set `lanes.research` in `.conveyor/project.json`. Choose a `model` from the builder list for the selected `cli`
 on this machine and set `effort`. For example, use `"cli": "codex"` with a model from `models.allowed.codex-builder`.
 
-All four CLIs keep tracked files in the worktree read-only on disk, run shell commands inside the same read-only,
-no-network sandbox (`reports/`, the lane's folder and the temp folder are writable), allow writing reports under
-`reports/`, run the shared research-lane guard and filing checks (blocking edits outside `reports/`, mutating Git
-commands, inline interpreters and untracked scripts), and use `research-file` to file held issues or message the
-Foreman through the filer outside the sandbox.
+All four CLIs keep tracked files in the worktree read-only on disk. Shell commands run inside the same read-only,
+no-network sandbox. Only `reports/`, the lane's folder and the temp folder are writable, so sessions can write reports
+under `reports/`. Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
+`reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
+sessions use `research-file` through the filer outside the sandbox.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`.

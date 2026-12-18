@@ -35,8 +35,8 @@
 #   claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
 #   CLAUDE_CODE_SHELL names no program); for Antigravity, Codex and OpenCode, any allowed Bash call is rewritten via
 #   updatedInput to run inside research-bash (refused if research-bash or its writable folders are missing); and an
-#   edit or write by the Edit tools anywhere but the folders the lane's shell may write (excluding lanes/research-config
-#   and legacy settings files in CONVEYOR_RESEARCH_DIR), or to a file git tracks or in a git folder
+#   edit or write by the Edit tools anywhere but the folders the lane's shell may write (excluding lanes/research-config),
+#   or to a file git tracks or in a git folder
 #   there (a symbolic link is followed to the file it writes).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -350,7 +350,7 @@ writes() {
   if [ -n "${CONVEYOR_RESEARCH_DIR:-}" ] && [ -d "$CONVEYOR_RESEARCH_DIR" ]; then
     rd=$(cd "$CONVEYOR_RESEARCH_DIR" && pwd -P)
     case $e in
-      "$rd/research-settings.json" | "$rd/opencode.json" | "${rd%/*}/research-config" | "${rd%/*}/research-config/"*) return 1 ;;
+      "${rd%/*}/research-config" | "${rd%/*}/research-config/"*) return 1 ;;
     esac
   fi
   for a in "${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}" "${TMPDIR:-/tmp}"; do

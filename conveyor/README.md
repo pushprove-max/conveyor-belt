@@ -1123,32 +1123,37 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-All four CLIs run shell commands through `lanes/research-bash` (Claude via `CLAUDE_CODE_SHELL`; Antigravity, OpenCode
-and Codex via `lanes/research.sh guard` rewriting each allowed Bash command into `lanes/research-bash`). The shell runs
-in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's
-folder and the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the
-worktree (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing
-and says why. `create` also makes each file git tracks in the worktree, and each folder holding one, read-only on disk,
-so the edit tools cannot write them either (as root, which that does not stop, it makes nothing). All four CLIs share
-the same `lanes/research.sh guard` and `foreman/foreman.sh filing` enforcement: Antigravity runs it through
-`agy/guard.mjs` on `lanes/research-config/research.settings`, OpenCode runs it through `opencode/v2` on the same
-settings file, and Codex passes `codex/guard.mjs` on `-c hooks.PreToolUse` (with `--sandbox danger-full-access` so
-`research-bash` runs its own sandbox and filer without requiring `foreman setup`, while `hooks/codex-hook.sh` still
-guards sessions started without the printed launch command). Keeping the settings under `lanes/research-config/`
-(outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit tools. Across all four
-CLIs, a commit, a push, another git command that changes tracked files, an untracked script and an interpreter's inline
-code are refused, and the edit tools write only where the lane allows; the worktree is never the main checkout. Reports
-go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`. The sandboxed shell has no network (its
-own network namespace on Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane
-files work with its filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the
-sandbox (and when invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
-filer flow under `filing.lock`). An issue
-filed that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not
-the plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
-([Foreman](../docs/foreman.md)). When the check cannot read the issue's body (for example, a `<details>` block), the
-filing command refuses the issue before it is posted and gives the reason. When that check does not run for another
-cause, the filing command prints a note below the issue's link. The lane sends a message to
-the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
+All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
+OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
+runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/`, the lane's
+folder and the temp folder are writable. It runs nothing while one of those folders holds the worktree (a TMPDIR above
+it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
+makes each tracked file and each folder holding one read-only on disk so edit tools cannot write them (as root, it makes
+nothing).
+
+All four CLIs share the same `lanes/research.sh guard` and `foreman/foreman.sh filing` enforcement. Antigravity runs it
+through `agy/guard.mjs` on `lanes/research-config/research.settings`, and OpenCode runs it through `opencode/v2` on the
+same settings file. Codex passes `codex/guard.mjs` on `-c hooks.PreToolUse` with `--sandbox danger-full-access`, so
+`research-bash` runs its own sandbox and filer without requiring `foreman setup`. For Codex sessions started without the
+printed launch command, `hooks/codex-hook.sh` still enforces the guard. Keeping the settings under
+`lanes/research-config/` (outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit
+tools.
+
+Across all four CLIs, the guard refuses commits, pushes, git commands that change tracked files, untracked scripts and
+inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
+Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
+
+The sandboxed shell has no network (a network namespace on Linux, no outbound connection on macOS), so curl and gh
+cannot reach GitHub. The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
+the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
+filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
+owner releases it.
+
+In a project that is not the plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's
+are ([Foreman](../docs/foreman.md)). When the check cannot read the body (for example, a `<details>` block),
+`research-file` refuses the issue before posting and gives the reason. When that check does not run for another cause,
+the filing command prints a note below the issue's link. The lane sends a message to the project's Foreman with
+`lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
 At each session start across Claude Code, Codex, OpenCode and Antigravity (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
 to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
