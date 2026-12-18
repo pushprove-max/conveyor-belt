@@ -56,8 +56,10 @@ L2 = os.path.join(M, 'ledgers', 'widgetshop', 'decisions.jsonl')
 _ENV = dict(os.environ)
 os.environ.update(HOME=os.path.join(M, 'home'), XDG_CONFIG_HOME=os.path.join(M, 'config'), CONVEYOR_DASHBOARD_AUTH=AUTH,
                   CONVEYOR_MAIN=M, CONVEYOR_RULING_LOG=RULINGS, CONVEYOR_WORKSPACES=os.path.join(M, 'ws'),
-                  CONVEYOR_SCRATCH=os.path.join(M, 'scratch'), PATH=BIN + os.pathsep + os.environ.get('PATH', ''))
-for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CONVEYOR_FOREMAN', 'CLAUDE_CODE_SESSION_ID'):
+                  CONVEYOR_SCRATCH=os.path.join(M, 'scratch'), CONVEYOR_TERM_SOCKET_DIR=os.path.join(M, 'term-sock'),
+                  PATH=BIN + os.pathsep + os.environ.get('PATH', ''))
+for _k in ('CONVEYOR_DASHBOARD_DIR', 'CONVEYOR_LEDGER', 'CONVEYOR_HOST_OS', 'CONVEYOR_FOREMAN', 'CLAUDE_CODE_SESSION_ID',
+           'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_CONFIG', 'CONVEYOR_TERM_TMUX_BIN'):
     os.environ.pop(_k, None)
 
 
