@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Async Ghostty terminal adapter for the standalone /terminal page (#3707).
-// Isolates ghostty-web WASM loading, memory caps, auto-link disabling, hidden-tab rAF pause,
+// Isolates ghostty-web WASM loading, memory caps, safe http(s) link providers, hidden-tab rAF pause,
 // 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
 // DASH_FOCUS focusing, and user-input vs terminal-reply separation behind one testable seam.
 // Lazy-loaded by /terminal only; stays out of index.html and the main Board bundle.
@@ -23,6 +23,7 @@
   const MAX_WASM_MEMORY_BYTES = 64 * 1024 * 1024;
   const ESC = '\u001b';
   const REPLY_BODY_RE = /^(?:\?[\d;]*c|>[\d;]*c|\d+;\d+R|[03]n)$/;
+  const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
 
   function clampInt(value, min, max, fallback) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -81,11 +82,84 @@
     return bytes;
   }
 
-  function disableAutoLinks(term) {
+  function hasControlChar(text) {
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code < 0x20 || code === 0x7f) return true;
+    }
+    return false;
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || hasControlChar(trimmed)) return null;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.href;
+  }
+
+  function hasUnsafeOsc8Target(term, link) {
+    const buffer = term.buffer && term.buffer.active;
+    const wasmTerm = term.wasmTerm;
+    const range = link && link.range;
+    if (!buffer || !wasmTerm || range.start.y !== range.end.y) return false;
+    const line = buffer.getLine(range.start.y);
+    if (!line) return false;
+    for (let col = range.start.x; col <= range.end.x; col += 1) {
+      const cell = line.getCell(col);
+      if (!cell) continue;
+      const id = cell.getHyperlinkId();
+      if (id > 0 && !safeHttpUrl(wasmTerm.getHyperlinkUri(id))) return true;
+    }
+    return false;
+  }
+
+  function wrapLinkProvider(term, provider, win) {
+    const origProvide = provider.provideLinks;
+    provider.provideLinks = function provideLinks(row, callback) {
+      origProvide.call(provider, row, (links) => {
+        if (!Array.isArray(links) || links.length === 0) {
+          callback(undefined);
+          return;
+        }
+        const safe = [];
+        for (const link of links) {
+          const safeHref = safeHttpUrl(link && link.text);
+          if (!safeHref || hasUnsafeOsc8Target(term, link)) continue;
+          safe.push({
+            text: safeHref,
+            range: link.range,
+            activate(ev) {
+              if (!ev || !(ev.ctrlKey || ev.metaKey)) return;
+              if (win && typeof win.open === 'function') {
+                win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
+              }
+            },
+          });
+        }
+        callback(safe.length > 0 ? safe : undefined);
+      });
+    };
+  }
+
+  function installSafeLinks(term, win) {
     const ld = term && term.linkDetector;
     if (!ld) return;
-    if (typeof ld.dispose === 'function') ld.dispose();
-    term.linkDetector = null;
+    for (const provider of ld.providers) {
+      wrapLinkProvider(term, provider, win);
+    }
+    const origSetHover = term.renderer.setHoveredHyperlinkId;
+    term.renderer.setHoveredHyperlinkId = function setHoveredHyperlinkId(id) {
+      const next = id > 0 && safeHttpUrl(term.wasmTerm.getHyperlinkUri(id)) ? id : 0;
+      return origSetHover.call(this, next);
+    };
   }
 
   function cancelFrames(term, caf) {
@@ -319,7 +393,7 @@
     let fitAddon = null;
     try {
       term.open(el);
-      disableAutoLinks(term);
+      installSafeLinks(term, state.win);
       wireTerminal(state, term);
       if (runtime.FitAddon) {
         fitAddon = new runtime.FitAddon();
