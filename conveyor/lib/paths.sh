@@ -54,10 +54,11 @@ FOLLOWERS=${VERSIONS%/*}/followers
 # shellcheck disable=SC2034 # read by lib/install.sh, which conveyor.sh sources beside this file
 FOREMEN=${VERSIONS%/*}/foremen
 # The Board's own virtualenv (the page server's Python, dashboard.sh's BOARD_PY): setup fills it from requirements.txt
-# with every hash checked, never the system Python; doctor checks each package the Board imports.
+# with every hash checked, never the system Python; setup and doctor check each package in BOARD_PKGS.
 BOARD_VENV=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv
 BOARD_REQ=$HERE/../.claude/scripts/requirements.txt
-BOARD_PKGS='pyotp segno cryptography'
+# shellcheck disable=SC2034 # read by lib/setup.sh, which conveyor.sh sources beside this file
+BOARD_PKGS='pyotp segno cryptography wsproto h11'
 # The state folder and the cards folder (plan section 12): the one place either is resolved. Every other reader asks
 # `conveyor.sh state-dir`. A blocked card's kept work is under the state folder, in kept/<card>; its blocked line
 # names that folder relative to the state folder. The state folder is the host file's stateDir for the checkout the

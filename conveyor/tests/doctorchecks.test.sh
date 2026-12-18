@@ -351,3 +351,144 @@ t_doctorbuildcustom() {
   grep -q '^ok: the project .* is served on the build machine buildbox ' <<<"$out" \
     || fail "doctor gave no build-machine line for a record named custom whose main is the checkout $S: $out"
 }
+
+# Issue 3700 (D1). Bug caught: doctor checked tmux or conveyor-term when terminal mode is off (absent policy file or
+# mode "off"), or read terminal mode from host.json instead of the private dashboard-term.json beside the Board auth
+# store, failing installs without tmux.
+t_doctortermoff() {
+  local X out p notmux; doctor_ro
+  p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
+  notmux=$(without tmux) || fail "without tmux gave no PATH"
+  # Plant a terminal setting in host.json to verify doctor ignores committed/host config.
+  jq '. + {terminal: {mode: "local"}}' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/$CASE/h" \
+    && mv "$T/$CASE/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host.json was not updated"
+  out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
+    || fail "doctor failed without tmux when terminal policy file is absent: $out"
+  ! grep -qiE 'standalone terminals|conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
+    || fail "doctor ran tmux or conveyor-term checks when terminal policy file is absent: $out"
+  mkdir -p "$(dirname "$p")" && printf '{"mode":"off"}\n' > "$p" || fail "off policy file was not written"
+  out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
+    || fail "doctor failed without tmux when terminal mode is off: $out"
+  ! grep -qiE 'standalone terminals|conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
+    || fail "doctor ran tmux or conveyor-term checks when terminal mode is off: $out"
+}
+
+# Issue 3700 (D2). Bug caught: when terminal mode is enabled (local or admin-mfa) in dashboard-term.json beside the
+# Board auth store, doctor missed absent tmux, missing -D/-N flags, missing tmux-256color terminfo, an invalid policy
+# file, or a stopped conveyor-term service; or printed relative .claude/scripts/ fix paths or incomplete terminals CLI
+# flags that fail when run from a host project checkout.
+t_doctortermenabled() {
+  local X out p notmux b=$T/$CASE/tbin sdir=$T/$CASE/tsock sock svc srv py; doctor_ro
+  p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
+  mkdir -p "$(dirname "$p")" "$b" && printf '{"mode":"local"}\n' > "$p" || fail "enabled policy was not written"
+  notmux=$(without tmux) || fail "without tmux gave no PATH"
+  out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
+    && fail "doctor passed without tmux when terminal mode is enabled: $out"
+  grep -q '^missing: tmux, for standalone terminals ' <<<"$out" \
+    || fail "doctor did not report missing tmux when terminal mode is enabled: $out"
+  # Stub tmux and infocmp for stopped-service, live-service, terminfo fallback, and -D/-N flag checks.
+  cat > "$b/tmux" <<'EOF'
+#!/usr/bin/env bash
+case "${TMUX_STUB_MODE:-ok}" in
+  no-n) printf 'tmux: unknown option -- N\nusage: tmux [-2CDlVv]\n' >&2; exit 1 ;;
+  no-d) [ "${1:-}" != -D ] || { printf 'tmux: unknown option -- D\nusage: tmux [-2ClNVv]\n' >&2; exit 1; } ;;
+esac
+case "${1:-}:${2:-}:${3:-}" in
+  -N:-S:/dev/null/conveyor-term-probe|-D:-S:/dev/null/conveyor-term-probe)
+    printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2; exit 1 ;;
+esac
+[ "${4:-}" != display-message ] || { echo 4242; exit 0; }
+exit 0
+EOF
+  printf '#!/usr/bin/env bash\nexit "${INFOCMP_RC:-0}"\n' > "$b/infocmp"
+  chmod +x "$b/tmux" "$b/infocmp" && (umask 077 && mkdir -p "$sdir") || fail "terminal stubs or socket dir failed"
+  sock=$sdir/tmux.sock
+  out=$(cd "$S" && CONVEYOR_TERM_SOCKET=$sock CONVEYOR_TERM_TMUX_BIN='' PATH=$b:$PATH bash "$X" doctor 2>&1) \
+    && fail "doctor passed with a stopped conveyor-term service: $out"
+  grep -q "^ok: tmux ($b/tmux), with -D and -N support, for standalone terminals$" <<<"$out" \
+    && grep -qxF 'ok: tmux-256color terminfo, for standalone terminals' <<<"$out" \
+    && grep -q "^missing: the conveyor-term service is not running on $sock (.*); fix: run bash $D/.claude/scripts/dashboard_term_service.sh install$" <<<"$out" \
+    && ! grep -q 'bash \.claude/scripts/dashboard_term_service\.sh' <<<"$out" \
+    || fail "doctor did not report tmux ok and stopped conveyor-term service with full engine path fix: $out"
+  # Create a Unix socket file (no live server needed for the stub) to exercise admin-mfa, live-service, and invalid policy checks.
+  python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$sock" \
+    || fail "unix socket fixture was not created"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  R=$S PATH=$b:$PATH CONVEYOR_TERM_SOCKET=$sock CONVEYOR_TERM_TMUX_BIN='' fx_in '
+    . "$HERE/lib/install.sh" && . "$HERE/lib/doctor.sh" || exit 9
+    printf "{\"mode\":\"admin-mfa\"}\n" > "$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json"
+    termdoctor > "$T/$CASE/ok.out" 2>&1 || exit 11
+    INFOCMP_RC=1 termdoctor > "$T/$CASE/noti.out" 2>&1 || exit 12
+    ! TMUX_STUB_MODE=no-d termdoctor > "$T/$CASE/nod.out" 2>&1 || exit 13
+    ! TMUX_STUB_MODE=no-n termdoctor > "$T/$CASE/non.out" 2>&1 || exit 14
+    ! CONVEYOR_TERM_TMUX_BIN=relative/tmux termdoctor > "$T/$CASE/badprobe.out" 2>&1 || exit 18
+    ! CONVEYOR_TERM_SOCKET=/tmp/bad/ termdoctor > "$T/$CASE/badsock.out" 2>&1 || exit 19
+    mkdir -p "$T/$CASE/bad" "$T/$CASE/link" "$T/$CASE/two"
+    printf "{\"mode\":\"lan\"}\n" > "$T/$CASE/bad/dashboard-term.json"
+    ! CONVEYOR_DASHBOARD_AUTH=$T/$CASE/bad/dashboard-auth.json termdoctor > "$T/$CASE/bad.out" 2>&1 || exit 15
+    ln -s "$T/$CASE/bad/dashboard-term.json" "$T/$CASE/link/dashboard-term.json"
+    ! CONVEYOR_DASHBOARD_AUTH=$T/$CASE/link/dashboard-auth.json termdoctor > "$T/$CASE/link.out" 2>&1 || exit 16
+    printf "{\"mode\":\"off\"}\n{\"mode\":\"local\"}\n" > "$T/$CASE/two/dashboard-term.json"
+    ! CONVEYOR_DASHBOARD_AUTH=$T/$CASE/two/dashboard-auth.json termdoctor > "$T/$CASE/two.out" 2>&1 || exit 17
+  '
+  [ "$RC" = 0 ] || fail "termdoctor targeted checks failed (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE"/*.out 2>/dev/null)"
+  svc=${SRC%/*}/.claude/scripts/dashboard_term_service.sh
+  srv=${SRC%/*}/.claude/scripts/dashboard_server.py
+  py=$XDG_DATA_HOME/conveyor/board-venv/bin/python3
+  grep -qxF "ok: the conveyor-term service (socket $sock, pid 4242)" "$T/$CASE/ok.out" \
+    || fail "termdoctor did not pass for admin-mfa with a live conveyor-term socket: $(cat "$T/$CASE/ok.out")"
+  grep -q '^warning: tmux-256color terminfo is missing (conveyor-term uses screen-256color); fix: ' "$T/$CASE/noti.out" \
+    || fail "termdoctor did not warn on missing tmux-256color terminfo: $(cat "$T/$CASE/noti.out")"
+  grep -q '^missing: tmux with -D support, for standalone terminals ' "$T/$CASE/nod.out" \
+    || fail "termdoctor did not fail on missing tmux -D support: $(cat "$T/$CASE/nod.out")"
+  grep -q '^missing: tmux with -N support, for standalone terminals ' "$T/$CASE/non.out" \
+    || fail "termdoctor did not fail on missing tmux -N support: $(cat "$T/$CASE/non.out")"
+  grep -q "; fix: install tmux 3.2 or newer and run bash $svc probe$" "$T/$CASE/badprobe.out" \
+    && grep -q "; fix: set XDG_RUNTIME_DIR or CONVEYOR_TERM_SOCKET, then run bash $svc install$" "$T/$CASE/badsock.out" \
+    || fail "termdoctor probe/socket fixes did not use full engine script path: $(cat "$T/$CASE/badprobe.out" "$T/$CASE/badsock.out")"
+  grep -qF "missing: a valid terminal policy file ($T/$CASE/bad/dashboard-term.json sets mode lan (expected off, local, or admin-mfa)); fix: rewrite $T/$CASE/bad/dashboard-term.json with $py $srv terminals off, or terminals local --owner <admin>, or terminals admin-mfa --owner <admin> --origin <https-url>" "$T/$CASE/bad.out" \
+    && grep -q "missing: a valid terminal policy file ($T/$CASE/link/dashboard-term.json is a symlink" "$T/$CASE/link.out" \
+    && grep -q "missing: a valid terminal policy file ($T/$CASE/two/dashboard-term.json is not a single JSON object" "$T/$CASE/two.out" \
+    || fail "termdoctor did not refuse invalid, symlink, or multi-object policy file with runnable fix: $(cat "$T/$CASE/bad.out" "$T/$CASE/link.out" "$T/$CASE/two.out")"
+}
+
+# Issue 3700 (D3). Bug caught: BOARD_PKGS lacked wsproto or h11, requirements.txt did not pin them, setup/doctor did
+# not validate them in the Board virtualenv after filling, or setup skipped terminal diagnostics when enabled.
+t_setupboardpkgs() {
+  local X out pkg p notmux; doctor_sample
+  out=$(R=$S bash -c 'HERE=$1; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" && printf "%s\n" "$BOARD_PKGS"' _ "$D/conveyor")
+  case " $out " in
+    *" wsproto "*) ;; *) fail "BOARD_PKGS does not include wsproto: $out" ;;
+  esac
+  case " $out " in
+    *" h11 "*) ;; *) fail "BOARD_PKGS does not include h11: $out" ;;
+  esac
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin 2>&1) \
+    || fail "setup failed to validate BOARD_PKGS with wsproto and h11 present: $out"
+  ! grep -qiE 'standalone terminals|conveyor-term|tmux-256color' <<<"$out" \
+    || fail "setup printed terminal diagnostics when terminal mode is off: $out"
+  for pkg in wsproto h11; do
+    echo "$pkg" > "$G/nopkg"
+    out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --spine no --pin 2>&1) \
+      && fail "setup passed when $pkg could not be imported: $out"
+    grep -qF "lacks $pkg after filling" <<<"$out" \
+      || fail "setup did not name missing $pkg: $out"
+  done
+  echo wsproto > "$G/nopkg"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed when wsproto was missing: $out"
+  grep -qxF "missing: wsproto, for the Board, in its virtualenv $XDG_DATA_HOME/conveyor/board-venv; fix: run /conveyor-belt:setup, which installs it there" <<<"$out" \
+    || fail "doctor did not report missing wsproto: $out"
+  rm -f "$G/nopkg"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed with wsproto and h11 installed: $out"
+  grep -qxF "ok: wsproto, in the Board's virtualenv $XDG_DATA_HOME/conveyor/board-venv" <<<"$out" \
+    && grep -qxF "ok: h11, in the Board's virtualenv $XDG_DATA_HOME/conveyor/board-venv" <<<"$out" \
+    || fail "doctor did not report wsproto and h11 ok: $out"
+  # Verify setup surfaces terminal diagnostics when dashboard-term.json enables terminals without aborting setup.
+  p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
+  notmux=$(without tmux) || fail "without tmux gave no PATH"
+  mkdir -p "$(dirname "$p")" && printf '{"mode":"admin-mfa"}\n' > "$p" || fail "admin-mfa policy was not written"
+  out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" setup --fast-lane no --research-lane no --spine no --pin 2>&1) \
+    || fail "setup aborted on missing tmux diagnostic when terminals are enabled: $out"
+  grep -q '^missing: tmux, for standalone terminals ' <<<"$out" \
+    || fail "setup did not surface missing tmux when terminals are enabled: $out"
+}

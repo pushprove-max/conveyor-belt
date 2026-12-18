@@ -356,6 +356,7 @@ setup() { # as SETUP_USAGE
   { "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null || python3 -m venv --clear "$BOARD_VENV"; } \
     && "$BOARD_VENV/bin/python3" -m pip install -q --require-hashes -r "$BOARD_REQ" \
     || { echo "conveyor: the Board's virtualenv $BOARD_VENV could not be filled from $BOARD_REQ" >&2; return 1; }
+  boardpkgs_ok || return 1
   packget labels l && l=$(jq -r '[.built, .followup, .type] + .priorities + .nonProductAreas | unique[]' <<<"$l") || return 1
   have=$(timeout 60 gh label list --limit 10000 --json name --jq '.[].name') \
     || { echo "conveyor: the repo's labels could not be read (conveyor.sh doctor says why)" >&2; return 1; }
@@ -389,6 +390,7 @@ setup() { # as SETUP_USAGE
   [ -z "$fm" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" setup || return 1
   # A Board left on older Conveyor would keep running it (it may not read the host file just written): started again.
   boardrenew
+  { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || :
   agentfiles
   # Last of the writes, so the first count sees the files setup wrote (.conveyor/test-machine.sh, say)
   # and no stop after the entry leaves it without its exemptions (sizeself(), run by setupsize()). Each run says the
@@ -397,6 +399,14 @@ setup() { # as SETUP_USAGE
   lintother "$MAIN" || return 1
   packget test.full full || return 1
   echo "conveyor: landed cards wait for Push landed on the Board until push is turned on in the Rules tab$([ -n "$full" ] || echo "; Push landed needs the pack's test.full, the full test suite: add it")"
+}
+# Validates each package in BOARD_PKGS imports cleanly from the Board's virtualenv after setup fills it.
+boardpkgs_ok() {
+  local p
+  for p in $BOARD_PKGS; do
+    "$BOARD_VENV/bin/python3" -c "import $p" 2>/dev/null \
+      || { echo "conveyor: the Board's virtualenv $BOARD_VENV lacks $p after filling from $BOARD_REQ" >&2; return 1; }
+  done
 }
 # The control record, when the project has none (no file, or an empty one, which reads as the defaults): new issues
 # start held (as `control start held` sets it, from the newest issue's number) and every issue open now is held, so
@@ -1805,6 +1815,7 @@ doctor() {
   elif boardup; then ok "the Board, running at $(boardurl)"
   elif boardcert; then echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit $BOARD_CURL); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board"
   else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
+  { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || bad=1
   agentfiles
   if ! type -P jq >/dev/null || ! type -P git >/dev/null; then
     echo "not checked: the pack, its models' programs, the pin and the terms file: they are read with jq and git"; return 1
