@@ -27,7 +27,7 @@ pause() { # [<seconds left in first tick> <command> [args]]
   done
 }
 
-# The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.
+# The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX; twin of dashboard_term_service.sh's TERM_LAUNCHD_LABEL): --restart and --uninstall find the job by it.
 LABEL_PREFIX=com.conveyor.
 
 # page_files <folder> [find options] -- the page files (.html, .css, .js, .svg and actions.json) relative to the working

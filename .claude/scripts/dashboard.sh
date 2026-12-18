@@ -102,9 +102,9 @@ ensure_scratch() {
   local LC_ALL=C
   PP_SCRATCH=${TMPDIR:-/tmp}/conveyor/scratch/${PP_MAIN//[^A-Za-z0-9]/-}
 }
-# CONVEYOR_HOST_OS drives either branch in a test (twin of host-services.sh's hs_os).
+# CONVEYOR_HOST_OS drives either branch in a test (twin of host-services.sh's hs_os and dashboard_term_service.sh's term_host_os).
 host_os() { printf '%s' "${CONVEYOR_HOST_OS:-$(uname -s)}"; }
-# The & is escaped: from Bash 5.2 a bare & in the replacement is the match.
+# The & is escaped: from Bash 5.2 a bare & in the replacement is the match (twin of dashboard_term_service.sh's term_xml).
 xml() { local s=${1//&/\&amp;}; s=${s//</\&lt;}; printf '%s' "${s//>/\&gt;}"; }
 # The cycle runs this script again as "$HERE/$NAME.sh"; the mark tells tools/closure.sh what that load reaches.
 NAME=dashboard # closure: load
