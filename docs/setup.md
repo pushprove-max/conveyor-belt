@@ -47,7 +47,9 @@ found and where.
   antigravity <model>`).
   Setup does not install it. Sign in once: run `agy` in a terminal. To use a Gemini API key, set `modelProvider` to
   `gemini` in `~/.gemini/antigravity-cli/settings.json` and set `GEMINI_API_KEY`. When `agy` is installed, setup and
-  `conveyor.sh doctor` check its sign-in and show the command to run when it has none. A missing sign-in is a
+  `conveyor.sh doctor` check its sign-in and show the command to run when it has none. If they cannot prepare the
+  read-only call (for example, when `node` is missing or the guard hooks file cannot be written), they print a warning
+  with the reason and leave the sign-in unchecked. A missing sign-in is a
   warning until a seat runs on antigravity. While a seat runs on antigravity, `conveyor.sh doctor` also warns about
   the global MCP servers in `~/.gemini/config/mcp_config.json` that are not disabled, `~/.gemini/config/hooks.json`
   and `~/.gemini/config/plugins/`: `agy` loads them into each session that Conveyor starts. An `agy` session needs `node`: the card guards run before each of its tool
@@ -322,7 +324,10 @@ leave out, such as `vendor`. On a limit, setup writes:
   the entry reads them and they are over the limit by then. Setup commits the file with the pack, when you say yes to committing it.
 - The exempt file in the pack's `lint.policy`, so that a card that changes it stops for your yes.
 
-When the pack already has a size entry, setup writes no new entry and changes no name in the exempt file.
+When the pack already has a size entry, setup writes no new entry and leaves existing names in the exempt file alone. If
+a later run creates `.conveyor/test-machine.sh` and an entry with `.conveyor/size-exempt.txt` finds it over the limit,
+setup adds `.conveyor/test-machine.sh` to `.conveyor/size-exempt.txt`. If that line puts `.conveyor/size-exempt.txt`
+over the limit when it was within the limit before, setup adds `.conveyor/size-exempt.txt` too.
 
 Setup asks these questions again on each run until the pack has a `lint` field.
 
@@ -561,17 +566,23 @@ Conveyor does not know a new field, and it does not run a project whose pack has
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
 While a release run of any project of the service is in progress, `install-service`, setup and `take` do not start
 the service again, because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
-error. Setup then writes no new field in the pack.
+error. Setup then writes no new field in the pack. When the host file's project records cannot be read,
+`install-service` also leaves the service file unchanged and does not restart an older service, because a project might
+have a release run in progress. It tells you to correct the records and run `install-service` again, and it exits with
+an error.
 
 To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project running an engine
 that reads the restart marker starts a new card, and the cards in flight go on to their end (a project pinned to an
 older engine that ignores the marker can still start cards during the wait, and the command counts and waits for them
 too). When no project has a card running, the command restarts the
 service once (`systemctl --user restart` on Linux, `launchctl kickstart` on macOS), and each project picks cards
-again. A loop with cards counts until it stops, under its old name, also after you remove its project's record from
-the host file, rename the record, or give its name to a different checkout. A loop with no cards does not hold the
+again. A loop with cards counts until it stops, also after you remove its project's record from
+the host file, rename the record, or give its name to a different checkout. It counts under its old name while it runs
+under that name. If that loop restarts under a new name, such as its checkout's name, `machine-restart` counts and
+names it under the new name instead. A loop with no cards does not hold the
 restart. A release run in progress holds the restart too, also when no card runs, because the restart would stop the
-run. If cards or a release run still run after 120 minutes, the command does not restart the service. It names each
+run. If cards or a release run still run after the restart wait limit (120 minutes by default, `conveyor/README.md`,
+Machine restart), the command does not restart the service. It names each
 project that has cards or a release run, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
 --cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
 cannot stop it, and it says so. `conveyor.sh machine-restart --now`
@@ -601,7 +612,8 @@ commit, use `install-service`, as above. To move it and stop no card:
    `conveyor.sh install-service` in its checkout. A paused
    machine still starts the release run of a failed release whose fixes have landed, but not while `install-service`
    or `machine-restart` restarts the service: that run starts after the restart. If `install-service` says that a
-   release run is in progress, it did not change or restart the service: go to step 6 and try again when the run ends.
+   release run is in progress or that the host file's project records cannot be read, it did not change or restart the
+   service: go to step 6, and try again when the run ends or after you correct the records.
 6. Run `conveyor.sh machine resume`.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the
@@ -611,7 +623,9 @@ the pack". Each tells you to run `conveyor.sh install-service` in the project's 
 Setup's last question is "Start Conveyor now as this machine's service?". Yes runs `install-service`. Beside it,
 when the Board is not running, setup asks "Start the Board now?". A Board that runs an older release than the
 project is not asked about: setup starts it again on the project's release. While a release run of any project of the
-Board is in progress, setup does not start the Board again. It prints the `conveyor.sh board` command to run when the run ends. Yes runs `conveyor.sh board`, which starts the
+Board is in progress, setup does not start the Board again and prints the `conveyor.sh board` command to run when the
+run ends. When the host file's project records cannot be read, setup also leaves the Board as it is and tells you to
+correct the records, then run `conveyor.sh board`. Yes runs `conveyor.sh board`, which starts the
 [Board](board.md) as this machine's user service. It asks for no password: **No login on this device** lets you in
 from this machine. When that setting is off and no admin has a password, setup asks you for one in Claude Code's
 prompt and gives it to `conveyor.sh board` in a file that it deletes. To log in from another device, add a user on the

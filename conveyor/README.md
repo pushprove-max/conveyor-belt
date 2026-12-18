@@ -4174,3 +4174,10 @@ Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Fo
 claims the role and again before each step, Conveyor checks the first `X.Y.Z` in the output of `--version`.
 If Conveyor asks you to sign in, run the command it shows for the private profile. Press a number
 and Enter to answer in the picker. Waiting costs no model turns. Each action can take another turn.
+
+## Machine restart
+
+`conveyor.sh machine-restart` waits up to `CONVEYOR_RESTART_LIMIT` minutes (120 when unset) for running cards and
+release runs to finish before it restarts `conveyor-machine`. Set `CONVEYOR_RESTART_LIMIT` in the environment to a
+positive whole number of minutes. When cards or a release run still run at that limit, the command removes the restart
+marker, leaves the service running, names each busy project and exits with an error.

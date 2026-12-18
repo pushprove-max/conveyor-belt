@@ -85,7 +85,9 @@ Board page that does not send which user it shows gets "this page is out of date
 page: a request for `account.html` gets no page. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
 Board is not running. When the project takes a new release, setup, `conveyor.sh install-service` and the engine's
-own update start a Board on an older release again on the new one. If the Board still runs older code than the
+own update start a Board on an older release again on the new one. They leave the Board as it is while a release run of
+any project is in progress, or when the host file's project records cannot be read. In those cases, they tell you to
+wait for the run to end or correct the records, then run `conveyor.sh board`. If the Board still runs older code than the
 project, `conveyor.sh doctor` names both commits; `conveyor.sh board` moves the Board to the project's release.
 
 When **No login on this device** is off and no admin has a password, `conveyor.sh board` stops and names the fix. Then
