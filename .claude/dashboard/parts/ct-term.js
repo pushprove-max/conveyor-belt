@@ -433,6 +433,7 @@
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
       focus: () => focusAdapter(state),
+      focusQuiet: () => focusAdapter(state),
       pause: () => { state.manualPaused = true; syncPause(state); },
       resume: () => { state.manualPaused = false; syncPause(state); },
       dispose: () => disposeAdapter(state),

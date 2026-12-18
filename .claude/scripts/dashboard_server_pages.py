@@ -195,6 +195,9 @@ def own_origin_ok(origin, host, server_port):
                                    or g['re'].fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', bare or '') is not None))
 
 
+TERMINAL_PATHS = frozenset({'/terminal', '/terminal/', '/terminal.html'})
+
+
 class Pages:
     """Handler's methods that serve the page's files and the login, and take POST /time, POST /open-at-start, the
     plugin notes, GET and POST /release-notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
@@ -224,6 +227,9 @@ class Pages:
         tag, self.tag = getattr(self, 'tag', None), None
         if tag:
             self.send_header('ETag', tag)
+        csp, self._csp = getattr(self, '_csp', None), None
+        if csp:
+            self.send_header('Content-Security-Policy', csp)
         super().end_headers()
 
     def resolve_dir(self, path):
@@ -387,6 +393,8 @@ class Pages:
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
         asked = parse.urlsplit(self.path)
         path = asked.path
+        if path in TERMINAL_PATHS:
+            self._csp = "frame-ancestors 'none'"
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
         if path == '/login' and self.authed() not in (None, LOCAL):
@@ -415,6 +423,8 @@ class Pages:
     def send_authed_head(self, asked, path):
         if path in ('/pulse', '/pulse/'):
             self.path = asked._replace(path='/pulse.html').geturl()
+        elif path in ('/terminal', '/terminal/'):
+            self.path = asked._replace(path='/terminal.html').geturl()
         if path in globals()['BUNDLE_ROUTES']:
             return globals()['serve_bundle'](self, path)
         if path in ('/', '/index.html'):

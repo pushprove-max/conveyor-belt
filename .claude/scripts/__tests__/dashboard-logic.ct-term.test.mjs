@@ -416,10 +416,13 @@ test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames,
     assert.equal(term.animationFrameId, undefined, 'mounting while hidden pauses immediately');
 
     adapter.focus();
+    adapter.focusQuiet();
     assert.equal(term.bareFocusCalls, 0);
-    assert.equal(env.focusCalls.length, 1);
+    assert.equal(env.focusCalls.length, 2);
     assert.equal(env.focusCalls[0].kind, 'quiet');
     assert.equal(env.focusCalls[0].el, term.textarea);
+    assert.equal(env.focusCalls[1].kind, 'quiet');
+    assert.equal(env.focusCalls[1].el, term.textarea);
 
     let staleDone = 0;
     adapter.write(new Uint8Array(16 * 1024), () => { staleDone += 1; });
