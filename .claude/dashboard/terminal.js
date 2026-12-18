@@ -305,13 +305,20 @@
 
   function populateCliOptions() {
     if (!els.newCli) return;
+    const hostOpt = els.newCliHost;
+    let placedHost = false;
     els.newCli.textContent = '';
     for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
       const opt = document.createElement('option');
       opt.value = item.value;
       opt.textContent = item.label;
       els.newCli.appendChild(opt);
+      if (hostOpt && item.value === 'shell-local') {
+        els.newCli.appendChild(hostOpt);
+        placedHost = true;
+      }
     }
+    if (hostOpt && !placedHost) els.newCli.appendChild(hostOpt);
   }
 
   function updatePaneHead(entry) {
