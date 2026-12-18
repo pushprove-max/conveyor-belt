@@ -334,13 +334,13 @@ t_proofline() {
     '[P1] a.txt:1 f10 none, no quote. Proof: p. At a.txt:1: one' \
     'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$w.review"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
-  m=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING|RX)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; . "$SRC/lib/donewhen.sh"; judgemarks "$w" '[]')
+  m=$(eval "$(grep -E '^(ROLLOUT|DWHOLD|NOTFINDING|RX)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; . "$SRC/lib/donewhen.sh"; judgemarks "$w" '[]')
   [ "$(jq -r 'map(.proof) | join(" ")' <<<"$m")" = 'match differs differs differs differs match match match none none' ] \
     || fail "the findings' proof lines are not match, differs x4, match x3, none x2 in order: $(jq -c 'map(.proof)' <<<"$m")"
   # The mark reaches the judge's message, beside the place.
   printf '%s\n' "$m" > "$w.judge.marks"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
-  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; judgefindings "$w")
+  x=$(eval "$(grep -E '^(ROLLOUT|DWHOLD|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; judgefindings "$w")
   grep -qF 'F1 [inside the diff; proof line: match] [P1] a.txt:3 f1' <<<"$x" \
     && grep -qF 'F4 [outside the diff; proof line: differs] ' <<<"$x" && grep -qF 'F9 [outside the diff; proof line: none] ' <<<"$x" \
     || fail "the judge's message lacks the proof line marks: $(grep '^F' <<<"$x")"
@@ -348,7 +348,7 @@ t_proofline() {
   # worktree (gone by then), or by that path with its folder's links resolved, kept its prefix and was marked differs.
   mkdir -p "$T/$CASE/real" && ln -s real "$T/$CASE/link" || fail "the folder link could not be made"
   printf '%s\n' "[P1] f1. Proof: p. At $T/$CASE/link/c1/a.txt:1: \`one\`" "[P1] f2. Proof: p. At $T/$CASE/real/c1/a.txt:2: \`two words\`" > "$w.review"
-  m=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; . "$SRC/lib/donewhen.sh"; proofline "$w" "$T/$CASE/link/c1" | tr '\n' ' ')
+  m=$(eval "$(grep -E '^(ROLLOUT|DWHOLD|NOTFINDING)=' "$SRC/lib/prompts.sh")"; . "$SRC/lib/donewhen.sh"; proofline "$w" "$T/$CASE/link/c1" | tr '\n' ' ')
   [ "$m" = 'match match ' ] || fail "proofline $w $T/$CASE/link/c1 on quotes by that path and by $T/$CASE/real/c1 gives: $m"
 }
 
@@ -367,8 +367,8 @@ t_proofdeclined() {
     'SELFHEALS: [P2] a.txt:2 heals, match. Proof: p. At a.txt:2: `two` (judge: harm: it fixes itself)' \
     'MINOR: [P3] a.txt:1 minor, differs. Proof: p. At a.txt:1: `two`' \
     'USER-VISIBLE: no' 'VERDICT: GO' > "$w.review"
-  # NOTFINDING is read by the sourced lib/donewhen.sh, and its line of prompts.sh expands ROLLOUT, so both are loaded.
-  m=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; . "$SRC/lib/donewhen.sh"; proofline "$w" | tr '\n' ' ')
+  # NOTFINDING is read by the sourced lib/donewhen.sh, and its line of prompts.sh expands ROLLOUT and DWHOLD, so all are loaded.
+  m=$(eval "$(grep -E '^(ROLLOUT|DWHOLD|NOTFINDING)=' "$SRC/lib/prompts.sh")"; . "$SRC/lib/donewhen.sh"; proofline "$w" | tr '\n' ' ')
   [ "$m" = 'match match differs none match differs ' ] \
     || fail "the proof lines of a kept, a declined (x2), an outside, a self-heals and a minor finding are not match match differs none match differs: $m"
 }

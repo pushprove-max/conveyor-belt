@@ -193,7 +193,7 @@ t_exshowncites() {
     && printf '%s\n' n1 n2 n3 > "$w/n.txt" && git -C "$w" add n.txt || fail "the worktree with a staged n.txt could not be made"
   echo '[P1] n.txt:2 wrong. See n.txt:2, and n.txt:2 again; the caller at c.txt:4 reads it.' > "$w.review"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
-  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; excerpts "$w")
+  x=$(eval "$(grep -E '^(ROLLOUT|DWHOLD|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; excerpts "$w")
   # sort, not unique: a repeat of n.txt:2 in the excerpts is the bug too.
   [ "$(jq -c '[.[].at] | sort' <<<"$x")" = '["c.txt:4","n.txt:2"]' ] \
     || fail "a finding citing n.txt:2 three times, then c.txt:4, did not give the lines of both places once each: $x"

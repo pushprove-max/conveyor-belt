@@ -526,7 +526,11 @@ heldbrief() { # <issue json> <section> <approval count>
 # verdict, causes no fix round, is never filed or counted, and goes to the judge as no finding. It is kept on its own
 # (rollouts()). Only a line of exactly that shape is one (ROLLOUT, after the prefix): any other line that starts so is a finding.
 ROLLOUT='[^|]*[^|[:space:]][^|]* \| [^|]*[^|[:space:]][^|]* \| [^|[:space:]]+:[0-9]+[[:space:]]*$'
-NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|^DONE-WHEN: D[0-9]+ holds[[:space:]]*$|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
+# A `DONE-WHEN: D<n> holds` line, allowing harmless Markdown wrapping (leading list bullet `- ` or `* `, balanced
+# backticks or `**`, and an optional trailing period) while rejecting prose, negations or mismatched markers.
+# Shared by NOTFINDING below and reviewholds() (lib/review.sh).
+DWHOLD='^[[:space:]]*([*-][[:space:]]+)?(\*\*`DONE-WHEN: D[1-9][0-9]* holds(\.`\*\*|`\*\*\.?)|\*\*DONE-WHEN: D[1-9][0-9]* holds(\.\*\*|\*\*\.?)|`DONE-WHEN: D[1-9][0-9]* holds(\.`|`\.?)|DONE-WHEN: D[1-9][0-9]* holds\.?)[[:space:]]*$'
+NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|'"$DWHOLD"'|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
 # The rollout actions a file names, as a JSON array of {action, fails, place} ([] when none): a review's ROLLOUT lines
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
 # They are steps in order: each is kept once, where it is first named, and never sorted (ROLLOUTONCE).
