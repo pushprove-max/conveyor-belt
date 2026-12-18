@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cases, read, deliver, refresh, settle, full, next, pageVisibility, seen, pending } from './dashboard-view.helpers.mjs';
+import { STORE, cases, read, deliver, refresh, settle, full, next, pageVisibility, seen, pending } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1325,6 +1325,108 @@ test('/pulse lazy-loads Needs thumbnails before src assignment, keeps drawer sho
     assert.equal(cs.width, '100%');
     assert.equal(cs.aspectRatio, '16 / 10');
     assert.equal(cs.objectFit, 'contain');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3717): framed /pulse left Open full Board and Edit on Board links in the same browsing context,
+// replacing the embedded Pulse pane with the full Board instead of opening a new tab.
+for (const framed of [false, true]) {
+  test(`/pulse ${framed ? 'framed' : 'standalone'} ${framed ? 'opens' : 'keeps'} full-Board links ${framed ? 'in a new tab' : 'in the same tab'}`, () => {
+    let parent, w;
+    if (framed) {
+      parent = new JSDOM('<iframe id="f"></iframe>', { url: 'https://example.com/terminal', runScripts: 'outside-only' }).window;
+      w = parent.document.getElementById('f').contentWindow;
+      w.document.open();
+      w.document.write(read('pulse.html'));
+      w.document.close();
+      pageVisibility(w);
+    } else {
+      w = pulseDom('https://example.com/pulse/');
+    }
+    try {
+      assert.equal(w.self !== w.top, framed);
+      const doc = w.document, $ = (s) => doc.querySelector(s);
+      let feed;
+      w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+      const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+      for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+      feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+      $('.tab[data-tab="actions"]').click();
+
+      const fullBoard = $('a[title="Open full Board"]');
+      const editBoard = [...doc.querySelectorAll('main a')].find((a) => a.textContent.includes('Edit on Board'));
+      assert.ok(fullBoard, 'Open full Board link must be present');
+      assert.ok(editBoard, 'Edit on Board link must be present');
+      if (framed) {
+        assert.equal(fullBoard.getAttribute('target'), '_blank');
+        assert.equal(fullBoard.getAttribute('rel'), 'noopener');
+        assert.equal(editBoard.getAttribute('target'), '_blank');
+        assert.equal(editBoard.getAttribute('rel'), 'noopener');
+      } else {
+        assert.equal(fullBoard.getAttribute('target'), null);
+        assert.equal(fullBoard.getAttribute('rel'), null);
+        assert.equal(editBoard.getAttribute('target'), null);
+        assert.equal(editBoard.getAttribute('rel'), null);
+      }
+    } finally {
+      (parent || w).close();
+    }
+  });
+}
+
+// Bug it catches (#3717): /pulse only read theme from localStorage at startup and on its own toggle, so toggling
+// theme in /terminal or another tab left /pulse stuck on the old data-theme.
+test('/pulse reapplies data-theme live on storage events for conveyor-board-layout-2', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    let prefersDark = false;
+    w.matchMedia = () => ({ matches: prefersDark });
+    w.EventSource = class extends w.EventTarget {};
+    for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const root = w.document.documentElement;
+    assert.equal(root.dataset.theme, 'light');
+
+    const emit = (key, storageArea = w.localStorage) => {
+      w.dispatchEvent(new w.StorageEvent('storage', { key, storageArea }));
+    };
+
+    w.localStorage.setItem(STORE, JSON.stringify({ theme: 'dark' }));
+    emit(STORE);
+    assert.equal(root.dataset.theme, 'dark');
+
+    // Events for another key or sessionStorage must not override the active theme.
+    w.localStorage.setItem('other-key', JSON.stringify({ theme: 'light' }));
+    emit('other-key');
+    assert.equal(root.dataset.theme, 'dark');
+    w.sessionStorage.setItem(STORE, JSON.stringify({ theme: 'light' }));
+    emit(STORE, w.sessionStorage);
+    assert.equal(root.dataset.theme, 'dark');
+
+    w.localStorage.setItem(STORE, JSON.stringify({ theme: 'light' }));
+    emit(STORE);
+    assert.equal(root.dataset.theme, 'light');
+
+    // system theme and malformed/removed/cleared entries fall back to prefers-color-scheme.
+    prefersDark = true;
+    w.localStorage.setItem(STORE, JSON.stringify({ theme: 'system' }));
+    emit(STORE);
+    assert.equal(root.dataset.theme, 'dark');
+
+    prefersDark = false;
+    w.localStorage.setItem(STORE, '{not-json');
+    emit(STORE);
+    assert.equal(root.dataset.theme, 'light');
+
+    prefersDark = true;
+    w.localStorage.removeItem(STORE);
+    emit(STORE);
+    assert.equal(root.dataset.theme, 'dark');
+
+    prefersDark = false;
+    emit(null);
+    assert.equal(root.dataset.theme, 'light');
   } finally {
     w.close();
   }

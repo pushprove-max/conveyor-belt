@@ -4,19 +4,31 @@
   const $ = (selector) => document.querySelector(selector);
   const project = new URLSearchParams(window.location.search).get('project');
   const base = window.location.pathname === '/pulse/' ? '/' : '';
-  $('a').href = base + 'index.html';
+  const fullBoard = $('a');
+  fullBoard.href = base + 'index.html';
+  window.UNITS.boardLink(fullBoard);
   const key = 'conveyor-board-layout-2';
   const root = document.documentElement;
   function stored() {
     try { return JSON.parse(window.localStorage.getItem(key)) || {}; } catch { return {}; }
   }
-  const theme = stored().theme ?? 'system';
-  root.dataset.theme = theme === 'light' || (theme === 'system' && !window.matchMedia?.('(prefers-color-scheme: dark)').matches) ? 'light' : 'dark';
+  function applyTheme() {
+    const theme = stored().theme ?? 'system';
+    root.dataset.theme = theme === 'light' || (theme === 'system' && !window.matchMedia?.('(prefers-color-scheme: dark)').matches) ? 'light' : 'dark';
+  }
+  applyTheme();
   $('#btn-theme').onclick = () => {
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
     try { window.localStorage.setItem(key, JSON.stringify({ ...stored(), theme: root.dataset.theme })); }
     catch { /* Private storage can be unavailable. */ }
   };
+  window.addEventListener('storage', (event) => {
+    if (event.key !== key && event.key !== null) return;
+    try {
+      if (event.storageArea && event.storageArea !== window.localStorage) return;
+    } catch { return; }
+    applyTheme();
+  });
 
   const tabs = [...document.querySelectorAll('.tab')];
   const body = $('main'), scroll = {};

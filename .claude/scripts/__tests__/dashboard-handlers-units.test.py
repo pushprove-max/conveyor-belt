@@ -125,6 +125,60 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
                 page.stdin.close()
             self.assertEqual(page.wait(), 0)
 
+    def test_framing_headers_for_pulse_login_and_board(self):
+        # Bug it catches (#3717): /pulse lacked frame-ancestors 'self' for /terminal embedding, /login lacked
+        # frame-ancestors 'none', or CSP leaked onto /index.html or weakened /terminal or /pulse script-src.
+        import gzip
+
+        pulse_page = (Path(h.VIEW) / 'pulse.html').read_bytes()
+        login_page = (Path(h.VIEW) / 'login.html').read_bytes()
+        shutil.copy(Path(h.VIEW) / 'terminal.html', Path(h.OUT))
+        accept = [('Accept-Encoding', 'gzip')]
+        _, jar = h.login()
+
+        def check_page(url, expected, csp, cookies=None):
+            plain = h.get(url, cookies)
+            self.assertEqual(plain.status, 200)
+            self.assertEqual(plain.body, expected)
+            self.assertEqual(plain.headers.get('Content-Security-Policy'), csp)
+            gz = h.get(url, cookies, headers=accept)
+            self.assertEqual(gz.status, 200)
+            self.assertEqual(gz.headers.get('Content-Encoding'), 'gzip')
+            self.assertEqual(gz.headers.get('Content-Security-Policy'), csp)
+            self.assertEqual(gzip.decompress(gz.body), expected)
+            tag = gz.headers.get('ETag')
+            self.assertTrue(tag)
+            not_mod = h.get(url, cookies, headers=accept + [('If-None-Match', tag)])
+            self.assertEqual(not_mod.status, 304)
+            self.assertEqual(not_mod.headers.get('Content-Security-Policy'), csp)
+
+        for route in ('/pulse', '/pulse/', '/pulse.html'):
+            with self.subTest(route=route):
+                url = route + '?project=sample'
+                res_302 = h.get(url)
+                self.assertEqual(res_302.status, 302)
+                self.assertEqual(res_302.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
+                check_page(url, pulse_page, "frame-ancestors 'self'", jar)
+
+        # No browser runs here to enforce the meta CSP, so check pulse.html text directly.
+        self.assertIn(b"script-src 'self'", pulse_page)
+        self.assertNotIn(b'wasm-unsafe-eval', pulse_page)
+
+        # /login serves unauthenticated and redirects when signed in; /login.html does the inverse.
+        check_page('/login', login_page, "frame-ancestors 'none'")
+        login_redir = h.get('/login', jar)
+        self.assertEqual(login_redir.status, 302)
+        self.assertEqual(login_redir.headers.get('Location'), '/')
+        self.assertEqual(login_redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+
+        lh_redir = h.get('/login.html')
+        self.assertEqual(lh_redir.status, 302)
+        self.assertEqual(lh_redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+        check_page('/login.html', login_page, "frame-ancestors 'none'", jar)
+
+        self.assertEqual(h.get('/terminal', jar).headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+        self.assertIsNone(h.get('/index.html', jar).headers.get('Content-Security-Policy'))
+
 
 if __name__ == '__main__':
     unittest.main()
