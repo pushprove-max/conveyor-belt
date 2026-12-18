@@ -1526,6 +1526,7 @@ The Board records each successful action in the ruling log.
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
   `land` or `reset` command: commit the change first. A new file alone does not stop `land`, and stops `reset` only when `main` tracks that path. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
+  When terminals are enabled, a Fast lane card with a worktree also shows **Open in Terminal**, which opens `/terminal?open=lane-fast&repo=<repo>` in a new tab.
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.

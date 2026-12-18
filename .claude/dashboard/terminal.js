@@ -11,6 +11,7 @@
   const OPEN_CLI_MAP = Object.freeze({
     foreman: 'claude',
     claude: 'claude',
+    'lane-fast': 'codex',
     fast: 'codex',
     codex: 'codex',
     opencode: 'opencode',
@@ -113,6 +114,7 @@
       railSheetOpen: false,
       openModal: null,
       modalOpener: null,
+      newKind: null,
       pendingOpen: parseOpenParam(window.location.search),
       unloading: false,
       resizeObs: null,
@@ -174,6 +176,7 @@
       els.unlockCode.value = '';
       setErr(els.unlockError, '');
     } else if (modalEl === els.modalNew) {
+      state.newKind = null;
       setErr(els.newError, '');
     } else if (termUi) {
       termUi.clearModalState(modalEl);
@@ -216,6 +219,11 @@
   }
 
   function updateCliNote() {
+    if (state.newKind === 'lane-fast') {
+      setText(els.newCliNote, 'Starting here opens the verified Fast lane worktree for the selected project.');
+      els.newCliNote.hidden = false;
+      return;
+    }
     if (els.newCli.value === 'shell-local') {
       els.newCliNote.hidden = true;
       return;
@@ -268,6 +276,7 @@
 
   function openNewModal(openSpec) {
     setErr(els.newError, '');
+    state.newKind = openSpec && openSpec.kind === 'lane-fast' ? 'lane-fast' : null;
     fillNewProjectSelect(openSpec);
     const mapped = openSpec && openSpec.kind ? OPEN_CLI_MAP[openSpec.kind] : null;
     if (mapped) els.newCli.value = mapped;
@@ -772,7 +781,9 @@
       return;
     }
     const cli = els.newCli.value;
-    const payload = cli === 'shell-local' ? { kind: 'shell-local', repo } : { kind: 'foreman', repo, cli };
+    const payload = state.newKind === 'lane-fast'
+      ? { kind: 'lane-fast', repo, cli }
+      : (cli === 'shell-local' ? { kind: 'shell-local', repo } : { kind: 'foreman', repo, cli });
     els.newSubmit.disabled = true;
     let session;
     try {

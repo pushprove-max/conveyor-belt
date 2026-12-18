@@ -848,3 +848,40 @@ test('GET /api/terms foremenError displays in notice banner and stays across tab
     page.close();
   }
 });
+
+// Bug it catches (#3711): /terminal?open=lane-fast&repo=<repo> submitted foreman or shell-local instead of lane-fast.
+test('?open=lane-fast&repo= preselects without spawning and posts lane-fast with selected cli', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const created = { id: 's-lf', kind: 'lane-fast', repo: 'api', cli: 'shell-local', label: 'api fast lane (shell)' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal?open=lane-fast&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [] });
+    }
+    if (url === '/api/terms' && opts.method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-lf' });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, w } = page;
+    assert.deepEqual(posted, [], 'deep link must not auto-spawn on load');
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+    assert.equal(doc.getElementById('new-cli').value, 'codex');
+    assert.match(doc.getElementById('new-cli-note').textContent, /Fast lane worktree/);
+    doc.getElementById('new-cli').value = 'shell-local';
+    doc.getElementById('new-cli').dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-cli-note').hidden, false);
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'lane-fast', repo: 'api', cli: 'shell-local' }]);
+  } finally {
+    page.close();
+  }
+});

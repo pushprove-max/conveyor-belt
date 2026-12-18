@@ -25,7 +25,7 @@ from cryptography.fernet import InvalidToken
 TERM_POLICY = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-term.json')
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId, takeover?}
-TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo}
+TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 MAX_TERM_SESSIONS = 8     # hard cap on concurrent tmux sessions on the conveyor-term socket
@@ -824,7 +824,7 @@ class Terms:
         return self.send_error(404)
 
     def terms_create(self, user, store):
-        """POST /api/terms {kind: 'shell-local', repo} or {kind: 'foreman', repo, cli}: create a managed tmux session."""
+        """POST /api/terms {kind: 'shell-local', repo}, {kind: 'foreman', repo, cli}, or {kind: 'lane-fast', repo, cli}."""
         g = globals()
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
@@ -834,10 +834,12 @@ class Terms:
         shell_ok = kind == 'shell-local' and set(body) == {'kind', 'repo'} and repo_ok
         foreman_ok = (kind == 'foreman' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
                       and isinstance(cli, str) and cli in g['TERM_FOREMAN_CLIS'])
-        if not (shell_ok or foreman_ok):
+        lane_fast_ok = (kind == 'lane-fast' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
+                        and isinstance(cli, str) and cli in g['TERM_LANE_FAST_CLIS'])
+        if not (shell_ok or foreman_ok or lane_fast_ok):
             self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
-        more = {'cli': cli} if kind == 'foreman' else {}
+        more = {'cli': cli} if kind in ('foreman', 'lane-fast') else {}
         try:
             _, grant = g['term_require_grant'](
                 self.headers.get('Cookie', ''),
@@ -847,8 +849,12 @@ class Terms:
                 origin=self.headers.get('Origin'),
                 store=store,
             )
-            session = (g['term_create_foreman'](repo, cli, grant['user']) if kind == 'foreman'
-                       else term_create_local_shell(repo, grant['user']))
+            if kind == 'foreman':
+                session = g['term_create_foreman'](repo, cli, grant['user'])
+            elif kind == 'lane-fast':
+                session = g['term_create_lane_fast'](repo, cli, grant['user'])
+            else:
+                session = term_create_local_shell(repo, grant['user'])
         except g['Refused'] as e:
             self._term_audit('term-create', user, '-', result='refused', status=e.code,
                              reason=_term_refusal_reason(e), kind=kind, repo=repo, **more)

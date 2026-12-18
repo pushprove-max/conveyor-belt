@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Fast lane terminal launcher tests (dashboard_server_term_lane.py): host config lookup, symlink/ownership checks,
+conveyor/lib/lane.sh worktree containment and branch verification, CLI validation (including antigravity -> agy and
+shell-local), real tmux session launch, and RESTART_FILES tracking."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import PW, ds
+
+REAL_TMUX = shutil.which('tmux')
+
+
+def unlock_local(jar, password=PW):
+    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+
+
+def init_main_repo(path):
+    os.makedirs(path, exist_ok=True)
+    subprocess.run(['git', 'init', '-q', '-b', 'main', path], check=True)
+    subprocess.run(['git', '-C', path, 'config', 'user.name', 'test'], check=True)
+    subprocess.run(['git', '-C', path, 'config', 'user.email', 'test@example.com'], check=True)
+    dh.write(os.path.join(path, 'README.md'), 'base\n')
+    dh.write(os.path.join(path, '.conveyor', 'project.json'), '{}')
+    subprocess.run(['git', '-C', path, 'add', '.'], check=True)
+    subprocess.run(['git', '-C', path, 'commit', '-qm', 'base'], check=True)
+    return path
+
+
+def add_worktree(main_repo, wt_path, branch, detach=False):
+    args = ['git', '-C', main_repo, 'worktree', 'add', '-q']
+    if detach:
+        args.extend(['--detach', wt_path, 'HEAD'])
+    else:
+        args.extend(['-b', branch, wt_path, 'main'])
+    subprocess.run(args, check=True)
+    return wt_path
+
+
+class TerminalFastLaneLauncher(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+
+    def _start_tmux_fixture(self):
+        if not REAL_TMUX:
+            self.skipTest('tmux not installed')
+        sock_dir = tempfile.mkdtemp(prefix='ctl.')
+        os.chmod(sock_dir, 0o700)
+        sock = os.path.join(sock_dir, 'tmux.sock')
+        cfg = os.path.join(sock_dir, 'term.conf')
+        log = os.path.join(sock_dir, 'tmux.log')
+        wrap = os.path.join(sock_dir, 'tmux-wrap')
+        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\n', mode=0o600)
+        dh.write(
+            wrap,
+            '#!/usr/bin/env bash\n'
+            f'printf "TMUX=%s\\t" "${{TMUX-<unset>}}" >> "{log}"\n'
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            f'exec "{REAL_TMUX}" "$@"\n',
+            mode=0o755,
+        )
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
+                             env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
+        saved = {k: os.environ.get(k) for k in ('CONVEYOR_TERM_SOCKET_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_TMUX_BIN')}
+        os.environ['CONVEYOR_TERM_SOCKET_DIR'] = sock_dir
+        os.environ.pop('CONVEYOR_TERM_SOCKET', None)
+        os.environ['CONVEYOR_TERM_TMUX_BIN'] = wrap
+
+        def cleanup():
+            subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'],
+                           env=env, capture_output=True, check=False)
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            shutil.rmtree(sock_dir, ignore_errors=True)
+
+        self.addCleanup(cleanup)
+        return log
+
+    def _write_host(self, records, extra=None):
+        short_host = socket.gethostname().split('.')[0]
+        data = {'host': short_host, 'main': records[0]['main'], 'records': records}
+        if extra:
+            data.update(extra)
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps(data))
+
+    def _enroll_and_unlock(self):
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        return jar
+
+    def test_lane_fast_cli_validation_and_tmux_launch(self):
+        # Bug: POST /api/terms refused kind=lane-fast, accepted invalid CLIs or extra keys, or failed to spawn
+        # the selected CLI (including agy for antigravity and login shell for shell-local) inside the Fast lane.
+        log = self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        lanes_dir = os.path.join(dh.M, 'lanes')
+        os.makedirs(lanes_dir, exist_ok=True)
+        default_wt = add_worktree(api, os.path.join(lanes_dir, 'api-fast-lane'), 'fast-lane')
+        self._write_host([{'repo': 'api', 'main': api}], extra={'lanesDir': lanes_dir})
+        jar = self._enroll_and_unlock()
+
+        for bad in (
+            {'kind': 'lane-fast', 'repo': 'api'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'bash'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude', 'extra': '1'},
+            {'kind': 'lane-fast', 'repo': '../bad', 'cli': 'claude'},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+
+        real_wt = os.path.realpath(default_wt)
+        for cli, expect_cmd in (
+            ('claude', 'claude'),
+            ('codex', 'codex'),
+            ('opencode', 'opencode'),
+            ('antigravity', 'agy'),
+            ('shell-local', None),
+        ):
+            r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': cli}, jar)
+            self.assertEqual((r.status, r.headers.get('Cache-Control')), (201, 'no-store'))
+            sess = r.json()
+            self.assertEqual(sess['kind'], 'lane-fast')
+            self.assertEqual(sess['repo'], 'api')
+            self.assertEqual(sess['cli'], cli)
+            want_label = 'api fast lane (shell)' if cli == 'shell-local' else f'api fast lane ({cli})'
+            self.assertEqual(sess['label'], want_label)
+            tmux_lines = dh.lines(log)
+            launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {real_wt}' in ln), '')
+            self.assertTrue(launch, f'expected tmux launch in {real_wt} for {cli}: {tmux_lines!r}')
+            self.assertIn('@conveyor_kind lane-fast', launch)
+            self.assertIn('@conveyor_repo api', launch)
+            self.assertIn(f'@conveyor_cli {cli}', launch)
+            if expect_cmd is None:
+                self.assertIn(f'-c {real_wt} ; set-option', launch)
+            else:
+                self.assertIn(f'-c {real_wt} {expect_cmd} ; set-option', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # Explicit records[].lanes.fast.worktree is also honored when it is a verified linked worktree on fast-lane.
+        custom_wt = add_worktree(api, os.path.join(dh.M, 'custom-fast'), 'fast-lane-alt')
+        subprocess.run(['git', '-C', default_wt, 'checkout', '-q', '--detach'], check=True)
+        subprocess.run(['git', '-C', custom_wt, 'checkout', '-q', 'fast-lane'], check=True)
+        self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': custom_wt}}}])
+        r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex'}, jar)
+        self.assertEqual(r.status, 201, r.body)
+        custom_real = os.path.realpath(custom_wt)
+        launch = next((ln for ln in dh.lines(log) if f'-s {r.json()["id"]} -c {custom_real}' in ln), '')
+        self.assertTrue(launch, f'expected launch in explicit worktree {custom_real}')
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+
+    def test_lane_fast_rejects_missing_symlink_wrong_owner_non_worktree_and_wrong_branch(self):
+        # Bug: launching kind=lane-fast without checking lstat/ownership/lanefind allowed entering missing,
+        # symlinked (including trailing slash), wrong-owner, non-worktree, main-checkout, or non-fast-lane folders.
+        self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        other = init_main_repo(os.path.join(dh.M, 'other'))
+        good_wt = add_worktree(api, os.path.join(dh.M, 'good-fast'), 'fast-lane')
+        other_wt = add_worktree(other, os.path.join(dh.M, 'other-fast'), 'fast-lane')
+        wrong_br_wt = add_worktree(api, os.path.join(dh.M, 'wrong-br'), 'topic')
+        detached_wt = add_worktree(api, os.path.join(dh.M, 'detached-wt'), 'tmp', detach=True)
+        plain_dir = os.path.join(dh.M, 'plain-dir')
+        os.makedirs(plain_dir, exist_ok=True)
+        plain_file = os.path.join(dh.M, 'plain-file')
+        dh.write(plain_file, 'not a dir\n')
+        sub_dir = os.path.join(good_wt, 'sub')
+        os.makedirs(sub_dir, exist_ok=True)
+        symlink_wt = os.path.join(dh.M, 'symlink-fast')
+        os.symlink(good_wt, symlink_wt)
+        missing_wt = os.path.join(dh.M, 'missing-fast')
+
+        jar = self._enroll_and_unlock()
+        # Unknown repo.
+        self._write_host([{'repo': 'api', 'main': api}])
+        self.assertEqual(dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'nope', 'cli': 'claude'}, jar).status, 409)
+
+        cases = (
+            ('missing', missing_wt, 'missing'),
+            ('symlink', symlink_wt, 'symlink'),
+            ('symlink trailing slash', symlink_wt + '/', 'symlink'),
+            ('plain file', plain_file, 'not a folder'),
+            ('plain dir', plain_dir, 'not a linked worktree'),
+            ('other repo worktree', other_wt, 'not a linked worktree'),
+            ('subdirectory', sub_dir, 'not a linked worktree'),
+            ('wrong branch', wrong_br_wt, 'not on branch fast-lane'),
+            ('detached HEAD', detached_wt, 'not on branch fast-lane'),
+            ('relative path', 'relative/fast', 'invalid'),
+            ('dotdot path', good_wt + '/../good-fast', '".."'),
+        )
+        for label, wt, needle in cases:
+            self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': wt}}}])
+            r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude'}, jar)
+            self.assertEqual(r.status, 409, f'{label}: expected 409, got {r.status} {r.body!r}')
+            self.assertIn(needle, r.body.decode(), f'{label}: expected {needle!r} in {r.body!r}')
+
+        # Main checkout checked out on fast-lane must also be refused (not a linked worktree).
+        main_only = init_main_repo(os.path.join(dh.M, 'main-on-fast'))
+        subprocess.run(['git', '-C', main_only, 'checkout', '-q', '-b', 'fast-lane'], check=True)
+        self._write_host([{'repo': 'api', 'main': main_only, 'lanes': {'fast': {'worktree': main_only}}}])
+        r_main = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude'}, jar)
+        self.assertEqual(r_main.status, 409)
+        self.assertIn('main checkout', r_main.body.decode())
+
+        # Wrong-owner Fast lane directory must be refused.
+        self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': good_wt}}}])
+        real_lstat = os.lstat
+        with mock.patch.object(os, 'lstat', side_effect=lambda p: mock.Mock(
+            st_mode=real_lstat(p).st_mode, st_uid=os.getuid() + 1 if p == good_wt else real_lstat(p).st_uid
+        )):
+            with self.assertRaises(ds.Refused) as ctx:
+                ds._term_check_lane_dir(good_wt, 'api')
+            self.assertEqual(ctx.exception.code, 409)
+            self.assertIn('not owned by this user', str(ctx.exception))
+
+        # Verify RESTART_FILES includes the Fast lane terminal server part.
+        svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
+        res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('.claude/scripts/dashboard_server_term_lane.py', set(res.stdout.splitlines()))
+
+
+if __name__ == '__main__':
+    unittest.main()

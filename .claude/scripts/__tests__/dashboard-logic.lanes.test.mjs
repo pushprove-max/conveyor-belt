@@ -8,7 +8,7 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/panels/lanes.js', import.meta.url), 'utf8');
 const parts = {}, noop = () => {};
 vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, panel: noop } } });
-const { commandOf, MAKE, LAND, RESET, RESEARCH } = parts['lanes-rules']();
+const { commandOf, canOpenTerminal, MAKE, LAND, RESET, RESEARCH } = parts['lanes-rules']();
 const fast = (o) => ({ present: true, ahead: 2, dirty: 0, landing: { state: 'none' }, ...o });
 
 // Bug it catches: land and reset were offered while the Fast lane had files not committed, and lanehere
@@ -21,4 +21,14 @@ test('commandOf: no land or reset while the Fast lane has files not committed', 
   assert.equal(commandOf('Fast lane', fast({ dirty: null })), LAND, 'a count not read stops nothing');
   assert.equal(commandOf('Fast lane', { present: false, dirty: 3 }), MAKE, 'no worktree: make it');
   assert.equal(commandOf('Research lane', { present: false }), RESEARCH);
+});
+
+// Bug it catches: Open in Terminal appeared for missing worktrees, Research lanes, or disabled terminals, or hid
+// when a Fast lane worktree was present with terminals enabled.
+test('canOpenTerminal: true only for a present Fast lane while terminals are enabled', () => {
+  assert.equal(canOpenTerminal('Fast lane', fast({}), true), true);
+  assert.equal(canOpenTerminal('Fast lane', fast({}), false), false);
+  assert.equal(canOpenTerminal('Fast lane', { present: false }, true), false);
+  assert.equal(canOpenTerminal('Fast lane', null, true), false);
+  assert.equal(canOpenTerminal('Research lane', fast({}), true), false);
 });

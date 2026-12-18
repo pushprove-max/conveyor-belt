@@ -3,7 +3,7 @@
 // fails and a draw that changes nothing: what the sub-view ribbon, Menu, the Action Dock and the Tests panel show.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { cssAt, full, next, tick, cases, panel, iso, settle, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, full, next, tick, cases, panel, iso, settle, deliver, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -88,6 +88,58 @@ test('Terminal link appears in narrow Menu when enabled and stays hidden when mo
   assert.equal(link.textContent, 'Terminal (2)');
   assert.equal(link.target, '_blank');
   assert.equal(link.rel, 'noopener');
+});
+
+// Bug it catches (#3711): Lanes panel showed Open in Terminal while terminals were off, on absent Fast lanes,
+// on Research lanes, or on No-lanes cards; or failed to redraw when /api/terms toggled terminals on/off.
+test('Lanes panel shows Open in Terminal link only for present Fast lanes when terminals are enabled', async () => {
+  const data = full();
+  data.panels.lanes.data = {
+    cardsError: null,
+    records: [
+      {
+        repo: 'api',
+        fast: { present: true, branch: 'fast-lane', ahead: 1, dirty: 0, landing: { state: 'none' } },
+        research: { present: true, branch: 'research', ahead: 0, dirty: 0, run: null },
+      },
+      {
+        repo: 'web',
+        fast: { present: false, branch: null, ahead: null, dirty: null, landing: null },
+        research: null,
+      },
+      { repo: 'docs', fast: null, research: null },
+    ],
+  };
+  const w = v2({
+    query: '?tab=overview&view=lanes',
+    open: ['lanes'],
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };',
+  });
+  deliver(w, data);
+  await settle();
+  await settle();
+  const lanes = () => panel(w, 'lanes');
+  assert.equal(lanes().querySelectorAll('a[data-act="open-fast-lane"]').length, 0);
+
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: false }) };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  await settle();
+  const links = lanes().querySelectorAll('a[data-act="open-fast-lane"]');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].textContent, 'Open in Terminal');
+  assert.equal(links[0].getAttribute('href'), '/terminal?open=lane-fast&repo=api');
+  assert.equal(links[0].target, '_blank');
+  assert.equal(links[0].rel, 'noopener');
+  assert.equal(lanes().querySelector('[data-key="api:Research lane"] a[data-act="open-fast-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="web:Fast lane"] a[data-act="open-fast-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="docs:none"] a[data-act="open-fast-lane"]'), null);
+
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'off', enrolled: false, unlocked: false }) };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  await settle();
+  assert.equal(lanes().querySelectorAll('a[data-act="open-fast-lane"]').length, 0);
 });
 
 test('Open Pulse in the narrow Menu opens /pulse without a duplicate shortcut or replacing the Board', () => {

@@ -221,6 +221,7 @@
       },
       // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
+      terminalsOn: () => termState.on === true,
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
@@ -904,8 +905,10 @@
     }
     btn.classList.toggle('has-count', n > 0);
     app.setAttr(btn, 'aria-label', n > 0 ? `Open Terminals (${n} running)` : 'Open Terminals');
+    const wasOn = termState.on;
     termState = { on, count: n };
     menuTerminal();
+    if (wasOn !== on && app.panels && app.panels.has('lanes')) app.panels.get('lanes').ctx.redraw();
   }
   function loadTerminalCapability() {
     if (!byId('btn-terminal') || typeof window.fetch !== 'function' || termLoading) return;
