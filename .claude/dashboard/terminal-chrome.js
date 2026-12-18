@@ -154,9 +154,14 @@
 
   function renderStatusBar(ctx) {
     const { els, state, actions } = ctx;
-    actions.setText(els.sbarLock, state.unlocked ? 'Unlocked' : 'Locked');
+    const isMfa = state.mode === 'admin-mfa';
+    const lockText = !state.enrolled || state.mode === 'off'
+      ? 'Disabled'
+      : (isMfa ? (state.unlocked ? 'Unlocked' : 'Locked') : (state.unlocked ? 'Board session' : 'Locked'));
+    actions.setText(els.sbarLock, lockText);
+    els.btnLock.hidden = !isMfa;
     actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
-    els.btnLock.disabled = state.unauth || !state.enrolled || state.mode === 'off';
+    els.btnLock.disabled = state.unauth || !isMfa;
     els.btnPolicy.disabled = state.unauth;
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = session ? state.tabs.get(session.id) : null;

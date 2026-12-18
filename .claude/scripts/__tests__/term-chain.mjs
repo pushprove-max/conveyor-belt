@@ -321,23 +321,13 @@ async function run() {
     const { doc, calls, sockets, wsFactoryLog, adapters, loadCalls, focusLog, eventSources } = page;
 
     if (scenario === 'capability_unlock_and_sessions') {
-      // Locked capability response must keep rail empty and prompt to unlock.
-      assert.equal(doc.getElementById('btn-lock-toggle').textContent, 'Unlock');
-      assert.equal(doc.querySelectorAll('#srail-list .sitem').length, 0);
-      assert.equal(doc.getElementById('btn-empty-unlock').hidden, false);
-
-      doc.getElementById('btn-empty-unlock').click();
-      await settle();
-      doc.getElementById('unlock-password').value = password;
-      doc.getElementById('form-unlock').dispatchEvent(new page.w.Event('submit', { bubbles: true, cancelable: true }));
-      await waitForCondition(() => doc.getElementById('btn-lock-toggle').textContent === 'Lock', 'unlock state');
+      // Local mode reuses the Board session directly: no unlock prompt, live tmux session shown immediately.
       await waitForCondition(() => doc.querySelector(`#srail-list .sitem[data-session-id="${sessionId}"]`) !== null, 'session in rail');
-      await settle();
-
-      assert.ok(calls.some((c) => c.method === 'POST' && c.url === '/api/terms/unlock'));
-      assert.ok(calls.filter((c) => c.method === 'GET' && c.url === '/api/terms').length >= 2);
-      assert.equal(doc.getElementById('btn-lock-toggle').textContent, 'Lock');
-      assert.ok(doc.querySelector(`#srail-list .sitem[data-session-id="${sessionId}"]`), 'unlocked rail shows live tmux session');
+      assert.equal(doc.getElementById('btn-lock-toggle').hidden, true);
+      assert.equal(doc.getElementById('btn-empty-unlock').hidden, true);
+      assert.equal(doc.getElementById('sbar-lock').textContent, 'Board session');
+      assert.equal(calls.some((c) => c.method === 'POST' && c.url === '/api/terms/unlock'), false);
+      assert.ok(doc.querySelector(`#srail-list .sitem[data-session-id="${sessionId}"]`), 'local rail shows live tmux session');
 
       // Opening the session from the rail renders its tab in #tab-list.
       doc.querySelector(`#srail-list .sitem[data-session-id="${sessionId}"]`).click();

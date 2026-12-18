@@ -70,8 +70,7 @@
       unlockSubmit: byId('unlock-submit'),
       unlockModeRow: byId('unlock-mode-row'),
       unlockMode: byId('unlock-mode'),
-      unlockPwRow: byId('unlock-password-row'),
-      unlockPw: byId('unlock-password'),
+      unlockCodeRow: byId('unlock-code-row'),
       unlockCode: byId('unlock-code'),
       unlockError: byId('unlock-error'),
       modalNew: byId('modal-new'),
@@ -182,7 +181,6 @@
 
   function clearModalSecrets(modalEl) {
     if (modalEl === els.modalUnlock) {
-      els.unlockPw.value = '';
       els.unlockCode.value = '';
       setErr(els.unlockError, '');
     } else if (modalEl === els.modalNew) {
@@ -692,8 +690,7 @@
     ev.preventDefault();
     setErr(els.unlockError, '');
     const payload = {};
-    if (state.mode !== 'admin-mfa') payload.password = els.unlockPw.value;
-    if (els.unlockCode.value.trim()) payload.code = els.unlockCode.value.trim();
+    if (state.mode === 'admin-mfa' && els.unlockCode.value.trim()) payload.code = els.unlockCode.value.trim();
     els.unlockSubmit.disabled = true;
     try {
       await postJson('/api/terms/unlock', payload);

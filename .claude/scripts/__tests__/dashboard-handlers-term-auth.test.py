@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Terminal policy defaults, enrollment, MFA-aware pinning, pp_term cookie parsing, and 15 m / 8 h unlock grants
+"""Terminal policy defaults, enrollment, MFA-aware pinning, pp_term cookie parsing, Board-session local auth
+(loopback + remote admin, no password prompt or 15 m / 8 h expiry), and opt-in admin-mfa unlock grants
 (dashboard_server_term_policy.py, dashboard_server_term_grants.py, dashboard_server_term.py, and
 dashboard_server_auth.py) tested through dashboard_server.py in-process."""
 import errno
@@ -29,8 +30,8 @@ class TerminalPolicyAndPinning(unittest.TestCase):
         dh.fresh()
 
     def test_fresh_install_defaults_to_local_on_loopback_and_ignores_host_config(self):
-        # Bug: missing dashboard-term.json defaulting to off instead of loopback-only local, honoring host.json keys,
-        # allowing non-loopback unlock before admin-mfa enrollment, or ignoring explicit mode "off".
+        # Bug: missing dashboard-term.json defaulting to off instead of local, honoring host.json keys,
+        # requiring a separate pp_term password on loopback, blocking remote admins, or ignoring explicit mode "off".
         dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
             'host': 'buildhost',
             'terminals': {'mode': 'admin-mfa', 'enabled': True, 'owner': 'evil', 'origin': REMOTE_ORIGIN},
@@ -40,48 +41,66 @@ class TerminalPolicyAndPinning(unittest.TestCase):
         self.assertIs(ds.read_term_policy(), ds.TERM_DEFAULT_POLICY)
         state = ds.term_policy_state()
         self.assertEqual(
-            (state['enabled'], state['mode'], state['default'], state['owner'], state['origin'], state['reason']),
-            (True, 'local', True, 'max', None, None),
+            (state['enabled'], state['mode'], state['default'], state['owner'], state['origin'], state['mfaRequired'],
+             state['reason']),
+            (True, 'local', True, 'max', None, False, None),
         )
-        # Non-loopback peer, non-loopback Host, and wrong port are still refused before admin-mfa enrollment.
+        # Wrong port and non-own-origin hosts are still refused; loopback noLoginHere needs no password/pp_term.
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
         for peer, host, origin, label in (
-            ('192.0.2.10', H, U, 'non-loopback peer'),
-            ('127.0.0.1', REMOTE_HOST, REMOTE_ORIGIN, 'non-loopback host'),
+            ('192.0.2.10', H, U, 'non-loopback peer without session'),
+            ('127.0.0.1', REMOTE_HOST, REMOTE_ORIGIN, 'non-own-origin host'),
             ('127.0.0.1', '127.0.0.1:9999', 'https://127.0.0.1:9999', 'wrong port'),
         ):
-            with self.assertRaises(ds.Refused, msg=label) as ctx:
-                ds.term_unlock(peer_ip=peer, host=host, server_port=PORT, origin=origin, password=PW)
-            self.assertEqual(ctx.exception.code, 403, label)
-        # Loopback unlock works out of the box with the sole passworded admin's password.
+            self.assertIsNone(ds.term_check_grant('', peer_ip=peer, host=host, server_port=PORT, origin=origin), label)
         t0 = time.time()
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password='wrong password', now=t0)
-        self.assertEqual(ctx.exception.code, 401)
-        grant = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
-        hdr = f"pp_term={grant['token']}"
-        self.assertIsNotNone(ds.term_check_grant(hdr, peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 1))
-        self.assertIsNone(ds.term_check_grant(hdr, peer_ip='192.0.2.10', host=H, server_port=PORT, origin=U, now=t0 + 1))
+        local_grant = ds.term_check_grant('', peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0)
+        self.assertIsNotNone(local_grant)
+        self.assertEqual((local_grant['user'], local_grant['mode']), (ds.LOCAL, 'local'))
+        # No 15m/8h expiry on local access.
+        self.assertIsNotNone(ds.term_check_grant('', peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U,
+                                                now=t0 + 24 * 3600))
+        # Remote authenticated Board admin works without TOTP or pinned --origin, following the Board session TTL.
+        _, admin_jar = dh.login(password=PW, user='max')
+        remote_host = f'192.0.2.5:{PORT}'
+        remote_origin = f'https://{remote_host}'
+        remote_grant = ds.term_check_grant(admin_jar.header(), peer_ip='192.0.2.10', host=remote_host,
+                                           server_port=PORT, origin=remote_origin, now=t0 + 10 * 3600)
+        self.assertIsNotNone(remote_grant)
+        self.assertEqual((remote_grant['user'], remote_grant['mode']), ('max', 'local'))
+        self.assertIsNone(ds.term_check_grant(admin_jar.header(), peer_ip='192.0.2.10', host=remote_host,
+                                              server_port=PORT, origin=remote_origin, now=t0 + ds.SESSION_TTL + 1))
 
-        # Explicit mode "off" disables terminals, evicts active grants, and refuses unlock until re-enabled via CLI.
+        # Explicit mode "off" disables terminals and refuses access until re-enabled via CLI.
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['off']))
         self.assertEqual(ds.read_term_policy()['mode'], 'off')
         off_state = ds.term_policy_state()
         self.assertEqual((off_state['enabled'], off_state['mode'], off_state['reason']), (False, 'off', 'off'))
-        self.assertIsNone(ds.term_check_grant(hdr, peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2))
+        self.assertIsNone(ds.term_check_grant('', peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2))
+        self.assertIsNone(ds.term_check_grant(admin_jar.header(), peer_ip='192.0.2.10', host=remote_host,
+                                              server_port=PORT, origin=remote_origin, now=t0 + 2))
         with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0 + 2)
+            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2)
         self.assertEqual(ctx.exception.code, 403)
 
-    def test_absent_policy_fails_closed_with_zero_or_multiple_admins(self):
-        # Bug: absent dashboard-term.json picking an arbitrary admin when multiple admins exist or enabling with none.
+    def test_absent_policy_stays_local_with_zero_or_multiple_admins_and_requires_admin_auth(self):
+        # Bug: absent dashboard-term.json locking out multiple admins or letting non-admin members access terminals.
         self.assertIsNone(dh.cli_add('second', PW2, admin=True))
-        amb = ds.term_policy_state()
-        self.assertEqual((amb['enabled'], amb['mode'], amb['reason']), (False, 'off', 'owner-ambiguous'))
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW)
-        self.assertEqual(ctx.exception.code, 403)
-        empty = ds.term_policy_state(store={'users': {}})
-        self.assertEqual((empty['enabled'], empty['mode'], empty['reason']), (False, 'off', 'owner-missing'))
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
+        st_multi = ds.term_policy_state()
+        self.assertEqual((st_multi['enabled'], st_multi['mode'], st_multi['owner'], st_multi['reason']),
+                         (True, 'local', None, None))
+        _, second_jar = dh.login(password=PW2, user='second')
+        _, ana_jar = dh.login(password=PW2, user='ana')
+        self.assertIsNotNone(ds.term_check_grant(second_jar.header(), peer_ip='127.0.0.1', host=H,
+                                                 server_port=PORT, origin=U))
+        self.assertIsNone(ds.term_check_grant(ana_jar.header(), peer_ip='127.0.0.1', host=H,
+                                              server_port=PORT, origin=U))
+        # Empty store with noLoginHere off denies access even though policy defaults to local.
+        empty_st = ds.term_policy_state(store={'users': {}, 'noLoginHere': False})
+        self.assertEqual((empty_st['enabled'], empty_st['mode'], empty_st['owner']), (True, 'local', None))
+        self.assertIsNone(ds.term_check_grant('', peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U,
+                                              store={'users': {}, 'noLoginHere': False}))
 
     def test_symlink_non_regular_unreadable_or_corrupt_policy_fails_closed_to_off(self):
         # Bug: symlinked, non-regular, unreadable (non-ENOENT), malformed, or incomplete dashboard-term.json files
@@ -213,19 +232,18 @@ class TerminalPolicyAndPinning(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 403)
 
     def test_password_reset_role_demotion_and_mfa_addition_invalidate_local_enrollment(self):
-        # Bug: password reset, role demotion, or adding MFA after local enrollment leaving stale enrollment valid.
+        # Bug: password reset, role demotion, or adding MFA after explicit local enrollment leaving stale enrollment valid.
         self.assertIsNone(dh.cli_add('second', PW2, admin=True))
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login(password=PW, user='max')
         t0 = time.time()
-        grant = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
-        hdr = f"pp_term={grant['token']}"
-        self.assertIsNotNone(ds.term_check_grant(hdr, peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 1))
+        self.assertIsNotNone(ds.term_check_grant(jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 1))
 
-        # Password change bumps epoch and invalidates enrollment and active grant.
+        # Password change bumps epoch and invalidates enrollment and access.
         with dh.mock_ask('new correct password'):
             self.assertIsNone(dh.quiet(ds.cli_set_password, 'max'))
         self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['reason']), (False, 'epoch-changed'))
-        self.assertIsNone(ds.term_check_grant(hdr, peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2))
+        self.assertIsNone(ds.term_check_grant(jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2))
 
         # Re-enroll, then demote max to member -> invalidates enrollment.
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
@@ -261,73 +279,76 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         self.assertEqual(ds.own_cookies(header),
                          {'pp_session': 's1', 'pp_term': 't1', 'pp_device': 'd1', 'pp_mfa': 'm1'})
 
-    def test_local_unlock_requires_loopback_password_and_optional_mfa(self):
-        # Bug: local terminal unlock accepting non-loopback peer/Host, skipping owner password under noLoginHere,
-        # skipping TOTP when MFA is configured, or failing to share LOCKED throttling.
-        # Turn noLoginHere ON to verify ordinary Board loopback stays unchanged while terminal unlock still requires password.
+    def test_local_reuses_board_auth_without_password_or_mfa_and_enforces_origin_and_role(self):
+        # Bug: local mode requiring a separate password or MFA unlock, rejecting remote admins without admin-mfa,
+        # accepting wrong Host/Origin, or letting a member session fall through to an admin device/LOCAL.
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         dh.edit_store(lambda st: st.update(noLoginHere=True))
         self.assertEqual(dh.get('/me').json()['user'], ds.LOCAL, 'noLoginHere ordinary Board access stays unchanged')
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
 
-        # Non-loopback peer, non-loopback Host, wrong port, and mismatched Origin are refused.
+        # Non-loopback peer without session, non-own-origin Host, wrong port, and mismatched Origin are refused.
         for peer, host, origin, label in (
-            ('192.0.2.10', H, U, 'non-loopback peer'),
-            ('127.0.0.1', f'evil.example.com:{PORT}', f'https://evil.example.com:{PORT}', 'non-loopback host'),
+            ('192.0.2.10', H, U, 'non-loopback peer without auth'),
+            ('127.0.0.1', f'evil.example.com:{PORT}', f'https://evil.example.com:{PORT}', 'non-own-origin host'),
             ('127.0.0.1', '127.0.0.1:9999', 'https://127.0.0.1:9999', 'wrong port'),
             ('127.0.0.1', H, 'https://evil.example.com:8443', 'wrong origin'),
             ('127.0.0.1', H, None, 'missing origin'),
         ):
             with self.assertRaises(ds.Refused, msg=label) as ctx:
-                ds.term_unlock(peer_ip=peer, host=host, server_port=PORT, origin=origin, password=PW)
-            self.assertEqual(ctx.exception.code, 403, label)
+                ds.term_require_grant('', peer_ip=peer, host=host, server_port=PORT, origin=origin)
+            self.assertEqual(ctx.exception.code, 403 if 'peer' not in label else 401, label)
 
-        # Wrong password refused with 401 and feeds shared LOCKED throttling.
+        # Loopback IPv4, IPv6, IPv4-mapped IPv6, and localhost work directly with no password or pp_term cookie.
         t0 = time.time()
-        for _ in range(ds.LOCK_AFTER):
-            with self.assertRaises(ds.Refused) as ctx:
-                ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password='wrong password', now=t0)
-            self.assertEqual(ctx.exception.code, 401)
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0 + 1)
-        self.assertEqual(ctx.exception.code, 429, 'shared LOCKED must throttle terminal unlock')
-        self.assertEqual(dh.login(password=PW, user='max')[0].status, 429, 'shared LOCKED also throttles Board login')
-
-        # Reset lockout and verify IPv4, IPv6, IPv4-mapped IPv6, and localhost unlock with Secure; HttpOnly; SameSite=Strict.
-        dh.restart()
         for peer, host, origin in (
             ('127.0.0.1', H, U),
             ('::1', f'[::1]:{PORT}', f'https://[::1]:{PORT}'),
             ('::ffff:127.0.0.1', f'localhost:{PORT}', f'https://localhost:{PORT}'),
         ):
-            res = ds.term_unlock(peer_ip=peer, host=host, server_port=PORT, origin=origin, password=PW, now=t0)
-            self.assertIn('HttpOnly', res['cookie'])
-            self.assertIn('Secure', res['cookie'])
-            self.assertIn('SameSite=Strict', res['cookie'])
-            self.assertTrue(res['cookie'].startswith(f"pp_term={res['token']};"))
-            # Grant check refuses non-loopback peer even with valid pp_term token.
-            self.assertIsNone(ds.term_check_grant(f"pp_term={res['token']}", peer_ip='192.0.2.10', host=host,
-                                                  server_port=PORT, origin=origin, now=t0 + 1))
-            self.assertIsNotNone(ds.term_check_grant(f"pp_term={res['token']}", peer_ip=peer, host=host,
-                                                     server_port=PORT, origin=origin, now=t0 + 1))
+            res = ds.term_unlock(peer_ip=peer, host=host, server_port=PORT, origin=origin, now=t0)
+            self.assertIsNone(res['token'])
+            self.assertIsNone(res['cookie'])
+            g = ds.term_check_grant('', peer_ip=peer, host=host, server_port=PORT, origin=origin, now=t0 + 1)
+            self.assertIsNotNone(g)
+            self.assertEqual((g['user'], g['mode']), (ds.LOCAL, 'local'))
+            # Without auth cookies, non-loopback peer is still refused.
+            self.assertIsNone(ds.term_check_grant('', peer_ip='192.0.2.10', host=host, server_port=PORT,
+                                                  origin=origin, now=t0 + 1))
 
-        # When owner has MFA configured, local unlock requires password + fresh TOTP (no replay).
-        secret, _, _ = enable_mfa('max')
+        # Member pp_session never gains terminal access even when carrying an admin's trusted pp_device cookie.
+        _, admin_jar = dh.login(trust=True, label='laptop', password=PW, user='max')
+        _, ana_jar = dh.login(password=PW2, user='ana')
+        mixed = dh.Jar({'pp_session': ana_jar['pp_session'], 'pp_device': admin_jar['pp_device']})
+        self.assertIsNone(ds.term_check_grant(mixed.header(), peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U))
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_require_grant(mixed.header(), peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # Remote admin with normal Board session or trusted pp_device works with no TOTP or pinned --origin.
+        enable_mfa('max')
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW)
-        self.assertEqual(ctx.exception.code, 401, 'local with MFA must refuse password alone')
-        code, t_mfa = next_totp('max', secret)
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, code='123456\n', now=t_mfa)
-        self.assertEqual(ctx.exception.code, 400, 'malformed MFA code must be refused with 400 via shared mfa_code_ok')
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, code='000000', now=t_mfa)
-        self.assertEqual(ctx.exception.code, 401, 'local with MFA must refuse wrong TOTP')
-        ok = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, code=code, now=t_mfa)
-        self.assertTrue(ok['token'])
-        with self.assertRaises(ds.Refused) as ctx:
-            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, code=code, now=t_mfa)
-        self.assertEqual(ctx.exception.code, 401, 'replayed TOTP must be refused')
+        r_mfa, mfa_jar = dh.login(trust=True, label='remote', password=PW, user='max')
+        self.assertEqual(r_mfa.status, 202)
+        c_login, t_mfa = next_totp('max', dh.ds.mfa_key().decrypt(dh.store()['users']['max']['totp'].encode()).decode())
+        self.assertEqual(dh.code_with(mfa_jar, c_login).status, 200)
+        remote_host = f'192.0.2.5:{PORT}'
+        remote_origin = f'https://{remote_host}'
+        for jar_use in (mfa_jar.only('pp_session'), mfa_jar.only('pp_device')):
+            g = ds.term_check_grant(jar_use.header(), peer_ip='192.0.2.10', host=remote_host, server_port=PORT,
+                                    origin=remote_origin, now=t_mfa + 1)
+            self.assertIsNotNone(g)
+            self.assertEqual((g['user'], g['mode']), ('max', 'local'))
+        # Board restart keeps noLoginHere loopback and trusted pp_device remote admin immediately reachable.
+        dh.restart()
+        self.assertIsNotNone(ds.term_check_grant('', peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U,
+                                                now=t_mfa + 2))
+        self.assertIsNotNone(ds.term_check_grant(mfa_jar.only('pp_device').header(), peer_ip='192.0.2.10',
+                                                host=remote_host, server_port=PORT, origin=remote_origin,
+                                                now=t_mfa + 2))
+        self.assertIsNone(ds.term_check_grant(mfa_jar.only('pp_session').header(), peer_ip='192.0.2.10',
+                                              host=remote_host, server_port=PORT, origin=remote_origin,
+                                              now=t_mfa + 2))
 
     def test_admin_mfa_refuses_pp_device_only_and_requires_session_fresh_totp_and_exact_origin(self):
         # Bug: admin-mfa accepting pp_device alone, noLoginHere loopback, another admin, replayed TOTP, or wrong Origin.
@@ -397,67 +418,72 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         self.assertIsNone(ds.term_check_grant(with_session.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
                                               require_origin=True, now=t1 + 2))
 
-    def test_grant_expires_after_15m_inactivity_and_is_not_extended_by_output_or_checks(self):
-        # Bug: background terminal output or non-input status checks extending the 15-minute inactivity TTL.
-        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
-        t0 = time.time()
-        res = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
-        hdr = f"pp_term={res['token']}"
-        kw = {'peer_ip': '127.0.0.1', 'host': H, 'server_port': PORT, 'origin': U}
+    def test_admin_mfa_grant_has_no_15m_or_8h_expiry_and_follows_board_session(self):
+        # Bug: 15-minute idle or 8-hour absolute expiry cutting off an active terminal grant before the Board session
+        # ends, or explicit revoke failing to clear an admin-mfa pp_term grant.
+        self.assertFalse(hasattr(ds, 'TERM_IDLE_TTL'))
+        self.assertFalse(hasattr(ds, 'TERM_MAX_TTL'))
+        self.assertFalse(hasattr(ds, 'term_touch_grant'))
+        secret, jar, _ = enable_mfa('max')
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+        code, t0 = next_totp('max', secret)
+        res = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar.header(), code=code, now=t0)
+        self.assertNotIn('idleExp', res['grant'])
+        self.assertNotIn('maxExp', res['grant'])
+        term_jar = dh.Jar({**jar, 'pp_term': res['token']})
 
-        # Repeated non-input checks and background output (user_input=False) must NOT extend idleExp.
-        for offset in (300, 600, 840, 899):
-            g_check = ds.term_check_grant(hdr, now=t0 + offset, **kw)
-            self.assertIsNotNone(g_check, f'should still be valid at +{offset}s')
-            self.assertEqual(g_check['idleExp'], t0 + ds.TERM_IDLE_TTL)
-            g_out = ds.term_touch_grant(hdr, user_input=False, now=t0 + offset, **kw)
-            self.assertIsNotNone(g_out, f'output check should still see valid grant at +{offset}s')
-            self.assertEqual(g_out['idleExp'], t0 + ds.TERM_IDLE_TTL, 'background output must never extend idleExp')
-
-        # Exactly at 15 minutes (900 s), grant expires and genuine user input cannot revive it.
-        self.assertIsNone(ds.term_check_grant(hdr, now=t0 + 900, **kw))
-        self.assertIsNone(ds.term_touch_grant(hdr, user_input=True, now=t0 + 900, **kw))
-
-    def test_genuine_user_input_extends_idle_ttl_up_to_8h_max_and_restart_clears_grants(self):
-        # Bug: genuine user input failing to extend 15 m inactivity TTL, or extending past the 8 h absolute ceiling,
-        # or grants surviving a server restart.
-        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
-        t0 = time.time()
-        res = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
-        hdr = f"pp_term={res['token']}"
-        kw = {'peer_ip': '127.0.0.1', 'host': H, 'server_port': PORT, 'origin': U}
-
-        # User input every 10 minutes keeps grant alive past 15 m up to the 8-hour ceiling.
-        t = t0
-        while t + 600 < t0 + ds.TERM_MAX_TTL:
-            t += 600
-            g = ds.term_touch_grant(hdr, user_input=True, now=t, **kw)
-            self.assertIsNotNone(g, f'active user input at +{int(t - t0)}s must keep grant alive')
-            self.assertLessEqual(g['idleExp'], t0 + ds.TERM_MAX_TTL)
-
-        # Input at 7 h 59 m 50 s caps idleExp at 8 h max (28800 s).
-        g_near = ds.term_touch_grant(hdr, user_input=True, now=t0 + ds.TERM_MAX_TTL - 10, **kw)
-        self.assertIsNotNone(g_near)
-        self.assertEqual(g_near['idleExp'], t0 + ds.TERM_MAX_TTL)
-        self.assertIsNotNone(ds.term_check_grant(hdr, now=t0 + ds.TERM_MAX_TTL - 1, **kw))
-        # At 8 h exact, grant expires regardless of recent user input.
-        self.assertIsNone(ds.term_check_grant(hdr, now=t0 + ds.TERM_MAX_TTL, **kw))
-
-        # Server restart clears in-memory grants while preserving 0600 dashboard-term.json on disk.
-        res2 = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
-        hdr2 = f"pp_term={res2['token']}"
-        self.assertIsNotNone(ds.term_check_grant(hdr2, now=t0 + 1, **kw))
-        dh.restart()
-        self.assertTrue(ds.term_policy_state()['enabled'])
-        self.assertIsNone(ds.term_check_grant(hdr2, now=t0 + 2, **kw))
+        # Remains valid past 15 minutes and past 8 hours while bound pp_session is live.
+        for offset in (900, 28800, 36000):
+            g = ds.term_check_grant(term_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                    require_origin=True, now=t0 + offset)
+            self.assertIsNotNone(g, f'grant should stay valid at +{offset}s')
 
         # Explicit revoke clears grant and returns a max-age=0 clearing cookie.
-        res3 = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
-        hdr3 = f"pp_term={res3['token']}"
-        clear_cookie = ds.term_revoke_grant(hdr3)
+        clear_cookie = ds.term_revoke_grant(term_jar.header())
         self.assertIn('pp_term=;', clear_cookie)
         self.assertIn('max-age=0', clear_cookie)
-        self.assertIsNone(ds.term_check_grant(hdr3, now=t0 + 1, **kw))
+        self.assertIsNone(ds.term_check_grant(term_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                              require_origin=True, now=t0 + 1))
+
+    def test_admin_mfa_unlock_prunes_dead_grants_after_session_expiry(self):
+        # Bug: admin-mfa grants staying in TERM_GRANTS forever after their bound pp_session expired without logout.
+        secret, jar1, _ = enable_mfa('max')
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+        code1, t1 = next_totp('max', secret)
+        res1 = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar1.header(), code=code1, now=t1)
+        old_key = ds.sha(res1['token'])
+        term_jar1 = dh.Jar({**jar1, 'pp_term': res1['token']})
+        tk1 = ds.term_issue_ticket(term_jar1.header(), 'term-1', peer_ip='127.0.0.1', host=REMOTE_HOST,
+                                   server_port=PORT, origin=REMOTE_ORIGIN, now=t1)['ticket']
+        self.assertIn(old_key, ds.TERM_GRANTS)
+        self.assertIn(ds.sha(tk1), ds.TERM_TICKETS)
+
+        # Expire the first session past SESSION_TTL and unlock from a fresh Board session.
+        t2 = t1 + ds.SESSION_TTL + 60
+        c_login, t2 = next_totp('max', secret, now=t2)
+        with mock.patch.object(ds.time, 'time', return_value=t2):
+            r_login, jar2 = dh.login(password=PW, user='max')
+            self.assertEqual(r_login.status, 202)
+            self.assertEqual(dh.code_with(jar2, c_login).status, 200)
+        code2, t2 = next_totp('max', secret, now=t2)
+        res2 = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar2.header(), code=code2, now=t2)
+        new_key = ds.sha(res2['token'])
+        self.assertNotIn(old_key, ds.TERM_GRANTS)
+        self.assertNotIn(ds.sha(tk1), ds.TERM_TICKETS)
+        self.assertEqual(set(ds.TERM_GRANTS), {new_key})
+
+    def test_explicit_local_origin_pinning_still_enforced(self):
+        # Bug: explicit dashboard-term.json origin pinning in local mode being ignored.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max', '--origin', U]))
+        _, jar = dh.login(password=PW, user='max')
+        self.assertIsNotNone(ds.term_check_grant(jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT,
+                                                 origin=U))
+        self.assertIsNone(ds.term_check_grant(jar.header(), peer_ip='192.0.2.10', host=f'192.0.2.5:{PORT}',
+                                              server_port=PORT, origin=f'https://192.0.2.5:{PORT}'))
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_require_grant(jar.header(), peer_ip='192.0.2.10', host=f'192.0.2.5:{PORT}',
+                                  server_port=PORT, origin=f'https://192.0.2.5:{PORT}')
+        self.assertEqual(ctx.exception.code, 403)
 
 
 if __name__ == '__main__':

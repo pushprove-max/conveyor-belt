@@ -77,17 +77,19 @@ Saving updates the policy with `POST /api/terms/policy` and refreshes `/terminal
 errors appear in the modal. Authenticator codes are never saved to browser storage. Non-admins see a read-only notice
 and cannot edit the policy. You can also set the policy from the command line with `dashboard_server.py terminals`.
 
-### Unlocking and locking
+### Access and locking
 
-Select **Unlock** to open the **Unlock terminals** modal. Terminals use a separate cookie (`pp_term`) from ordinary
-Board pages. In `local` mode on this machine, enter the owner password (and an authenticator code if enabled). In
-`admin-mfa` mode, sign in as the enrolled admin and enter an authenticator code on the enrolled HTTPS origin.
+In `local` mode (the default), `/terminal` reuses your normal Board session with no separate terminal password prompt
+and no 15-minute or 8-hour timeout. On this machine, requests that pass normal Board login (or **No login on this
+device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
+Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock.
 
-An unlock grant expires after 15 minutes of inactivity or 8 hours total. Only your typing and pasted input extend the
-15-minute timer. Polling, window resizes, flow-control acknowledgements, pings and terminal reply frames do not extend
-it. Each WebSocket connection uses a 15-second single-use ticket. Select **Lock** to revoke the grant and close this
-window's tabs right away. Other windows using the same `pp_term` cookie disconnect on their next keystroke or grant
-recheck (up to 5 seconds later).
+In `admin-mfa` mode, select **Unlock** to open the **Unlock terminals** modal. Sign in as the enrolled admin and enter
+an authenticator code on the enrolled HTTPS origin. The unlock grant (`pp_term`) stays active for that Board session.
+Select **Lock** to revoke the grant and close this window's tabs right away. Other windows using the same `pp_term`
+cookie disconnect on their next recheck (up to 5 seconds later).
+
+Each WebSocket connection uses a 15-second single-use ticket.
 
 ### Sessions and controls
 

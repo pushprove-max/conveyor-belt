@@ -215,16 +215,13 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
 
-        # Auth, own_page, and unlock grant guards on create and kill.
+        # Auth and own_page guards on create and kill; local mode needs no separate pp_term unlock.
         self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, None).status, 401)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': 'ct-1'}, None).status, 401)
         self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar, ctype='text/plain').status, 403)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': 'ct-1'}, jar, origin=None).status, 403)
-        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar).status, 403)
-        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': 'ct-1'}, jar).status, 403)
 
-        # Unlock and create first shell-local session via POST /api/terms.
-        self.assertEqual(unlock_local(jar).status, 200)
+        # Read initial empty sessions and targets directly via Board session, then create first shell-local session.
         r_init = dh.get('/api/terms', jar)
         self.assertEqual((r_init.status, r_init.json()['sessions']), (200, []))
         self.assertEqual(r_init.json()['targets'], [{'kind': 'shell-local', 'repo': 'project', 'label': 'project shell'}])
@@ -297,7 +294,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         ):
             self.assertIn(want, pairs, f'missing audit record {want!r} in {pairs!r}')
         raw = dh.read(AU) + dh.LOG.getvalue()
-        for secret_val in (PW, jar['pp_term'], jar['pp_session']):
+        for secret_val in (PW, jar['pp_session']):
             self.assertNotIn(secret_val, raw, 'secret leaked into audit log or stderr')
 
         # When conveyor-term stops (socket absent): GET /api/terms returns empty sessions, POST /api/terms/kill returns 503.

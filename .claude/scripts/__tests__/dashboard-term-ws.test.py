@@ -364,9 +364,8 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
 
     def test_bidi_pty_resize_rfile_userinput_attachments_and_reap_keeps_tmux(self):
         # Bug: broken bidirectional PTY I/O, resize not reaching TIOCSWINSZ, dropped pipelined rfile bytes,
-        # non-userInput frames extending idleExp, exceeding MAX_TERM_ATTACHMENTS=4, or disconnect killing tmux.
+        # exceeding MAX_TERM_ATTACHMENTS=4, or disconnect killing tmux.
         jar, sid = self._setup_local_session()
-        grant_key = ds.sha(jar['pp_term'])
 
         c = self._connect(sid, self._issue_ticket(jar, sid), jar, pipelined_texts=[
             json.dumps({'type': 'resize', 'cols': 111, 'rows': 33}),
@@ -380,16 +379,11 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             saw_pong = isinstance(ev, ws_events.TextMessage) and json.loads(ev.data) == {'type': 'pong'}
         self.assertTrue(saw_pong, 'pipelined ping frame was lost in rfile')
 
-        with ds.LOGIN:
-            ds.TERM_GRANTS[grant_key]['idleExp'] = time.time() + 120.0
-            before_idle = ds.TERM_GRANTS[grant_key]['idleExp']
         c.send_bytes(b'echo BIN""ARY_OK\r')
         c.wait_for_bytes(b'BINARY_OK')
         c.send_json({'type': 'resize', 'cols': 97, 'rows': 29})
         c.send_json({'type': 'ack', 'bytes': 16})
         c.send_json({'type': 'ping'})
-        with ds.LOGIN:
-            self.assertEqual(ds.TERM_GRANTS[grant_key]['idleExp'], before_idle)
 
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline and self._tmux_cmd(sid, '#{pane_width} #{pane_height}') != '97 29':
@@ -399,8 +393,6 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         c.send_json({'type': 'userInput',
                      'data': 'for _ in $(seq 1 40); do [ "$(stty size)" = "29 97" ] && break; sleep 0.05; done; stty size; echo IN""PUT_DONE\r'})
         self.assertRegex(c.wait_for_bytes(b'INPUT_DONE'), rb'29\s+97')
-        with ds.LOGIN:
-            self.assertGreater(ds.TERM_GRANTS[grant_key]['idleExp'], before_idle)
 
         extra_sids = [self._create_session(jar) for _ in range(3)]
         extras = [self._connect(esid, self._issue_ticket(jar, esid), jar) for esid in extra_sids]
@@ -504,32 +496,18 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         cli_ws.receive_data(s_cli.recv(4096))
         self.assertTrue(any(isinstance(e, ws_events.TextMessage) and '"pong"' in e.data for e in cli_ws.events()))
 
-    def test_recheck_disconnects_on_lock_logout_expiry_mfa_and_enrollment_change(self):
-        # Bug: 5-second grant recheck leaving live WebSockets open after lock, logout, expiry, MFA change,
-        # or enrollment change.
+    def test_recheck_disconnects_on_logout_enrollment_change_admin_mfa_lock_and_mfa_change(self):
+        # Bug: 5-second auth recheck leaving live WebSockets open after logout, policy off, admin-mfa lock,
+        # or MFA change.
         with mock.patch.object(ds, 'TERM_WS_RECHECK_INTERVAL', 0.12):
             jar, sid = self._setup_local_session()
 
-            c = self._connect(sid, self._issue_ticket(jar, sid), jar)
-            self.assertEqual(c.status, 101)
-            self.assertEqual(self._post('/api/terms/lock', {}, jar)[0], 200)
-            self.assertEqual(c.wait_close(timeout=2.0).code, 1008)
-
-            self._unlock_local(jar)
             c = self._connect(sid, self._issue_ticket(jar, sid), jar)
             self.assertEqual(c.status, 101)
             self.assertEqual(self._post('/logout', {}, jar)[0], 200)
             self.assertEqual(c.wait_close(timeout=2.0).code, 1008)
 
             jar = self._login_local()
-            self._unlock_local(jar)
-            c = self._connect(sid, self._issue_ticket(jar, sid), jar)
-            self.assertEqual(c.status, 101)
-            with ds.LOGIN:
-                ds.TERM_GRANTS[ds.sha(jar['pp_term'])]['idleExp'] = time.time() - 1.0
-            self.assertEqual(c.wait_close(timeout=2.0).code, 1008)
-
-            self._unlock_local(jar)
             c = self._connect(sid, self._issue_ticket(jar, sid), jar)
             self.assertEqual(c.status, 101)
             dh.quiet(ds.cli_terminals, ['off'])
@@ -542,8 +520,16 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             jar2 = dh.Jar()
             self.assertEqual(self._post('/login', {'user': 'max', 'password': PW, 'trust': False, 'label': 'x'}, jar2)[0], 202)
             totp = pyotp.TOTP(secret)
-            self.assertEqual(self._post('/login', {'code': totp.now()}, jar2)[0], 200)
-            st, _, raw = self._post('/api/terms/unlock', {'code': totp.at(time.time() + 30)}, jar2)
+            t_now = time.time()
+            self.assertEqual(self._post('/login', {'code': totp.at(t_now - 30)}, jar2)[0], 200)
+            st, _, raw = self._post('/api/terms/unlock', {'code': totp.at(t_now)}, jar2)
+            self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
+            c = self._connect(sid, self._issue_ticket(jar2, sid), jar2)
+            self.assertEqual(c.status, 101)
+            self.assertEqual(self._post('/api/terms/lock', {}, jar2)[0], 200)
+            self.assertEqual(c.wait_close(timeout=2.0).code, 1008)
+
+            st, _, raw = self._post('/api/terms/unlock', {'code': totp.at(t_now + 30)}, jar2)
             self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
             c = self._connect(sid, self._issue_ticket(jar2, sid), jar2)
             self.assertEqual(c.status, 101)
@@ -591,16 +577,13 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             self.assertNotIn('HL_0001', blob)
             self.assertNotIn('HL_2099', blob)
 
-    def test_history_requires_pp_term_plain_text_limits_and_alternate_on(self):
-        # Bug: history endpoint exposed without pp_term, accepting bad line counts, leaking ANSI escapes, truncating
-        # 10000-line reads to 2000, misreporting alternateOn, extending idleExp, or injecting history into live WS.
+    def test_history_requires_auth_plain_text_limits_and_alternate_on(self):
+        # Bug: history endpoint exposed without auth, accepting bad line counts, leaking ANSI escapes, truncating
+        # 10000-line reads to 2000, misreporting alternateOn, or injecting history into live WS.
         jar, sid = self._setup_local_session()
-        self._post('/api/terms/lock', {}, jar)
-        for j, want in ((None, 401), (jar, 403)):
-            st, hdrs, _ = self._get(f'/api/terms/{sid}/history?lines=2000', jar=j)
-            self.assertEqual((st, hdrs.get('Cache-Control')), (want, 'no-store'))
+        st, hdrs, _ = self._get(f'/api/terms/{sid}/history?lines=2000', jar=None)
+        self.assertEqual((st, hdrs.get('Cache-Control')), (401, 'no-store'))
 
-        self._unlock_local(jar)
         for bad in (f'/api/terms/{sid}/history?lines=500', f'/api/terms/{sid}/history?lines=',
                     f'/api/terms/{sid}/history?lines=2000&lines=10000', f'/api/terms/{sid}/history?lines=2000&extra=1',
                     f'/api/terms/{sid}/history?extra=1', '/api/terms/-flag/history?lines=2000'):
@@ -618,15 +601,9 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self._wait_tmux(sid, '#{history_size}', lambda v: v.isdigit() and int(v) >= 2100, timeout=5.0,
                         why='2150 scrollback lines')
 
-        grant_key = ds.sha(jar['pp_term'])
-        with ds.LOGIN:
-            ds.TERM_GRANTS[grant_key]['idleExp'] = time.time() + 120.0
-            before_idle = ds.TERM_GRANTS[grant_key]['idleExp']
         d2k = json.loads(self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)[2])
         d10k = json.loads(self._get(f'/api/terms/{sid}/history?lines=10000', jar=jar)[2])
         ddef = json.loads(self._get(f'/api/terms/{sid}/history', jar=jar)[2])
-        with ds.LOGIN:
-            self.assertEqual(ds.TERM_GRANTS[grant_key]['idleExp'], before_idle)
 
         self.assertEqual((len(d2k['lines']), len(ddef['lines']), d2k['alternateOn']), (2000, 2000, False))
         self.assertTrue('HL_2099' in d2k['lines'] and 'HL_0001' not in d2k['lines'])
@@ -647,7 +624,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         c.close()
 
         self._assert_history_audit_clean()
-        self._post('/api/terms/lock', {}, jar)
+        dh.quiet(ds.cli_terminals, ['off'])
         self.assertEqual(self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)[0], 403)
 
     def _wait_attachments(self, want, timeout=3.0):

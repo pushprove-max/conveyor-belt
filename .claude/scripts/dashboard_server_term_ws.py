@@ -2,15 +2,15 @@
 # A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term.py and before
 # dashboard_server_handler.py, not a module of its own: wsproto WebSocket PTY bridge (GET /ws/term/<id>) over a
 # single-thread nonblocking SSLSocket + selectors loop with subprotocol ticket auth, 16 KiB binary PTY chunks,
-# 256 KiB / 64 KiB backpressure with 30 s stall detach, explicit userInput idle-TTL refresh, 5 s exact grant
-# rechecks, and attach-only child reaping (leaving the conveyor-term tmux server and session alive).
+# 256 KiB / 64 KiB backpressure with 30 s stall detach, 5 s live session/grant rechecks, and attach-only child
+# reaping (leaving the conveyor-term tmux server and session alive).
 #
 # Text JSON control frames (strict allowlist per type, <= 8 KiB):
-#   {"type": "resize", "cols": <1..500>, "rows": <1..200>}  -> TIOCSWINSZ ioctl (does not refresh idle TTL)
-#   {"type": "ack", "bytes": <int > 0>}                     -> release backpressure credit (does not refresh idle TTL)
-#   {"type": "ping"}                                        -> reply {"type": "pong"} (does not refresh idle TTL)
-#   {"type": "userInput", "data": "<non-empty utf-8 str>"}  -> write PTY bytes and extend 15 m idle TTL
-# Binary client frames carry raw PTY bytes (e.g. terminal replies) and NEVER refresh the 15 m idle TTL.
+#   {"type": "resize", "cols": <1..500>, "rows": <1..200>}  -> TIOCSWINSZ ioctl
+#   {"type": "ack", "bytes": <int > 0>}                     -> release backpressure credit
+#   {"type": "ping"}                                        -> reply {"type": "pong"}
+#   {"type": "userInput", "data": "<non-empty utf-8 str>"}  -> write PTY bytes
+# Binary client frames carry raw PTY bytes (e.g. terminal replies).
 import errno
 import fcntl
 import importlib
@@ -301,9 +301,9 @@ class _TermWsPump:
         self.sock_mask = 0
         self.pty_mask = 0
 
-    def _grant_ok(self, *, user_input):
-        return globals()['term_touch_grant'](
-            self.cookies, user_input=user_input, peer_ip=self.peer_ip, host=self.host,
+    def _grant_ok(self):
+        return globals()['term_check_grant'](
+            self.cookies, peer_ip=self.peer_ip, host=self.host,
             server_port=self.server_port, origin=self.origin, require_origin=True,
         ) is not None
 
@@ -376,7 +376,7 @@ class _TermWsPump:
         if kind == 'ping':
             self._queue_event(self.ws_events.TextMessage(data='{"type":"pong"}'))
             return
-        if not self._grant_ok(user_input=True):
+        if not self._grant_ok():
             self._begin_close(1008, 'terminal grant invalid', 'grant-revoked')
             return
         self._queue_pty_input(val)
@@ -407,7 +407,6 @@ class _TermWsPump:
                     self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
                     self._queue_event(ev.response())
             elif isinstance(ev, ev_mod.BytesMessage):
-                # Raw binary frames never refresh the 15 m idle timer.
                 if not self.closing:
                     self._queue_pty_input(ev.data)
             elif isinstance(ev, ev_mod.TextMessage):
@@ -564,7 +563,7 @@ class _TermWsPump:
 
     def _check_timers(self, now):
         if not self.closing and now >= self.next_recheck:
-            if not self._grant_ok(user_input=False):
+            if not self._grant_ok():
                 self._begin_close(1008, 'terminal grant invalid', 'grant-revoked')
             else:
                 self.next_recheck = now + self.recheck_interval

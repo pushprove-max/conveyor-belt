@@ -105,9 +105,9 @@
     const { els, state, actions } = ctx;
     actions.setErr(els.unlockError, '');
     const remote = state.mode === 'admin-mfa';
-    els.unlockPwRow.hidden = remote;
+    els.unlockCodeRow.hidden = !remote;
     els.unlockMode.value = remote ? 'Remote (admin + authenticator)' : 'This machine (local)';
-    actions.setModalState(els.modalUnlock, true, remote ? els.unlockCode : els.unlockPw);
+    actions.setModalState(els.modalUnlock, true, remote ? els.unlockCode : els.unlockSubmit);
   }
 
   function foremanForRepo(state, repo) {

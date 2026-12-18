@@ -14,7 +14,7 @@ function bootLayoutPage({ width = 1280, sessions = [], clipboard = null } = {}) 
     fetchHandler: (target, opts) => {
       const method = (opts && opts.method) || 'GET';
       if (target === '/api/terms' && method === 'GET') {
-        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
       }
       if (target === '/api/terms/ticket' && method === 'POST') {
         const body = JSON.parse(opts.body);

@@ -329,8 +329,8 @@ class Terms:
         return g['term_ws_serve'](self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); /api/terms returns capability-only before
-        unlock, while /api/terms/<id>/history strictly requires pp_term."""
+        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); local mode grants direct access from
+        Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
         g = globals()
         history_sid = _term_history_session_id(path)
         action = 'term-history' if history_sid is not None else 'term-status'
@@ -345,11 +345,7 @@ class Terms:
             self._term_audit('term-status', user, result='refused', status=404, reason='not-found')
             return self.send_error(404)
         state = g['term_policy_state'](store, g['read_term_policy']())
-        if state.get('default') and not g['term_is_loopback'](
-            self.client_address[0],
-            self.headers.get('Host', ''),
-            self.server.server_address[1],
-        ):
+        if state['mode'] == 'local' and g['role_of'](store, user) != 'admin':
             return self.json_reply(200, {'mode': 'off', 'enrolled': False, 'unlocked': False},
                                    {'Cache-Control': 'no-store'})
         grant = g['term_check_grant'](
@@ -380,12 +376,10 @@ class Terms:
             **g['term_foreman_status_fields'](sessions),
             **({'hostError': host_error} if host_error else {}),
             'researchClis': g['term_research_clis'](),
-            'expiresAt': g['stamp'](grant['idleExp']),
-            'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})
 
     def terms_history(self, user, store, session_id):
-        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind pp_term."""
+        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind terminal auth."""
         g = globals()
         grant = g['term_check_grant'](
             self.headers.get('Cookie', ''),
@@ -397,6 +391,10 @@ class Terms:
             store=store,
         )
         if grant is None:
+            state = g['term_policy_state'](store, g['read_term_policy']())
+            if state['enabled'] and state['mode'] == 'local' and g['role_of'](store, user) != 'admin':
+                self._term_audit('term-history', user, result='refused', status=403, reason='admin-required')
+                return self.reply(403, 'admin access is required to use terminals', {'Cache-Control': 'no-store'})
             self._term_audit('term-history', user, result='refused', status=403, reason='grant-required')
             return self.reply(403, 'terminal access is locked: unlock terminals first', {'Cache-Control': 'no-store'})
         if not TERM_SESSION_ID.fullmatch(session_id):
@@ -523,7 +521,8 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_unlock(self, user):
-        """POST /api/terms/unlock {password?, code?}: validate credentials and issue HttpOnly pp_term cookie."""
+        """POST /api/terms/unlock {password?, code?}: in local mode confirms Board auth; in admin-mfa validates
+        credentials and issues HttpOnly pp_term cookie."""
         g = globals()
         body = self._term_read_json(g['MAX_LOGIN_BODY'], 'term-unlock', user)
         if body is None:
@@ -532,9 +531,6 @@ class Terms:
             self._term_audit('term-unlock', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         state = g['term_policy_state']()
-        if state['enabled'] and state['mode'] == 'local' and user not in (g['LOCAL'], state['owner']):
-            self._term_audit('term-unlock', user, state['owner'], result='refused', status=403, reason='owner-mismatch')
-            return self.reply(403, 'only the enrolled terminal owner can unlock terminals')
         try:
             res = g['term_unlock'](
                 peer_ip=self.client_address[0],
@@ -551,13 +547,14 @@ class Terms:
             return self.reply(e.code, str(e))
         grant = res['grant']
         self._term_audit('term-unlock', user, grant['user'], result='ok', mode=grant['mode'])
+        headers = {'Cache-Control': 'no-store'}
+        if res['cookie']:
+            headers['Set-Cookie'] = res['cookie']
         return self.json_reply(200, {
             'mode': grant['mode'],
             'enrolled': True,
             'unlocked': True,
-            'expiresAt': g['stamp'](grant['idleExp']),
-            'maxExpiresAt': g['stamp'](grant['maxExp']),
-        }, {'Set-Cookie': res['cookie'], 'Cache-Control': 'no-store'})
+        }, headers)
 
     def terms_lock(self, user):
         """POST /api/terms/lock: revoke the caller's pp_term grant and tickets, and clear the pp_term cookie."""
@@ -592,12 +589,6 @@ class Terms:
             'origin': self.headers.get('Origin'),
         }
         cookies = self.headers.get('Cookie', '')
-        try:
-            g['term_require_grant'](cookies, **req_kw)
-        except g['Refused'] as e:
-            self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
-                             reason=_term_refusal_reason(e), sessionId=session_id)
-            return self.reply(e.code, str(e))
         try:
             issued = g['term_issue_ticket'](cookies, session_id, **req_kw)
         except g['Refused'] as e:

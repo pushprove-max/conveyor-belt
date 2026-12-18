@@ -171,18 +171,14 @@
     <div class="mbody">
       <div class="warn-box">
         <strong>Terminals can run commands as your computer account.</strong><br>
-        Unlocks this browser for 15 minutes of inactivity (8 hours maximum). Ordinary Board pages stay unlocked on this device.
+        Unlocks this browser for your current Board session.
       </div>
       <div class="field" id="unlock-mode-row">
         <label for="unlock-mode">Access mode</label>
         <input id="unlock-mode" type="text" value="This machine (local)" readonly>
       </div>
-      <div class="field" id="unlock-password-row">
-        <label for="unlock-password">Password</label>
-        <input id="unlock-password" name="password" type="password" autocomplete="current-password">
-      </div>
       <div class="field" id="unlock-code-row">
-        <label for="unlock-code">Authenticator code (required remotely; used when configured)</label>
+        <label for="unlock-code">Authenticator code</label>
         <input id="unlock-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000">
       </div>
       <p class="err-box" id="unlock-error" role="alert" hidden></p>

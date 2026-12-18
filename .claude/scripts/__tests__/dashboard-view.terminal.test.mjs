@@ -33,6 +33,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
         : jsonResp({ mode: 'local', enrolled: true, unlocked: false });
     }
     if (url === '/api/terms/unlock' && opts.method === 'POST') {
+      assert.deepEqual(JSON.parse(opts.body), {});
       unlocked = true;
       return jsonResp({ mode: 'local', enrolled: true, unlocked: true });
     }
@@ -51,13 +52,13 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     const { doc, calls, sockets, adapters } = page;
     assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
     findButton(doc, 'Unlock terminals').click();
-    doc.getElementById('unlock-password').value = 'secret-pw';
+    assert.equal(doc.getElementById('unlock-password'), null);
+    assert.equal(doc.getElementById('unlock-code-row').hidden, true);
     doc.getElementById('unlock-submit').click();
     await settle();
     await settle();
 
-    // Unlock cleared password and re-read GET /api/terms to load existing sessions.
-    assert.equal(doc.getElementById('unlock-password').value, '');
+    // Unlock closed modal and re-read GET /api/terms to load existing sessions.
     assert.equal(doc.getElementById('modal-unlock').hidden, true);
     assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 1);
     assert.equal(calls.filter((c) => c.url === '/api/terms' && !c.opts.method).length, 2);
@@ -125,6 +126,7 @@ test('rail toggle enters Full Width, ?open= preselects without spawning, and mod
         : { mode: 'local', enrolled: true, unlocked: false });
     }
     if (url === '/api/terms/unlock' && opts.method === 'POST') {
+      assert.deepEqual(JSON.parse(opts.body), {});
       unlocked = true;
       return jsonResp({ mode: 'local', enrolled: true, unlocked: true });
     }
@@ -164,7 +166,8 @@ test('rail toggle enters Full Width, ?open= preselects without spawning, and mod
 
     // Unlocking with pending ?open=foreman:api opens New terminal preselected without POST /api/terms.
     opener.click();
-    doc.getElementById('unlock-password').value = 'secret-pw';
+    assert.equal(doc.getElementById('unlock-password'), null);
+    assert.equal(doc.getElementById('unlock-code-row').hidden, true);
     doc.getElementById('unlock-submit').click();
     await settle();
     await settle();
@@ -230,13 +233,13 @@ test('concurrent session activations mount one adapter and open one WebSocket; l
   };
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [] });
     }
     if (url === '/api/terms/ticket' && opts.method === 'POST') {
       return new Promise((resolve) => { resolveTicket = () => resolve(jsonResp({ ticket: 'tok-race' })); });
     }
     if (url === '/api/terms/lock' && opts.method === 'POST') {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
     }
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   }, customTerm);
@@ -295,10 +298,10 @@ test('locking while mount is pending disposes late adapter without requesting a 
   };
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [] });
     }
     if (url === '/api/terms/lock' && opts.method === 'POST') {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
     }
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   }, customTerm);
@@ -1176,11 +1179,13 @@ test('admin transitions disabled -> local -> unlocked -> off via policy modal wi
     assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
     assert.equal(doc.getElementById('btn-empty-policy').hidden, true);
     assert.equal(doc.getElementById('btn-empty-unlock').hidden, false);
-    assert.equal(doc.getElementById('btn-lock-toggle').disabled, false);
+    assert.equal(doc.getElementById('btn-lock-toggle').hidden, true);
+    assert.equal(doc.getElementById('btn-lock-toggle').disabled, true);
 
     // Unlock to get a live tab, then disable via the top-bar Policy button.
     doc.getElementById('btn-empty-unlock').click();
-    doc.getElementById('unlock-password').value = 'pw';
+    assert.equal(doc.getElementById('unlock-password'), null);
+    assert.equal(doc.getElementById('unlock-code-row').hidden, true);
     doc.getElementById('unlock-submit').click();
     await settle();
     await settle();

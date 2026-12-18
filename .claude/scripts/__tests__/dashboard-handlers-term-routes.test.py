@@ -44,21 +44,38 @@ class TerminalHttpRoutes(unittest.TestCase):
     def setUp(self):
         dh.fresh()
 
-    def test_get_terms_capability_only_before_unlock_and_refuses_metadata_without_grant(self):
-        # Bug: GET /api/terms answering without auth, leaking sessions/targets before unlock, or extending idleExp.
+    def test_get_terms_direct_access_in_local_mode_and_refuses_non_admin_and_wrong_host(self):
+        # Bug: GET /api/terms answering without auth, requiring pp_term unlock in local mode, blocking remote admins,
+        # exposing sessions to non-admin members, or accepting non-own-origin hosts.
         self.assertEqual(dh.get('/api/terms').status, 401, 'unauthenticated GET /api/terms must return 401')
         self.assertEqual(dh.get('/api/terms/unknown').status, 401, 'unauthenticated unknown sub-route must return 401')
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         _, jar = dh.login()
+        _, ana = dh.login(user='ana', password=PW2)
         self.assertEqual(dh.get('/api/terms/unknown', jar).status, 404, 'authenticated unknown sub-route must return 404')
 
-        # Default (absent dashboard-term.json): local on loopback, off on non-loopback; capability-only before unlock.
+        # Default (absent dashboard-term.json): direct access on loopback and for remote admin; no expiresAt fields.
         r_def = dh.get('/api/terms', jar)
         self.assertEqual((r_def.status, r_def.headers.get('Cache-Control')), (200, 'no-store'))
-        self.assertEqual(r_def.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
-        r_def_remote = dh.call('GET', '/api/terms', jar=jar, client='192.0.2.10')
-        self.assertEqual(r_def_remote.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
-        r_def_host = dh.get('/api/terms', jar, headers=[('Host', MDNS_HOST)])
-        self.assertEqual(r_def_host.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
+        body = r_def.json()
+        self.assertEqual((body['mode'], body['enrolled'], body['unlocked']), ('local', True, True))
+        self.assertEqual((body['sessions'], body['targets']), ([], []))
+        self.assertNotIn('expiresAt', body)
+        self.assertNotIn('maxExpiresAt', body)
+
+        remote_host = f'192.0.2.5:{PORT}'
+        r_def_remote = dh.call('GET', '/api/terms', jar=jar, headers=[('Host', remote_host)], client='192.0.2.10')
+        self.assertEqual(r_def_remote.status, 200)
+        self.assertEqual((r_def_remote.json()['mode'], r_def_remote.json()['unlocked']), ('local', True))
+
+        # Non-admin member is refused session metadata on both loopback and remote.
+        for peer, host in (('127.0.0.1', H), ('192.0.2.10', remote_host)):
+            r_mem = dh.call('GET', '/api/terms', jar=ana, headers=[('Host', host)], client=peer)
+            self.assertEqual(r_mem.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
+
+        # Non-own-origin Host is refused session metadata in local mode.
+        r_bad_host = dh.get('/api/terms', jar, headers=[('Host', f'evil.example.com:{PORT}')])
+        self.assertEqual(r_bad_host.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
 
         # Explicit off mode: capability-only fields, no sessions or targets.
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['off']))
@@ -66,34 +83,11 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertEqual((r_off.status, r_off.headers.get('Cache-Control')), (200, 'no-store'))
         self.assertEqual(r_off.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
 
-        # Enrolled local mode before unlock: capability-only fields, never sessions/targets/owner.
+        # Explicit local mode stays directly accessible with no pp_term cookie.
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
-        r_locked = dh.get('/api/terms', jar)
-        self.assertEqual(r_locked.status, 200)
-        self.assertEqual(r_locked.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
-
-        # Unlock via HTTP -> GET /api/terms returns sessions/targets and does NOT extend idleExp.
-        t0 = time.time()
-        with mock.patch.object(ds.time, 'time', return_value=t0):
-            r_un = unlock_local(jar)
-        self.assertEqual(r_un.status, 200)
-        self.assertIn('pp_term', jar)
-        self.assertNotIn(jar['pp_term'], r_un.text, 'raw pp_term cookie must never appear in JSON body')
-        with mock.patch.object(ds.time, 'time', return_value=t0 + 300):
-            r_open = dh.get('/api/terms', jar)
-        self.assertEqual(r_open.status, 200)
-        body = r_open.json()
-        self.assertEqual((body['mode'], body['enrolled'], body['unlocked']), ('local', True, True))
-        self.assertEqual((body['sessions'], body['targets']), ([], []))
-        self.assertEqual(body['expiresAt'], ds.stamp(t0 + ds.TERM_IDLE_TTL), 'GET /api/terms must not extend idleExp')
-
-        # Non-loopback peer, expired grant (at 15 m), or locked grant must refuse session metadata.
-        with mock.patch.object(ds.time, 'time', return_value=t0 + 301):
-            r_remote = dh.call('GET', '/api/terms', jar=jar, client='192.0.2.10')
-        self.assertEqual(r_remote.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
-        with mock.patch.object(ds.time, 'time', return_value=t0 + ds.TERM_IDLE_TTL):
-            r_exp = dh.get('/api/terms', jar)
-        self.assertEqual(r_exp.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
+        r_loc = dh.get('/api/terms', jar)
+        self.assertEqual((r_loc.status, r_loc.json()['mode'], r_loc.json()['unlocked']), (200, 'local', True))
+        self.assertNotIn('pp_term', jar)
 
     def test_get_terms_admin_mfa_refuses_pp_device_only_and_wrong_host(self):
         # Bug: GET /api/terms in admin-mfa exposing session metadata to pp_device-only or wrong-Host requests.
@@ -146,29 +140,27 @@ class TerminalHttpRoutes(unittest.TestCase):
         h.headers['Content-Type'] = dh.J
         self.assertTrue(h.own_page())
 
-    def test_unlock_and_lock_enforce_own_page_owner_and_cookie_revocation(self):
-        # Bug: unlock/lock bypassing own_page(), allowing non-owner local unlock, or leaving grants alive after lock.
+    def test_unlock_and_lock_enforce_own_page_admin_role_and_local_no_cookie(self):
+        # Bug: unlock/lock bypassing own_page(), allowing non-admin members, or minting unnecessary pp_term cookies in
+        # local mode.
         self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, ana = dh.login(user='ana', password=PW2)
-        self.assertEqual(unlock_local(ana).status, 403, 'non-owner member must not unlock local terminals')
+        self.assertEqual(unlock_local(ana).status, 403, 'non-admin member must not unlock local terminals')
 
-        # noLoginHere loopback (LOCAL) can unlock with owner password; lock clears cookie and revokes grant.
+        # noLoginHere loopback (LOCAL) succeeds with no password and no pp_term cookie; lock stays 200 idempotent.
         dh.edit_store(lambda st: st.update(noLoginHere=True))
         jar = dh.Jar()
-        self.assertEqual(dh.post('/api/terms/unlock', {'password': PW}, jar, ctype='text/plain').status, 403)
-        self.assertEqual(dh.post('/api/terms/unlock', {'password': PW, 'extra': '1'}, jar).status, 400)
-        r = unlock_local(jar)
-        self.assertEqual(r.status, 200)
-        sc = r.headers.get('Set-Cookie', '')
-        self.assertTrue('HttpOnly' in sc and 'Secure' in sc and 'SameSite=Strict' in sc, f'bad cookie: {sc!r}')
-        saved_cookie = dh.Jar(jar)
-        # Lock with empty body revokes grant and clears pp_term; second lock is idempotent.
+        self.assertEqual(dh.post('/api/terms/unlock', {}, jar, ctype='text/plain').status, 403)
+        self.assertEqual(dh.post('/api/terms/unlock', {'extra': '1'}, jar).status, 400)
+        r = dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
+        self.assertEqual((r.status, r.json()), (200, {'mode': 'local', 'enrolled': True, 'unlocked': True}))
+        self.assertNotIn('pp_term', jar)
         r_lock = dh.call('POST', '/api/terms/lock', b'', dh.page(), jar, jar)
         self.assertEqual((r_lock.status, r_lock.json()), (200, {'unlocked': False}))
-        self.assertNotIn('pp_term', jar)
         self.assertIn('max-age=0', r_lock.headers.get('Set-Cookie', '').lower())
-        self.assertEqual(dh.get('/api/terms', saved_cookie).json()['unlocked'], False, 'revoked pp_term must not work')
+        # In local mode, Board auth still grants terminal access after lock.
+        self.assertEqual(dh.get('/api/terms', jar).json()['unlocked'], True)
         self.assertEqual(dh.post('/api/terms/lock', {}, jar).status, 200, 'lock when already locked must stay 200')
 
     def test_ticket_enforces_own_page_grant_and_origin(self):
@@ -204,14 +196,15 @@ class TerminalHttpRoutes(unittest.TestCase):
             # Invalid sessionId refused with 400.
             for bad in ({'sessionId': ''}, {'sessionId': '../bad'}, {'sessionId': 'ok', 'extra': '1'}):
                 self.assertEqual(dh.post('/api/terms/ticket', bad, jar, origin=MDNS_ORIGIN, host=MDNS_HOST).status, 400)
-            # Valid ticket issued with 15 s TTL and no idleExp extension.
+            # Valid ticket issued with 15 s TTL and no idleExp/maxExp expiry fields on the grant.
             r_ok = dh.post('/api/terms/ticket', {'sessionId': 'term-1'}, jar, origin=MDNS_ORIGIN, host=MDNS_HOST)
             self.assertEqual((r_ok.status, r_ok.headers.get('Cache-Control')), (200, 'no-store'))
             data = r_ok.json()
             self.assertEqual((data['sessionId'], data['expiresIn']), ('term-1', 15))
             self.assertTrue(isinstance(data['ticket'], str) and len(data['ticket']) >= 32)
             g = ds.term_check_grant(jar.header(), host=MDNS_HOST, origin=MDNS_ORIGIN, now=t_un + 120)
-            self.assertEqual(g['idleExp'], t_un + ds.TERM_IDLE_TTL, 'ticket issuance must not extend idleExp')
+            self.assertIsNotNone(g)
+            self.assertNotIn('idleExp', g)
             # Logging out immediately invalidates the admin-mfa session, grant, and outstanding ticket.
             self.assertEqual(dh.post('/logout', {}, jar, origin=MDNS_ORIGIN, host=MDNS_HOST).status, 200)
             self.assertIsNone(ds.term_consume_ticket(data['ticket'], session_id='term-1', origin=MDNS_ORIGIN,
@@ -219,18 +212,19 @@ class TerminalHttpRoutes(unittest.TestCase):
                                                      now=t_un + 121))
 
     def test_ticket_atomic_single_use_bindings_expiry_and_revocation(self):
-        # Bug: ticket reusable across threads/calls, usable past 15 s, unbound to session/origin/peer/grant, or alive after lock.
+        # Bug: ticket reusable across threads/calls, usable past 15 s, unbound to session/origin/peer/auth, or alive after logout.
+        self.assertIsNone(dh.cli_add('other', PW2, admin=True))
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
+        _, other_jar = dh.login(user='other', password=PW2)
         t0 = time.time()
         with mock.patch.object(ds.time, 'time', return_value=t0):
-            self.assertEqual(unlock_local(jar).status, 200)
             tk1 = dh.post('/api/terms/ticket', {'sessionId': 'sess-a'}, jar).json()['ticket']
             tk_exp = dh.post('/api/terms/ticket', {'sessionId': 'sess-b'}, jar).json()['ticket']
             tk_race = dh.post('/api/terms/ticket', {'sessionId': 'sess-c'}, jar).json()['ticket']
-            tk_lock = dh.post('/api/terms/ticket', {'sessionId': 'sess-d'}, jar).json()['ticket']
+            tk_logout = dh.post('/api/terms/ticket', {'sessionId': 'sess-d'}, jar).json()['ticket']
 
-        # Wrong session_id, wrong origin, wrong peer_ip, and wrong pp_term cookie are all refused.
+        # Wrong session_id, wrong origin, wrong peer_ip, and another admin's session cookie are all refused.
         self.assertIsNone(ds.term_consume_ticket(tk1, session_id='sess-other', origin=U, peer_ip='127.0.0.1',
                                                  host=H, server_port=PORT, cookies=jar.header(), now=t0 + 1))
         self.assertIsNone(ds.term_consume_ticket(tk1, session_id='sess-a', origin=MDNS_ORIGIN, peer_ip='127.0.0.1',
@@ -238,7 +232,7 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertIsNone(ds.term_consume_ticket(tk1, session_id='sess-a', origin=U, peer_ip='192.0.2.9',
                                                  host=H, server_port=PORT, cookies=jar.header(), now=t0 + 1))
         self.assertIsNone(ds.term_consume_ticket(tk1, session_id='sess-a', origin=U, peer_ip='127.0.0.1',
-                                                 host=H, server_port=PORT, cookies='pp_term=wrong', now=t0 + 1))
+                                                 host=H, server_port=PORT, cookies=other_jar.header(), now=t0 + 1))
 
         # Matching bindings succeed once at t0 + 14.9 s; second attempt returns None.
         got = ds.term_consume_ticket(tk1, session_id='sess-a', origin=U, peer_ip='::ffff:127.0.0.1',
@@ -268,10 +262,10 @@ class TerminalHttpRoutes(unittest.TestCase):
             th.join()
         self.assertEqual(sum(r is not None for r in results), 1, f'expected exactly 1 winner, got {results!r}')
 
-        # Locking immediately invalidates outstanding tickets for that grant.
+        # Logging out immediately invalidates outstanding tickets bound to that Board session.
         with mock.patch.object(ds.time, 'time', return_value=t0 + 3):
-            self.assertEqual(dh.post('/api/terms/lock', {}, jar, save=jar).status, 200)
-        self.assertIsNone(ds.term_consume_ticket(tk_lock, session_id='sess-d', origin=U, peer_ip='127.0.0.1',
+            self.assertEqual(dh.post('/logout', {}, jar).status, 200)
+        self.assertIsNone(ds.term_consume_ticket(tk_logout, session_id='sess-d', origin=U, peer_ip='127.0.0.1',
                                                  now=t0 + 4))
 
     def test_terms_precedes_plans_in_mro_and_restart_files_tracks_term_part(self):
@@ -565,7 +559,7 @@ class TerminalHttpRoutes(unittest.TestCase):
             local_saved = dh.Jar(jar)
             local_ticket = dh.post('/api/terms/ticket', {'sessionId': 'sess-local'}, jar).json()['ticket']
 
-        # Switch local -> admin-mfa: clears cache and revokes local grant + WS ticket immediately.
+        # Switch local -> admin-mfa: clears cache and revokes local WS ticket immediately.
         code1, t1 = next_totp('max', secret, now=t_login + 30)
         with mock.patch.object(ds.time, 'time', return_value=t1):
             r_mfa = dh.post('/api/terms/policy', {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code1}, jar, save=jar)

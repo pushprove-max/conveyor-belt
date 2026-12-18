@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_grants.py and before
 # dashboard_server_term.py, not a module of its own: terminal policy storage (private 0600 dashboard-term.json beside
-# AUTH, defaulting to loopback-only local when absent and failing closed to off on symlink/non-regular/unreadable or
+# AUTH, defaulting to local when absent and failing closed to off on symlink/non-regular/unreadable or
 # malformed files), origin/loopback validation, MFA-aware owner pinning, and CLI/HTTP admin enrollment. Never reads
 # terminal enablement from host config.
 import errno
@@ -26,7 +26,7 @@ TERM_HOSTNAME = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](
 TERM_USAGE = 'usage: dashboard_server.py terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]'
 
 # Returned by read_term_policy() only when dashboard-term.json is absent (ENOENT), distinguishing the out-of-the-box
-# loopback-only local default from an explicit malformed {"mode": "local"} file on disk.
+# local default from an explicit malformed {"mode": "local"} file on disk.
 TERM_DEFAULT_POLICY = {'mode': 'local'}
 
 # Cached policy file: ((mtime_ns, size, ino), dict). Cleared on absent file, OSError, or symlink/non-regular file so a
@@ -56,8 +56,8 @@ def _load_term_policy_strict():
 
 
 def read_term_policy():
-    """The terminal policy, parsed again only when dashboard-term.json changed. Returns TERM_DEFAULT_POLICY (local,
-    loopback-only) when absent (ENOENT), and fails closed to {'mode': 'off'} when symlinked, non-regular, unreadable
+    """The terminal policy, parsed again only when dashboard-term.json changed. Returns TERM_DEFAULT_POLICY (local)
+    when absent (ENOENT), and fails closed to {'mode': 'off'} when symlinked, non-regular, unreadable
     (non-ENOENT), or malformed."""
     path = globals()['TERM_POLICY']
     try:
@@ -289,12 +289,10 @@ def _term_eligible_local_admins(store):
 
 
 def _term_default_local_state(store):
-    """Effective state when dashboard-term.json is absent: loopback-only local mode pinned to the sole admin with a
-    usable password and valid integer epoch. Fails closed when zero or multiple eligible admins exist."""
+    """Effective state when dashboard-term.json is absent: local mode reusing normal Board auth (loopback
+    authed()/this_device() and remote authenticated Board admins), with no forced password/MFA unlock."""
     eligible = _term_eligible_local_admins(store)
-    if len(eligible) != 1:
-        return _term_inactive('owner-missing' if not eligible else 'owner-ambiguous', configured='local')
-    owner, u = eligible[0]
+    owner, u = eligible[0] if len(eligible) == 1 else (None, None)
     return {
         'enabled': True,
         'mode': 'local',
@@ -302,16 +300,16 @@ def _term_default_local_state(store):
         'default': True,
         'owner': owner,
         'origin': None,
-        'epoch': u['epoch'],
-        'mfaDigest': term_mfa_digest(u),
-        'mfaRequired': term_user_has_mfa(u),
+        'epoch': u['epoch'] if u is not None else None,
+        'mfaDigest': term_mfa_digest(u) if u is not None else '',
+        'mfaRequired': False,
         'enrolledAt': None,
         'reason': None,
     }
 
 
 def term_policy_state(store=None, policy=None):
-    """Evaluate effective terminal policy against the live auth store. Uses the loopback-only local default when
+    """Evaluate effective terminal policy against the live auth store. Uses the local default when
     dashboard-term.json is absent (TERM_DEFAULT_POLICY), and fails closed to mode='off' whenever the policy is off,
     malformed, or any pinned owner invariant (admin role, password, epoch, mfaDigest, MFA requirement, origin) no
     longer matches."""
@@ -346,7 +344,7 @@ def term_policy_state(store=None, policy=None):
         'origin': norm_origin,
         'epoch': epoch,
         'mfaDigest': digest,
-        'mfaRequired': raw_mode == 'admin-mfa' or term_user_has_mfa(u),
+        'mfaRequired': raw_mode == 'admin-mfa',
         'enrolledAt': pol.get('enrolledAt'),
         'reason': None,
     }
