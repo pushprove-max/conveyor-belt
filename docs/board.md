@@ -85,7 +85,9 @@ Board page that does not send which user it shows gets "this page is out of date
 page: a request for `account.html` gets no page. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
 Board is not running. When the project takes a new release, setup, `conveyor.sh install-service` and the engine's
-own update start a Board on an older release again on the new one. If the Board still runs older code than the
+own update start a Board on an older release again on the new one. They leave the Board as it is while a release run of
+any project is in progress, or when the host file's project records cannot be read. In those cases, they tell you to
+wait for the run to end or correct the records, then run `conveyor.sh board`. If the Board still runs older code than the
 project, `conveyor.sh doctor` names both commits; `conveyor.sh board` moves the Board to the project's release.
 
 When **No login on this device** is off and no admin has a password, `conveyor.sh board` stops and names the fix. Then
@@ -1954,8 +1956,10 @@ one control, and the value in force is the selected part.
      **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
      files a harm batch card for each area of the Self-heals list with no open harm batch card. The card holds parked
      harm entries, at most the Batch card size) and, under it, **Auto-file self-heals batches** (On or Off: `conveyor.sh control rules
-     healbatch=on|off`. On, the loop files a Self-heals batch card for each area of the Self-heals list with no open
-     Self-heals batch card. The card holds self-heals entries, at most the Batch card size). These two rows show the
+     healbatch=on|off`. On, the loop files a Self-heals batch card for each area of the Self-heals list that has ready
+     entries that are not harm batch entries and no open card holding one of those entries for that area. A card filed by
+     hand with harm batch entries alone does not block it. The card holds those entries, at most the Batch card size).
+     These two rows show the
      Batch card size in force.
 
 You set the order of the issues in **Held and queued issues** on **Queue** (**Held & Queued**): **Move up**, **Move down**, or a drag. Its
@@ -4111,6 +4115,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
+- **SSOT Drift** (`view=ssot`): runs a bounded, read-only SSOT drift audit at a pinned commit SHA ([Harm or self-heals](cards.md#harm-or-self-heals)). Type an optional repository path in the area field beside **Run SSOT audit** to limit the scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start the scan. While an audit runs, **Stop audit** stops it, step cards show its progress, and previous results stay visible below. When the scan hits its limit, a banner reports how many candidate groups were judged, notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.
 
 ### Batch sheet
 

@@ -241,9 +241,10 @@ A line that names an owed check has the word `OWED`, in capitals, and `check`, `
 turn moves it to the archive only after the Foreman marks it done, with `- DONE` at the start of its line or
 ` - DONE` at the end. When an issue that the line names lands, the watcher wakes the Foreman with
 `a check is owed for #<n>: <the line>`. You get this wake one time for each line and issue, and you do not add the
-issue to the awaited issues for it. An issue with a project name before it, as `alpha #7`, or with a repository, as
-`example/alpha#7`, is an issue of that project only. An issue with no project is an issue of each project of the
-group.
+issue to the awaited issues for it. An issue with a project name before it, as `alpha #7`, `alpha's #7` or `alpha issue #7`, belongs to that project only.
+An issue with a repository (`example/alpha#7` or `example/alpha #7`) or an issue link (`.../example/alpha/issues/7`)
+belongs to the record that holds that repository only. If no record holds that repository, that issue matches no project.
+An issue with no project, or with a name that is not a project of the group, belongs to each project of the group.
 
 A wait on two or more issues is over only when each of them is closed. The request names each line and why. The open issues come from the last
 status that the Foreman kept of each project of its group. While one of these projects has no kept status with a list
@@ -398,7 +399,7 @@ see only that project. It shows:
   the snapshot is behind the card records only when the snapshot is older than the limit the Health panel uses for
   **Old** ([Board](board.md)). Here the limit counts from the age at which Conveyor starts a new snapshot, not from
   the live feed's next read. A snapshot inside its normal build time is not called behind. When the status shows the
-  last snapshot because a new one failed, its age includes the time since the status last read it. When Conveyor
+  last snapshot because a new one failed, its age includes the time since `foreman status` or the Conveyor watcher last saved it. When Conveyor
   cannot read that age setting, the status says "the snapshot's age limit does not read". The limit is then the
   build time alone, and at least a minute, as on the Health panel.
 - when Conveyor cannot make a new snapshot, "the snapshot could not be made since <time>: <error>". The time is when
@@ -416,9 +417,10 @@ see only that project. It shows:
   picks resume.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
-- the issues and cards that `control now` adds, which the next pick starts before the pinned order, as
-  `now: #9 c20261101T000002-alpha-0`. A `control now` or `control order` shows on these lines at once, also before
-  the next snapshot is made.
+- the issues and cards that `control now` adds, as `now: #9 c20261101T000002-alpha-0`. The next pick starts ready
+  entries from `now` before the pinned order. A held or blocked entry can stay in `now`, and the pick does not start it
+  until it is ready. A `control now` or `control order` shows on these lines at once, also before the next snapshot is
+  made.
 - when the control record changed after the snapshot was made, `the control record changed after the snapshot (as of
   <time>): its pinned and now lines can be behind`. These two lines stay behind only when the control record cannot
   be read.
@@ -480,7 +482,8 @@ see only that project. It shows:
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
   each kind in the queue that cannot start because each lane that takes it has a card. The cards wait, they are not
-  stuck. They start when one of those lanes is free (`configuration.md`, Lanes). When the control record changed
+  stuck. When one of those lanes is free, it starts one card at a time, and its kinds go in their order, so a card of an
+  earlier kind can start first ([Lanes](configuration.md#lanes)). When the control record changed
   after the snapshot was made, or when the status falls back to a saved snapshot, the line says
   `<project> waited for a lane when the snapshot was made: <count> <kind> card(s); Card <n>, ... took <kind> and were busy; lending was off`
   (ending with `; the control record changed after it` when the control record changed), as lending can be on now.
@@ -627,17 +630,21 @@ seconds again:
   not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
   that waits for the end of a Foreman turn is checked again before the Foreman gets it. If the project is no longer
   idle then, the wake leaves out its idle line. When two or more projects wait with an idle line, the Foreman gets
-  one of them at a time: the others come at the next stops, each checked again then. An idle line whose project
-  cannot be shown idle now, for example while its snapshot is built again after a `control release`, waits for the
-  next stop too.
+  one of them at a time: the others come at the next stops, each checked again then. An idle wake that arrives while
+  this check runs also waits for the next stop, so Conveyor checks it before delivery. If a project's snapshot is older
+  than a recent change, for example after a `control release`, Conveyor asks for a fresh snapshot. If that fresh read
+  fails, the idle line waits for the next stop. If no snapshot reads at all, for example when the host is unreachable,
+  Conveyor still delivers a new idle wake so it is not lost. An idle line already held back on an earlier stop stays
+  waiting while its snapshot does not read.
   While the belt is paused (`control pause`), nothing is on the belt, and released issues or cards wait only on the
   pause, the idle line says "paused: <n> released card(s) wait" in place of "Conveyor is idle: nothing in flight and
-  nothing to pick". `foreman status` shows the same line. This line wakes the Foreman also after an idle wake, and
+  nothing to pick". `foreman status` shows that line without the released-but-held note below. This line wakes the Foreman also after an idle wake, and
   again when the count changes. It is checked again in the same way as the idle line: if the belt runs again, or the
   count is not the same, the Foreman does not get the old line.
-  When a split part is still held after you released its issue (see `released but held` below), the idle line says
+  When a split part is still held after you released its issue (see `released but held` below), the wake's idle line says
   "Conveyor is idle, but <n> released card(s) are held: <card ids>" in place of "nothing to pick". While the belt is
-  paused, the paused line ends ", and <n> released card(s) are held: <card ids>". A part filed as a
+  paused, the wake's paused line ends ", and <n> released card(s) are held: <card ids>". `foreman status` leaves that
+  note off both lines (showing the plain idle or paused line) and lists those parts on its `<project> released but held:` line instead. A part filed as a
   GitHub issue is named as `#M`. A part held for its own reason (a change that waits for your yes, a wait on another
   card, or your hold on that card after the release) is not counted. When only such parts are held, the idle line does
   not change. This line wakes the Foreman also after an idle wake, and again when the cards it names change.
@@ -651,15 +658,16 @@ files in starts new issues held, follow-ups too. That is the record of the repos
 Else it is the record of the checkout the command runs in. The records of other projects do not change. A command that files no
 issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
 (`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
-`{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a `gh api` call with any method on
+`{owner}/{repo}`, and a body in single quotes with code spans, `$` or line breaks, or in double quotes with line
+breaks and each backtick or `$` escaped with `\`), a `gh api` call with any method on
 another path of a repository, written out with no `issues` part (such as `repos/<owner>/<name>/environments/production`
 with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl -G` (or `--get`) read of one URL that
 puts its `-d` values in the query, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
 quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. Each of these calls can
-send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with a `$` or a backtick out of quotes in a
-flag value, or with a glob or a brace list out of quotes in any word, counts as a filing, as the shell can change that
-word or split it into more words. A filing command that is
+send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with an unescaped `$` or backtick in double
+quotes or out of quotes in a flag value, or with a glob or a brace list out of quotes in any word, counts as a filing,
+as the shell can change that word or split it into more words. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
 told the part it could not read, and files the issue with `gh issue create` in the checkout of its project or with
 `-R <owner>/<name>`. A filing command run in the background does not run, including an Antigravity `run_command` call
@@ -800,8 +808,10 @@ these forms:
 - `- none: this part draws no data`, as the only bullet.
 
 If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
-form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This is the
-last check of each body. It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
+form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This check
+runs after the Controls check. In `conveyor.sh planissues` (`conveyor.sh plan preflight` and `conveyor.sh plan file`),
+the `Labels:`, `Benefit:` or `Guards:`, privacy, plugin-issue and `Depends on:` checks still run after it on each body.
+It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
 that it files: `conveyor.sh parts <parent> --new`, `conveyor.sh plan preflight`, `conveyor.sh plan file` and a card.
 A body with no `Mockup lines:` line and no `## Controls` section does not get this check.
 
@@ -842,9 +852,12 @@ When the host file sets `ssh`, the checkout is on the build machine. Then `forem
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
 `conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. If you file with
 `gh issue create -R owner/name`, give `check-issue` the same `-R` or `--repo` option. It checks the writers in that
-project's checkout. Without the option, it uses your checkout's repository. When the build machine does not answer, the issue
-is refused. This is also true when the hook cannot find the record of the issue's repository because a record's
-checkout is on the build machine. File it again when the machine answers, or name the writer as `#<issue number>`.
+project's checkout. Without the option, it uses your checkout's repository. When the build machine does not answer, the
+Data check refuses a `<file>:<function>` writer. Try again when the machine answers, or in `check-issue` name the writer
+as `#<issue number>` if the project's record is already known (`gh issue create` still needs the build machine to hold
+new issues). When the hook or `check-issue -R` cannot find the record of the issue's repository because a record's
+checkout is on the build machine, it refuses before the Data check runs. Naming the writer as `#<issue number>` does not
+clear that refusal, so try again when the build machine answers.
 
 A refusal shows each issue link in a bullet with a `#` before the issue number, for example
 `/issues/#7`.
@@ -896,9 +909,18 @@ you said yes to it, and takes the built label off it. When it is stopped or lose
 link, or GitHub did not answer in time, the Foreman looks for the issue in the project before it files again: GitHub
 can make the issue and still not answer. When the command printed `Card queued with no GitHub issue: <title>` before
 it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
-order the card again. When any other `foreman.sh ask` command is stopped at its time limit, it prints
-`foreman: <command> was stopped at its <n>-second limit` on stderr and ends with the exit of the stop. The time limit
-is the `ASK_LIMIT` environment value; `release-run skip` runs with no time limit and waits for the release to finish.
+order the card again. When `parts <parent> --new` is stopped at its time limit or loses its connection to the host, it
+prints `foreman: the split was stopped at its <n>-second limit` (or `lost its connection to the host`) on stderr, names
+any parts it filed so the Foreman does not file them again (or tells the Foreman to look for its parts before it files
+again) and ends with the exit of the stop. `planissues` prints `foreman: the plan's filing ...` in the same way (and
+with `--umbrella` tells the Foreman to attach any missing children) and ends with the exit of the stop. Any other
+`foreman.sh ask` command stopped at its time limit ends with the exit of the stop (`124`, or `137` if killed) and prints
+no timeout line of its own. The base time limit is the `ASK_LIMIT` environment value (45 seconds by default). Filing
+asks (`card`, `testissue`, `parts <parent> --new` with bodies and `planissues` with bodies) require a whole number of
+seconds in `ASK_LIMIT` and add 120 seconds per issue (60 seconds to create the issue and 60 seconds to remove its built
+label). They also add 120 seconds per child attached to a parent: each part of `parts --new`, and each issue after the
+first of `planissues --umbrella` without `--check`. `release-run skip` runs with no time limit and waits for the release
+to finish.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).
@@ -917,7 +939,8 @@ the page for a question before it searches the code or its history.
 `foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
 status. The other Foreman scripts in `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and
 `tell.sh`) are Python too, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
-runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+runs after each successful tool call (not after failed tool calls), at each prompt, at each session start and at each
+stop, the filing hook (`filing-hook.sh`),
 which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
 (`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
@@ -944,8 +967,8 @@ A plan made from a mockup gives the mockup's HTML file with `--mockup <file>` af
 `foreman.sh ask <project> planissues <plan-file> --mockup <file> <title 1> <body 1>...`. The mockup file is on the
 Foreman's machine, and the command sends it to the project's machine. Each body that builds a part
 of the mockup names its mockup lines on one line, `Mockup lines: M<a>-<b>, M<c>`, with `-` or `–` in a range. A line
-of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary`, `<nav` or
-`role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
+of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary` or `<nav` as a whole
+tag name (not a longer tag such as `<abbr>`), or `role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
 and ends with exit 1. It shows each of those lines with its line number and its first 100 characters (at most 50
 lines), then how many there are. Each control in a body's range must also have a bullet in that body's `## Controls`
 section, with the control's text as its exact label. The text is the text that a browser shows in the control, also
@@ -959,7 +982,8 @@ When a label has no bullet, the command files nothing and ends with exit 1. It s
 with its label and issue (at most 50), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
-stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
+stop the command with exit 2 before it files an issue. If the mockup check itself fails, the command files nothing,
+prints `conveyor: planissues: the mockup check failed: <reason>; nothing filed` on stderr and ends with exit 2. Without `--mockup`, the command refuses a plan that names a `.html` file,
 and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB. The check reads
 the whole session transcript and counts a `Read` tool call or a Bash command that opens the file with `cat`, `sed`,
 `head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, as a source of `cp`, or on standard input (`<`).
@@ -987,8 +1011,9 @@ the hash on the last `Plan:` line outside code blocks. The builder and reviewer 
 If the copy has changed or Conveyor cannot copy it, the card stops. Older issues with no saved plan still run.
 
 Each issue of a plan gets the last priority label. It does not get the type label that `labels.type` in the pack sets
-(such as `bug`), because the issues of a plan are usually features. Its area label is the area of the first file the
-body names, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
+(such as `bug`), because the issues of a plan are usually features. When the pack sets `labels.areaPaths`, its area
+label comes from the first file the body names, else the first word of the title that is a path, else
+`labels.areaPaths.other`, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
 block, for example `Labels: bug, area:engine`. The line holds the type label, one label that starts with
 `labels.areaPrefix`, or both, with a comma between them. The issue gets the type label only when the line names it,
 and gets the area label the line names. Any other `Labels:` line, or a second one in the same body, stops the command
@@ -1018,8 +1043,9 @@ The issue stays on hold until Conveyor confirms that it stored the mockup on the
 ### A blocked card that the Foreman takes
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
-writes one line about it with `foreman.sh note <card> <what it does>`, as its start text tells it to (by
-`foreman.sh procedures "A blocked card you take"`, which the start names). `/pulse` then
+writes one line about it with `foreman.sh note <card> <what it does>`. The start text names the
+`foreman.sh procedures "<section>"` form for taking a blocked card, and this step uses the `"A blocked card you take"`
+section. `/pulse` then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
 for you, in Overview's Needs you panel. A card that waits for your answer to the
@@ -1045,8 +1071,11 @@ The Foreman's reply to a wake says only what needs you, and the `Done without as
 standing yes since its last reply. While a push is blocked, the reply can also have one line that says what blocks
 the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
-block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own that says
-so. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
+block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own. When that new
+block has the same push wake key as a block already reported on that commit (same commit, fix card and fix-card state, or both
+without a fix card), the wake says it replaced the earlier block as a new block. When it has a different key (for
+example, another fix card or fix state, or no fix card after one with a fix card), it gets an ordinary blocked-push wake
+that does not say it replaced the earlier block. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
 says that nothing is asked of you. When the push goes through after such a wake, one more wake comes, and the reply says
 `Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
@@ -1072,8 +1101,8 @@ A split part that is still held after you released its issue is named too, as `n
 hold <card id>` or `control hold M`), or asks you a question that names the card. A question names `#M` with its
 project, as `alpha #M`, or with its repository, as `example/alpha#M`: a bare `#M` can be an issue of another project.
 A part held for its own reason is not named: it waits for your yes to a visible change, it waits on another card or
-issue (a part that `control force` lets past that wait does not count), or you held it after the release. To find a
-wait, the check makes a new snapshot when the turn ends, so it sees the same wait as the pick. The check allows
+issue, or you held it after the release. A wait that `control force` lets a part past does not count, so the hook still
+names that part. To find a wait, the check makes a new snapshot when the turn ends, so it sees the same wait as the pick. The check allows
 three minutes for the snapshot, or longer if you set `ASK_LIMIT` above 180 seconds. If the snapshot fails or runs
 out of time, the Foreman names the part.
 An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
@@ -1116,10 +1145,12 @@ even if the reply adds a new problem.
 
 A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
-already has an issue number. It also removes an older line that has the command after `cause not checked:` and
-starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup
-fails` for a filed line that says `setup fails, exits with status 1, it should pass`. A part of
-the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. When
+already has an issue number. It also removes an older line that has the command after `cause not checked:` when
+every part before its `cause not checked:` part matches a part of the filed line (after the command and before the filed
+line's own `cause not checked:` part) in the same words. For example, `exits with status 1, it should pass, cause not
+checked: setup fails` is removed by a filed line that says `setup fails, exits with status 1, it should pass`. Matching
+only the first part is not enough: if any part before `cause not checked:` does not match the filed line, the older line
+stays. A part of the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. When
 the line and the filed line both have a `cause not checked:` part after the first part, the line stays if it has a
 part before its `cause not checked:` part that the filed line does not have before its own. Each part must use the
 same words: a line that says `it should succeed` stays when the filed line says `it should pass`. For example,
@@ -1183,10 +1214,10 @@ types into it. That waiter can wake the session. When a waiter that can wake the
 leaves it running. The waiter can still deliver and acknowledge wakes after the shell that started it
 removes its temporary folder.
 
-When the waiter stops for any other reason, the next prompt or tool call of the Foreman session starts it again. A
+When the waiter stops for any other reason, the next prompt or successful tool call of the Foreman session starts it again. A
 check of the waiter's process runs at each of them. It starts a waiter only when none runs, and only one. A session
 can go on in a new Claude process. The waiter of the old process then stops, and the start of the new process, or its
-next stop, prompt or tool call, starts a waiter for the new one. A wake that the old process did not get stays, and the new process gets it. When the
+next stop, prompt or successful tool call, starts a waiter for the new one. A wake that the old process did not get stays, and the new process gets it. When the
 session is idle, no check runs. A waiter that stops in a way the next paragraph does not name then stays down until
 your next message.
 

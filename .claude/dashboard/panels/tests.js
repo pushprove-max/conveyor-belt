@@ -324,7 +324,7 @@
       if (v === null) return;
       const why = o.check(v, set);
       if (why) { say(why); return; }
-      if (S.busy) { say('Wait: the build machine did not answer the last change yet.'); return; }
+      if (S.busy) { say(WAIT); return; }
       const [path, body] = o.send(v, set), where = S.from;
       S.busy = true; S.refused = null; draw(); say('Sending…', where);
       // A 200 whose text was lost on the way is saved all the same: the status is the build machine's answer.
@@ -365,7 +365,7 @@
   const SAID_MAX = 300, TITLE_MAX = 200, BODY_MAX = 2500;  // as dashboard_server.py's said_ok and test-issue (TEST_ISSUE_TITLE, TEST_ISSUE_BODY) take them
   window.DASH_APP.filingLimits = { title: TITLE_MAX, body: BODY_MAX, said: SAID_MAX };
   const NO_SEAT = 'Set the Tests model first.';
-  const WAIT = 'Wait: the build machine did not answer the last change yet.';
+  const WAIT = window.DASH_APP.waitLine.text;
   const SENDING = 'sent to the build machine, waiting for its answer.';
   const ta = () => obj(S.d.testActions) || {};
   const ctlTests = () => (obj(S.d.control) ? S.d.control.tests : null);  // the control record's tests: {cli, model, effort}

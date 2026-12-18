@@ -686,10 +686,12 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
   `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
-  queue lock and starts one bounded read-only judge pass on open candidate groups (skipping dismissed, filed, landed
-  and verified findings). At 0 candidates it finishes with no model call. Verified findings pass pinned-commit quote,
-  non-overlap, production-file, `## Done when` and privacy checks and stay under `testactions/ssot/findings.json`.
-  Truncated runs hold the watermark. Unreviewed findings never go into card build prompts.
+  queue lock, drops candidate groups whose pairs are already dismissed, filed, landed or verified before batching, and
+  judges remaining open candidate groups across sequential bounded waves under one read-only run. At 0 open candidates
+  it finishes with no model call. Verified findings pass pinned-commit quote, non-overlap, production-file, `## Done
+  when` and privacy checks, merge with sequential card numbers across waves, and stay under
+  `testactions/ssot/findings.json`. Truncated, stopped or failed runs hold the watermark and do not store partial
+  waves. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
@@ -862,8 +864,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
   (`control rules docsweeps=on`), the loop files them too, at most one sweep for each area in 24 hours.
 - The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
-  `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
-  Self-heals batch card. The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
+  `heals batch` card for each area of the self-heals list with ready entries that are not harm batch entries and no
+  open card holding one of those entries for that area (a card filed by hand with harm batch entries alone does not
+  block it). The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
 - The rule Batch card size (`control rules batchsize=<1-20>`, 10 at first) sets `rules.batchsize`: the most entries one
   batch card or docs sweep card holds, for `heals batch`, `heals docs`, their `--count`, and the rules Auto-file docs sweeps, Auto-file harm batches and
   Auto-file self-heals batches. Any other value is refused with the usage text, and the record keeps its value. A card

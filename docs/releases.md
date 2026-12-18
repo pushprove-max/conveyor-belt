@@ -17,11 +17,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
 1. Read the Claude pricing page, the OpenAI pricing page and the Gemini API pricing page again. Update the Board's built-in model prices (`PRICES`
    and `LONG_PRICES` in `.claude/scripts/dashboard_limit.py`) to match them, with the date you read them in the
    comment above the table. Commit the change on `main`.
-2. On the build machine, run `conveyor.sh release-prep <version>`. First it shows the number of open entries of the
-   docs list in each area. It files no docs sweep card. Between releases, you file those with
-   `conveyor.sh heals docs <area>`, or the loop files them while the rule `rules.docsweeps` is on
-   ([Harm or self-heals](cards.md#harm-or-self-heals)). Then it scans the changes since the last tag for known bug
-   patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
+2. On the build machine, run `conveyor.sh release-prep <version>`. First it scans the changes since the last tag for
+   known bug patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
    `release/run.json` in the cards folder, with the first 20 in `items` and the rest in `more`. The Board's Release panel lists `items` above
    **Release** ([The Board](board.md#release)). Two of the patterns read only shell code. `raw-realpath` warns
    of the shell command `realpath` in a shell script, outside Conveyor's own portable helpers. It leaves out
@@ -40,15 +37,22 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    for the reason, and **Keep** on each dismissed one, which brings it back
    ([The Board](board.md#diff-scan)). When the scan
    fails or does not end in 15 seconds, `patternWarnings` keeps the reason and the command continues. A project with
-   no release tag gets no scan. A model writes a draft of the release notes in
+   no release tag gets no scan. Then it shows the number of open entries of the docs list in each area. It files no
+   docs sweep card. Between releases, you file those with `conveyor.sh heals docs <area>`, or the loop files them while
+   the rule `rules.docsweeps` is on ([Harm or self-heals](cards.md#harm-or-self-heals)). A model then writes a draft of
+   the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their
    titles and text, and the commit subjects. When the project has no release tag yet, the draft lists no changes:
    it is an overview of what the project does, in sections by area, from the README and the pages in `docs/`, and
    it reads no commit or issue. Each line of a draft after the first release must name the issues or commits it
-   comes from. Then the model reads each line beside the text of those issues and commits. Conveyor leaves out a
-   line that names no issue or commit since the last tag, and a line that its issues and commits do not support.
+   comes from. When more than half of the non-heading lines in the first answer name no source, Conveyor asks the model
+   once more for the same notes with their sources. Then the model reads each line beside the text of those issues and
+   commits.
+   Conveyor leaves out a line that names no issue or commit since the last tag, a line that its issues and commits do
+   not support, and any `##` or deeper heading left with no kept line under it.
    The command lists the lines it left out. The issues and commits of each line it keeps go in
-   `<version>.sources.json` beside the draft, not in the notes. Conveyor checks the draft against the style. When
+   `<version>.sources.json` beside the draft, and each model answer (the draft, any source retry and each rewrite) goes
+   in `<version>.raw.md` beside it. Neither file goes in the notes. Conveyor checks the draft against the style. When
    the check refuses some lines, the model rewrites those lines one time, and Conveyor checks the rewrite against
    its issues and commits in the same way. When the rewrite keeps no line that its issues and commits support, the
    command prints the first line of the model's answer, leaves no draft and starts no card. Otherwise the command
@@ -210,9 +214,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    - the privacy check finds something in the notes in the state folder, in the tracked files or in a commit since the last tag (for a commit that is
      already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). The
      repository's visibility on GitHub decides whether this check runs, and the pack's `privacy.mode` is not read. The
-     check runs only when the repository is public. When it is private, the check reads none of these. When the
-     repository becomes public while the suite runs, the command stops. It also stops when GitHub cannot say after the
-     suite whether the repository is public. Run `release` again to run the check,
+     check runs only when the repository is public. When it is private before the suite, the check reads none of these.
+     In that case, the command stops if the repository becomes public while the suite runs, or if GitHub cannot say
+     after the suite whether the repository is public. Run `release` again to run the check,
    - the whole test suite does not pass on the commit. When the newest `conveyor/release-suite` status on the commit
      is a pass (step 4), the suite does not run again. Otherwise the command runs it as step 4 does, with the passes
      of an earlier run on an ancestor kept for the files that do not run again. Before the suite, it runs the check of the
@@ -403,8 +407,11 @@ failed test files, bundled by area: one card holds at most 10 failed test files 
 "Release fix: <n> failed test files in <area> (<version>)". Its body names each file with its failure line, has one
 Done-when line for each file, and has the line `Release fix: <version>`. The command files no card for a file that
 an open fix card names, if that card was filed after that run ended. So you can run it again. A fix card that waits
-for your release does not count, such as an issue from someone outside the project that you have not released. An issue that you hold with `conveyor.sh control hold` does not count either,
-unless this command filed it and you have not released it since. A failed check that is not a test file, such as a
+for your release does not count, such as an issue from someone outside the project that you have not released. An
+issue that you hold with `conveyor.sh control hold` does not count either, unless `release-run fixcards` filed it and
+you held it before it was released or recorded as a held new issue (for example, when new issues start held and the
+loop or a snapshot reads open issues). Once you release it, or once Conveyor records it as a held new issue, holding
+it with `conveyor.sh control hold` makes it stop counting. A failed check that is not a test file, such as a
 privacy hit, gets a fix card of its own: put the line `Release fix: <version>` in its body. The Foreman does all
 this for you when the `release-check` kind of standing yes is on.
 With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`conveyor.sh card --release <version> <title> <body>`). Conveyor reads its `Release fix: <version>` line, and the record of the run lists it by its card id.
@@ -444,11 +451,11 @@ conveyor: release-prep <version> does not start again yet: the commit the suite 
 ```
 
 The Foreman gets a wake for this only when the second look in a row still stops the run, or when `held` is `null` and no
-loop is running. The wake says that
-release-prep `did not start again after <looks> looks`, and it names the commit that step 4 would test and each fix
-commit that is missing. When `held` is `null` and no loop is running, the wake says that no loop is running to look
-at the fix commits, and asks you to start the loop: `conveyor.sh serve` makes these looks, and `conveyor.sh run` does
-not.
+loop is running. When a second or later look stops the run, the wake says that release-prep
+`did not start again after <looks> looks`, and it names the commit that step 4 would test and each fix commit that is
+missing. When `held` is `null` and no loop is running, the wake says that release-prep `did not start again`, with no
+look count or commit IDs. It says that no loop is running to look at the fix commits and asks you to start the loop:
+`conveyor.sh serve` makes these looks, and `conveyor.sh run` does not.
 
 ### Which cards start while a release waits
 
@@ -558,7 +565,8 @@ button for that version is on.
 If the repository is public on GitHub, the privacy check reads each commit message since the last tag.
 It also reads the lines each commit adds, except in GIF, MP4, PNG, JPEG, WebM and WebP files.
 GitHub's bot sign-off address `support@github.com` (as in the
-`Signed-off-by` line of a Dependabot commit) is not a hit, so you do not name that commit. A commit that is already
+`Signed-off-by` line of a Dependabot commit) is not a hit, so that line alone does not need naming. Any other hit in
+that commit still stops the release. A commit that is already
 on `main` on GitHub stays in its history. Only a history rewrite and a force push can remove it. When the owner
 decides to keep that history, run:
 

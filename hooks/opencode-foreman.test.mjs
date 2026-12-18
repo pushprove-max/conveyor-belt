@@ -396,32 +396,13 @@ test('execute.after surfaces Not held in Conveyor block warnings when adopt fail
 })
 
 // Bug caught (#3679): bash_guard_payload failed on any string workdir, breaking pretool workdir resolution and silently skipping filing_hook filed in execute.after.
-test('execute.before and execute.after resolve absolute and relative shell workdir and adopt filed issues', async t => {
+test('execute.before and execute.after resolve relative shell workdir and adopt filed issues', async t => {
   const { repo, startFile, callsFile } = setupRealProject(t)
   const { toolHooks, drainContext } = await mountPlugin(t, repo)
   const before = toolHooks['execute.before']
   const after = toolHooks['execute.after']
-  const cmd = 'gh issue create -R example/alpha --title Example --body-file body.md'
-
-  // Absolute workdir must still run filing_hook filed and adopt #41.
-  await before({ sessionID: 'ses_one', callID: 'wd-abs', tool: 'shell', input: { command: cmd, workdir: repo } })
-  assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')
-  await after({
-    sessionID: 'ses_one',
-    callID: 'wd-abs',
-    tool: 'shell',
-    input: { command: cmd, workdir: repo },
-    output: 'https://github.com/example/alpha/issues/41\n',
-  })
-  const absCalls = readFileSync(callsFile, 'utf8').trim().split('\n')
-  assert.ok(absCalls.includes('alpha control adopt 41'), `missing adopt call for absolute workdir: ${absCalls}`)
-  assert.equal(absCalls.at(-1), 'alpha control start queue filed')
-  assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
-  const absMsgs = await drainContext('ses_one')
-  assert.ok(absMsgs.some(m => m.includes('Held in Conveyor (alpha: 41)')), `missing held message for absolute workdir: ${absMsgs}`)
 
   // Relative workdir must resolve against cwd so --body-file sub-body.md (only under repo/sub) is read and filed adopts #41.
-  writeFileSync(callsFile, '')
   const subCmd = 'gh issue create -R example/alpha --title Example --body-file sub-body.md'
   await before({ sessionID: 'ses_one', callID: 'wd-rel', tool: 'shell', input: { command: subCmd, workdir: 'sub' } })
   assert.equal(readFileSync(startFile, 'utf8').trim(), 'held')

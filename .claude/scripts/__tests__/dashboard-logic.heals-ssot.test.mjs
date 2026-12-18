@@ -127,17 +127,57 @@ test('parseFileResult separates filed cards from error lines and detects queue w
   assert.equal(qWarn.queueWarn, true);
 });
 
-// Bug it catches (E3): runningSteps read previous audit coverage before pre-scan finished, truncated coverage banner
-// omitted counts or truncation reason, or applyLocal failed to clear optimistic overrides once the snapshot caught up.
-test('coverageNote, runningSteps, and applyLocal report honest truncation, active-run steps, and prune confirmed overrides', () => {
+// Bug it catches (E1, E3, #3691): runningSteps read previous audit coverage before pre-scan finished or omitted wave
+// progress, coverageNote repeated "Truncated coverage", leaked raw camelCase keys, max_batches /
+// max_batches_and_max_bytes tokens, or "watermark" jargon, or broke singular/plural labels, or applyLocal failed
+// to clear optimistic overrides once the snapshot caught up.
+test('coverageNote, runningSteps, and applyLocal report plain truncation, wave progress, and prune confirmed overrides', () => {
+  assert.equal(ssot.coverageNote(null), null);
   assert.equal(ssot.coverageNote({ truncated: false }), null);
   const msg = ssot.coverageNote({
     scannedFiles: 40, candidateGroupsTotal: 25, includedGroups: 10,
-    truncated: true, truncationReason: 'max_groups', skipped: { vendored: 4, binary: 0 },
+    truncated: true, truncationReason: 'max_groups',
+    skipped: { nonSource: 226, symlinks: 1, fixtures: 7, parseErrors: 1, vendored: 4, binary: 2, generated: 3, nonRegular: 1, tooLarge: 2, customKind: 2, ignoredZero: 0 },
   });
-  assert.match(msg, /judged 10 of 25 candidate groups across 40 scanned files/);
-  assert.match(msg, /candidate group limit reached/);
+  assert.match(msg, /^Judged 10 of 25 candidate groups across 40 scanned files \(candidate group limit reached\)\./);
+  assert.doesNotMatch(msg, /Truncated coverage/i);
+  assert.doesNotMatch(msg, /watermark/i);
+  assert.match(msg, /Groups beyond the limit were not reviewed yet\./);
+  assert.match(msg, /226 non-source/);
+  assert.match(msg, /1 symlink\b/);
+  assert.match(msg, /7 fixtures/);
+  assert.match(msg, /1 parse error\b/);
   assert.match(msg, /4 vendored/);
+  assert.match(msg, /2 binary/);
+  assert.match(msg, /3 generated/);
+  assert.match(msg, /1 non-regular/);
+  assert.match(msg, /2 too large/);
+  assert.match(msg, /2 custom kind/);
+  assert.doesNotMatch(msg, /nonSource|parseErrors|1 symlinks|ignoredZero/);
+
+  const pluralMsg = ssot.coverageNote({
+    scannedFiles: 1, candidateGroupsTotal: 1, includedGroups: 1,
+    truncated: true, truncationReason: 'max_bytes',
+    skipped: { symlinks: 2, fixtures: 1, parseErrors: 3 },
+  });
+  assert.match(pluralMsg, /^Judged 1 of 1 candidate group across 1 scanned file \(dossier byte limit reached\)\./);
+  assert.match(pluralMsg, /2 symlinks/);
+  assert.match(pluralMsg, /1 fixture\b/);
+  assert.match(pluralMsg, /3 parse errors/);
+  const noSkip = ssot.coverageNote({ scannedFiles: 12, candidateGroupsTotal: 8, includedGroups: 4, truncated: true, truncationReason: 'max_groups', skipped: {} });
+  assert.doesNotMatch(noSkip, /Skipped:/);
+  const waveMsg = ssot.coverageNote({
+    scannedFiles: 80, candidateGroupsTotal: 450, includedGroups: 400,
+    truncated: true, truncationReason: 'max_batches', skipped: {},
+  });
+  assert.match(waveMsg, /\(wave limit reached\)/);
+  assert.doesNotMatch(waveMsg, /max_batches/);
+  const waveBytesMsg = ssot.coverageNote({
+    scannedFiles: 80, candidateGroupsTotal: 450, includedGroups: 380,
+    truncated: true, truncationReason: 'max_batches_and_max_bytes', skipped: {},
+  });
+  assert.match(waveBytesMsg, /\(wave and dossier byte limits reached\)/);
+  assert.doesNotMatch(waveBytesMsg, /max_batches_and_max_bytes/);
 
   assert.equal(ssot.runningSteps({ state: 'queued', coverage: null }).pct, 0.1);
   const preScan = ssot.runningSteps({ state: 'running', coverage: null });
@@ -148,6 +188,21 @@ test('coverageNote, runningSteps, and applyLocal report honest truncation, activ
   assert.equal(judging.pct, 0.6);
   assert.equal(judging.steps[0].status, 'Done');
   assert.equal(judging.steps[1].status, 'Running');
+  assert.match(judging.steps[1].desc, /Read-only model reviews candidate groups/);
+
+  // Multi-wave runs show wave progress in step 2 and scale pct across waves; single-wave/invalid values fall back cleanly.
+  const w1 = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 1, batches: 3 });
+  const w2 = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 2, batches: 3 });
+  const w3 = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 3, batches: 3 });
+  assert.equal(w1.steps[1].desc, 'Reviewing wave 1 of 3…');
+  assert.equal(w2.steps[1].desc, 'Reviewing wave 2 of 3…');
+  assert.equal(w3.steps[1].desc, 'Reviewing wave 3 of 3…');
+  assert.ok(w1.pct > 0.3 && w1.pct < w2.pct && w2.pct < w3.pct && w3.pct <= 0.85, 'wave progress scales monotonically');
+  const overWave = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 5, batches: 3 });
+  assert.equal(overWave.steps[1].desc, 'Reviewing wave 3 of 3…');
+  assert.equal(overWave.pct, 0.85);
+  assert.equal(ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 3 }, batch: 1, batches: 1 }).pct, 0.6);
+  assert.equal(ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 3 }, batch: 0, batches: 3 }).pct, 0.6);
 
   const local = { dismissed: new Map([[P1, { why: 'ok', at: '2026-12-17T00:00:00Z' }]]), restored: new Set([P2]), filed: new Map([[P3, { ref: 55 }]]) };
   const before = ssot.applyLocal({ open: [{ pairId: P1 }, { pairId: P3 }], dismissed: [{ pairId: P2 }], filed: [] }, local);
@@ -160,4 +215,28 @@ test('coverageNote, runningSteps, and applyLocal report honest truncation, activ
   assert.equal(local.dismissed.size, 0);
   assert.equal(local.restored.size, 0);
   assert.equal(local.filed.size, 0);
+});
+
+// Bug it catches (#3691): bare 12-hex run IDs displayed raw in start/stop notes, transient start notes cleared before
+// the new run arrived or lingered after it started, or invalid --area paths bypassed client-side validation.
+test('formatRunNote, shouldClearStartNote, and validateArea format status notes, clear stale start notes, and guard --area', () => {
+  assert.equal(ssot.formatRunNote('24af1fe4f1f2', false), 'SSOT audit started.');
+  assert.equal(ssot.formatRunNote('24af1fe4f1f2', true), 'SSOT audit stop requested.');
+  assert.equal(ssot.formatRunNote('', false), 'SSOT audit started.');
+  assert.equal(ssot.formatRunNote('conveyor: the test action 24af1fe4f1f2 is stopped', true), 'conveyor: the test action 24af1fe4f1f2 is stopped');
+
+  const pending = { repo: 'sample', runId: RUN, prevId: 'aaaaaaaaaaaa' };
+  assert.equal(ssot.shouldClearStartNote(pending, null), false);
+  assert.equal(ssot.shouldClearStartNote(pending, { id: 'aaaaaaaaaaaa', state: 'done' }), false);
+  assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'queued' }), true);
+  assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'running' }), true);
+  assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'done' }), true);
+
+  assert.deepEqual(plain(ssot.validateArea('')), { ok: true, area: '' });
+  assert.deepEqual(plain(ssot.validateArea('   ')), { ok: true, area: '' });
+  assert.deepEqual(plain(ssot.validateArea(' src/api ')), { ok: true, area: 'src/api' });
+  assert.deepEqual(plain(ssot.validateArea('src/api/')), { ok: true, area: 'src/api/' });
+  for (const bad of ['/etc/passwd', '-flag', 'src/../etc', 'src//api', 'src/./api', '.', 'src/has space', 'a'.repeat(201)]) {
+    assert.equal(ssot.validateArea(bad).ok, false, `must reject invalid area ${bad}`);
+  }
 });

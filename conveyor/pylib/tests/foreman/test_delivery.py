@@ -2,6 +2,7 @@
 """Wake delivery across terminal turns and holder changes."""
 # unit: conveyor/pylib/foreman/start.py
 # unit: conveyor/lanes/research.sh
+import contextlib
 import fcntl
 import io
 import json
@@ -23,6 +24,7 @@ from pylib.foreman import (
     native,
     note,
     picker,
+    run,
     start,
     step,
     terminal,
@@ -536,6 +538,28 @@ class Delivery(Interactive):
         self.assertIn("Research lane:", compact_ctx)
         self.assertNotIn(f"# Your code is main at {short_c2}.", compact_ctx)
 
+    def _run_start(self, cwd, *, extra_env=None):
+        env = {"CONVEYOR_MAIN": common.CONVEYOR_MAIN, "CONVEYOR_FOREMAN_DIR": common.FD,
+               "XDG_CONFIG_HOME": self.t, "HOME": self.t}
+        if extra_env:
+            env.update(extra_env)
+        prev_cwd = os.getcwd()
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.multiple(run, IN="", VALS=[], SID="", MAIN=common.CONVEYOR_MAIN,
+                                    RULES_APART=False, STATE_APART=False), \
+                contextlib.redirect_stdout(buf):
+            for key in ("CONVEYOR_LANE", "CONVEYOR_INTERACTIVE_CLI", "CONVEYOR_FOREMAN", "CONVEYOR_CARD"):
+                if not extra_env or key not in extra_env:
+                    os.environ.pop(key, None)
+            os.chdir(cwd)
+            try:
+                run.read_input(json.dumps({"session_id": "s-res", "cwd": str(cwd), "source": "startup"}))
+                self.assertEqual(start.start(), 0)
+            finally:
+                os.chdir(prev_cwd)
+        return buf.getvalue()
+
     def test_research_lane_claude_guard_and_non_research_unaffected(self):
         """Claude must not double-inject, host-recorded paths must match, and non-research worktrees stay unaffected."""
         # Bug caught (#3676): Claude Code already runs research.sh start via .claude/settings.local.json and
@@ -543,28 +567,13 @@ class Delivery(Interactive):
         # worktrees (ad-hoc detached, missing reports/.gitignore, branch worktree, main checkout) must be unaffected.
         custom = Path(self.t, "custom-res")
         wt, c1, c2, git = self._research_fixture(custom=custom, reports_gitignore=False)
-        host_path = Path(self.t, "conveyor/host.json")
-        host_path.parent.mkdir(parents=True, exist_ok=True)
-        host_path.write_text(json.dumps({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN,
-                                                      "lanes": {"research": {"worktree": "~/custom-res"}}}]}))
-        foreman_sh = str(Path(common.FHERE, "foreman.sh"))
+        common.NAME = "Foreman"
+        self.host({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN,
+                                "lanes": {"research": {"worktree": "~/custom-res"}}}]})
         research_sh = str(Path(common.CODE, "lanes/research.sh"))
 
-        def run_start(cwd, *, extra_env=None):
-            env = dict(os.environ, CONVEYOR_MAIN=common.CONVEYOR_MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
-                       XDG_CONFIG_HOME=self.t, HOME=self.t)
-            env.pop("CONVEYOR_LANE", None)
-            env.pop("CONVEYOR_INTERACTIVE_CLI", None)
-            if extra_env:
-                env.update(extra_env)
-            return subprocess.check_output(
-                ["bash", foreman_sh, "start"],
-                input=json.dumps({"session_id": "s-res", "cwd": str(cwd), "source": "startup"}),
-                cwd=str(cwd), env=env, text=True, timeout=30,
-            )
-
         # 1. CONVEYOR_LANE=research prevents duplicate output and blocks auto().
-        self.assertEqual(run_start(wt, extra_env={"CONVEYOR_LANE": "research"}), "")
+        self.assertEqual(self._run_start(wt, extra_env={"CONVEYOR_LANE": "research"}), "")
         self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
         self.assertEqual(common.marked(), "")
 
@@ -577,22 +586,23 @@ class Delivery(Interactive):
         }))
         os.chmod(wt / "README.md", 0o444)
         os.chmod(wt, 0o555)
-        self.assertEqual(run_start(wt), "")
+        self.assertEqual(self._run_start(wt), "")
         self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
         self.assertEqual(common.marked(), "")
 
-        # 3. Direct Claude research.sh start keeps the research-bash sandbox wording.
+        # 3. Direct Claude research.sh start (a bash script) keeps the research-bash sandbox wording.
+        direct_env = dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_MAIN=common.CONVEYOR_MAIN)
+        direct_env.pop("CONVEYOR_INTERACTIVE_CLI", None)
         claude_direct = subprocess.check_output(
             ["bash", research_sh, "start"],
             input=json.dumps({"source": "compact", "cwd": str(wt)}),
-            env=dict(os.environ, CONVEYOR_LANE="research", CONVEYOR_MAIN=common.CONVEYOR_MAIN),
-            text=True, timeout=30,
+            env=direct_env, text=True, timeout=30,
         )
         self.assertIn("Bash runs in a sandbox", claude_direct)
         self.assertIn("Bash has no network", claude_direct)
 
         # 4. Non-Claude CLI in host-recorded ~/custom-res matches even when .claude/settings.local.json exists.
-        agy_out = run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "agy"})
+        agy_out = self._run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "agy"})
         self.assertIn("Research lane:", json.loads(agy_out)["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
         self.assertEqual(common.marked(), "")
@@ -600,22 +610,22 @@ class Delivery(Interactive):
         # 5. Ad-hoc detached worktree and <main>-research without reports/.gitignore do not match researchlane().
         adhoc = Path(self.t, "adhoc-wt")
         git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(adhoc), c1)
-        self.assertEqual(run_start(adhoc, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(self._run_start(adhoc, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
         self.assertEqual(git(adhoc, "rev-parse", "HEAD"), c1)
 
         unmarked_default = Path(f"{common.CONVEYOR_MAIN}-research")
         git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(unmarked_default), c1)
-        self.assertEqual(run_start(unmarked_default, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(self._run_start(unmarked_default, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
         self.assertEqual(git(unmarked_default, "rev-parse", "HEAD"), c1)
 
         # 6. Branch-checked-out worktree at recorded path does not match researchlane().
         self._make_writable(wt)
         git(wt, "checkout", "-q", "-b", "topic", c1)
-        self.assertEqual(run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
+        self.assertEqual(self._run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")
         self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
 
         # 7. Main checkout still triggers Foreman auto() as before.
-        main_out = run_start(common.CONVEYOR_MAIN, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"})
+        main_out = self._run_start(common.CONVEYOR_MAIN, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"})
         self.assertIn("This session is now the Foreman", json.loads(main_out)["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(common.marked(), "s-res")
 

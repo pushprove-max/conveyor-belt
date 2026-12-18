@@ -57,7 +57,7 @@ for (const [s, tool, input] of calls) {
   grep -qxF 'read read {"path":"a.txt"} spawns 1 refused: hooked' <<<"$out" && grep -qxF 'regex glob {"pattern":"*"} spawns 1 refused: hooked' <<<"$out" \
     || fail "read a.txt under read.json's Edit|Read hook, or glob under regex.json's .* matcher, ran on the fast path: $out"
   grep -qxF "bracket read {\"path\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/[s]ecret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
-    && grep -qF 'list read {"path":"a.txt"} spawns 1 refused: conveyor: the PreToolUse hooks of the card' <<<"$out" \
-    && grep -qF 'nosuch read {"path":"a.txt"} spawns 1 refused: conveyor: the card'"'"'s settings file '"$d"'/nosuch.json cannot be read' <<<"$out" \
+    && grep -qF 'list read {"path":"a.txt"} spawns 1 refused: conveyor: the PreToolUse hooks of the guard settings file' <<<"$out" \
+    && grep -qF 'nosuch read {"path":"a.txt"} spawns 1 refused: conveyor: the guard settings file '"$d"'/nosuch.json cannot be read' <<<"$out" \
     || fail "read sub/secret.txt under Read(**/[s]ecret.txt), or read a.txt under hooks [] or no settings file, ran on the fast path: $out"
 }

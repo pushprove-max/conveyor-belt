@@ -537,6 +537,29 @@
     const t = String(v);
     if (node.dataset[k] !== t) node.dataset[k] = t;
   }
+  const WAIT_TEXT = 'Wait: the build machine did not answer the last change yet.';
+  // A change refused while another is out (panels/board.js, panels/rules.js): wait() keeps the shown line's Undo and
+  // remembers the text that was there (was); clearWait(repo) puts them back once nothing is out for repo, or clears the
+  // line with clear(where) when there was no Undo.
+  function waitLine(S, say, clear) {
+    const wait = (repo = S.d && S.d.repo) => {
+      const same = S.said && S.said.where === S.from;
+      const u = same ? S.said.undo : null, was = same ? (S.said.waiting ? S.said.was : S.said.text) : '';
+      const prev = S.said;
+      say(WAIT_TEXT, u, S.from, u ? S.said.repo : repo);
+      if (S.said !== prev) Object.assign(S.said, { waiting: repo, was });
+      return Promise.resolve(false);
+    };
+    const clearWait = (repo) => {
+      if (!S.said || S.said.waiting !== repo || S.out.has(repo) || window.DASH_APP.control.out(repo)) return;
+      const { undo, was, where, repo: r } = S.said;
+      if (undo) say(was || '', undo, where, r);
+      else { S.said = null; clear(where); }
+    };
+    return { wait, clearWait };
+  }
+  waitLine.text = WAIT_TEXT;
+  window.DASH_APP.waitLine = waitLine;
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;

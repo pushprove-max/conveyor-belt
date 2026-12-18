@@ -39,7 +39,7 @@ relfixopen() { # <version> <the run's record> <relfixkept()'s list>
 # The issues of <issues json> but each one the pick holds until the owner releases it: not released (released,
 # lib/control.sh), and held: one the control record's held list has, whoever opened it (`control hold`), as the pick
 # reads it (upnext.jq), but one of <relfixkept()'s list>, a card this command filed held for the owner's yes, which
-# still names its files, unless handHeld has it (the owner released it, then held it again: lib/control.sh); or a new one (startSeen does not have it) opened by an outside contributor, or by a
+# still names its files, unless handHeld has it (the owner ran `control hold` once startSeen had it, via release or adopt(): lib/control.sh); or a new one (startSeen does not have it) opened by an outside contributor, or by a
 # collaborator while startCollaborator is not queue (heldnew(), OPENEDBY, lib/paths.sh). Who opened it is its
 # authorAssociation and author, else asked of GitHub (relissue(), lib/relfix.sh; gh issue list gives no
 # authorAssociation). Bugs: such an issue that claimed a failed file kept the file off a fix card, though no card of it

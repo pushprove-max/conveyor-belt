@@ -496,6 +496,161 @@ def render_amount(total, code):
                 sa.main(['--repo', repo, '--area', '../escape'])
             self.assertEqual(cm.exception.code, 2)
 
+    # Bug it catches (#3690): handled pairs occupying slots in the 40-group cap before exclusion, dropping a 3-file
+    # candidate group when only one of its pairIds is handled, or accepting malformed --exclude-file inputs.
+    def test_exclude_file_filters_handled_groups_before_capping_and_batching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, 'excl-app')
+            init_repo(repo)
+            lines_a = '\n'.join(f'CONTRACT_LIMIT_{i:02d} = {i + 10}' for i in range(45)) + '\n'
+            lines_b = '\n'.join(f'CONTRACT_LIMIT_{i:02d} = {i + 100}' for i in range(45)) + '\n'
+            write_files(repo, {'src/a.py': lines_a, 'src/b.py': lines_b})
+            sha = commit_all(repo, '45-groups')
+
+            first_doc = json.loads(sa.scan_repo(repo, sha, project='excl-app'))
+            self.assertTrue(first_doc['truncated'])
+            excl_ids = [c['pairIds'][0] for c in first_doc['candidates'][:10]]
+            excl_path = os.path.join(tmp, 'exclude.json')
+            with open(excl_path, 'w', encoding='utf-8') as fh:
+                json.dump(excl_ids, fh)
+
+            out_path = os.path.join(tmp, 'after-excl.json')
+            rc = sa.main(['--repo', repo, '--sha', sha, '--project', 'excl-app',
+                          '--exclude-file', excl_path, '--out', out_path])
+            self.assertEqual(rc, 0)
+            with open(out_path, encoding='utf-8') as fh:
+                doc = json.load(fh)
+            self.assertEqual(doc['candidateGroupsTotal'], 45)
+            self.assertEqual(doc['handledGroups'], 10)
+            self.assertEqual(doc['includedGroups'], 35)
+            self.assertFalse(doc['truncated'])
+            self.assertIsNone(doc['truncationReason'])
+            remaining_pids = {pid for c in doc['candidates'] for pid in c['pairIds']}
+            self.assertTrue(remaining_pids.isdisjoint(set(excl_ids)))
+
+            # Mixed 3-file group stays actionable until all of its pairIds are in the exclude set.
+            tri_repo = os.path.join(tmp, 'tri-app')
+            init_repo(tri_repo)
+            write_files(tri_repo, {
+                'src/a.py': HELPER_A,
+                'src/b.py': HELPER_B_DIVERGED,
+                'src/c.py': HELPER_C_IDENTICAL,
+            })
+            tri_sha = commit_all(tri_repo, 'three-helpers')
+            tri_doc = json.loads(sa.scan_repo(tri_repo, tri_sha, project='tri-app'))
+            self.assertEqual(len(tri_doc['candidates']), 1)
+            all_pids = tri_doc['candidates'][0]['pairIds']
+            self.assertGreaterEqual(len(all_pids), 3)
+
+            partial = json.loads(sa.scan_repo(tri_repo, tri_sha, project='tri-app', exclude_ids={all_pids[0]}))
+            self.assertEqual(partial['handledGroups'], 0)
+            self.assertEqual(partial['includedGroups'], 1)
+            full = json.loads(sa.scan_repo(tri_repo, tri_sha, project='tri-app', exclude_ids=set(all_pids)))
+            self.assertEqual(full['handledGroups'], 1)
+            self.assertEqual(full['includedGroups'], 0)
+            self.assertFalse(full['truncated'])
+
+            # Malformed --exclude-file (non-array or non-string entries) fails cleanly with exit 1.
+            for bad_val in ({'not': 'a list'}, [123]):
+                bad_path = os.path.join(tmp, 'bad-excl.json')
+                with open(bad_path, 'w', encoding='utf-8') as fh:
+                    json.dump(bad_val, fh)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    bad_rc = sa.main(['--repo', repo, '--sha', sha, '--exclude-file', bad_path])
+                self.assertEqual(bad_rc, 1)
+                self.assertIn('JSON array of pairId strings', err.getvalue())
+
+    # Bug it catches (#3690): --batches-dir truncating past 40 groups or byte limits instead of splitting into bounded
+    # waves, or violating per-batch max_groups / max_bytes caps.
+    def test_batches_dir_partitions_groups_and_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, 'batch-app')
+            init_repo(repo)
+            lines_a = '\n'.join(f'CONTRACT_LIMIT_{i:02d} = {i + 10}' for i in range(45)) + '\n'
+            lines_b = '\n'.join(f'CONTRACT_LIMIT_{i:02d} = {i + 100}' for i in range(45)) + '\n'
+            write_files(repo, {'src/a.py': lines_a, 'src/b.py': lines_b})
+            sha = commit_all(repo, '45-groups')
+
+            bdir = os.path.join(tmp, 'batches-45')
+            manifest_path = os.path.join(tmp, 'manifest-45.json')
+            rc = sa.main(['--repo', repo, '--sha', sha, '--project', 'batch-app',
+                          '--batches-dir', bdir, '--out', manifest_path])
+            self.assertEqual(rc, 0)
+            with open(manifest_path, encoding='utf-8') as fh:
+                m = json.load(fh)
+            self.assertEqual((m['candidateGroupsTotal'], m['handledGroups'], m['includedGroups']), (45, 0, 45))
+            self.assertEqual((m['batchCount'], m['batchFiles']), (2, ['batch-01.json', 'batch-02.json']))
+            self.assertFalse(m['truncated'])
+            self.assertIsNone(m['truncationReason'])
+            seen_ids = []
+            for idx, bname in enumerate(m['batchFiles'], start=1):
+                with open(os.path.join(bdir, bname), encoding='utf-8') as fh:
+                    raw_b = fh.read()
+                self.assertLessEqual(len(raw_b.encode('utf-8')), sa.MAX_BYTES)
+                bdoc = json.loads(raw_b)
+                self.assertEqual(bdoc['batch'], idx)
+                self.assertLessEqual(len(bdoc['candidates']), sa.MAX_GROUPS)
+                seen_ids.extend(c['id'] for c in bdoc['candidates'])
+            self.assertEqual((len(seen_ids), len(set(seen_ids))), (45, 45))
+
+            # Tight byte limit splits groups across multiple byte-bounded waves with truncated=False.
+            bdir_bytes = os.path.join(tmp, 'batches-bytes')
+            mb = json.loads(sa.scan_repo(repo, sha, project='batch-app', max_groups=40, max_bytes=2048,
+                                         batches_dir=bdir_bytes, max_batches=50))
+            self.assertGreater(mb['batchCount'], 2)
+            self.assertEqual(mb['includedGroups'], 45)
+            self.assertFalse(mb['truncated'])
+            for bname in mb['batchFiles']:
+                with open(os.path.join(bdir_bytes, bname), encoding='utf-8') as fh:
+                    self.assertLessEqual(len(fh.read().encode('utf-8')), 2048)
+
+    # Bug it catches (#3690): failing to set truncated when exceeding --max-batches or hitting an oversized group,
+    # misreporting 0-batch manifests when all groups are excluded, or accepting invalid batch CLI flags.
+    def test_batches_dir_enforces_max_batches_oversized_and_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, 'batch-cap-app')
+            init_repo(repo)
+            lines_a = '\n'.join(f'CONTRACT_LIMIT_{i:02d} = {i + 10}' for i in range(45)) + '\n'
+            lines_b = '\n'.join(f'CONTRACT_LIMIT_{i:02d} = {i + 100}' for i in range(45)) + '\n'
+            write_files(repo, {'src/a.py': lines_a, 'src/b.py': lines_b})
+            sha = commit_all(repo, '45-groups')
+
+            bdir_cap = os.path.join(tmp, 'batches-cap')
+            mc = json.loads(sa.scan_repo(repo, sha, project='batch-cap-app', max_groups=20,
+                                         batches_dir=bdir_cap, max_batches=2))
+            self.assertEqual((mc['batchCount'], mc['includedGroups']), (2, 40))
+            self.assertTrue(mc['truncated'])
+            self.assertEqual(mc['truncationReason'], 'max_batches')
+
+            # Single oversized group that cannot fit in max_bytes alone marks truncated=True ('max_bytes').
+            bdir_over = os.path.join(tmp, 'batches-over')
+            mo = json.loads(sa.scan_repo(repo, sha, project='batch-cap-app', max_groups=40, max_bytes=512,
+                                         batches_dir=bdir_over, max_batches=10))
+            self.assertEqual((mo['batchCount'], mo['batchFiles'], mo['includedGroups']), (0, [], 0))
+            self.assertTrue(mo['truncated'])
+            self.assertEqual(mo['truncationReason'], 'max_bytes')
+
+            # Excluding all 45 groups yields batchCount=0 and truncated=False.
+            bdir_all = os.path.join(tmp, 'batches-all')
+            m_all = json.loads(sa.scan_repo(repo, sha, project='batch-cap-app', batches_dir=bdir_all))
+            all_pids = set()
+            for bname in m_all['batchFiles']:
+                with open(os.path.join(bdir_all, bname), encoding='utf-8') as fh:
+                    for c in json.load(fh)['candidates']:
+                        all_pids.update(c['pairIds'])
+            mz = json.loads(sa.scan_repo(repo, sha, project='batch-cap-app', exclude_ids=all_pids,
+                                         batches_dir=os.path.join(tmp, 'batches-zero'), max_batches=10))
+            self.assertEqual((mz['batchCount'], mz['batchFiles'], mz['handledGroups'], mz['includedGroups']), (0, [], 45, 0))
+            self.assertFalse(mz['truncated'])
+
+            # Invalid --max-batches or combining --batches-dir with --check-judge is rejected (exit 2).
+            for bad_argv in (['--repo', repo, '--max-batches', '0'],
+                             ['--repo', repo, '--check-judge', '--batches-dir', bdir_cap]):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                    sa.main(bad_argv)
+                self.assertEqual(cm.exception.code, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

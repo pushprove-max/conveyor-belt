@@ -192,8 +192,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list or one docs sweep card holds, a whole number
   from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`, or Batch card size on the Board's Rules tab; [Batch card size](../docs/configuration.md#batch-card-size)). A card filed before a change keeps its entries.
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
-  to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
-  (`conveyor.sh control rules healbatch=on|off`).
+  to `rules.batchsize` (10 at first) ready entries that are not harm batch entries for each area of the self-heals list
+  with no open card holding one of those entries for that area. A card filed by hand with harm batch entries alone does
+  not block it (`conveyor.sh control rules healbatch=on|off`).
 - `followupdepth`: the follow-up depth cap, a whole number from 1 to 5. The card of a follow-up at this depth files no
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
@@ -1122,32 +1123,37 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-All four CLIs run shell commands through `lanes/research-bash` (Claude via `CLAUDE_CODE_SHELL`; Antigravity, OpenCode
-and Codex via `lanes/research.sh guard` rewriting each allowed Bash command into `lanes/research-bash`). The shell runs
-in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's
-folder and the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the
-worktree (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing
-and says why. `create` also makes each file git tracks in the worktree, and each folder holding one, read-only on disk,
-so the edit tools cannot write them either (as root, which that does not stop, it makes nothing). All four CLIs share
-the same `lanes/research.sh guard` and `foreman/foreman.sh filing` enforcement: Antigravity runs it through
-`agy/guard.mjs` on `lanes/research-config/research.settings`, OpenCode runs it through `opencode/v2` on the same
-settings file, and Codex passes `codex/guard.mjs` on `-c hooks.PreToolUse` (with `--sandbox danger-full-access` so
-`research-bash` runs its own sandbox and filer without requiring `foreman setup`, while `hooks/codex-hook.sh` still
-guards sessions started without the printed launch command). Keeping the settings under `lanes/research-config/`
-(outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit tools. Across all four
-CLIs, a commit, a push, another git command that changes tracked files, an untracked script and an interpreter's inline
-code are refused, and the edit tools write only where the lane allows; the worktree is never the main checkout. Reports
-go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`. The sandboxed shell has no network (its
-own network namespace on Linux, no outbound connection on macOS), so curl and gh cannot reach GitHub from it; the lane
-files work with its filing command, `lanes/research-file <title> < <body>`, whose filer the shell runs outside the
-sandbox (and when invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
-filer flow under `filing.lock`). An issue
-filed that way starts held, as the Foreman's do, and is built only once the owner releases it. In a project that is not
-the plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's are
-([Foreman](../docs/foreman.md)). When the check cannot read the issue's body (for example, a `<details>` block), the
-filing command refuses the issue before it is posted and gives the reason. When that check does not run for another
-cause, the filing command prints a note below the issue's link. The lane sends a message to
-the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
+All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
+OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
+runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/`, the lane's
+folder and the temp folder are writable. It runs nothing while one of those folders holds the worktree (a TMPDIR above
+it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
+makes each tracked file and each folder holding one read-only on disk so edit tools cannot write them (as root, it makes
+nothing).
+
+All four CLIs share the same `lanes/research.sh guard` and `foreman/foreman.sh filing` enforcement. Antigravity runs it
+through `agy/guard.mjs` on `lanes/research-config/research.settings`, and OpenCode runs it through `opencode/v2` on the
+same settings file. Codex passes `codex/guard.mjs` on `-c hooks.PreToolUse` with `--sandbox danger-full-access`, so
+`research-bash` runs its own sandbox and filer without requiring `foreman setup`. For Codex sessions started without the
+printed launch command, `hooks/codex-hook.sh` still enforces the guard. Keeping the settings under
+`lanes/research-config/` (outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit
+tools.
+
+Across all four CLIs, the guard refuses commits, pushes, git commands that change tracked files, untracked scripts and
+inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
+Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
+
+The sandboxed shell has no network (a network namespace on Linux, no outbound connection on macOS), so curl and gh
+cannot reach GitHub. The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
+the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
+filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
+owner releases it.
+
+In a project that is not the plugin's own repository, an issue about Conveyor itself is refused there as the Foreman's
+are ([Foreman](../docs/foreman.md)). When the check cannot read the body (for example, a `<details>` block),
+`research-file` refuses the issue before posting and gives the reason. When that check does not run for another cause,
+the filing command prints a note below the issue's link. The lane sends a message to the project's Foreman with
+`lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
 At each session start across Claude Code, Codex, OpenCode and Antigravity (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
 to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
@@ -1596,12 +1602,13 @@ failure gets a verdict:
   When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
-  reaches landing, the landing is refused and the card runs its tests again. Otherwise, when main moved since its commit, its change first goes onto
-  main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
-  on to land. When it fails, its failure goes to a fix round, unless the card has had its last test fix round or the run
-  repeats one from before an earlier test-fix round (same base commit, `main` commit, staged tree and failing cases and
-  output, with no flaky verdict, timeout or host failure), in which case the card blocks: also when a file of its run
-  did not run or start, or ran out of time. A card that
+  reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
+  did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
+  goes onto main as it is now and what failed runs again there, once before each fix round. When that run passes, the
+  card goes on to land. When it fails, or when main did not move, its failure goes to a fix round, unless the card has
+  had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
+  commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), in which case the
+  card blocks. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
   with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit
@@ -2014,19 +2021,23 @@ more. `dropStale` names open entries whose file is gone, whose quoted line is go
 file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
 
-**The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--out <file>]`
+**The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>] [--out <file>]`
 prints a deterministic JSON dossier of SSOT drift candidates at one commit, or writes it to `<file>` with `--out`. It
 reads only tracked regular source files from git blobs at `--sha` (default `HEAD`) in `--repo` (default `.`), never
 working-tree edits or untracked files. `--area <path>` limits the scan to one relative path in the checkout, and
-`--project <name>` sets the project name in candidate ids (default: the checkout's folder name). The scanner detects
+`--project <name>` sets the project name in candidate ids (default: the checkout's folder name). `--exclude-file <file>`
+reads a JSON array of handled pair ids and drops candidate groups whose pair ids are all handled before capping or
+batching, reporting the count in `handledGroups`. The scanner detects
 three kinds of drift: structurally similar helpers across files (`duplicate-helper`), repeated or diverged constants,
 enums and union types across production files (`diverged-contract`), and direct raw-primitive calls that bypass a local
 wrapper module (`wrapper-bypass`, optionally confirmed with `ast-grep`). Each group carries a stable `id` and `pairIds`
 built from project, kind, normalized key and sorted paths and symbols, so dismissals survive line shifts while a third
 copy adds a new pair id. Candidates rank diverged copies and production files first, capped at `--max-groups` (1 to 40,
-default 40) and `--max-bytes` (256 to 131072, default 128 KiB). `scannedFiles` counts only the files the detectors read,
-`skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
-`nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `includedGroups`, `truncated` and
+default 40) and `--max-bytes` (256 to 131072, default 128 KiB). With `--batches-dir <dir>`, actionable groups split into
+sequential bounded batch dossiers (`batch-01.json`, `batch-02.json`, ...) up to `--max-batches` (default 10), and the
+output is a summary manifest with `batchCount` and `batchFiles`. `scannedFiles` counts only the files the detectors
+read, `skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
+`nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `handledGroups`, `includedGroups`, `truncated` and
 `truncationReason` report any cut.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
@@ -3423,16 +3434,18 @@ line, or when the scan has no such pattern. When the store cannot be written, it
 
 `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
 audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
-`tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. When 0 open candidate groups remain (skipping
-`Dismissed`, `Filed`, `Landed` and `Verified` findings), the run ends `done` with `modelSkipped: true` and 0 model
-calls. Otherwise it opens a read-only worktree at the pinned commit
-and runs one judge pass that classifies `kind` (`Helper`, `Fact`, `State contract`, `Wrapper`, `UI primitive`),
-`condition` (`Diverged`, `Bypass`, `Exact copy`) and `fix` (`CONSOLIDATE` or `EXTRACT`, with optional `LINT-GUARD`).
-Before any finding enters `testactions/ssot/findings.json`, hard proof gates verify canonical and copy quotes
-byte-for-byte against pinned-commit git blobs, reject overlapping spans, require at least one production file, and run
-`issueform()` and `psprivate()`. Truncated runs and `--area` runs hold `watermarkSha`. Omitted findings stay `Open`,
-and unreviewed findings never enter card build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT
-audit and refuses any other action.
+`tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. It passes already handled pair ids (`Dismissed`,
+`Filed`, `Landed` and `Verified`) via `--exclude-file` and partitions remaining open candidate groups into bounded
+batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
+model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
+`batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,
+`State contract`, `Wrapper`, `UI primitive`), `condition` (`Diverged`, `Bypass`, `Exact copy`) and `fix` (`CONSOLIDATE`
+or `EXTRACT`, with optional `LINT-GUARD`). Before any finding enters `testactions/ssot/findings.json`, hard proof gates
+check each wave against its own batch dossier, verify canonical and copy quotes byte-for-byte against pinned-commit git
+blobs, reject overlapping spans, require at least one production file, run `issueform()` and `psprivate()`, deduplicate
+by pair id across waves, and number accepted cards `1..M`. Truncated, stopped, failed, timed-out and `--area` runs hold
+`watermarkSha` and do not persist partial waves. Omitted findings stay `Open`, and unreviewed findings never enter card
+build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit and refuses any other action.
 
 `conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
 audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
@@ -4085,7 +4098,8 @@ The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Pyt
 `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in
 `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and `tell.sh`) are Python too, in
 `conveyor/pylib/foreman/`, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
-runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+runs after each successful tool call (not after failed tool calls), at each prompt, at each session start and at each
+stop, the filing hook (`filing-hook.sh`),
 which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
 (`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
@@ -4166,3 +4180,10 @@ Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Fo
 claims the role and again before each step, Conveyor checks the first `X.Y.Z` in the output of `--version`.
 If Conveyor asks you to sign in, run the command it shows for the private profile. Press a number
 and Enter to answer in the picker. Waiting costs no model turns. Each action can take another turn.
+
+## Machine restart
+
+`conveyor.sh machine-restart` waits up to `CONVEYOR_RESTART_LIMIT` minutes (120 when unset) for running cards and
+release runs to finish before it restarts `conveyor-machine`. Set `CONVEYOR_RESTART_LIMIT` in the environment to a
+positive whole number of minutes. When cards or a release run still run at that limit, the command removes the restart
+marker, leaves the service running, names each busy project and exits with an error.

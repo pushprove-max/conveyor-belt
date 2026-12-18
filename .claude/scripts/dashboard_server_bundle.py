@@ -26,8 +26,7 @@ BUNDLES = {}           # (dir_key, route) -> (fsig, plain, mtime)
 
 def _bundle_code_stamp():
     """Digest and mtime of this bundle formatter file so server format edits invalidate bundle and HTML ETags."""
-    here = globals().get('HERE') or os.path.dirname(os.path.abspath(__file__))
-    path = os.path.join(here, 'dashboard_server_bundle.py')
+    path = os.path.join(globals()['HERE'], 'dashboard_server_bundle.py')
     with open(path, 'rb') as f:
         data = f.read()
         mtime = os.fstat(f.fileno()).st_mtime

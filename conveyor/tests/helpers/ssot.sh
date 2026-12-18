@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared fixture builders for conveyor/tests/ssotaudit.test.sh: seed duplicate helpers/contracts and build valid or
+# intentionally malformed FINDING + CARD judge blocks.
+
+# Commit two diverged production helper files (src/a.py, src/b.py) and print the helper pairId.
+ssot_seed_dup() {
+  mkdir -p "$R/src"
+  cat > "$R/src/a.py" <<'EOF'
+def normalize_slug(raw_text, max_len):
+    cleaned = raw_text.strip().lower()
+    cleaned = cleaned.replace("_", "-")
+    cleaned = cleaned.replace(" ", "-")
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return cleaned[:max_len].strip("-")
+EOF
+  cat > "$R/src/b.py" <<'EOF'
+def make_slug(value, limit):
+    out = value.strip().lower()
+    out = out.replace("_", "-")
+    out = out.replace(" ", "-")
+    while "--" in out:
+        out = out.replace("--", "-")
+    return out[:limit].rstrip("-")
+EOF
+  git -C "$R" add src && git -C "$R" commit -qm 'add duplicate slug helpers' || fail "seed duplicate helpers"
+  python3 "$SRC/tools/ssotaudit.py" --repo "$R" --sha HEAD --project "$(basename "$R")" \
+    | jq -r 'first(.candidates[] | select(.kind == "duplicate-helper") | .pairIds[0])'
+}
+
+# Build a valid FINDING + CARD block for src/a.py:1-7 and src/b.py:1-7.
+ssot_valid_block() {
+  local pid=$1
+  cat <<EOF
+FINDING: $pid
+KIND: Helper
+CONDITION: Diverged
+FIX: CONSOLIDATE, LINT-GUARD
+SUMMARY: Consolidate diverged slug normalization helpers into src/a.py
+CANONICAL: src/a.py:1-7 | normalize_slug
+CANONICAL QUOTE:
+$(sed -n '1,7p' "$R/src/a.py")
+END QUOTE
+COPY: src/b.py:1-7 | make_slug
+COPY QUOTE:
+$(sed -n '1,7p' "$R/src/b.py")
+END QUOTE
+END FINDING
+
+CARD: Consolidate slug normalization helpers
+FOR: $pid
+## Cause
+src/b.py duplicates normalize_slug from src/a.py with a diverged strip call.
+
+## Done when
+- src/b.py imports and calls normalize_slug from src/a.py.
+END CARD
+EOF
+}
+
+# Build a valid FINDING + CARD block for one diverged constant line in src/a.py and src/b.py.
+ssot_contract_block() { # <pairId> <line> <name>
+  local pid=$1 ln=$2 name=$3
+  cat <<EOF
+FINDING: $pid
+KIND: Fact
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Consolidate diverged $name constant into src/a.py
+CANONICAL: src/a.py:$ln-$ln | $name
+CANONICAL QUOTE:
+$(sed -n "${ln}p" "$R/src/a.py")
+END QUOTE
+COPY: src/b.py:$ln-$ln | $name
+COPY QUOTE:
+$(sed -n "${ln}p" "$R/src/b.py")
+END QUOTE
+END FINDING
+
+CARD: Consolidate $name constant
+FOR: $pid
+## Cause
+src/b.py defines a diverged value for $name.
+
+## Done when
+- src/b.py imports $name from src/a.py.
+END CARD
+EOF
+}
+
+# Emit judge blocks that violate each proof gate (pinned-SHA mismatch, overlap, non-prod, bad kind, unknown pairId).
+ssot_bad_proofs() {
+  local pid=$1 pid_const=$2
+  cat <<EOF
+$(ssot_valid_block "$pid")
+
+FINDING: $pid_const
+KIND: Fact
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Uncommitted working tree quote must fail pinned-SHA check
+CANONICAL: src/a.py:8-8 | RETRY_WINDOW
+CANONICAL QUOTE:
+RETRY_WINDOW = 30
+END QUOTE
+COPY: src/b.py:8-8 | RETRY_WINDOW
+COPY QUOTE:
+RETRY_WINDOW = 999
+END QUOTE
+END FINDING
+
+CARD: Sync RETRY_WINDOW from working tree
+FOR: $pid_const
+## Done when
+- RETRY_WINDOW is defined in one file.
+END CARD
+
+FINDING: $pid_const
+KIND: Fact
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Overlapping spans in same file must fail
+CANONICAL: src/a.py:1-5 | normalize_slug
+CANONICAL QUOTE:
+$(sed -n '1,5p' "$R/src/a.py")
+END QUOTE
+COPY: src/a.py:4-7 | normalize_slug
+COPY QUOTE:
+$(sed -n '4,7p' "$R/src/a.py")
+END QUOTE
+END FINDING
+
+FINDING: $pid_const
+KIND: Helper
+CONDITION: Exact copy
+FIX: EXTRACT
+SUMMARY: Non-production test files only must fail production-file gate
+CANONICAL: tests/test_one.py:1-5 | helper_t
+CANONICAL QUOTE:
+$(sed -n '1,5p' "$R/tests/test_one.py")
+END QUOTE
+COPY: tests/test_two.py:1-5 | helper_u
+COPY QUOTE:
+$(sed -n '1,5p' "$R/tests/test_two.py")
+END QUOTE
+END FINDING
+
+FINDING: $pid_const
+KIND: BadKind
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Invalid kind must be refused
+CANONICAL: src/a.py:8-8 | RETRY_WINDOW
+CANONICAL QUOTE:
+RETRY_WINDOW = 30
+END QUOTE
+COPY: src/b.py:8-8 | RETRY_WINDOW
+COPY QUOTE:
+RETRY_WINDOW = 60
+END QUOTE
+END FINDING
+
+FINDING: duplicate-helper:0000000000000000
+KIND: Helper
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Unknown pairId not in dossier must fail
+CANONICAL: src/a.py:8-8 | RETRY_WINDOW
+CANONICAL QUOTE:
+RETRY_WINDOW = 30
+END QUOTE
+COPY: src/b.py:8-8 | RETRY_WINDOW
+COPY QUOTE:
+RETRY_WINDOW = 60
+END QUOTE
+END FINDING
+EOF
+}
+
+# Emit judge blocks failing issueform() (no Done-when) and psprivate() (private email).
+ssot_bad_form_priv() {
+  local pid=$1 pid_const=$2
+  cat <<EOF
+FINDING: $pid_const
+KIND: Fact
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Sync RETRY_WINDOW
+CANONICAL: src/a.py:8-8 | RETRY_WINDOW
+CANONICAL QUOTE:
+RETRY_WINDOW = 30
+END QUOTE
+COPY: src/b.py:8-8 | RETRY_WINDOW
+COPY QUOTE:
+RETRY_WINDOW = 60
+END QUOTE
+END FINDING
+
+CARD: Sync RETRY_WINDOW
+FOR: $pid_const
+Missing done when section.
+END CARD
+
+FINDING: $pid
+KIND: Helper
+CONDITION: Diverged
+FIX: CONSOLIDATE
+SUMMARY: Contact user@example.com to consolidate
+CANONICAL: src/a.py:1-7 | normalize_slug
+CANONICAL QUOTE:
+$(sed -n '1,7p' "$R/src/a.py")
+END QUOTE
+COPY: src/b.py:1-7 | make_slug
+COPY QUOTE:
+$(sed -n '1,7p' "$R/src/b.py")
+END QUOTE
+END FINDING
+
+CARD: Consolidate slug helpers
+FOR: $pid
+## Done when
+- Helpers share one source.
+END CARD
+EOF
+}

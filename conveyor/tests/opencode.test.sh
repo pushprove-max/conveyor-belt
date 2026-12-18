@@ -220,7 +220,7 @@ t_opencodeguardrules() {
       {matcher: "Read", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh"}]}] + $g)}}' > "$d/s.json"
   g() { jq -cn --arg t "$1" --argjson i "$2" '{tool_name: $t, tool_input: $i}' | CLAUDE_PROJECT_DIR=$d/wt bash "$SRC/opencode/guard.sh" "${3:-$d/s.json}" 2>&1; echo "rc=$?"; }
   [ "$(g Edit '{"file_path":"x"}')" = $'no edits to x\nrc=2' ] || fail "a JSON deny was not a refusal with its reason: $(g Edit '{"file_path":"x"}')"
-  grep -qz "the guard crash.sh exited 1 and the card's settings mark its failure as blocking: the call is refused.*rc=2" <<<"$(g Bash '{"command":"ls"}')" \
+  grep -qz "the guard crash.sh exited 1 and the guard settings mark its failure as blocking: the call is refused.*rc=2" <<<"$(g Bash '{"command":"ls"}')" \
     || fail "a blocking hook that crashed let the call through: $(g Bash '{"command":"ls"}')"
   # The Grep group runs behind the guard dispatcher, as cardsettings() writes a blocking group: its crashing guard
   # refuses the call naming itself, and its second failure stops the session, whose deny guard.sh reads as a refusal.

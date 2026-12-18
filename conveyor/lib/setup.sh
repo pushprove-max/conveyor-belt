@@ -66,7 +66,9 @@ researchdefault() {
 # each file the entry reads that is over the limit now, and that file in lint.policy; at the end of that run, setup names
 # the pack and that file there too when the entry reads them and they are over the limit by then (sizeself()). The entry is
 # written last, after every other file setup writes, and only on the run that finds the pack with none; a later run names
-# only a file it creates itself (.conveyor/test-machine.sh) that the entry finds over the limit, as it writes it (sizenew()).
+# only a file it creates itself (.conveyor/test-machine.sh) that a size entry with .conveyor/size-exempt.txt finds over
+# the limit, as it writes it, and .conveyor/size-exempt.txt itself if that line puts it over the limit when it was within
+# the limit before (sizenew()).
 # Before the host file names the project, the control record is written when there is none, with new issues and every
 # open issue held (heldstart()).
 # With --foreman it then sets up Foreman mode (foreman/foreman.sh setup), which `conveyor.sh foreman` starts.
@@ -633,7 +635,9 @@ exemptadd() {
 # stops only what grows past it. A file under a folder that a pathspec excludes is not read, so it is not named. A line
 # already in SIZE_EXEMPT stays. The pack and SIZE_EXEMPT are counted last, once the entry is written (sizeself(), which
 # setupsize() runs). A pathspec git refuses writes nothing. A pack that already has a size entry is left as it is, and
-# so is its exempt file: a later run never names a file the owner's edits made grow, only a file it writes itself (sizenew(), which machineoffer() runs).
+# so is its exempt file: a later run never names a file the owner's edits made grow, only a file it writes itself
+# (sizenew(), which machineoffer() runs) and SIZE_EXEMPT itself if that line puts it over the limit when it was within
+# the limit before.
 setupsize() {
   local p=$1 lim=$2 out rc f t new=''; shift 2
   local -a fs

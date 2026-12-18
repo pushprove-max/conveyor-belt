@@ -309,6 +309,28 @@ class Heals(unittest.TestCase):
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
             "ssot": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}})
 
+    def test_ssot_wave_progress(self):
+        """Bug caught (#3690): selfheals.ssot.run dropped multi-wave batch/batches integers or leaked non-integer
+        batch/batches values, or dropped optional handledGroups/batchCount coverage counts from the manifest."""
+        with tempfile.TemporaryDirectory() as st:
+            ta = os.path.join(st, "testactions")
+            os.makedirs(os.path.join(ta, "ssot"), exist_ok=True)
+            live = {"id": "abcdef012345", "action": "ssot-audit", "state": "running", "start": T,
+                    "pid": os.getpid(), "batch": 2, "batches": 3}
+            write(os.path.join(ta, "abcdef012345.json"), json.dumps(live))
+            write(os.path.join(ta, "ssot", "abcdef012345.facts"), json.dumps({
+                "scannedFiles": 20, "skipped": {}, "candidateGroupsTotal": 55,
+                "handledGroups": 10, "includedGroups": 45, "batchCount": 2,
+                "truncated": False, "truncationReason": None,
+            }))
+            got = heals.ssotpart(F(st))
+            self.assertEqual((got["run"]["batch"], got["run"]["batches"]), (2, 3))
+            self.assertEqual((got["run"]["coverage"]["handledGroups"], got["run"]["coverage"]["batchCount"]), (10, 2))
+            write(os.path.join(ta, "abcdef012345.json"), json.dumps({**live, "batch": True, "batches": "3"}))
+            bad = heals.ssotpart(F(st))["run"]
+            self.assertNotIn("batch", bad)
+            self.assertNotIn("batches", bad)
+
     def test_check(self):
         """Bug caught: the snapshot did not give the last `heals check`'s record (selfheals.check) or an entry's own
         check (its line's, open and dropped alike), so the Board could not show the run or its verdicts; or a record

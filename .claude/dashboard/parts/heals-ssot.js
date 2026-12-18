@@ -16,6 +16,20 @@
   const whyMax = () => limits().said;
   const RUN_ID = /^[0-9a-f]{12}$/;
   const PAIR_ID = /^(?:duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}$/;
+  const AREA_PATH = /^[A-Za-z0-9_./-]{1,200}$/;
+  const START_NOTE = 'SSOT audit started.';
+  const STOP_NOTE = 'SSOT audit stop requested.';
+  const SKIPPED_LABELS = {
+    binary: ['binary', 'binary'],
+    fixtures: ['fixture', 'fixtures'],
+    generated: ['generated', 'generated'],
+    nonRegular: ['non-regular', 'non-regular'],
+    nonSource: ['non-source', 'non-source'],
+    parseErrors: ['parse error', 'parse errors'],
+    symlinks: ['symlink', 'symlinks'],
+    tooLarge: ['too large', 'too large'],
+    vendored: ['vendored', 'vendored'],
+  };
   const CTRL_LINE = /[\x00-\x1f\x7f]/; // eslint-disable-line no-control-regex
   const CTRL_BODY = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/; // eslint-disable-line no-control-regex
   const COND_ORDER = { Diverged: 0, Bypass: 1, 'Exact copy': 2 };
@@ -28,6 +42,8 @@
     max_groups: 'candidate group limit reached',
     max_bytes: 'dossier byte limit reached',
     max_groups_and_max_bytes: 'candidate group and dossier byte limits reached',
+    max_batches: 'wave limit reached',
+    max_batches_and_max_bytes: 'wave and dossier byte limits reached',
   };
   const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
 
@@ -192,11 +208,57 @@
     };
   }
 
+  function formatRunNote(text, stop) {
+    const t = str(text).trim();
+    if (!t || RUN_ID.test(t)) return stop ? STOP_NOTE : START_NOTE;
+    return t;
+  }
+
+  function shouldClearStartNote(started, run) {
+    if (!isObj(started) || !isObj(run)) return false;
+    if (started.runId) return run.id === started.runId || isRunning(run);
+    return isRunning(run) || (typeof run.id === 'string' && run.id !== '' && run.id !== started.prevId);
+  }
+
+  function validateArea(raw) {
+    const a = str(raw).trim();
+    if (!a) return { ok: true, area: '' };
+    if (a.length > 200) return { ok: false, error: 'Area path exceeds 200 characters.' };
+    if (a[0] === '/' || a[0] === '-') return { ok: false, error: 'Area path cannot start with / or -.' };
+    if (a.includes('..') || a.includes('//') || a.split('/').includes('.')) {
+      return { ok: false, error: 'Area path cannot contain .., //, or a . segment.' };
+    }
+    if (!AREA_PATH.test(a)) return { ok: false, error: 'Area path may only use letters, digits, _, ., /, and -.' };
+    return { ok: true, area: a };
+  }
+
+  function skippedLabel(key, count) {
+    if (Object.hasOwn(SKIPPED_LABELS, key)) {
+      const [one, many] = SKIPPED_LABELS[key];
+      return `${count} ${count === 1 ? one : many}`;
+    }
+    const clean = str(key).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
+    return `${count} ${clean || 'other'}`;
+  }
+
+  function waveProgress(run, hasCov) {
+    if (!hasCov) return null;
+    const batch = posInt(run.batch);
+    const batches = posInt(run.batches);
+    if (batch === null || batches === null || batches <= 1) return null;
+    const cur = Math.min(batch, batches);
+    return {
+      pct: Math.round((0.3 + 0.55 * (cur / batches)) * 100) / 100,
+      desc: `Reviewing wave ${cur} of ${batches}…`,
+    };
+  }
+
   function runningSteps(run) {
     const queued = !run || run.state === 'queued';
     const cov = !queued && isObj(run.coverage) ? run.coverage : null;
     const hasCov = Boolean(cov && fin(cov.scannedFiles) !== null);
-    const pct = queued ? 0.1 : hasCov ? 0.6 : 0.3;
+    const wave = waveProgress(run, hasCov);
+    const pct = queued ? 0.1 : !hasCov ? 0.3 : (wave ? wave.pct : 0.6);
     return {
       pct,
       steps: [
@@ -205,7 +267,7 @@
           desc: hasCov ? `Scanned ${cov.scannedFiles} files (${cov.includedGroups || 0} candidate groups).` : 'Deterministically scans tracked source files at the pinned commit.' },
         { key: 'judge', title: '2. Judge candidates', status: hasCov ? 'Running' : 'Waiting',
           tone: hasCov ? 'info' : 'quiet',
-          desc: 'Read-only model reviews candidate groups and drafts consolidation cards.' },
+          desc: wave ? wave.desc : 'Read-only model reviews candidate groups and drafts consolidation cards.' },
         { key: 'gates', title: '3. Verify proof gates', status: 'Waiting', tone: 'quiet',
           desc: 'Checks pinned-SHA quotes byte-for-byte, non-overlap, and Done-when form.' },
       ],
@@ -216,9 +278,11 @@
     if (!isObj(cov) || cov.truncated !== true) return null;
     const inc = fin(cov.includedGroups) ?? 0, tot = fin(cov.candidateGroupsTotal) ?? inc;
     const files = fin(cov.scannedFiles) ?? 0;
-    const why = TRUNC_WHY[cov.truncationReason] || str(cov.truncationReason) || 'cap reached';
-    const sk = isObj(cov.skipped) ? Object.entries(cov.skipped).filter(([, n]) => fin(n) > 0).map(([k, n]) => `${n} ${k}`).join(', ') : '';
-    return `Truncated coverage: judged ${inc} of ${tot} candidate groups across ${files} scanned files (${why}). Findings outside the cap were not audited and the watermark did not advance.${sk ? ` Skipped: ${sk}.` : ''}`;
+    const why = TRUNC_WHY[cov.truncationReason] || str(cov.truncationReason) || 'limit reached';
+    const sk = isObj(cov.skipped)
+      ? Object.entries(cov.skipped).filter(([, n]) => (fin(n) ?? 0) > 0).map(([k, n]) => skippedLabel(k, n)).join(', ')
+      : '';
+    return `Judged ${inc} of ${tot} ${tot === 1 ? 'candidate group' : 'candidate groups'} across ${files} ${files === 1 ? 'scanned file' : 'scanned files'} (${why}). Groups beyond the limit were not reviewed yet.${sk ? ` Skipped: ${sk}.` : ''}`;
   }
 
   function applyLocal(ssot, local) {
@@ -245,16 +309,18 @@
   }
 
   const logic = {
+    START_NOTE, STOP_NOTE,
     normalizeSsot, isRunning, defaultPrio, condTone, filedTone,
-    sortOpen, filterOpen, diffQuotes, validateCardEdit, validateDismissReason, cardFileInfo,
-    buildFileArgs, groupBatchByScan, parseFileResult, runningSteps, coverageNote, applyLocal,
+    sortOpen, filterOpen, diffQuotes, validateCardEdit, validateDismissReason, validateArea, cardFileInfo,
+    buildFileArgs, groupBatchByScan, parseFileResult, formatRunNote, shouldClearStartNote, skippedLabel,
+    runningSteps, coverageNote, applyLocal,
   };
 
   // ---- UI state and rendering ----
   let S, h, patch, said, plural, audit, chk, NOT_READ;
   const UI = {
-    repo: null, cond: 'all', sel: null, checked: new Set(), busy: false, note: '',
-    drafts: new Map(), reasons: new Map(), folds: new Map(), local: new Map(), cur: null,
+    repo: null, cond: 'all', sel: null, checked: new Set(), busy: false, note: '', started: null,
+    areas: new Map(), drafts: new Map(), reasons: new Map(), folds: new Map(), local: new Map(), cur: null,
   };
 
   function localFor(repo) {
@@ -275,8 +341,10 @@
 
   function postControl(action, args, repo) {
     return S.ctx.post('control', { action, args, repo })
-      .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, text: String(t).trim() || `the build machine answered ${res.status}` })),
-        () => ({ ok: false, status: 0, text: NO_ANSWER }));
+      .then((res) => res.text().then((t) => {
+        const raw = String(t).trim();
+        return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
+      }), () => ({ ok: false, status: 0, raw: '', text: NO_ANSWER }));
   }
 
   function parseRef(raw) {
@@ -295,16 +363,31 @@
     UI.drafts.delete(draftKey(repo, pairId));
   }
 
-  const setNote = (repo, msg) => { if (UI.repo === repo) UI.note = msg; };
+  const setNote = (repo, msg) => { if (UI.repo === repo) { UI.note = msg; UI.started = null; } };
 
   // ---- mutations ----
   function runOrStop(repo, runId) {
     const stop = Boolean(runId && RUN_ID.test(runId));
+    let args = stop ? [runId] : [];
+    if (!stop) {
+      const area = validateArea(UI.areas.get(repo) || '');
+      if (!area.ok) { setNote(repo, `Not started: ${area.error}`); redrawNow(); return; }
+      if (area.area) args = ['--area', area.area];
+    }
+    const prevId = UI.cur && UI.cur.repo === repo && UI.cur.ssot.run ? UI.cur.ssot.run.id : null;
     UI.busy = true;
     setNote(repo, stop ? 'Stopping audit…' : 'Starting SSOT audit…');
     redrawNow();
-    postControl(stop ? 'ssot-audit-stop' : 'ssot-audit', stop ? [runId] : [], repo).then((res) => {
-      setNote(repo, res.ok ? res.text : `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`);
+    postControl(stop ? 'ssot-audit-stop' : 'ssot-audit', args, repo).then((res) => {
+      if (res.ok) {
+        const msg = formatRunNote(res.raw, stop);
+        setNote(repo, msg);
+        if (!stop && msg === START_NOTE && UI.repo === repo) {
+          UI.started = { repo, runId: RUN_ID.test(res.raw) ? res.raw : null, prevId };
+        }
+      } else {
+        setNote(repo, `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`);
+      }
       UI.busy = false;
       S.ctx.redraw();
     });
@@ -433,8 +516,25 @@
     const short = sha.slice(0, 7), code = h('code', 'sh-ssot-sha', short);
     code.title = sha;
     const wrap = h('span', 'sh-pill sh-ssot-sha-badge');
-    wrap.append('SHA ', repoUrl ? S.ctx.text.linkTo(code, `${repoUrl}/commit/${sha}`, 'sh-ssot-sha-link') : code);
+    wrap.append(h('span', 'sh-ssot-sha-label', 'SHA'), ' ', repoUrl ? S.ctx.text.linkTo(code, `${repoUrl}/commit/${sha}`, 'sh-ssot-sha-link') : code);
     return wrap;
+  }
+
+  function makeAreaInput(repo, run) {
+    const running = isRunning(run);
+    const inp = h('input', 'sh-search sh-ssot-area-in');
+    inp.type = 'text';
+    inp.maxLength = 200;
+    inp.value = repo ? (UI.areas.get(repo) || '') : '';
+    inp.placeholder = 'All areas (e.g. src/api)';
+    inp.setAttribute('aria-label', 'Area path (optional)');
+    inp.dataset.act = 'ssot-area';
+    inp.dataset.focus = 'ssot-area';
+    inp.dataset.key = `area:${repo || 'all'}`;
+    inp.disabled = !repo || running || UI.busy;
+    inp.title = !repo ? audit.ONE : 'Optional repository path to scope the SSOT audit';
+    if (repo) inp.addEventListener('input', () => { UI.areas.set(repo, inp.value); });
+    return inp;
   }
 
   function makeRunButton(repo, run) {
@@ -464,7 +564,7 @@
     if (run && run.modelSkipped === true) meta.append(S.ctx.chip('0 model calls', 'quiet'));
     if (run && run.end) meta.append(h('span', 'sh-hint', `Last audit ${chk.day(run.end, true)}`));
     if (meta.childNodes.length) left.append(meta);
-    right.append(makeRunButton(x.repo, run));
+    right.append(makeAreaInput(x.repo, run), makeRunButton(x.repo, run));
     bar.append(left, right);
     return bar;
   }
@@ -739,7 +839,7 @@
     const bar = h('div', 'sh-tools-bar sh-ssot-top'), left = h('div', 'sh-ssot-top-main'), right = h('div', 'sh-ssot-top-acts');
     bar.dataset.key = 'top-all';
     left.append(h('h3', 'sh-sub', 'SSOT Drift'), h('p', 'sh-lede', 'Showing all projects (read-only). Pick one project in Show to run an audit, file cards, or dismiss findings.'));
-    right.append(makeRunButton(null, null));
+    right.append(makeAreaInput(null, null), makeRunButton(null, null));
     bar.append(left, right);
     const out = [bar];
     m.lists.forEach((x) => {
@@ -767,7 +867,11 @@
   function renderSingle(sec, x, m) {
     const ssot = applyLocal(normalizeSsot(x.ssot), localFor(x.repo));
     UI.cur = { repo: x.repo, x, ssot };
-    if (UI.repo !== x.repo) { UI.repo = x.repo; UI.cond = 'all'; UI.sel = null; UI.checked.clear(); UI.note = ''; }
+    if (UI.repo !== x.repo) { UI.repo = x.repo; UI.cond = 'all'; UI.sel = null; UI.checked.clear(); UI.note = ''; UI.started = null; }
+    if (UI.started && UI.started.repo === x.repo && shouldClearStartNote(UI.started, ssot.run)) {
+      if (UI.note === START_NOTE) UI.note = '';
+      UI.started = null;
+    }
     const openIds = new Set(ssot.open.map((f) => f.pairId));
     UI.checked.forEach((id) => { if (!openIds.has(id)) UI.checked.delete(id); });
     const out = [topBarEl(x, ssot)], note = h('p', 'sh-note sh-ssot-note');

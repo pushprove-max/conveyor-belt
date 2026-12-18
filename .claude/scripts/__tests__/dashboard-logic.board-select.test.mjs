@@ -39,7 +39,7 @@ function board(d, order) {
     },
   };
   const fill = (el, t, url) => { el.dataset.url = url; el.append(t); return el; };
-  const window = { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, text: { fill, pathsIn: () => [] } } };
+  const window = { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, text: { fill, pathsIn: () => [] }, waitLine: { text: 'wait' } } };
   const context = { window, document: { addEventListener() {} } };
   vm.runInNewContext(read('board-followups.js'), context);
   vm.runInNewContext(read('board-select.js'), context);
@@ -121,6 +121,7 @@ test('run and bar: a running batch in one project does not block selection actio
   t.press('sample:21');
   assert.equal(t.btn('sel-hold').disabled, true, 'Hold in project A must stay disabled while A\'s batch runs');
   assert.equal(await t.act('sel-hold')(), false, 'project A must refuse a second batch while its first runs');
+  assert.equal(t.on.said.at(-1), 'wait', 'refused batch reads wait text from DASH_APP.waitLine.text');
   finishA();
   await runA;
   assert.equal(t.btn('sel-hold').disabled, false, 'Hold in project A re-enables once its batch ends');

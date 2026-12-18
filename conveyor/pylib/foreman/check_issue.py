@@ -3,7 +3,8 @@
 Markdown issue body in <body-file> as the Foreman's filing hook reads a body file, before the Foreman files it with
 `--body-file <path>`. The text in fenced code blocks is taken out by the hook's one fence reader (common.unfenced,
 pylib/fences.py), so a quoted example of a section does not count as that section; but a fenced "Done when" heading
-before the section counts as a second heading (issueform). Its checks, each by the hook's own rule (filing_cause): a
+that changes the items read (for example before the section or before one of its bullets) counts as a second heading
+(issueform). Its checks, each by the hook's own rule (filing_cause): a
 `## Cause` section with at least 20 real characters with `--kind fix` or a `## What happens now` section
 (issue_no_cause's rule), a `## Design` section with at least 20 real characters when the body has a `## What to build`
 section (issue_no_design), a `Benefit:` or `Guards:` line (issue_no_benefit) and

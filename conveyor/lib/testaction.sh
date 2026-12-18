@@ -647,56 +647,71 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
     | [$s, ($t | tonumber | when), ($c.card // "-"), ($c.issue // "none")] | @tsv')
   printf '%s\n' "$out"
 }
+# Run one bounded test-action CLI session in <wt> with <prompt>, streaming events to <ev>, text to <txt> (and
+# optionally also to <also>, for per-wave parsing), and stderr to <err>, under <lim> seconds with loginfallback()
+# retry and TERM-stop cleanup. Reads caller's how, tools, pm, sb, box (for debug) and stopped; sets rc.
+tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
+  local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
+  local _how=${how:-} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() tp='' tx txp k px=''
+  [ "$_how" != debug ] || _box=("${box[@]}")
+  rc=0
+  # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
+  # (loginfallback()): its output is read once it is all written, so each try has its own writer.
+  while :; do
+    if [ -n "$also" ]; then
+      exec {tx}> >(tee -a "$ev" | jq --unbuffered -Rrj "$TATEXT" | tee -a "$also" >> "$txt"); txp=$!
+    else
+      exec {tx}> >(tee -a "$ev" | jq --unbuffered -Rrj "$TATEXT" >> "$txt"); txp=$!
+    fi
+    ( unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; export PATH=$CARDS/testactions/bin:$PATH
+      [ -z "$px" ] || export PROXY_NOW=1
+      if [[ $_how == debug && $cli == @(antigravity|opencode) ]]; then
+        cd "$wt" && buildersandbox "$wt" debug && mkdir -p "$wt.briefs" && cardsettings "$wt.settings" || exit 1
+        export CLAUDE_PROJECT_DIR=$wt CONVEYOR_BRIEFS=$wt.briefs
+        if [ "$cli" = opencode ]; then
+          ocready "$wt" >&2 && ocexec "$wt" "$lim" "$model" "$effort"
+        else
+          agyready "$wt" >&2 && agyexec "$lim" "$model" "$effort" --dangerously-skip-permissions
+        fi
+        exit 1
+      fi
+      case $cli in
+        claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
+          cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
+            --tools "$_tools" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
+        codex) cd "$wt" && codexargs && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
+          -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
+        opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ;;
+        antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
+      esac ) <<<"$prompt" 1>&"$tx" 2>> "$err" & tp=$!
+    [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
+    if [ -n "$stopped" ]; then
+      # timeout runs in a process group of its own, with its CLI and all the CLI started. A TERM sent again (tastop())
+      # no longer cuts the wait short: the record says stopped only once the session has ended.
+      trap '' TERM
+      kill -TERM -- "-$tp" "$tp" 2>/dev/null
+      ( sleep 10; kill -KILL -- "-$tp" "$tp" ) > /dev/null 2>&1 & k=$!
+      wait "$tp" 2>/dev/null; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null
+    fi
+    exec {tx}>&-; wait "$txp" 2>/dev/null
+    [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$ev" "$err" || break
+    px=1
+  done
+}
 # One action's session, in the background: its record written first (running, pid this process), its CLI run under
 # TESTACTION_TIMEOUT (TADEBUGLIMIT for a debugger) with its text going to <id>.txt as it comes, and its record
 # written last with how it ended. Antigravity and OpenCode debuggers use buildersandbox().
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.
 tarun() { # <the record> <worktree> <prompt>
-  local r=$1 wt=$2 f tp='' tx txp stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID px='' keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=() bx
+  # shellcheck disable=SC2034 # tools, pm, sb, box: read by tasess()
+  local r=$1 wt=$2 f stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=() bx
   trap 'stopped=1' TERM
   jqget "$r" id id cli cli model model effort effort action how || return 1
   [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; [ "$cli" != claude ] || { bx=$(tadebugbox) || { tadrop "$wt"; tafail "$id" "the sandbox of the debugger could not be set: no Git folder of $MAIN"; return 1; }; box=(--settings "$bx"); }; }
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
   : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN (lib/control.sh)
-  # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
-  # (loginfallback()): its output is read once it is all written, so each try has its own writer.
-  while :; do
-  exec {tx}> >(tee -a "$f.events" | jq --unbuffered -Rrj "$TATEXT" >> "$f.txt"); txp=$!
-  ( unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; export PATH=$CARDS/testactions/bin:$PATH
-    [ -z "$px" ] || export PROXY_NOW=1
-    if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
-      cd "$wt" && buildersandbox "$wt" debug && mkdir -p "$wt.briefs" && cardsettings "$wt.settings" || exit 1
-      export CLAUDE_PROJECT_DIR=$wt CONVEYOR_BRIEFS=$wt.briefs
-      if [ "$cli" = opencode ]; then
-        ocready "$wt" >&2 && ocexec "$wt" "$lim" "$model" "$effort"
-      else
-        agyready "$wt" >&2 && agyexec "$lim" "$model" "$effort" --dangerously-skip-permissions
-      fi
-      exit 1
-    fi
-    case $cli in
-      claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
-        cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$pm" \
-          --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
-      codex) cd "$wt" && codexargs && codexsb "$sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
-        -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
-      opencode) REVIEW_TIMEOUT=$TESTACTION_TIMEOUT ocrun "$wt" "$model" "$effort" ;;
-      antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
-    esac ) <<<"$3" >&"$tx" 2>> "$f.err" & tp=$!
-  [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
-  if [ -n "$stopped" ]; then
-    # timeout runs in a process group of its own, with its CLI and all the CLI started. A TERM sent again (tastop())
-    # no longer cuts the wait short: the record says stopped only once the session has ended.
-    trap '' TERM
-    kill -TERM -- "-$tp" "$tp" 2>/dev/null
-    ( sleep 10; kill -KILL -- "-$tp" "$tp" ) > /dev/null 2>&1 & k=$!
-    wait "$tp" 2>/dev/null; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null
-  fi
-  exec {tx}>&-; wait "$txp" 2>/dev/null
-  [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$f.events" "$f.err" || break
-  px=1
-  done
+  tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
     rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.opencode.json" "$wt.ochome"
   fi

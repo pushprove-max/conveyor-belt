@@ -232,20 +232,7 @@
     drawNotes();
   }
   // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
-  const wait = (repo = S.d && S.d.repo) => {
-    const same = S.said && S.said.where === S.from;
-    const u = same ? S.said.undo : null, was = same ? (S.said.waiting ? S.said.was : S.said.text) : '';
-    const prev = S.said;
-    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : repo);
-    if (S.said !== prev) Object.assign(S.said, { waiting: repo, was });
-    return Promise.resolve(false);
-  };
-  const clearWait = (repo) => {
-    if (!S.said || S.said.waiting !== repo || S.out.has(repo) || window.DASH_APP.control.out(repo)) return;
-    const { undo, was, where, repo: r } = S.said;
-    if (undo) say(was || '', undo, where, r);
-    else { S.said = null; drawNotes(); }
-  };
+  const { wait, clearWait } = window.DASH_APP.waitLine(S, say, drawNotes);
   // The parts of the line of the panel with that id: S.said when it is that panel's, else none.
   function saidParts(id) {
     const s = S.said;
