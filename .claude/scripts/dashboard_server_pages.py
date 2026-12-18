@@ -171,6 +171,30 @@ def notes_script(engine, main, version, save):
                   f'elif git -C {q(main)} cat-file -e {doc} 2>/dev/null; then echo main; git -C {q(main)} show {doc}; else echo none; fi')
 
 
+def own_origin_ok(origin, host, server_port):
+    """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost or *.local on
+    server_port, stopping DNS rebinding): shared by JSON writes (own_page()) and WebSocket upgrades."""
+    if not isinstance(origin, str) or not isinstance(host, str) or not host or origin != 'https://' + host:
+        return False
+    if host.startswith('[') and host.endswith(']'):
+        name, port = host, '443'
+    else:
+        name, sep, port = host.rpartition(':')
+        if not sep:
+            name, port = host, '443'
+    if port != str(server_port):
+        return False
+    g = globals()
+    bracketed = name.startswith('[') and name.endswith(']')
+    bare = name[1:-1] if bracketed else name
+    try:
+        ip = g['ipaddress'].ip_address(bare)
+        return (ip.version == 6) if bracketed else (ip.version == 4)
+    except ValueError:
+        return (not bracketed and (bare == 'localhost'
+                                   or g['re'].fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', bare or '') is not None))
+
+
 class Pages:
     """Handler's methods that serve the page's files and the login, and take POST /time, POST /open-at-start, the
     plugin notes, GET and POST /release-notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
@@ -433,23 +457,16 @@ class Pages:
         self.end_headers()
         return body
 
+    def own_origin(self):
+        """Whether Origin, Host and port match this server's own page: shared by own_page() and WebSocket upgrades."""
+        return own_origin_ok(self.headers.get('Origin'), self.headers.get('Host', ''), self.server.server_address[1])
+
     def own_page(self):
         """Whether a write comes from this server's own page. A JSON content type makes a browser ask first (a
         preflight this server never answers), so another site's page cannot send it from the owner's browser; the Origin
         must be this page's; and the Host must be a name no other site can point here (DNS rebinding gives its
         page a matching Origin), on this server's port."""
-        host = self.headers.get('Host', '')
-        name, _, port = host.rpartition(':')
-        name = name[1:-1] if name.startswith('[') and name.endswith(']') else name
-        try:
-            ipaddress.ip_address(name)
-            literal = True
-        except ValueError:
-            literal = False
-        return (self.headers.get('Content-Type') == 'application/json'
-                and self.headers.get('Origin') == 'https://' + host
-                and port == str(self.server.server_address[1])
-                and (literal or name == 'localhost' or re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', name or '') is not None))
+        return self.headers.get('Content-Type') == 'application/json' and self.own_origin()
 
     def reply(self, code, text, headers=None):
         body = text.encode()

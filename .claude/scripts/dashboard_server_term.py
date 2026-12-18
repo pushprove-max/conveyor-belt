@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_auth.py, not a module of its
-# own: CLI-only terminal policy enrollment in private 0600 storage (dashboard-term.json beside AUTH), owner credential
-# and MFA-aware pinning, and server-backed pp_term unlock grants (15 m inactivity TTL extended only by genuine user
-# input, 8 h absolute TTL). Never reads terminal enablement from host config and accepts no HTTP policy changes.
+# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_plans.py and before
+# dashboard_server_handler.py, not a module of its own: CLI-only terminal policy enrollment in private 0600 storage
+# (dashboard-term.json beside AUTH), owner credential and MFA-aware pinning, server-backed pp_term unlock grants
+# (15 m inactivity TTL extended only by genuine user input, 8 h absolute TTL), 15 s single-use WebSocket handoff
+# tickets, and the Terms HTTP mixin (/api/terms, /api/terms/unlock, /api/terms/lock, /api/terms/ticket). Never reads
+# terminal enablement from host config and accepts no HTTP policy changes.
 import fcntl
 import hashlib
 import hmac
@@ -15,14 +17,19 @@ import stat
 import sys
 import threading
 import time
+import urllib.parse
 
 from cryptography.fernet import InvalidToken
 
 TERM_POLICY = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-term.json')
 TERM_IDLE_TTL = 15 * 60   # 900 s inactivity TTL, extended ONLY by genuine user input
 TERM_MAX_TTL = 8 * 3600   # 28800 s absolute TTL from grant creation
+TERM_TICKET_TTL = 15      # 15 s single-use opaque ticket TTL for WebSocket handoff
+TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
+TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_MODES = frozenset({'off', 'local', 'admin-mfa'})
 TERM_HOSTNAME = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
+TERM_SESSION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 TERM_USAGE = 'usage: dashboard_server.py terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]'
 
 # Cached policy file: ((mtime_ns, size, ino), dict). Cleared on OSError or symlink/non-regular file so a later repair
@@ -30,8 +37,10 @@ TERM_USAGE = 'usage: dashboard_server.py terminals off|local|admin-mfa --owner <
 TERM_POLICY_CACHE = [None, None]
 TERM_POLICY_LOCK = threading.Lock()
 # Active pp_term unlock grants: sha256(pp_term cookie) -> grant dict; memory only (restart invalidates all grants).
-# Guarded by LOGIN so unlock, lockout throttling, session lookup, and grant mutation serialize cleanly.
+# Single-use WS handoff tickets: sha256(ticket) -> ticket dict; memory only. Both are guarded by LOGIN so unlock,
+# lockout throttling, session lookup, grant mutation, and ticket issue/consume serialize atomically.
 TERM_GRANTS = {}
+TERM_TICKETS = {}
 
 
 def _load_term_policy_strict():
@@ -195,16 +204,22 @@ def term_is_loopback_name(name):
     return ip.is_loopback
 
 
+def _term_norm_ip(peer_ip):
+    """Return canonical compressed IP string (unwrapping IPv4-mapped IPv6), or None if invalid."""
+    if not isinstance(peer_ip, str):
+        return None
+    try:
+        ip = ipaddress.ip_address(peer_ip)
+    except ValueError:
+        return None
+    ip = getattr(ip, 'ipv4_mapped', None) or ip
+    return ip.compressed
+
+
 def term_is_loopback(peer_ip, host, server_port):
     """Whether the socket peer IP and Host header are both loopback on this server's port (never reads proxy headers)."""
-    if not isinstance(peer_ip, str) or server_port is None:
-        return False
-    try:
-        peer = ipaddress.ip_address(peer_ip)
-    except ValueError:
-        return False
-    peer = getattr(peer, 'ipv4_mapped', None) or peer
-    if not peer.is_loopback:
+    norm_peer = _term_norm_ip(peer_ip)
+    if norm_peer is None or server_port is None or not ipaddress.ip_address(norm_peer).is_loopback:
         return False
     name, port = term_parse_host(host)
     if name is None:
@@ -402,19 +417,22 @@ def _term_cookie_jar(cookies):
     return {}
 
 
+def _term_session_key_live(sess_key, owner, epoch, store, now):
+    """Whether sess_key names a live, unexpired pp_session in SESSIONS for owner at epoch."""
+    g = globals()
+    sess = g['SESSIONS'].get(sess_key)
+    return bool(sess and sess.get('user') == owner and sess.get('epoch') == epoch
+                and g['session_ok'](sess, g['users_of'](store), now))
+
+
 def term_live_session(jar, owner, epoch, store, now):
     """Return sha256(pp_session) when jar carries a live, unexpired named pp_session belonging to owner at epoch
     (with its trusted device still valid if bound), else None. Never accepts pp_device alone or LOCAL."""
-    g = globals()
     token = jar.get('pp_session')
     if not token:
         return None
-    sess_key = g['sha'](token)
-    sess = g['SESSIONS'].get(sess_key)
-    if not (sess and sess.get('user') == owner and sess.get('epoch') == epoch
-            and g['session_ok'](sess, g['users_of'](store), now)):
-        return None
-    return sess_key
+    sess_key = globals()['sha'](token)
+    return sess_key if _term_session_key_live(sess_key, owner, epoch, store, now) else None
 
 
 def _term_verify_mfa_under_store(state, code, now):
@@ -563,36 +581,55 @@ def _term_grant_matches_request(grant, jar, st, t, *, peer_ip, host, server_port
     return host is None or term_origin_for_host(host) == grant['origin']
 
 
+def _term_drop_tickets_for_grant(grant_key):
+    """Drop every outstanding ticket bound to grant_key (caller holds LOGIN)."""
+    for k in [k for k, v in TERM_TICKETS.items() if v['grantKey'] == grant_key]:
+        del TERM_TICKETS[k]
+
+
+def _term_check_grant_locked(jar, *, extend=False, peer_ip=None, host=None, server_port=None, origin=None,
+                             require_origin=False, now=None, store=None, policy=None):
+    """Validate pp_term grant under LOGIN. Returns (grant_key, grant_dict) or (None, None)."""
+    g = globals()
+    token = jar.get('pp_term')
+    if not token:
+        return None, None
+    key = g['sha'](token)
+    t = time.time() if now is None else now
+    grant = TERM_GRANTS.get(key)
+    if grant is None:
+        return None, None
+    if t >= grant['idleExp'] or t >= grant['maxExp']:
+        TERM_GRANTS.pop(key, None)
+        _term_drop_tickets_for_grant(key)
+        return None, None
+    st = g['read_store']() if store is None else store
+    state = term_policy_state(st, read_term_policy() if policy is None else policy)
+    if not _term_grant_matches_policy(grant, state):
+        TERM_GRANTS.pop(key, None)
+        _term_drop_tickets_for_grant(key)
+        return None, None
+    if not _term_grant_matches_request(grant, jar, st, t, peer_ip=peer_ip, host=host,
+                                       server_port=server_port, origin=origin, require_origin=require_origin):
+        return None, None
+    if extend is True:
+        grant['lastInput'] = t
+        grant['idleExp'] = min(t + TERM_IDLE_TTL, grant['maxExp'])
+    return key, grant
+
+
 def _term_validate_grant(cookies, *, extend=False, peer_ip=None, host=None, server_port=None, origin=None,
                          require_origin=False, now=None, store=None, policy=None):
     """Validate pp_term grant against expiry, live policy, pinned owner/epoch/mfaDigest, and mode transport/session
     binding. Extends idleExp ONLY when extend is True (genuine user input), capped at maxExp."""
-    g = globals()
     jar = _term_cookie_jar(cookies)
-    token = jar.get('pp_term')
-    if not token:
+    if not jar.get('pp_term'):
         return None
-    key = g['sha'](token)
-    with g['LOGIN']:
-        t = time.time() if now is None else now
-        grant = TERM_GRANTS.get(key)
-        if grant is None:
-            return None
-        if t >= grant['idleExp'] or t >= grant['maxExp']:
-            TERM_GRANTS.pop(key, None)
-            return None
-        st = g['read_store']() if store is None else store
-        state = term_policy_state(st, read_term_policy() if policy is None else policy)
-        if not _term_grant_matches_policy(grant, state):
-            TERM_GRANTS.pop(key, None)
-            return None
-        if not _term_grant_matches_request(grant, jar, st, t, peer_ip=peer_ip, host=host,
-                                           server_port=server_port, origin=origin, require_origin=require_origin):
-            return None
-        if extend is True:
-            grant['lastInput'] = t
-            grant['idleExp'] = min(t + TERM_IDLE_TTL, grant['maxExp'])
-        return dict(grant)
+    with globals()['LOGIN']:
+        _, grant = _term_check_grant_locked(jar, extend=extend, peer_ip=peer_ip, host=host, server_port=server_port,
+                                            origin=origin, require_origin=require_origin, now=now, store=store,
+                                            policy=policy)
+        return dict(grant) if grant is not None else None
 
 
 def term_check_grant(cookies, *, peer_ip=None, host=None, server_port=None, origin=None, require_origin=False,
@@ -611,12 +648,328 @@ def term_touch_grant(cookies, *, user_input=False, peer_ip=None, host=None, serv
                                 now=now, store=store, policy=policy)
 
 
-def term_revoke_grant(cookies):
-    """Revoke the pp_term grant in cookies (if any) and return the Set-Cookie header that clears pp_term."""
+def _term_revoke_grant_info(cookies):
+    """Revoke the pp_term grant in cookies and its tickets; return (clear_cookie, revoked_grant_or_None)."""
     g = globals()
     jar = _term_cookie_jar(cookies)
     token = jar.get('pp_term')
+    revoked = None
     if token:
+        key = g['sha'](token)
         with g['LOGIN']:
-            TERM_GRANTS.pop(g['sha'](token), None)
-    return g['cookie']('pp_term', '', 0)
+            revoked = TERM_GRANTS.pop(key, None)
+            _term_drop_tickets_for_grant(key)
+    return g['cookie']('pp_term', '', 0), (dict(revoked) if revoked is not None else None)
+
+
+def term_revoke_grant(cookies):
+    """Revoke the pp_term grant in cookies (if any) and return the Set-Cookie header that clears pp_term."""
+    return _term_revoke_grant_info(cookies)[0]
+
+
+def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin, now=None, store=None, policy=None):
+    """Issue a 15-second single-use opaque WebSocket ticket bound to the caller's live pp_term grant, session_id,
+    origin, and normalized peer_ip. Never extends grant idleExp. Raises Refused(message, status) on failure."""
+    g = globals()
+    Refused = g['Refused']
+    if not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id)):
+        raise Refused('invalid terminal session id', 400)
+    norm_ip = _term_norm_ip(peer_ip)
+    if norm_ip is None:
+        raise Refused('invalid client address', 403)
+    if not isinstance(origin, str) or not origin:
+        raise Refused('origin is required for terminal ticket', 403)
+    jar = _term_cookie_jar(cookies)
+    with g['LOGIN']:
+        t = time.time() if now is None else now
+        st = g['read_store']() if store is None else store
+        pol = read_term_policy() if policy is None else policy
+        state = term_policy_state(st, pol)
+        if not state['enabled']:
+            msg = 'terminals are disabled' if state['reason'] == 'off' else 'terminal enrollment is no longer valid: re-enroll from the CLI'
+            raise Refused(msg, 403)
+        if state['origin'] is not None and origin != state['origin']:
+            raise Refused('origin does not match enrolled terminal origin', 403)
+        grant_key, grant = _term_check_grant_locked(jar, extend=False, peer_ip=peer_ip, host=host,
+                                                    server_port=server_port, origin=origin, require_origin=True,
+                                                    now=t, store=st, policy=pol)
+        if grant is None:
+            raise Refused('terminal access is locked: unlock terminals first', 403)
+        for k in [k for k, v in TERM_TICKETS.items() if t >= v['exp']]:
+            del TERM_TICKETS[k]
+        ticket = secrets.token_urlsafe(32)
+        exp = t + TERM_TICKET_TTL
+        TERM_TICKETS[g['sha'](ticket)] = {
+            'grantKey': grant_key,
+            'user': grant['user'],
+            'mode': grant['mode'],
+            'sessionId': session_id,
+            'origin': origin,
+            'peerIp': norm_ip,
+            'created': t,
+            'exp': exp,
+        }
+        return {'ticket': ticket, 'sessionId': session_id, 'expiresIn': TERM_TICKET_TTL,
+                'expiresAt': g['stamp'](exp), 'user': grant['user'], 'mode': grant['mode']}
+
+
+def _term_ticket_live_grant(rec, st, pol, t):
+    """Return the live grant bound to ticket rec under LOGIN, or None (dropping dead grant and its tickets)."""
+    grant = TERM_GRANTS.get(rec['grantKey'])
+    if grant is None or t >= grant['idleExp'] or t >= grant['maxExp']:
+        TERM_GRANTS.pop(rec['grantKey'], None)
+        _term_drop_tickets_for_grant(rec['grantKey'])
+        return None
+    if not _term_grant_matches_policy(grant, term_policy_state(st, pol)):
+        TERM_GRANTS.pop(rec['grantKey'], None)
+        _term_drop_tickets_for_grant(rec['grantKey'])
+        return None
+    if grant['mode'] == 'admin-mfa' and not _term_session_key_live(grant['session'], grant['user'], grant['epoch'], st, t):
+        TERM_GRANTS.pop(rec['grantKey'], None)
+        _term_drop_tickets_for_grant(rec['grantKey'])
+        return None
+    return grant
+
+
+def _term_ticket_matches_caller(rec, grant, cookies, st, t, *, session_id, origin, norm_ip, peer_ip, host, server_port):
+    """Whether the caller's session_id, origin, peer IP, and optional cookies match ticket rec and its grant."""
+    if rec['sessionId'] != session_id or rec['origin'] != origin or rec['peerIp'] != norm_ip:
+        return False
+    if cookies is None:
+        return True
+    jar = _term_cookie_jar(cookies)
+    token = jar.get('pp_term')
+    if not token or globals()['sha'](token) != rec['grantKey']:
+        return False
+    return _term_grant_matches_request(grant, jar, st, t, peer_ip=peer_ip, host=host,
+                                       server_port=server_port, origin=origin, require_origin=True)
+
+
+def term_consume_ticket(ticket, *, session_id, origin, peer_ip, host=None, server_port=None, cookies=None,
+                        now=None, store=None, policy=None):
+    """Atomically validate and consume a 15-second single-use ticket bound to grant, session_id, origin, and peer_ip.
+    Returns the ticket metadata dict on its one valid consumption, else None."""
+    if not (isinstance(ticket, str) and ticket and isinstance(session_id, str) and isinstance(origin, str)):
+        return None
+    norm_ip = _term_norm_ip(peer_ip)
+    if norm_ip is None:
+        return None
+    g = globals()
+    key = g['sha'](ticket)
+    with g['LOGIN']:
+        t = time.time() if now is None else now
+        rec = TERM_TICKETS.get(key)
+        if rec is None:
+            return None
+        if t >= rec['exp']:
+            TERM_TICKETS.pop(key, None)
+            return None
+        st = g['read_store']() if store is None else store
+        pol = read_term_policy() if policy is None else policy
+        grant = _term_ticket_live_grant(rec, st, pol, t)
+        if grant is None:
+            TERM_TICKETS.pop(key, None)
+            return None
+        if not _term_ticket_matches_caller(rec, grant, cookies, st, t, session_id=session_id, origin=origin,
+                                           norm_ip=norm_ip, peer_ip=peer_ip, host=host, server_port=server_port):
+            return None
+        return dict(TERM_TICKETS.pop(key))
+
+
+def _term_refusal_reason(err):
+    """Map a Refused error to a short, fixed audit reason code (never echoing client input or secrets)."""
+    msg = str(err)
+    if err.code == 429:
+        return 'rate-limited'
+    if 'disabled' in msg:
+        return 'disabled'
+    if 'enrollment is no longer valid' in msg:
+        return 'enrollment-invalid'
+    if 'origin' in msg or 'host' in msg:
+        return 'origin-mismatch'
+    if 'loopback' in msg:
+        return 'non-loopback'
+    if 'session' in msg:
+        return 'session-required'
+    if 'locked' in msg:
+        return 'grant-required'
+    if 'code' in msg or 'password' in msg:
+        return 'auth-failed'
+    return 'refused'
+
+
+class Terms:
+    """Handler's methods for terminal routes (/api/terms*). Handler puts Terms after Pages and before Plans so
+    POST /api/terms/* reaches Terms before Plans' unknown-POST 403 fallback."""
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/terms' or path.startswith('/api/terms/'):
+            return self.terms_get(path)
+        return super().do_GET()
+
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/terms' or path.startswith('/api/terms/'):
+            return self.terms_post(path)
+        return super().do_POST()
+
+    def _term_audit(self, action, by, target='-', **more):
+        globals()['audit'](by or '-', action, target or '-', peer=self.client_address[0], **more)
+
+    def _term_read_json(self, limit, action, user, *, allow_empty=False):
+        """Read a JSON object body up to limit bytes via Handler.json_body(), auditing any refusal."""
+        if allow_empty and self.headers.get('Content-Length', '') in ('', '0'):
+            return {}
+        body = self.json_body(limit)
+        if body is None:
+            self._term_audit(action, user, result='refused', reason='bad-body')
+        return body
+
+    def term_sessions(self):
+        """Active terminal sessions (populated by the PTY/tmux session manager in a later issue)."""
+        return []
+
+    def term_targets(self):
+        """Available terminal launch targets (populated by typed launchers in later issues)."""
+        return []
+
+    def terms_get(self, path):
+        """GET /api/terms: behind authed(); returns capability-only {mode, enrolled, unlocked} before unlock, and
+        session metadata/targets ONLY when pp_term is valid."""
+        g = globals()
+        store = g['read_store']()
+        user = self.authed(store)
+        if not user:
+            self._term_audit('term-status', '-', result='refused', status=401, reason='unauthenticated')
+            return self.reply(401, 'log in to use terminals')
+        if path != '/api/terms':
+            self._term_audit('term-status', user, result='refused', status=404, reason='not-found')
+            return self.send_error(404)
+        state = term_policy_state(store, read_term_policy())
+        grant = term_check_grant(
+            self.headers.get('Cookie', ''),
+            peer_ip=self.client_address[0],
+            host=self.headers.get('Host', ''),
+            server_port=self.server.server_address[1],
+            origin=self.headers.get('Origin'),
+            require_origin=False,
+            store=store,
+        )
+        if grant is None:
+            return self.json_reply(200, {'mode': state['mode'], 'enrolled': bool(state['enabled']), 'unlocked': False},
+                                   {'Cache-Control': 'no-store'})
+        return self.json_reply(200, {
+            'mode': state['mode'],
+            'enrolled': True,
+            'unlocked': True,
+            'sessions': self.term_sessions(),
+            'targets': self.term_targets(),
+            'expiresAt': g['stamp'](grant['idleExp']),
+            'maxExpiresAt': g['stamp'](grant['maxExp']),
+        }, {'Cache-Control': 'no-store'})
+
+    def terms_post(self, path):
+        """POST /api/terms/{unlock,lock,ticket}: requires own_page() and authed(); audits every action and refusal."""
+        action = {'/api/terms/unlock': 'term-unlock', '/api/terms/lock': 'term-lock',
+                  '/api/terms/ticket': 'term-ticket'}.get(path, 'term-post')
+        if not self.own_page():
+            self._term_audit(action, '-', result='refused', status=403, reason='own-page')
+            return self.send_error(403)
+        store = globals()['read_store']()
+        user = self.authed(store)
+        if not user:
+            self._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
+            return self.reply(401, 'log in to use terminals')
+        if path == '/api/terms/unlock':
+            return self.terms_unlock(user)
+        if path == '/api/terms/lock':
+            return self.terms_lock(user)
+        if path == '/api/terms/ticket':
+            return self.terms_ticket(user)
+        self._term_audit(action, user, result='refused', status=404, reason='not-found')
+        return self.send_error(404)
+
+    def terms_unlock(self, user):
+        """POST /api/terms/unlock {password?, code?}: validate credentials and issue HttpOnly pp_term cookie."""
+        g = globals()
+        body = self._term_read_json(g['MAX_LOGIN_BODY'], 'term-unlock', user)
+        if body is None:
+            return None
+        if not (set(body) <= {'password', 'code'} and all(isinstance(body[k], str) for k in body)):
+            self._term_audit('term-unlock', user, result='refused', status=400, reason='bad-body')
+            return self.send_error(400)
+        state = term_policy_state()
+        if state['enabled'] and state['mode'] == 'local' and user not in (g['LOCAL'], state['owner']):
+            self._term_audit('term-unlock', user, state['owner'], result='refused', status=403, reason='owner-mismatch')
+            return self.reply(403, 'only the enrolled terminal owner can unlock terminals')
+        try:
+            res = term_unlock(
+                peer_ip=self.client_address[0],
+                host=self.headers.get('Host', ''),
+                server_port=self.server.server_address[1],
+                origin=self.headers.get('Origin'),
+                cookies=self.headers.get('Cookie', ''),
+                password=body.get('password'),
+                code=body.get('code'),
+            )
+        except g['Refused'] as e:
+            self._term_audit('term-unlock', user, state.get('owner') or '-', result='refused',
+                             status=e.code, reason=_term_refusal_reason(e))
+            return self.reply(e.code, str(e))
+        grant = res['grant']
+        self._term_audit('term-unlock', user, grant['user'], result='ok', mode=grant['mode'])
+        return self.json_reply(200, {
+            'mode': grant['mode'],
+            'enrolled': True,
+            'unlocked': True,
+            'expiresAt': g['stamp'](grant['idleExp']),
+            'maxExpiresAt': g['stamp'](grant['maxExp']),
+        }, {'Set-Cookie': res['cookie'], 'Cache-Control': 'no-store'})
+
+    def terms_lock(self, user):
+        """POST /api/terms/lock: revoke the caller's pp_term grant and tickets, and clear the pp_term cookie."""
+        body = self._term_read_json(TERM_LOCK_BODY, 'term-lock', user, allow_empty=True)
+        if body is None:
+            return None
+        if body != {}:
+            self._term_audit('term-lock', user, result='refused', status=400, reason='bad-body')
+            return self.send_error(400)
+        clear_cookie, revoked = _term_revoke_grant_info(self.headers.get('Cookie', ''))
+        target = revoked['user'] if revoked else user
+        self._term_audit('term-lock', user, target, result='ok', hadGrant=bool(revoked))
+        return self.json_reply(200, {'unlocked': False},
+                               {'Set-Cookie': clear_cookie, 'Cache-Control': 'no-store'})
+
+    def terms_ticket(self, user):
+        """POST /api/terms/ticket {sessionId}: issue a 15-second single-use opaque ticket bound to grant, session,
+        origin, and peer IP."""
+        g = globals()
+        body = self._term_read_json(TERM_TICKET_BODY, 'term-ticket', user)
+        if body is None:
+            return None
+        session_id = body.get('sessionId')
+        if set(body) != {'sessionId'} or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id)):
+            self._term_audit('term-ticket', user, result='refused', status=400, reason='bad-body')
+            return self.send_error(400)
+        try:
+            issued = term_issue_ticket(
+                self.headers.get('Cookie', ''),
+                session_id,
+                peer_ip=self.client_address[0],
+                host=self.headers.get('Host', ''),
+                server_port=self.server.server_address[1],
+                origin=self.headers.get('Origin'),
+            )
+        except g['Refused'] as e:
+            self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
+                             reason=_term_refusal_reason(e), sessionId=session_id)
+            return self.reply(e.code, str(e))
+        self._term_audit('term-ticket', user, issued['user'], result='ok',
+                         mode=issued['mode'], sessionId=session_id)
+        return self.json_reply(200, {
+            'ticket': issued['ticket'],
+            'sessionId': issued['sessionId'],
+            'expiresIn': issued['expiresIn'],
+            'expiresAt': issued['expiresAt'],
+        }, {'Cache-Control': 'no-store'})

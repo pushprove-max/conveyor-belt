@@ -670,8 +670,8 @@ def mockup_clean(text):
 
 
 class Plans:
-    """Handler's methods for the planner's routes. Handler puts Plans after Pages and before
-    SimpleHTTPRequestHandler: Handler's do_GET and do_POST hand a path they do not serve here."""
+    """Handler's methods for the planner's routes. Handler puts Plans after Pages and Terms and before
+    SimpleHTTPRequestHandler: Handler's do_GET and do_POST hand a path they do not serve through Terms here."""
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path

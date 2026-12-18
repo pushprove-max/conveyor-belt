@@ -10,35 +10,11 @@ import time
 import unittest
 
 import dashboard_handlers as dh
-from dashboard_handlers import AU, PORT, PW, H, U, ds, pyotp
+from dashboard_handlers import AU, PORT, PW, H, U, ds, enable_mfa, next_totp, pyotp
 
 PW2 = 'ana horse battery'
 REMOTE_ORIGIN = 'https://board.example.com:8443'
 REMOTE_HOST = 'board.example.com:8443'
-
-
-def enable_mfa(user, password=PW):
-    """Turn on TOTP MFA for user via the real /me mfa-setup and mfa-on routes; return (secret, jar, recovery)."""
-    r, jar = dh.login(password=password, user=user)
-    assert r.status == 200, f'login failed for {user}: {r!r}'
-    as_user = dh.as_of(jar)
-    setup = dh.post('/me', {'action': 'mfa-setup', 'as': as_user}, jar)
-    assert setup.status == 200, f'mfa-setup failed: {setup!r}'
-    secret = setup.json()['secret']
-    step = int(time.time()) // 30
-    code = pyotp.TOTP(secret).generate_otp(step)
-    on = dh.post('/me', {'action': 'mfa-on', 'code': code, 'as': as_user}, jar)
-    assert on.status == 200, f'mfa-on failed: {on!r}'
-    return secret, jar, on.json()['recovery']
-
-
-def next_totp(user, secret, now=None):
-    """Return a fresh (unused) TOTP code and matching timestamp for user's current totpStep."""
-    last = dh.store()['users'][user].get('totpStep', -1)
-    base = int(time.time()) if now is None else int(now)
-    step = max(base // 30, last + 1)
-    t = step * 30 + 1
-    return pyotp.TOTP(secret).generate_otp(step), float(t)
 
 
 def term_policy_path():

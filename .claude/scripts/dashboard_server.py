@@ -165,12 +165,12 @@ run_part(os.path.join(HERE, 'dashboard_server_patterns.py'))
 run_part(os.path.join(HERE, 'dashboard_server_spine.py'))
 run_part(os.path.join(HERE, 'dashboard_server_testsreset.py'))
 run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term.py'))
 run_part(os.path.join(HERE, 'dashboard_server_history.py'))
 run_part(os.path.join(HERE, 'dashboard_server_bundle.py'))
 run_part(os.path.join(HERE, 'dashboard_server_ssh.py'))
 run_part(os.path.join(HERE, 'dashboard_server_pages.py'))
 run_part(os.path.join(HERE, 'dashboard_server_plans.py'))
+run_part(os.path.join(HERE, 'dashboard_server_term.py'))
 run_part(os.path.join(HERE, 'dashboard_server_handler.py'))
 
 
