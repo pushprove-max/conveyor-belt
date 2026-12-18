@@ -24,9 +24,10 @@ from cryptography.fernet import InvalidToken
 
 TERM_POLICY = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-term.json')
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
-TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
+TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId, takeover?}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
+TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 MAX_TERM_SESSIONS = 8     # hard cap on concurrent tmux sessions on the conveyor-term socket
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
 TERM_MODES = frozenset({'off', 'local', 'admin-mfa'})
@@ -567,14 +568,64 @@ def term_kill_session(session_id):
         raise refuse('invalid terminal session id', 400, 'bad-body')
     with TERM_SESSIONS_LOCK:
         run = term_tmux_run('kill-session', '-t', f'={session_id}')
-    if run.returncode != 0:
-        if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
-            raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
-        if _term_tmux_matches(run.stderr, _TERM_TMUX_NOT_FOUND):
-            raise refuse(f'terminal session not found: {session_id}', 404, 'not-found')
-        raise refuse('could not end terminal session', 502, 'tmux-failed')
+    _term_check_tmux_rc(run, session_id, 'could not end terminal session')
     g['_term_drop_tickets_for_session'](session_id)
+    g['_term_clear_pending_writer'](session_id)
     return {'killed': True, 'sessionId': session_id}
+
+
+def _term_history_session_id(path):
+    """Extract <id> from /api/terms/<id>/history (single segment), or return None for other paths."""
+    prefix, suffix = '/api/terms/', '/history'
+    if not (path.startswith(prefix) and path.endswith(suffix)):
+        return None
+    session_id = path[len(prefix):-len(suffix)]
+    return session_id if (session_id and '/' not in session_id) else None
+
+
+def _term_parse_history_lines(query):
+    """Strict allowlist parser for GET /api/terms/<id>/history query string (?lines=2000|10000).
+    Empty query defaults to 2000; any other key, duplicate, empty value, or size returns None."""
+    if not query:
+        return 2000
+    q = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if set(q) != {'lines'} or len(q['lines']) != 1 or q['lines'][0] not in TERM_HISTORY_LINES:
+        return None
+    return int(q['lines'][0])
+
+
+def _term_check_tmux_rc(run, session_id, fallback_msg):
+    """Raise the mapped Refused error when a session-targeted term_tmux_run() command fails."""
+    if run.returncode == 0:
+        return
+    refuse = globals()['_term_refuse']
+    if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+        raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
+    if _term_tmux_matches(run.stderr, _TERM_TMUX_NOT_FOUND):
+        raise refuse(f'terminal session not found: {session_id}', 404, 'not-found')
+    raise refuse(fallback_msg, 502, 'tmux-failed')
+
+
+def term_capture_history(session_id, line_count):
+    """Query #{history_size} and #{alternate_on} and capture plain-text scrollback (omitting -e) via term_tmux().
+    Caller validates session_id and line_count."""
+    refuse = globals()['_term_refuse']
+    target = f'={session_id}:'
+    meta = term_tmux_run(
+        'has-session', '-t', f'={session_id}', ';',
+        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}',
+    )
+    _term_check_tmux_rc(meta, session_id, 'could not read terminal history metadata')
+    parts = meta.stdout.strip().split('\t')
+    if len(parts) != 2 or not parts[0].isdigit() or parts[1] not in ('0', '1'):
+        raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
+    history_size, alternate_on = int(parts[0]), parts[1] == '1'
+    if history_size == 0:
+        return {'lines': [], 'historySize': 0, 'alternateOn': alternate_on}
+    cap = term_tmux_run('capture-pane', '-p', '-S', f'-{line_count}', '-E', '-1', '-t', target)
+    _term_check_tmux_rc(cap, session_id, 'could not capture terminal history')
+    lines = cap.stdout.removesuffix('\n').split('\n') if cap.stdout else []
+    return {'lines': lines, 'historySize': history_size, 'alternateOn': alternate_on}
 
 
 def _term_refusal_reason(err):
@@ -640,14 +691,18 @@ class Terms:
         return g['term_ws_serve'](self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms: behind authed(); returns capability-only {mode, enrolled, unlocked} before unlock, and
-        session metadata/targets ONLY when pp_term is valid."""
+        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); /api/terms returns capability-only before
+        unlock, while /api/terms/<id>/history strictly requires pp_term."""
         g = globals()
+        history_sid = _term_history_session_id(path)
+        action = 'term-history' if history_sid is not None else 'term-status'
         store = g['read_store']()
         user = self.authed(store)
         if not user:
-            self._term_audit('term-status', '-', result='refused', status=401, reason='unauthenticated')
-            return self.reply(401, 'log in to use terminals')
+            self._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
+            return self.reply(401, 'log in to use terminals', {'Cache-Control': 'no-store'})
+        if history_sid is not None:
+            return self.terms_history(user, store, history_sid)
         if path != '/api/terms':
             self._term_audit('term-status', user, result='refused', status=404, reason='not-found')
             return self.send_error(404)
@@ -679,6 +734,40 @@ class Terms:
             'expiresAt': g['stamp'](grant['idleExp']),
             'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})
+
+    def terms_history(self, user, store, session_id):
+        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind pp_term."""
+        g = globals()
+        grant = g['term_check_grant'](
+            self.headers.get('Cookie', ''),
+            peer_ip=self.client_address[0],
+            host=self.headers.get('Host', ''),
+            server_port=self.server.server_address[1],
+            origin=self.headers.get('Origin'),
+            require_origin=False,
+            store=store,
+        )
+        if grant is None:
+            self._term_audit('term-history', user, result='refused', status=403, reason='grant-required')
+            return self.reply(403, 'terminal access is locked: unlock terminals first', {'Cache-Control': 'no-store'})
+        if not TERM_SESSION_ID.fullmatch(session_id):
+            self._term_audit('term-history', user, result='refused', status=400, reason='bad-body')
+            return self.reply(400, 'invalid terminal session id', {'Cache-Control': 'no-store'})
+        line_count = _term_parse_history_lines(urllib.parse.urlsplit(self.path).query)
+        if line_count is None:
+            self._term_audit('term-history', user, result='refused', status=400, reason='bad-body',
+                             sessionId=session_id)
+            return self.reply(400, 'lines must be 2000 or 10000', {'Cache-Control': 'no-store'})
+        try:
+            res = term_capture_history(session_id, line_count)
+        except g['Refused'] as e:
+            self._term_audit('term-history', user, grant['user'], result='refused', status=e.code,
+                             reason=_term_refusal_reason(e), sessionId=session_id)
+            return self.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        self._term_audit('term-history', user, grant['user'], result='ok', mode=grant['mode'],
+                         sessionId=session_id, lines=len(res['lines']), historySize=res['historySize'],
+                         alternateOn=res['alternateOn'])
+        return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
         """POST /api/terms[/{kill,unlock,lock,ticket}]: requires own_page() and authed(); audits every action and
@@ -819,31 +908,53 @@ class Terms:
                                {'Set-Cookie': clear_cookie, 'Cache-Control': 'no-store'})
 
     def terms_ticket(self, user):
-        """POST /api/terms/ticket {sessionId}: issue a 15-second single-use opaque ticket bound to grant, session,
-        origin, and peer IP."""
+        """POST /api/terms/ticket {sessionId, takeover?}: issue a 15-second single-use opaque ticket bound to grant,
+        session, origin, and peer IP. Refuses a second writer with 409 already_attached unless takeover is true."""
         g = globals()
         body = self._term_read_json(TERM_TICKET_BODY, 'term-ticket', user)
         if body is None:
             return None
         session_id = body.get('sessionId')
-        if set(body) != {'sessionId'} or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id)):
+        takeover = body.get('takeover', False)
+        if (not ({'sessionId'} <= set(body) <= {'sessionId', 'takeover'})
+                or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id))
+                or not isinstance(takeover, bool)):
             self._term_audit('term-ticket', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
+        req_kw = {
+            'peer_ip': self.client_address[0],
+            'host': self.headers.get('Host', ''),
+            'server_port': self.server.server_address[1],
+            'origin': self.headers.get('Origin'),
+        }
+        cookies = self.headers.get('Cookie', '')
         try:
-            issued = g['term_issue_ticket'](
-                self.headers.get('Cookie', ''),
-                session_id,
-                peer_ip=self.client_address[0],
-                host=self.headers.get('Host', ''),
-                server_port=self.server.server_address[1],
-                origin=self.headers.get('Origin'),
-            )
+            g['term_require_grant'](cookies, **req_kw)
         except g['Refused'] as e:
             self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
                              reason=_term_refusal_reason(e), sessionId=session_id)
             return self.reply(e.code, str(e))
+        if not takeover:
+            owner = g['_term_active_writer'](session_id)
+            if owner is not None:
+                self._term_audit('term-ticket', user, owner, result='refused', status=409,
+                                 reason='already_attached', sessionId=session_id)
+                return self.json_reply(409, {'code': 'already_attached', 'owner': owner},
+                                       {'Cache-Control': 'no-store'})
+        try:
+            issued = g['term_issue_ticket'](cookies, session_id, takeover=takeover, **req_kw)
+        except g['Refused'] as e:
+            self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
+                             reason=_term_refusal_reason(e), sessionId=session_id)
+            return self.reply(e.code, str(e))
+        if takeover:
+            prior_owner = g['_term_request_takeover'](session_id, issued['user'], issued['ticketKey'])
+            if prior_owner is not None:
+                self._term_audit('term-takeover', user, issued['user'], result='ok',
+                                 mode=issued['mode'], sessionId=session_id, priorOwner=prior_owner)
+        more = {'takeover': True} if takeover else {}
         self._term_audit('term-ticket', user, issued['user'], result='ok',
-                         mode=issued['mode'], sessionId=session_id)
+                         mode=issued['mode'], sessionId=session_id, **more)
         return self.json_reply(200, {
             'ticket': issued['ticket'],
             'sessionId': issued['sessionId'],

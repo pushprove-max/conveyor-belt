@@ -325,7 +325,8 @@ def term_revoke_grant(cookies):
     return _term_revoke_grant_info(cookies)[0]
 
 
-def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin, now=None, store=None, policy=None):
+def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin, now=None, store=None, policy=None,
+                      takeover=False):
     """Issue a 15-second single-use opaque WebSocket ticket bound to the caller's live pp_term grant, session_id,
     origin, and normalized peer_ip. Never extends grant idleExp. Raises Refused(message, status) on failure."""
     g = globals()
@@ -344,18 +345,20 @@ def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin
         for k in [k for k, v in TERM_TICKETS.items() if t >= v['exp']]:
             del TERM_TICKETS[k]
         ticket = secrets.token_urlsafe(32)
+        ticket_key = g['sha'](ticket)
         exp = t + TERM_TICKET_TTL
-        TERM_TICKETS[g['sha'](ticket)] = {
+        TERM_TICKETS[ticket_key] = {
             'grantKey': grant_key,
             'user': grant['user'],
             'mode': grant['mode'],
             'sessionId': session_id,
             'origin': origin,
             'peerIp': norm_ip,
+            'takeover': takeover is True,
             'created': t,
             'exp': exp,
         }
-        return {'ticket': ticket, 'sessionId': session_id, 'expiresIn': TERM_TICKET_TTL,
+        return {'ticket': ticket, 'ticketKey': ticket_key, 'sessionId': session_id, 'expiresIn': TERM_TICKET_TTL,
                 'expiresAt': g['stamp'](exp), 'user': grant['user'], 'mode': grant['mode']}
 
 
@@ -420,4 +423,6 @@ def term_consume_ticket(ticket, *, session_id, origin, peer_ip, host=None, serve
         if not _term_ticket_matches_caller(rec, grant, cookies, st, t, session_id=session_id, origin=origin,
                                            norm_ip=norm_ip, peer_ip=peer_ip, host=host, server_port=server_port):
             return None
-        return dict(TERM_TICKETS.pop(key))
+        rec = dict(TERM_TICKETS.pop(key))
+        rec['ticketKey'] = key
+        return rec

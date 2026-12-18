@@ -4,7 +4,9 @@
 - Bidirectional PTY I/O (16 KiB chunks), resize TIOCSWINSZ ioctl, buffered rfile preservation, TLS pending()
   draining and SSLWantReadError/SSLWantWriteError handling, 256 KiB / 64 KiB backpressure and stall detach,
   MAX_TERM_ATTACHMENTS = 4 cap, userInput-only idle refresh, and attach child reaping leaving tmux alive.
-- 5-second exact grant recheck disconnecting on lock, logout, expiry, and MFA/enrollment change."""
+- 5-second exact grant recheck disconnecting on lock, logout, expiry, and MFA/enrollment change.
+- Read-only GET /api/terms/<id>/history plain-text capture (2000/10000 lines, alternateOn) behind pp_term.
+- Single-writer ownership per session (409 already_attached) and explicit takeover handoff (taken_over)."""
 import functools
 import http.client
 import json
@@ -295,7 +297,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         os.chmod(self.sock_dir, 0o700)
         self.sock = os.path.join(self.sock_dir, 'tmux.sock')
         cfg = os.path.join(self.sock_dir, 'term.conf')
-        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\nset-option -g status off\n', mode=0o600)
+        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\nset-option -g status off\nset-option -g history-limit 10000\n', mode=0o600)
         self.tmux_env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
         r = subprocess.run([REAL_TMUX, '-S', self.sock, '-f', cfg, 'start-server'],
                            env=self.tmux_env, capture_output=True, text=True, check=False)
@@ -321,8 +323,12 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             shutil.rmtree(self.sock_dir, ignore_errors=True)
             with ds.TERM_ATTACH_LOCK:
                 ds.TERM_ATTACHMENTS.clear()
+                ds.TERM_WRITERS.clear()
 
         self.addCleanup(cleanup)
+
+    def _get(self, path, jar=None):
+        return _https_json(self.port, 'GET', path, jar=jar, host=self.host)
 
     def _post(self, path, body, jar):
         return _https_json(self.port, 'POST', path, body, jar=jar, origin=self.origin, host=self.host)
@@ -341,8 +347,9 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self.assertEqual(st, 201, raw.decode('utf-8', 'replace'))
         return json.loads(raw)['id']
 
-    def _issue_ticket(self, jar, sid):
-        st, _, raw = self._post('/api/terms/ticket', {'sessionId': sid}, jar)
+    def _issue_ticket(self, jar, sid, *, takeover=False):
+        body = {'sessionId': sid, 'takeover': True} if takeover else {'sessionId': sid}
+        st, _, raw = self._post('/api/terms/ticket', body, jar)
         self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
         return json.loads(raw)['ticket']
 
@@ -449,9 +456,11 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         with ds.LOGIN:
             self.assertGreater(ds.TERM_GRANTS[grant_key]['idleExp'], before_idle)
 
-        extras = [self._connect(sid, self._issue_ticket(jar, sid), jar) for _ in range(3)]
+        extra_sids = [self._create_session(jar) for _ in range(3)]
+        extras = [self._connect(esid, self._issue_ticket(jar, esid), jar) for esid in extra_sids]
         self.assertEqual([ex.status for ex in extras], [101, 101, 101])
-        self.assertEqual(self._connect(sid, self._issue_ticket(jar, sid), jar).status, 503)
+        fifth_sid = self._create_session(jar)
+        self.assertEqual(self._connect(fifth_sid, self._issue_ticket(jar, fifth_sid), jar).status, 503)
 
         c.close()
         for ex in extras:
@@ -618,6 +627,178 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         with ds.TERM_ATTACH_LOCK:
             self.assertEqual(len(ds.TERM_ATTACHMENTS), 0)
         self.assertEqual(self._connect(sid, tok, jar).status, 403)
+
+    def _wait_tmux(self, sid, fmt, pred, timeout=3.0, why='tmux state update'):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            val = self._tmux_cmd(sid, fmt)
+            if pred(val):
+                return val
+            time.sleep(0.05)  # wait for tmux pane/client state update
+        self.fail(f'timed out waiting for {why} on {sid} (last={self._tmux_cmd(sid, fmt)!r})')
+
+    def _assert_history_audit_clean(self):
+        hist_rows = [r for r in _audit_rows() if r.get('action') == 'term-history']
+        self.assertTrue(any(r.get('result') == 'ok' and r.get('alternateOn') is True for r in hist_rows))
+        for r in hist_rows:
+            blob = json.dumps(r)
+            self.assertNotIn('HL_0001', blob)
+            self.assertNotIn('HL_2099', blob)
+
+    def _assert_takeover_audit_clean(self, sid, tokens):
+        rows = _audit_rows()
+        self.assertTrue(any(r.get('action') == 'term-ticket' and r.get('status') == 409
+                            and r.get('reason') == 'already_attached' and r.get('sessionId') == sid for r in rows))
+        takeovers = [r for r in rows if r.get('action') == 'term-takeover']
+        self.assertEqual(len(takeovers), 1)
+        self.assertEqual((takeovers[0].get('result'), takeovers[0].get('sessionId'), takeovers[0].get('priorOwner')),
+                         ('ok', sid, 'max'))
+        self.assertTrue(any(r.get('action') == 'term-ws-close' and r.get('reason') == 'taken-over'
+                            and r.get('sessionId') == sid for r in rows))
+        for tok in tokens:
+            for r in rows:
+                self.assertNotIn(tok, json.dumps(r))
+
+    def test_history_requires_pp_term_plain_text_limits_and_alternate_on(self):
+        # Bug: history endpoint exposed without pp_term, accepting bad line counts, leaking ANSI escapes, truncating
+        # 10000-line reads to 2000, misreporting alternateOn, extending idleExp, or injecting history into live WS.
+        jar, sid = self._setup_local_session()
+        self._post('/api/terms/lock', {}, jar)
+        for j, want in ((None, 401), (jar, 403)):
+            st, hdrs, _ = self._get(f'/api/terms/{sid}/history?lines=2000', jar=j)
+            self.assertEqual((st, hdrs.get('Cache-Control')), (want, 'no-store'))
+
+        self._unlock_local(jar)
+        for bad in (f'/api/terms/{sid}/history?lines=500', f'/api/terms/{sid}/history?lines=',
+                    f'/api/terms/{sid}/history?lines=2000&lines=10000', f'/api/terms/{sid}/history?lines=2000&extra=1',
+                    f'/api/terms/{sid}/history?extra=1', '/api/terms/-flag/history?lines=2000'):
+            self.assertEqual(self._get(bad, jar=jar)[0], 400, f'expected 400 for {bad}')
+        self.assertEqual((self._get('/api/terms/a/b/history', jar=jar)[0],
+                          self._get('/api/terms/ct-missing/history?lines=2000', jar=jar)[0]), (404, 404))
+
+        st, hdrs, raw = self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)
+        self.assertEqual((st, hdrs.get('Cache-Control'), json.loads(raw)),
+                         (200, 'no-store', {'lines': [], 'historySize': 0, 'alternateOn': False}))
+
+        gen = "python3 -c 'import sys; sys.stdout.write(\"\".join(f\"\\x1b[31mHL_{i:04d}\\x1b[0m\\n\" for i in range(2150))); sys.stdout.flush()'"
+        subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'send-keys', '-t', f'={sid}:', gen, 'Enter'],
+                       env=self.tmux_env, check=True)
+        self._wait_tmux(sid, '#{history_size}', lambda v: v.isdigit() and int(v) >= 2100, timeout=5.0,
+                        why='2150 scrollback lines')
+
+        grant_key = ds.sha(jar['pp_term'])
+        with ds.LOGIN:
+            ds.TERM_GRANTS[grant_key]['idleExp'] = time.time() + 120.0
+            before_idle = ds.TERM_GRANTS[grant_key]['idleExp']
+        d2k = json.loads(self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)[2])
+        d10k = json.loads(self._get(f'/api/terms/{sid}/history?lines=10000', jar=jar)[2])
+        ddef = json.loads(self._get(f'/api/terms/{sid}/history', jar=jar)[2])
+        with ds.LOGIN:
+            self.assertEqual(ds.TERM_GRANTS[grant_key]['idleExp'], before_idle)
+
+        self.assertEqual((len(d2k['lines']), len(ddef['lines']), d2k['alternateOn']), (2000, 2000, False))
+        self.assertTrue('HL_2099' in d2k['lines'] and 'HL_0001' not in d2k['lines'])
+        self.assertEqual((len(d10k['lines']), d10k['alternateOn']), (d10k['historySize'], False))
+        self.assertTrue(len(d10k['lines']) > 2000 and 'HL_0001' in d10k['lines'] and 'HL_2099' in d10k['lines'])
+        self.assertFalse(any('\x1b[' in ln for ln in d2k['lines'] + d10k['lines']))
+
+        subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'send-keys', '-t', f'={sid}:',
+                        "printf '\\033[?1049hALT_VIEW'", 'Enter'], env=self.tmux_env, check=True)
+        self._wait_tmux(sid, '#{alternate_on}', lambda v: v == '1', why='alternate screen')
+        d_alt = json.loads(self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)[2])
+        self.assertTrue(d_alt['alternateOn'] and d_alt['historySize'] >= 2100)
+
+        c = self._connect(sid, self._issue_ticket(jar, sid), jar)
+        self.assertEqual(c.status, 101)
+        c.send_json({'type': 'userInput', 'data': 'echo LI""VE_ONLY\r'})
+        self.assertNotIn(b'HL_0001', c.wait_for_bytes(b'LIVE_ONLY'))
+        c.close()
+
+        self._assert_history_audit_clean()
+        self._post('/api/terms/lock', {}, jar)
+        self.assertEqual(self._get(f'/api/terms/{sid}/history?lines=2000', jar=jar)[0], 403)
+
+    def _wait_taken_over(self, client, timeout=5.0):
+        saw_msg, close_ev, deadline = False, None, time.monotonic() + timeout
+        while time.monotonic() < deadline and (not saw_msg or close_ev is None):
+            ev = client.pop_event(timeout=1.0)
+            if isinstance(ev, ws_events.TextMessage) and json.loads(ev.data) == {'type': 'taken_over'}:
+                saw_msg = True
+            elif isinstance(ev, ws_events.CloseConnection):
+                close_ev = ev
+        self.assertTrue(saw_msg, 'prior socket did not receive taken_over control message')
+        self.assertIsNotNone(close_ev)
+        self.assertEqual(close_ev.code, 1000)
+
+    def test_single_writer_409_and_takeover_handoff(self):
+        # Bug: allowing two concurrent writers without takeover, disrupting active writer on 409, accepting non-bool
+        # takeover, failing to send taken_over + clean close on takeover, or failing to audit the handoff.
+        jar, sid = self._setup_local_session()
+        for bad in ({'sessionId': sid, 'takeover': 'true'}, {'sessionId': sid, 'takeover': 1},
+                    {'sessionId': sid, 'takeover': True, 'extra': 1}):
+            self.assertEqual(self._post('/api/terms/ticket', bad, jar)[0], 400)
+
+        t_stale, t1 = self._issue_ticket(jar, sid), self._issue_ticket(jar, sid)
+        c1 = self._connect(sid, t1, jar)
+        self.assertEqual(c1.status, 101)
+        c1.send_json({'type': 'userInput', 'data': 'echo WRITER""_ONE\r'})
+        c1.wait_for_bytes(b'WRITER_ONE')
+
+        want_409 = {'code': 'already_attached', 'owner': 'max'}
+        for body in ({'sessionId': sid}, {'sessionId': sid, 'takeover': False}):
+            st, hdrs, raw = self._post('/api/terms/ticket', body, jar)
+            self.assertEqual((st, hdrs.get('Cache-Control'), json.loads(raw)), (409, 'no-store', want_409))
+        stale_ws = self._connect(sid, t_stale, jar)
+        self.assertEqual((stale_ws.status, json.loads(stale_ws.raw_body)), (409, want_409))
+
+        c1.send_json({'type': 'userInput', 'data': 'echo STILL""_ALIVE\r'})
+        c1.wait_for_bytes(b'STILL_ALIVE')
+
+        t2 = self._issue_ticket(jar, sid, takeover=True)
+        self._wait_taken_over(c1)
+        self.assertTrue(self._tmux_has(sid), 'takeover detach must leave tmux session alive')
+
+        st_pend, _, raw_pend = self._post('/api/terms/ticket', {'sessionId': sid}, jar)
+        self.assertEqual((st_pend, json.loads(raw_pend)), (409, want_409))
+
+        c2 = self._connect(sid, t2, jar)
+        self.assertEqual(c2.status, 101)
+        c2.send_json({'type': 'userInput', 'data': 'echo NEW""_OWNER\r'})
+        c2.wait_for_bytes(b'NEW_OWNER')
+        c2.send_json({'type': 'resize', 'cols': 88, 'rows': 24})
+        self._wait_tmux(sid, '#{pane_width} #{pane_height}', lambda v: v == '88 24', why='resize to 88x24')
+        self._assert_takeover_audit_clean(sid, (t_stale, t1, t2))
+
+        c2.close()
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and ds._term_active_writer(sid) is not None:
+            time.sleep(0.05)  # wait for server socket close to release writer ownership
+        self.assertIsNone(ds._term_active_writer(sid))
+        c3 = self._connect(sid, self._issue_ticket(jar, sid), jar)
+        self.assertEqual(c3.status, 101)
+        c3.close()
+
+    def test_upgrade_takeover_audits_displaced_writer(self):
+        # Bug: takeover ticket issued while no writer held the session displaced a writer that attached before
+        # WebSocket upgrade without writing a term-takeover audit row.
+        jar, sid = self._setup_local_session()
+        t_a = self._issue_ticket(jar, sid, takeover=True)
+        t_b = self._issue_ticket(jar, sid)
+        c_b = self._connect(sid, t_b, jar)
+        self.assertEqual(c_b.status, 101)
+        c_b.send_json({'type': 'userInput', 'data': 'echo B""_ACTIVE\r'})
+        c_b.wait_for_bytes(b'B_ACTIVE')
+
+        c_a = self._connect(sid, t_a, jar)
+        self.assertEqual(c_a.status, 101)
+        self._wait_taken_over(c_b)
+        c_a.send_json({'type': 'userInput', 'data': 'echo A""_ACTIVE\r'})
+        c_a.wait_for_bytes(b'A_ACTIVE')
+
+        takeovers = [r for r in _audit_rows() if r.get('action') == 'term-takeover' and r.get('sessionId') == sid]
+        self.assertEqual(len(takeovers), 1)
+        self.assertEqual((takeovers[0].get('result'), takeovers[0].get('priorOwner')), ('ok', 'max'))
+        c_a.close()
 
 
 if __name__ == '__main__':
