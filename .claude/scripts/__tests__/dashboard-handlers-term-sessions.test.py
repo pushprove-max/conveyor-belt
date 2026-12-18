@@ -155,15 +155,16 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             self.assertEqual(r_ws.headers.get('Cache-Control'), 'no-store')
             self.assertIn('/conveyor-belt:setup', r_ws.text)
 
-        # When wsproto and h11 are importable, term_wsproto() succeeds and /ws/term/<id> does not return 503.
+        # When wsproto and h11 are importable, term_wsproto() succeeds and /ws/term/<id> no longer returns 503
+        # (it reaches upgrade validation and returns 400 when RFC 6455 upgrade headers are missing).
         fake_ws = types.ModuleType('wsproto')
         fake_h11 = types.ModuleType('h11')
         with mock.patch.dict(sys.modules, {'wsproto': fake_ws, 'h11': fake_h11}):
             self.assertIs(ds.term_wsproto(), fake_ws)
             r_ws_ok = dh.get('/ws/term/ct-1', jar, headers=[('Origin', U), ('Upgrade', 'websocket'), ('Connection', 'Upgrade')])
-            self.assertEqual(r_ws_ok.status, 501)
+            self.assertEqual(r_ws_ok.status, 400)
 
-        # Verify RESTART_FILES tracks the split grants part alongside dashboard_server_term.py.
+        # Verify RESTART_FILES tracks the split grants and WebSocket parts alongside dashboard_server_term.py.
         svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
         res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
                              capture_output=True, text=True, check=False)
@@ -171,6 +172,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         tracked = set(res.stdout.splitlines())
         self.assertIn('.claude/scripts/dashboard_server_term_grants.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term.py', tracked)
+        self.assertIn('.claude/scripts/dashboard_server_term_ws.py', tracked)
 
     def _run_pty(self, cmd, *, use_slave_fd=True):
         """Run conveyor_pty_exec.py against a real PTY without preexec_fn; return (rc, output, slave_name)."""

@@ -140,7 +140,7 @@ from cryptography.fernet import Fernet
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# This server is one module in fifteen files: each part below runs in this module's namespace, in this order, as if its
+# This server is one module in sixteen files: each part below runs in this module's namespace, in this order, as if its
 # text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
 # run_script, role_of or SCRYPT, is replaced for every part).
 def run_part(path):
@@ -172,6 +172,7 @@ run_part(os.path.join(HERE, 'dashboard_server_pages.py'))
 run_part(os.path.join(HERE, 'dashboard_server_plans.py'))
 run_part(os.path.join(HERE, 'dashboard_server_term_grants.py'))
 run_part(os.path.join(HERE, 'dashboard_server_term.py'))
+run_part(os.path.join(HERE, 'dashboard_server_term_ws.py'))
 run_part(os.path.join(HERE, 'dashboard_server_handler.py'))
 
 

@@ -632,12 +632,12 @@ class Terms:
         if not self.own_origin():
             self._term_audit('term-ws', user, result='refused', status=403, reason='own-origin')
             return self.send_error(403)
-        if term_wsproto() is None:
+        wsproto_mod = term_wsproto()
+        if wsproto_mod is None:
             self._term_audit('term-ws', user, result='refused', status=503, reason='wsproto-missing')
             return self.reply(503, 'terminal WebSockets require wsproto: run /conveyor-belt:setup',
                               {'Cache-Control': 'no-store'})
-        self._term_audit('term-ws', user, result='refused', status=501, reason='not-implemented')
-        return self.reply(501, 'terminal WebSocket relay is not enabled yet', {'Cache-Control': 'no-store'})
+        return g['term_ws_serve'](self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
         """GET /api/terms: behind authed(); returns capability-only {mode, enrolled, unlocked} before unlock, and
