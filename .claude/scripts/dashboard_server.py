@@ -98,6 +98,8 @@ for recovery:
   dashboard_server.py mfa-off <user>                  turn off a user's MFA
   dashboard_server.py devices [<user>]                trusted devices: id, label, created, user
   dashboard_server.py revoke <id>|all                 end a device (`all`: every device and every session)
+  dashboard_server.py terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]
+                                                      enroll or disable browser terminals (0600 policy beside the store)
 Sessions live in memory (a restart logs them out); a trusted device lasts a year and survives a restart.
 """
 import base64
@@ -138,7 +140,7 @@ from cryptography.fernet import Fernet
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# This server is one module in thirteen files: each part below runs in this module's namespace, in this order, as if its
+# This server is one module in fourteen files: each part below runs in this module's namespace, in this order, as if its
 # text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
 # run_script, role_of or SCRYPT, is replaced for every part).
 def run_part(path):
@@ -163,6 +165,7 @@ run_part(os.path.join(HERE, 'dashboard_server_patterns.py'))
 run_part(os.path.join(HERE, 'dashboard_server_spine.py'))
 run_part(os.path.join(HERE, 'dashboard_server_testsreset.py'))
 run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
+run_part(os.path.join(HERE, 'dashboard_server_term.py'))
 run_part(os.path.join(HERE, 'dashboard_server_history.py'))
 run_part(os.path.join(HERE, 'dashboard_server_bundle.py'))
 run_part(os.path.join(HERE, 'dashboard_server_ssh.py'))
@@ -217,8 +220,11 @@ if __name__ == '__main__':
         cli_devices(*args)
     elif cmd == 'revoke' and len(args) == 1:
         cli_revoke(args[0])
+    elif cmd == 'terminals':
+        globals()['cli_terminals'](args)
     elif cmd.isdigit() and len(args) == 1:
         serve(int(cmd), args[0])
     else:
         sys.exit('usage: dashboard_server.py <port> <directory> | make-cert [--force] | add-user <user> [--admin] | set-role <user> admin|member'
-                 ' | set-password <user> | remove-user <user> | mfa-off <user> | can-open | devices [<user>] | revoke <id>|all')
+                 ' | set-password <user> | remove-user <user> | mfa-off <user> | can-open | devices [<user>] | revoke <id>|all'
+                 ' | terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]')

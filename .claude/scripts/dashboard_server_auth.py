@@ -135,6 +135,21 @@ def password_ok(store, user, password):
     return hmac.compare_digest(got, want) and known
 
 
+def user_has_password(user):
+    """Whether user has a usable scrypt password hash: the parse and scrypt password_ok runs, so a user it rejects
+    whatever the password is has no password at all."""
+    if not isinstance(user, dict):
+        return False
+    g = globals()
+    try:
+        want = bytes.fromhex(user['hash'])
+        salt = bytes.fromhex(user['salt'])
+        g['hashlib'].scrypt(b'', salt=salt, dklen=len(want), **{k: user[k] for k in g['SCRYPT']})
+    except (KeyError, ValueError, TypeError):
+        return False
+    return True
+
+
 def bump(store, user):
     """A new epoch for the user, so their sessions end. Every epoch comes from one count for the whole store, never
     given twice: a later user of a removed user's name never matches the removed user's sessions."""
@@ -197,6 +212,11 @@ def totp_step(secret, code, now, after):
 def recovery_form(code):
     """A recovery code as it is hashed: as shown, or typed without its dashes or with spaces."""
     return code.replace('-', '').replace(' ', '')
+
+
+def mfa_code_ok(code):
+    """Whether code has the allowed shape for a TOTP or recovery code (1 to 40 printable characters)."""
+    return isinstance(code, str) and 1 <= len(code) <= 40 and code.isprintable()
 
 
 def mfa_passes(u, code, now):
@@ -418,15 +438,15 @@ def cookie(name, value, ttl):
 
 
 def own_cookies(header):
-    """The Board's own cookies (pp_session, pp_device, pp_mfa) in a Cookie header: name -> value, the first of each
-    name. Split on ';' and '=' rather than read with http.cookies, which drops every cookie in the header when any one
-    value is one it rejects (JSON with quotes, a space), and a browser sends the Board every cookie another app on
+    """The Board's own cookies (pp_session, pp_device, pp_mfa, pp_term) in a Cookie header: name -> value, the first of
+    each name. Split on ';' and '=' rather than read with http.cookies, which drops every cookie in the header when any
+    one value is one it rejects (JSON with quotes, a space), and a browser sends the Board every cookie another app on
     the same host set."""
     jar = {}
     for part in header.split(';'):
         name, eq, value = part.partition('=')
         name = name.strip()
-        if eq and name in ('pp_session', 'pp_device', 'pp_mfa') and name not in jar:
+        if eq and name in ('pp_session', 'pp_device', 'pp_mfa', 'pp_term') and name not in jar:
             jar[name] = value.strip()
     return jar
 
@@ -545,15 +565,10 @@ def cli_can_open():
     server."""
     store = read_store()
     ok = no_login_here(store)
+    user_re = globals()['USER']
     for name in admins(store):
-        u = users_of(store)[name]
-        try:
-            # The parse and scrypt password_ok runs: a user it rejects whatever the password is has no password at all.
-            want = bytes.fromhex(u['hash'])
-            hashlib.scrypt(b'', salt=bytes.fromhex(u['salt']), dklen=len(want), **{k: u[k] for k in SCRYPT})
-            ok = ok or bool(USER.fullmatch(name))
-        except (KeyError, ValueError, TypeError):
-            pass
+        if user_has_password(users_of(store)[name]) and user_re.fullmatch(name):
+            ok = True
     if not ok:
         sys.exit('"No login on this device" is off and no dashboard admin has a usable password in %s: add one first with dashboard_server.py add-user <user> --admin; the running server is untouched' % AUTH)
 
@@ -580,6 +595,30 @@ def cli_revoke(which):
     if who is None:
         sys.exit('no such device: %s' % which)
     audit('cli', 'revoke', who, device=which)
+
+
+def record_login_failure(now):
+    """Record a failed password or MFA code toward the shared login lockout (caller holds LOGIN)."""
+    g = globals()
+    fails, locked = g['FAILS'], g['LOCKED']
+    fails[:] = [t for t in fails if now - t < g['LOCK_WINDOW']] + [now]
+    if len(fails) >= g['LOCK_AFTER']:
+        locked[0], fails[:] = now + g['LOCK_WINDOW'], []
+
+
+def session_ok(sess, users, now):
+    """Whether an in-memory session is unexpired, belongs to a live user at their current epoch, and its bound
+    trusted device (if any) is still valid."""
+    if not sess or now >= sess['exp']:
+        return False
+    u = users.get(sess.get('user'))
+    if u is None or sess.get('epoch') != u.get('epoch'):
+        return False
+    dev_id = sess.get('device')
+    if dev_id is None:
+        return True
+    dev = devices_of(u).get(dev_id)
+    return isinstance(dev, dict) and device_ok(dev, now)
 
 
 def start_session(name, epoch, trust, label, now, coded, kept=None):
@@ -621,22 +660,22 @@ def start_session(name, epoch, trust, label, now, coded, kept=None):
 
 
 def end_session(jar):
-    """POST /logout (under LOGIN): ends the session of jar's pp_session cookie and drops the trusted device that its pp_device
-    cookie, or that session, logged in by, so no copy of either cookie logs in again. The device is found by its
-    cookie's hash, as authed() finds it, so a logout after a server restart, with no session in memory, drops it too.
-    Other sessions and devices of the user stay. A session drops its device only while it could still log in (unexpired,
-    under its user's current epoch, its device not expired, as authed() checks it), so a session cookie that a password
-    change, a reset or the device's own end ended cannot remove a device. Returns the (user, device id) pairs dropped;
-    OSError, with the store unchanged, when the store cannot be read or written."""
+    """POST /logout (under LOGIN): ends the session of jar's pp_session cookie, drops any pp_term unlock grant in jar,
+    and drops the trusted device that its pp_device cookie, or that session, logged in by, so no copy of those cookies
+    logs in again. The device is found by its cookie's hash, as authed() finds it, so a logout after a server restart,
+    with no session in memory, drops it too. Other sessions and devices of the user stay. A session drops its device
+    only while it could still log in (unexpired, under its user's current epoch, its device not expired, as authed()
+    checks it), so a session cookie that a password change, a reset or the device's own end ended cannot remove a
+    device. Returns the (user, device id) pairs dropped; OSError, with the store unchanged, when the store cannot be
+    read or written."""
     s = globals()['SESSIONS'].pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None  # the base part's
+    if 'pp_term' in jar:
+        globals()['TERM_GRANTS'].pop(sha(jar['pp_term']), None)  # the term part's
     h = sha(jar['pp_device']) if 'pp_device' in jar else None
     now = globals()['time'].time()  # the server's import, as this part runs in its namespace
 
     def drop(store):
-        u = users_of(store).get(s['user']) if s and s['device'] else None
-        dev = devices_of(u).get(s['device']) if u is not None else None
-        ended = (s['user'], s['device']) if (isinstance(dev, dict) and device_ok(dev, now) and now < s['exp']
-                                             and s['epoch'] == u.get('epoch')) else None
+        ended = (s['user'], s['device']) if (s and s['device'] and session_ok(s, users_of(store), now)) else None
         gone = [(name, i) for name, v in users_of(store).items() for i, d in devices_of(v).items()
                 if (h is not None and isinstance(d, dict) and d.get('sha') == h) or (name, i) == ended]
         for name, i in gone:

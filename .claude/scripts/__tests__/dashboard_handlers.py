@@ -252,6 +252,8 @@ def restart():
     ds.LOCKED[0] = 0.0
     ds.MFA_PENDING.clear()
     ds.STORE[:] = [None, None]
+    ds.TERM_GRANTS.clear()
+    ds.TERM_POLICY_CACHE[:] = [None, None]
 
 
 def write(path, text, mode=None):

@@ -329,9 +329,7 @@ class Pages:
         jar = own_cookies(self.headers.get('Cookie', ''))
         if 'pp_session' in jar:
             s = SESSIONS.get(sha(jar['pp_session']))
-            u = users.get(s['user']) if s else None
-            if u is not None and now < s['exp'] and s['epoch'] == u.get('epoch') and (
-                    s['device'] is None or (isinstance(devices_of(u).get(s['device']), dict) and device_ok(devices_of(u)[s['device']], now))):
+            if globals()['session_ok'](s, users, now):  # the auth part's
                 return s['user'] if s['device'] is None else used(s['user'], s['device'])
         if 'pp_device' in jar:
             h = sha(jar['pp_device'])
@@ -511,15 +509,13 @@ class Pages:
 
     def failed(self, text, now):
         """A failed password or code: counted toward the lockout (under LOGIN); the reply is 401 text."""
-        FAILS[:] = [t for t in FAILS if now - t < LOCK_WINDOW] + [now]
-        if len(FAILS) >= LOCK_AFTER:
-            LOCKED[0], FAILS[:] = now + LOCK_WINDOW, []
+        globals()['record_login_failure'](now)  # the auth part's
         return self.reply(401, text)
 
     def login_code(self, code):
         """The code step: the login the pp_mfa cookie names, if it has not expired, ends in a session when code is the
         user's TOTP code or one of their recovery codes (mfa_passes)."""
-        if not (isinstance(code, str) and 1 <= len(code) <= 40 and code.isprintable()):
+        if not globals()['mfa_code_ok'](code):  # the auth part's
             return self.send_error(400)
         jar = own_cookies(self.headers.get('Cookie', ''))
         key = sha(jar['pp_mfa']) if 'pp_mfa' in jar else None
