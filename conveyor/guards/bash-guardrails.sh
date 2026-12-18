@@ -208,7 +208,7 @@ next_node() {
   REST=${BASH_REMATCH[0]: -1}${1#*"${BASH_REMATCH[0]}"}
 }
 # Mark each candidate and strip again. Only a unique mark in code can receive the heap flag.
-HEAP_ORIG=$CMD IMG_COPY='' IMG_PAIRS=() # image_copy's pass, whose copy the end of the hook makes itself for Codex
+HEAP_ORIG=$CMD IMG_COPY='' IMG_VENDOR=0 IMG_PAIRS=() # image_copy's pass, whose copy the end of the hook makes itself for Codex
 if [ -n "$HEAP_FIX" ]; then
   [ "$HEAP_FIX" = 1 ] && next_node " $HEAP_CMD" || heap_block
   next_node "$REST" && heap_block
@@ -286,27 +286,89 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
   esac
   is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! guard_git -C "$ROOTS_TOP" check-ignore -q -- "$R"
 }
-# image_copy: a plain cp of image files (#3040) passes, as the Edit tool writes no image. An allowlist: the only
-# options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp, or a glob
-# `[<plain folder>/][<plain name start>]*.<one of them>` (#3192), unquoted, that the hook expands in the command's folder, each match such a word and
-# at least one; the target ends so too (one source) or is an existing folder, and a missing folder sets IMG_WHY, which
-# the refusal shows. A plain cp would write through a symlink or a hard link
-# at the destination onto the code it shares, and a check here cannot bind the file cp opens later. So CMD becomes,
-# for each source S and its destination D, `test -f S && <S is not D> && rm -f -- D && ( set -C && cat -- S > D )`,
-# which every later rule reads and the end of the hook runs (updatedInput), as it does the heap cap's. rm unlinks a
-# link at D, never what it leads to; the shell's noclobber creates D with O_EXCL and never truncates a regular file, so
-# a link made after the rm fails the copy. Only rm, cat and the shell, as macOS's cp has no --remove-destination. An
-# existing image is so replaced, as a refresh needs. A copy of a file onto itself fails before the rm, as cp's does:
-# the rm would delete the source and the redirect make it again, empty. The
-# rewrite is built from these words, so the cp is the command's only segment and its first word is `cp` itself (no
-# wrapper, no NAME=value). Codex drops the rewrite, so for Codex the end of the hook copies each pair with img_put,
-# within the run's sandbox, and refuses the cp, saying the copy is done. Any other shape returns 1 and is judged as any
-# cp is. $@ = cp's words after `cp`; reads SH_SEGS, SEG (the raw segment), WORDS (its words) and INPUT; sets CMD, IMG_COPY,
-# IMG_PAIRS (source and destination words, in turn) and IMG_DIR (the command's folder).
-IMG_RE='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$'
-IMG_GLOB_RE='^(~/)?([A-Za-z0-9._/+@,:=-]+/)?[A-Za-z0-9._+@,:=-]*\*\.(png|jpg|jpeg|gif|webp)$'
+# image_copy: a plain cp of image files (#3040) passes into any folder, and a plain cp of vendored static assets or
+# license files (#3716) passes into an existing physically resolved vendor/ folder (outside .git and .codex), as the
+# Edit tool writes no binary files. An allowlist: the only options are -t/--target-directory; each source is an
+# allowlisted plain name or an unquoted single-extension glob (`[<plain folder>/][<plain name start>]*.<ext>`, #3192)
+# that the hook expands in the command's folder, each match such a word and at least one; the target is an existing
+# folder or (with one source and no -t) one allowlisted file name, and a missing folder sets IMG_WHY, which the refusal
+# shows. A plain cp would write through a symlink or a hard link at the destination onto the code it shares, and a check
+# here cannot bind the file cp opens later. So CMD becomes, for each source S and its destination D, a safe unlink and
+# O_EXCL write (`test -f S && <S is not D> && rm -f -- D && ( set -C && cat -- S > D )`, and for vendor copies inside a
+# subshell that opens S on fd 3, enters D's parent with `cd -P`, and re-checks `pwd -P` is still a vendor/ folder
+# outside .git and .codex before unlinking D), which every later rule reads and the end of the hook runs (updatedInput).
+# rm unlinks a link at D, never what it leads to; the shell's noclobber creates D with O_EXCL and never truncates a
+# regular file, so a link made after the rm fails the copy. Only rm, cat and the shell, as macOS's cp has no
+# --remove-destination. An existing file is so replaced, as a refresh needs. A copy of a file onto itself fails before
+# the rm, as cp's does: the rm would delete the source and the redirect make it again, empty. The rewrite is built from
+# these words, so the cp is the command's only segment and its first word is `cp` itself (no wrapper, no NAME=value).
+# Codex drops the rewrite, so for Codex the end of the hook copies each pair with img_put, within the run's sandbox (and
+# enforcing vendor/ after cd -P for vendor copies), and refuses the cp, saying the copy is done. Any other shape returns
+# 1 and is judged as any cp is. $@ = cp's words after `cp`; reads SH_SEGS, SEG (the raw segment), WORDS (its words) and
+# INPUT; sets CMD, IMG_COPY, IMG_VENDOR, IMG_PAIRS (source and destination words, in turn) and IMG_DIR.
+IMG_EXT='png|jpg|jpeg|gif|webp'
+IMG_RE="^(~/)?[A-Za-z0-9._/+@,:=-]+\.($IMG_EXT)$"
+IMG_GLOB_RE="^(~/)?([A-Za-z0-9._/+@,:=-]+/)?[A-Za-z0-9._+@,:=-]*\*\.($IMG_EXT)$"
+VENDOR_EXT="$IMG_EXT|wasm|js|mjs|cjs|css|map|woff|woff2|ttf|otf|svg|ico|txt"
+VENDOR_LIC='(LICENSE|LICENCE|NOTICE|COPYING)(\.[A-Za-z0-9_+@,:=-]([A-Za-z0-9._+@,:=-]*[A-Za-z0-9_+@,:=-])?)?'
+VENDOR_RE="^(~/)?([A-Za-z0-9._/+@,:=-]+\.($VENDOR_EXT)|([A-Za-z0-9._/+@,:=-]+/)?$VENDOR_LIC)$"
+VENDOR_GLOB_RE="^(~/)?([A-Za-z0-9._/+@,:=-]+/)?[A-Za-z0-9._+@,:=-]*\*\.($VENDOR_EXT)$"
+is_vendor_blocked_ext() {
+  case "${1,,}" in *.json|*.sh|*.bash|*.py|*.ts|*.tsx|*.lock|*.yaml|*.yml|*.toml) return 0 ;; esac
+  return 1
+}
+is_vendor_file() {
+  [[ $1 =~ $VENDOR_RE ]] && ! is_vendor_blocked_ext "$1"
+}
+is_vendor_dir() {
+  case "${1%/}" in
+    */.git|*/.git/*|*/.codex|*/.codex/*) return 1 ;;
+    */vendor|*/vendor/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+img_cwd() {
+  local d w
+  d=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); [ -n "$d" ] || d=$PWD
+  if [ "${AGENT_KIND-}" = codex ]; then
+    w=$(jq -r '.tool_input.workdir // empty | strings' <<<"$INPUT" 2>/dev/null)
+    case "$w" in '') ;; /*) d=$w ;; *) d=$d/$w ;; esac
+  fi
+  [ -d "$d" ] && printf '%s\n' "$d"
+}
+vendor_missing_dir() {
+  local raw=$1 anc=$2 tail=''
+  [[ "/$raw/" != */../* ]] || return 1
+  while [[ $anc == */ && $anc != / ]]; do anc=${anc%/}; done
+  while [ ! -d "$anc" ] && [ ! -L "$anc" ] && [[ $anc == */* ]]; do
+    tail=/${anc##*/}$tail
+    anc=${anc%/*}
+    [ -n "$anc" ] || anc=/
+  done
+  [ -d "$anc" ] || return 1
+  anc=$(cd -P -- "$anc" 2>/dev/null && pwd -P) || return 1
+  is_vendor_dir "${anc%/}$tail"
+}
+vendor_hint_src() {
+  local b=${1##*/}
+  ! is_vendor_blocked_ext "$1" && [[ $1 =~ \.($VENDOR_EXT)$ || $b =~ ^$VENDOR_LIC$ ]]
+}
+vendor_hint_dst() {
+  local d=$1 cwd p pd
+  cwd=$(img_cwd) || return 1
+  p=$d
+  case "$p" in \~/*) p=$HOME/${p#\~/} ;; /*) ;; *) p=$cwd/$p ;; esac
+  if [ -d "$p" ]; then
+    p=$(cd -P -- "$p" 2>/dev/null && pwd -P) && is_vendor_dir "$p"
+  elif [ -e "$p" ] || [ -L "$p" ]; then
+    pd=${p%/*}; [ -n "$pd" ] || pd=/
+    [ -d "$pd" ] && pd=$(cd -P -- "$pd" 2>/dev/null && pwd -P) && is_vendor_dir "$pd"
+  else
+    vendor_missing_dir "$d" "$p"
+  fi
+}
 image_copy() {
-  local IMG=$IMG_RE W DIR=$DIR OPS=("${OPS[@]}") P N=0 SRC=() M=()
+  local W DIR=$DIR OPS=("${OPS[@]}") P N=0 SRC=() M=() MODE=img DEST_DIR='' REAL_DIR='' DISP=''
   [ "$PLAIN_COPY" = 1 ] && [ "$SKIP" = 0 ] || return 1
   IMG_WHY=''
   [ "${WORDS[0]-}" = cp ] && [ ${#WORDS[@]} = $(($# + 1)) ] || return 1
@@ -314,47 +376,83 @@ image_copy() {
   [ "$N" = 1 ] || return 1
   if [ "$HAS_T" = 0 ]; then [ ${#OPS[@]} -ge 2 ] || return 1; DIR=${OPS[-1]}; unset 'OPS[-1]'; fi
   [ ${#OPS[@]} -ge 1 ] && [[ $DIR =~ ^(~/)?[A-Za-z0-9._/+@,:=-]+$ ]] || return 1
-  for W in "${OPS[@]}"; do [[ $W =~ $IMG || $W =~ $IMG_GLOB_RE ]] || return 1; done
-  # The command's own folder: the payload's cwd (else this hook's), and for Codex its tool_input.workdir from there.
-  IMG_DIR=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); [ -n "$IMG_DIR" ] || IMG_DIR=$PWD
-  if [ "${AGENT_KIND-}" = codex ]; then
-    W=$(jq -r '.tool_input.workdir // empty | strings' <<<"$INPUT" 2>/dev/null)
-    case "$W" in '') ;; /*) IMG_DIR=$W ;; *) IMG_DIR=$IMG_DIR/$W ;; esac
-  fi
-  [ -d "$IMG_DIR" ] || return 1
+  for W in "${OPS[@]}"; do
+    if [[ $W =~ $IMG_RE || $W =~ $IMG_GLOB_RE ]]; then :
+    elif is_vendor_file "$W" || [[ $W =~ $VENDOR_GLOB_RE ]]; then MODE=vendor
+    else return 1; fi
+  done
+  IMG_DIR=$(img_cwd) || return 1
   # A glob's matches take its place, as the shell would put them; a glob with no match, or a match that is no plain
-  # image word (a space, a quote), refuses the whole cp. The words are read with quotes removed, so a glob counts only
+  # asset word (a space, a quote), refuses the whole cp. The words are read with quotes removed, so a glob counts only
   # when the segment's raw text has no quote or backslash: the shell copies `'out/*.png'` or `out/\*.png` as one name.
   for W in "${OPS[@]}"; do
-    if [[ $W =~ $IMG_GLOB_RE ]]; then
+    if [[ $W =~ $VENDOR_GLOB_RE ]]; then
       case "${SEG:1}" in *[\'\"\\]*) return 1 ;; esac
       mapfile -d '' -t M < <(img_glob "$W" "$IMG_DIR")
       [ ${#M[@]} -ge 1 ] || return 1
       SRC+=("${M[@]}")
     else SRC+=("$W"); fi
   done
-  for W in "${SRC[@]}"; do [[ $W =~ $IMG ]] || return 1; done
+  for W in "${SRC[@]}"; do
+    if [ "$MODE" = img ]; then [[ $W =~ $IMG_RE ]] || return 1
+    else is_vendor_file "$W" || return 1; fi
+  done
   OPS=("${SRC[@]}")
   P=$DIR
   case "$P" in \~/*) P=$HOME/${P#\~/} ;; /*) ;; *) P=$IMG_DIR/$P ;; esac
-  if ! [ -d "$P" ] && ! { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]]; }; then
-    # Only a word that names a folder (a trailing slash, -t, or no image name): `cp a.png b.png x.png` is no folder.
-    [ -e "$P" ] || ! { [[ $DIR == */ ]] || [ "$HAS_T" = 1 ] || ! [[ $DIR =~ $IMG ]]; } \
-      || IMG_WHY="make the folder first: mkdir -p ${DIR%/}, in a call of its own, then run the cp again"
-    return 1
+  if [ "$MODE" = img ] && ! [ -d "$P" ] && [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && ! [[ $DIR =~ $IMG_RE ]] && is_vendor_file "$DIR"; then
+    MODE=vendor
+  fi
+  if [ "$MODE" = img ]; then
+    if ! [ -d "$P" ] && ! { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG_RE ]]; }; then
+      # Only a word that names a folder (a trailing slash, -t, or no image name): `cp a.png b.png x.png` is no folder.
+      [ -e "$P" ] || [ -L "$P" ] || ! { [[ $DIR == */ ]] || [ "$HAS_T" = 1 ] || ! [[ $DIR =~ $IMG_RE ]]; } \
+        || IMG_WHY="make the folder first: mkdir -p ${DIR%/}, in a call of its own, then run the cp again"
+      return 1
+    fi
+  else
+    if [ -d "$P" ]; then
+      DEST_DIR=$P
+    elif [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && is_vendor_file "$DIR"; then
+      DEST_DIR=${P%/*}; [ -n "$DEST_DIR" ] || DEST_DIR=/
+      if ! [ -d "$DEST_DIR" ]; then
+        DISP=${DIR%/*}; while [[ $DISP == */ && $DISP != / ]]; do DISP=${DISP%/}; done
+        [ -e "$DEST_DIR" ] || [ -L "$DEST_DIR" ] || ! [[ $DIR == */* ]] || ! vendor_missing_dir "$DISP" "$DEST_DIR" \
+          || IMG_WHY="make the folder first: mkdir -p $DISP, in a call of its own, then run the cp again"
+        return 1
+      fi
+    else
+      if ! [ -e "$P" ] && ! [ -L "$P" ] && { [[ $DIR == */ ]] || [ "$HAS_T" = 1 ] || [[ ${DIR##*/} != *.* ]]; } && vendor_missing_dir "$DIR" "$P"; then
+        DISP=$DIR; while [[ $DISP == */ && $DISP != / ]]; do DISP=${DISP%/}; done
+        IMG_WHY="make the folder first: mkdir -p $DISP, in a call of its own, then run the cp again"
+      fi
+      return 1
+    fi
+    REAL_DIR=$(cd -P -- "$DEST_DIR" 2>/dev/null && pwd -P) || return 1
+    is_vendor_dir "$REAL_DIR" || return 1
   fi
   [ -d "$P" ] && DIR=${DIR%/}/ # each source then goes to <folder>/<its name>
-  local NEW=''
+  local NEW='' D_DIR='' D_NAME=''
   IMG_PAIRS=()
+  IMG_VENDOR=0; [ "$MODE" = vendor ] && IMG_VENDOR=1
   for W in "${OPS[@]}"; do
     P=$DIR; [[ $P == */ ]] && P+=${W##*/}
-    NEW+="${NEW:+ && }test -f $W && { ! test $W -ef $P || { echo 'cp: $W and $P are the same file' >&2; false; }; }"
-    NEW+=" && rm -f -- $P && ( set -C && cat -- $W > $P )"
+    if [ "$IMG_VENDOR" = 1 ]; then
+      if [[ $P == */* ]]; then D_DIR=${P%/*}/; else D_DIR=.; fi
+      D_NAME=${P##*/}
+      NEW+="${NEW:+ && }( test -f $W && { ! test $W -ef $P || { echo 'cp: $W and $P are the same file' >&2; false; }; }"
+      NEW+=" && exec 3< $W && cd -P -- $D_DIR"
+      NEW+=" && case \"\$(pwd -P)\" in */.git|*/.git/*|*/.codex|*/.codex/*) echo 'cp: $P is outside a vendor/ folder' >&2; false ;; */vendor|*/vendor/*) : ;; *) echo 'cp: $P is outside a vendor/ folder' >&2; false ;; esac"
+      NEW+=" && rm -f -- $D_NAME && ( set -C && cat <&3 > $D_NAME ) )"
+    else
+      NEW+="${NEW:+ && }test -f $W && { ! test $W -ef $P || { echo 'cp: $W and $P are the same file' >&2; false; }; }"
+      NEW+=" && rm -f -- $P && ( set -C && cat -- $W > $P )"
+    fi
     IMG_PAIRS+=("$W" "$P")
   done
   CMD=$NEW IMG_COPY=1
 }
-# img_glob: $1 = a source word of IMG_GLOB_RE's shape, $2 = the command's folder. Prints each match there, NUL-ended,
+# img_glob: $1 = a source word of IMG_GLOB_RE or VENDOR_GLOB_RE's shape, $2 = the command's folder. Prints each match there, NUL-ended,
 # as the word names it (`~/` kept), in the shell's order; a dot file is no match, as for the shell.
 img_glob() {
   ( B=$1 IFS=''
@@ -366,10 +464,11 @@ img_glob() {
       printf '%s\0' "$F"
     done )
 }
-# img_put: Codex's image copy, made by the hook (see the end of the hook). $1 = the command's folder, $2 = the real
-# folders the write must stay in, one a line ('' = any), $3 = the source word, $4 = the destination word. The source is opened
-# first; the shell then enters the destination's folder with links resolved (cd -P), checks that real folder, and
-# writes by name there, so no link swapped in on the path later moves the write. rm, set -C and cat as in image_copy.
+# img_put: Codex's image/vendor copy, made by the hook (see the end of the hook). $1 = the command's folder, $2 = the
+# real folders the write must stay in, one a line ('' = any), $3 = the source word, $4 = the destination word, $5 = 1
+# when the destination must stay inside a vendor/ folder. The source is opened first; the shell then enters the
+# destination's folder with links resolved (cd -P), checks that real folder, and writes by name there, so no link
+# swapped in on the path later moves the write. rm, set -C and cat as in image_copy.
 img_put() {
   ( S=$3 D=$4
     case "$S" in \~/*) S=$HOME/${S#\~/} ;; esac
@@ -386,6 +485,9 @@ img_put() {
       while IFS= read -r R; do case "$H/" in "${R%/}"/*) IN=1 ;; esac; done <<<"$2"
       [ "$IN" = 1 ] || { echo "cp: $4 is outside the folders this Codex run may write: ${2//$'\n'/, }"; exit 1; }
       case "$H/" in */.git/*|*/.codex/*) echo "cp: $4 is in a folder Codex's sandbox keeps read-only"; exit 1 ;; esac
+    fi
+    if [ "${5:-0}" = 1 ]; then
+      is_vendor_dir "$H" || { echo "cp: $4 is outside a vendor/ folder"; exit 1; }
     fi
     rm -f -- "$N" && ( set -C && cat <&3 > "$N" )
   )
@@ -664,13 +766,22 @@ for i in "${!SH_SEGS[@]}"; do
     done
     IMG_WHY='' IMG_HINT=''
     [ "$HEAD" = cp ] && image_copy "$@" && continue
-    # #3192: a refused cp or mv of image files names the one shape that passes, so the session need not try others.
+    # #3192, #3716: a refused cp or mv of image or vendor files names the one shape that passes, so the session need not try others.
     if [ "$HEAD" = cp ] || [ "$HEAD" = mv ]; then
-      IMG_SRC=() # the sources: each operand with -t, else all but the last
-      if [ -n "$DIR" ]; then IMG_SRC=("${OPS[@]}"); elif [ ${#OPS[@]} -ge 2 ]; then IMG_SRC=("${OPS[@]:0:${#OPS[@]}-1}"); fi
-      [ ${#IMG_SRC[@]} -ge 1 ] && IMG_HINT="Image files: a plain \`cp <image>... <folder>/\` passes, with cp alone in the command, no option but -t, each source an image name with no space or quote or a glob such as out/page-*.png, into a folder that exists${IMG_WHY:+: $IMG_WHY}"
-      # Any source whose name ends as an image's does (a space in it too) gets the hint; one other source clears it.
-      for W in "${IMG_SRC[@]}"; do [[ $W =~ \.(png|jpg|jpeg|gif|webp)$ ]] || IMG_HINT=''; done
+      IMG_SRC=() IMG_DST='' # the sources: each operand with -t, else all but the last
+      if [ -n "$DIR" ]; then IMG_SRC=("${OPS[@]}") IMG_DST=$DIR; elif [ ${#OPS[@]} -ge 2 ]; then IMG_SRC=("${OPS[@]:0:${#OPS[@]}-1}") IMG_DST=${OPS[-1]}; fi
+      if [ ${#IMG_SRC[@]} -ge 1 ]; then
+        IMG_ALL=1 VENDOR_ALL=1
+        for W in "${IMG_SRC[@]}"; do
+          [[ $W =~ \.($IMG_EXT)$ ]] || IMG_ALL=0
+          vendor_hint_src "$W" || VENDOR_ALL=0
+        done
+        if [ "$IMG_ALL" = 1 ]; then
+          IMG_HINT="Image files: a plain \`cp <image>... <folder>/\` passes, with cp alone in the command, no option but -t, each source an image name with no space or quote or a glob such as out/page-*.png, into a folder that exists${IMG_WHY:+: $IMG_WHY}"
+        elif [ "$VENDOR_ALL" = 1 ] && [ -n "$IMG_DST" ] && { [ -n "$IMG_WHY" ] || vendor_hint_dst "$IMG_DST"; }; then
+          IMG_HINT="Vendor assets: a plain \`cp <asset>... <vendor-folder>/\` passes, with cp alone in the command, no option but -t, each source an allowlisted asset or license name with no space or quote or a single-extension glob such as pkg/*.wasm, into an existing vendor/ folder${IMG_WHY:+: $IMG_WHY}"
+        fi
+      fi
     fi
     if [ "$HEAD" != tee ]; then
       if [ -n "$DIR" ]; then OPS=("$DIR"); elif [ ${#OPS[@]} -ge 2 ]; then OPS=("${OPS[-1]}"); else OPS=(); fi
@@ -783,20 +894,20 @@ if [ -n "$IMG_COPY" ] && [ "${AGENT_KIND-}" = codex ]; then
     danger-full-access) ;;
     workspace-write) IMG_ROOT=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null)
       [ -n "$IMG_ROOT" ] && IMG_ROOT=$(cd -P -- "$IMG_ROOT" 2>/dev/null && pwd -P) && [ -n "$IMG_ROOT" ] || {
-        echo "BLOCKED: the call carries no folder this Codex run may write, so the hook copied no image.
+        echo "BLOCKED: the call carries no folder this Codex run may write, so the hook copied no files.
 Instead: stop and report this: the Codex hook dispatcher sent no usable cwd." >&2; exit 2; }
       while IFS= read -r IMG_L; do
         [ -n "$IMG_L" ] || continue
-        [[ $IMG_L == /* ]] || { echo "BLOCKED: CONVEYOR_CODEX_ROOTS has the line '$IMG_L', not an absolute folder, so the hook copied no image.
+        [[ $IMG_L == /* ]] || { echo "BLOCKED: CONVEYOR_CODEX_ROOTS has the line '$IMG_L', not an absolute folder, so the hook copied no files.
 Instead: stop and report this: the Codex hook dispatcher sent a writable folder it may not." >&2; exit 2; }
         IMG_L=$(cd -P -- "$IMG_L" 2>/dev/null && pwd -P) && IMG_ROOT+=$'\n'$IMG_L
       done <<<"${CONVEYOR_CODEX_ROOTS-}" ;;
-    *) echo "BLOCKED: this Codex run's sandbox is '${CONVEYOR_CODEX_SANDBOX-}', not one that may write files, so the hook copied no image.
-Instead: leave the images as they are: this run may not change files." >&2; exit 2 ;;
+    *) echo "BLOCKED: this Codex run's sandbox is '${CONVEYOR_CODEX_SANDBOX-}', not one that may write files, so the hook copied no files.
+Instead: leave the files as they are: this run may not change files." >&2; exit 2 ;;
   esac
   IMG_ERR='' IMG_RC=0
   for ((K = 0; K < ${#IMG_PAIRS[@]}; K += 2)); do
-    IMG_ERR=$(img_put "$IMG_DIR" "$IMG_ROOT" "${IMG_PAIRS[K]}" "${IMG_PAIRS[K + 1]}" 2>&1) || { IMG_RC=1; break; }
+    IMG_ERR=$(img_put "$IMG_DIR" "$IMG_ROOT" "${IMG_PAIRS[K]}" "${IMG_PAIRS[K + 1]}" "$IMG_VENDOR" 2>&1) || { IMG_RC=1; break; }
   done
   if [ "$IMG_RC" = 0 ]; then
     IMG_COPY=$(printf '%s -> %s, ' "${IMG_PAIRS[@]}")

@@ -471,7 +471,18 @@ exist yet, make it first with `mkdir -p` in a call of its own. The guard refuses
 another command and a copy with another option, and its message names the form that passes. The copy replaces an
 existing image or a link at the target and does not write through a link. In a Codex session, the guard makes the copy
 itself inside the folders that the Codex sandbox may write, then refuses the `cp` and tells the session that the copy
-is done. A Codex sandbox that may not write copies nothing. A `node --test` call with no heap flag runs with
+is done. A Codex sandbox that may not write copies nothing.
+
+A session can also copy vendored static assets into an existing `vendor/` folder with a plain
+`cp <asset>... <vendor-folder>/`. The same single-command, option, symlink, and Codex sandbox rules apply. Each source
+is an allowlisted asset (`.wasm`, `.js`, `.mjs`, `.cjs`, `.css`, `.map`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.svg`,
+`.ico`, `.txt`, or an image extension), a single-extension glob of one of those such as `pkg/*.wasm`, or an exact
+`LICENSE`, `LICENCE`, `NOTICE`, or `COPYING` file (with or without a safe suffix). The target resolves physically to a
+`vendor/` folder outside `.git` and `.codex`, or to one allowlisted file inside that folder. The guard refuses config
+and code formats such as `.json`, `.sh`, `.bash`, `.py`, `.ts`, and `.tsx`, copies outside `vendor/`, and `..` or
+symlink escapes out of `vendor/`.
+
+A `node --test` call with no heap flag runs with
 `--max-old-space-size=4096`
 added, when it is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped
 call in other cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
