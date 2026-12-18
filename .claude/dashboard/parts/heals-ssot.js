@@ -45,7 +45,6 @@
     max_batches: 'wave limit reached',
     max_batches_and_max_bytes: 'wave and dossier byte limits reached',
   };
-  const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
 
   // ---- pure data helpers (exported for dashboard-logic.heals-ssot.test.mjs) ----
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -352,7 +351,7 @@
       .then((res) => res.text().then((t) => {
         const raw = String(t).trim();
         return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
-      }), () => ({ ok: false, status: 0, raw: '', text: NO_ANSWER }));
+      }), () => ({ ok: false, status: 0, raw: '', text: window.DASH_APP.NO_ANSWER }));
   }
 
   function parseRef(raw) {

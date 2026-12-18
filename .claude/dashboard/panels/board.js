@@ -272,7 +272,7 @@
       tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
       if (done && here) done(ms);
       return true;
-    })).then(free, () => { tell(`${notDone()}the build machine did not answer. Make sure that it is on. Then try again.`); return free(false); });
+    })).then(free, () => { tell(`${notDone()}${window.DASH_APP.NO_ANSWER}.`); return free(false); });
   }
   // An ok answer of send(): the control record it brought, if any, stands here (here: its project is on screen) or is
   // kept for its project. Returns when the page's host had the answer (X-Answered-At: its clock, in whole seconds

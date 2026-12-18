@@ -24,7 +24,7 @@
       if (!repo) return;
       ctx.post('control', { action: 'pattern-scan', args: ['--source', 'selfheals'], repo })
         .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-          () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+          () => ({ ok: false, said: window.DASH_APP.NO_ANSWER }))
         .then((a) => {
           if (!a.ok) { S.note = `Not started: ${ctx.refusal(a.said)}`; ctx.redraw(); return; }
           ctx.params({ repo });

@@ -300,7 +300,7 @@
     return (olderRest = window.DASH_APP.joined(live, hist, key));
   };
   const answer = (r) => r.text().then((t) => ({ ok: r.ok, said: String(t).trim() || `the build machine answered ${r.status}` }));
-  const noAnswer = () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' });
+  const noAnswer = () => ({ ok: false, said: window.DASH_APP.NO_ANSWER });
   window.DASH_APP.panel({
     id: 'declined',
     title: 'Declined findings',

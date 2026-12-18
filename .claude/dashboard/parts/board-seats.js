@@ -251,7 +251,7 @@
       try { x = JSON.parse(said); } catch { x = null; }
       const ok = r.ok && x && typeof x === 'object' && SEATS.every(([k]) => x[k] && typeof x[k].model === 'string' && typeof x[k].why === 'string');
       keep(ok ? { data: x } : { error: r.ok ? 'the judge gave no settings that the Board can read' : (said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`) });
-    })).catch(() => { keep({ error: 'the build machine did not answer. Make sure that it is on. Then try again' }); })
+    })).catch(() => { keep({ error: window.DASH_APP.NO_ANSWER }); })
       .then(() => { if (S.picks.has(key)) drawn(); });
   }
   // key: the pick's (seatKey).

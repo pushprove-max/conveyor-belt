@@ -17,7 +17,6 @@
   // to the reload guard (parts/app-feed.js), not the one the owner typed in before.
   const opens = new Map();
   let opened = 0;
-  const NO_ANSWER = 'the build machine did not answer. Make sure that it is on. Then try again';
   // The text as the server saves it: line ends made \n, with one at its end.
   const asSaved = (t) => { const s = String(t).replace(/\r\n?/g, '\n'); return s.endsWith('\n') ? s : `${s}\n`; };
   const fill = (ctx, el, s) => ctx.text.fill(el, s, null, new Set(), 'notes');
@@ -32,7 +31,7 @@
         read.set(key, ok ? { state: 'read', text: j.text } : { state: 'failed', said: 'the Board gave no notes' });
         if (ok && open) { edits.set(`${repo} ${v}`, j.text); opens.set(`${repo} ${v}`, String(opened += 1)); }
       },
-      (e) => read.set(key, { state: 'failed', said: (e && e.message) || NO_ANSWER }))
+      (e) => read.set(key, { state: 'failed', said: (e && e.message) || window.DASH_APP.NO_ANSWER }))
       .then(() => ctx.redraw());
   }
 
@@ -47,7 +46,7 @@
         edits.delete(at); modes.delete(at);
         saves.set(at, { state: 'saved', findings: (Array.isArray(j.findings) ? j.findings : []).map(String), checked: j.checked !== false, text: kept.text });
       }) : r.text().then((t) => saves.set(at, { state: 'refused', said: String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}` }))),
-      () => saves.set(at, { state: 'refused', said: NO_ANSWER }))
+      () => saves.set(at, { state: 'refused', said: window.DASH_APP.NO_ANSWER }))
       .catch(() => saves.set(at, { state: 'refused', said: 'the Board could not read the answer. Open the notes again to see what is saved' }))
       .then(() => ctx.redraw());
   }
