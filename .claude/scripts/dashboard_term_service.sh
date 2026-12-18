@@ -296,7 +296,9 @@ set-option -g status off
 set-option -g mouse off
 set-option -g history-limit 10000
 set-option -s escape-time 10
-set-option -s set-clipboard off
+# Allow plain app-originated OSC 52 writes inside panes; ct-term.js ignores browser clipboard ? queries.
+# Tradeoff: tmux's 'on' answers ? locally from tmux's own top paste buffer ('external' drops plain OSC 52 writes).
+set-option -s set-clipboard on
 set-option -g prefix None
 unbind-key C-b
 set-option -g default-terminal "$default_term"

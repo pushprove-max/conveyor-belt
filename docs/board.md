@@ -104,6 +104,9 @@ already runs in another terminal, the page displays a notice with takeover instr
 - Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
 - `Ctrl`-click (or `Cmd`-click on macOS) opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Links
   with `javascript:`, `data:` or other schemes are ignored.
+- Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
+  ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
+  tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
   keys and **Paste**.

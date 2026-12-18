@@ -323,7 +323,9 @@ case_config_terminfo_and_probes() {
   check_has "$cfg_ok" 'set-option -g mouse off' "config mouse off"
   check_has "$cfg_ok" 'set-option -g history-limit 10000' "config history-limit 10000"
   check_has "$cfg_ok" 'set-option -s escape-time 10' "config escape-time 10"
-  check_has "$cfg_ok" 'set-option -s set-clipboard off' "config set-clipboard off"
+  # set-clipboard on lets plain app-originated OSC 52 writes work; ct-term.js ignores browser ? queries,
+  # while tmux answers ? locally from its own top paste buffer.
+  check_has "$cfg_ok" 'set-option -s set-clipboard on' "config set-clipboard on"
   check_has "$cfg_ok" 'set-option -g prefix None' "config prefix None"
   check_has "$cfg_ok" 'unbind-key C-b' "config unbind-key C-b"
   check_has "$cfg_ok" 'set-option -g default-terminal "tmux-256color"' "config default-terminal tmux-256color"
@@ -448,7 +450,7 @@ case_real_tmux_lifecycle() {
   check_has "$opts_s" 'exit-empty off' "live tmux exit-empty off"
   check_has "$opts_s" 'exit-unattached off' "live tmux exit-unattached off"
   check_has "$opts_s" 'escape-time 10' "live tmux escape-time 10"
-  check_has "$opts_s" 'set-clipboard off' "live tmux set-clipboard off"
+  check_has "$opts_s" 'set-clipboard on' "live tmux set-clipboard on"
   check_has "$opts_g" 'status off' "live tmux status off"
   check_has "$opts_g" 'mouse off' "live tmux mouse off"
   check_has "$opts_g" 'history-limit 10000' "live tmux history-limit 10000"

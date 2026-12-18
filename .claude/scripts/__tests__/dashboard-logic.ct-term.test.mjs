@@ -21,6 +21,13 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
 
   const focusCalls = [];
   const openCalls = [];
+  const clipboardWrites = [];
+  let clipboardReads = 0;
+  let clipboardImpl = {
+    writeText(text) { clipboardWrites.push(text); return Promise.resolve(); },
+    readText() { clipboardReads += 1; return Promise.resolve('SECRET'); },
+  };
+  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, get: () => clipboardImpl });
   window.open = (url, target, features) => {
     openCalls.push({ url, target, features });
     return null;
@@ -154,7 +161,9 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
 
   return {
     dom, window, doc, host, CT: window.CT_TERM, ghostty, terms, fits,
-    loadCalls, focusCalls, openCalls, canceledFrames, makeAdapter, setVisibility,
+    loadCalls, focusCalls, openCalls, clipboardWrites, canceledFrames, makeAdapter, setVisibility,
+    getClipboardReads: () => clipboardReads,
+    setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
 }
@@ -593,6 +602,68 @@ test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames,
     assert.equal(env.fits[0].disposed, true);
     assert.equal(staleDone, 0);
     assert.equal(adapter.write(new Uint8Array(8)), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3732, D3): OSC 52 copy sequences fail to write clipboard text (including tmux empty selection,
+// ST terminators, UTF-8 text, and sequences split across 16 KiB chunks or writes), leak browser clipboard via '?' read queries,
+// accept oversized/non-clipboard/invalid payloads, or crash when navigator.clipboard is missing or denies writes.
+test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read queries and invalid sequences', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    term.syncWrite = true;
+    const inputs = [];
+    const replies = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    adapter.onTermReply((d) => replies.push(d));
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+    // Valid BEL, ST with empty selection (tmux set-buffer -w), pc selection, and UTF-8 containing 0x9c/0x9d bytes.
+    const utf8Text = 'café “quote”';
+    adapter.write(`${ESC}]52;c;${b64('hello')}\x07`);
+    adapter.write(`${ESC}]52;;${b64('from-tmux')}${ESC}\\`);
+    adapter.write(`${ESC}]52;pc;${b64('both')}\x07`);
+    adapter.write(`prefix “x” ${ESC}]52;c;${b64(utf8Text)}\x07 suffix`);
+
+    // Split across separate write() calls (including ESC/] and ESC/\ boundaries) and across 16 KiB chunks.
+    const big = 'A'.repeat(env.CT.MAX_OSC52_BYTES);
+    adapter.write(ESC);
+    adapter.write(`]52;c;${b64('split-start')}${ESC}`);
+    adapter.write('\\');
+    adapter.write(`${ESC}]52;c;${b64(big)}\x07`);
+
+    // Ignored: '?' read queries, empty payload, non-c selections, invalid base64/UTF-8, oversized, and CAN-aborted.
+    const overBig = 'B'.repeat(env.CT.MAX_OSC52_BYTES + 1);
+    const badUtf8 = Buffer.from([0xff, 0xfe]).toString('base64');
+    adapter.write(`${ESC}]52;c;?\x07`);
+    adapter.write(`${ESC}]52;;?${ESC}\\`);
+    adapter.write(`${ESC}]52;c;\x07`);
+    adapter.write(`${ESC}]52;p;${b64('primary')}\x07`);
+    adapter.write(`${ESC}]52;s;${b64('select')}\x07`);
+    adapter.write(`${ESC}]52;0;${b64('cut0')}\x07`);
+    adapter.write(`${ESC}]52;c;not!base64\x07`);
+    adapter.write(`${ESC}]52;c;abc\x07`);
+    adapter.write(`${ESC}]52;c;${badUtf8}\x07`);
+    adapter.write(`${ESC}]52;c;${b64(overBig)}\x07`);
+    adapter.write(`${ESC}]52;c;${b64('aborted')}\x18${ESC}]52;c;${b64('after-abort')}\x07`);
+
+    assert.deepEqual(env.clipboardWrites, ['hello', 'from-tmux', 'both', utf8Text, 'split-start', big, 'after-abort']);
+    assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
+    assert.deepEqual(inputs, [], 'OSC 52 must never emit user input');
+    assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
+
+    // Missing or rejecting clipboard must not throw or stall terminal writes.
+    env.setClipboard(undefined);
+    assert.equal(adapter.write(`${ESC}]52;c;${b64('no-clip')}\x07`), true);
+    env.setClipboard({ writeText: () => Promise.reject(new Error('denied')) });
+    assert.equal(adapter.write(`${ESC}]52;c;${b64('denied')}\x07`), true);
+    await new Promise((r) => setImmediate(r));
+    adapter.dispose();
   } finally {
     env.cleanup();
   }
