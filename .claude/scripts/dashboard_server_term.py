@@ -17,6 +17,7 @@ TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
+TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 MAX_TERM_SESSIONS = 8     # hard cap on concurrent tmux sessions on the conveyor-term socket
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
@@ -402,14 +403,15 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket}]: requires own_page() and authed(); audits every action and
-        refusal."""
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy}]: requires own_page() and authed(); audits every action
+        and refusal."""
         action = {
             '/api/terms': 'term-create',
             '/api/terms/kill': 'term-kill',
             '/api/terms/unlock': 'term-unlock',
             '/api/terms/lock': 'term-lock',
             '/api/terms/ticket': 'term-ticket',
+            '/api/terms/policy': 'term-policy',
         }.get(path, 'term-post')
         if not self.own_page():
             self._term_audit(action, '-', result='refused', status=403, reason='own-page')
@@ -429,6 +431,8 @@ class Terms:
             return self.terms_lock(user)
         if path == '/api/terms/ticket':
             return self.terms_ticket(user)
+        if path == '/api/terms/policy':
+            return self.terms_policy(user, store)
         self._term_audit(action, user, result='refused', status=404, reason='not-found')
         return self.send_error(404)
 
@@ -592,3 +596,60 @@ class Terms:
             'expiresIn': issued['expiresIn'],
             'expiresAt': issued['expiresAt'],
         }, {'Cache-Control': 'no-store'})
+
+    def terms_policy(self, user, store):
+        """POST /api/terms/policy {mode, owner?, origin?, code?}: update terminal policy atomically as an admin."""
+        g = globals()
+        body = self._term_read_json(TERM_POLICY_BODY, 'term-policy', user)
+        if body is None:
+            return None
+        mode = body.get('mode')
+        keys = set(body)
+        if mode == 'off':
+            shape_ok = keys == {'mode'}
+        elif mode == 'local':
+            shape_ok = {'mode'} <= keys <= {'mode', 'owner', 'origin'}
+        elif mode == 'admin-mfa':
+            shape_ok = {'mode', 'origin', 'code'} <= keys <= {'mode', 'owner', 'origin', 'code'}
+        else:
+            shape_ok = False
+        if (not shape_ok or not all(isinstance(body[k], str) for k in body)
+                or ('owner' in body and not g['USER'].fullmatch(body['owner']))):
+            self._term_audit('term-policy', user, result='refused', status=400, reason='bad-body')
+            return self.send_error(400)
+        try:
+            res = g['term_set_policy'](
+                mode,
+                cookies=self.headers.get('Cookie', ''),
+                peer_ip=self.client_address[0],
+                host=self.headers.get('Host', ''),
+                server_port=self.server.server_address[1],
+                is_this_device=self.this_device(store),
+                owner=body.get('owner'),
+                origin=body.get('origin'),
+                code=body.get('code'),
+                store=store,
+            )
+        except g['Refused'] as e:
+            self._term_audit('term-policy', user, body.get('owner') or '-', result='refused',
+                             status=e.code, reason=_term_refusal_reason(e), mode=mode)
+            return self.reply(e.code, str(e))
+        except OSError:
+            self._term_audit('term-policy', user, body.get('owner') or '-', result='refused',
+                             status=500, reason='write-failed', mode=mode)
+            return self.reply(500, 'could not update terminal policy')
+        pol = res['policy']
+        actor = res['actor'] or user
+        more = {'origin': pol['origin']} if pol.get('origin') else {}
+        self._term_audit('term-policy', actor, pol.get('owner') or '-', result='ok',
+                         mode=pol['mode'], prevMode=res['prevMode'], revoked=res['revoked'], **more)
+        headers = {'Cache-Control': 'no-store'}
+        if res['revoked']:
+            headers['Set-Cookie'] = g['cookie']('pp_term', '', 0)
+        return self.json_reply(200, {
+            'mode': pol['mode'],
+            'enrolled': pol['mode'] != 'off',
+            'owner': pol.get('owner'),
+            'origin': pol.get('origin'),
+            'revoked': res['revoked'],
+        }, headers)

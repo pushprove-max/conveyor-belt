@@ -197,6 +197,26 @@ def _term_grant_matches_request(grant, jar, st, t, *, peer_ip, host, server_port
     return host is None or g['term_origin_for_host'](host) == grant['origin']
 
 
+def _term_live_caller_session(jar, store, now):
+    """Return (username, user_dict) for a live named pp_session in jar (never pp_device or LOCAL), else (None, None)."""
+    token = jar.get('pp_session')
+    if not token:
+        return None, None
+    g = globals()
+    sess = g['SESSIONS'].get(g['sha'](token))
+    users = g['users_of'](store)
+    if not g['session_ok'](sess, users, now):
+        return None, None
+    name = sess['user']
+    return name, users.get(name)
+
+
+def _term_revoke_all_locked():
+    """Drop every active pp_term grant and WS handoff ticket (caller holds LOGIN)."""
+    TERM_GRANTS.clear()
+    TERM_TICKETS.clear()
+
+
 def _term_drop_tickets_for_grant(grant_key):
     """Drop every outstanding ticket bound to grant_key (caller holds LOGIN)."""
     for k in [k for k, v in TERM_TICKETS.items() if v['grantKey'] == grant_key]:

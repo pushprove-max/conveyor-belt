@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Terminal HTTP routes (/api/terms, /api/terms/unlock, /api/terms/lock, /api/terms/ticket), shared own_origin(),
-single-use 15 s tickets, Terms-before-Plans MRO, RESTART_FILES tracking, and secret-free audit logging tested through
-dashboard_server.py's Handler in-process."""
+"""Terminal HTTP routes (/api/terms, /api/terms/unlock, /api/terms/lock, /api/terms/ticket, /api/terms/policy),
+shared own_origin(), single-use 15 s tickets, Terms-before-Plans MRO, RESTART_FILES tracking, and secret-free audit
+logging tested through dashboard_server.py's Handler in-process."""
 import json
 import os
+import stat
 import subprocess
 import threading
 import time
@@ -394,6 +395,217 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertIsNone(board.headers.get('Content-Security-Policy'))
         self.assertNotIn(b'wasm-unsafe-eval', board.body)
         self.assertIn(b"script-src 'self' 'wasm-unsafe-eval'", page)
+
+    def test_policy_post_enforces_own_page_and_live_admin_session(self):
+        # Bug: POST /api/terms/policy bypassing own_page(), accepting malformed/oversized bodies, trusting pp_device
+        # alone for admin-mfa/remote/downgrade changes, letting members update policy, or allowing remote local mode.
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
+        self.assertIsNone(dh.cli_add('other', PW2, admin=True))
+        secret, trusted_jar, _ = enroll_admin_mfa_session(MDNS_ORIGIN)
+        code, t_now = next_totp('max', secret)
+
+        # own_page() refusals -> 403; unauthenticated -> 401.
+        for origin, ctype, host in (
+            (MDNS_ORIGIN, 'text/plain', MDNS_HOST),
+            (None, dh.J, MDNS_HOST),
+            (f'https://evil.example.com:{PORT}', dh.J, MDNS_HOST),
+            (f'https://mybox.local:{PORT + 1}', dh.J, f'mybox.local:{PORT + 1}'),
+        ):
+            r = dh.post('/api/terms/policy', {'mode': 'off'}, trusted_jar, origin=origin, ctype=ctype, host=host)
+            self.assertEqual(r.status, 403, f'own_page must refuse {(origin, ctype, host)!r}')
+        self.assertEqual(dh.post('/api/terms/policy', {'mode': 'off'}, None, origin=MDNS_ORIGIN, host=MDNS_HOST).status, 401)
+
+        # Invalid body shapes, types, and oversized bodies -> 400 / 413.
+        for bad in (
+            {},
+            {'mode': 'bogus'},
+            {'mode': 123},
+            {'mode': 'off', 'owner': 'max'},
+            {'mode': 'local', 'extra': '1'},
+            {'mode': 'local', 'owner': '../bad'},
+            {'mode': 'local', 'origin': 42},
+            {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN},
+            {'mode': 'admin-mfa', 'code': code},
+        ):
+            r = dh.post('/api/terms/policy', bad, trusted_jar, origin=MDNS_ORIGIN, host=MDNS_HOST)
+            self.assertEqual(r.status, 400, f'expected 400 for {bad!r}')
+        self.assertEqual(dh.call('POST', '/api/terms/policy', b'{bad-json',
+                                 dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), trusted_jar).status, 400)
+        self.assertEqual(dh.call('POST', '/api/terms/policy', b'x' * (ds.TERM_POLICY_BODY + 1),
+                                 dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), trusted_jar).status, 413)
+
+        # Member live session refused (403) even when carrying an admin's trusted pp_device cookie.
+        _, ana_jar = dh.login(user='ana', password=PW2)
+        mixed = dh.Jar({'pp_session': ana_jar['pp_session'], 'pp_device': trusted_jar['pp_device']})
+        self.assertEqual(dh.post('/api/terms/policy', {'mode': 'off'}, mixed, origin=MDNS_ORIGIN, host=MDNS_HOST).status, 403)
+
+        # Admin pp_device alone refused (401) for admin-mfa, remote off/local, and downgrading active admin-mfa even on loopback.
+        dev_only = trusted_jar.only('pp_device')
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
+        with mock.patch.object(ds.time, 'time', return_value=t_now):
+            self.assertEqual(dh.call('POST', '/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code},
+                                     dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), dev_only, client='127.0.0.1').status, 401)
+            self.assertEqual(dh.call('POST', '/api/terms/policy', {'mode': 'off'},
+                                     dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), dev_only, client='192.0.2.10').status, 401)
+            self.assertEqual(dh.call('POST', '/api/terms/policy', {'mode': 'local'},
+                                     dh.page(), dev_only, client='127.0.0.1').status, 401)
+            self.assertEqual(dh.call('POST', '/api/terms/policy', {'mode': 'off'},
+                                     dh.page(), dev_only, client='127.0.0.1').status, 401)
+            # Loopback LOCAL (no pp_session) cannot enable admin-mfa or downgrade active admin-mfa.
+            self.assertEqual(dh.call('POST', '/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code},
+                                     dh.page(), client='127.0.0.1').status, 401)
+            self.assertEqual(dh.call('POST', '/api/terms/policy', {'mode': 'local'},
+                                     dh.page(), client='127.0.0.1').status, 401)
+            # Remote live admin session cannot switch to local (403 non-loopback).
+            self.assertEqual(dh.call('POST', '/api/terms/policy', {'mode': 'local'},
+                                     dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), trusted_jar,
+                                     client='192.0.2.10').status, 403)
+            # Another admin's live session cannot enroll max as admin-mfa owner (403 owner-mismatch).
+            _, other_jar = dh.login(user='other', password=PW2)
+            self.assertEqual(dh.call('POST', '/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'owner': 'max', 'origin': MDNS_ORIGIN, 'code': code},
+                                     dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), other_jar).status, 403)
+
+    def test_policy_post_local_enrollment_preserves_owner_pinning_and_loopback_rules(self):
+        # Bug: HTTP local enrollment failing to preserve owner pinning, accepting non-loopback origins/non-admin owners,
+        # allowing ambiguous loopback enrollment, or following a symlinked dashboard-term.json.
+        self.assertIsNone(dh.cli_add('second', PW2, admin=True))
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
+
+        # With no policy file and two admins, omitting owner on loopback LOCAL fails with 409 owner-ambiguous.
+        self.assertEqual(dh.post('/api/terms/policy', {'mode': 'local'}).status, 409)
+        self.assertEqual(dh.post('/api/terms/policy', {'mode': 'local', 'owner': 'ana'}).status, 409)
+        self.assertEqual(dh.post('/api/terms/policy', {'mode': 'local', 'owner': 'second', 'origin': MDNS_ORIGIN}).status, 400)
+        self.assertEqual(dh.post('/api/terms/policy', {'mode': 'local', 'owner': 'second', 'origin': U + '/'}).status, 400)
+
+        # Place a symlink at dashboard-term.json; HTTP local enrollment replaces it atomically without touching target.
+        target = os.path.join(dh.T, 'symlink-target.json')
+        dh.write(target, '{"sentinel":true}')
+        os.symlink(target, ds.TERM_POLICY)
+        r_pin = dh.post('/api/terms/policy', {'mode': 'local', 'owner': 'second', 'origin': U})
+        self.assertEqual((r_pin.status, r_pin.headers.get('Cache-Control')), (200, 'no-store'))
+        self.assertEqual((r_pin.json()['mode'], r_pin.json()['enrolled'], r_pin.json()['owner'], r_pin.json()['origin']),
+                         ('local', True, 'second', U))
+        self.assertFalse(os.path.islink(ds.TERM_POLICY), 'symlink must be replaced with a regular file')
+        self.assertEqual(dh.read(target), '{"sentinel":true}', 'symlink target must never be modified')
+        self.assertEqual(stat.S_IMODE(os.stat(ds.TERM_POLICY).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(ds.TERM_POLICY + '.lock').st_mode), 0o600)
+        leftovers = [f for f in os.listdir(os.path.dirname(ds.TERM_POLICY)) if f.endswith('.tmp')]
+        self.assertEqual(leftovers, [])
+
+        # Subsequent loopback LOCAL update omitting owner preserves pinned owner "second".
+        r_keep = dh.post('/api/terms/policy', {'mode': 'local'})
+        self.assertEqual(r_keep.status, 200)
+        self.assertEqual((r_keep.json()['owner'], r_keep.json()['origin']), ('second', None))
+        self.assertEqual(ds.read_term_policy()['owner'], 'second')
+
+        # Named admin session on loopback defaults to itself, and respects an explicit owner name.
+        _, max_jar = dh.login(user='max', password=PW)
+        r_max = dh.post('/api/terms/policy', {'mode': 'local'}, max_jar)
+        self.assertEqual((r_max.status, r_max.json()['owner']), (200, 'max'))
+        r_named = dh.post('/api/terms/policy', {'mode': 'local', 'owner': 'second'}, max_jar)
+        self.assertEqual((r_named.status, r_named.json()['owner']), (200, 'second'))
+
+    def test_policy_post_admin_mfa_requires_exact_origin_mfa_and_fresh_code(self):
+        # Bug: admin-mfa HTTP enrollment accepting non-MFA admins, non-exact HTTPS origins, consuming a valid TOTP on
+        # invalid origin, skipping LOCKED throttling, or allowing TOTP replay.
+        _, jar = dh.login(user='max', password=PW)
+        # Admin without MFA configured -> 409.
+        r_nomfa = dh.post('/api/terms/policy', {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': '123456'}, jar)
+        self.assertEqual(r_nomfa.status, 409)
+
+        secret, jar, _ = enable_mfa('max')
+        code, t_en = next_totp('max', secret)
+        with mock.patch.object(ds.time, 'time', return_value=t_en):
+            # Non-exact/invalid origins fail 400 without consuming the valid TOTP code.
+            for bad_origin in ('', 'http://board.example.com:8443', 'https://board.example.com/',
+                               'https://board.example.com:443', 'https://BOARD.example.com',
+                               'https://board.example.com/term', 'https://user@board.example.com'):
+                r_bad = dh.post('/api/terms/policy', {'mode': 'admin-mfa', 'origin': bad_origin, 'code': code}, jar)
+                self.assertEqual(r_bad.status, 400, f'should refuse origin {bad_origin!r}')
+            # Empty code -> 401; malformed code -> 400.
+            self.assertEqual(dh.post('/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': ''}, jar).status, 401)
+            self.assertEqual(dh.post('/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': '123456\n'}, jar).status, 400)
+            # Valid exact origin + fresh code succeeds (proving earlier refusals did not consume code).
+            r_ok = dh.post('/api/terms/policy', {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code}, jar)
+            self.assertEqual((r_ok.status, r_ok.headers.get('Cache-Control')), (200, 'no-store'))
+            self.assertEqual((r_ok.json()['mode'], r_ok.json()['enrolled'], r_ok.json()['owner'], r_ok.json()['origin']),
+                             ('admin-mfa', True, 'max', MDNS_ORIGIN))
+            self.assertEqual(stat.S_IMODE(os.stat(ds.TERM_POLICY).st_mode), 0o600)
+            pol = ds.read_term_policy()
+            self.assertEqual((pol['mode'], pol['owner'], pol['origin']), ('admin-mfa', 'max', MDNS_ORIGIN))
+            # Replaying the exact same TOTP code immediately fails 401 (mfa_passes persisted totpStep under store lock).
+            self.assertEqual(dh.post('/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code}, jar).status, 401)
+
+        # Shared LOCKED throttling applies to wrong codes on POST /api/terms/policy.
+        ds.FAILS.clear()
+        ds.LOCKED[0] = 0.0
+        code2, t_lock = next_totp('max', secret, now=t_en + 30)
+        wrong = '000000' if code2 != '000000' else '111111'
+        with mock.patch.object(ds.time, 'time', return_value=t_lock):
+            for _ in range(ds.LOCK_AFTER):
+                self.assertEqual(dh.post('/api/terms/policy',
+                                         {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': wrong}, jar).status, 401)
+            self.assertEqual(dh.post('/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code2}, jar).status, 429)
+
+    def test_policy_post_revokes_grants_tickets_clears_cache_and_audits_without_secrets(self):
+        # Bug: mode changes or disable leaving TERM_GRANTS/TERM_TICKETS active, leaving stale TERM_POLICY_CACHE,
+        # omitting audit rows, leaking secrets, or breaking CLI enrollment.
+        secret, jar, _ = enable_mfa('max')
+        code_loc, t_login = next_totp('max', secret)
+        with mock.patch.object(ds.time, 'time', return_value=t_login):
+            self.assertEqual(unlock_local(jar, code=code_loc).status, 200)
+            local_saved = dh.Jar(jar)
+            local_ticket = dh.post('/api/terms/ticket', {'sessionId': 'sess-local'}, jar).json()['ticket']
+
+        # Switch local -> admin-mfa: clears cache and revokes local grant + WS ticket immediately.
+        code1, t1 = next_totp('max', secret, now=t_login + 30)
+        with mock.patch.object(ds.time, 'time', return_value=t1):
+            r_mfa = dh.post('/api/terms/policy', {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code1}, jar, save=jar)
+        self.assertEqual((r_mfa.status, r_mfa.json()['revoked']), (200, True))
+        self.assertIn('max-age=0', r_mfa.headers.get('Set-Cookie', '').lower())
+        self.assertEqual((ds.TERM_GRANTS, ds.TERM_TICKETS), ({}, {}))
+        self.assertIsNone(ds.term_check_grant(local_saved.header(), peer_ip='127.0.0.1', host=H,
+                                              server_port=PORT, origin=U, now=t1 + 1))
+        self.assertIsNone(ds.term_consume_ticket(local_ticket, session_id='sess-local', origin=U,
+                                                 peer_ip='127.0.0.1', host=H, server_port=PORT, now=t1 + 1))
+        self.assertEqual(ds.read_term_policy()['mode'], 'admin-mfa')
+
+        # Unlock in admin-mfa, issue WS ticket, then disable via POST /api/terms/policy {"mode": "off"}.
+        code2, t2 = next_totp('max', secret, now=t1 + 30)
+        with mock.patch.object(ds.time, 'time', return_value=t2):
+            self.assertEqual(dh.call('POST', '/api/terms/unlock', {'code': code2},
+                                     dh.page(origin=MDNS_ORIGIN, host=MDNS_HOST), jar, jar).status, 200)
+            mfa_ticket = dh.post('/api/terms/ticket', {'sessionId': 'sess-mfa'}, jar,
+                                 origin=MDNS_ORIGIN, host=MDNS_HOST).json()['ticket']
+            r_off = dh.post('/api/terms/policy', {'mode': 'off'}, jar,
+                            origin=MDNS_ORIGIN, host=MDNS_HOST, save=jar)
+        self.assertEqual((r_off.status, r_off.json()['mode'], r_off.json()['revoked']), (200, 'off', True))
+        self.assertEqual((ds.TERM_GRANTS, ds.TERM_TICKETS), ({}, {}))
+        self.assertIsNone(ds.term_consume_ticket(mfa_ticket, session_id='sess-mfa', origin=MDNS_ORIGIN,
+                                                 peer_ip='127.0.0.1', host=MDNS_HOST, server_port=PORT, now=t2 + 1))
+        self.assertEqual(dh.get('/api/terms', jar).json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
+        self.assertEqual(stat.S_IMODE(os.stat(ds.TERM_POLICY).st_mode), 0o600)
+
+        # CLI enrollment still works identically after HTTP updates.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        self.assertEqual(ds.read_term_policy()['mode'], 'local')
+
+        # Audit records term-policy actions without leaking secrets.
+        rows = [r for r in audit_rows() if r['action'] == 'term-policy']
+        modes = {(r['result'], r.get('mode'), r.get('prevMode')) for r in rows}
+        self.assertIn(('ok', 'admin-mfa', 'local'), modes)
+        self.assertIn(('ok', 'off', 'admin-mfa'), modes)
+        raw = dh.read(AU) + dh.LOG.getvalue()
+        for val in (PW, secret, code1, code2, local_ticket, mfa_ticket, jar['pp_session']):
+            self.assertNotIn(val, raw, 'secret leaked into audit log or stderr')
 
 
 if __name__ == '__main__':

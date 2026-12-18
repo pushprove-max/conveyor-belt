@@ -1726,11 +1726,11 @@ pass.
 
 Browser terminals on `/terminal` default to `local` mode on loopback when `dashboard-term.json` is absent. Non-loopback
 requests are refused until you enroll `admin-mfa`. If `dashboard-term.json` is a symlink, non-regular file, unreadable,
-or invalid JSON, terminals fail closed to `off`. Configure them only from the command line. The Board never reads
-terminal enablement from the host file and never accepts policy changes over HTTP. See
+or invalid JSON, terminals fail closed to `off`. Configure them from the command line or through the authenticated
+admin endpoint `POST /api/terms/policy`. The Board never reads terminal enablement from the host file. See
 [Standalone terminals](board.md#standalone-terminals) for page controls and the embedded Pulse dock.
 
-### CLI enrollment
+### CLI and HTTP enrollment
 
 The policy lives in `dashboard-term.json` beside the Board's login store with file mode `0600`. The server updates it
 atomically under a file lock. When the file is absent, loopback requests use the single admin account with a usable
@@ -1744,11 +1744,26 @@ dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 ```
 
 - `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
-  re-enable it from the command line.
+  re-enable it from the command line or via `POST /api/terms/policy`.
 - `local` allows loopback connections on this machine using the enrolled owner's password (plus an authenticator code
   when the owner has one configured).
 - `admin-mfa` requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact match on
   the enrolled HTTPS `--origin`.
+
+Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, same
+origin/host/port):
+
+- `{"mode": "off"}`: disables terminals.
+- `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: loopback-only. Preserves `owner` pinning
+  when `owner` is named. Without a named session, loopback access uses the existing local access rules and cannot
+  downgrade an active `admin-mfa` policy.
+- `{"mode": "admin-mfa", "origin": "<https-url>", "code": "<totp-or-recovery>", "owner"?: "<admin>"}`: requires a live
+  named admin session (never `pp_device` alone), an exact valid HTTPS `origin`, an admin with MFA configured, and a
+  fresh code checked under the auth store lock.
+
+Every HTTP policy update writes `dashboard-term.json` atomically (`0600`, `O_NOFOLLOW`, file lock), clears the policy
+cache, revokes active unlock grants and WebSocket tickets on disable or policy change, and writes an audit entry without
+secrets.
 
 ### Unlock TTLs and limits
 
