@@ -101,3 +101,32 @@ test('bannerKindForStatus and formatHistoryTitle match lock state and line limit
   assert.equal(ui.formatHistoryTitle(2000), 'History · Last 2,000 lines');
   assert.equal(ui.formatHistoryTitle(10000), 'History · Last 10,000 lines');
 });
+
+// Bug it catches (#3714): touch keys mapped to wrong ANSI bytes, Ctrl mapping accepted non-ASCII or prototype keys,
+// or split/phone viewport thresholds drifted from 1100px / 700px.
+test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair enforce layout and ANSI contracts', () => {
+  const ui = loadUi();
+  assert.equal(ui.SPLIT_MIN_WIDTH, 1100);
+  assert.equal(ui.PHONE_MAX_WIDTH, 700);
+  assert.equal(ui.isSplitViewport(1100), true);
+  assert.equal(ui.isSplitViewport(1099), false);
+  assert.equal(ui.isPhoneViewport(700), true);
+  assert.equal(ui.isPhoneViewport(701), false);
+  assert.equal(ui.touchBytesForKey('Esc'), '\x1b');
+  assert.equal(ui.touchBytesForKey('Tab'), '\t');
+  assert.equal(ui.touchBytesForKey('Up'), '\x1b[A');
+  assert.equal(ui.touchBytesForKey('Down'), '\x1b[B');
+  assert.equal(ui.touchBytesForKey('Left'), '\x1b[D');
+  assert.equal(ui.touchBytesForKey('Right'), '\x1b[C');
+  assert.equal(ui.touchBytesForKey('Ctrl'), null);
+  assert.equal(ui.touchBytesForKey('toString'), null);
+  assert.equal(ui.ctrlByteForChar('c'), '\x03');
+  assert.equal(ui.ctrlByteForChar('C'), '\x03');
+  assert.equal(ui.ctrlByteForChar('['), '\x1b');
+  assert.equal(ui.ctrlByteForChar('?'), '\x7f');
+  assert.equal(ui.ctrlByteForChar('1'), null);
+  assert.equal(ui.ctrlByteForChar('cd'), null);
+  assert.equal(ui.pickSplitPair([{ id: 'a' }], 'a'), null);
+  assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'b'), ['b', 'a']);
+  assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'missing'), ['a', 'b']);
+});

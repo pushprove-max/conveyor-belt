@@ -47,43 +47,6 @@
     }
   }
 
-  function collectUiEls() {
-    return {
-      btnHistory: byId('btn-history'),
-      sendkeyMenu: byId('sendkey-menu'),
-      sendkeySummary: byId('sendkey-summary'),
-      sendkeyList: byId('sendkey-list'),
-      bannerDisc: byId('banner-disc'),
-      btnReconnect: byId('btn-reconnect'),
-      btnUnlockReconnect: byId('btn-unlock-reconnect'),
-      bannerTakeover: byId('banner-takeover'),
-      btnTakeControl: byId('btn-take-control'),
-      historyOv: byId('history-ov'),
-      historyTitle: byId('history-title'),
-      historySearch: byId('history-search'),
-      btnHistoryMore: byId('btn-history-more'),
-      btnHistoryClose: byId('btn-history-close'),
-      historyNote: byId('history-note'),
-      historyError: byId('history-error'),
-      historyBody: byId('history-body'),
-      btnSbarDisconnect: byId('btn-sbar-disconnect'),
-      btnSbarEnd: byId('btn-sbar-end'),
-      modalEnd: byId('modal-end'),
-      endTitle: byId('end-title'),
-      endClose: byId('end-close'),
-      endDisconnect: byId('end-disconnect'),
-      endCancel: byId('end-cancel'),
-      endConfirm: byId('end-confirm'),
-      endError: byId('end-error'),
-      modalPaste: byId('modal-paste'),
-      pasteTitle: byId('paste-title'),
-      pasteClose: byId('paste-close'),
-      pastePreview: byId('paste-preview'),
-      pasteCancel: byId('paste-cancel'),
-      pasteSubmit: byId('paste-submit'),
-    };
-  }
-
   function collectEls() {
     return Object.assign({
       shell: byId('term-shell'),
@@ -130,7 +93,7 @@
       newCli: byId('new-cli'),
       newCliNote: byId('new-cli-note'),
       newError: byId('new-error'),
-    }, collectUiEls());
+    }, window.DASH_TERM_UI.collectUiEls(byId));
   }
 
   function createState() {
@@ -143,8 +106,10 @@
       targets: [],
       foremen: [],
       activeId: null,
+      splitIds: null,
       tabs: new Map(),
       railCollapsed: false,
+      railSheetOpen: false,
       openModal: null,
       modalOpener: null,
       pendingOpen: parseOpenParam(window.location.search),
@@ -359,6 +324,11 @@
     state.targets = Array.isArray(data.targets) ? data.targets : [];
     state.foremen = Array.isArray(data.foremen) ? data.foremen : [];
     if (!state.unlocked) closeAllTabs();
+    else if (state.splitIds && !state.splitIds.every((id) => state.sessions.some((s) => s.id === id))) {
+      state.splitIds = null;
+      syncPaneVisibility();
+      syncViewportLayout();
+    }
   }
 
   async function loadTerms() {
@@ -393,6 +363,19 @@
     ws.send(bytes);
   }
 
+  function updatePaneHead(entry) {
+    if (!entry) return;
+    const session = state.sessions.find((s) => s.id === entry.id);
+    if (!session) return;
+    entry.headLeft.textContent = '';
+    const strong = document.createElement('strong');
+    strong.textContent = session.label || session.id;
+    entry.headLeft.appendChild(strong);
+    if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
+    const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
+    entry.headRight.textContent = `${session.kind || 'shell-local'} · ${dims}`;
+  }
+
   function fitAndResize(entry) {
     if (!entry || !entry.adapter) return;
     const dims = entry.adapter.fit();
@@ -403,7 +386,13 @@
     if (entry.cols && entry.rows) {
       sendWsJson(entry, { type: 'resize', cols: entry.cols, rows: entry.rows });
     }
+    updatePaneHead(entry);
     if (entry.id === state.activeId) termChrome.renderStatusBar();
+  }
+
+  function fitVisibleEntries() {
+    const ids = state.splitIds ? state.splitIds : (state.activeId ? [state.activeId] : []);
+    for (const id of ids) fitAndResize(state.tabs.get(id));
   }
 
   function ensurePaneEntry(session) {
@@ -413,32 +402,39 @@
     pane.className = 'pane';
     pane.dataset.sessionId = session.id;
     pane.hidden = true;
+    const head = document.createElement('div');
+    head.className = 'pane-head';
+    const headLeft = document.createElement('span');
+    const headRight = document.createElement('span');
+    head.append(headLeft, headRight);
     const canvas = document.createElement('div');
     canvas.className = 'gcanvas';
-    pane.appendChild(canvas);
+    pane.append(head, canvas);
+    pane.addEventListener('pointerdown', () => focusSplitPane(session.id));
+    pane.addEventListener('click', () => focusSplitPane(session.id));
+    pane.addEventListener('focusin', () => focusSplitPane(session.id));
     els.paneHost.appendChild(pane);
     entry = {
-      id: session.id,
-      pane,
-      canvas,
-      adapter: null,
-      mountPromise: null,
-      connectPromise: null,
-      disposed: false,
-      ws: null,
-      status: 'idle',
-      cols: 80,
-      rows: 24,
-      inputUnsub: null,
-      replyUnsub: null,
+      id: session.id, pane, headLeft, headRight, canvas,
+      adapter: null, mountPromise: null, connectPromise: null, disposed: false,
+      ws: null, status: 'idle', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
     };
     state.tabs.set(session.id, entry);
+    updatePaneHead(entry);
     return entry;
   }
 
-  function showOnlyPane(id) {
+  function syncPaneVisibility() {
+    const split = state.splitIds;
+    els.shell.classList.toggle('split-mode', Boolean(split));
     for (const [sid, entry] of state.tabs.entries()) {
-      entry.pane.hidden = sid !== id;
+      const isFirst = Boolean(split && split[0] === sid);
+      const isSecond = Boolean(split && split[1] === sid);
+      entry.pane.hidden = split ? !(isFirst || isSecond) : sid !== state.activeId;
+      entry.pane.classList.toggle('pane-first', isFirst);
+      entry.pane.classList.toggle('pane-second', isSecond);
+      entry.pane.classList.toggle('pane-focused', Boolean(split && sid === state.activeId));
+      updatePaneHead(entry);
     }
   }
 
@@ -446,7 +442,11 @@
     entry.adapter = adapter;
     entry.cols = dims.cols;
     entry.rows = dims.rows;
-    entry.inputUnsub = adapter.onUserInput((data) => sendWsJson(entry, { type: 'userInput', data }));
+    entry.inputUnsub = adapter.onUserInput((data) => {
+      if (entry.id !== state.activeId) return;
+      const out = termUi ? termUi.applyCtrlModifier(data) : data;
+      sendWsJson(entry, { type: 'userInput', data: out });
+    });
     entry.replyUnsub = adapter.onTermReply((data) => sendWsBinary(entry, new window.TextEncoder().encode(data)));
   }
 
@@ -623,13 +623,18 @@
       disposeEntry(entry);
     }
     state.sessions = state.sessions.filter((s) => s.id !== id);
-    if (state.activeId === id) {
-      const nextId = state.tabs.keys().next().value || null;
-      state.activeId = nextId;
-      if (state.activeId) showOnlyPane(state.activeId);
+    if (state.splitIds && state.splitIds.includes(id)) {
+      const other = state.splitIds.find((sid) => sid !== id) || null;
+      state.splitIds = null;
+      if (state.activeId === id) state.activeId = other;
+    } else if (state.activeId === id) {
+      state.activeId = state.tabs.keys().next().value || null;
     }
+    syncPaneVisibility();
+    syncViewportLayout();
     showNotice('');
     renderChrome();
+    fitVisibleEntries();
     if (state.activeId) {
       const nextEntry = state.tabs.get(state.activeId);
       if (nextEntry && nextEntry.adapter && !state.openModal) focusEntry(nextEntry);
@@ -638,27 +643,55 @@
     }
   }
 
-  async function activateSession(id) {
-    const session = state.sessions.find((s) => s.id === id);
-    if (!session) return;
-    if (termUi && state.activeId !== id) termUi.closeHistory(false);
-    const entry = ensurePaneEntry(session);
+  function focusSplitPane(id) {
+    if (!state.splitIds || !state.splitIds.includes(id) || state.activeId === id) return;
+    if (termUi) {
+      termUi.resetCtrl();
+      termUi.closeHistory(false);
+    }
     state.activeId = id;
-    showOnlyPane(id);
+    syncPaneVisibility();
     showNotice('');
     renderChrome();
+    const entry = state.tabs.get(id);
+    if (entry && entry.adapter && !state.openModal) focusEntry(entry);
+  }
+
+  async function mountAndConnectEntry(entry) {
     const ok = await ensureMounted(entry);
-    if (!ok || entry.disposed || state.tabs.get(id) !== entry) {
+    if (!ok || entry.disposed || state.tabs.get(entry.id) !== entry) {
       if (!entry.disposed) renderChrome();
       return;
     }
     if (entry.status === 'taken-over' || entry.status === 'disconnected') return;
     await connectSession(entry);
-    if (entry.disposed || state.tabs.get(id) !== entry) return;
+    if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
     if (entry.ws && entry.ws.readyState === 1) {
       fitAndResize(entry);
-      if (!state.openModal && state.activeId === id) focusEntry(entry);
+      if (!state.openModal && state.activeId === entry.id) focusEntry(entry);
     }
+  }
+
+  async function activateSession(id) {
+    const session = state.sessions.find((s) => s.id === id);
+    if (!session) return;
+    if (window.DASH_TERM_UI.isPhoneViewport(window.innerWidth)) setRailSheetOpen(false);
+    if (state.splitIds && state.splitIds.includes(id)) {
+      focusSplitPane(id);
+      return;
+    }
+    if (termUi && state.activeId !== id) {
+      termUi.resetCtrl();
+      termUi.closeHistory(false);
+    }
+    const entry = ensurePaneEntry(session);
+    if (state.splitIds) {
+      state.splitIds = state.splitIds.map((sid) => (sid === state.activeId ? id : sid));
+    }
+    state.activeId = id;
+    syncPaneVisibility();
+    renderChrome();
+    await mountAndConnectEntry(entry);
   }
 
   function disposeEntry(entry) {
@@ -681,10 +714,16 @@
   }
 
   function closeAllTabs() {
-    if (termUi) termUi.closeHistory(false);
+    if (termUi) {
+      termUi.resetCtrl();
+      termUi.closeHistory(false);
+    }
+    state.splitIds = null;
     for (const entry of state.tabs.values()) disposeEntry(entry);
     state.tabs.clear();
     state.activeId = null;
+    syncPaneVisibility();
+    syncViewportLayout();
   }
 
   async function handleUnlockSubmit(ev) {
@@ -755,14 +794,64 @@
     await activateSession(session.id);
   }
 
-  function toggleRail() {
-    state.railCollapsed = !state.railCollapsed;
-    els.shell.classList.toggle('rail-collapsed', state.railCollapsed);
-    const expanded = !state.railCollapsed;
+  function setRailSheetOpen(open) {
+    state.railSheetOpen = Boolean(open);
+    syncViewportLayout();
+  }
+
+  function syncViewportLayout() {
+    const phone = window.DASH_TERM_UI.isPhoneViewport(window.innerWidth);
+    const wide = window.DASH_TERM_UI.isSplitViewport(window.innerWidth);
+    if (state.splitIds && !wide) {
+      state.splitIds = null;
+      syncPaneVisibility();
+    }
+    if (!phone) state.railSheetOpen = false;
+    els.shell.classList.toggle('rail-sheet-open', phone && state.railSheetOpen);
+    els.shell.classList.toggle('rail-collapsed', !phone && state.railCollapsed);
+    els.srailBackdrop.hidden = !(phone && state.railSheetOpen);
+    const expanded = phone ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
     els.btnRail.setAttribute('aria-expanded', String(expanded));
     els.btnRail.classList.toggle('on', expanded);
-    const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-    if (entry) fitAndResize(entry);
+  }
+
+  function toggleSplit() {
+    if (state.splitIds) {
+      state.splitIds = null;
+      syncPaneVisibility();
+      syncViewportLayout();
+      renderChrome();
+      fitVisibleEntries();
+      return;
+    }
+    if (!state.unlocked || !window.DASH_TERM_UI.isSplitViewport(window.innerWidth)) return;
+    const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
+    if (!pair) return;
+    state.splitIds = pair;
+    state.activeId = pair[0];
+    const entries = pair.map((id) => ensurePaneEntry(state.sessions.find((s) => s.id === id)));
+    syncPaneVisibility();
+    syncViewportLayout();
+    renderChrome();
+    fitVisibleEntries();
+    for (const entry of entries) mountAndConnectEntry(entry);
+  }
+
+  function toggleRail() {
+    if (window.DASH_TERM_UI.isPhoneViewport(window.innerWidth)) {
+      setRailSheetOpen(!state.railSheetOpen);
+      return;
+    }
+    if (state.splitIds) {
+      state.splitIds = null;
+      state.railCollapsed = false;
+      syncPaneVisibility();
+    } else {
+      state.railCollapsed = !state.railCollapsed;
+    }
+    syncViewportLayout();
+    renderChrome();
+    fitVisibleEntries();
   }
 
   function handleFocusEscape(ev) {
@@ -778,16 +867,24 @@
       focusEntry(entry);
       return true;
     }
-    focusQuiet(state.railCollapsed ? els.btnNew : els.btnRail);
+    const target = state.splitIds ? els.btnSplit : (state.railCollapsed ? els.btnNew : els.btnRail);
+    focusQuiet(target);
     return true;
   }
 
   function handleKeydown(ev) {
     if (handleFocusEscape(ev)) return;
+    if (termUi && termUi.handleCtrlKeydown(ev)) return;
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       if (state.openModal) {
         ev.preventDefault();
         setModalState(state.openModal, false);
+        return;
+      }
+      if (state.railSheetOpen) {
+        ev.preventDefault();
+        setRailSheetOpen(false);
+        focusQuiet(els.btnRail);
         return;
       }
       if (termUi && termUi.handleEscape()) ev.preventDefault();
@@ -797,6 +894,8 @@
   function wireEvents() {
     els.btnRail.addEventListener('click', toggleRail);
     els.btnRailHide.addEventListener('click', toggleRail);
+    els.btnSplit.addEventListener('click', toggleSplit);
+    els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
     els.btnNew.addEventListener('click', () => (state.unlocked ? openNewModal(null) : openUnlockModal()));
     els.btnRailNew.addEventListener('click', () => (state.unlocked ? openNewModal(null) : openUnlockModal()));
     els.emptyNew.addEventListener('click', () => openNewModal(null));
@@ -812,18 +911,16 @@
     els.formNew.addEventListener('submit', handleNewSubmit);
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', () => {
-      const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-      if (entry) fitAndResize(entry);
+      syncViewportLayout();
+      renderChrome();
+      fitVisibleEntries();
     });
     window.addEventListener('pagehide', () => {
       state.unloading = true;
       closeAllTabs();
     });
     if (typeof window.ResizeObserver === 'function') {
-      state.resizeObs = new window.ResizeObserver(() => {
-        const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-        if (entry) fitAndResize(entry);
-      });
+      state.resizeObs = new window.ResizeObserver(() => fitVisibleEntries());
       state.resizeObs.observe(els.paneHost);
     }
   }
@@ -842,6 +939,7 @@
     actions: {
       setText,
       setErr,
+      showNotice,
       focusQuiet,
       focusEntry,
       setModalState,
@@ -855,6 +953,7 @@
     },
   });
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });
+  syncViewportLayout();
   wireEvents();
   loadTerms();
 })();

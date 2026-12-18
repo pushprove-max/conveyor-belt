@@ -30,7 +30,7 @@
       </a>
       <a class="nav-link hide-phone" href="/" title="Back to Board (/)">Board ↗</a>
       <a class="nav-link hide-phone" href="/pulse" title="Open Pulse (/pulse)">Pulse ↗</a>
-      <button type="button" class="tbtn on btn-rail hide-phone" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
+      <button type="button" class="tbtn on btn-rail" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
@@ -53,6 +53,7 @@
           <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
         </div>
       </details>
+      <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
       <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
     </div>
   </header>
@@ -65,6 +66,7 @@
         <button type="button" class="quick-btn" id="btn-rail-hide"><span>Hide rail</span><span>◧</span></button>
       </div>
     </aside>
+    <div class="srail-backdrop" id="srail-backdrop" hidden></div>
 
     <main class="panes" id="panes" aria-label="Terminal workspace">
       <div class="tbanner warn" id="term-notice" role="status" hidden></div>
@@ -109,6 +111,17 @@
         <div class="history-body" id="history-body"></div>
       </section>
     </main>
+  </div>
+
+  <div class="touch-bar" id="touch-bar" role="toolbar" aria-label="Touch terminal keys">
+    <button type="button" class="touch-key" data-touch-key="Esc" aria-label="Escape" disabled>Esc</button>
+    <button type="button" class="touch-key" data-touch-key="Ctrl" aria-label="Control modifier" aria-pressed="false" disabled>Ctrl</button>
+    <button type="button" class="touch-key" data-touch-key="Tab" aria-label="Tab" disabled>Tab</button>
+    <button type="button" class="touch-key" data-touch-key="Up" aria-label="Arrow Up" disabled>↑</button>
+    <button type="button" class="touch-key" data-touch-key="Down" aria-label="Arrow Down" disabled>↓</button>
+    <button type="button" class="touch-key" data-touch-key="Left" aria-label="Arrow Left" disabled>←</button>
+    <button type="button" class="touch-key" data-touch-key="Right" aria-label="Arrow Right" disabled>→</button>
+    <button type="button" class="touch-key" data-touch-key="Paste" aria-label="Paste from clipboard" disabled>Paste</button>
   </div>
 
   <footer class="sbar" id="sbar">

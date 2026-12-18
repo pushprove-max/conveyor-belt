@@ -7,6 +7,8 @@
 
   const HISTORY_DEFAULT_LINES = 2000;
   const HISTORY_MAX_LINES = 10000;
+  const SPLIT_MIN_WIDTH = 1100;
+  const PHONE_MAX_WIDTH = 700;
   const SEND_KEYS = Object.freeze([
     Object.freeze({ label: 'Ctrl+W', bytes: '\x17' }),
     Object.freeze({ label: 'Ctrl+T', bytes: '\x14' }),
@@ -20,12 +22,106 @@
   const SEND_KEY_MAP = Object.freeze(
     Object.fromEntries(SEND_KEYS.map((item) => [item.label, item.bytes])),
   );
+  const TOUCH_KEYS = Object.freeze([
+    Object.freeze({ id: 'Esc', label: 'Esc', bytes: '\x1b' }),
+    Object.freeze({ id: 'Ctrl', label: 'Ctrl', bytes: null }),
+    Object.freeze({ id: 'Tab', label: 'Tab', bytes: '\t' }),
+    Object.freeze({ id: 'Up', label: '↑', bytes: '\x1b[A' }),
+    Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
+    Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
+    Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
+    Object.freeze({ id: 'Paste', label: 'Paste', bytes: null }),
+  ]);
+  const TOUCH_KEY_MAP = Object.freeze(
+    Object.fromEntries(TOUCH_KEYS.filter((k) => k.bytes !== null).map((k) => [k.id, k.bytes])),
+  );
+  const CTRL_SPECIAL_MAP = Object.freeze({
+    '@': '\x00',
+    ' ': '\x00',
+    '[': '\x1b',
+    '\\': '\x1c',
+    ']': '\x1d',
+    '^': '\x1e',
+    '_': '\x1f',
+    '?': '\x7f',
+  });
 
   function controlBytesForKey(label) {
     if (typeof label !== 'string' || !Object.prototype.hasOwnProperty.call(SEND_KEY_MAP, label)) {
       return null;
     }
     return SEND_KEY_MAP[label];
+  }
+
+  function touchBytesForKey(id) {
+    if (typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(TOUCH_KEY_MAP, id)) {
+      return null;
+    }
+    return TOUCH_KEY_MAP[id];
+  }
+
+  function ctrlByteForChar(ch) {
+    if (typeof ch !== 'string' || ch.length !== 1) return null;
+    if (Object.prototype.hasOwnProperty.call(CTRL_SPECIAL_MAP, ch)) return CTRL_SPECIAL_MAP[ch];
+    const code = ch.toUpperCase().charCodeAt(0);
+    if (code >= 65 && code <= 90) return String.fromCharCode(code & 0x1f);
+    return null;
+  }
+
+  function isSplitViewport(width) {
+    return Number(width) >= SPLIT_MIN_WIDTH;
+  }
+
+  function isPhoneViewport(width) {
+    return Number(width) <= PHONE_MAX_WIDTH;
+  }
+
+  function pickSplitPair(sessions, activeId) {
+    if (!Array.isArray(sessions) || sessions.length < 2) return null;
+    const ids = new Set(sessions.map((s) => s.id));
+    const first = activeId && ids.has(activeId) ? activeId : sessions[0].id;
+    const secondObj = sessions.find((s) => s.id !== first);
+    return secondObj ? [first, secondObj.id] : null;
+  }
+
+  function collectUiEls(byId) {
+    return {
+      btnSplit: byId('btn-split'),
+      srailBackdrop: byId('srail-backdrop'),
+      touchBar: byId('touch-bar'),
+      btnHistory: byId('btn-history'),
+      sendkeyMenu: byId('sendkey-menu'),
+      sendkeySummary: byId('sendkey-summary'),
+      sendkeyList: byId('sendkey-list'),
+      bannerDisc: byId('banner-disc'),
+      btnReconnect: byId('btn-reconnect'),
+      btnUnlockReconnect: byId('btn-unlock-reconnect'),
+      bannerTakeover: byId('banner-takeover'),
+      btnTakeControl: byId('btn-take-control'),
+      historyOv: byId('history-ov'),
+      historyTitle: byId('history-title'),
+      historySearch: byId('history-search'),
+      btnHistoryMore: byId('btn-history-more'),
+      btnHistoryClose: byId('btn-history-close'),
+      historyNote: byId('history-note'),
+      historyError: byId('history-error'),
+      historyBody: byId('history-body'),
+      btnSbarDisconnect: byId('btn-sbar-disconnect'),
+      btnSbarEnd: byId('btn-sbar-end'),
+      modalEnd: byId('modal-end'),
+      endTitle: byId('end-title'),
+      endClose: byId('end-close'),
+      endDisconnect: byId('end-disconnect'),
+      endCancel: byId('end-cancel'),
+      endConfirm: byId('end-confirm'),
+      endError: byId('end-error'),
+      modalPaste: byId('modal-paste'),
+      pasteTitle: byId('paste-title'),
+      pasteClose: byId('paste-close'),
+      pastePreview: byId('paste-preview'),
+      pasteCancel: byId('paste-cancel'),
+      pasteSubmit: byId('paste-submit'),
+    };
   }
 
   function splitPasteLines(text) {
@@ -150,6 +246,26 @@
     }
   }
 
+  function setCtrlArmed(ctx, on) {
+    const next = Boolean(on);
+    if (ctx.ui.ctrlArmed === next) return;
+    ctx.ui.ctrlArmed = next;
+    syncTouchBar(ctx);
+  }
+
+  function syncTouchBar(ctx) {
+    const { els, state, ui } = ctx;
+    const connected = isEntryConnected(activeEntryOf(state));
+    if (!connected && ui.ctrlArmed) ui.ctrlArmed = false;
+    for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
+      btn.disabled = !connected;
+      if (btn.dataset.touchKey === 'Ctrl') {
+        btn.classList.toggle('on', ui.ctrlArmed);
+        btn.setAttribute('aria-pressed', String(ui.ctrlArmed));
+      }
+    }
+  }
+
   function syncToolbar(ctx) {
     const { els, state, ui } = ctx;
     const session = activeSessionOf(state);
@@ -164,6 +280,12 @@
       btn.disabled = !connected;
     }
     if (!connected && els.sendkeyMenu.open) els.sendkeyMenu.open = false;
+    const splitOn = Boolean(state.splitIds);
+    const canSplit = isSplitViewport(window.innerWidth) && state.unlocked && state.sessions.length >= 2;
+    els.btnSplit.disabled = !(splitOn || canSplit);
+    els.btnSplit.classList.toggle('on', splitOn);
+    els.btnSplit.setAttribute('aria-pressed', String(splitOn));
+    syncTouchBar(ctx);
     els.btnSbarDisconnect.hidden = !(entry && entry.ws);
     els.btnSbarEnd.hidden = !hasActive;
     syncBanners(ctx);
@@ -247,8 +369,16 @@
     ctx.actions.focusEntry(entry);
   }
 
+  function openPastePreview(ctx, entry, session, info) {
+    const { els, ui, actions } = ctx;
+    ui.pendingPaste = { sessionId: entry.id, text: info.text };
+    actions.setText(els.pasteTitle, pasteHeading(info.lineCount, sessionLabelOf(session)));
+    actions.setText(els.pastePreview, info.text);
+    actions.setModalState(els.modalPaste, true, els.pasteCancel);
+  }
+
   function handlePasteEvent(ctx, ev) {
-    const { els, ui, state, actions } = ctx;
+    const { ui, state } = ctx;
     if (state.openModal || ui.historyOpen) return;
     const entry = activeEntryOf(state);
     const session = activeSessionOf(state);
@@ -260,10 +390,89 @@
     if (!info.isMultiline) return;
     ev.preventDefault();
     ev.stopPropagation();
-    ui.pendingPaste = { sessionId: entry.id, text: info.text };
-    actions.setText(els.pasteTitle, pasteHeading(info.lineCount, sessionLabelOf(session)));
-    actions.setText(els.pastePreview, info.text);
-    actions.setModalState(els.modalPaste, true, els.pasteCancel);
+    openPastePreview(ctx, entry, session, info);
+  }
+
+  async function handleTouchPaste(ctx) {
+    const { ui, state, actions } = ctx;
+    const entry = activeEntryOf(state);
+    if (state.openModal || ui.historyOpen || !isEntryConnected(entry)) return;
+    const targetId = entry.id;
+    const clip = window.navigator && window.navigator.clipboard;
+    if (!clip || typeof clip.readText !== 'function') {
+      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+      return;
+    }
+    let raw;
+    try {
+      raw = await clip.readText();
+    } catch {
+      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+      return;
+    }
+    if (state.openModal || ui.historyOpen || state.activeId !== targetId) return;
+    const liveEntry = activeEntryOf(state);
+    const session = activeSessionOf(state);
+    if (!session || !isEntryConnected(liveEntry)) return;
+    const info = splitPasteLines(typeof raw === 'string' ? raw : '');
+    if (!info.text) return;
+    if (info.isMultiline) {
+      openPastePreview(ctx, liveEntry, session, info);
+      return;
+    }
+    if (liveEntry.adapter && typeof liveEntry.adapter.paste === 'function') {
+      liveEntry.adapter.paste(info.text);
+    }
+  }
+
+  function handleTouchKeyClick(ctx, ev) {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
+    if (!btn || btn.disabled) return;
+    const id = btn.dataset.touchKey;
+    const entry = activeEntryOf(ctx.state);
+    if (!isEntryConnected(entry)) return;
+    if (id === 'Ctrl') {
+      setCtrlArmed(ctx, !ctx.ui.ctrlArmed);
+      ctx.actions.focusEntry(entry);
+      return;
+    }
+    setCtrlArmed(ctx, false);
+    if (id === 'Paste') {
+      handleTouchPaste(ctx);
+      return;
+    }
+    const bytes = touchBytesForKey(id);
+    if (!bytes) return;
+    ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
+    ctx.actions.focusEntry(entry);
+  }
+
+  function applyCtrlModifier(ctx, data) {
+    if (!ctx.ui.ctrlArmed) return data;
+    setCtrlArmed(ctx, false);
+    const mapped = ctrlByteForChar(data);
+    return mapped !== null ? mapped : data;
+  }
+
+  function isEditableOutsidePanes(ctx, target) {
+    if (!target || ctx.els.panes.contains(target)) return false;
+    const tag = target.tagName ? target.tagName.toUpperCase() : '';
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+  }
+
+  function handleCtrlKeydown(ctx, ev) {
+    if (!ctx.ui.ctrlArmed || ctx.state.openModal || ctx.ui.historyOpen) return false;
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
+    if (isEditableOutsidePanes(ctx, ev.target)) return false;
+    const mapped = ctrlByteForChar(ev.key);
+    if (mapped === null) return false;
+    const entry = activeEntryOf(ctx.state);
+    if (!isEntryConnected(entry)) return false;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setCtrlArmed(ctx, false);
+    ctx.actions.sendWsJson(entry, { type: 'userInput', data: mapped });
+    return true;
   }
 
   function handlePasteSubmit(ctx) {
@@ -366,6 +575,7 @@
       if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) els.sendkeyMenu.open = false;
     });
     els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
+    els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
     els.pasteClose.addEventListener('click', () => actions.setModalState(els.modalPaste, false));
     els.pasteCancel.addEventListener('click', () => actions.setModalState(els.modalPaste, false));
     els.pasteSubmit.addEventListener('click', () => handlePasteSubmit(ctx));
@@ -407,6 +617,7 @@
         historyLoaded: false,
         pendingPaste: null,
         endSessionId: null,
+        ctrlArmed: false,
       },
     };
     wireHistoryEvents(ctx);
@@ -418,14 +629,26 @@
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       handleEscape: () => handleEscape(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
+      resetCtrl: () => setCtrlArmed(ctx, false),
+      applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
+      handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
     };
   }
 
   window.DASH_TERM_UI = Object.freeze({
     SEND_KEYS,
+    TOUCH_KEYS,
+    SPLIT_MIN_WIDTH,
+    PHONE_MAX_WIDTH,
     HISTORY_DEFAULT_LINES,
     HISTORY_MAX_LINES,
     controlBytesForKey,
+    touchBytesForKey,
+    ctrlByteForChar,
+    isSplitViewport,
+    isPhoneViewport,
+    pickSplitPair,
+    collectUiEls,
     splitPasteLines,
     filterHistoryLines,
     formatHistoryTitle,

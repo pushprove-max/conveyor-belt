@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+// Shared jsdom fixtures for /terminal view tests (dashboard-view.terminal*.test.mjs).
+import { JSDOM } from 'jsdom';
+import { read, settle } from './dashboard-view.helpers.mjs';
+
+export function makeFakeWsClass(sockets) {
+  return class FakeWebSocket extends EventTarget {
+    constructor(url, protocols) {
+      super();
+      this.url = url;
+      this.protocols = protocols;
+      this.binaryType = '';
+      this.readyState = 0;
+      this.sent = [];
+      sockets.push(this);
+    }
+    send(data) { this.sent.push(data); }
+    close(code = 1000, reason = '') {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      const ev = new Event('close');
+      ev.code = code;
+      ev.reason = reason;
+      this.dispatchEvent(ev);
+    }
+    open() {
+      this.readyState = 1;
+      this.dispatchEvent(new Event('open'));
+    }
+    receive(data) {
+      this.dispatchEvent(new MessageEvent('message', { data }));
+    }
+  };
+}
+
+export function makeFakeTermAdapter(adapters) {
+  return {
+    createTermAdapter() {
+      const inputCbs = new Set();
+      const replyCbs = new Set();
+      const textarea = { kind: 'term-textarea', focus() {} };
+      const rec = {
+        textarea,
+        el: null,
+        writes: [],
+        pasteCalls: [],
+        bracketedPaste: true,
+        fitCalls: 0,
+        focusCalls: 0,
+        disposed: false,
+        dims: { cols: 80, rows: 24 },
+        emitInput: (data) => { for (const cb of inputCbs) cb(data); },
+        emitReply: (data) => { for (const cb of replyCbs) cb(data); },
+      };
+      const adapter = {
+        async mount(el) {
+          rec.el = el;
+          return { ...rec.dims };
+        },
+        write(bytes, onDone) {
+          rec.writes.push(new TextDecoder().decode(bytes));
+          if (typeof onDone === 'function') onDone();
+          return true;
+        },
+        onUserInput(cb) { inputCbs.add(cb); return () => inputCbs.delete(cb); },
+        onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
+        resize(cols, rows) { rec.dims = { cols, rows }; return { cols, rows }; },
+        fit() { rec.fitCalls += 1; return { cols: 120, rows: 36 }; },
+        paste(text) {
+          rec.pasteCalls.push(text);
+          rec.emitInput(rec.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
+          return true;
+        },
+        focusQuiet() { rec.focusCalls += 1; },
+        dispose() { rec.disposed = true; },
+      };
+      adapters.push(rec);
+      return adapter;
+    },
+  };
+}
+
+export function jsonResp(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+  };
+}
+
+export function setViewportWidth(w, width) {
+  Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: width });
+}
+
+export async function bootTerminalPage({
+  url = 'https://localhost:8443/terminal',
+  width,
+  fetchHandler,
+  termAdapter,
+  clipboard = null,
+} = {}) {
+  const dom = new JSDOM(read('terminal.html'), { url, runScripts: 'outside-only' });
+  const w = dom.window;
+  if (width !== undefined) setViewportWidth(w, width);
+  const calls = [];
+  const sockets = [];
+  const adapters = [];
+  const focusLog = [];
+  if (clipboard) {
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: clipboard });
+  }
+  w.fetch = async (target, opts) => {
+    calls.push({ url: target, opts: opts || {} });
+    return fetchHandler(target, opts || {}, calls);
+  };
+  w.WebSocket = makeFakeWsClass(sockets);
+  w.CT_TERM = termAdapter || makeFakeTermAdapter(adapters);
+  w.eval(read('focus.js'));
+  const origQuiet = w.DASH_FOCUS.focusQuiet;
+  w.DASH_FOCUS = Object.freeze({
+    focusQuiet(el) { focusLog.push(el); origQuiet(el); },
+    focusInto(el) { focusLog.push(el); origQuiet(el); },
+  });
+  w.eval(read('terminal-ui.js'));
+  w.eval(read('terminal-chrome.js'));
+  w.eval(read('terminal.js'));
+  await settle();
+  await settle();
+  return { w, doc: w.document, calls, sockets, adapters, focusLog, close: () => w.close() };
+}
