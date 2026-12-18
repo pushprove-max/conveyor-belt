@@ -29,6 +29,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 benefit = importlib.import_module("pylib.snapshot.benefit")
 rellimit = importlib.import_module("pylib.snapshot.rellimit")
+cards = importlib.import_module("pylib.snapshot.cards")
 issues = importlib.import_module("pylib.snapshot.issues")
 upnext = importlib.import_module("pylib.snapshot.upnext")
 facts = importlib.import_module("pylib.snapshot.facts")
@@ -209,6 +210,89 @@ class ReleaseFix(unittest.TestCase):
         want = jq(m[1] + ' map(test(relfixre("1.2.3")))', bodies)
         rx = re.compile(rellimit.relfixre("1.2.3"))
         self.assertEqual(enc([rx.search(b) is not None for b in bodies]), want)
+
+    def _facts(self, d):
+        f = mock.Mock(st=d, cards=os.path.join(d, "cards"), o={"owner": "boss"}, repo="repo", main=d)
+        f.get.side_effect = lambda k: [] if k == "owners" else None
+        f.text.side_effect = lambda k: "conveyor-followup" if k == "labels.followup" else ""
+        return f
+
+    def test_fixes_keeps_open_unheld_followups_of_landed_fixes(self):
+        # Bug it catches (#3685): after every fix card of a failed release landed, rellimit.fixes() skipped grow and
+        # returned "wait", marking open unheld review follow-up issues and TACARDS follow-ups with release: <version>.
+        with tempfile.TemporaryDirectory() as d:
+            f = self._facts(d)
+            r = {"version": "1.1.0", "ended": "2026-11-19T10:00:00Z", "state": "failed", "restarted": None,
+                 "waitStopped": None, "fixes": [{"issue": 20, "state": "landed"}], "fixesOwn": []}
+            fu = [{"name": "conveyor-followup"}]
+            iss = [{"number": 5, "body": "unrelated", "authorAssociation": "OWNER", "labels": []},
+                   {"number": 30, "body": "Follow-up to #20", "authorAssociation": "OWNER", "labels": fu}]
+            lines = [{"card": "c0-20", "issue": 20, "step": "landed", "followups": [30]}]
+            got = rellimit.fixes(f, r, iss, lines, [], {})
+            self.assertEqual(got, {"issues": [20, 30], "cards": []})
+            rw = {**got, "version": "1.1.0"}
+            self.assertNotIn("release", cards.relwait({"issue": 30}, rw))
+            self.assertEqual(cards.relwait({"issue": 5}, rw)["release"], "1.1.0")
+            # TACARDS review follow-up of landed TACARDS fix card (via follow-up label + Depends on:) and via parent.
+            ta = [{"id": "c20261119T090000-p-0", "card": "c20261119T100100-p-0", "time": "2026-11-19T11:00:00Z",
+                   "body": "Release fix: 1.1.0", "labels": [], "parent": None, "held": False},
+                  {"id": "c20261119T110200-p-0", "card": None, "time": "2026-11-19T11:02:00Z",
+                   "body": "Fix it.\nDepends on: c20261119T100100-p-0", "labels": ["conveyor-followup"], "parent": None, "held": False},
+                  {"id": "c20261119T110300-p-0", "card": None, "time": "2026-11-19T11:03:00Z",
+                   "body": "Ordinary.\nDepends on: c20261119T100100-p-0", "labels": [], "parent": None, "held": False},
+                  {"id": "c20261119T110400-p-0", "card": None, "time": "2026-11-19T11:04:00Z",
+                   "body": "Follow-up via parent.", "labels": ["conveyor-followup"], "parent": 20, "held": False}]
+            tlines = [{"card": "c20261119T100100-p-0", "issue": 0, "step": "landed"}]
+            got_ta = rellimit.fixes(f, {**r, "fixes": []}, [{"number": 5, "body": "x", "authorAssociation": "OWNER", "labels": []}], tlines, ta[:3], {})
+            self.assertEqual(got_ta, {"issues": [], "cards": ["c20261119T090000-p-0", "c20261119T100100-p-0", "c20261119T110200-p-0"]})
+            qcards = cards.queuecards(
+                [{"card": "c20261119T110200-p-0", "kind": "followup", "pins": ["c20261119T110200-p-0"]},
+                 {"card": "c20261119T110300-p-0", "kind": "issue", "pins": ["c20261119T110300-p-0"]}],
+                {**got_ta, "version": "1.1.0"}, {})
+            self.assertEqual([o.get("release") for o in qcards], [None, "1.1.0"])
+            got_parent = rellimit.fixes(f, r, [{"number": 5, "body": "x", "authorAssociation": "OWNER", "labels": []}], lines, [ta[3]], {})
+            self.assertEqual(got_parent, {"issues": [20, 30], "cards": ["c20261119T110400-p-0"]})
+            # A landed fix issue still open on GitHub (e.g. landAs: pr) with no open follow-up transitions to "wait".
+            open_landed = [{"number": 20, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T11:00:00Z", "authorAssociation": "OWNER", "labels": []}]
+            self.assertEqual(rellimit.fixes(f, {**r, "fixes": []}, open_landed, [{"card": "c0-20", "issue": 20, "step": "landed"}], [], {}), "wait")
+
+    def test_fixes_wait_when_followups_held_closed_landed_or_blocked(self):
+        # Bug it catches (#3685): held, closed, landed, or blocked review follow-ups kept rellimit in fix mode instead
+        # of entering "wait", or a new in-flight card after an earlier closed card was treated as ended.
+        with tempfile.TemporaryDirectory() as d:
+            f = self._facts(d)
+            r = {"version": "1.1.0", "ended": "2026-11-19T10:00:00Z", "state": "failed", "restarted": None,
+                 "waitStopped": None, "fixes": [{"issue": 20, "state": "landed"}], "fixesOwn": []}
+            fu = [{"name": "conveyor-followup"}]
+            iss30 = [{"number": 30, "body": "Follow-up to #20", "authorAssociation": "OWNER", "labels": fu}]
+            base_lines = [{"card": "c0-20", "issue": 20, "step": "landed", "followups": [30]}]
+            self.assertEqual(rellimit.fixes(f, r, iss30, base_lines, [], {"held": [30]}), "wait")
+            self.assertEqual(rellimit.fixes(f, r, [], base_lines, [], {}), "wait")
+            for step in ("landed", "closed", "blocked"):
+                self.assertEqual(rellimit.fixes(f, r, iss30, base_lines + [{"card": "c30", "issue": 30, "step": step}], [], {}), "wait", step)
+            # Newer in-flight card after an earlier closed card keeps fix mode active.
+            self.assertEqual(rellimit.fixes(
+                f, r, iss30, base_lines + [{"card": "c30a", "issue": 30, "step": "closed"}, {"card": "c30b", "issue": 30, "step": "picked"}], [], {}),
+                {"issues": [20, 30], "cards": []})
+            # Held or ended TACARDS follow-ups allow transition to "wait".
+            tfix = {"id": "c20261119T090000-p-0", "card": "c20261119T100100-p-0", "time": "2026-11-19T11:00:00Z",
+                    "body": "Release fix: 1.1.0", "labels": [], "parent": None, "held": False}
+            tfu = {"id": "c20261119T110200-p-0", "card": None, "time": "2026-11-19T11:02:00Z",
+                   "body": "Fix it.\nDepends on: c20261119T100100-p-0", "labels": ["conveyor-followup"], "parent": None, "held": True}
+            tlines = [{"card": "c20261119T100100-p-0", "issue": 0, "step": "landed"}]
+            self.assertEqual(rellimit.fixes(f, {**r, "fixes": []}, [], tlines, [tfix, tfu], {}), "wait")
+            for step in ("landed", "closed", "blocked"):
+                done_fu = {**tfu, "held": False, "card": "c20261119T110500-p-0"}
+                self.assertEqual(rellimit.fixes(f, {**r, "fixes": []}, [], tlines + [{"card": "c20261119T110500-p-0", "issue": 0, "step": step}], [tfix, done_fu], {}), "wait", step)
+            # Outsider's closed fix never started and not in fixesOwn leaves limit off (None).
+            self.assertIsNone(rellimit.fixes(f, {**r, "fixes": [{"issue": 22, "state": "closed"}]}, [], [], [], {}))
+            # End-to-end rellimit.rellimit() reads run.json and testactions/cards.json.
+            snapfix.write(os.path.join(f.cards, "release", "run.json"), enc(r))
+            snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": [tfix, {**tfu, "held": False}]}))
+            self.assertEqual(rellimit.rellimit(f, iss30, {}, [enc(base_lines[0]), enc(tlines[0])], ""),
+                             {"issues": [20, 30], "cards": ["c20261119T090000-p-0", "c20261119T100100-p-0", "c20261119T110200-p-0"]})
+            snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": [tfix, tfu]}))
+            self.assertEqual(rellimit.rellimit(f, iss30, {"held": [30]}, [enc(base_lines[0]), enc(tlines[0])], ""), rellimit.NONE)
 
 
 class Gh:

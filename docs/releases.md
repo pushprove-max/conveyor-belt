@@ -421,8 +421,13 @@ itself, one time. The kind of new run comes from the kind of failed run:
   The suite runs, and nothing is released. The watcher's line says `suite of release <version> passed`, then
   `nothing released`.
 
-The record of the run says `full: true` for a full `release-run`. A record with no `full` gets `release-run prep`. With Land as `pr` and the rule Merge PR set to `button` or
-`idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. While a `conveyor.sh
+The record of the run says `full: true` for a full `release-run`. A record with no `full` gets `release-run prep`. With
+Land as `pr` and the rule Merge PR set to `button`, step 4 tests `main` on GitHub, so this waits until you merge the
+pull request. With Merge PR set to `idle`, unrelated queued work held by the release limit does not stop Conveyor from
+merging the pull request. Once no open fix card or open unheld review follow-up waits to start, Conveyor merges it so
+the landed fix cards reach `main` on GitHub. With Push after a combined test run on, Conveyor pushes the landed fix
+cards without waiting for the batch once every fix card has landed. Their commits then reach the branch that
+`release-prep` tests. While a `conveyor.sh
 machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
 fix card that was closed with no landed card stops this, and the Foreman's wake names its issue or card id. Then run the same kind of run again yourself: the watcher's
 line names it, `release-run <version>` or `release-run prep <version>`.
@@ -458,11 +463,14 @@ it stays a fix. If Conveyor kept no copy of that text, the issue is
 not a fix. This occurs, for example, when you released the issue after it closed. If someone deletes such an issue on
 GitHub after Conveyor found it as a fix, it stays a closed fix. If no card started it, it does not keep this limit
 on, and the run waits for you to run step 4 again. If a card started it, it keeps this limit on as any other fix does. If Conveyor had not found it yet, it is not a fix, and
-the loop log says so. When each
-fix card of the failed run has landed or closed, the loop starts only the fix card for a red `main`. This is also true
-when you close your own fix issue before a card starts it. A closed fix issue that someone outside the project opened,
-and that no card started, does not keep this limit on. This continues until the run starts again, or until you stop
-its wait with `conveyor.sh release-run stop`.
+the loop log says so. When each fix card of the failed run has landed or closed, open unheld review follow-ups of those
+fix cards can still start during the release hold. Held, closed, landed or blocked follow-ups do not keep this limit
+picking follow-ups. Once no open unheld fix card or review follow-up remains, the loop starts only the fix card for a
+red `main`. This is also true when you close your own fix issue before a card starts it. A closed fix issue that someone
+outside the project opened, and that no card started, does not keep this limit on. This continues until the run starts
+again, or until you stop its wait with `conveyor.sh release-run stop`. With Land as `pr` and Merge PR set to `idle`, or
+with Push after a combined test run on, neither rule holds landed fix cards from reaching the branch that `release-prep`
+tests.
 
 While the limit is on, the loop starts only these cards:
 

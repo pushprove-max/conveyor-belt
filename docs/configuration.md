@@ -626,7 +626,8 @@ The rule **Push after a combined test run** is off in a new project. When it is 
 it lands. When it is on, the loop does not push a card when it lands. It waits until the combined run is due, then
 pushes all the cards that landed since the last push, in one push. Before that push, Conveyor runs the tests on main,
 also when Test before a push is off. If a file fails, no card is pushed. The push line names the landing that broke
-the file, or says that the file failed before those landings. The push waits until main moves.
+the file, or says that the file failed before those landings. The push waits until main moves. When every fix card of a
+failed release has landed, Conveyor pushes those fixes without waiting for the batch so `release-prep` can start again.
 
 Two settings in the control record change the run:
 
@@ -2320,7 +2321,8 @@ Merge PR sets who merges the pull request of Land as `pr`.
   the pull request, then makes the release on top of the merge. With no open pull request, it merges nothing and makes
   the release on the default branch. A release
   that a check stops merges nothing.
-- `idle`: Conveyor merges it when no card is on the belt and no issue can be picked. When Test before a push or Push
+- `idle`: Conveyor merges it when no card is on the belt and no issue or card with no GitHub issue can be picked. While
+  a failed release waits on its fix cards, unrelated queued work does not hold the merge. When Test before a push or Push
   after a combined test run is on, Conveyor first runs the test files linked to every card in the pull request (every test file with `pushbatchtests` `all`), each one alone, on the head of
   `conveyor/landing`. Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
   before a push. This run needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form

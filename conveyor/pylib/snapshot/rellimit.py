@@ -142,6 +142,31 @@ def grow(s, lines, issues, ta, fu):
         s = n
 
 
+def _openfu(g, issues, lines, ta, hd):
+    """Whether grown set g has an open, unheld, non-ended review follow-up issue or TACARDS card."""
+    endedc = {c.get("card") for c in lines
+              if c.get("step") in ("landed", "closed", "blocked") and isinstance(c.get("card"), str)}
+    curc, seen = {}, {}
+    for c in lines:
+        n, cid = c.get("issue"), c.get("card")
+        if isnum(n) and isinstance(cid, str) and cid != "" and c.get("step") not in ("push", "pushed", "issue", "bugproof"):
+            s = seen.setdefault(n, set())
+            if cid not in s:
+                s.add(cid)
+                curc[n] = cid
+    if any(isnum(x.get("number")) and x["number"] in g["issues"] and x["number"] not in hd
+           and (curc.get(x["number"]) is None or curc[x["number"]] not in endedc) for x in issues):
+        return True
+    for t in ta:
+        if t.get("held"):
+            continue
+        ids = [y for y in [t.get("id"), t.get("card"), *(t.get("was") or [])] if isinstance(y, str)]
+        cur = next((y for y in (t.get("card"), t.get("id")) if isinstance(y, str) and y != ""), None)
+        if any(y in g["cards"] for y in ids) and cur is not None and cur not in endedc:
+            return True
+    return False
+
+
 def fixes(f, r, issues, lines, ta, ctl):
     """The red release's set: the fixes to take, "wait", or None."""
     hd = records.adoptnow(f, ctl, issues, sys.stderr).get("held") or []
@@ -155,14 +180,18 @@ def fixes(f, r, issues, lines, ta, ctl):
            if (x.get("issue") not in opn if isnum(x.get("issue")) else not any(y in tids for y in [x.get("card"), *(x.get("ids") or [])] if isinstance(y, str)))]
     n = (r.get("notes") or {}).get("card") or ""
     now = fixlist([] if n != "" else [{**x, "state": "OPEN"} for x in ys], r.get("version"), r.get("ended"), n, lines, ta)
-    if any(x["state"] == "open" and x["issue"] not in hd for x in now):
-        al = old + now
+    al = old + now
+
+    def seed():
         return grow({"issues": unique([x["issue"] for x in al if isnum(x.get("issue"))]),
                      "cards": unique([y for x in al for y in [x.get("card"), *(x.get("ids") or [])] if isinstance(y, str)])},
                     lines, issues, ta, f.text("labels.followup"))
+    if any(x["state"] == "open" and x["issue"] not in hd for x in now):
+        return seed()
     if any(x.get("issue") is None or (x["issue"] not in hd and (x["issue"] in own or any(c.get("issue") == x["issue"] for c in lines)))
-           for x in old + now):
-        return "wait"
+           for x in al):
+        g = seed()
+        return g if _openfu(g, issues, lines, ta, hd) else "wait"
     return None
 
 

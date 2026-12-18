@@ -11,15 +11,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# rlrun <jq changes>: the record of release-prep 1.1.0, red, ended at 10:00, with the changes made to it (RUN).
-rlrun() {
-  RUN=$T/$CASE/cards/release/run.json
-  mkdir -p "${RUN%/*}" && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
-    state: "failed", restarted: null, sha: "abc", pid: 1, reasons: []} | '"$1" > "$RUN" || fail "the fixture could not be made"
-}
-# rlfix <number> <OPEN|CLOSED>: a fix issue of release 1.1.0, filed after its run ended, as gh gives it.
-rlfix() { issue "$1" 2026-11-19T11:00:00Z P1 | jq -c --arg s "$2" '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = $s'; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaselimit.sh"
 # rlpick: one pick, as the loop's turn asks it, of the open issues of the stub; prints the number of the issue it took
 # (0 for a card with no issue) and its card id, or nothing. A pick that fails fails the case. Its log lines are in $T/$CASE/run.out.
 # RLPRE, when the case sets it: shell run first in the pick's shell (the loop's tunables, as IDLE).
@@ -28,9 +20,6 @@ rlpick() {
   [ "$RC" = 0 ] || fail "the pick failed (exit $RC): $(cat "$T/$CASE/run.out")"
   sed -n 's/^\(c[0-9]\{8\}T[0-9]\{6\}-[^ ]*\) \([0-9]*\) .*/\2 \1/p' "$T/$CASE/run.out"
 }
-# rlline <issue> <card> <step>: a line of the card records (a landed one with its commit, as the records' check needs).
-rlline() { jq -cn --argjson n "$1" --arg c "$2" --arg s "$3" '{card: $c, issue: $n, step: $s, time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}
-  + if $s == "landed" then {sha: "abc", product: false} else {} end' >> "$ST/cards.jsonl"; }
 
 # Bug: while a red release waited on its fix issue #21, the pick took the oldest queued issue (#5), and the next one
 # (#31, a review follow-up of #41, a card of no release), so the fix waited behind the queue. Also when the record had
@@ -192,14 +181,6 @@ t_rellimitunread() {
     || fail "with a release record that does not read, the pick did not take #5, or the log did not say why: $(cat "$T/$CASE/run.out")"
 }
 
-# rlcards <card>...: the Tests page's cards (testactions/cards.json), in that order, each given as
-# "<id>|<title>|<body, \n for a new line>|<card or ''>|<time>".
-rlcards() {
-  mkdir -p "$ST/testactions" && printf '%s\n' "$@" | jq -Rn '{cards: [inputs | split("|") | {file: null, label: .[1], labels: [], parent: null, title: .[1],
-    body: (.[2] | gsub("\\\\n"; "\n")), time: .[4], id: .[0], card: (if .[3] == "" then null else .[3] end), held: false}]}' > "$ST/testactions/cards.json" \
-    || fail "the fixture could not be made"
-}
-
 # Bug: the loop's background read (relfixes()) had just written no fixes for the red release (fixesRead, within the
 # loop's IDLE seconds), so a fix card (`conveyor.sh card --release`) and a fix issue filed after that read left the limit
 # off until the next read: the pick took the older card of no release, then #5. The pick reads them now: it takes the
@@ -326,15 +307,6 @@ t_rellimitownbad() {
     || fail "with fixesOwn [\"20\"] in the record of release 1.1.0, the pick did not stop (exit $RC) or the log did not say why: $(cat "$T/$CASE/run.out")"
 }
 
-# rlyes <issue> <body>: the owner released the outsider's <issue> with the sum of <body>, and <body> kept (relsums(),
-# lib/control.sh). With <body> empty, the release kept the time alone (a closed issue, or an older copy of the engine).
-rlyes() {
-  local v='"2026-11-19T10:30:00Z"'
-  [ -z "$2" ] || { v=$(jq -cn --arg s "$(printf '%s' "$2" | p_sha256)" '{at: "2026-11-19T10:30:00Z", sum: $s}') \
-    && mkdir -p "$ST/released-bodies" && printf '%s' "$2" > "$ST/released-bodies/$1.md" || fail "the kept body could not be made"; }
-  jq -c --arg n "$1" --argjson v "$v" '.startSeen = (.startSeen + [$n | tonumber] | unique) | .released[$n] = $v' "$ST/control.json" > "$STUB/c.new" \
-    && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
-}
 # Bug: after red release-prep 1.1.0 with no fix, the owner released an outsider's #23 ("Fix it.") for other work, and a
 # card of it closed with no landing. The author then added `Release fix: 1.1.0` to the closed issue: the read took it
 # as a closed fix the loop built, and the wait to run again held the queue until `release-run stop`. The text the owner
@@ -597,4 +569,32 @@ t_rellimitgonelocked() {
   exec {lk}>&-
   jq -e '.state == "running" and .ended == null' "$RUN" > /dev/null \
     || fail "with the release lock held, the pick wrote the record of pid $dead ended: $(cat "$RUN")"
+}
+
+# Bug (#3685): after every fix card of failed release-prep 1.1.0 landed (#20 closed on GitHub and TACARDS fix x1/y1),
+# rellimit() and the snapshot skipped grow and entered "wait", blocking open unheld review follow-ups (#30 of #20 and
+# TACARDS follow-up b of y1) and marking them release: "1.1.0". Unheld follow-ups b and #30 are unmarked in the
+# snapshot and picked (while control pause still holds them and unrelated #5, #31, a, o stay held); once b lands and
+# #30 blocks, held follow-ups #32 and b2 do not prevent the transition to "wait".
+t_rellimitlandedfu() {
+  local RLFU_B='' got cb c30 snap=$T/$CASE/snap.json
+  rlfufix
+  fx_in 'cd "$R" && relfixes record'; [ "$RC" = 0 ] || fail "relfixes record failed: $(cat "$T/$CASE/run.out")"
+  loop snapshot --fresh > "$snap" || fail "snapshot failed"
+  [ "$(jq -c '.queue.order | map([.issue, .release]) | sort' "$snap")" = '[[5,"1.1.0"],[30,null],[31,"1.1.0"]]' ] \
+    && [ "$(jq -c '.queue.cards | map([.title, .release]) | sort' "$snap")" = '[["follow-up of another card","1.1.0"],["follow-up of fix a",null],["held follow-up of fix a",null],["ordinary card","1.1.0"]]' ] \
+    || fail "snapshot did not keep follow-ups #30 and $RLFU_B unmarked while holding #5, #31, a, o: $(jq -c '{order: .queue.order, cards: .queue.cards}' "$snap")"
+  loop control pause > /dev/null && got=$(rlpick) && [ -z "$got" ] && loop control resume > /dev/null \
+    || fail "control pause did not hold review follow-ups of landed fixes: '$got'"
+  got=$(rlpick) || exit 1; [ "$got" = "0 $RLFU_B" ] || fail "expected TACARDS follow-up $RLFU_B, got '$got': $(cat "$T/$CASE/run.out")"; cb=${got#* }
+  got=$(rlpick) || exit 1; [ "${got%% *}" = 30 ] || fail "expected follow-up issue #30, got '$got': $(cat "$T/$CASE/run.out")"; c30=${got#* }
+  got=$(rlpick) || exit 1; [ -z "$got" ] || fail "unrelated work was picked while follow-ups were in flight: '$got': $(cat "$T/$CASE/run.out")"
+  rlline 0 "$cb" landed; rlline 30 "$c30" blocked
+  got=$(rlpick) || exit 1
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
+    || fail "after follow-ups landed/blocked with only held #32 and b2 left, pick took '$got' or did not enter wait: $(cat "$T/$CASE/run.out")"
+  loop snapshot --fresh > "$snap" || fail "snapshot after wait failed"
+  [ "$(jq -c '.queue.order | map([.issue, .release]) | sort' "$snap")" = '[[5,"1.1.0"],[31,"1.1.0"]]' ] \
+    && [ "$(jq -c '[.queue.cards[] | select(.held | not) | [.title, .release]] | sort' "$snap")" = '[["follow-up of another card","1.1.0"],["ordinary card","1.1.0"]]' ] \
+    || fail "snapshot did not transition to wait after follow-ups ended: $(jq -c '{order: .queue.order, cards: .queue.cards}' "$snap")"
 }
