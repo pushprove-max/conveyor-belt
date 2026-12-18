@@ -178,7 +178,7 @@ def _term_unlock_admin_mfa(state, store, host, origin, cookies, code, now):
     return sess_key
 
 
-def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cookies='', password=None, code=None, now=None):
+def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cookies='', code=None, now=None):
     """Validate mode-specific access: in local mode reuses normal Board auth with no password/MFA or pp_term cookie;
     in opt-in admin-mfa mode validates live owner session, exact origin, and fresh MFA code and issues a pp_term
     grant bound to that Board session (no 15 m / 8 h expiry). Returns {'token', 'cookie', 'grant'} or raises

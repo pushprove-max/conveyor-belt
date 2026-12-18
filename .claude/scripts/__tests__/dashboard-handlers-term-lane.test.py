@@ -12,13 +12,13 @@ import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
-from dashboard_handlers import AU, PW, ds
+from dashboard_handlers import AU, ds
 
 REAL_TMUX = shutil.which('tmux')
 
 
-def unlock_local(jar, password=PW):
-    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+def unlock_local(jar):
+    return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
 
 def init_main_repo(path):

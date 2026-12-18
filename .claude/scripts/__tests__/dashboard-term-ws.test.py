@@ -286,7 +286,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         return jar
 
     def _unlock_local(self, jar):
-        st, _, raw = self._post('/api/terms/unlock', {'password': PW}, jar)
+        st, _, raw = self._post('/api/terms/unlock', {}, jar)
         self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
 
     def _create_session(self, jar):

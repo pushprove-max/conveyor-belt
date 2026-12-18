@@ -14,13 +14,13 @@ import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
-from dashboard_handlers import PW, ds
+from dashboard_handlers import ds
 
 REAL_TMUX = shutil.which('tmux')
 
 
-def unlock_local(jar, password=PW):
-    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+def unlock_local(jar):
+    return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
 
 def init_git_repo(path, remote_url, remote_name='origin', with_pack=True, with_conveyor=False):

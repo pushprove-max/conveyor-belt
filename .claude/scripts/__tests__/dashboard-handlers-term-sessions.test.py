@@ -31,8 +31,8 @@ def audit_rows():
     return [json.loads(line) for line in dh.lines(AU) if line.strip()]
 
 
-def unlock_local(jar, password=PW):
-    return dh.call('POST', '/api/terms/unlock', {'password': password}, dh.page(), jar, jar)
+def unlock_local(jar):
+    return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
 
 def read_pty_all(master_fd, proc, timeout=10.0):

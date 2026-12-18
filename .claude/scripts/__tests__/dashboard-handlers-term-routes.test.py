@@ -23,8 +23,8 @@ def audit_rows():
     return [json.loads(line) for line in dh.lines(AU) if line.strip()]
 
 
-def unlock_local(jar, password=PW, code=None, *, host=H, origin=U, client='127.0.0.1'):
-    body = {'password': password} if code is None else {'password': password, 'code': code}
+def unlock_local(jar, code=None, *, host=H, origin=U, client='127.0.0.1'):
+    body = {} if code is None else {'code': code}
     return dh.call('POST', '/api/terms/unlock', body, dh.page(origin=origin, host=host), jar, jar, client=client)
 
 
@@ -153,6 +153,8 @@ class TerminalHttpRoutes(unittest.TestCase):
         jar = dh.Jar()
         self.assertEqual(dh.post('/api/terms/unlock', {}, jar, ctype='text/plain').status, 403)
         self.assertEqual(dh.post('/api/terms/unlock', {'extra': '1'}, jar).status, 400)
+        # Bug: POST /api/terms/unlock {"password":"x"} in local mode returned 200 and silently ignored password.
+        self.assertEqual(dh.post('/api/terms/unlock', {'password': 'x'}, jar).status, 400)
         r = dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
         self.assertEqual((r.status, r.json()), (200, {'mode': 'local', 'enrolled': True, 'unlocked': True}))
         self.assertNotIn('pp_term', jar)
