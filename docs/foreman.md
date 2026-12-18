@@ -482,7 +482,8 @@ see only that project. It shows:
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
   each kind in the queue that cannot start because each lane that takes it has a card. The cards wait, they are not
-  stuck. They start when one of those lanes is free (`configuration.md`, Lanes). When the control record changed
+  stuck. When one of those lanes is free, it starts one card at a time, and its kinds go in their order, so a card of an
+  earlier kind can start first ([Lanes](configuration.md#lanes)). When the control record changed
   after the snapshot was made, or when the status falls back to a saved snapshot, the line says
   `<project> waited for a lane when the snapshot was made: <count> <kind> card(s); Card <n>, ... took <kind> and were busy; lending was off`
   (ending with `; the control record changed after it` when the control record changed), as lending can be on now.
@@ -908,9 +909,18 @@ you said yes to it, and takes the built label off it. When it is stopped or lose
 link, or GitHub did not answer in time, the Foreman looks for the issue in the project before it files again: GitHub
 can make the issue and still not answer. When the command printed `Card queued with no GitHub issue: <title>` before
 it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
-order the card again. When any other `foreman.sh ask` command is stopped at its time limit, it prints
-`foreman: <command> was stopped at its <n>-second limit` on stderr and ends with the exit of the stop. The time limit
-is the `ASK_LIMIT` environment value; `release-run skip` runs with no time limit and waits for the release to finish.
+order the card again. When `parts <parent> --new` is stopped at its time limit or loses its connection to the host, it
+prints `foreman: the split was stopped at its <n>-second limit` (or `lost its connection to the host`) on stderr, names
+any parts it filed so the Foreman does not file them again (or tells the Foreman to look for its parts before it files
+again) and ends with the exit of the stop. `planissues` prints `foreman: the plan's filing ...` in the same way (and
+with `--umbrella` tells the Foreman to attach any missing children) and ends with the exit of the stop. Any other
+`foreman.sh ask` command stopped at its time limit ends with the exit of the stop (`124`, or `137` if killed) and prints
+no timeout line of its own. The base time limit is the `ASK_LIMIT` environment value (45 seconds by default). Filing
+asks (`card`, `testissue`, `parts <parent> --new` with bodies and `planissues` with bodies) require a whole number of
+seconds in `ASK_LIMIT` and add 120 seconds per issue (60 seconds to create the issue and 60 seconds to remove its built
+label). They also add 120 seconds per child attached to a parent: each part of `parts --new`, and each issue after the
+first of `planissues --umbrella` without `--check`. `release-run skip` runs with no time limit and waits for the release
+to finish.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).
@@ -929,7 +939,8 @@ the page for a question before it searches the code or its history.
 `foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
 status. The other Foreman scripts in `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and
 `tell.sh`) are Python too, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
-runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+runs after each successful tool call (not after failed tool calls), at each prompt, at each session start and at each
+stop, the filing hook (`filing-hook.sh`),
 which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
 (`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
@@ -956,8 +967,8 @@ A plan made from a mockup gives the mockup's HTML file with `--mockup <file>` af
 `foreman.sh ask <project> planissues <plan-file> --mockup <file> <title 1> <body 1>...`. The mockup file is on the
 Foreman's machine, and the command sends it to the project's machine. Each body that builds a part
 of the mockup names its mockup lines on one line, `Mockup lines: M<a>-<b>, M<c>`, with `-` or `–` in a range. A line
-of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary`, `<nav` or
-`role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
+of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary` or `<nav` as a whole
+tag name (not a longer tag such as `<abbr>`), or `role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
 and ends with exit 1. It shows each of those lines with its line number and its first 100 characters (at most 50
 lines), then how many there are. Each control in a body's range must also have a bullet in that body's `## Controls`
 section, with the control's text as its exact label. The text is the text that a browser shows in the control, also
@@ -971,7 +982,8 @@ When a label has no bullet, the command files nothing and ends with exit 1. It s
 with its label and issue (at most 50), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
-stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
+stop the command with exit 2 before it files an issue. If the mockup check itself fails, the command files nothing,
+prints `conveyor: planissues: the mockup check failed: <reason>; nothing filed` on stderr and ends with exit 2. Without `--mockup`, the command refuses a plan that names a `.html` file,
 and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB. The check reads
 the whole session transcript and counts a `Read` tool call or a Bash command that opens the file with `cat`, `sed`,
 `head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, as a source of `cp`, or on standard input (`<`).
@@ -1031,8 +1043,9 @@ The issue stays on hold until Conveyor confirms that it stored the mockup on the
 ### A blocked card that the Foreman takes
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
-writes one line about it with `foreman.sh note <card> <what it does>`, as its start text tells it to (by
-`foreman.sh procedures "A blocked card you take"`, which the start names). `/pulse` then
+writes one line about it with `foreman.sh note <card> <what it does>`. The start text names the
+`foreman.sh procedures "<section>"` form for taking a blocked card, and this step uses the `"A blocked card you take"`
+section. `/pulse` then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
 for you, in Overview's Needs you panel. A card that waits for your answer to the
@@ -1058,8 +1071,11 @@ The Foreman's reply to a wake says only what needs you, and the `Done without as
 standing yes since its last reply. While a push is blocked, the reply can also have one line that says what blocks
 the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
-block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own that says
-so. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
+block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own. When that new
+block has the same push wake key as a block already reported on that commit (same commit, fix card and fix-card state, or both
+without a fix card), the wake says it replaced the earlier block as a new block. When it has a different key (for
+example, another fix card or fix state, or no fix card after one with a fix card), it gets an ordinary blocked-push wake
+that does not say it replaced the earlier block. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
 says that nothing is asked of you. When the push goes through after such a wake, one more wake comes, and the reply says
 `Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
@@ -1129,10 +1145,12 @@ even if the reply adds a new problem.
 
 A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
-already has an issue number. It also removes an older line that has the command after `cause not checked:` and
-starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup
-fails` for a filed line that says `setup fails, exits with status 1, it should pass`. A part of
-the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. When
+already has an issue number. It also removes an older line that has the command after `cause not checked:` when
+every part before its `cause not checked:` part matches a part of the filed line (after the command and before the filed
+line's own `cause not checked:` part) in the same words. For example, `exits with status 1, it should pass, cause not
+checked: setup fails` is removed by a filed line that says `setup fails, exits with status 1, it should pass`. Matching
+only the first part is not enough: if any part before `cause not checked:` does not match the filed line, the older line
+stays. A part of the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. When
 the line and the filed line both have a `cause not checked:` part after the first part, the line stays if it has a
 part before its `cause not checked:` part that the filed line does not have before its own. Each part must use the
 same words: a line that says `it should succeed` stays when the filed line says `it should pass`. For example,
@@ -1196,10 +1214,10 @@ types into it. That waiter can wake the session. When a waiter that can wake the
 leaves it running. The waiter can still deliver and acknowledge wakes after the shell that started it
 removes its temporary folder.
 
-When the waiter stops for any other reason, the next prompt or tool call of the Foreman session starts it again. A
+When the waiter stops for any other reason, the next prompt or successful tool call of the Foreman session starts it again. A
 check of the waiter's process runs at each of them. It starts a waiter only when none runs, and only one. A session
 can go on in a new Claude process. The waiter of the old process then stops, and the start of the new process, or its
-next stop, prompt or tool call, starts a waiter for the new one. A wake that the old process did not get stays, and the new process gets it. When the
+next stop, prompt or successful tool call, starts a waiter for the new one. A wake that the old process did not get stays, and the new process gets it. When the
 session is idle, no check runs. A waiter that stops in a way the next paragraph does not name then stays down until
 your next message.
 

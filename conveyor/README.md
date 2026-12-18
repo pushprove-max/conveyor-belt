@@ -4092,7 +4092,8 @@ The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Pyt
 `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in
 `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and `tell.sh`) are Python too, in
 `conveyor/pylib/foreman/`, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
-runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+runs after each successful tool call (not after failed tool calls), at each prompt, at each session start and at each
+stop, the filing hook (`filing-hook.sh`),
 which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
 (`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
