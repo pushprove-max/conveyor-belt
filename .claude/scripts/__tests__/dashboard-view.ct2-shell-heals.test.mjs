@@ -90,9 +90,9 @@ test('Terminal link appears in narrow Menu when enabled and stays hidden when mo
   assert.equal(link.rel, 'noopener');
 });
 
-// Bug it catches (#3711): Lanes panel showed Open in Terminal while terminals were off, on absent Fast lanes,
-// on Research lanes, or on No-lanes cards; or failed to redraw when /api/terms toggled terminals on/off.
-test('Lanes panel shows Open in Terminal link only for present Fast lanes when terminals are enabled', async () => {
+// Bug it catches (#3711, #3712): Lanes panel showed Open in Terminal while terminals were off, on absent Fast or
+// Research lanes, or on No-lanes cards; or failed to redraw when /api/terms toggled terminals on/off.
+test('Lanes panel shows Open in Terminal link only for present Fast and Research lanes when terminals are enabled', async () => {
   const data = full();
   data.panels.lanes.data = {
     cardsError: null,
@@ -105,7 +105,7 @@ test('Lanes panel shows Open in Terminal link only for present Fast lanes when t
       {
         repo: 'web',
         fast: { present: false, branch: null, ahead: null, dirty: null, landing: null },
-        research: null,
+        research: { present: false, branch: null, ahead: null, dirty: null, run: null },
       },
       { repo: 'docs', fast: null, research: null },
     ],
@@ -120,26 +120,35 @@ test('Lanes panel shows Open in Terminal link only for present Fast lanes when t
   await settle();
   const lanes = () => panel(w, 'lanes');
   assert.equal(lanes().querySelectorAll('a[data-act="open-fast-lane"]').length, 0);
+  assert.equal(lanes().querySelectorAll('a[data-act="open-research-lane"]').length, 0);
 
   w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: false }) };
   w.dispatchEvent(new w.Event('focus'));
   await settle();
   await settle();
-  const links = lanes().querySelectorAll('a[data-act="open-fast-lane"]');
-  assert.equal(links.length, 1);
-  assert.equal(links[0].textContent, 'Open in Terminal');
-  assert.equal(links[0].getAttribute('href'), '/terminal?open=lane-fast&repo=api');
-  assert.equal(links[0].target, '_blank');
-  assert.equal(links[0].rel, 'noopener');
-  assert.equal(lanes().querySelector('[data-key="api:Research lane"] a[data-act="open-fast-lane"]'), null);
+  const fastLinks = lanes().querySelectorAll('a[data-act="open-fast-lane"]');
+  assert.equal(fastLinks.length, 1);
+  assert.equal(fastLinks[0].textContent, 'Open in Terminal');
+  assert.equal(fastLinks[0].getAttribute('href'), '/terminal?open=lane-fast&repo=api');
+  assert.equal(fastLinks[0].target, '_blank');
+  assert.equal(fastLinks[0].rel, 'noopener');
+  const researchLinks = lanes().querySelectorAll('a[data-act="open-research-lane"]');
+  assert.equal(researchLinks.length, 1);
+  assert.equal(researchLinks[0].textContent, 'Open in Terminal');
+  assert.equal(researchLinks[0].getAttribute('href'), '/terminal?open=lane-research&repo=api');
+  assert.equal(researchLinks[0].target, '_blank');
+  assert.equal(researchLinks[0].rel, 'noopener');
   assert.equal(lanes().querySelector('[data-key="web:Fast lane"] a[data-act="open-fast-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="web:Research lane"] a[data-act="open-research-lane"]'), null);
   assert.equal(lanes().querySelector('[data-key="docs:none"] a[data-act="open-fast-lane"]'), null);
+  assert.equal(lanes().querySelector('[data-key="docs:none"] a[data-act="open-research-lane"]'), null);
 
   w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'off', enrolled: false, unlocked: false }) };
   w.dispatchEvent(new w.Event('focus'));
   await settle();
   await settle();
   assert.equal(lanes().querySelectorAll('a[data-act="open-fast-lane"]').length, 0);
+  assert.equal(lanes().querySelectorAll('a[data-act="open-research-lane"]').length, 0);
 });
 
 test('Open Pulse in the narrow Menu opens /pulse without a duplicate shortcut or replacing the Board', () => {

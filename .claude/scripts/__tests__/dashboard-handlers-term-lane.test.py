@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Fast lane terminal launcher tests (dashboard_server_term_lane.py): host config lookup, symlink/ownership checks,
-conveyor/lib/lane.sh worktree containment and branch verification, CLI validation (including antigravity -> agy and
-shell-local), real tmux session launch, and RESTART_FILES tracking."""
+"""Fast and Research lane terminal launcher tests (dashboard_server_term_lane.py): host config lookup, symlink/ownership
+checks, worktree verification (conveyor/lib/lane.sh for Fast; detached linked worktree for Research), CLI validation
+(rejecting bare shells for Research), exclusive `lane research exec --cli` launch, real tmux launch, and RESTART_FILES."""
 import json
 import os
 import shutil
@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
-from dashboard_handlers import PW, ds
+from dashboard_handlers import AU, PW, ds
 
 REAL_TMUX = shutil.which('tmux')
 
@@ -228,6 +228,158 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                              capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn('.claude/scripts/dashboard_server_term_lane.py', set(res.stdout.splitlines()))
+
+    def test_lane_research_checks_pack_cli_and_unhashable_kind(self):
+        # Bug: unhashable kind crashed POST /api/terms with TypeError instead of 400 + bad-body audit (E2), and
+        # POST /api/terms ignored lanes.research.cli in .conveyor/project.json before spawning tmux (E1).
+        self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        add_worktree(api, f'{api}-research', 'unused', detach=True)
+        self._write_host([{'repo': 'api', 'main': api}])
+        jar = self._enroll_and_unlock()
+
+        for bad in ({'kind': [], 'repo': 'api', 'cli': 'claude'}, {'kind': {}, 'repo': 'api', 'cli': 'claude'}):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+        audit_pairs = {
+            (r['action'], r.get('result'), r.get('status'), r.get('reason'))
+            for r in (json.loads(line) for line in dh.lines(AU) if line.strip())
+        }
+        self.assertIn(('term-create', 'refused', 400, 'bad-body'), audit_pairs)
+
+        pack_path = os.path.join(api, '.conveyor', 'project.json')
+        # Missing lanes.research is refused and omitted from GET /api/terms researchClis.
+        self.assertEqual(dh.get('/api/terms', jar).json()['researchClis'], {})
+        r_missing = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude'}, jar)
+        self.assertEqual(r_missing.status, 409)
+        self.assertIn('not configured', r_missing.body.decode())
+
+        # Invalid lanes.research.cli is refused and omitted from researchClis.
+        dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'bash', 'model': 'm', 'effort': 'low'}}}))
+        self.assertEqual(dh.get('/api/terms', jar).json()['researchClis'], {})
+        r_invalid = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude'}, jar)
+        self.assertEqual(r_invalid.status, 409)
+        self.assertIn('invalid', r_invalid.body.decode())
+
+        # Mismatched CLI against lanes.research.cli is refused before spawning tmux.
+        dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'codex', 'model': 'm', 'effort': 'low'}}}))
+        self.assertEqual(dh.get('/api/terms', jar).json()['researchClis'], {'api': 'codex'})
+        r_mismatch = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude'}, jar)
+        self.assertEqual(r_mismatch.status, 409)
+        self.assertIn('set to codex', r_mismatch.body.decode())
+        self.assertIn('not claude', r_mismatch.body.decode())
+
+    def test_lane_research_rejects_bare_shell_and_launches_via_exec(self):
+        # Bug: kind=lane-research allowed bare shell launches (shell-local, bash, extra keys) or spawned a bare CLI
+        # instead of launching exclusively through `conveyor.sh lane research exec --cli <cli>`.
+        log = self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        default_wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
+        self._write_host([{'repo': 'api', 'main': api}])
+        jar = self._enroll_and_unlock()
+
+        for bad in (
+            {'kind': 'lane-research', 'repo': 'api'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'shell-local'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'bash'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'sh'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude', 'command': 'bash'},
+            {'kind': 'lane-research', 'repo': '../bad', 'cli': 'claude'},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_create_lane_research('api', 'shell-local', 'max')
+        self.assertEqual(ctx.exception.code, 400)
+
+        pack_path = os.path.join(api, '.conveyor', 'project.json')
+        api_real = os.path.realpath(api)
+        wt_real = os.path.realpath(default_wt)
+        conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
+        for cli in ('claude', 'codex', 'opencode', 'antigravity'):
+            research_cfg = {'model': 'm', 'effort': 'low'} if cli == 'claude' else {'cli': cli, 'model': 'm', 'effort': 'low'}
+            dh.write(pack_path, json.dumps({'lanes': {'research': research_cfg}}))
+            self.assertEqual(dh.get('/api/terms', jar).json()['researchClis'], {'api': cli})
+            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli}, jar)
+            self.assertEqual((r.status, r.headers.get('Cache-Control')), (201, 'no-store'))
+            sess = r.json()
+            self.assertEqual(sess['kind'], 'lane-research')
+            self.assertEqual(sess['repo'], 'api')
+            self.assertEqual(sess['cli'], cli)
+            self.assertEqual(sess['label'], f'api research lane ({cli})')
+            tmux_lines = dh.lines(log)
+            launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {wt_real}' in ln), '')
+            self.assertTrue(launch, f'expected tmux launch in {wt_real} for {cli}: {tmux_lines!r}')
+            expected_cmd = f'env CONVEYOR_MAIN={api_real} bash {conveyor_sh} lane research exec --cli {cli}'
+            self.assertIn(f'-c {wt_real} {expected_cmd} ; set-option', launch)
+            self.assertIn('@conveyor_kind lane-research', launch)
+            self.assertIn('@conveyor_repo api', launch)
+            self.assertIn(f'@conveyor_cli {cli}', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # Explicit records[].lanes.research.worktree is also honored when it is a verified detached worktree.
+        dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'opencode', 'model': 'm', 'effort': 'low'}}}))
+        custom_wt = add_worktree(api, os.path.join(dh.M, 'custom-research'), 'unused', detach=True)
+        self._write_host([{'repo': 'api', 'main': api, 'lanes': {'research': {'worktree': custom_wt}}}])
+        r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'opencode'}, jar)
+        self.assertEqual(r.status, 201, r.body)
+        custom_real = os.path.realpath(custom_wt)
+        launch = next((ln for ln in dh.lines(log) if f'-s {r.json()["id"]} -c {custom_real}' in ln), '')
+        self.assertTrue(launch, f'expected launch in explicit research worktree {custom_real}')
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+
+    def test_lane_research_rejects_missing_symlink_non_worktree_main_and_branch(self):
+        # Bug: launching kind=lane-research without worktree/symlink/ownership/detached-HEAD checks allowed entering
+        # missing, symlinked, wrong-owner, non-worktree, main-checkout, or branch-checked-out folders.
+        self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        other = init_main_repo(os.path.join(dh.M, 'other'))
+        good_wt = add_worktree(api, os.path.join(dh.M, 'good-research'), 'unused', detach=True)
+        other_wt = add_worktree(other, os.path.join(dh.M, 'other-research'), 'unused', detach=True)
+        branch_wt = add_worktree(api, os.path.join(dh.M, 'branch-research'), 'topic')
+        plain_dir = os.path.join(dh.M, 'plain-dir-r')
+        os.makedirs(plain_dir, exist_ok=True)
+        plain_file = os.path.join(dh.M, 'plain-file-r')
+        dh.write(plain_file, 'not a dir\n')
+        sub_dir = os.path.join(good_wt, 'sub')
+        os.makedirs(sub_dir, exist_ok=True)
+        symlink_wt = os.path.join(dh.M, 'symlink-research')
+        os.symlink(good_wt, symlink_wt)
+        missing_wt = os.path.join(dh.M, 'missing-research')
+
+        jar = self._enroll_and_unlock()
+        self._write_host([{'repo': 'api', 'main': api}])
+        self.assertEqual(dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'nope', 'cli': 'claude'}, jar).status, 409)
+
+        cases = (
+            ('missing', missing_wt, 'missing'),
+            ('symlink', symlink_wt, 'symlink'),
+            ('symlink trailing slash', symlink_wt + '/', 'symlink'),
+            ('plain file', plain_file, 'not a folder'),
+            ('plain dir', plain_dir, 'not a linked worktree'),
+            ('other repo worktree', other_wt, 'not a linked worktree'),
+            ('subdirectory', sub_dir, 'not a linked worktree'),
+            ('main checkout', api, 'main checkout'),
+            ('on branch', branch_wt, 'detached HEAD'),
+            ('relative path', 'relative/research', 'invalid'),
+            ('dotdot path', good_wt + '/../good-research', '".."'),
+        )
+        for label, wt, needle in cases:
+            self._write_host([{'repo': 'api', 'main': api, 'lanes': {'research': {'worktree': wt}}}])
+            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude'}, jar)
+            self.assertEqual(r.status, 409, f'{label}: expected 409, got {r.status} {r.body!r}')
+            self.assertIn(needle, r.body.decode(), f'{label}: expected {needle!r} in {r.body!r}')
+
+        real_lstat = os.lstat
+        with mock.patch.object(os, 'lstat', side_effect=lambda p: mock.Mock(
+            st_mode=real_lstat(p).st_mode, st_uid=os.getuid() + 1 if p == good_wt else real_lstat(p).st_uid
+        )):
+            with self.assertRaises(ds.Refused) as ctx:
+                ds._term_check_lane_dir(
+                    good_wt, 'api', lane_label='Research lane', create_cmd='conveyor.sh lane research create',
+                )
+            self.assertEqual(ctx.exception.code, 409)
+            self.assertIn('Research lane folder', str(ctx.exception))
+            self.assertIn('not owned by this user', str(ctx.exception))
 
 
 if __name__ == '__main__':

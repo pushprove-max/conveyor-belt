@@ -1122,7 +1122,9 @@ file's `lanes.research.worktree` (default: `<main checkout>-research`). If `lane
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
 prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
-effort, 1-hour prompt cache, shell and hooks.
+effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity>`
+prepares those settings, hooks and environment and runs the CLI directly when the worktree exists and `--cli` matches
+`lanes.research.cli`.
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each

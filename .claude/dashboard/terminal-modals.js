@@ -9,6 +9,8 @@
     claude: 'claude',
     'lane-fast': 'codex',
     fast: 'codex',
+    'lane-research': 'claude',
+    research: 'claude',
     codex: 'codex',
     opencode: 'opencode',
     antigravity: 'antigravity',
@@ -16,6 +18,34 @@
     shell: 'shell-local',
     'shell-host': 'shell-host',
   });
+  const OPEN_LANE_KIND_MAP = Object.freeze({
+    'lane-fast': 'lane-fast',
+    'lane-research': 'lane-research',
+    research: 'lane-research',
+  });
+  const NEW_LANE_KINDS = new Set(['lane-fast', 'lane-research']);
+
+  function resolveOpenLaneKind(rawKind) {
+    if (!rawKind || !Object.prototype.hasOwnProperty.call(OPEN_LANE_KIND_MAP, rawKind)) return null;
+    return OPEN_LANE_KIND_MAP[rawKind];
+  }
+
+  function mappedOpenCli(rawKind) {
+    if (!rawKind || !Object.prototype.hasOwnProperty.call(OPEN_CLI_MAP, rawKind)) return null;
+    return OPEN_CLI_MAP[rawKind];
+  }
+
+  function researchCliForRepo(state, repo) {
+    const map = state && state.researchClis;
+    if (!repo || !map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, repo)) return null;
+    const cli = map[repo];
+    return typeof cli === 'string' && cli ? cli : null;
+  }
+
+  function buildNewPayload(newKind, repo, cli) {
+    if (NEW_LANE_KINDS.has(newKind)) return { kind: newKind, repo, cli };
+    return (cli === 'shell-local' || cli === 'shell-host') ? { kind: cli, repo } : { kind: 'foreman', repo, cli };
+  }
 
   function openUnlockModal(ctx) {
     const { els, state, actions } = ctx;
@@ -31,10 +61,49 @@
     return state.foremen.find((f) => f && (f.repo === repo || (Array.isArray(f.projects) && f.projects.includes(repo)))) || null;
   }
 
+  function syncCliOptions(ctx) {
+    const { els, state } = ctx;
+    const isResearch = state.newKind === 'lane-research';
+    const repo = els.newProject.value;
+    const configured = isResearch ? researchCliForRepo(state, repo) : null;
+    for (const opt of els.newCli.querySelectorAll('option')) {
+      if (opt === els.newCliHost) continue;
+      const keep = !isResearch || (configured ? opt.value === configured : opt.value !== 'shell-local');
+      opt.disabled = !keep;
+      opt.hidden = !keep;
+    }
+    const hasHostTarget = state.targets.some((t) => t && t.kind === 'shell-host');
+    const allowHost = hasHostTarget && state.newKind !== 'lane-fast' && !isResearch;
+    if (els.newCliHost) {
+      els.newCliHost.hidden = !allowHost;
+      els.newCliHost.disabled = !allowHost;
+    }
+    if (isResearch && configured) {
+      els.newCli.value = configured;
+    } else if (isResearch && (els.newCli.value === 'shell-local' || els.newCli.value === 'shell-host')) {
+      els.newCli.value = 'claude';
+    } else if (!isResearch && !allowHost && els.newCli.value === 'shell-host') {
+      els.newCli.value = 'shell-local';
+    }
+    els.newCli.disabled = isResearch && !configured;
+    els.newSubmit.disabled = !repo || (isResearch && !configured);
+  }
+
   function updateCliNote(ctx) {
     const { els, state, actions } = ctx;
     if (state.newKind === 'lane-fast') {
       actions.setText(els.newCliNote, 'Starting here opens the verified Fast lane worktree for the selected project.');
+      els.newCliNote.hidden = false;
+      return;
+    }
+    if (state.newKind === 'lane-research') {
+      const configured = researchCliForRepo(state, els.newProject.value);
+      actions.setText(
+        els.newCliNote,
+        configured
+          ? `Starting here launches the guarded Research lane (${configured}) in the verified Research lane worktree. Change lanes.research.cli in .conveyor/project.json to use another CLI.`
+          : 'Research lane is not configured in .conveyor/project.json for this project. Set lanes.research and run conveyor.sh lane research create.',
+      );
       els.newCliNote.hidden = false;
       return;
     }
@@ -97,17 +166,15 @@
   function openNewModal(ctx, openSpec) {
     const { els, state, actions } = ctx;
     actions.setErr(els.newError, '');
-    state.newKind = openSpec && openSpec.kind === 'lane-fast' ? 'lane-fast' : null;
-    const hasHostTarget = state.targets.some((t) => t && t.kind === 'shell-host');
-    const allowHost = hasHostTarget && state.newKind !== 'lane-fast';
-    if (els.newCliHost) {
-      els.newCliHost.hidden = !allowHost;
-      els.newCliHost.disabled = !allowHost;
-    }
+    const rawKind = openSpec && openSpec.kind;
+    state.newKind = resolveOpenLaneKind(rawKind);
     fillNewProjectSelect(ctx, openSpec);
-    const mapped = openSpec && openSpec.kind ? OPEN_CLI_MAP[openSpec.kind] : null;
-    if (mapped && (mapped !== 'shell-host' || allowHost)) els.newCli.value = mapped;
-    else if (!allowHost && els.newCli.value === 'shell-host') els.newCli.value = 'shell-local';
+    syncCliOptions(ctx);
+    const mapped = mappedOpenCli(rawKind);
+    const allowHost = Boolean(els.newCliHost && !els.newCliHost.disabled);
+    if (mapped && state.newKind !== 'lane-research' && (mapped !== 'shell-host' || allowHost)) {
+      els.newCli.value = mapped;
+    }
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newSubmit.disabled ? els.newCancel : els.newProject);
   }
@@ -121,9 +188,10 @@
     return {
       openUnlockModal: () => openUnlockModal(ctx),
       openNewModal: (openSpec) => openNewModal(ctx, openSpec),
+      syncCliOptions: () => syncCliOptions(ctx),
       updateCliNote: () => updateCliNote(ctx),
     };
   }
 
-  window.DASH_TERM_MODALS = Object.freeze({ createTermModals });
+  window.DASH_TERM_MODALS = Object.freeze({ createTermModals, buildNewPayload });
 })();

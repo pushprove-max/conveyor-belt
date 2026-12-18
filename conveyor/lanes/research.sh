@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# research.sh create | start | guard -- the research lane (plan docs/plans/conveyor-plugin-2026-11-10.md, section
+# research.sh create | exec | start | guard -- the research lane (plan docs/plans/conveyor-plugin-2026-11-10.md, section
 # 11b). The lane is a worktree of the project where a session researches and reports; it changes nothing
 # tracked, and work it wants built becomes an issue that starts held until the owner says yes.
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
@@ -42,17 +42,23 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 
-create() { # <models in force>
-  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld cfg f cli model effort settings='' launch=()
+prepare() { # <create|exec> <models in force> [want_cli]
+  local mode=$1 models=$2 want_cli=${3:-} pack lane_cli pin shim jail pd err b cfg
+  main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   [ -n "$lane" ] || { echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2; return 1; }
-  cli=$(jq -er '.cli // "claude"' <<<"$lane") || return 1
+  lane_cli=$(jq -er '.cli // "claude"' <<<"$lane") || return 1
+  if [ "$mode" = exec ] && [ "$want_cli" != "$lane_cli" ]; then
+    echo "conveyor: lanes.research in $pack is set to $lane_cli, not $want_cli; pass --cli $lane_cli or update lanes.research" >&2
+    return 1
+  fi
+  cli=$lane_cli
   model=$(jq -er '.model' <<<"$lane") && effort=$(jq -er '.effort' <<<"$lane") || return 1
   err=$(jq -er --argjson lane "$lane" --arg cli "$cli" "$OKMODELS"'
     okmodels("builder")[$cli] | arrays
     | if any(.[]; . == $lane.model) then ""
-      else "\($lane.model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$1") \
+      else "\($lane.model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
     || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
   [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
@@ -73,6 +79,10 @@ create() { # <models in force>
   [[ $w != "~/"* ]] || w=$HOME/${w#"~/"}
   w=${w:-$main-research}
   if [ ! -e "$w" ]; then
+    if [ "$mode" = exec ]; then
+      echo "conveyor: the research lane's worktree $w does not exist; run conveyor.sh lane research create first" >&2
+      return 1
+    fi
     git -C "$main" worktree add -q --detach "$w" "$b" || return 1
     echo "conveyor: made the research lane's worktree $w"
   elif [ "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" != "$(git -C "$main" rev-parse --path-format=absolute --git-common-dir)" ] \
@@ -83,7 +93,7 @@ create() { # <models in force>
   cfg=${CONVEYOR_STATE_DIR:?}/lanes/research-config
   if [ "$cli" = antigravity ]; then
     f=$w/.agents/mcp_config.json
-    local empty='{"mcpServers":{}}'
+    empty='{"mcpServers":{}}'
     [ ! -L "$w/.agents" ] && [ ! -L "$f" ] && {
       [ ! -e "$f" ] || { [ -f "$f" ] && cmp -s "$f" <(echo "$empty"); }
     } || { echo "conveyor: cannot replace $f. Move the existing MCP settings or link out of the lane first." >&2; return 1; }
@@ -96,10 +106,33 @@ create() { # <models in force>
     grep -qxF "$settings" "$USES" 2>/dev/null || echo "$settings" >> "$USES" || return 1
   fi
   modes "$w" a-w || return 1
+}
+
+create() { # <models in force>
+  local main lane w ld f empty cli model effort settings='' launch=()
+  prepare create "$1" || return 1
   lanenote "$HOSTF" research "$main" "$w" || return 1
   printf 'conveyor: start the research lane with: cd %q &&' "$w"
   printf ' %q' "${launch[@]}"
   printf '\n'
+}
+
+execlane() { # <models in force> --cli <claude|codex|opencode|antigravity>
+  local models=$1 want_cli='' main lane w ld f empty cli model effort settings='' launch=()
+  if [ "$#" -ne 3 ] || [ "${2:-}" != --cli ]; then
+    echo "usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity>" >&2
+    return 2
+  fi
+  want_cli=$3
+  case $want_cli in
+    claude | codex | opencode | antigravity) ;;
+    *)
+      echo "conveyor: invalid research lane CLI '${want_cli}'; expected claude, codex, opencode, or antigravity" >&2
+      return 2 ;;
+  esac
+  prepare exec "$models" "$want_cli" || return 1
+  cd "$w" || return 1
+  exec "${launch[@]}"
 }
 
 cliwire() {
@@ -429,11 +462,11 @@ guard() {
 }
 
 case ${1:-} in
-  create)
+  create | exec)
     HERE=${HERE%/lanes}
     . "$HERE/lib/portable.sh" && . "$HERE/lib/paths.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" && . "$HERE/lib/lanenote.sh" || exit 1
     HERE=$HERE/lanes
-    create "${2:-}" ;;
+    if [ "$1" = exec ]; then execlane "${@:2}"; else create "${2:-}"; fi ;;
   start | guard) "$1" ;;
-  *) echo "usage: research.sh create <models in force> | start | guard" >&2; exit 2 ;;
+  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> | start | guard" >&2; exit 2 ;;
 esac

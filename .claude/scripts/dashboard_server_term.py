@@ -739,6 +739,7 @@ class Terms:
             'targets': self.term_targets(),
             **g['term_foreman_status_fields'](sessions),
             **({'hostError': host_error} if host_error else {}),
+            'researchClis': g['term_research_clis'](),
             'expiresAt': g['stamp'](grant['idleExp']),
             'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})
@@ -809,7 +810,7 @@ class Terms:
         return self.send_error(404)
 
     def terms_create(self, user, store):
-        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast', repo, cli}."""
+        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli}."""
         g = globals()
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
@@ -819,12 +820,13 @@ class Terms:
         shell_ok = kind in ('shell-local', 'shell-host') and set(body) == {'kind', 'repo'} and repo_ok
         foreman_ok = (kind == 'foreman' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
                       and isinstance(cli, str) and cli in g['TERM_FOREMAN_CLIS'])
-        lane_fast_ok = (kind == 'lane-fast' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
-                        and isinstance(cli, str) and cli in g['TERM_LANE_FAST_CLIS'])
-        if not (shell_ok or foreman_ok or lane_fast_ok):
+        lane = g['TERM_LANE_LAUNCHERS'].get(kind) if isinstance(kind, str) else None
+        lane_ok = (lane is not None and set(body) == {'kind', 'repo', 'cli'} and repo_ok
+                   and isinstance(cli, str) and cli in lane[0])
+        if not (shell_ok or foreman_ok or lane_ok):
             self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
-        more = {'cli': cli} if kind in ('foreman', 'lane-fast') else {}
+        more = {'cli': cli} if (kind == 'foreman' or lane is not None) else {}
         try:
             _, grant = g['term_require_grant'](
                 self.headers.get('Cookie', ''),
@@ -836,8 +838,8 @@ class Terms:
             )
             if kind == 'foreman':
                 session = g['term_create_foreman'](repo, cli, grant['user'])
-            elif kind == 'lane-fast':
-                session = g['term_create_lane_fast'](repo, cli, grant['user'])
+            elif lane is not None:
+                session = lane[1](repo, cli, grant['user'])
             elif kind == 'shell-host':
                 session = g['term_create_host_shell'](repo, grant['user'])
             else:

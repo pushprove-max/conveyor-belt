@@ -11,7 +11,8 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the
   owner can land and reset: both refuse in a Foreman session and inside a card.
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
-  start the session. Use that command each time. Run `create` again after you change the lane or MCP settings.
+  start the session. Use that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity>`
+  to prepare the guards and start the configured CLI directly. Run `create` again after you change the lane or MCP settings.
 
 Set `lanes.research` in `.conveyor/project.json`. Choose a `model` from the builder list for the selected `cli`
 on this machine and set `effort`. For example, use `"cli": "codex"` with a model from `models.allowed.codex-builder`.

@@ -98,6 +98,7 @@
       foremen: [],
       foremenError: '',
       hostError: '',
+      researchClis: {},
       activeId: null,
       splitIds: null,
       tabs: new Map(),
@@ -180,6 +181,7 @@
       setErr(els.unlockError, '');
     } else if (modalEl === els.modalNew) {
       state.newKind = null;
+      termModals.syncCliOptions();
       setErr(els.newError, '');
     } else if (termUi) {
       termUi.clearModalState(modalEl);
@@ -259,6 +261,8 @@
     state.foremen = Array.isArray(data.foremen) ? data.foremen : [];
     state.foremenError = typeof data.foremenError === 'string' ? data.foremenError : '';
     state.hostError = typeof data.hostError === 'string' ? data.hostError : '';
+    state.researchClis = (data.researchClis && typeof data.researchClis === 'object' && !Array.isArray(data.researchClis))
+      ? data.researchClis : {};
     if (!state.unlocked) closeAllTabs();
     else if (state.splitIds && !state.splitIds.every((id) => state.sessions.some((s) => s.id === id))) {
       state.splitIds = null;
@@ -698,6 +702,7 @@
     state.foremen = [];
     state.foremenError = '';
     state.hostError = '';
+    state.researchClis = {};
     closeAllTabs();
     showNotice('');
     renderChrome();
@@ -712,9 +717,7 @@
       return;
     }
     const cli = els.newCli.value;
-    const payload = state.newKind === 'lane-fast'
-      ? { kind: 'lane-fast', repo, cli }
-      : (cli === 'shell-local' || cli === 'shell-host' ? { kind: cli, repo } : { kind: 'foreman', repo, cli });
+    const payload = window.DASH_TERM_MODALS.buildNewPayload(state.newKind, repo, cli);
     els.newSubmit.disabled = true;
     let session;
     try {
@@ -855,7 +858,10 @@
     els.formUnlock.addEventListener('submit', handleUnlockSubmit);
     els.newClose.addEventListener('click', () => setModalState(els.modalNew, false));
     els.newCancel.addEventListener('click', () => setModalState(els.modalNew, false));
-    els.newProject.addEventListener('change', () => termModals.updateCliNote());
+    els.newProject.addEventListener('change', () => {
+      termModals.syncCliOptions();
+      termModals.updateCliNote();
+    });
     els.newCli.addEventListener('change', () => termModals.updateCliNote());
     els.formNew.addEventListener('submit', handleNewSubmit);
     document.addEventListener('keydown', handleKeydown, true);

@@ -987,3 +987,109 @@ test('shell-host option stays hidden and disabled without a shell-host target or
     laneFast.close();
   }
 });
+
+// Bug it catches (#3712, E1): /terminal?open=lane-research&repo=<repo> picked claude and offered all four CLIs
+// even when lanes.research.cli was codex, left shell-local selectable, or allowed starting an unconfigured project.
+test('?open=lane-research&repo= locks cli to lanes.research.cli, disables unconfigured repos, and posts lane-research', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const created = { id: 's-lr', kind: 'lane-research', repo: 'api', cli: 'codex', label: 'api research lane (codex)' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal?open=lane-research&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({
+        mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [],
+        researchClis: { api: 'codex' },
+      });
+    }
+    if (url === '/api/terms' && opts.method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-lr' });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, w } = page;
+    assert.deepEqual(posted, [], 'deep link must not auto-spawn on load');
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+    const cliSel = doc.getElementById('new-cli');
+    assert.equal(cliSel.value, 'codex');
+    assert.equal(cliSel.disabled, false);
+    assert.match(doc.getElementById('new-cli-note').textContent, /Research lane \(codex\)/);
+    for (const opt of cliSel.options) {
+      assert.equal(opt.disabled, opt.value !== 'codex', `option ${opt.value} disabled mismatch`);
+      assert.equal(opt.hidden, opt.value !== 'codex', `option ${opt.value} hidden mismatch`);
+    }
+
+    // Switching to a project without lanes.research disables submit and CLI select.
+    const projSel = doc.getElementById('new-project');
+    projSel.value = 'web';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(cliSel.disabled, true);
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    assert.match(doc.getElementById('new-cli-note').textContent, /not configured/i);
+
+    // Switching back to api restores codex and submits lane-research.
+    projSel.value = 'api';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(cliSel.value, 'codex');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'codex' }]);
+
+    // Opening New terminal normally restores all local CLI options including shell-local.
+    doc.getElementById('btn-new').click();
+    assert.equal(cliSel.disabled, false);
+    for (const opt of cliSel.options) {
+      const expectOff = opt.value === 'shell-host';
+      assert.equal(opt.disabled, expectOff, `option ${opt.value} disabled mismatch`);
+      assert.equal(opt.hidden, expectOff, `option ${opt.value} hidden mismatch`);
+    }
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3712, E3): /terminal?open=research&repo=<repo> mapped to claude without setting
+// newKind='lane-research', so submitting posted {kind:'foreman'} instead of {kind:'lane-research'}.
+test('?open=research&repo= alias resolves to lane-research and uses lanes.research.cli', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const created = { id: 's-lra', kind: 'lane-research', repo: 'api', cli: 'opencode', label: 'api research lane (opencode)' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal?open=research&repo=api', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({
+        mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [],
+        researchClis: { api: 'opencode' },
+      });
+    }
+    if (url === '/api/terms' && opts.method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-lra' });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+    assert.equal(doc.getElementById('new-cli').value, 'opencode');
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'opencode' }]);
+  } finally {
+    page.close();
+  }
+});
