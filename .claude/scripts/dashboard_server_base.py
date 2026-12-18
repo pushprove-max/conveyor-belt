@@ -419,7 +419,7 @@ def said_ok(x, limit=MAX_SAID):
 
 
 # The files sent gzip-compressed to a browser that takes gzip; GZIPPED: path -> (version, its compressed bytes) (gzipped).
-GZIP_TYPES = ('.js', '.css', '.html', '.json')
+GZIP_TYPES = ('.js', '.css', '.html', '.json', '.wasm')
 GZIPPED = {}
 GZIP_LOCK = threading.Lock()
 

@@ -171,4 +171,44 @@ board_of() { CONVEYOR_MAIN=$LP/main CONVEYOR_DASHBOARD_DIR=$LP/state/dashboard b
 [ "$(board_of "$LP/wt/.claude/scripts/dashboard.sh")" = "$LP/main/.claude"$'\t'"$LP/main/.claude/dashboard" ] || fail "worktree ensure_board mismatch"
 [ "$(board_of "$LP/inst/.claude/scripts/dashboard.sh")" = "$LP/inst/.claude"$'\t'"$LP/inst/.claude/dashboard" ] || fail "installed-Board ensure_board mismatch"
 
+# Bug it catches (#3706): page_files() omitted *.wasm, so copy_view() never installed vendored .wasm assets into $OUT
+# and prune_view() never removed stale .wasm files left by an earlier release.
+WV=$T/wasm-view
+mkdir -p "$WV/src/vendor/ghostty" "$WV/out/vendor/ghostty" "$WV/out/cache"
+printf '<html></html>\n' > "$WV/src/index.html"
+printf 'export const ok = true;\n' > "$WV/src/vendor/ghostty/ghostty-web.js"
+printf '\000asm\001\000\000\000\001\004\001\140\000\000' > "$WV/src/vendor/ghostty/ghostty-vt.wasm"
+printf 'MIT License\n' > "$WV/src/vendor/ghostty/LICENSE"
+printf '# Manifest\n' > "$WV/src/vendor/ghostty/README.md"
+printf 'window.DASH = {};\n' > "$WV/out/data.js"
+printf 'window.DASH_ALIVE = {};\n' > "$WV/out/alive.js"
+printf '\000asmstale' > "$WV/out/vendor/ghostty/stale.wasm"
+printf '\000asmold' > "$WV/out/old.wasm"
+printf '\000asmcache' > "$WV/out/cache/keep.wasm"
+wv_call() {
+  CONVEYOR_MAIN="$LP/main" CONVEYOR_DASHBOARD_DIR="$WV/out" bash -c '
+    source <(sed "/^case \"\${1:-}\" in/,\$d" "$0")
+    VIEW_SRC=$1 OUT=$2
+    eval "$3"
+  ' "$HERE/dashboard.sh" "$WV/src" "$WV/out" "$1"
+}
+wv_files=$(wv_call 'view_files')
+want_wv=$'index.html\nvendor/ghostty/ghostty-vt.wasm\nvendor/ghostty/ghostty-web.js'
+[ "$wv_files" = "$want_wv" ] || fail "page_files()/view_files() mismatch for wasm assets: got [$wv_files]"
+wv_call 'copy_view' || fail "copy_view failed with .wasm asset"
+cmp -s "$WV/src/vendor/ghostty/ghostty-vt.wasm" "$WV/out/vendor/ghostty/ghostty-vt.wasm" || fail "copy_view did not copy binary ghostty-vt.wasm intact"
+cmp -s "$WV/src/vendor/ghostty/ghostty-web.js" "$WV/out/vendor/ghostty/ghostty-web.js" || fail "copy_view did not copy ghostty-web.js"
+[ ! -e "$WV/out/vendor/ghostty/LICENSE" ] && [ ! -e "$WV/out/vendor/ghostty/README.md" ] || fail "copy_view copied non-page vendor metadata"
+[ ! -e "$WV/out/vendor/ghostty/stale.wasm" ] && [ ! -e "$WV/out/old.wasm" ] || fail "prune_view did not remove stale .wasm files"
+[ -f "$WV/out/data.js" ] && [ -f "$WV/out/alive.js" ] && [ -f "$WV/out/cache/keep.wasm" ] || fail "prune_view removed runtime data or non-view cache/*.wasm"
+[ -s "$WV/out/.view" ] && [ "$(cat "$WV/out/.view-files")" = "$want_wv" ] || fail "copy_view did not record .wasm in .view/.view-files"
+# Empty list guard: prune_view with no source files deletes nothing.
+wv_call 'prune_view ""' || fail "prune_view empty list returned non-zero"
+[ -f "$WV/out/vendor/ghostty/ghostty-vt.wasm" ] || fail "prune_view empty list deleted installed .wasm"
+# Removing all vendor/ghostty page files from source must prune the installed .wasm and .js via .view-files history.
+rm -f "$WV/src/vendor/ghostty/ghostty-vt.wasm" "$WV/src/vendor/ghostty/ghostty-web.js"
+wv_call 'copy_view' || fail "copy_view failed after removing .wasm from source"
+[ ! -e "$WV/out/vendor/ghostty/ghostty-vt.wasm" ] && [ ! -e "$WV/out/vendor/ghostty/ghostty-web.js" ] || fail "prune_view did not remove dropped vendor/ghostty .wasm/.js"
+[ -f "$WV/out/index.html" ] && [ -f "$WV/out/data.js" ] && [ -f "$WV/out/alive.js" ] && [ -f "$WV/out/cache/keep.wasm" ] || fail "prune_view dropped kept files after vendor removal"
+
 echo "dashboard-service: ok"

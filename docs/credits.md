@@ -10,6 +10,8 @@ them:
   rule ([Review and the judge](cards.md#review-and-the-judge)).
 - [three.js](https://threejs.org) by the three.js authors, MIT licence (`.claude/dashboard/vendor/three/LICENSE`): the
   Board's 3D belt view, a copy in `.claude/dashboard/vendor/three/`.
+- [ghostty-web](https://github.com/coder/ghostty-web) by Coder, MIT licence (`.claude/dashboard/vendor/ghostty/LICENSE`):
+  the Board's terminal emulator and WebAssembly VT core, a copy in `.claude/dashboard/vendor/ghostty/`.
 
 Conveyor features are built on these works, which Conveyor does not copy:
 
