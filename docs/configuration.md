@@ -1724,14 +1724,18 @@ pass.
 
 ## Standalone terminals
 
-Browser terminals on `/terminal` are disabled by default. Configure them only from the command line. The Board never
-reads terminal enablement from the host file and never accepts policy changes over HTTP. See
+Browser terminals on `/terminal` default to `local` mode on loopback when `dashboard-term.json` is absent. Non-loopback
+requests are refused until you enroll `admin-mfa`. If `dashboard-term.json` is a symlink, non-regular file, unreadable,
+or invalid JSON, terminals fail closed to `off`. Configure them only from the command line. The Board never reads
+terminal enablement from the host file and never accepts policy changes over HTTP. See
 [Standalone terminals](board.md#standalone-terminals) for page controls and the embedded Pulse dock.
 
 ### CLI enrollment
 
 The policy lives in `dashboard-term.json` beside the Board's login store with file mode `0600`. The server updates it
-atomically under a file lock. Enroll or disable terminals with `dashboard_server.py terminals`:
+atomically under a file lock. When the file is absent, loopback requests use the single admin account with a usable
+password (or stay inactive when zero or multiple eligible admins exist). Enroll or disable terminals with
+`dashboard_server.py terminals`:
 
 ```bash
 dashboard_server.py terminals off
@@ -1739,7 +1743,8 @@ dashboard_server.py terminals local --owner <admin> [--origin <https-url>]
 dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 ```
 
-- `off` disables `/terminal` and hides the **Terminal** link on the Board.
+- `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
+  re-enable it from the command line.
 - `local` allows loopback connections on this machine using the enrolled owner's password (plus an authenticator code
   when the owner has one configured).
 - `admin-mfa` requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact match on

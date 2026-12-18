@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Terminal policy enrollment, MFA-aware pinning, pp_term cookie parsing, and 15 m / 8 h unlock grants
-(dashboard_server_term.py and dashboard_server_auth.py) tested through dashboard_server.py in-process."""
+"""Terminal policy defaults, enrollment, MFA-aware pinning, pp_term cookie parsing, and 15 m / 8 h unlock grants
+(dashboard_server_term_policy.py, dashboard_server_term_grants.py, dashboard_server_term.py, and
+dashboard_server_auth.py) tested through dashboard_server.py in-process."""
+import errno
 import json
 import os
 import stat
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import AU, PORT, PW, H, U, ds, enable_mfa, next_totp, pyotp
@@ -25,23 +28,64 @@ class TerminalPolicyAndPinning(unittest.TestCase):
     def setUp(self):
         dh.fresh()
 
-    def test_fresh_install_defaults_to_off_and_ignores_host_config(self):
-        # Bug: fresh installs or host.json keys accidentally enabling browser terminals without CLI enrollment.
+    def test_fresh_install_defaults_to_local_on_loopback_and_ignores_host_config(self):
+        # Bug: missing dashboard-term.json defaulting to off instead of loopback-only local, honoring host.json keys,
+        # allowing non-loopback unlock before admin-mfa enrollment, or ignoring explicit mode "off".
         dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
             'host': 'buildhost',
-            'terminals': {'mode': 'local', 'enabled': True, 'owner': 'max'},
+            'terminals': {'mode': 'admin-mfa', 'enabled': True, 'owner': 'evil', 'origin': REMOTE_ORIGIN},
             'records': [{'repo': 'sample'}],
         }))
         self.assertFalse(os.path.exists(term_policy_path()))
-        self.assertEqual(ds.read_term_policy(), {'mode': 'off'})
+        self.assertIs(ds.read_term_policy(), ds.TERM_DEFAULT_POLICY)
         state = ds.term_policy_state()
-        self.assertEqual((state['enabled'], state['mode'], state['reason']), (False, 'off', 'off'))
+        self.assertEqual(
+            (state['enabled'], state['mode'], state['default'], state['owner'], state['origin'], state['reason']),
+            (True, 'local', True, 'max', None, None),
+        )
+        # Non-loopback peer, non-loopback Host, and wrong port are still refused before admin-mfa enrollment.
+        for peer, host, origin, label in (
+            ('192.0.2.10', H, U, 'non-loopback peer'),
+            ('127.0.0.1', REMOTE_HOST, REMOTE_ORIGIN, 'non-loopback host'),
+            ('127.0.0.1', '127.0.0.1:9999', 'https://127.0.0.1:9999', 'wrong port'),
+        ):
+            with self.assertRaises(ds.Refused, msg=label) as ctx:
+                ds.term_unlock(peer_ip=peer, host=host, server_port=PORT, origin=origin, password=PW)
+            self.assertEqual(ctx.exception.code, 403, label)
+        # Loopback unlock works out of the box with the sole passworded admin's password.
+        t0 = time.time()
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password='wrong password', now=t0)
+        self.assertEqual(ctx.exception.code, 401)
+        grant = ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0)
+        hdr = f"pp_term={grant['token']}"
+        self.assertIsNotNone(ds.term_check_grant(hdr, peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 1))
+        self.assertIsNone(ds.term_check_grant(hdr, peer_ip='192.0.2.10', host=H, server_port=PORT, origin=U, now=t0 + 1))
+
+        # Explicit mode "off" disables terminals, evicts active grants, and refuses unlock until re-enabled via CLI.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['off']))
+        self.assertEqual(ds.read_term_policy()['mode'], 'off')
+        off_state = ds.term_policy_state()
+        self.assertEqual((off_state['enabled'], off_state['mode'], off_state['reason']), (False, 'off', 'off'))
+        self.assertIsNone(ds.term_check_grant(hdr, peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2))
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW, now=t0 + 2)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_absent_policy_fails_closed_with_zero_or_multiple_admins(self):
+        # Bug: absent dashboard-term.json picking an arbitrary admin when multiple admins exist or enabling with none.
+        self.assertIsNone(dh.cli_add('second', PW2, admin=True))
+        amb = ds.term_policy_state()
+        self.assertEqual((amb['enabled'], amb['mode'], amb['reason']), (False, 'off', 'owner-ambiguous'))
         with self.assertRaises(ds.Refused) as ctx:
             ds.term_unlock(peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, password=PW)
         self.assertEqual(ctx.exception.code, 403)
+        empty = ds.term_policy_state(store={'users': {}})
+        self.assertEqual((empty['enabled'], empty['mode'], empty['reason']), (False, 'off', 'owner-missing'))
 
-    def test_symlink_or_corrupt_policy_fails_closed_to_off(self):
-        # Bug: a symlinked or malformed dashboard-term.json bypassing private 0600 policy storage.
+    def test_symlink_non_regular_unreadable_or_corrupt_policy_fails_closed_to_off(self):
+        # Bug: symlinked, non-regular, unreadable (non-ENOENT), malformed, or incomplete dashboard-term.json files
+        # falling back to default local or bypassing private 0600 policy storage.
         target = os.path.join(dh.T, 'fake-term.json')
         dh.write(target, json.dumps({'mode': 'local', 'owner': 'max', 'epoch': dh.store()['users']['max']['epoch'],
                                      'mfaDigest': ds.term_mfa_digest(dh.store()['users']['max']), 'origin': None}))
@@ -49,9 +93,26 @@ class TerminalPolicyAndPinning(unittest.TestCase):
         self.assertEqual(ds.read_term_policy(), {'mode': 'off'})
         self.assertFalse(ds.term_policy_state()['enabled'])
         os.unlink(term_policy_path())
+        # Non-regular file (directory).
+        os.mkdir(term_policy_path())
+        self.assertEqual(ds.read_term_policy(), {'mode': 'off'})
+        self.assertFalse(ds.term_policy_state()['enabled'])
+        os.rmdir(term_policy_path())
+        # Malformed JSON.
         dh.write(term_policy_path(), '{not valid json', mode=0o600)
         self.assertEqual(ds.read_term_policy(), {'mode': 'off'})
         self.assertFalse(ds.term_policy_state()['enabled'])
+        # Explicit incomplete {"mode": "local"} (even with "default": true) must never match TERM_DEFAULT_POLICY.
+        for bad_pol in ({'mode': 'local'}, {'mode': 'local', 'default': True}):
+            dh.write(term_policy_path(), json.dumps(bad_pol), mode=0o600)
+            st = ds.term_policy_state()
+            self.assertEqual((st['enabled'], st['mode'], st['reason']), (False, 'off', 'invalid-policy'))
+        # Non-ENOENT OSError on open (e.g. EACCES, mocked so the check holds even as root) fails closed to off.
+        ds.TERM_POLICY_CACHE[:] = [None, None]
+        with mock.patch.object(ds.os, 'open', side_effect=OSError(errno.EACCES, 'permission denied')) as mock_open:
+            self.assertEqual(ds.read_term_policy(), {'mode': 'off'})
+            self.assertFalse(ds.term_policy_state()['enabled'])
+            self.assertTrue(mock_open.called)
 
     def test_cli_enrollment_writes_0600_policy_and_rejects_bad_args(self):
         # Bug: CLI enrollment writing world-readable policy files, leaking secrets, or accepting invalid owners/origins.

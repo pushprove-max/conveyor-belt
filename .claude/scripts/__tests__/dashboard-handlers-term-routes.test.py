@@ -50,7 +50,17 @@ class TerminalHttpRoutes(unittest.TestCase):
         _, jar = dh.login()
         self.assertEqual(dh.get('/api/terms/unknown', jar).status, 404, 'authenticated unknown sub-route must return 404')
 
-        # Off mode: capability-only fields, no sessions or targets.
+        # Default (absent dashboard-term.json): local on loopback, off on non-loopback; capability-only before unlock.
+        r_def = dh.get('/api/terms', jar)
+        self.assertEqual((r_def.status, r_def.headers.get('Cache-Control')), (200, 'no-store'))
+        self.assertEqual(r_def.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
+        r_def_remote = dh.call('GET', '/api/terms', jar=jar, client='192.0.2.10')
+        self.assertEqual(r_def_remote.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
+        r_def_host = dh.get('/api/terms', jar, headers=[('Host', MDNS_HOST)])
+        self.assertEqual(r_def_host.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
+
+        # Explicit off mode: capability-only fields, no sessions or targets.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['off']))
         r_off = dh.get('/api/terms', jar)
         self.assertEqual((r_off.status, r_off.headers.get('Cache-Control')), (200, 'no-store'))
         self.assertEqual(r_off.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
@@ -284,7 +294,9 @@ class TerminalHttpRoutes(unittest.TestCase):
         res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
                              capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f'sourcing dashboard_service.sh failed: {res.stderr!r}')
-        self.assertIn('.claude/scripts/dashboard_server_term.py', res.stdout.splitlines())
+        tracked = set(res.stdout.splitlines())
+        self.assertIn('.claude/scripts/dashboard_server_term_policy.py', tracked)
+        self.assertIn('.claude/scripts/dashboard_server_term.py', tracked)
 
     def test_audit_records_unlock_lock_ticket_and_refusals_without_secrets(self):
         # Bug: missing audit entries for terminal actions/refusals, or leaking passwords, TOTP codes, cookies, or tickets.

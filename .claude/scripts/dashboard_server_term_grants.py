@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_plans.py and before
-# dashboard_server_term.py, not a module of its own: server-backed pp_term unlock grants (15 m inactivity TTL extended
+# dashboard_server_term_policy.py, not a module of its own: server-backed pp_term unlock grants (15 m inactivity TTL extended
 # only by genuine user input, 8 h absolute TTL), shared grant enforcement, and 15 s single-use WebSocket handoff
 # tickets.
 import hmac
