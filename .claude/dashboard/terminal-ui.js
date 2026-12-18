@@ -235,6 +235,14 @@
     return Boolean(entry && entry.ws && entry.ws.readyState === 1);
   }
 
+  function isPulseSheetOpen(ctx) {
+    return Boolean(ctx.actions.isPulseSheetOpen && ctx.actions.isPulseSheetOpen());
+  }
+
+  function isInputBlocked(ctx) {
+    return Boolean(ctx.state.openModal) || ctx.ui.historyOpen || isPulseSheetOpen(ctx);
+  }
+
   function syncBanners(ctx) {
     const entry = activeEntryOf(ctx.state);
     const info = entry ? bannerKindForStatus(entry.status, ctx.state.unlocked) : null;
@@ -256,9 +264,10 @@
   function syncTouchBar(ctx) {
     const { els, state, ui } = ctx;
     const connected = isEntryConnected(activeEntryOf(state));
-    if (!connected && ui.ctrlArmed) ui.ctrlArmed = false;
+    const enabled = connected && !state.openModal && !isPulseSheetOpen(ctx);
+    if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
     for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
-      btn.disabled = !connected;
+      btn.disabled = !enabled;
       if (btn.dataset.touchKey === 'Ctrl') {
         btn.classList.toggle('on', ui.ctrlArmed);
         btn.setAttribute('aria-pressed', String(ui.ctrlArmed));
@@ -378,8 +387,8 @@
   }
 
   function handlePasteEvent(ctx, ev) {
-    const { ui, state } = ctx;
-    if (state.openModal || ui.historyOpen) return;
+    const { state } = ctx;
+    if (isInputBlocked(ctx)) return;
     const entry = activeEntryOf(state);
     const session = activeSessionOf(state);
     if (!session || !isEntryConnected(entry)) return;
@@ -394,9 +403,9 @@
   }
 
   async function handleTouchPaste(ctx) {
-    const { ui, state, actions } = ctx;
+    const { state, actions } = ctx;
     const entry = activeEntryOf(state);
-    if (state.openModal || ui.historyOpen || !isEntryConnected(entry)) return;
+    if (isInputBlocked(ctx) || !isEntryConnected(entry)) return;
     const targetId = entry.id;
     const clip = window.navigator && window.navigator.clipboard;
     if (!clip || typeof clip.readText !== 'function') {
@@ -410,7 +419,7 @@
       actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
       return;
     }
-    if (state.openModal || ui.historyOpen || state.activeId !== targetId) return;
+    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
     const liveEntry = activeEntryOf(state);
     const session = activeSessionOf(state);
     if (!session || !isEntryConnected(liveEntry)) return;
@@ -428,6 +437,7 @@
   function handleTouchKeyClick(ctx, ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
     if (!btn || btn.disabled) return;
+    if (ctx.state.openModal || isPulseSheetOpen(ctx)) return;
     const id = btn.dataset.touchKey;
     const entry = activeEntryOf(ctx.state);
     if (!isEntryConnected(entry)) return;
@@ -461,7 +471,7 @@
   }
 
   function handleCtrlKeydown(ctx, ev) {
-    if (!ctx.ui.ctrlArmed || ctx.state.openModal || ctx.ui.historyOpen) return false;
+    if (!ctx.ui.ctrlArmed || isInputBlocked(ctx)) return false;
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
     if (isEditableOutsidePanes(ctx, ev.target)) return false;
     const mapped = ctrlByteForChar(ev.key);
@@ -625,6 +635,7 @@
     wireLifecycleEvents(ctx);
     return {
       syncToolbar: () => syncToolbar(ctx),
+      syncTouchBar: () => syncTouchBar(ctx),
       closeHistory: (restoreFocus) => closeHistory(ctx, restoreFocus),
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       handleEscape: () => handleEscape(ctx),

@@ -11,6 +11,7 @@ function bootPulsePage({
   width = 1440,
   sessions = [],
   meHandler = () => jsonResp({ user: 'local', role: 'admin', local: true }),
+  clipboard = null,
   setup = null,
 } = {}) {
   const eventSources = [];
@@ -18,6 +19,7 @@ function bootPulsePage({
   return bootTerminalPage({
     url,
     width,
+    clipboard,
     setup(w) {
       w.EventSource = class FakeEventSource {
         constructor(target) {
@@ -498,6 +500,97 @@ test('phone viewport renders Pulse sheet with Ghostty inert while WS writes and 
     assert.equal(shell.classList.contains('pulse-sheet'), false);
     assert.equal(panes.hasAttribute('inert'), false);
     assert.equal(doc.querySelector('#pulse-frame-host iframe'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3718 follow-up): phone Pulse sheet left #touch-bar enabled and interactive, so Esc,
+// Ctrl+C, Paste (including an in-flight clipboard read), or paste events could still reach the hidden PTY.
+test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste until closed', async () => {
+  const sessions = [{ id: 's-touch', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
+  let readCalls = 0;
+  let resolveClip = null;
+  let nextClip = 'echo leaked';
+  const clipboard = {
+    readText: () => {
+      readCalls += 1;
+      if (nextClip === 'DEFERRED') {
+        return new Promise((resolve) => { resolveClip = resolve; });
+      }
+      return Promise.resolve(nextClip);
+    },
+  };
+  const page = await bootPulsePage({ width: 390, sessions, clipboard });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const touchBar = doc.getElementById('touch-bar');
+    const keys = () => [...touchBar.querySelectorAll('.touch-key')];
+    const keyBtn = (id) => touchBar.querySelector(`.touch-key[data-touch-key="${id}"]`);
+    const userInputs = () => sockets[0].sent.map((raw) => JSON.parse(raw)).filter((m) => m.type === 'userInput');
+
+    doc.getElementById('btn-rail').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-touch"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(touchBar.hasAttribute('inert'), false);
+    assert.ok(keys().every((btn) => !btn.disabled));
+
+    // Start an in-flight clipboard read, arm Ctrl, then open Pulse sheet before readText resolves.
+    nextClip = 'DEFERRED';
+    keyBtn('Paste').click();
+    assert.equal(readCalls, 1);
+    keyBtn('Ctrl').click();
+    assert.equal(keyBtn('Ctrl').getAttribute('aria-pressed'), 'true');
+
+    doc.getElementById('btn-pulse').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('term-shell').classList.contains('pulse-sheet'), true);
+    assert.equal(touchBar.hasAttribute('inert'), true);
+    assert.ok(keys().every((btn) => btn.disabled));
+    assert.equal(keyBtn('Ctrl').getAttribute('aria-pressed'), 'false');
+    assert.equal(keyBtn('Ctrl').classList.contains('on'), false);
+
+    // Resolving the earlier clipboard read while the sheet is open must not paste or open the modal.
+    resolveClip('line1\nline2');
+    await settle();
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // Tapping Esc, Ctrl+C, or Paste on the touch bar while the sheet is open sends nothing to the PTY.
+    const inputsBefore = userInputs().length;
+    nextClip = 'echo from-sheet';
+    keyBtn('Esc').click();
+    keyBtn('Ctrl').click();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+    keyBtn('Paste').click();
+    await settle();
+    assert.equal(userInputs().length, inputsBefore);
+    assert.equal(readCalls, 1);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // A paste event on #panes while the sheet is open does not open the multiline paste modal.
+    const pasteEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: () => 'a\nb' };
+    doc.getElementById('panes').dispatchEvent(pasteEv);
+    assert.equal(pasteEv.defaultPrevented, false);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+
+    // Opening and closing a modal while the sheet stays open keeps #touch-bar inert and disabled.
+    doc.getElementById('btn-new').click();
+    doc.getElementById('new-cancel').click();
+    assert.equal(touchBar.hasAttribute('inert'), true);
+    assert.ok(keys().every((btn) => btn.disabled));
+
+    // Closing the Pulse sheet clears inert, re-enables touch keys, and restores Esc input.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(touchBar.hasAttribute('inert'), false);
+    assert.ok(keys().every((btn) => !btn.disabled));
+    keyBtn('Esc').click();
+    assert.deepEqual(userInputs().slice(inputsBefore), [{ type: 'userInput', data: '\x1b' }]);
   } finally {
     page.close();
   }

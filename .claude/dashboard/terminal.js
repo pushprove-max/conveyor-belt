@@ -132,20 +132,22 @@
     el.hidden = !text;
   }
 
+  function setElInert(el, on) {
+    if (!el) return;
+    el.inert = on;
+    if (on) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }
+
   function syncPanesInert() {
-    if (!els.panes) return;
     const on = Boolean(state.openModal) || Boolean(termPulse && termPulse.isSheetOpen());
-    els.panes.inert = on;
-    if (on) els.panes.setAttribute('inert', '');
-    else els.panes.removeAttribute('inert');
+    setElInert(els.panes, on);
+    setElInert(els.touchBar, on);
+    if (termUi) termUi.syncTouchBar();
   }
 
   function setBackgroundInert(on) {
-    if (els.shell) {
-      els.shell.inert = on;
-      if (on) els.shell.setAttribute('inert', '');
-      else els.shell.removeAttribute('inert');
-    }
+    setElInert(els.shell, on);
     syncPanesInert();
   }
 
@@ -902,6 +904,7 @@
       disconnectEntry,
       removeSession,
       openUnlockModal: () => termModals.openUnlockModal(),
+      isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
     },
   });
   termPulse = window.DASH_TERM_PULSE.createTermPulse({
