@@ -4,6 +4,7 @@
 // Show picks, the focus after the sheet's Add, and a sheet of a project Show no longer shows. No other file owns these.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { T0, deliver, settle, frames, STUB_RO, cases } from './dashboard-view.helpers.mjs';
 import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
@@ -657,7 +658,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
     ...LIST('sample', 30, [ENTRY('sample', 'a1', 'area:board', HOUR)]),
     ssot: {
       run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
-      coverage: { scannedFiles: 42, skipped: { vendored: 3 }, candidateGroupsTotal: 20, includedGroups: 10, truncated: true, truncationReason: 'max_groups' },
+      coverage: { scannedFiles: 42, skipped: { nonSource: 226, symlinks: 1, fixtures: 7, parseErrors: 2, vendored: 3 }, candidateGroupsTotal: 20, includedGroups: 10, truncated: true, truncationReason: 'max_groups' },
       open: [fEx, fDiv, fByp],
       dismissed: [fDis],
       filed: [fVer, fStill, fUnk],
@@ -666,10 +667,20 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
   const doc = w.document;
 
-  // Ribbon badge reflects open SSOT findings count; pinned SHA badge and honest truncated-coverage banner render.
+  // Ribbon badge reflects open SSOT findings count; pinned SHA badge separates SHA from hash (#3691) and truncated-coverage banner reads cleanly.
   assert.equal(doc.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, '3');
-  assert.match(doc.querySelector('.sh-ssot-sha-badge').textContent, /abcdef1/);
-  assert.match(doc.querySelector('.sh-ssot-trunc').textContent, /judged 10 of 20 candidate groups across 42 scanned files/);
+  const shaBadge = doc.querySelector('.sh-ssot-sha-badge');
+  assert.equal(shaBadge.querySelector('.sh-ssot-sha-label')?.textContent, 'SHA');
+  assert.equal(shaBadge.textContent, 'SHA abcdef1', 'SHA label and short commit hash are separated');
+  // Stylesheet rule check: jsdom has no CSS layout engine to verify flex gap visually.
+  const floorCss = readFileSync(new URL('../../dashboard/ct-floor.css', import.meta.url), 'utf8');
+  assert.match(floorCss, /\.sh-ssot-sha-badge\s*\{[^}]*\bgap\s*:/, '.sh-ssot-sha-badge defines flex gap in ct-floor.css');
+  const truncText = doc.querySelector('.sh-ssot-trunc-text').textContent;
+  assert.doesNotMatch(truncText, /Truncated coverage/i, 'coverage text does not repeat the warning chip');
+  assert.doesNotMatch(truncText, /watermark|nonSource|parseErrors|1 symlinks/i, 'coverage text omits jargon and raw keys');
+  assert.match(truncText, /Judged 10 of 20 candidate groups across 42 scanned files/);
+  assert.match(truncText, /Groups beyond the limit were not reviewed yet\./);
+  assert.match(truncText, /226 non-source, 1 symlink, 7 fixtures, 2 parse errors, 3 vendored/);
 
   // Rows order Diverged -> Bypass -> Exact copy; filter pills narrow the list cleanly.
   const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
@@ -771,10 +782,12 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   assert.match(filedText, /Could not verify/);
 });
 
-// Bug it catches (#3672): zero self-heals blocked first-audit Run SSOT audit, running audit wiped previous results or
-// lacked two-click Stop audit, or All projects exposed mutable controls instead of a read-only grouped view.
-test('SSOT Drift: zero-self-heals first audit, running audit with preserved results and Stop, and All projects read-only grouped view', async () => {
-  // 1. Zero self-heals first-audit state stays usable and sends ssot-audit on two-click spend confirm.
+// Bug it catches (#3672, #3691): zero self-heals blocked first-audit Run SSOT audit, raw 12-hex start/stop IDs leaked
+// into UI.note or lingered after the run appeared, optional --area input was missing or bypassed validation, running
+// audit omitted multi-wave progress, wiped previous results, or lacked Stop, or All projects exposed mutable controls.
+test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope, wave progress, Stop, and All projects read-only view', async () => {
+  // 1. Zero self-heals first-audit state stays usable, validates optional area scope, sends ssot-audit on two-click
+  // spend confirm, shows a clean start note (never bare 12-hex), and clears it once the snapshot reflects the run.
   const dZero = two();
   dZero.panels.declined.data.heals = [{
     ...LIST('sample', 30, []),
@@ -782,16 +795,45 @@ test('SSOT Drift: zero-self-heals first audit, running audit with preserved resu
   }];
   const wZero = live({ query: '?tab=selfheals&view=ssot&project=sample' }, dZero);
   assert.match(wZero.document.querySelector('.sh-ssot .state-empty').textContent, /Run your first SSOT Drift audit/);
+  const areaIn = wZero.document.querySelector('[data-act="ssot-area"]');
   const runBtn = wZero.document.querySelector('[data-act="ssot-run"]');
+  assert.equal(areaIn.disabled, false, 'Area input is enabled at 0 self-heals');
   assert.equal(runBtn.disabled, false, 'Run SSOT audit is enabled at 0 self-heals');
+
+  // Invalid area path is rejected client-side without posting.
+  areaIn.value = '../etc'; areaIn.dispatchEvent(new wZero.Event('input'));
+  wZero.posts.splice(0);
+  runBtn.click(); runBtn.click();
+  await settle();
+  assert.equal(wZero.posts.length, 0, 'invalid area path does not post ssot-audit');
+  assert.match(wZero.document.querySelector('.sh-ssot-note').textContent, /Not started:/);
+
+  // Blank area path posts backward-compatible args: []; bare 12-hex reply renders human start note.
+  const origReplyZero = wZero.reply;
+  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(SSOT_RUN) };
+  areaIn.value = ''; areaIn.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
   runBtn.click();
   assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
   runBtn.click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
+  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit started.');
+  assert.doesNotMatch(wZero.document.querySelector('.sh-ssot-note').textContent, new RegExp(SSOT_RUN));
 
-  // 2. Queued audit shows Queued chips in top bar and Queued audit box (E5), not Running, and ignores previous coverage.
+  // Stale snapshot (run still null) preserves the transient start note until the started run appears.
+  snap(wZero, dZero);
+  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit started.');
+
+  // Populated valid area path posts ['--area', area].
+  areaIn.value = 'src/api'; areaIn.dispatchEvent(new wZero.Event('input'));
+  wZero.posts.splice(0);
+  runBtn.click(); runBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: ['--area', 'src/api'], repo: 'sample' }]);
+  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit started.');
+
+  // 2. Queued audit clears the transient start note, disables area input, shows Queued chips (E5), and ignores previous coverage.
   const prevF = SSOT_FINDING('diverged-contract:8888888888888888', 'Diverged');
   const prevCov = { scannedFiles: 42, skipped: {}, candidateGroupsTotal: 12, includedGroups: 6, truncated: false, truncationReason: null };
   const dQueued = two();
@@ -803,6 +845,8 @@ test('SSOT Drift: zero-self-heals first audit, running audit with preserved resu
     },
   }];
   snap(wZero, dQueued);
+  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, '', 'transient start note clears once run appears');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-area"]').disabled, true, 'area input disabled while audit is queued');
   assert.equal(wZero.document.querySelector('#subribbon [data-sub="ssot"] .sub-count').textContent, 'LIVE');
   assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet').textContent, /^Queued$/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
@@ -810,7 +854,7 @@ test('SSOT Drift: zero-self-heals first audit, running audit with preserved resu
   assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '10');
 
   // 3. Running audit during pre-scan (run.coverage null) ignores previous audit's ssot.coverage (E3); once run.coverage
-  // arrives, Step 1 marks Done with the active run's counts and Step 2 marks Running.
+  // arrives, Step 1 marks Done with the active run's counts and Step 2 marks Running (and shows multi-wave progress).
   const dPre = two();
   dPre.panels.declined.data.heals = [{
     ...LIST('sample', 30, []),
@@ -842,15 +886,36 @@ test('SSOT Drift: zero-self-heals first audit, running audit with preserved resu
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Done.*Scanned 18 files/);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Running$/);
   assert.equal(wZero.document.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row').length, 1, 'previous results preserved while running');
+
+  // Multi-wave running audit surfaces wave progress in step 2 and scales the progress bar (#3691).
+  const dWave = two();
+  dWave.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: {
+        id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6',
+        batch: 2, batches: 3,
+        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 9, includedGroups: 9, truncated: false, truncationReason: null },
+        cards: [], skipped: [], filed: {},
+      },
+      coverage: prevCov, open: [prevF], dismissed: [], filed: [],
+    },
+  }];
+  snap(wZero, dWave);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"]').textContent, /Reviewing wave 2 of 3…/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '67');
+
   const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
   wZero.posts.splice(0);
   stopBtn.click();
   assert.equal(wZero.posts.length, 0, 'Stop audit requires second click');
   stopBtn.click();
   await settle(); await settle();
+  wZero.reply = origReplyZero;
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit-stop', args: [SSOT_RUN], repo: 'sample' }]);
+  assert.equal(wZero.document.querySelector('.sh-ssot-note').textContent, 'SSOT audit stop requested.');
 
-  // 4. All projects renders a read-only grouped view (including Queued chip) with no checkboxes, editors, or enabled Run button.
+  // 4. All projects renders a read-only grouped view (including Queued chip) with disabled area input and Run button.
   const dAll = two();
   dAll.panels.declined.data.heals = [
     { ...LIST('sample', 30, []), ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA }, coverage: null, open: [prevF], dismissed: [], filed: [] } },
@@ -861,6 +926,7 @@ test('SSOT Drift: zero-self-heals first audit, running audit with preserved resu
   const allDoc = wAll.document;
   assert.equal(allDoc.querySelectorAll('.sh-ssot-group').length, 2);
   assert.match(allDoc.querySelector('.sh-ssot-group[data-repo="widgetshop"] .sh-section-head').textContent, /Queued/);
+  assert.equal(allDoc.querySelector('[data-act="ssot-area"]').disabled, true);
   assert.equal(allDoc.querySelector('[data-act="ssot-run"]').disabled, true);
   assert.equal(allDoc.querySelector('[data-act="ssot-check"]'), null, 'All projects is read-only (no checkboxes)');
   assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');

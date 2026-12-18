@@ -556,7 +556,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-ssot-top-main { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; flex: 1 1 320px; }
 .sh-ssot-top-main .sh-sub { margin: 0; }
 .sh-ssot-top-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-ssot-area-in { flex: 0 1 200px; min-width: 150px; font-size: var(--fs-sm); }
 .sh-ssot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-ssot-sha-badge { align-items: center; gap: var(--sp-1); }
 .sh-ssot-sha { font-family: var(--mono); font-size: var(--fs-xs); }
 .sh-ssot-trunc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-bg); font-size: var(--fs-sm); }

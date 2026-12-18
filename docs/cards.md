@@ -1479,12 +1479,14 @@ When a docs sweep card lands, its entries leave the docs list as a batch card's 
 
 The **SSOT Drift** section on the Board's Self-heals tab runs a bounded, read-only audit
 (`conveyor.sh testaction ssot-audit`, [Commands](commands.md)) against a pinned commit SHA, even when the project has
-0 active self-heals entries. Click **Run SSOT audit** twice to start a scan. The pre-scanner checks tracked source
-files first and skips the model call when 0 open candidates remain. Every kept finding passes pinned-commit quote,
-non-overlap, production-file, privacy, and Done-when checks. While an audit runs, **Stop audit** (two-click confirm)
-stops it, step cards and a progress bar show its progress, and previous results stay visible below. When candidate
-groups or dossier bytes reach the scan limit, a truncated-coverage banner states how many candidate groups were judged
-out of the total and notes that the watermark did not advance.
+0 active self-heals entries. Type an optional repository path in the area field beside **Run SSOT audit** to limit the
+scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start a scan. The
+pre-scanner checks tracked source files first and skips the model call when 0 open candidates remain. Every kept finding
+passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when checks. While an audit runs, **Stop
+audit** (two-click confirm) stops it, step cards and a progress bar show its progress, and previous results stay visible
+below. When candidate groups or dossier bytes reach the scan limit,
+a truncated-coverage banner states how many candidate groups were judged out of the total, notes that groups beyond the
+limit were not reviewed yet, and lists skipped file counts.
 
 Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
 split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
