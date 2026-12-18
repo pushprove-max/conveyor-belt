@@ -556,8 +556,9 @@ Board:
 
 After one press, a button of this line shows its full prompt when the buttons still fit on one line. When they do not
 fit, the button shows only `Click again`, and what the second press does goes under the buttons. When `Click again`
-does not fit either, it is cut short (`Click…`), so the buttons stay on one line. In a pane under 30 columns wide,
-each button has a line of its own, as on the other lines.
+does not fit either, it is cut short (`Click…`, down to one character and `…`). When the row still does not fit on
+one line (for example, when a blocked split part also has `[ Retry fresh ]`), the buttons wrap. In a pane under 30
+columns wide, each button has a line of its own, as on the other lines.
 
 Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
 text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space
@@ -797,8 +798,9 @@ the machine's host file, `~/.config/conveyor/host.json` (under `$XDG_CONFIG_HOME
   `conveyor.sh land-branch` names it: a branch named as a card id (`c<time>-<project>-<issue>`) lands as that issue,
   and any other branch lands as issue 0 under its first commit's subject. When the repository is public on GitHub,
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
-  `not read: the host file has no record of this checkout`. A host file that is not understood shows
-  `not read: the host file is not understood`.
+  `not read: the host file has no record of this checkout`. On the live feed's board, a host file that is not understood
+  shows `not read: the host file is not understood` on the lane line. With no live feed, there is no snapshot and no
+  lane line, and the view shows `units: the Conveyor snapshot cannot be read (the host file is not understood)` instead.
 - The session's record, which is also its own project: the record whose `main` is the session's checkout. When the
   snapshots come over ssh, no `main` is a path on this machine, so it is the record whose `repo` is the name of the
   checkout's folder. Its lanes are read in all cases. On the live feed's board, that record is the own project only
