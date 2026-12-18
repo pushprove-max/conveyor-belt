@@ -272,7 +272,7 @@ test('open Self-heals details survive bumped-rev declined events with unchanged 
     healList('widgetshop', [healEntry('widgetshop', 'w1', '[P2] src/b.js:20 beta detail v3')]),
   ];
   let currentHeals = healsV2;
-  const w = v2({ query: '?tab=selfheals&project=sample&repo=sample', feed: true });
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
   w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: currentHeals } } } } : null);
   w.sources[0].readyState = 1; w.sources[0].emit('open'); snap(w, first);
   await settle(); await settle();
@@ -381,7 +381,7 @@ test('reconnect preserves loaded Self-heals details on matching run and partRevs
   const healsRunB = [healList('sample', [healEntry('sample', 's1', '[P2] src/a.js:10 from run-b')])];
   let currentHeals = healsRunA;
   const first = scopedSnap('sample', 'run-a', { declined: 1 });
-  const w = v2({ query: '?tab=selfheals&project=sample&repo=sample', feed: true });
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
   w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: currentHeals } } } } : null);
   w.sources[0].readyState = 1; w.sources[0].emit('open'); snap(w, first);
   await settle(); await settle();
