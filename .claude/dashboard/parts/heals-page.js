@@ -845,6 +845,7 @@
     patch(o, Array.from(f.childNodes));
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(o.tagName) && o.value !== f.value) o.value = f.value;
     if (o.tagName === 'INPUT' && o.checked !== f.checked) o.checked = f.checked;
+    if (o.tagName === 'INPUT' && o.indeterminate !== f.indeterminate) o.indeterminate = f.indeterminate;
     return true;
   }
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
@@ -864,7 +865,7 @@
     sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft, holdScroll, liveCtl, onFiled: (list, keys) => { if (list === 'docs' && docs) docs.clearFiled(keys); } }),
     audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar }),
-    ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, said, plural, audit, chk, NOT_READ }),
+    ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
     dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
     detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
     id: 'selfheals',

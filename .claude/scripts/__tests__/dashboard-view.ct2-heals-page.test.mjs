@@ -929,5 +929,124 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(allDoc.querySelector('[data-act="ssot-area"]').disabled, true);
   assert.equal(allDoc.querySelector('[data-act="ssot-run"]').disabled, true);
   assert.equal(allDoc.querySelector('[data-act="ssot-check"]'), null, 'All projects is read-only (no checkboxes)');
+  assert.equal(allDoc.querySelector('.sh-ssot-pick-bar'), null, 'All projects is read-only (no Select all bar)');
+  assert.equal(allDoc.querySelector('[data-act="ssot-pick-all"]'), null, 'All projects is read-only (no Select all checkbox)');
   assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');
+});
+
+// Bug it catches (#3693): SSOT Drift lacked a tri-state Select all control above open findings, morph() dropped
+// checkbox indeterminate state on redraw, condition filtering leaked hidden findings into Select all or kept the bar
+// visible at 0 matches, or Select all / Clear stayed enabled while UI.busy was true during batch filing.
+test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, Clear, and busy disable', async () => {
+  const fDiv1 = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged', { cardN: 1 });
+  const fDiv2 = SSOT_FINDING('diverged-contract:2222222222222222', 'Diverged', { cardN: 2 });
+  const fByp = SSOT_FINDING('wrapper-bypass:3333333333333333', 'Bypass', { cardN: 3, kind: 'Wrapper' });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: {
+      run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
+      coverage: null, open: [fDiv1, fDiv2, fByp], dismissed: [], filed: [],
+    },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  const pickBar = () => doc.querySelector('.sh-ssot-pick-bar');
+  const pickAll = () => doc.querySelector('[data-act="ssot-pick-all"]');
+  const pickClear = () => doc.querySelector('[data-act="ssot-pick-clear"]');
+  const rowChecks = () => Array.from(doc.querySelectorAll('.sh-ssot-rows [data-act="ssot-check"]'));
+
+  // 1. Selection bar renders above rows with Select all (3), disabled Clear, and no 400-wave button.
+  assert.ok(pickBar(), 'Select all bar renders above open findings');
+  assert.equal(pickBar().nextElementSibling, doc.querySelector('.sh-ssot-rows'), 'Select all bar sits directly above rows');
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (3)');
+  assert.equal(pickBar().querySelector('[data-act="pick-400"]'), null, 'SSOT Drift omits 400-item wave button');
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickAll().disabled, false);
+  assert.equal(pickClear().disabled, true);
+  assert.equal(doc.querySelector('[data-act="ssot-file-batch"]'), null);
+
+  // 2. Select all (3) checks every shown finding, enables File 3 selected cards + Clear, and toggles back off cleanly.
+  pickAll().click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [true, true, true]);
+  assert.equal(pickAll().checked, true);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickClear().disabled, false);
+  assert.match(doc.querySelector('[data-act="ssot-file-batch"]').textContent, /File 3 selected cards/);
+  assert.equal(doc.querySelector('[data-act="ssot-file-batch"]').disabled, false);
+
+  pickAll().click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [false, false, false]);
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickClear().disabled, true);
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null);
+
+  // 3. Partial selection sets indeterminate in place; clicking Select all checks all shown and clears indeterminate.
+  const firstCb = doc.querySelector(`.sh-ssot-row[data-pair="${fDiv1.pairId}"] [data-act="ssot-check"]`);
+  firstCb.click();
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, true, 'partial selection sets indeterminate on Select all checkbox');
+  assert.equal(pickClear().disabled, false);
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '1 selected');
+
+  pickAll().click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [true, true, true]);
+  assert.equal(pickAll().checked, true);
+  assert.equal(pickAll().indeterminate, false);
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null);
+
+  // 4. Condition filtering scopes Select all (N) to shown rows, preserves off-filter selections, and hides at 0 matches.
+  doc.querySelector('.sh-ssot-filters [data-cond="Diverged"]').click();
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (2)');
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
+  assert.equal(pickAll().checked, true);
+
+  doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all (1)');
+  assert.equal(pickAll().checked, false);
+  assert.equal(pickAll().indeterminate, false);
+  assert.equal(pickClear().disabled, false, 'Clear stays enabled when off-filter findings are selected');
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '3 selected', 'Select all adds shown rows without dropping off-filter checks');
+  assert.equal(pickAll().checked, true);
+  pickAll().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected', 'unchecking Select all removes only shown rows');
+  assert.equal(pickAll().checked, false);
+
+  // Zero rows match Exact copy -> selection bar is omitted so hidden findings cannot be toggled.
+  doc.querySelector('.sh-ssot-filters [data-cond="Exact copy"]').click();
+  assert.equal(pickBar(), null, 'Select all bar is omitted when condition filter matches 0 rows');
+  assert.equal(pickAll(), null);
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
+
+  // Clear clears selections across all condition filters.
+  doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  pickClear().click();
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'Clear removes off-filter selections too');
+  assert.equal(pickClear().disabled, true);
+  doc.querySelector('.sh-ssot-filters [data-cond="all"]').click();
+  assert.deepEqual(rowChecks().map((cb) => cb.checked), [false, false, false]);
+
+  // 5. While UI.busy is true (batch filing in flight), Select all and Clear are disabled, then re-enable after settlement.
+  pickAll().click();
+  let finishReply;
+  const replyText = new Promise((resolve) => { finishReply = resolve; });
+  const origReply = w.reply;
+  try {
+    w.reply = { ok: false, status: 409, text: () => replyText };
+    const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
+    batchBtn.click(); batchBtn.click();
+    assert.equal(pickAll().disabled, true, 'Select all is disabled while batch filing is in flight');
+    assert.equal(pickClear().disabled, true, 'Clear is disabled while batch filing is in flight');
+    finishReply('conveyor: temporary error');
+    await settle(); await settle();
+  } finally {
+    w.reply = origReply;
+  }
+  assert.equal(pickAll().disabled, false, 'Select all re-enables once busy clears');
+  assert.equal(pickClear().disabled, false, 'Clear re-enables once busy clears');
 });
