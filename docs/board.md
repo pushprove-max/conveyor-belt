@@ -49,6 +49,69 @@ Choose a changed file, test, log or finding to open the evidence drawer in the p
 Read the saved lines. For a file, choose **Copy Path** to copy its path. Choose **Before** or **After** to enlarge
 a screenshot. Choose **Close** or press **Esc** to return to the card.
 
+## Standalone terminals
+
+`/terminal` opens interactive shells, Foremen and lane sessions in a full-screen page powered by Ghostty in WebAssembly
+(`ghostty-web` 0.4.0). You can open it from **Terminal** beside **Open Pulse** on desktop, from **Menu → Terminal** at
+1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
+**New terminal** modal with a target selected:
+
+- **Open Foreman** opens `/terminal?open=foreman&repo=<project>`.
+- **Open in Terminal** on a Fast lane or Research lane card opens `/terminal?open=lane-fast&repo=<repo>` or
+  `/terminal?open=lane-research&repo=<repo>`.
+
+**Terminal** stays hidden when terminal mode is `off` ([Standalone terminals](configuration.md#standalone-terminals)).
+
+### Unlocking and locking
+
+Select **Unlock** to open the **Unlock terminals** modal. Terminals use a separate cookie (`pp_term`) from ordinary
+Board pages. In `local` mode on this machine, enter the owner password (and an authenticator code if enabled). In
+`admin-mfa` mode, sign in as the enrolled admin and enter an authenticator code on the enrolled HTTPS origin.
+
+An unlock grant expires after 15 minutes of inactivity or 8 hours total. Only your typing and pasted input extend the
+15-minute timer. Polling, window resizes, flow-control acknowledgements, pings and terminal reply frames do not extend
+it. Each WebSocket connection uses a 15-second single-use ticket. Select **Lock** to revoke the grant and close this
+window's tabs right away. Other windows using the same `pp_term` cookie disconnect on their next keystroke or grant
+recheck (up to 5 seconds later).
+
+### Sessions and controls
+
+The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
+terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. When a Foreman
+already runs in another terminal, the page displays a notice with takeover instructions.
+
+- **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
+  terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
+  to use that program's own history controls.
+- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
+- Pasting text with line breaks opens **Send paste?** with a preview before anything runs.
+- **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
+- On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
+  keys and **Paste**.
+- **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
+  process and deletes the tmux session.
+- If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
+- Only one window writes to a session at a time. A second window sees **Another window controls this terminal.** and
+  can select **Take control** to disconnect the first window and take ownership.
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas.
+
+### Embedded Pulse side pane
+
+Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
+terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
+and saved-log evidence). `/terminal` does not open a second live event feed of its own.
+
+- Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
+- Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
+  the viewport width).
+- In **Split** mode, Pulse docks beside the panes when at least 1,100 pixels remain and overlays them otherwise.
+- On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal and disables input to the
+  terminal panes and touch bar until closed.
+- If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
+  Live terminal sessions stay connected.
+- Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
+  to the active terminal.
+
 ## Install the Board
 
 By default, Conveyor and the Board run on one machine. The Board reads the belt, the queue, the costs, the usage and

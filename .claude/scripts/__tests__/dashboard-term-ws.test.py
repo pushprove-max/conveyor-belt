@@ -7,7 +7,6 @@
 - 5-second exact grant recheck disconnecting on lock, logout, expiry, and MFA/enrollment change.
 - Read-only GET /api/terms/<id>/history plain-text capture (2000/10000 lines, alternateOn) behind pp_term.
 - Single-writer ownership per session (409 already_attached) and explicit takeover handoff (taken_over)."""
-import functools
 import http.client
 import json
 import os
@@ -17,13 +16,13 @@ import socket
 import ssl
 import struct
 import subprocess
-import tempfile
 import threading
 import time
 import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
+import term_ws_helpers as twh
 from dashboard_handlers import AU, PW, ds, pyotp
 
 try:
@@ -159,35 +158,15 @@ class _WsTlsClient:
             raise
 
     def _handshake(self, path, origin, cookie, subprotocols, pipelined, timeout):
-        extra = ([] if origin is None else [(b'Origin', origin.encode('latin-1'))])
-        extra += ([] if not cookie else [(b'Cookie', cookie.encode('latin-1'))])
-        req = self.ws.send(ws_events.Request(host=self.host, target=path, subprotocols=subprotocols, extra_headers=extra))
-        self.sock.sendall(req + b''.join(_ws_masked_text_frame(t) for t in pipelined))
-        buf = self._read_http_head(timeout)
-        sep = buf.find(b'\r\n\r\n')
-        if sep < 0:
-            raise AssertionError(f'incomplete HTTP response: {bytes(buf)!r}')
-        self.raw_head = bytes(buf[:sep])
-        lines = self.raw_head.decode('latin-1').split('\r\n')
-        self.status = int(lines[0].split(' ', 2)[1])
-        for line in lines[1:]:
-            k, _, v = line.partition(':')
-            self.raw_headers.append((k, v.strip()))
-            self.headers[k.lower()] = v.strip()
+        pipelined_frames = [_ws_masked_text_frame(t) for t in pipelined]
+        self.status, self.raw_head, self.raw_headers, self.headers, raw_buf, rest = twh.ws_handshake(
+            self.sock, self.ws, path, host=self.host, origin=origin, cookie=cookie,
+            subprotocols=subprotocols, pipelined=pipelined_frames, timeout=timeout, ws_events=ws_events,
+        )
         if self.status == 101:
-            self._feed(bytes(buf))
+            self._feed(raw_buf)
         else:
-            self._read_error_body(bytes(buf[sep + 4:]))
-
-    def _read_http_head(self, timeout):
-        buf, deadline = bytearray(), time.monotonic() + timeout
-        while b'\r\n\r\n' not in buf:
-            self.sock.settimeout(max(0.05, deadline - time.monotonic()))
-            chunk = self.sock.recv(8192)
-            if not chunk:
-                break
-            buf.extend(chunk)
-        return buf
+            self._read_error_body(rest)
 
     def _read_error_body(self, rest):
         self.raw_body = rest
@@ -281,49 +260,17 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         dh.fresh()
         if not REAL_TMUX:
             self.skipTest('tmux not installed')
-        dh.quiet(ds.cli_make_cert, False)
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(ds.CERT, ds.KEY)
-        self.srv = ds.Server(('127.0.0.1', 0), functools.partial(ds.Handler, directory=dh.OUT))
-        self.port = self.srv.server_address[1]
-        self.origin, self.host = f'https://127.0.0.1:{self.port}', f'127.0.0.1:{self.port}'
-        self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True, do_handshake_on_connect=False)
-        self.srv_thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
-        self.srv_thread.start()
-
-        # Short isolated 0700 socket dir (< 85 bytes for Unix sun_path limits on macOS and Linux).
-        self.sock_dir = tempfile.mkdtemp(prefix='ctw.')
-        os.chmod(self.sock_dir, 0o700)
-        self.sock = os.path.join(self.sock_dir, 'tmux.sock')
-        cfg = os.path.join(self.sock_dir, 'term.conf')
-        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\nset-option -g status off\nset-option -g history-limit 10000\n', mode=0o600)
-        self.tmux_env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
-        r = subprocess.run([REAL_TMUX, '-S', self.sock, '-f', cfg, 'start-server'],
-                           env=self.tmux_env, capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0, f'tmux start-server failed: {r.stderr!r}')
-
+        self.srv, self.srv_thread, self.port, self.origin, self.host = twh.start_tls_server()
         self.repo_dir = os.path.join(dh.M, 'project-repo')
         os.makedirs(self.repo_dir, exist_ok=True)
-        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'),
-                 json.dumps({'host': socket.gethostname().split('.')[0], 'main': self.repo_dir}))
-        saved = {k: os.environ.get(k) for k in ('CONVEYOR_TERM_SOCKET_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_TMUX_BIN')}
-        os.environ['CONVEYOR_TERM_SOCKET_DIR'] = self.sock_dir
-        os.environ.pop('CONVEYOR_TERM_SOCKET', None)
-        os.environ.pop('CONVEYOR_TERM_TMUX_BIN', None)
+        host_data = {'host': socket.gethostname().split('.')[0], 'main': self.repo_dir}
+        self.sock_dir, self.sock, self.tmux_env, saved = twh.start_isolated_tmux(
+            self, prefix='ctw.', real_tmux=REAL_TMUX, host_data=host_data, set_socket_env=False,
+        )
 
         def cleanup():
-            self.srv.shutdown()
-            self.srv.server_close()
-            self.srv_thread.join(timeout=5)
-            subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'kill-server'],
-                           env=self.tmux_env, capture_output=True, check=False)
-            for k, v in saved.items():
-                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-            shutil.rmtree(self.sock_dir, ignore_errors=True)
-            with ds.TERM_ATTACH_LOCK:
-                ds.TERM_ATTACHMENTS.clear()
-                ds.TERM_WRITERS.clear()
+            twh.stop_tls_server(self.srv, self.srv_thread)
+            twh.stop_isolated_tmux(self.sock_dir, self.sock, self.tmux_env, saved, REAL_TMUX)
 
         self.addCleanup(cleanup)
 

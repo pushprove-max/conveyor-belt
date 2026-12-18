@@ -1722,6 +1722,67 @@ and writes an id only after the webhook answers with a 2xx code. When the send f
 code that is not 2xx), the engine logs one line that does not hold the address, and sends the notice again in the next
 pass.
 
+## Standalone terminals
+
+Browser terminals on `/terminal` are disabled by default. Configure them only from the command line. The Board never
+reads terminal enablement from the host file and never accepts policy changes over HTTP. See
+[Standalone terminals](board.md#standalone-terminals) for page controls and the embedded Pulse dock.
+
+### CLI enrollment
+
+The policy lives in `dashboard-term.json` beside the Board's login store with file mode `0600`. The server updates it
+atomically under a file lock. Enroll or disable terminals with `dashboard_server.py terminals`:
+
+```bash
+dashboard_server.py terminals off
+dashboard_server.py terminals local --owner <admin> [--origin <https-url>]
+dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
+```
+
+- `off` disables `/terminal` and hides the **Terminal** link on the Board.
+- `local` allows loopback connections on this machine using the enrolled owner's password (plus an authenticator code
+  when the owner has one configured).
+- `admin-mfa` requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact match on
+  the enrolled HTTPS `--origin`.
+
+### Unlock TTLs and limits
+
+- Inactivity TTL: 15 minutes (`userInput` frames only).
+- Maximum unlock TTL: 8 hours from unlock.
+- WebSocket ticket TTL: 15 seconds, single-use, bound to grant, session, origin and peer IP.
+- Active WebSocket grant recheck interval: every 5 seconds.
+- Concurrent tmux sessions on `conveyor-term`: up to 8.
+- Concurrent WebSocket attachments: up to 4.
+- History capture sizes: 2,000 or 10,000 plain-text lines.
+- Output flow control: 16 KiB binary frames, pause PTY reads at 256 KiB unacknowledged, resume at 64 KiB, detach after
+  30 seconds stalled.
+
+### The conveyor-term service
+
+Terminal sessions run inside a dedicated per-user foreground `tmux` service named `conveyor-term`
+(`conveyor-term.service` on Linux, `com.conveyor.term` on macOS). Keeping terminals outside the Board service lets
+sessions survive Board restarts.
+
+- Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `render-unit`,
+  `render-config`, `write-config`, `probe`, `socket-path`, `tmux`).
+- The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
+  Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS.
+- The service requires `tmux` 3.2 or newer (with `-D` and `-N` support) and `wsproto` and `h11` in the Board's
+  virtualenv.
+
+### Build-host SSH launcher
+
+The build-host shell target (`shell-host`) connects with isolated, non-multiplexed SSH (`ssh -tt` with
+`ControlMaster=no`, `ControlPath=none`, `ForwardAgent=no`, `ClearAllForwardings=yes`, `EscapeChar=none` and
+`StrictHostKeyChecking=yes`). Polling errors and multiplexed socket resets leave active terminal sessions running. The
+remote build host must run its own `conveyor-term` service.
+
+### Ghostty WASM isolation
+
+`ghostty-web` 0.4.0 and `ghostty-vt.wasm` are vendored under `.claude/dashboard/vendor/ghostty/` and loaded only on
+`/terminal`. The Board keeps `'wasm-unsafe-eval'` isolated to `/terminal`'s Content-Security-Policy and sends
+`frame-ancestors 'none'` on `/terminal` routes. Ordinary Board pages do not allow WebAssembly eval.
+
 ## Cores kept for you
 
 The host file's `reserveCores` keeps cores out of all card work, so that your terminal and apps always have free
