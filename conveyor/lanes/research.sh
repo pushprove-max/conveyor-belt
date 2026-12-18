@@ -42,37 +42,6 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 
-# The lane's folder, written into the host file for the Board, which reads each record's lanes from there: the
-# lanes.research.worktree of this checkout's record, the record whose main is this checkout. Nothing else names a
-# checkout's record: a record's repo is a name to show, and a checkout's folder may bear another project's. Paths
-# are compared as the folders they name (test -ef), so a record that spells its checkout another way (a trailing /.,
-# a link) is still this checkout's; each main is read whole, NUL-ended, so one with a tab or a newline in it is
-# neither cut short into another path nor passed over. The file
-# is read and replaced under one lock ($HOSTF.lock), so two lanes made at once both stay written. With no host
-# file nothing is written; with one that has no such record, nothing is written and the line says what the Board
-# needs. A file that cannot be written fails. Twin of lanenote in conveyor.sh.
-lanenote() { # <main checkout> <the lane's folder>
-  [ -d "$1" ] || return 1
-  [ -e "$HOSTF" ] || return 0
-  ( flock 9 || exit 1
-    mapfile -d '' a < <(jq -j '.records | arrays | to_entries[] | select(.value | objects | .main | strings | test("\u0000") | not) | "\(.key)\u0000\(.value.main)\u0000"' "$HOSTF")
-    wait $! || exit 1
-    i=
-    for ((n = 0; n < ${#a[@]}; n += 2)); do
-      m=${a[n+1]}
-      [ "$m" = "$1" ] || { [[ $m == /* ]] && [ "$m" -ef "$1" ]; } || continue
-      i=${a[n]}; break
-    done
-    [ -n "$i" ] || exit 3
-    jq --argjson i "$i" --arg w "$2" '.records[$i].lanes.research.worktree = $w' "$HOSTF" > "$HOSTF.lane.$$" && [ -s "$HOSTF.lane.$$" ] && mv "$HOSTF.lane.$$" "$HOSTF"
-  ) 9>>"$HOSTF.lock"
-  case $? in
-    0) ;;
-    3) echo "conveyor: the host file $HOSTF has no record of this checkout: the Board shows this lane once a record's lanes.research.worktree names $2" >&2 ;;
-    *) rm -f "$HOSTF.lane.$$"; echo "conveyor: the lane's folder $2 could not be written into the host file $HOSTF: the Board does not show this lane" >&2; return 1 ;;
-  esac
-}
-
 create() { # <models in force>
   local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld cfg f cli model effort settings='' launch=()
   pack=$main/.conveyor/project.json
@@ -127,7 +96,7 @@ create() { # <models in force>
     grep -qxF "$settings" "$USES" 2>/dev/null || echo "$settings" >> "$USES" || return 1
   fi
   modes "$w" a-w || return 1
-  lanenote "$main" "$w" || return 1
+  lanenote "$HOSTF" research "$main" "$w" || return 1
   printf 'conveyor: start the research lane with: cd %q &&' "$w"
   printf ' %q' "${launch[@]}"
   printf '\n'
@@ -462,7 +431,7 @@ guard() {
 case ${1:-} in
   create)
     HERE=${HERE%/lanes}
-    . "$HERE/lib/portable.sh" && . "$HERE/lib/paths.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" || exit 1
+    . "$HERE/lib/portable.sh" && . "$HERE/lib/paths.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" && . "$HERE/lib/lanenote.sh" || exit 1
     HERE=$HERE/lanes
     create "${2:-}" ;;
   start | guard) "$1" ;;

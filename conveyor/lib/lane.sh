@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/lanenote.sh" || return 1 # lanenote(), shared with lanes/research.sh
 # What stands in for the issue of a branch that names none: its first commit's subject as the title, and its commit
 # messages as the body, so the reviewer has something to hold the change against and the owner's
 # `Visible change approved:` line has a place to be. Its one label is the area of the first file the card lands, the
@@ -557,48 +558,18 @@ laneseal() {
     && git -C "$LANE" config --worktree push.gpgSign "$LANESIGN" || return 1
   lanesealed
 }
-# The lane's folder, written into the host file for the Board, which reads each record's lanes from there: the
-# lanes.fast.worktree of this checkout's record, the record whose main is this checkout. Nothing else names a
-# checkout's record: a record's repo is a name to show, and a checkout's folder may bear another project's. Paths
-# are compared as the folders they name (test -ef), so a record that spells its checkout another way (a trailing /.,
-# a link) is still this checkout's; each main is read whole, NUL-ended, so one with a tab or a newline in it is
-# neither cut short into another path nor passed over. The file
-# is read and replaced under one lock ($HOST.lock), so two lanes made at once both stay written. With no host
-# file nothing is written; with one that has no such record, nothing is written and the line says what the Board
-# needs. A file that cannot be written fails. Twin of lanenote in lanes/research.sh.
-lanenote() {
-  [ -d "$MAIN" ] || return 1
-  [ -e "$HOST" ] || return 0
-  ( flock 9 || exit 1
-    mapfile -d '' a < <(jq -j '.records | arrays | to_entries[] | select(.value | objects | .main | strings | test("\u0000") | not) | "\(.key)\u0000\(.value.main)\u0000"' "$HOST")
-    wait $! || exit 1
-    i=
-    for ((n = 0; n < ${#a[@]}; n += 2)); do
-      m=${a[n+1]}
-      [ "$m" = "$MAIN" ] || { [[ $m == /* ]] && [ "$m" -ef "$MAIN" ]; } || continue
-      i=${a[n]}; break
-    done
-    [ -n "$i" ] || exit 3
-    jq --argjson i "$i" --arg w "$LANE" '.records[$i].lanes.fast.worktree = $w' "$HOST" > "$HOST.lane.$$" && [ -s "$HOST.lane.$$" ] && mv "$HOST.lane.$$" "$HOST"
-  ) 9>>"$HOST.lock"
-  case $? in
-    0) ;;
-    3) echo "conveyor: the host file $HOST has no record of this checkout: the Board shows this lane once a record's lanes.fast.worktree names $LANE" >&2 ;;
-    *) rm -f "$HOST.lane.$$"; echo "conveyor: the lane's folder $LANE could not be written into the host file $HOST: the Board does not show this lane" >&2; return 1 ;;
-  esac
-}
 lanecreate() {
   lanepath || return 2
   if [ -e "$LANE" ] || [ -L "$LANE" ]; then
     lanefind || { echo "conveyor: $LANE is there and is not this checkout's fast lane; nothing changed" >&2; return 2; }
     laneseal || { echo "conveyor: the lane $LANE is there, but its push refusal could not be set" >&2; return 1; }
-    lanenote || return 1
+    lanenote "$HOST" fast "$MAIN" "$LANE" || return 1
     echo "conveyor: the fast lane is already at $LANE; it never pushes"; return 0
   fi
   if git show-ref -q --verify "refs/heads/$LANEBR"; then git worktree add -q "$LANE" "$LANEBR"
   else git worktree add -q -b "$LANEBR" "$LANE" "refs/heads/$BRANCH"; fi || return 1
   laneseal || { git worktree remove --force "$LANE"; echo "conveyor: the lane's push refusal could not be set up; the lane is removed" >&2; return 1; }
-  lanenote || return 1
+  lanenote "$HOST" fast "$MAIN" "$LANE" || return 1
   echo "conveyor: made the fast lane $LANE on branch $LANEBR; it never pushes: conveyor.sh lane fast land lands its change"
 }
 laneland() { owneronly land && lanehere land || return 2; landbranch "$LBR"; }

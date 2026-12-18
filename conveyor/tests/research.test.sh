@@ -447,3 +447,85 @@ EOF
     && fail "research-file allowed direct mode in main checkout: $out"
   [[ $out == *'no filer here'* ]] || fail "unexpected main-checkout error: $out"
 }
+
+# Bug caught (SSOT audit): lanenote() was duplicated in lib/lane.sh and lanes/research.sh with drifted comments and
+# interfaces instead of one shared conveyor/lib/lanenote.sh helper sourced by both. Verifies the single shared
+# definition, real fast/research create callers, symlink/NUL record matching, lock-before-read, and error messages.
+t_lanenote() {
+  local pin=3234567890123456789012345678901234567890 engine host link out fb realflock pid
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
+
+  # 1. Single shared helper: lib/lanenote.sh defines lanenote, lib/lane.sh loads it from there, and no second copy exists.
+  [ -f "$SRC/lib/lanenote.sh" ] || fail "missing shared helper conveyor/lib/lanenote.sh"
+  out=$(bash -c 'shopt -s extdebug; . "$1/lib/lane.sh" && declare -F lanenote' _ "$SRC" 2>&1) \
+    || fail "lib/lane.sh did not provide lanenote: $out"
+  [[ $out == *" $SRC/lib/lanenote.sh" ]] || fail "lib/lane.sh loaded lanenote from wrong file: $out"
+  # Source-tree check: no runtime call can exhaustively prove no other file under conveyor/ defines a duplicate lanenote().
+  out=$(grep -rnE '^[[:space:]]*(function[[:space:]]+)?lanenote[[:space:]]*\(\)' "$SRC" --exclude='*.test.sh')
+  [ "$(wc -l <<<"$out")" = 1 ] && [[ $out == "$SRC/lib/lanenote.sh:"* ]] \
+    || fail "expected lanenote() defined only in conveyor/lib/lanenote.sh, got: $out"
+
+  # 2. Direct helper edge cases: missing host file returns 0 without creating it; non-existent main directory returns 1.
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  ( . "$SRC/lib/lanenote.sh" && lanenote "$host" fast "$R" "$R-fast-lane" ) \
+    || fail "lanenote failed when host file does not exist"
+  [ ! -e "$host" ] && [ ! -e "$host.lock" ] || fail "lanenote created host or lock file when host file was missing"
+  ( . "$SRC/lib/lanenote.sh" && lanenote "$host" fast "$T/$CASE/no-such-dir" "$R-fast-lane" ) \
+    && fail "lanenote accepted non-existent main directory"
+
+  # 3. Real callers with symlinked main and a sibling record containing tab/newline, plus lock-before-read check.
+  link=$T/$CASE/main-link; ln -s "$R" "$link"
+  jq -cn --arg odd $'/tmp/a\tb\nc' --arg m "$link/." '{records:[{repo:"odd",main:$odd},{repo:"alpha",main:$m}]}' > "$host"
+  fb=$T/$CASE/flockbin; mkdir -p "$fb"; mkfifo "$T/$CASE/flock.ready"
+  realflock=$(type -P flock)
+  printf '#!/usr/bin/env bash\necho ready > %q\nexec %q "$@"\n' "$T/$CASE/flock.ready" "$realflock" > "$fb/flock"
+  chmod +x "$fb/flock"
+  ( exec 9>>"$host.lock" && "$realflock" 9 || exit 1
+    ( PATH=$fb:$PATH loop lane fast create >"$T/$CASE/fast.out" 2>&1 ) 9>&- &
+    pid=$!
+    read -r -t 10 _ < "$T/$CASE/flock.ready" || { exec 9>&-; kill "$pid" 2>/dev/null; wait "$pid"; exit 1; }
+    jq '.mode = "pause"' "$host" > "$host.tmp" && mv "$host.tmp" "$host"
+    exec 9>&-
+    wait "$pid"
+  ) || fail "lane fast create failed under lock contention: $(cat "$T/$CASE/fast.out" 2>/dev/null)"
+  jq -e --arg w "$R-fast-lane" '.mode == "pause" and .records[1].lanes.fast.worktree == $w and (.records[0].lanes // null) == null' "$host" >/dev/null \
+    || fail "lane fast create lost concurrent update or wrote wrong record: $(cat "$host")"
+
+  # Re-running lane fast create (already-exists path) also updates lanes.fast.worktree.
+  jq 'del(.records[1].lanes)' "$host" > "$host.tmp" && mv "$host.tmp" "$host"
+  out=$(loop lane fast create 2>&1) || fail "re-run lane fast create failed: $out"
+  jq -e --arg w "$R-fast-lane" '.records[1].lanes.fast.worktree == $w' "$host" >/dev/null \
+    || fail "re-run lane fast create did not write lanes.fast.worktree: $(cat "$host")"
+
+  # Real research caller writes lanes.research.worktree while preserving lanes.fast.worktree.
+  out=$(loop lane research create 2>&1) || fail "lane research create failed: $out"
+  jq -e --arg f "$R-fast-lane" --arg r "$R-research" \
+    '.records[1].lanes.fast.worktree == $f and .records[1].lanes.research.worktree == $r' "$host" >/dev/null \
+    || fail "lane research create did not write lanes.research.worktree alongside fast: $(cat "$host")"
+
+  # 4. Missing record stderr messages (exit 0) for both lanes.
+  echo '{"records":[{"repo":"other","main":"/no/such/path"}]}' > "$host"
+  out=$(loop lane fast create 2>&1 >/dev/null) || fail "lane fast create failed on missing record: $out"
+  [[ $out == *"conveyor: the host file $host has no record of this checkout: the Board shows this lane once a record's lanes.fast.worktree names $R-fast-lane"* ]] \
+    || fail "wrong missing-record message for fast lane: $out"
+  out=$(loop lane research create 2>&1 >/dev/null) || fail "lane research create failed on missing record: $out"
+  [[ $out == *"conveyor: the host file $host has no record of this checkout: the Board shows this lane once a record's lanes.research.worktree names $R-research"* ]] \
+    || fail "wrong missing-record message for research lane: $out"
+
+  # 5. Write failure stderr messages (exit 1) and temp-file cleanup for both lanes.
+  # Valid top-level JSON so lanepath() and research.sh read host.json, while .records[0].lanes="bad" makes lanenote's jq write fail.
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m,lanes:"bad"}]}' > "$host"
+  out=$(loop lane fast create 2>&1 >/dev/null) && fail "lane fast create succeeded on unwritable lanes object: $out"
+  [[ $out == *"conveyor: the lane's folder $R-fast-lane could not be written into the host file $host: the Board does not show this lane"* ]] \
+    || fail "wrong write-failure message for fast lane: $out"
+  out=$(loop lane research create 2>&1 >/dev/null) && fail "lane research create succeeded on unwritable lanes object: $out"
+  [[ $out == *"conveyor: the lane's folder $R-research could not be written into the host file $host: the Board does not show this lane"* ]] \
+    || fail "wrong write-failure message for research lane: $out"
+  compgen -G "$host.lane.*" >/dev/null && fail "left behind temp file after write failure: $(ls "$host.lane."*)"
+  return 0
+}
