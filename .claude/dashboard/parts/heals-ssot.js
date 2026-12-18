@@ -156,6 +156,7 @@
     const xs = arr(entries).filter((e) => isObj(e) && Number.isInteger(e.cardN) && e.cardN > 0);
     if (!xs.length) return { ok: false, error: 'No fileable cards selected.' };
     const args = [scanId, '--cards', xs.map((e) => String(e.cardN)).join(',')];
+    if (opts.batch && xs.length >= 2) args.push('--batch');
     if (PRIOS.includes(opts.prio)) args.push('--prio', opts.prio);
     if (opts.mode === 'held') args.push('--held');
     else if (opts.mode === 'queue') args.push('--queue');
@@ -190,6 +191,13 @@
     const lines = raw.split('\n').map((s) => s.trim()).filter(Boolean);
     const filedLines = [], errLines = [];
     for (const ln of lines) {
+      const bm = /^Batch [1-9][0-9]* \(cards ([1-9][0-9]*(?:,[1-9][0-9]*)*)\):\s*(.+)$/.exec(ln);
+      if (bm) {
+        const ref = bm[2].trim();
+        bm[1].split(',').forEach((s) => { const n = Number(s); filedSet.add(n); refs.set(n, ref); });
+        filedLines.push(ln);
+        continue;
+      }
       const m = /^Card ([1-9][0-9]*), wave [0-9]+:\s*(.+)$/.exec(ln)
         || /^Card ([1-9][0-9]*): filed before as (.+)$/.exec(ln);
       if (m) { const n = Number(m[1]); filedSet.add(n); refs.set(n, m[2].trim()); filedLines.push(ln); }
@@ -456,7 +464,7 @@
     }
     const prepared = [];
     for (const g of groups) {
-      const built = buildFileArgs(g.scanId, g.entries, { prio: g.prio, mode: 'held' });
+      const built = buildFileArgs(g.scanId, g.entries, { prio: g.prio, mode: 'held', batch: g.entries.length >= 2 });
       if (!built.ok) { setNote(repo, `Not filed: ${built.error}`); redrawNow(); return; }
       prepared.push({ ...g, args: built.args });
     }
@@ -632,11 +640,13 @@
     const bar = h('div', 'sh-bar sh-ssot-bar');
     bar.dataset.key = 'batch-bar';
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Selected SSOT findings');
-    const label = `File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`;
+    const multi = sel.length >= 2;
+    const label = multi ? `File ${sel.length} selected as batch` : 'File 1 selected card';
+    const ask = multi ? `Click again to file ${sel.length} selected findings as batch card(s) held` : 'Click again to file 1 selected card held';
     const btn = h('button', 'btn btn-primary', label);
     btn.type = 'button'; btn.dataset.act = 'ssot-file-batch'; btn.dataset.key = `batch:${sel.map((f) => f.pairId).join(',')}`;
     btn.dataset.focus = 'ssot-file-batch'; btn.disabled = UI.busy;
-    S.ctx.twice(btn, 'spend', `Click again to file ${plural(sel.length, 'selected card', 'selected cards')} held`, () => fileBatch(repo));
+    S.ctx.twice(btn, 'spend', ask, () => fileBatch(repo));
     const clear = h('button', 'btn btn-quiet', 'Clear');
     clear.type = 'button'; clear.dataset.act = 'ssot-clear'; clear.disabled = UI.busy;
     clear.addEventListener('click', () => { UI.checked = cards.pickKeys(UI.checked, [], [], 'clear'); redrawNow(); });

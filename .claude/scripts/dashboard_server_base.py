@@ -670,9 +670,9 @@ def suite_plan_ok(a, v):
 
 def suite_file_rest_ok(v, ssot=False):
     """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
-    as a test-issue's, a text of printable lines with a character that is not a space. With ssot, also allows --held
-    or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
-    cards, edited, held, prio = False, set(), False, False
+    as a test-issue's, a text of printable lines with a character that is not a space. With ssot, also allows --batch
+    once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    cards, edited, held, prio, batch = False, set(), False, False, False
     while v:
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
             cards, v = True, v[2:]
@@ -682,6 +682,8 @@ def suite_file_rest_ok(v, ssot=False):
               and all(x.isprintable() for x in v[3].split('\n'))):
             edited.add(v[1])
             v = v[4:]
+        elif ssot and v[0] == '--batch' and not batch:
+            batch, v = True, v[1:]
         elif ssot and v[0] in ('--held', '--queue') and not held:
             held, v = True, v[1:]
         elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):

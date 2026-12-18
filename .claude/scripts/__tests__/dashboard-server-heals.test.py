@@ -912,8 +912,8 @@ class SsotAuditControls(unittest.TestCase):
                              ('bbbbbbbbbbbb', 'failed', acts_mod.DEAD_RUN, [], [], []))
 
     def test_ssot_valid_control_routing(self):
-        # Bug it catches (#3671): valid ssot-audit, ssot-audit-stop, ssot-dismiss, ssot-restore, or NUL-delimited
-        # ssot-file payloads (including edited title/body, priority, and held/queue flags) refused or misrouted.
+        # Bug it catches (#3671, #3694): valid ssot-audit, ssot-audit-stop, ssot-dismiss, ssot-restore, or NUL-delimited
+        # ssot-file payloads (including --batch, edited title/body, priority, and held/queue flags) refused or misrouted.
         body_ml = "Line one with 'quotes'\n## Done when\n- Consolidated"
         cases = (
             (act('ssot-audit'), ['testaction', 'ssot-audit']),
@@ -924,6 +924,8 @@ class SsotAuditControls(unittest.TestCase):
             (act('ssot-restore', self.PID), ['ssot-audit', 'restore', self.PID]),
             (act('ssot-file', self.RUN, '--cards', '1,2', '--prio', 'P1', '--held', '--edit', '1', 'Consolidate helpers', body_ml),
              ['ssot-audit', 'file', self.RUN, '--cards', '1,2', '--prio', 'P1', '--held', '--edit', '1', 'Consolidate helpers', body_ml]),
+            (act('ssot-file', self.RUN, '--cards', '1,2', '--batch', '--held'),
+             ['ssot-audit', 'file', self.RUN, '--cards', '1,2', '--batch', '--held']),
             (act('ssot-file', self.RUN, '--queue', '--prio', 'P3'), ['ssot-audit', 'file', self.RUN, '--queue', '--prio', 'P3']),
         )
         for body, want in cases:
@@ -932,8 +934,8 @@ class SsotAuditControls(unittest.TestCase):
                 self.assertEqual((self.ctl(body), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'), self.out)
 
     def test_ssot_invalid_args_and_stop_bypass_refused(self):
-        # Bug it catches (#3671): malformed ssot-* args, over-limit title/body, conflicting --held/--queue, bad --prio,
-        # missing/bad stop run ID, or `testaction ssot-audit [stop]` bypasses reaching the host instead of returning 400.
+        # Bug it catches (#3671, #3694): malformed ssot-* args, duplicate --batch, --batch on pattern-scan-file/suite-plan-file,
+        # over-limit title/body, conflicting --held/--queue, bad --prio, or stop bypasses reaching host instead of returning 400.
         bad = [
             act('ssot-audit', '--area', '../etc'), act('ssot-audit', '--area', 'a', '--area', 'b'),
             act('ssot-audit', '--model', 'claude:opus'), act('ssot-audit', '--since', '30d'),
@@ -945,6 +947,8 @@ class SsotAuditControls(unittest.TestCase):
             act('ssot-dismiss', self.PID, '--reason', 'ok'), act('ssot-restore'), act('ssot-restore', 'bad:0123456789abcdef'),
             act('ssot-restore', self.PID, 'extra'), act('ssot-file'), act('ssot-file', 'not-hex'),
             act('ssot-file', self.RUN, '--held', '--queue'), act('ssot-file', self.RUN, '--held', '--held'),
+            act('ssot-file', self.RUN, '--cards', '1,2', '--batch', '--batch'),
+            act('pattern-scan-file', self.RUN, '--cards', '1,2', '--batch'), act('suite-plan-file', self.RUN, '--cards', '1,2', '--batch'),
             act('ssot-file', self.RUN, '--prio', 'P4'), act('ssot-file', self.RUN, '--prio', 'P1', '--prio', 'P2'),
             act('ssot-file', self.RUN, '--edit', '1', 't' * (dh.ds.TEST_ISSUE_TITLE + 1), 'body'),
             act('ssot-file', self.RUN, '--edit', '1', 'Title', 'b' * (dh.ds.TEST_ISSUE_BODY + 1)),
