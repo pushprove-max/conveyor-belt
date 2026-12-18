@@ -241,9 +241,10 @@ A line that names an owed check has the word `OWED`, in capitals, and `check`, `
 turn moves it to the archive only after the Foreman marks it done, with `- DONE` at the start of its line or
 ` - DONE` at the end. When an issue that the line names lands, the watcher wakes the Foreman with
 `a check is owed for #<n>: <the line>`. You get this wake one time for each line and issue, and you do not add the
-issue to the awaited issues for it. An issue with a project name before it, as `alpha #7`, or with a repository, as
-`example/alpha#7`, is an issue of that project only. An issue with no project is an issue of each project of the
-group.
+issue to the awaited issues for it. An issue with a project name before it, as `alpha #7`, `alpha's #7` or `alpha issue #7`, belongs to that project only.
+An issue with a repository (`example/alpha#7` or `example/alpha #7`) or an issue link (`.../example/alpha/issues/7`)
+belongs to the record that holds that repository only. If no record holds that repository, that issue matches no project.
+An issue with no project, or with a name that is not a project of the group, belongs to each project of the group.
 
 A wait on two or more issues is over only when each of them is closed. The request names each line and why. The open issues come from the last
 status that the Foreman kept of each project of its group. While one of these projects has no kept status with a list
@@ -416,9 +417,10 @@ see only that project. It shows:
   picks resume.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
-- the issues and cards that `control now` adds, which the next pick starts before the pinned order, as
-  `now: #9 c20261101T000002-alpha-0`. A `control now` or `control order` shows on these lines at once, also before
-  the next snapshot is made.
+- the issues and cards that `control now` adds, as `now: #9 c20261101T000002-alpha-0`. The next pick starts ready
+  entries from `now` before the pinned order. A held or blocked entry can stay in `now`, and the pick does not start it
+  until it is ready. A `control now` or `control order` shows on these lines at once, also before the next snapshot is
+  made.
 - when the control record changed after the snapshot was made, `the control record changed after the snapshot (as of
   <time>): its pinned and now lines can be behind`. These two lines stay behind only when the control record cannot
   be read.
@@ -627,9 +629,12 @@ seconds again:
   not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
   that waits for the end of a Foreman turn is checked again before the Foreman gets it. If the project is no longer
   idle then, the wake leaves out its idle line. When two or more projects wait with an idle line, the Foreman gets
-  one of them at a time: the others come at the next stops, each checked again then. An idle line whose project
-  cannot be shown idle now, for example while its snapshot is built again after a `control release`, waits for the
-  next stop too.
+  one of them at a time: the others come at the next stops, each checked again then. An idle wake that arrives while
+  this check runs also waits for the next stop, so Conveyor checks it before delivery. If a project's snapshot is older
+  than a recent change, for example after a `control release`, Conveyor asks for a fresh snapshot. If that fresh read
+  fails, the idle line waits for the next stop. If no snapshot reads at all, for example when the host is unreachable,
+  Conveyor still delivers a new idle wake so it is not lost. An idle line already held back on an earlier stop stays
+  waiting while its snapshot does not read.
   While the belt is paused (`control pause`), nothing is on the belt, and released issues or cards wait only on the
   pause, the idle line says "paused: <n> released card(s) wait" in place of "Conveyor is idle: nothing in flight and
   nothing to pick". `foreman status` shows that line without the released-but-held note below. This line wakes the Foreman also after an idle wake, and
@@ -652,15 +657,16 @@ files in starts new issues held, follow-ups too. That is the record of the repos
 Else it is the record of the checkout the command runs in. The records of other projects do not change. A command that files no
 issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
 (`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
-`{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a `gh api` call with any method on
+`{owner}/{repo}`, and a body in single quotes with code spans, `$` or line breaks, or in double quotes with line
+breaks and each backtick or `$` escaped with `\`), a `gh api` call with any method on
 another path of a repository, written out with no `issues` part (such as `repos/<owner>/<name>/environments/production`
 with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl -G` (or `--get`) read of one URL that
 puts its `-d` values in the query, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
 quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. Each of these calls can
-send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with a `$` or a backtick out of quotes in a
-flag value, or with a glob or a brace list out of quotes in any word, counts as a filing, as the shell can change that
-word or split it into more words. A filing command that is
+send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with an unescaped `$` or backtick in double
+quotes or out of quotes in a flag value, or with a glob or a brace list out of quotes in any word, counts as a filing,
+as the shell can change that word or split it into more words. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
 told the part it could not read, and files the issue with `gh issue create` in the checkout of its project or with
 `-R <owner>/<name>`. A filing command run in the background does not run, including an Antigravity `run_command` call
