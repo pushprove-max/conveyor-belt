@@ -178,8 +178,9 @@ right-aligned and the title is what gives way.
      the line has no room for that, the cost shows as `$4.10+`, and the dollars and the gap go on a line under it.
   2. The step line: the step that runs and where the card is in its steps, with its review round when it has one
      (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done: `▰` for done, `▱` for to come.
-     A project with the rule "Skip the Test step" on counts 5 steps. The pane shows a spinner before this line
-     while the step runs (see "The pane" below).
+     A project with the rule "Skip the Test step" on counts 5 steps. In the terminal, the pane shows a spinner before
+     this line while the step runs. In the Code tab of Claude Desktop, it shows one native bar and no spinner (see
+     [The pane](#the-pane)).
   3. The six steps Build, Review, Fix, Test, Land, Push as one track: done `✓` with a filled join `━━`, the step in
      progress lit `▶`, to come dim, skipped `–` (Fix after a GO), failed `✗` in red. Where the width has room, a
      done step adds the time it took (`✓ Build 16m`) and a step that ran more than once its count (`Review 2 of 3`,
@@ -325,9 +326,9 @@ A word wider than the pane breaks between whole characters.
   opens on Board in each session. Click a tab, or press `1` (Board), `2` (the actions tab), `3` (On the belt), `4`
   (Needs you) or `5` (Landed) while the pane has the focus. Each tab has its key after it in dim text. Three tabs show
   a count after their name: `On the belt · 15` (cards on the belt), `Needs you · 2` (cards that need you) and
-  `Landed · 7` (cards landed today). When the tabs do not fit on one line, the line shows the tab you are on and a
-  `+4 more` button. Press it to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide
-  them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
+  `Landed · 7` (cards landed today). When the tabs do not fit on one line, the pane shows the tab you are on and a
+  `+4 more` button. When those two do not fit side by side, `+4 more` goes on the line under the tab. Press `+4 more`
+  to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
   on the line under it.
   Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows each card of the
   `NEEDS YOU` lines of Board as a card you press ([The Needs you tab](#the-needs-you-tab)). Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
@@ -358,7 +359,7 @@ A word wider than the pane breaks between whole characters.
   narrow pane the text is cut with `…` first, and the bar shows only when it fits whole beside the step's name.
   When the step has run 10 minutes or more, the line shows in the warning colour, so a card that is slow or stuck
   stands out. In the Code tab of Claude Desktop, the step line is one native bar of the steps done, with the step's
-  name and `step 2 of 6`. With no card on the belt, the line under the head is `the belt is empty`.
+  name, `step 2 of 6` and no spinner. With no card on the belt, the line under the head is `the belt is empty`.
 - **BUILD MATRIX**: on the right, the project and its slots in use against the builder cap (`bookstore · 3/4
   slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4
@@ -437,8 +438,9 @@ A word wider than the pane breaks between whole characters.
   as in `/pulse`. A card with no review shows no verdict. A title too long for the row is cut first. When the
   verdict and the cost do not both fit, the row shows the cost and leaves out the verdict. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
-  before its cost, in the place of the verdict. The card of an issue that was split into parts shows `split, not built` there while its parts
-  have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
+  before its cost, in the place of the verdict. The card of an issue that was split into parts shows `split, not built`
+  there whenever it filed parts, even after those parts land. Such a card landed nothing, so the counts of landed cards
+  leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue, the cost (or what shows in its place) goes
   on the line under the row; when a push or wait status takes the cost's place, the card's cost still shows on a line
@@ -535,8 +537,8 @@ NEEDS YOU
   Open it to read and edit the notes on the Board's Release panel ([The Board](board.md#release)): the page goes
   to the notes under step 1. After the release, the line is gone.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
-  `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
-  its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
+  `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when the card has a GitHub
+  issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
   When the push failed a check, the line says to land a fix for that check on main first. Conveyor then pushes again
   if Push on landing is on. If it is off, use `[ Push now ]`. When the fix card for that check has landed, the line
   says the fix is on main and tells you to use `[ Push now ]`.
@@ -575,9 +577,12 @@ are cut to the width of the pane, the last label first, and each key stays:
 gadgetlab  running [ Pause after current ] [ Stop now:… ]
 ```
 
-A button that waits for its second press shows its full prompt, and its buttons go on the next line. When the
-labels do not fit even when cut to one letter, or the pane is under 30 columns wide, the buttons go on the next line
-as on the other lines.
+When a button on that line waits for its second press, the buttons are not cut to stay beside the project name.
+The armed button shows its full prompt when it fits the pane. When the pane is too narrow for the full prompt, it
+reads `Press s again` (`Click again` for another project), and a line under the row says what the second press does.
+The buttons stay beside the project name when they all fit on that line, and move to the next line as on the other
+lines when they do not. When the labels do not fit even when cut to one letter, or the pane is under 30 columns wide,
+the buttons go on the next line as on the other lines.
 
 On the other lines, when the buttons do not fit after the text, they go together on the next line, indented. When
 they do not all fit there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
@@ -591,8 +596,9 @@ file `.claude/dashboard/actions.json` sets which actions take two presses, the U
 
 - Stop now, Push landed, Push now, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
-  with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again`, and
-  the line under it says what the second press does. After 5 seconds with no second press, the button forgets the first press.
+  with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again` (or
+  `Click again`), and a line under the whole row, after all of its buttons and text, says what the second press does.
+  After 5 seconds with no second press, the button forgets the first press.
   When the number of cards Stop now requeues changes after the first press, the next press sends nothing and asks
   again with the new number.
 - Pause, Resume, Pause all projects, Resume all projects, Hold and Queue take one press. The line that says it was
@@ -732,8 +738,9 @@ the pane off too. Then each menu reads the board when it opens and shows only **
 ends, and each click reads the board again before it sends. A toast shows what each click did.
 
 A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
-then `/clear`, to get the `/pulse` and the pane of the new version. When a newer version is installed than the one
-the session runs, the session start tells you to do this.
+then `/clear`, to get the `/pulse` and the pane of the new version. When the session runs `v1.22.0` or later and a
+newer version is installed, the session start tells you to do this. A session running an older plugin copy gives no
+hint, because that copy does not run this check.
 
 ## Settings
 
@@ -798,10 +805,14 @@ the machine's host file, `~/.config/conveyor/host.json` (under `$XDG_CONFIG_HOME
   `conveyor.sh land-branch` names it: a branch named as a card id (`c<time>-<project>-<issue>`) lands as that issue,
   and any other branch lands as issue 0 under its first commit's subject. When the repository is public on GitHub,
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
-  `not read: the host file has no record of this checkout`. On the live feed's board, a host file that is not understood
+  `not read: the host file has no record of this checkout`. A local host file that omits `records` (such as `{}`) gives
+  its `main` (or this checkout when it omits `main` too) one record named `project` with no lanes. When that record's
+  `main` is this checkout, it counts as the checkout's record and hides the Fast lane row instead of showing that note.
+  On the live feed's board, a host file that is not understood
   shows `not read: the host file is not understood` on the lane line. With no live feed, there is no snapshot and no
   lane line, and the view shows `units: the Conveyor snapshot cannot be read (the host file is not understood)` instead.
-- The session's record, which is also its own project: the record whose `main` is the session's checkout. When the
+- The session's record, which is also its own project: the record whose `main` is the session's checkout (including the
+  default `project` record when a local host file omits `records`). When the
   snapshots come over ssh, no `main` is a path on this machine, so it is the record whose `repo` is the name of the
   checkout's folder. Its lanes are read in all cases. On the live feed's board, that record is the own project only
   when the feed is of the machine that the Board's actions go to, and its record of that name has the same `main`. That
@@ -835,7 +846,8 @@ asks no host for the snapshots, nor for the test map when the feed has it (below
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
 that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
-when the feed of another project is down. In the pane, this note is the line right above BUILD MATRIX. While the snapshot says that project's loop builds a card (its
+when the feed of another project is down. In the pane, these notes show right above BUILD MATRIX, one for each
+project whose snapshot is behind. While the snapshot says that project's loop builds a card (its
 building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
 text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
 colour, with no spinner. A loop that has just started has no counts yet, and its note is also still, even when a card
