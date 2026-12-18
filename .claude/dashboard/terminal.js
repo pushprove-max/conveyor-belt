@@ -303,6 +303,17 @@
     ws.send(bytes);
   }
 
+  function populateCliOptions() {
+    if (!els.newCli) return;
+    els.newCli.textContent = '';
+    for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      els.newCli.appendChild(opt);
+    }
+  }
+
   function updatePaneHead(entry) {
     if (!entry) return;
     const session = state.sessions.find((s) => s.id === entry.id);
@@ -313,7 +324,7 @@
     entry.headLeft.appendChild(strong);
     if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
     const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
-    entry.headRight.textContent = `${session.kind || 'shell-local'} · ${dims}`;
+    entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
   }
 
   function fitAndResize(entry) {
@@ -630,6 +641,7 @@
     }
     state.activeId = id;
     syncPaneVisibility();
+    showNotice('');
     renderChrome();
     await mountAndConnectEntry(entry);
   }
@@ -928,6 +940,7 @@
     },
   });
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });
+  populateCliOptions();
   syncViewportLayout();
   wireEvents();
   loadTerms();

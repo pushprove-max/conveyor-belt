@@ -32,7 +32,7 @@
       </a>
       <a class="nav-link hide-phone" href="/" title="Back to Board (/)">Board ↗</a>
       <a class="nav-link hide-phone" href="/pulse" title="Open Pulse (/pulse)">Pulse ↗</a>
-      <button type="button" class="tbtn on btn-rail" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
+      <button type="button" class="tbtn on btn-rail hide-phone" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
@@ -211,12 +211,7 @@
         <div class="field">
           <label for="new-cli">CLI</label>
           <select id="new-cli" name="cli">
-            <option value="shell-local">Login shell</option>
             <option value="shell-host" id="new-cli-host" hidden disabled>Build-host shell (SSH)</option>
-            <option value="claude">Claude Code</option>
-            <option value="codex">Codex</option>
-            <option value="opencode">OpenCode</option>
-            <option value="antigravity">Antigravity</option>
           </select>
         </div>
       </div>

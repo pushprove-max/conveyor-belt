@@ -130,3 +130,19 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'b'), ['b', 'a']);
   assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'missing'), ['a', 'b']);
 });
+
+// Bug it catches (#3714 F3): Split pane headers displayed raw session.kind ids instead of mapped CLI labels,
+// or leaked Object.prototype properties on unexpected cli/kind values.
+test('sessionCliLabel maps known cli and kind values to display labels and guards prototype keys', () => {
+  const ui = loadUi();
+  assert.equal(ui.sessionCliLabel({ id: 's-1', kind: 'foreman', cli: 'claude' }), 'Claude Code');
+  assert.equal(ui.sessionCliLabel({ id: 's-2', kind: 'foreman', cli: 'codex' }), 'Codex');
+  assert.equal(ui.sessionCliLabel({ id: 's-3', kind: 'foreman', cli: 'opencode' }), 'OpenCode');
+  assert.equal(ui.sessionCliLabel({ id: 's-4', kind: 'foreman', cli: 'antigravity' }), 'Antigravity');
+  assert.equal(ui.sessionCliLabel({ id: 's-5', kind: 'shell-local' }), 'Login shell');
+  assert.equal(ui.sessionCliLabel({ id: 's-6', kind: 'foreman' }), 'foreman');
+  assert.equal(ui.sessionCliLabel({ id: 's-7', kind: 'foreman', cli: 'custom-cli' }), 'custom-cli');
+  assert.equal(ui.sessionCliLabel({ id: 's-8', kind: 'foreman', cli: 'toString' }), 'toString');
+  assert.equal(ui.sessionCliLabel({ id: 's-9', kind: 'foreman', cli: '__proto__' }), '__proto__');
+  assert.equal(ui.sessionCliLabel(null), 'Login shell');
+});

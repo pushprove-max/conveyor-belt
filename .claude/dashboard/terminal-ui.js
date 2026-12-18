@@ -45,6 +45,28 @@
     '_': '\x1f',
     '?': '\x7f',
   });
+  const CLI_OPTIONS = Object.freeze([
+    Object.freeze({ value: 'shell-local', label: 'Login shell' }),
+    Object.freeze({ value: 'claude', label: 'Claude Code' }),
+    Object.freeze({ value: 'codex', label: 'Codex' }),
+    Object.freeze({ value: 'opencode', label: 'OpenCode' }),
+    Object.freeze({ value: 'antigravity', label: 'Antigravity' }),
+  ]);
+  const CLI_LABELS = Object.freeze(
+    Object.fromEntries(CLI_OPTIONS.map((item) => [item.value, item.label])),
+  );
+
+  function sessionCliLabel(session) {
+    if (!session) return CLI_LABELS['shell-local'];
+    const cli = typeof session.cli === 'string' ? session.cli.trim() : '';
+    const cliKey = cli.toLowerCase();
+    if (cli && Object.prototype.hasOwnProperty.call(CLI_LABELS, cliKey)) return CLI_LABELS[cliKey];
+    if (cli) return cli;
+    const kind = typeof session.kind === 'string' ? session.kind.trim() : '';
+    const kindKey = kind.toLowerCase();
+    if (kind && Object.prototype.hasOwnProperty.call(CLI_LABELS, kindKey)) return CLI_LABELS[kindKey];
+    return kind || CLI_LABELS['shell-local'];
+  }
 
   function controlBytesForKey(label) {
     if (typeof label !== 'string' || !Object.prototype.hasOwnProperty.call(SEND_KEY_MAP, label)) {
@@ -649,6 +671,7 @@
   window.DASH_TERM_UI = Object.freeze({
     SEND_KEYS,
     TOUCH_KEYS,
+    CLI_OPTIONS,
     SPLIT_MIN_WIDTH,
     PHONE_MAX_WIDTH,
     HISTORY_DEFAULT_LINES,
@@ -656,6 +679,7 @@
     controlBytesForKey,
     touchBytesForKey,
     ctrlByteForChar,
+    sessionCliLabel,
     isSplitViewport,
     isPhoneViewport,
     pickSplitPair,

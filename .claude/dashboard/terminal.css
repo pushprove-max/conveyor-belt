@@ -855,6 +855,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 @media (max-width: 700px) {
+  .btn-rail { display: inline-flex; }
   .srail {
     display: none;
     position: absolute;
