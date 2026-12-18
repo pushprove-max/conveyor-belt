@@ -14,7 +14,7 @@ function bootLayoutPage({ width = 1280, sessions = [], clipboard = null } = {}) 
     fetchHandler: (target, opts) => {
       const method = (opts && opts.method) || 'GET';
       if (target === '/api/terms' && method === 'GET') {
-        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
       }
       if (target === '/api/terms/ticket' && method === 'POST') {
         const body = JSON.parse(opts.body);
@@ -258,9 +258,9 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
   }
 });
 
-// Bug it catches (#3714, D2): touch Paste skipped multiline paste preview, leaked text on Cancel, or silently
-// ignored clipboard read failures.
-test('touch Paste opens multiline paste preview, cancels cleanly, sends via adapter.paste(), and reports denied clipboard', async () => {
+// Bug it catches (#3732, D1): touch Paste opened a confirmation modal instead of sending directly via
+// adapter.paste(), or silently ignored clipboard read failures.
+test('touch Paste sends multiline and single-line text via adapter.paste() without a modal and reports denied clipboard', async () => {
   const sessions = [{ id: 's-clip', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
   let nextClip = 'echo first\necho second\necho third';
   let rejectClip = false;
@@ -280,31 +280,21 @@ test('touch Paste opens multiline paste preview, cancels cleanly, sends via adap
     const sentBefore = sockets[0].sent.length;
     const pasteBtn = doc.querySelector('.touch-key[data-touch-key="Paste"]');
 
-    // Multiline clipboard opens preview modal; Cancel sends nothing.
+    // Multiline clipboard routes straight through adapter.paste() with bracketed paste and no modal.
     pasteBtn.click();
     await settle();
-    assert.equal(doc.getElementById('modal-paste').hidden, false);
-    assert.equal(doc.getElementById('paste-title').textContent, 'Send 3 lines to Foreman · api?');
-    assert.equal(doc.getElementById('paste-preview').textContent, nextClip);
-    doc.getElementById('paste-cancel').click();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
-    assert.equal(sockets[0].sent.length, sentBefore);
-
-    // Confirming Send paste routes through adapter.paste() so bracketed paste applies.
-    pasteBtn.click();
-    await settle();
-    doc.getElementById('paste-submit').click();
+    assert.equal(doc.getElementById('modal-paste'), null);
     assert.deepEqual(adapters[0].pasteCalls, [nextClip]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
       type: 'userInput',
       data: `\x1b[200~${nextClip}\x1b[201~`,
     });
 
-    // Single-line clipboard skips modal and pastes immediately.
+    // Single-line clipboard also skips any modal and pastes immediately.
     nextClip = 'ls -la';
     pasteBtn.click();
     await settle();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
     assert.equal(adapters[0].pasteCalls.at(-1), 'ls -la');
 
     // Clipboard read failure shows a visible notice rather than swallowing silently.

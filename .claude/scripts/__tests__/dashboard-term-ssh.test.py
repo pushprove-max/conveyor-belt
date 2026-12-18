@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Isolated build-host SSH terminal launcher tests (dashboard_server_term_host.py):
-- Non-multiplexed SSH argv invariants (ControlMaster=no, ControlPath=none, ForwardAgent=no,
-  ClearAllForwardings=yes, EscapeChar=none, StrictHostKeyChecking=yes, and -tt on attach).
+- Non-multiplexed SSH argv invariants (ControlMaster=no, ControlPath=none, EscapeChar=none,
+  StrictHostKeyChecking=accept-new, no ForwardAgent=no / ClearAllForwardings=yes overrides, and -tt on attach).
 - ssh_mux_clear() and polling failures/timeouts leave interactive SSH terminal connections untouched.
 - Remote shell-host create/list/history/kill, hostError surfacing, MAX_TERM_SESSIONS cap, and
   disconnect/reap leaving the remote conveyor-term tmux session alive for reconnect.
@@ -28,9 +28,12 @@ REQUIRED_SSH_OPTS = (
     'ServerAliveCountMax=3',
     'ControlMaster=no',
     'ControlPath=none',
+    'EscapeChar=none',
+    'StrictHostKeyChecking=accept-new',
+)
+FORBIDDEN_SSH_OPTS = (
     'ForwardAgent=no',
     'ClearAllForwardings=yes',
-    'EscapeChar=none',
     'StrictHostKeyChecking=yes',
 )
 
@@ -145,9 +148,9 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         return jar
 
     def test_remote_ssh_argv_sets_all_isolation_options_and_rejects_bad_inputs(self):
-        # Bug: remote terminal SSH commands omitting ControlMaster=no, ControlPath=none, ForwardAgent=no,
-        # ClearAllForwardings=yes, EscapeChar=none, StrictHostKeyChecking=yes, or -tt on attach, or accepting unsafe
-        # targets/socket paths.
+        # Bug: remote terminal SSH commands omitting ControlMaster=no, ControlPath=none, EscapeChar=none,
+        # StrictHostKeyChecking=accept-new, or -tt on attach, forcing ForwardAgent=no / ClearAllForwardings=yes /
+        # StrictHostKeyChecking=yes against user ~/.ssh/config, or accepting unsafe targets/socket paths.
         sock = '/run/user/1000/conveyor-term/tmux.sock'
         ctl_argv = ds.term_ssh_tmux_argv('ops@buildbox.example.com', sock, ['list-sessions'], tty=False)
         att_argv = ds.term_ssh_tmux_argv('ops@buildbox.example.com', sock, ['attach-session', '-t', '=ct-1'], tty=True)
@@ -159,6 +162,8 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             opts = _opt_pairs(argv)
             for want in REQUIRED_SSH_OPTS:
                 self.assertIn(want, opts, f'{label} argv missing {want}: {argv!r}')
+            for bad in FORBIDDEN_SSH_OPTS:
+                self.assertNotIn(bad, opts, f'{label} argv must not force {bad}: {argv!r}')
             self.assertEqual(argv[-2], 'ops@buildbox.example.com')
         self.assertEqual(att_argv[-1], f'tmux -N -S {sock} attach-session -t =ct-1')
         self.assertEqual(ctl_argv[-1], f'tmux -N -S {sock} list-sessions')
@@ -222,6 +227,8 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         for row in rows:
             for want in REQUIRED_SSH_OPTS:
                 self.assertIn(want, row['opts'], f'SSH call lacked {want}: {row!r}')
+            for bad in FORBIDDEN_SSH_OPTS:
+                self.assertNotIn(bad, row['opts'], f'SSH call must not force {bad}: {row!r}')
 
     def test_remote_shell_host_create_list_history_cap_and_kill(self):
         # Bug: shell-host create/list/history/kill failing over isolated SSH, losing host- prefixing,
@@ -256,17 +263,22 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(r_hist.status, 200)
         self.assertIn('lines', r_hist.json())
 
-        # Remote MAX_TERM_SESSIONS cap is enforced on POST /api/terms.
+        # Remote MAX_TERM_SESSIONS cap auto-recovers on POST /api/terms by evicting oldest unattached session (s1).
         for _ in range(ds.MAX_TERM_SESSIONS - 1):
             self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).status, 201)
-        r_cap = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
-        self.assertEqual(r_cap.status, 409)
-        self.assertIn('end a session', r_cap.text)
-
-        # Kill ends the remote session and returns 404 on repeat kill.
-        r_kill = dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar)
-        self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s1['id']}))
+        r_ninth = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
+        self.assertEqual(r_ninth.status, 201)
+        remote_ids = [s['id'] for s in dh.get('/api/terms', jar).json()['sessions']]
+        self.assertEqual(len(remote_ids), ds.MAX_TERM_SESSIONS)
+        self.assertNotIn(s1['id'], remote_ids)
+        self.assertIn(r_ninth.json()['id'], remote_ids)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar).status, 404)
+
+        # Kill ends an active remote session and returns 404 on repeat kill.
+        s_last = r_ninth.json()
+        r_kill = dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar)
+        self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s_last['id']}))
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar).status, 404)
         self._assert_all_ssh_isolated(log_path)
 
         # RESTART_FILES includes dashboard_server_term_host.py.

@@ -107,4 +107,3 @@ def stop_isolated_tmux(sock_dir, sock, tmux_env, saved, real_tmux):
     shutil.rmtree(sock_dir, ignore_errors=True)
     with ds.TERM_ATTACH_LOCK:
         ds.TERM_ATTACHMENTS.clear()
-        ds.TERM_WRITERS.clear()

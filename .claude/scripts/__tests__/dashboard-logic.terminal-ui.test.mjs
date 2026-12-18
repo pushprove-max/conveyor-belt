@@ -34,16 +34,14 @@ test('controlBytesForKey maps the 8 Send key chords and rejects unknown or proto
   assert.equal(ui.controlBytesForKey('__proto__'), null);
 });
 
-// Bug it catches (#3709): CR/CRLF pastes slipped past multiline guard or miscounted trailing newlines.
-test('splitPasteLines detects CR/LF/CRLF breaks and strips only one trailing empty line from count', () => {
+// Bug it catches (#3732): CR/CRLF/LF pastes slipped past multiline detection or altered raw text.
+test('splitPasteLines detects CR/LF/CRLF breaks and preserves raw paste text', () => {
   const ui = loadUi();
-  assert.deepEqual(ui.splitPasteLines(''), { text: '', lineCount: 0, isMultiline: false });
-  assert.deepEqual(ui.splitPasteLines('ls -la'), { text: 'ls -la', lineCount: 1, isMultiline: false });
-  assert.deepEqual(ui.splitPasteLines('a\r\nb\r\nc'), { text: 'a\r\nb\r\nc', lineCount: 3, isMultiline: true });
-  assert.deepEqual(ui.splitPasteLines('a\rb'), { text: 'a\rb', lineCount: 2, isMultiline: true });
-  assert.deepEqual(ui.splitPasteLines('echo hi\n'), { text: 'echo hi\n', lineCount: 1, isMultiline: true });
-  assert.equal(ui.pasteHeading(1, 'Foreman · api'), 'Send 1 line to Foreman · api?');
-  assert.equal(ui.pasteHeading(4, 'Foreman · api'), 'Send 4 lines to Foreman · api?');
+  assert.deepEqual(ui.splitPasteLines(''), { text: '', isMultiline: false });
+  assert.deepEqual(ui.splitPasteLines('ls -la'), { text: 'ls -la', isMultiline: false });
+  assert.deepEqual(ui.splitPasteLines('a\r\nb\r\nc'), { text: 'a\r\nb\r\nc', isMultiline: true });
+  assert.deepEqual(ui.splitPasteLines('a\rb'), { text: 'a\rb', isMultiline: true });
+  assert.deepEqual(ui.splitPasteLines('echo hi\n'), { text: 'echo hi\n', isMultiline: true });
   assert.equal(ui.endHeading('Foreman · api'), 'End Foreman · api?');
 });
 
@@ -79,7 +77,7 @@ test('filterHistoryLines handles empty input, case-insensitive substrings, multi
   ]);
 });
 
-// Bug it catches (#3709): Disconnected/takeover banner state showed Reconnect while locked or wrong title.
+// Bug it catches (#3709): Disconnected banner state showed Reconnect while locked or wrong title.
 test('bannerKindForStatus and formatHistoryTitle match lock state and line limits', () => {
   const ui = loadUi();
   assert.deepEqual(ui.bannerKindForStatus('disconnected', true), {
@@ -91,11 +89,6 @@ test('bannerKindForStatus and formatHistoryTitle match lock state and line limit
     kind: 'disconnected',
     showReconnect: false,
     showUnlock: true,
-  });
-  assert.deepEqual(ui.bannerKindForStatus('taken-over', true), {
-    kind: 'takeover',
-    showReconnect: false,
-    showUnlock: false,
   });
   assert.equal(ui.bannerKindForStatus('connected', true), null);
   assert.equal(ui.formatHistoryTitle(2000), 'History · Last 2,000 lines');

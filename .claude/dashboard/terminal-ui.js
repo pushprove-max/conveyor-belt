@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure rules and UI controllers for /terminal (#3709): searchable plain-text History overlay
-// with alternate_on notice, Send key chord menu, multiline paste preview modal, Disconnected /
-// Take control banners, and Disconnect vs End session confirmation modal.
+// with alternate_on notice, Send key chord menu, direct multiline paste, Disconnected
+// banner, and Disconnect vs End session confirmation modal.
 (() => {
   'use strict';
 
@@ -118,8 +118,6 @@
       bannerDisc: byId('banner-disc'),
       btnReconnect: byId('btn-reconnect'),
       btnUnlockReconnect: byId('btn-unlock-reconnect'),
-      bannerTakeover: byId('banner-takeover'),
-      btnTakeControl: byId('btn-take-control'),
       historyOv: byId('history-ov'),
       historyTitle: byId('history-title'),
       historySearch: byId('history-search'),
@@ -137,24 +135,14 @@
       endCancel: byId('end-cancel'),
       endConfirm: byId('end-confirm'),
       endError: byId('end-error'),
-      modalPaste: byId('modal-paste'),
-      pasteTitle: byId('paste-title'),
-      pasteClose: byId('paste-close'),
-      pastePreview: byId('paste-preview'),
-      pasteCancel: byId('paste-cancel'),
-      pasteSubmit: byId('paste-submit'),
     };
   }
 
   function splitPasteLines(text) {
     if (typeof text !== 'string' || !text) {
-      return { text: '', lineCount: 0, isMultiline: false };
+      return { text: '', isMultiline: false };
     }
-    const isMultiline = /[\r\n]/.test(text);
-    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const parts = normalized.split('\n');
-    const lineCount = parts.length > 1 && parts[parts.length - 1] === '' ? parts.length - 1 : parts.length;
-    return { text, lineCount, isMultiline };
+    return { text, isMultiline: /[\r\n]/.test(text) };
   }
 
   function splitLineMatches(line, lowerQuery, qLen) {
@@ -195,18 +183,10 @@
   }
 
   function bannerKindForStatus(status, unlocked) {
-    if (status === 'taken-over') {
-      return { kind: 'takeover', showReconnect: false, showUnlock: false };
-    }
     if (status === 'disconnected') {
       return { kind: 'disconnected', showReconnect: Boolean(unlocked), showUnlock: !unlocked };
     }
     return null;
-  }
-
-  function pasteHeading(lineCount, sessionLabel) {
-    const unit = lineCount === 1 ? 'line' : 'lines';
-    return `Send ${lineCount} ${unit} to ${sessionLabel}?`;
   }
 
   function endHeading(sessionLabel) {
@@ -269,7 +249,6 @@
     const entry = activeEntryOf(ctx.state);
     const info = entry ? bannerKindForStatus(entry.status, ctx.state.unlocked) : null;
     ctx.els.bannerDisc.hidden = !(info && info.kind === 'disconnected');
-    ctx.els.bannerTakeover.hidden = !(info && info.kind === 'takeover');
     if (info && info.kind === 'disconnected') {
       ctx.els.btnReconnect.hidden = !info.showReconnect;
       ctx.els.btnUnlockReconnect.hidden = !info.showUnlock;
@@ -400,20 +379,12 @@
     ctx.actions.focusEntry(entry);
   }
 
-  function openPastePreview(ctx, entry, session, info) {
-    const { els, ui, actions } = ctx;
-    ui.pendingPaste = { sessionId: entry.id, text: info.text };
-    actions.setText(els.pasteTitle, pasteHeading(info.lineCount, sessionLabelOf(session)));
-    actions.setText(els.pastePreview, info.text);
-    actions.setModalState(els.modalPaste, true, els.pasteCancel);
-  }
-
   function handlePasteEvent(ctx, ev) {
     const { state } = ctx;
     if (isInputBlocked(ctx)) return;
     const entry = activeEntryOf(state);
     const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(entry)) return;
+    if (!session || !isEntryConnected(entry) || !entry.adapter || typeof entry.adapter.paste !== 'function') return;
     const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
       ? ev.clipboardData.getData('text/plain')
       : '';
@@ -421,7 +392,7 @@
     if (!info.isMultiline) return;
     ev.preventDefault();
     ev.stopPropagation();
-    openPastePreview(ctx, entry, session, info);
+    entry.adapter.paste(info.text);
   }
 
   async function handleTouchPaste(ctx) {
@@ -445,14 +416,9 @@
     const liveEntry = activeEntryOf(state);
     const session = activeSessionOf(state);
     if (!session || !isEntryConnected(liveEntry)) return;
-    const info = splitPasteLines(typeof raw === 'string' ? raw : '');
-    if (!info.text) return;
-    if (info.isMultiline) {
-      openPastePreview(ctx, liveEntry, session, info);
-      return;
-    }
+    if (typeof raw !== 'string' || !raw) return;
     if (liveEntry.adapter && typeof liveEntry.adapter.paste === 'function') {
-      liveEntry.adapter.paste(info.text);
+      liveEntry.adapter.paste(raw);
     }
   }
 
@@ -507,17 +473,6 @@
     return true;
   }
 
-  function handlePasteSubmit(ctx) {
-    const { els, ui, state, actions } = ctx;
-    const pending = ui.pendingPaste;
-    ui.pendingPaste = null;
-    actions.setModalState(els.modalPaste, false);
-    if (!pending) return;
-    const entry = state.tabs.get(pending.sessionId);
-    if (!isEntryConnected(entry) || !entry.adapter || typeof entry.adapter.paste !== 'function') return;
-    entry.adapter.paste(pending.text);
-  }
-
   function openEndModal(ctx) {
     const { els, ui, state, actions } = ctx;
     const session = activeSessionOf(state);
@@ -560,10 +515,7 @@
 
   function clearModalState(ctx, modalEl) {
     const { els, ui, actions } = ctx;
-    if (modalEl === els.modalPaste) {
-      ui.pendingPaste = null;
-      actions.setText(els.pastePreview, '');
-    } else if (modalEl === els.modalEnd) {
+    if (modalEl === els.modalEnd) {
       ui.endSessionId = null;
       actions.setErr(els.endError, '');
     }
@@ -595,7 +547,7 @@
   }
 
   function wireControlEvents(ctx) {
-    const { els, state, actions } = ctx;
+    const { els, state } = ctx;
     els.sendkeySummary.addEventListener('click', (ev) => {
       if (!isEntryConnected(activeEntryOf(state))) {
         ev.preventDefault();
@@ -608,9 +560,6 @@
     });
     els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
-    els.pasteClose.addEventListener('click', () => actions.setModalState(els.modalPaste, false));
-    els.pasteCancel.addEventListener('click', () => actions.setModalState(els.modalPaste, false));
-    els.pasteSubmit.addEventListener('click', () => handlePasteSubmit(ctx));
   }
 
   function wireLifecycleEvents(ctx) {
@@ -626,13 +575,9 @@
     els.endConfirm.addEventListener('click', () => handleEndConfirm(ctx));
     els.btnReconnect.addEventListener('click', () => {
       const entry = activeEntryOf(state);
-      if (entry) actions.connectSession(entry, { takeover: false });
+      if (entry) actions.connectSession(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
-    els.btnTakeControl.addEventListener('click', () => {
-      const entry = activeEntryOf(state);
-      if (entry) actions.connectSession(entry, { takeover: true });
-    });
   }
 
   function createTermUi(deps) {
@@ -647,7 +592,6 @@
         historyLines: [],
         historySeq: 0,
         historyLoaded: false,
-        pendingPaste: null,
         endSessionId: null,
         ctrlArmed: false,
       },
@@ -688,7 +632,6 @@
     filterHistoryLines,
     formatHistoryTitle,
     bannerKindForStatus,
-    pasteHeading,
     endHeading,
     createTermUi,
   });

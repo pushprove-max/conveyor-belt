@@ -22,10 +22,8 @@ TERM_SSH_ISOLATED_OPTS = (
     '-o', 'ServerAliveCountMax=3',
     '-o', 'ControlMaster=no',
     '-o', 'ControlPath=none',
-    '-o', 'ForwardAgent=no',
-    '-o', 'ClearAllForwardings=yes',
     '-o', 'EscapeChar=none',
-    '-o', 'StrictHostKeyChecking=yes',
+    '-o', 'StrictHostKeyChecking=accept-new',
 )
 
 # Read-only POSIX script run over non-interactive isolated SSH to locate and verify the remote conveyor-term socket
@@ -75,7 +73,7 @@ def _term_valid_remote_sock(sock):
 
 
 def term_ssh_argv(target, remote_cmd, *, tty=False):
-    """Build an isolated non-multiplexed ssh argv (never using ControlMaster or agent/port forwarding)."""
+    """Build a non-multiplexed ssh argv (disables ControlMaster; leaves forwarding to ~/.ssh/config)."""
     if not _term_valid_ssh_target(target):
         raise ValueError(f'invalid ssh target: {target!r}')
     if not isinstance(remote_cmd, str) or not remote_cmd or '\x00' in remote_cmd:
@@ -287,8 +285,16 @@ def term_create_host_shell(repo, owner):
     with g['TERM_SESSIONS_LOCK']:
         existing = term_host_list_sessions(target=target, host=host, remote_sock=remote_sock, require_service=True)
         if len(existing) >= g['MAX_TERM_SESSIONS']:
-            raise refuse(f'maximum of {g["MAX_TERM_SESSIONS"]} remote terminal sessions reached: end a session first',
-                         409, 'session-limit')
+            existing = g['_term_reclaim_sessions'](
+                existing,
+                max_sessions=g['MAX_TERM_SESSIONS'],
+                run_fn=lambda *a: term_tmux_host_run(target, remote_sock, list(a)),
+                check_rc_fn=lambda r, sid, msg: _term_host_check_rc(r, sid, target, msg),
+                drop_tickets_fn=g['_term_drop_tickets_for_session'],
+                id_prefix=TERM_HOST_SESSION_PREFIX,
+                scope='remote terminal',
+                owner=owner,
+            )
         existing_raw = {s['id'][len(TERM_HOST_SESSION_PREFIX):] for s in existing}
         raw_sid = f'ct-{secrets.token_hex(6)}'
         while raw_sid in existing_raw:
@@ -311,7 +317,7 @@ def term_create_host_shell(repo, owner):
 
 
 def term_host_kill_session(session_id):
-    """End a remote conveyor-term tmux session over isolated SSH and drop its tickets and pending writer."""
+    """End a remote conveyor-term tmux session over isolated SSH and drop its tickets."""
     g = globals()
     refuse = g['_term_refuse']
     raw_sid = term_strip_remote_session_id(session_id)
@@ -323,7 +329,6 @@ def term_host_kill_session(session_id):
         run = term_tmux_host_run(target, remote_sock, ['kill-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}')
     g['_term_drop_tickets_for_session'](session_id)
-    g['_term_clear_pending_writer'](session_id)
     return {'killed': True, 'sessionId': session_id}
 
 

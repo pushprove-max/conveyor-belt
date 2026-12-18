@@ -1724,14 +1724,18 @@ pass.
 
 ## Standalone terminals
 
-Browser terminals on `/terminal` are disabled by default. Configure them only from the command line. The Board never
-reads terminal enablement from the host file and never accepts policy changes over HTTP. See
+Browser terminals on `/terminal` default to `local` mode when `dashboard-term.json` is absent. In `local` mode,
+requests on this machine that pass normal Board auth and authenticated Board admins connecting remotely use `/terminal`
+directly with their Board session. If `dashboard-term.json` is a symlink, non-regular file, unreadable, or invalid
+JSON, terminals fail closed to `off`. Configure them from the command line or through the authenticated admin endpoint
+`POST /api/terms/policy`. The Board never reads terminal enablement from the host file. See
 [Standalone terminals](board.md#standalone-terminals) for page controls and the embedded Pulse dock.
 
-### CLI enrollment
+### CLI and HTTP enrollment
 
 The policy lives in `dashboard-term.json` beside the Board's login store with file mode `0600`. The server updates it
-atomically under a file lock. Enroll or disable terminals with `dashboard_server.py terminals`:
+atomically under a file lock. When the file is absent, `/terminal` uses `local` mode with your normal Board auth.
+Enroll or disable terminals with `dashboard_server.py terminals`:
 
 ```bash
 dashboard_server.py terminals off
@@ -1739,20 +1743,40 @@ dashboard_server.py terminals local --owner <admin> [--origin <https-url>]
 dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 ```
 
-- `off` disables `/terminal` and hides the **Terminal** link on the Board.
-- `local` allows loopback connections on this machine using the enrolled owner's password (plus an authenticator code
-  when the owner has one configured).
-- `admin-mfa` requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact match on
-  the enrolled HTTPS `--origin`.
+- `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
+  re-enable it from the command line or via `POST /api/terms/policy`.
+- `local` reuses normal Board auth on this machine and for authenticated Board admins remotely, with no separate
+  terminal password or forced authenticator prompt. Same-origin and `Host` checks stay enforced (and an explicit
+  `--origin` stays enforced if set).
+- `admin-mfa` is opt-in and requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact
+  match on the enrolled HTTPS `--origin`.
+
+Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, same
+origin/host/port):
+
+- `{"mode": "off"}`: disables terminals.
+- `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: must be submitted from loopback. Reuses
+  normal Board auth (loopback and remote admins) and preserves `owner` pinning
+  when `owner` is named. Without a named session, loopback access uses the existing local access rules and cannot
+  downgrade an active `admin-mfa` policy.
+- `{"mode": "admin-mfa", "origin": "<https-url>", "code": "<totp-or-recovery>", "owner"?: "<admin>"}`: requires a live
+  named admin session (never `pp_device` alone), an exact valid HTTPS `origin`, an admin with MFA configured, and a
+  fresh code checked under the auth store lock.
+
+Every HTTP policy update writes `dashboard-term.json` atomically (`0600`, `O_NOFOLLOW`, file lock), clears the policy
+cache, revokes active unlock grants and WebSocket tickets on disable or policy change, and writes an audit entry without
+secrets.
 
 ### Unlock TTLs and limits
 
-- Inactivity TTL: 15 minutes (`userInput` frames only).
-- Maximum unlock TTL: 8 hours from unlock.
-- WebSocket ticket TTL: 15 seconds, single-use, bound to grant, session, origin and peer IP.
-- Active WebSocket grant recheck interval: every 5 seconds.
-- Concurrent tmux sessions on `conveyor-term`: up to 8.
-- Concurrent WebSocket attachments: up to 4.
+- Terminal access follows the Board auth session (no 15-minute idle or 8-hour absolute grant expiry).
+- WebSocket ticket TTL: 15 seconds, single-use, bound to session or grant, terminal session, origin and peer IP.
+- Active WebSocket auth recheck interval: every 5 seconds.
+- Concurrent tmux sessions on `conveyor-term`: up to 8. When the limit is reached on create, Conveyor reaps dead
+  sessions first and then ends the oldest unattached idle session. It returns an error naming the active sessions only
+  when all 8 are live and attached.
+- Concurrent WebSocket attachments: up to 4. When the limit is reached on upgrade, Conveyor disconnects the stalest or
+  disconnected attachment before accepting the new connection.
 - History capture sizes: 2,000 or 10,000 plain-text lines.
 - Output flow control: 16 KiB binary frames, pause PTY reads at 256 KiB unacknowledged, resume at 64 KiB, detach after
   30 seconds stalled.
@@ -1763,8 +1787,11 @@ Terminal sessions run inside a dedicated per-user foreground `tmux` service name
 (`conveyor-term.service` on Linux, `com.conveyor.term` on macOS). Keeping terminals outside the Board service lets
 sessions survive Board restarts.
 
-- Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `render-unit`,
-  `render-config`, `write-config`, `probe`, `socket-path`, `tmux`).
+- Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `ensure`,
+  `render-unit`, `render-config`, `write-config`, `probe`, `socket-path`, `tmux`). Creating a local terminal session
+  starts `conveyor-term` detached on demand when the socket is not yet running (on Linux, via `conveyor-term.service`
+  when installed or a transient `systemd-run --user --scope` unit outside `dashboard.service`); use `install` for boot
+  persistence.
 - The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
   Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS.
 - The service requires `tmux` 3.2 or newer (with `-D` and `-N` support) and `wsproto` and `h11` in the Board's
@@ -1772,10 +1799,10 @@ sessions survive Board restarts.
 
 ### Build-host SSH launcher
 
-The build-host shell target (`shell-host`) connects with isolated, non-multiplexed SSH (`ssh -tt` with
-`ControlMaster=no`, `ControlPath=none`, `ForwardAgent=no`, `ClearAllForwardings=yes`, `EscapeChar=none` and
-`StrictHostKeyChecking=yes`). Polling errors and multiplexed socket resets leave active terminal sessions running. The
-remote build host must run its own `conveyor-term` service.
+The build-host shell target (`shell-host`) connects with non-multiplexed SSH (`ssh -tt` with `ControlMaster=no`,
+`ControlPath=none`, `EscapeChar=none` and `StrictHostKeyChecking=accept-new`). Forwarding follows the user's
+`~/.ssh/config`. Polling errors and multiplexed socket resets leave active terminal sessions running. The remote build
+host must run its own `conveyor-term` service.
 
 ### Ghostty WASM isolation
 

@@ -248,8 +248,8 @@ class TerminalChainTests(unittest.TestCase):
                 client.close(msg.get('code', 1000), msg.get('reason', ''))
             return emit({'id': mid, 'ok': True})
         if op == 'second_ticket':
-            body = {'sessionId': msg['sessionId'], **({'takeover': True} if msg.get('takeover') else {})}
-            status, _, resp_body = self._https('POST', '/api/terms/ticket', json.dumps(body), jar=jar)
+            status, _, resp_body = self._https('POST', '/api/terms/ticket',
+                                               json.dumps({'sessionId': msg['sessionId']}), jar=jar)
             return emit({'id': mid, 'ok': True, 'status': status, 'body': resp_body})
         return emit({'id': mid, 'ok': False, 'error': f'unknown op: {op}'})
 
@@ -307,10 +307,10 @@ class TerminalChainTests(unittest.TestCase):
         # Real TLS/tmux: only a live tmux pane produces real scrollback history and #{alternate_on} transitions for capture-pane.
         self._run_chain('history_snapshot_and_alternate_on')
 
-    def test_chain_attachment_ownership_and_takeover(self):
-        # Bug: single-writer 409 already_attached or takeover handoff failing to show Take control banner cleanly.
-        # Real TLS/tmux: verifies the real server's writer lock, live WebSocket close/taken_over frame, and client reattach flow.
-        self._run_chain('attachment_ownership_and_takeover')
+    def test_chain_multi_window_concurrent_attach(self):
+        # Bug: second window refused with 409 already_attached, takeover banner shown, or closing window 2 dropping window 1.
+        # Real TLS/tmux: verifies two live WebSocket clients attach to one tmux session and close independently.
+        self._run_chain('multi_window_concurrent_attach')
 
     def test_chain_pulse_dock_alongside_live_terminal(self):
         # Bug: embedded /pulse dock breaking live terminal I/O, sandboxing iframe, or opening a duplicate /events stream.

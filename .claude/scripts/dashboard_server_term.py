@@ -1,417 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_grants.py and before
-# dashboard_server_handler.py, not a module of its own: CLI-only terminal policy enrollment in private 0600 storage
-# (dashboard-term.json beside AUTH), owner credential and MFA-aware pinning, lazy wsproto import, local tmux session
-# lifecycle (via dashboard_term_service.sh term_tmux()), and the Terms HTTP mixin (/api/terms*, /ws/term*). Never reads
-# terminal enablement from host config and accepts no HTTP policy changes.
-import fcntl
-import hashlib
-import hmac
+# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_policy.py and before
+# dashboard_server_handler.py, not a module of its own: lazy wsproto import, local tmux session lifecycle (via
+# dashboard_term_service.sh ensure / term_tmux()), and the Terms HTTP mixin (/api/terms*, /ws/term*). Policy storage,
+# origin checks, and CLI enrollment live in dashboard_server_term_policy.py.
 import importlib
-import ipaddress
-import json
 import os
 import re
 import secrets
-import stat
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 
-from cryptography.fernet import InvalidToken
-
-TERM_POLICY = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-term.json')
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
-TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId, takeover?}
+TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
+TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 MAX_TERM_SESSIONS = 8     # hard cap on concurrent tmux sessions on the conveyor-term socket
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
-TERM_MODES = frozenset({'off', 'local', 'admin-mfa'})
-TERM_HOSTNAME = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
 TERM_SESSION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
-TERM_USAGE = 'usage: dashboard_server.py terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]'
 TERM_SERVICE_SCRIPT = os.path.join(globals()['HERE'], 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}'
 )
+TERM_TMUX_PANES_FMT = (
+    '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
+)
 
-# Cached policy file: ((mtime_ns, size, ino), dict). Cleared on OSError or symlink/non-regular file so a later repair
-# is never masked by a stale entry.
-TERM_POLICY_CACHE = [None, None]
-TERM_POLICY_LOCK = threading.Lock()
 # Serializes session cap checks with session creation/kill against the conveyor-term tmux server.
 TERM_SESSIONS_LOCK = threading.Lock()
-
-
-def _load_term_policy_strict():
-    """Read dashboard-term.json with O_NOFOLLOW; raise OSError if unreadable, return {'mode': 'off'} if non-regular or
-    malformed JSON."""
-    path = globals()['TERM_POLICY']
-    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return {'mode': 'off'}
-        with os.fdopen(fd, 'r', encoding='utf-8') as f:
-            fd = -1
-            data = json.load(f)
-    except ValueError:
-        return {'mode': 'off'}
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    return data if isinstance(data, dict) else {'mode': 'off'}
-
-
-def read_term_policy():
-    """The terminal policy, parsed again only when dashboard-term.json changed. Fails closed to {'mode': 'off'} when
-    missing, symlinked, non-regular, unreadable, or malformed."""
-    path = globals()['TERM_POLICY']
-    try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode):
-            with TERM_POLICY_LOCK:
-                TERM_POLICY_CACHE[:] = [None, None]
-            return {'mode': 'off'}
-        key = (st.st_mtime_ns, st.st_size, st.st_ino)
-    except OSError:
-        with TERM_POLICY_LOCK:
-            TERM_POLICY_CACHE[:] = [None, None]
-        return {'mode': 'off'}
-    with TERM_POLICY_LOCK:
-        if TERM_POLICY_CACHE[0] != key:
-            try:
-                TERM_POLICY_CACHE[:] = [key, _load_term_policy_strict()]
-            except OSError:
-                TERM_POLICY_CACHE[:] = [None, None]
-                return {'mode': 'off'}
-        return TERM_POLICY_CACHE[1]
-
-
-def write_term_policy(policy):
-    """Write dashboard-term.json atomically (temp + os.replace) with mode 0600 under an exclusive flock."""
-    path = globals()['TERM_POLICY']
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    nofollow = getattr(os, 'O_NOFOLLOW', 0)
-    lock_fd = os.open(path + '.lock', os.O_CREAT | os.O_RDWR | nofollow, 0o600)
-    with os.fdopen(lock_fd, 'r+') as lock:
-        os.fchmod(lock.fileno(), 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        tmp = f'{path}.{os.getpid()}.{secrets.token_hex(6)}.tmp'
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                fd = -1
-                json.dump(policy, f, separators=(',', ':'), sort_keys=True)
-            os.replace(tmp, path)
-        except BaseException:
-            if fd >= 0:
-                os.close(fd)
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    with TERM_POLICY_LOCK:
-        TERM_POLICY_CACHE[:] = [None, None]
-
-
-def _term_parse_port(port_s):
-    if not port_s.isdigit():
-        return None
-    port = int(port_s)
-    return port if 1 <= port <= 65535 and str(port) == port_s else None
-
-
-def _term_parse_ipv6_host(host):
-    end = host.find(']')
-    if end < 2:
-        return None, None
-    try:
-        ip = ipaddress.ip_address(host[1:end])
-    except ValueError:
-        return None, None
-    if ip.version != 6:
-        return None, None
-    rest = host[end + 1:]
-    if rest == '':
-        return ip.compressed, None
-    port = _term_parse_port(rest[1:]) if rest.startswith(':') else None
-    return (ip.compressed, port) if port is not None else (None, None)
-
-
-def term_parse_host(host):
-    """Parse an HTTP Host or origin netloc into (normalized_hostname, port_or_None), or (None, None) if invalid."""
-    if not isinstance(host, str) or not host or any(ord(c) <= 32 or ord(c) >= 127 for c in host):
-        return None, None
-    if host.startswith('['):
-        return _term_parse_ipv6_host(host)
-    name, sep, port_s = host.partition(':')
-    port = _term_parse_port(port_s) if sep else None
-    if sep and port is None:
-        return None, None
-    name = name.lower()
-    if not name or len(name) > 253:
-        return None, None
-    try:
-        ip = ipaddress.ip_address(name)
-        return (ip.compressed, port) if ip.version == 4 else (None, None)
-    except ValueError:
-        if all(part.isdigit() for part in name.split('.')):
-            return None, None
-        return (name, port) if TERM_HOSTNAME.fullmatch(name) else (None, None)
-
-
-def term_normalize_origin(raw):
-    """Strict allowlist parser for an HTTPS origin (no path, query, fragment, userinfo, or trailing slash).
-    Returns canonical 'https://<host>[:<port>]' (default port 443 omitted) or None."""
-    if not isinstance(raw, str) or not raw.startswith('https://') or any(ord(c) <= 32 or ord(c) >= 127 for c in raw):
-        return None
-    netloc = raw[len('https://'):]
-    if any(ch in netloc for ch in ('/', '?', '#', '@', '\\')):
-        return None
-    name, port = term_parse_host(netloc)
-    if name is None:
-        return None
-    host_part = f'[{name}]' if ':' in name else name
-    port_part = '' if port in (None, 443) else f':{port}'
-    return f'https://{host_part}{port_part}'
-
-
-def term_origin_for_host(host, server_port=None):
-    """Canonical HTTPS origin matching Host (and server_port when given), or None if invalid or port differs."""
-    name, port = term_parse_host(host)
-    if name is None:
-        return None
-    eff = 443 if port is None else port
-    if server_port is not None and eff != int(server_port):
-        return None
-    host_part = f'[{name}]' if ':' in name else name
-    port_part = '' if eff == 443 else f':{eff}'
-    return f'https://{host_part}{port_part}'
-
-
-def term_is_loopback_name(name):
-    """Whether a normalized hostname or IP string is localhost or a loopback address."""
-    if name == 'localhost':
-        return True
-    try:
-        ip = ipaddress.ip_address(name)
-    except ValueError:
-        return False
-    ip = getattr(ip, 'ipv4_mapped', None) or ip
-    return ip.is_loopback
-
-
-def _term_norm_ip(peer_ip):
-    """Return canonical compressed IP string (unwrapping IPv4-mapped IPv6), or None if invalid."""
-    if not isinstance(peer_ip, str):
-        return None
-    try:
-        ip = ipaddress.ip_address(peer_ip)
-    except ValueError:
-        return None
-    ip = getattr(ip, 'ipv4_mapped', None) or ip
-    return ip.compressed
-
-
-def term_is_loopback(peer_ip, host, server_port):
-    """Whether the socket peer IP and Host header are both loopback on this server's port (never reads proxy headers)."""
-    norm_peer = _term_norm_ip(peer_ip)
-    if norm_peer is None or server_port is None or not ipaddress.ip_address(norm_peer).is_loopback:
-        return False
-    name, port = term_parse_host(host)
-    if name is None:
-        return False
-    eff = 443 if port is None else port
-    return term_is_loopback_name(name) and eff == int(server_port)
-
-
-def term_user_has_mfa(user):
-    """Whether user has active TOTP MFA configured."""
-    return isinstance(user, dict) and user.get('mfa') is True and isinstance(user.get('totp'), str) and bool(user['totp'])
-
-
-def term_mfa_digest(user):
-    """SHA-256 hex digest pinning a user's MFA state and encrypted TOTP secret (excluding volatile totpStep/recovery),
-    so any MFA addition, removal, or replacement invalidates enrollment even without an epoch bump."""
-    mfa_on = bool(user.get('mfa')) if isinstance(user, dict) else False
-    totp_val = user.get('totp') if isinstance(user, dict) and isinstance(user.get('totp'), str) else ''
-    payload = json.dumps({'mfa': mfa_on, 'totp': totp_val}, sort_keys=True, separators=(',', ':'))
-    return hashlib.sha256(payload.encode()).hexdigest()
-
-
-def _term_inactive(reason, configured='off', owner=None, origin=None):
-    return {'enabled': False, 'mode': 'off', 'configuredMode': configured, 'owner': owner, 'origin': origin, 'reason': reason}
-
-
-def _term_validate_mode_origin(mode, raw_origin, require_exact=False):
-    """Validate origin for mode: required HTTPS origin for admin-mfa, optional loopback HTTPS origin for local.
-    Returns (ok, normalized_origin_or_None, error_message_or_None)."""
-    if mode == 'admin-mfa':
-        if not raw_origin:
-            return False, None, 'terminals admin-mfa requires --origin <https-url>'
-        norm = term_normalize_origin(raw_origin)
-        if norm is None or (require_exact and norm != raw_origin):
-            return False, None, f'invalid https origin: {raw_origin}'
-        return True, norm, None
-    if raw_origin is None:
-        return True, None, None
-    norm = term_normalize_origin(raw_origin)
-    if norm is None or (require_exact and norm != raw_origin):
-        return False, None, f'invalid https origin: {raw_origin}'
-    host_name, _ = term_parse_host(norm[len('https://'):])
-    if not term_is_loopback_name(host_name):
-        return False, None, f'local terminals only accept a loopback https origin: {raw_origin}'
-    return True, norm, None
-
-
-def _term_owner_mismatch(u, mode, epoch, digest):
-    """Return the invalidation reason string if user u fails any pinned invariant, else None."""
-    if u is None:
-        return 'owner-missing'
-    if u.get('role') != 'admin':
-        return 'owner-not-admin'
-    if not globals()['user_has_password'](u):
-        return 'owner-no-password'
-    if u.get('epoch') != epoch:
-        return 'epoch-changed'
-    if not hmac.compare_digest(term_mfa_digest(u), digest):
-        return 'mfa-changed'
-    if mode == 'admin-mfa' and not term_user_has_mfa(u):
-        return 'mfa-required'
-    return None
-
-
-def term_policy_state(store=None, policy=None):
-    """Evaluate effective terminal policy against the live auth store. Fails closed to mode='off' whenever the policy
-    is off, malformed, or any pinned owner invariant (admin role, password, epoch, mfaDigest, MFA requirement, origin)
-    no longer matches."""
-    g = globals()
-    pol = read_term_policy() if policy is None else policy
-    if not isinstance(pol, dict):
-        return _term_inactive('invalid-policy')
-    raw_mode = pol.get('mode', 'off')
-    if raw_mode == 'off':
-        return _term_inactive('off')
-    if raw_mode not in ('local', 'admin-mfa'):
-        return _term_inactive('invalid-policy', configured=str(raw_mode))
-    owner, epoch, digest = pol.get('owner'), pol.get('epoch'), pol.get('mfaDigest')
-    if not (isinstance(owner, str) and g['USER'].fullmatch(owner) and isinstance(epoch, int)
-            and not isinstance(epoch, bool) and isinstance(digest, str) and len(digest) == 64):
-        return _term_inactive('invalid-policy', configured=raw_mode)
-    ok_origin, norm_origin, _ = _term_validate_mode_origin(raw_mode, pol.get('origin'), require_exact=True)
-    if not ok_origin:
-        return _term_inactive('invalid-origin', configured=raw_mode, owner=owner)
-    st = g['read_store']() if store is None else store
-    u = g['users_of'](st).get(owner)
-    why = _term_owner_mismatch(u, raw_mode, epoch, digest)
-    if why is not None:
-        return _term_inactive(why, configured=raw_mode, owner=owner, origin=norm_origin)
-    return {
-        'enabled': True,
-        'mode': raw_mode,
-        'configuredMode': raw_mode,
-        'owner': owner,
-        'origin': norm_origin,
-        'epoch': epoch,
-        'mfaDigest': digest,
-        'mfaRequired': raw_mode == 'admin-mfa' or term_user_has_mfa(u),
-        'enrolledAt': pol.get('enrolledAt'),
-        'reason': None,
-    }
-
-
-def _term_check_enroll_owner(mode, owner):
-    """Validate the owner account in the auth store for CLI enrollment and return (user_dict, epoch)."""
-    g = globals()
-    Refused = g['Refused']
-    if not (isinstance(owner, str) and g['USER'].fullmatch(owner)):
-        raise Refused(f'terminals {mode} requires --owner <admin>')
-    u = g['users_of'](g['parse_store']()).get(owner)
-    if u is None:
-        raise Refused(f'no such user: {owner}')
-    if u.get('role') != 'admin':
-        raise Refused(f'{owner} is not an admin')
-    if not g['user_has_password'](u):
-        raise Refused(f'{owner} has no usable password')
-    epoch = u.get('epoch')
-    if not isinstance(epoch, int) or isinstance(epoch, bool):
-        raise Refused(f'{owner} has no valid epoch')
-    if mode == 'admin-mfa' and not term_user_has_mfa(u):
-        raise Refused(f'{owner} must have MFA enabled for admin-mfa terminals')
-    if term_user_has_mfa(u):
-        try:
-            g['mfa_key']().decrypt(u['totp'].encode()).decode()
-        except (InvalidToken, OSError, ValueError):
-            raise Refused(f'cannot decrypt MFA secret for {owner}') from None
-    return u, epoch
-
-
-def enroll_terminals(mode, owner=None, origin=None, now=None):
-    """CLI-only terminal enrollment: validates admin owner, credentials, MFA state, and origin, then writes
-    dashboard-term.json atomically with mode 0600 and audits the action."""
-    g = globals()
-    Refused = g['Refused']
-    if mode not in TERM_MODES:
-        raise Refused(TERM_USAGE)
-    if mode == 'off':
-        if owner is not None or origin is not None:
-            raise Refused('terminals off takes no --owner or --origin')
-        pol = {'mode': 'off', 'updatedAt': g['stamp'](now)}
-        write_term_policy(pol)
-        g['audit']('cli', 'terminals', '-', mode='off')
-        return pol
-    u, epoch = _term_check_enroll_owner(mode, owner)
-    ok_origin, norm_origin, err = _term_validate_mode_origin(mode, origin, require_exact=False)
-    if not ok_origin:
-        raise Refused(err)
-    pol = {
-        'mode': mode,
-        'owner': owner,
-        'epoch': epoch,
-        'mfaDigest': term_mfa_digest(u),
-        'origin': norm_origin,
-        'enrolledAt': g['stamp'](now),
-    }
-    write_term_policy(pol)
-    g['audit']('cli', 'terminals', owner, mode=mode, **({'origin': norm_origin} if norm_origin else {}))
-    return pol
-
-
-def cli_terminals(args):
-    """Parse and run `dashboard_server.py terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]`."""
-    if not args or args[0] not in TERM_MODES:
-        sys.exit(TERM_USAGE)
-    mode = args[0]
-    owner, origin = None, None
-    i = 1
-    while i < len(args):
-        flag = args[i]
-        if flag == '--owner' and owner is None and i + 1 < len(args):
-            owner = args[i + 1]
-            i += 2
-        elif flag == '--origin' and origin is None and i + 1 < len(args):
-            origin = args[i + 1]
-            i += 2
-        else:
-            sys.exit(TERM_USAGE)
-    try:
-        pol = enroll_terminals(mode, owner=owner, origin=origin)
-    except (globals()['Refused'], OSError) as e:
-        sys.exit(str(e))
-    if pol['mode'] == 'off':
-        print('terminals disabled')
-    elif pol.get('origin'):
-        print(f"terminals enrolled: {pol['mode']} (owner {pol['owner']}, origin {pol['origin']})")
-    else:
-        print(f"terminals enrolled: {pol['mode']} (owner {pol['owner']})")
 
 
 def term_wsproto():
@@ -445,16 +66,29 @@ def _term_tmux_matches(stderr, needles):
     return any(n in low for n in needles)
 
 
-def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT):
-    """Run a tmux command against the verified conveyor-term socket via dashboard_term_service.sh term_tmux()."""
+def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT, action='tmux'):
+    """Run a dashboard_term_service.sh subcommand (default `tmux`) and map TimeoutExpired/OSError to Refused."""
     g = globals()
     refuse = g['_term_refuse']
     try:
-        return g['run_script'](['bash', TERM_SERVICE_SCRIPT, 'tmux', *args], timeout)
+        return g['run_script'](['bash', TERM_SERVICE_SCRIPT, action, *args], timeout)
     except subprocess.TimeoutExpired:
         raise refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
         raise refuse(f'could not run conveyor-term tmux helper: {e}', 503, 'service-unavailable') from None
+
+
+def term_ensure_service():
+    """Auto-start the detached conveyor-term tmux server via dashboard_term_service.sh ensure."""
+    run = term_tmux_run(action='ensure')
+    if run.returncode == 0:
+        return
+    print(f'dashboard: term_ensure_service failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
+    refuse = globals()['_term_refuse']
+    if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+        raise refuse('could not start conveyor-term tmux server: install tmux 3.2+ and check XDG_RUNTIME_DIR',
+                     503, 'service-unavailable')
+    raise refuse('could not start conveyor-term tmux server', 502, 'tmux-failed')
 
 
 def _term_parse_session_line(line):
@@ -478,10 +112,10 @@ def _term_parse_session_line(line):
     return item
 
 
-def term_list_sessions(*, require_service=False):
+def term_list_sessions(*, require_service=False, auto_start=False):
     """List active tmux sessions on the conveyor-term socket via term_tmux() (`tmux -N -S`).
     When require_service is False (GET /api/terms), returns [] only when the conveyor-term service is absent;
-    when True (POST /api/terms), fails closed with 503 so MAX_TERM_SESSIONS can never be bypassed.
+    when True (POST /api/terms), fails closed with 503 unless auto_start starts the server once first.
     Other failures (timeout, helper error, socket checks, tmux errors) raise Refused in both modes."""
     refuse = globals()['_term_refuse']
     run = term_tmux_run('list-sessions', '-F', TERM_TMUX_LIST_FMT)
@@ -489,6 +123,9 @@ def term_list_sessions(*, require_service=False):
         if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
             return []
         if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+            if auto_start:
+                term_ensure_service()
+                return term_list_sessions(require_service=True, auto_start=False)
             if not require_service:
                 return []
             raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
@@ -515,18 +152,115 @@ def term_local_targets():
     return out
 
 
+def _term_parse_pane_rows(stdout):
+    """Parse tmux list-panes -a output into per-session liveness and activity metadata."""
+    info = {}
+    for line in stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) < 6:
+            continue
+        raw_sid, pane_dead, activity_s, created_s, attached_s, tmux_id = parts[:6]
+        if not raw_sid:
+            continue
+        rec = info.get(raw_sid)
+        if rec is None:
+            sid_num = int(tmux_id[1:]) if tmux_id.startswith('$') and tmux_id[1:].isdigit() else -1
+            rec = {
+                'all_dead': True,
+                'activity': int(activity_s) if activity_s.isdigit() else 0,
+                'created': int(created_s) if created_s.isdigit() else 0,
+                'attached': int(attached_s) if attached_s.isdigit() else 0,
+                'sid_num': sid_num,
+            }
+            info[raw_sid] = rec
+        if pane_dead != '1':
+            rec['all_dead'] = False
+    return info
+
+
+def _term_kill_for_reclaim(raw_sid, session_id, *, run_fn, check_rc_fn, drop_tickets_fn, owner, reason):
+    """Kill one session during cap auto-recovery, ignoring not-found if it already exited."""
+    g = globals()
+    run = run_fn('kill-session', '-t', f'={raw_sid}')
+    if run.returncode != 0 and not g['_term_tmux_matches'](run.stderr, g['_TERM_TMUX_NOT_FOUND']):
+        check_rc_fn(run, session_id, f'could not reclaim terminal session {session_id}')
+    drop_tickets_fn(session_id)
+    g['audit'](owner or '-', 'term-reclaim', session_id, result='ok', sessionId=session_id, reason=reason)
+
+
+def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_tickets_fn, id_prefix='',
+                           scope='terminal', owner='-'):
+    """Under TERM_SESSIONS_LOCK: reap dead/exited sessions first, then evict the oldest unattached idle session
+    until fewer than max_sessions remain. Raises Refused(409, 'session-limit') naming active sessions only when
+    all remaining sessions are live and currently attached."""
+    g = globals()
+    refuse = g['_term_refuse']
+    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
+    if panes_run.returncode != 0:
+        if panes_run.returncode == 1 and 'no sessions' in (panes_run.stderr or '').lower():
+            return []
+        check_rc_fn(panes_run, None, f'could not inspect {scope} sessions')
+    pane_info = _term_parse_pane_rows(panes_run.stdout)
+
+    remaining = []
+    for s in existing:
+        sid = s['id']
+        raw_sid = sid[len(id_prefix):] if id_prefix and sid.startswith(id_prefix) else sid
+        meta = pane_info.get(raw_sid)
+        if meta is None or meta['all_dead']:
+            _term_kill_for_reclaim(raw_sid, sid, run_fn=run_fn, check_rc_fn=check_rc_fn,
+                                   drop_tickets_fn=drop_tickets_fn, owner=owner, reason='dead-session')
+        else:
+            remaining.append((s, raw_sid, meta))
+
+    ws_attached = g['term_attached_session_ids']()
+    while len(remaining) >= max_sessions:
+        unattached = [
+            entry for entry in remaining
+            if entry[2]['attached'] == 0 and entry[0]['id'] not in ws_attached
+        ]
+        if not unattached:
+            names = ', '.join(entry[0]['id'] for entry in remaining)
+            raise refuse(
+                f'maximum of {max_sessions} {scope} sessions reached and all are live and attached '
+                f'({names}): end a session first',
+                409, 'session-limit',
+            )
+        victim = min(
+            unattached,
+            key=lambda entry: (
+                entry[2]['activity'] or entry[2]['created'],
+                entry[2]['created'],
+                entry[2]['sid_num'],
+                entry[0]['id'],
+            ),
+        )
+        _term_kill_for_reclaim(victim[1], victim[0]['id'], run_fn=run_fn, check_rc_fn=check_rc_fn,
+                               drop_tickets_fn=drop_tickets_fn, owner=owner, reason='idle-evict')
+        remaining.remove(victim)
+
+    return [entry[0] for entry in remaining]
+
+
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
                          extra_fields=None):
-    """Under TERM_SESSIONS_LOCK: enforce MAX_TERM_SESSIONS, allocate a unique ct-<hex> id, optionally inspect existing
-    sessions via before_create(existing), spawn a detached tmux session with optional command and @conveyor_* options,
-    map tmux errors, and return the session dict."""
+    """Under TERM_SESSIONS_LOCK: auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, optionally
+    inspect existing sessions via before_create(existing), spawn a detached tmux session with optional command and
+    @conveyor_* options, map tmux errors, and return the session dict."""
     g = globals()
     refuse = g['_term_refuse']
     with TERM_SESSIONS_LOCK:
-        existing = term_list_sessions(require_service=True)
+        existing = term_list_sessions(require_service=True, auto_start=True)
         if len(existing) >= MAX_TERM_SESSIONS:
-            raise refuse(f'maximum of {MAX_TERM_SESSIONS} terminal sessions reached: end a session first',
-                         409, 'session-limit')
+            existing = _term_reclaim_sessions(
+                existing,
+                max_sessions=MAX_TERM_SESSIONS,
+                run_fn=term_tmux_run,
+                check_rc_fn=_term_check_tmux_rc,
+                drop_tickets_fn=g['_term_drop_tickets_for_session'],
+                scope='terminal',
+                owner=owner,
+            )
         extra = dict(extra_fields or {})
         if before_create is not None:
             extra.update(before_create(existing) or {})
@@ -585,7 +319,6 @@ def term_kill_session(session_id):
         run = term_tmux_run('kill-session', '-t', f'={session_id}')
     _term_check_tmux_rc(run, session_id, 'could not end terminal session')
     g['_term_drop_tickets_for_session'](session_id)
-    g['_term_clear_pending_writer'](session_id)
     return {'killed': True, 'sessionId': session_id}
 
 
@@ -696,8 +429,8 @@ class Terms:
         return g['term_ws_serve'](self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); /api/terms returns capability-only before
-        unlock, while /api/terms/<id>/history strictly requires pp_term."""
+        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); local mode grants direct access from
+        Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
         g = globals()
         history_sid = _term_history_session_id(path)
         action = 'term-history' if history_sid is not None else 'term-status'
@@ -711,7 +444,10 @@ class Terms:
         if path != '/api/terms':
             self._term_audit('term-status', user, result='refused', status=404, reason='not-found')
             return self.send_error(404)
-        state = term_policy_state(store, read_term_policy())
+        state = g['term_policy_state'](store, g['read_term_policy']())
+        if state['mode'] == 'local' and g['role_of'](store, user) != 'admin':
+            return self.json_reply(200, {'mode': 'off', 'enrolled': False, 'unlocked': False},
+                                   {'Cache-Control': 'no-store'})
         grant = g['term_check_grant'](
             self.headers.get('Cookie', ''),
             peer_ip=self.client_address[0],
@@ -740,12 +476,10 @@ class Terms:
             **g['term_foreman_status_fields'](sessions),
             **({'hostError': host_error} if host_error else {}),
             'researchClis': g['term_research_clis'](),
-            'expiresAt': g['stamp'](grant['idleExp']),
-            'maxExpiresAt': g['stamp'](grant['maxExp']),
         }, {'Cache-Control': 'no-store'})
 
     def terms_history(self, user, store, session_id):
-        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind pp_term."""
+        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind terminal auth."""
         g = globals()
         grant = g['term_check_grant'](
             self.headers.get('Cookie', ''),
@@ -757,6 +491,10 @@ class Terms:
             store=store,
         )
         if grant is None:
+            state = g['term_policy_state'](store, g['read_term_policy']())
+            if state['enabled'] and state['mode'] == 'local' and g['role_of'](store, user) != 'admin':
+                self._term_audit('term-history', user, result='refused', status=403, reason='admin-required')
+                return self.reply(403, 'admin access is required to use terminals', {'Cache-Control': 'no-store'})
             self._term_audit('term-history', user, result='refused', status=403, reason='grant-required')
             return self.reply(403, 'terminal access is locked: unlock terminals first', {'Cache-Control': 'no-store'})
         if not TERM_SESSION_ID.fullmatch(session_id):
@@ -779,14 +517,15 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket}]: requires own_page() and authed(); audits every action and
-        refusal."""
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy}]: requires own_page() and authed(); audits every action
+        and refusal."""
         action = {
             '/api/terms': 'term-create',
             '/api/terms/kill': 'term-kill',
             '/api/terms/unlock': 'term-unlock',
             '/api/terms/lock': 'term-lock',
             '/api/terms/ticket': 'term-ticket',
+            '/api/terms/policy': 'term-policy',
         }.get(path, 'term-post')
         if not self.own_page():
             self._term_audit(action, '-', result='refused', status=403, reason='own-page')
@@ -806,6 +545,8 @@ class Terms:
             return self.terms_lock(user)
         if path == '/api/terms/ticket':
             return self.terms_ticket(user)
+        if path == '/api/terms/policy':
+            return self.terms_policy(user, store)
         self._term_audit(action, user, result='refused', status=404, reason='not-found')
         return self.send_error(404)
 
@@ -880,7 +621,8 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_unlock(self, user):
-        """POST /api/terms/unlock {password?, code?}: validate credentials and issue HttpOnly pp_term cookie."""
+        """POST /api/terms/unlock {password?, code?}: in local mode confirms Board auth; in admin-mfa validates
+        credentials and issues HttpOnly pp_term cookie."""
         g = globals()
         body = self._term_read_json(g['MAX_LOGIN_BODY'], 'term-unlock', user)
         if body is None:
@@ -888,10 +630,7 @@ class Terms:
         if not (set(body) <= {'password', 'code'} and all(isinstance(body[k], str) for k in body)):
             self._term_audit('term-unlock', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
-        state = term_policy_state()
-        if state['enabled'] and state['mode'] == 'local' and user not in (g['LOCAL'], state['owner']):
-            self._term_audit('term-unlock', user, state['owner'], result='refused', status=403, reason='owner-mismatch')
-            return self.reply(403, 'only the enrolled terminal owner can unlock terminals')
+        state = g['term_policy_state']()
         try:
             res = g['term_unlock'](
                 peer_ip=self.client_address[0],
@@ -908,13 +647,14 @@ class Terms:
             return self.reply(e.code, str(e))
         grant = res['grant']
         self._term_audit('term-unlock', user, grant['user'], result='ok', mode=grant['mode'])
+        headers = {'Cache-Control': 'no-store'}
+        if res['cookie']:
+            headers['Set-Cookie'] = res['cookie']
         return self.json_reply(200, {
             'mode': grant['mode'],
             'enrolled': True,
             'unlocked': True,
-            'expiresAt': g['stamp'](grant['idleExp']),
-            'maxExpiresAt': g['stamp'](grant['maxExp']),
-        }, {'Set-Cookie': res['cookie'], 'Cache-Control': 'no-store'})
+        }, headers)
 
     def terms_lock(self, user):
         """POST /api/terms/lock: revoke the caller's pp_term grant and tickets, and clear the pp_term cookie."""
@@ -931,17 +671,15 @@ class Terms:
                                {'Set-Cookie': clear_cookie, 'Cache-Control': 'no-store'})
 
     def terms_ticket(self, user):
-        """POST /api/terms/ticket {sessionId, takeover?}: issue a 15-second single-use opaque ticket bound to grant,
-        session, origin, and peer IP. Refuses a second writer with 409 already_attached unless takeover is true."""
+        """POST /api/terms/ticket {sessionId}: issue a 15-second single-use opaque ticket bound to grant,
+        session, origin, and peer IP."""
         g = globals()
         body = self._term_read_json(TERM_TICKET_BODY, 'term-ticket', user)
         if body is None:
             return None
         session_id = body.get('sessionId')
-        takeover = body.get('takeover', False)
-        if (not ({'sessionId'} <= set(body) <= {'sessionId', 'takeover'})
-                or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id))
-                or not isinstance(takeover, bool)):
+        if (set(body) != {'sessionId'}
+                or not (isinstance(session_id, str) and TERM_SESSION_ID.fullmatch(session_id))):
             self._term_audit('term-ticket', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         req_kw = {
@@ -952,35 +690,73 @@ class Terms:
         }
         cookies = self.headers.get('Cookie', '')
         try:
-            g['term_require_grant'](cookies, **req_kw)
+            issued = g['term_issue_ticket'](cookies, session_id, **req_kw)
         except g['Refused'] as e:
             self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
                              reason=_term_refusal_reason(e), sessionId=session_id)
             return self.reply(e.code, str(e))
-        if not takeover:
-            owner = g['_term_active_writer'](session_id)
-            if owner is not None:
-                self._term_audit('term-ticket', user, owner, result='refused', status=409,
-                                 reason='already_attached', sessionId=session_id)
-                return self.json_reply(409, {'code': 'already_attached', 'owner': owner},
-                                       {'Cache-Control': 'no-store'})
-        try:
-            issued = g['term_issue_ticket'](cookies, session_id, takeover=takeover, **req_kw)
-        except g['Refused'] as e:
-            self._term_audit('term-ticket', user, '-', result='refused', status=e.code,
-                             reason=_term_refusal_reason(e), sessionId=session_id)
-            return self.reply(e.code, str(e))
-        if takeover:
-            prior_owner = g['_term_request_takeover'](session_id, issued['user'], issued['ticketKey'])
-            if prior_owner is not None:
-                self._term_audit('term-takeover', user, issued['user'], result='ok',
-                                 mode=issued['mode'], sessionId=session_id, priorOwner=prior_owner)
-        more = {'takeover': True} if takeover else {}
         self._term_audit('term-ticket', user, issued['user'], result='ok',
-                         mode=issued['mode'], sessionId=session_id, **more)
+                         mode=issued['mode'], sessionId=session_id)
         return self.json_reply(200, {
             'ticket': issued['ticket'],
             'sessionId': issued['sessionId'],
             'expiresIn': issued['expiresIn'],
             'expiresAt': issued['expiresAt'],
         }, {'Cache-Control': 'no-store'})
+
+    def terms_policy(self, user, store):
+        """POST /api/terms/policy {mode, owner?, origin?, code?}: update terminal policy atomically as an admin."""
+        g = globals()
+        body = self._term_read_json(TERM_POLICY_BODY, 'term-policy', user)
+        if body is None:
+            return None
+        mode = body.get('mode')
+        keys = set(body)
+        if mode == 'off':
+            shape_ok = keys == {'mode'}
+        elif mode == 'local':
+            shape_ok = {'mode'} <= keys <= {'mode', 'owner', 'origin'}
+        elif mode == 'admin-mfa':
+            shape_ok = {'mode', 'origin', 'code'} <= keys <= {'mode', 'owner', 'origin', 'code'}
+        else:
+            shape_ok = False
+        if (not shape_ok or not all(isinstance(body[k], str) for k in body)
+                or ('owner' in body and not g['USER'].fullmatch(body['owner']))):
+            self._term_audit('term-policy', user, result='refused', status=400, reason='bad-body')
+            return self.send_error(400)
+        try:
+            res = g['term_set_policy'](
+                mode,
+                cookies=self.headers.get('Cookie', ''),
+                peer_ip=self.client_address[0],
+                host=self.headers.get('Host', ''),
+                server_port=self.server.server_address[1],
+                is_this_device=self.this_device(store),
+                owner=body.get('owner'),
+                origin=body.get('origin'),
+                code=body.get('code'),
+                store=store,
+            )
+        except g['Refused'] as e:
+            self._term_audit('term-policy', user, body.get('owner') or '-', result='refused',
+                             status=e.code, reason=_term_refusal_reason(e), mode=mode)
+            return self.reply(e.code, str(e))
+        except OSError:
+            self._term_audit('term-policy', user, body.get('owner') or '-', result='refused',
+                             status=500, reason='write-failed', mode=mode)
+            return self.reply(500, 'could not update terminal policy')
+        pol = res['policy']
+        actor = res['actor'] or user
+        more = {'origin': pol['origin']} if pol.get('origin') else {}
+        self._term_audit('term-policy', actor, pol.get('owner') or '-', result='ok',
+                         mode=pol['mode'], prevMode=res['prevMode'], revoked=res['revoked'], **more)
+        headers = {'Cache-Control': 'no-store'}
+        if res['revoked']:
+            headers['Set-Cookie'] = g['cookie']('pp_term', '', 0)
+        return self.json_reply(200, {
+            'mode': pol['mode'],
+            'enrolled': pol['mode'] != 'off',
+            'owner': pol.get('owner'),
+            'origin': pol.get('origin'),
+            'revoked': res['revoked'],
+        }, headers)

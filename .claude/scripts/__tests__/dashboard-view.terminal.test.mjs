@@ -33,6 +33,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
         : jsonResp({ mode: 'local', enrolled: true, unlocked: false });
     }
     if (url === '/api/terms/unlock' && opts.method === 'POST') {
+      assert.deepEqual(JSON.parse(opts.body), {});
       unlocked = true;
       return jsonResp({ mode: 'local', enrolled: true, unlocked: true });
     }
@@ -51,13 +52,13 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     const { doc, calls, sockets, adapters } = page;
     assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
     findButton(doc, 'Unlock terminals').click();
-    doc.getElementById('unlock-password').value = 'secret-pw';
+    assert.equal(doc.getElementById('unlock-password'), null);
+    assert.equal(doc.getElementById('unlock-code-row').hidden, true);
     doc.getElementById('unlock-submit').click();
     await settle();
     await settle();
 
-    // Unlock cleared password and re-read GET /api/terms to load existing sessions.
-    assert.equal(doc.getElementById('unlock-password').value, '');
+    // Unlock closed modal and re-read GET /api/terms to load existing sessions.
     assert.equal(doc.getElementById('modal-unlock').hidden, true);
     assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 1);
     assert.equal(calls.filter((c) => c.url === '/api/terms' && !c.opts.method).length, 2);
@@ -125,6 +126,7 @@ test('rail toggle enters Full Width, ?open= preselects without spawning, and mod
         : { mode: 'local', enrolled: true, unlocked: false });
     }
     if (url === '/api/terms/unlock' && opts.method === 'POST') {
+      assert.deepEqual(JSON.parse(opts.body), {});
       unlocked = true;
       return jsonResp({ mode: 'local', enrolled: true, unlocked: true });
     }
@@ -164,7 +166,8 @@ test('rail toggle enters Full Width, ?open= preselects without spawning, and mod
 
     // Unlocking with pending ?open=foreman:api opens New terminal preselected without POST /api/terms.
     opener.click();
-    doc.getElementById('unlock-password').value = 'secret-pw';
+    assert.equal(doc.getElementById('unlock-password'), null);
+    assert.equal(doc.getElementById('unlock-code-row').hidden, true);
     doc.getElementById('unlock-submit').click();
     await settle();
     await settle();
@@ -230,13 +233,13 @@ test('concurrent session activations mount one adapter and open one WebSocket; l
   };
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [] });
     }
     if (url === '/api/terms/ticket' && opts.method === 'POST') {
       return new Promise((resolve) => { resolveTicket = () => resolve(jsonResp({ ticket: 'tok-race' })); });
     }
     if (url === '/api/terms/lock' && opts.method === 'POST') {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
     }
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   }, customTerm);
@@ -295,10 +298,10 @@ test('locking while mount is pending disposes late adapter without requesting a 
   };
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [] });
     }
     if (url === '/api/terms/lock' && opts.method === 'POST') {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
     }
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   }, customTerm);
@@ -548,9 +551,9 @@ test('failed 10,000-line History expansion keeps loaded 2,000 lines and allows r
   }
 });
 
-// Bug it catches (#3709, D2, E1): multiline paste skipped preview and ran immediately, Cancel leaked text over WS,
-// Send paste bypassed adapter.paste() bracketed paste, or single-line paste wrongly triggered the preview dialog.
-test('multiline paste opens preview with line count, Cancel sends nothing, and Send paste transmits text', async () => {
+// Bug it catches (#3732, D1): multiline paste opened a confirmation modal instead of sending directly,
+// bypassed adapter.paste() bracketed paste, or wrongly prevented single-line paste passthrough.
+test('multiline paste sends directly via adapter.paste() without a confirmation modal', async () => {
   const sessions = [{ id: 's-p', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
@@ -577,12 +580,13 @@ test('multiline paste opens preview with line count, Cancel sends nothing, and S
       return ev;
     };
 
-    // Single-line paste passes through without opening preview.
+    // Single-line paste passes through un-prevented so ghostty-web handles it directly.
     const single = firePaste('git status');
     assert.equal(single.defaultPrevented, false);
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.deepEqual(adapters[0].pasteCalls, []);
 
-    // Four-line paste opens preview, marks background inert, and Cancel sends nothing.
+    // Four-line paste routes straight through adapter.paste() with bracketed paste and no modal.
     const multiText = [
       'git status --short',
       'conveyor.sh foreman status api',
@@ -591,30 +595,19 @@ test('multiline paste opens preview with line count, Cancel sends nothing, and S
     ].join('\n');
     const multi = firePaste(multiText);
     assert.equal(multi.defaultPrevented, true);
-    assert.equal(doc.getElementById('modal-paste').hidden, false);
-    assert.equal(doc.getElementById('paste-title').textContent, 'Send 4 lines to Foreman · api?');
-    assert.equal(doc.getElementById('paste-preview').textContent, multiText);
-    assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), true);
-
-    doc.getElementById('paste-cancel').click();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
     assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), false);
-    assert.equal(sockets[0].sent.length, sentBefore);
-
-    // Re-paste and click "Send paste" -> routes through adapter.paste() so bracketed paste wraps the payload.
-    firePaste(multiText);
-    findButton(doc, 'Send paste').click();
-    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, [multiText]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
       type: 'userInput',
       data: `\x1b[200~${multiText}\x1b[201~`,
     });
 
-    // When bracketed paste mode is off, adapter.paste() delivers the raw text.
+    // When bracketed paste mode is off, adapter.paste() delivers the raw text directly.
     adapters[0].bracketedPaste = false;
-    firePaste(multiText);
-    findButton(doc, 'Send paste').click();
+    const rawMulti = firePaste(multiText);
+    assert.equal(rawMulti.defaultPrevented, true);
+    assert.equal(doc.getElementById('modal-paste'), null);
     assert.deepEqual(adapters[0].pasteCalls, [multiText, multiText]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 1]), { type: 'userInput', data: multiText });
   } finally {
@@ -622,9 +615,9 @@ test('multiline paste opens preview with line count, Cancel sends nothing, and S
   }
 });
 
-// Bug it catches (#3709, D3): End session failed to POST /api/terms/kill or close the tab, Disconnect killed
-// the session, or ws close / 409 failed to update ownership/grant state to show Reconnect or Take control.
-test('End modal separates Disconnect from End session, and ws close updates banners for Reconnect or Take control', async () => {
+// Bug it catches (#3709, D3; #3731): End session failed to POST /api/terms/kill or close the tab, Disconnect killed
+// the session, ws close failed to show Reconnect or Unlock, or the removed takeover lockout banner reappeared.
+test('End modal separates Disconnect from End session, and ws close updates banners for Reconnect without takeover lockout', async () => {
   const sessions = [{ id: 's-e', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
   let ticketCalls = 0;
   let killBody = null;
@@ -634,14 +627,7 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     }
     if (url === '/api/terms/ticket' && opts.method === 'POST') {
       ticketCalls += 1;
-      const body = JSON.parse(opts.body);
-      if (ticketCalls === 2) {
-        assert.deepEqual(body, { sessionId: 's-e' });
-        return jsonResp({ code: 'already_attached', owner: 'owner' }, 409);
-      }
-      if (ticketCalls === 3) {
-        assert.deepEqual(body, { sessionId: 's-e', takeover: true });
-      }
+      assert.deepEqual(JSON.parse(opts.body), { sessionId: 's-e' });
       return jsonResp({ ticket: `tok-${ticketCalls}`, sessionId: 's-e', expiresIn: 15 });
     }
     if (url === '/api/terms/kill' && opts.method === 'POST') {
@@ -652,12 +638,14 @@ test('End modal separates Disconnect from End session, and ws close updates bann
   });
   try {
     const { doc, sockets, adapters } = page;
+    assert.equal(doc.getElementById('banner-takeover'), null);
+    assert.equal(doc.getElementById('btn-take-control'), null);
+
     doc.querySelector('#srail-list .sitem').click();
     await settle();
     await settle();
     sockets[0].open();
     assert.equal(doc.getElementById('banner-disc').hidden, true);
-    assert.equal(doc.getElementById('banner-takeover').hidden, true);
 
     // End modal -> Disconnect keeps tab open, does not call /api/terms/kill, shows Reconnect.
     doc.getElementById('btn-sbar-end').click();
@@ -670,31 +658,15 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     assert.equal(doc.getElementById('btn-reconnect').hidden, false);
     assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, true);
 
-    // Reconnect hits 409 already_attached -> shows Take control banner.
+    // Reconnect sends only { sessionId } and hides Disconnected banner on ws open.
     doc.getElementById('btn-reconnect').click();
-    await settle();
-    assert.equal(doc.getElementById('banner-disc').hidden, true);
-    assert.equal(doc.getElementById('banner-takeover').hidden, false);
-
-    // Take control sends takeover: true and hides banner on ws open.
-    doc.getElementById('btn-take-control').click();
     await settle();
     await settle();
     sockets[1].open();
-    assert.equal(doc.getElementById('banner-takeover').hidden, true);
-
-    // Server sends taken_over and closes WS -> end of ws close keeps Take control banner visible.
-    sockets[1].receive(JSON.stringify({ type: 'taken_over' }));
-    sockets[1].close(1000, 'taken over');
-    assert.equal(doc.getElementById('banner-takeover').hidden, false);
     assert.equal(doc.getElementById('banner-disc').hidden, true);
 
-    // Reconnect succeeds, then ws closes with 1008 (grant revoked) -> shows Unlock to reconnect.
-    doc.getElementById('btn-take-control').click();
-    await settle();
-    await settle();
-    sockets[2].open();
-    sockets[2].close(1008, 'terminal grant invalid');
+    // ws closes with 1008 (grant revoked) -> shows Unlock to reconnect.
+    sockets[1].close(1008, 'terminal grant invalid');
     assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
     assert.equal(doc.getElementById('banner-disc').hidden, false);
     assert.equal(doc.getElementById('btn-reconnect').hidden, true);
@@ -710,6 +682,60 @@ test('End modal separates Disconnect from End session, and ws close updates bann
     assert.equal(adapters[0].disposed, true);
   } finally {
     page.close();
+  }
+});
+
+// Bug it catches (#3731): opening the same session in two windows locked one out with Take control, or closing one
+// window disconnected or stopped input in the other window.
+test('two /terminal windows attach concurrently to one session and closing one leaves the other live and writable', async () => {
+  const sessions = [{ id: 's-shared', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let ticketSeq = 0;
+  const makeFetch = () => (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      assert.deepEqual(JSON.parse(opts.body), { sessionId: 's-shared' });
+      ticketSeq += 1;
+      return jsonResp({ ticket: `tok-${ticketSeq}`, sessionId: 's-shared', expiresIn: 15 });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  };
+  const win1 = await bootPage('https://localhost:8443/terminal', makeFetch());
+  const win2 = await bootPage('https://localhost:8443/terminal', makeFetch());
+  try {
+    assert.equal(win1.doc.getElementById('banner-takeover'), null);
+    assert.equal(win2.doc.getElementById('banner-takeover'), null);
+    assert.equal(win1.doc.getElementById('btn-take-control'), null);
+    assert.equal(win2.doc.getElementById('btn-take-control'), null);
+
+    win1.doc.querySelector('#srail-list .sitem').click();
+    win2.doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    assert.equal(win1.sockets.length, 1);
+    assert.equal(win2.sockets.length, 1);
+    assert.notEqual(win1.sockets[0].protocols[1], win2.sockets[0].protocols[1]);
+    win1.sockets[0].open();
+    win2.sockets[0].open();
+
+    win1.adapters[0].emitInput('from-one\r');
+    win2.adapters[0].emitInput('from-two\r');
+    assert.deepEqual(JSON.parse(win1.sockets[0].sent.at(-1)), { type: 'userInput', data: 'from-one\r' });
+    assert.deepEqual(JSON.parse(win2.sockets[0].sent.at(-1)), { type: 'userInput', data: 'from-two\r' });
+
+    // Closing window 1 leaves window 2 connected, without Disconnected banner, and still writable.
+    win1.w.dispatchEvent(new win1.w.Event('pagehide'));
+    assert.equal(win1.sockets[0].readyState, 3);
+    assert.equal(win2.sockets[0].readyState, 1);
+    assert.equal(win2.doc.getElementById('banner-disc').hidden, true);
+    win2.adapters[0].emitInput('after-close\r');
+    assert.deepEqual(JSON.parse(win2.sockets[0].sent.at(-1)), { type: 'userInput', data: 'after-close\r' });
+    win2.sockets[0].receive(new TextEncoder().encode('OK_TWO').buffer);
+    assert.deepEqual(win2.adapters[0].writes, ['OK_TWO']);
+  } finally {
+    win1.close();
+    win2.close();
   }
 });
 
@@ -1091,5 +1117,358 @@ test('?open=research&repo= alias resolves to lane-research and uses lanes.resear
     assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'opencode' }]);
   } finally {
     page.close();
+  }
+});
+
+// Bug it catches (#3728): disabled /terminal showed a CLI-only dead end for admins, failed to send {mode:'local'}
+// or refresh /api/terms, or failed to revoke open tabs when switching from local to off.
+test('admin transitions disabled -> local -> unlocked -> off via policy modal without manual reload', async () => {
+  let mode = 'off';
+  let enrolled = false;
+  let unlocked = false;
+  const posted = [];
+  const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return unlocked
+        ? jsonResp({ mode, enrolled, unlocked: true, sessions: [...sessions], targets: [] })
+        : jsonResp({ mode, enrolled, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') {
+      return jsonResp({ user: 'max', role: 'admin', mfa: true });
+    }
+    if (url === '/api/terms/policy' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      mode = body.mode;
+      enrolled = mode !== 'off';
+      unlocked = false;
+      return jsonResp({ mode, enrolled, owner: mode === 'off' ? null : 'max', origin: null, revoked: true });
+    }
+    if (url === '/api/terms/unlock' && method === 'POST') {
+      unlocked = true;
+      return jsonResp({ mode, enrolled, unlocked: true });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { doc, calls } = page;
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals disabled');
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, false);
+    assert.equal(doc.getElementById('btn-lock-toggle').disabled, true);
+
+    // Enable local mode from the disabled empty-state button.
+    doc.getElementById('btn-empty-policy').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+    assert.equal(doc.getElementById('policy-controls').hidden, false);
+    assert.equal(doc.getElementById('policy-mode').value, 'off');
+    assert.equal(doc.getElementById('policy-origin-row').hidden, true);
+    assert.equal(doc.getElementById('policy-code-row').hidden, true);
+    doc.getElementById('policy-mode').value = 'local';
+    doc.getElementById('policy-mode').dispatchEvent(new page.w.Event('change'));
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted[0], { mode: 'local' });
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, true);
+    assert.equal(doc.getElementById('btn-empty-unlock').hidden, false);
+    assert.equal(doc.getElementById('btn-lock-toggle').hidden, true);
+    assert.equal(doc.getElementById('btn-lock-toggle').disabled, true);
+
+    // Unlock to get a live tab, then disable via the top-bar Policy button.
+    doc.getElementById('btn-empty-unlock').click();
+    assert.equal(doc.getElementById('unlock-password'), null);
+    assert.equal(doc.getElementById('unlock-code-row').hidden, true);
+    doc.getElementById('unlock-submit').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 1);
+
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+    assert.equal(doc.getElementById('policy-mode').value, 'local');
+    doc.getElementById('policy-mode').value = 'off';
+    doc.getElementById('policy-mode').dispatchEvent(new page.w.Event('change'));
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted[1], { mode: 'off' });
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 0);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals disabled');
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, false);
+    assert.ok(calls.filter((c) => c.url === '/api/terms' && !c.opts.method).length >= 4);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3728): admin-mfa form skipped origin/code validation, dropped 400/401/403 server errors,
+// persisted MFA codes in web storage, or failed to warn LOCAL/no-MFA admins and clear code on close/save.
+test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns local/no-MFA, and never stores codes', async () => {
+  let me = { user: 'max', role: 'admin', mfa: false };
+  let mode = 'local';
+  const posted = [];
+  let nextResp = () => jsonResp('invalid https origin: http://insecure.example.com', 400);
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode, enrolled: true, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') return jsonResp(me);
+    if (url === '/users' && method === 'GET') {
+      return jsonResp({ me: 'local', users: [{ user: 'max', role: 'admin', password: true }] });
+    }
+    if (url === '/api/terms/policy' && method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return nextResp();
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    const modeSel = doc.getElementById('policy-mode');
+    const originEl = doc.getElementById('policy-origin');
+    const codeEl = doc.getElementById('policy-code');
+    const warnEl = doc.getElementById('policy-mfa-warn');
+    const errEl = doc.getElementById('policy-error');
+
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('policy-origin-row').hidden, false);
+    assert.equal(doc.getElementById('policy-code-row').hidden, false);
+    assert.equal(originEl.value, 'https://localhost:8443');
+    assert.equal(warnEl.hidden, false);
+    assert.match(warnEl.textContent, /MFA/i);
+
+    // Missing origin / missing code are rejected before calling the server.
+    originEl.value = '';
+    doc.getElementById('policy-submit').click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.equal(errEl.hidden, false);
+    assert.match(errEl.textContent, /origin/i);
+
+    originEl.value = 'http://insecure.example.com';
+    codeEl.value = '';
+    doc.getElementById('policy-submit').click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.match(errEl.textContent, /authenticator code/i);
+
+    // Server 400, 401, and 403 responses surface cleanly without closing the modal.
+    codeEl.value = ' 123456 ';
+    doc.getElementById('policy-submit').click();
+    await settle();
+    assert.deepEqual(posted[0], { mode: 'admin-mfa', origin: 'http://insecure.example.com', code: '123456' });
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+    assert.match(errEl.textContent, /invalid https origin/i);
+
+    originEl.value = 'https://board.example.com:8443';
+    nextResp = () => jsonResp('wrong code', 401);
+    doc.getElementById('policy-submit').click();
+    await settle();
+    assert.match(errEl.textContent, /wrong code/i);
+
+    nextResp = () => jsonResp('admin access is required to change terminal policy', 403);
+    doc.getElementById('policy-submit').click();
+    await settle();
+    assert.match(errEl.textContent, /admin access is required/i);
+
+    // Escape clears the authenticator code and error message.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(codeEl.value, '');
+    assert.equal(errEl.hidden, true);
+
+    // LOCAL admin sees the named-session warning; valid admin-mfa save succeeds and refreshes mode.
+    me = { user: 'local', role: 'admin', local: true };
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(warnEl.hidden, false);
+    assert.match(warnEl.textContent, /named admin login session/i);
+
+    codeEl.value = '654321';
+    nextResp = () => {
+      mode = 'admin-mfa';
+      return jsonResp({ mode: 'admin-mfa', enrolled: true, owner: 'max', origin: 'https://board.example.com:8443', revoked: true });
+    };
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted[3], { mode: 'admin-mfa', origin: 'https://board.example.com:8443', code: '654321' });
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(codeEl.value, '');
+    assert.equal(w.localStorage.length, 0);
+    assert.equal(w.sessionStorage.length, 0);
+    doc.getElementById('btn-empty-unlock').click();
+    assert.match(doc.getElementById('unlock-mode').value, /Remote/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3728, E1): LOCAL admin on a host with two or more eligible admins had no owner field
+// in the policy modal, so saving mode:'local' posted {mode:'local'} and hit 409 owner-ambiguous.
+test('local admin with multiple admins picks owner for local policy and rejects empty owner', async () => {
+  let mode = 'off';
+  let enrolled = false;
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode, enrolled, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') {
+      return jsonResp({ user: 'local', role: 'admin', local: true });
+    }
+    if (url === '/users' && method === 'GET') {
+      return jsonResp({
+        me: 'local',
+        users: [
+          { user: 'alice', role: 'admin', password: true },
+          { user: 'bob', role: 'admin', password: true },
+          { user: 'pending', role: 'admin', password: false },
+          { user: 'ana', role: 'member', password: true },
+        ],
+      });
+    }
+    if (url === '/api/terms/policy' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      mode = body.mode;
+      enrolled = mode !== 'off';
+      return jsonResp({ mode, enrolled, owner: body.owner || null, origin: null, revoked: true });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    doc.getElementById('btn-empty-policy').click();
+    await settle();
+    await settle();
+    await settle();
+    const modeSel = doc.getElementById('policy-mode');
+    const ownerRow = doc.getElementById('policy-owner-row');
+    const ownerSel = doc.getElementById('policy-owner');
+    const errEl = doc.getElementById('policy-error');
+
+    assert.equal(ownerRow.hidden, true);
+    modeSel.value = 'local';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(ownerRow.hidden, false);
+    assert.deepEqual([...ownerSel.options].map((o) => o.value), ['', 'alice', 'bob']);
+
+    // Saving without choosing an owner is refused before calling the server.
+    doc.getElementById('policy-submit').click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.equal(errEl.hidden, false);
+    assert.match(errEl.textContent, /owner/i);
+
+    ownerSel.value = 'bob';
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.deepEqual(posted[0], { mode: 'local', owner: 'bob' });
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
+
+    // Switching back to off hides the owner field and omits owner from the payload.
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(ownerRow.hidden, false);
+    modeSel.value = 'off';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(ownerRow.hidden, true);
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.deepEqual(posted[1], { mode: 'off' });
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3728): non-admin members exposed editable policy controls or Save button.
+test('non-admin sees read-only policy notice without editable controls', async () => {
+  const memberDisabled = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'off', enrolled: false, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') {
+      return jsonResp({ user: 'ana', role: 'member', mfa: false });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { doc } = memberDisabled;
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals disabled');
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, true);
+    assert.match(doc.getElementById('empty-text').textContent, /Only an admin can change terminal mode/i);
+
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+    assert.equal(doc.getElementById('policy-readonly').hidden, false);
+    assert.match(doc.getElementById('policy-readonly').textContent, /Only an admin can change terminal mode/i);
+    assert.equal(doc.getElementById('policy-controls').hidden, true);
+    assert.equal(doc.getElementById('policy-submit').hidden, true);
+    assert.equal(doc.getElementById('policy-cancel').hidden, true);
+  } finally {
+    memberDisabled.close();
+  }
+});
+
+// Bug it catches (#3728): failed /me checks exposed editable policy controls or Save button.
+test('failed /me shows read-only policy notice without editable controls', async () => {
+  const failedMe = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'off', enrolled: false, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') {
+      return jsonResp('server error', 500);
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { doc } = failedMe;
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, true);
+    assert.match(doc.getElementById('empty-text').textContent, /Could not check account permissions/i);
+
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('policy-readonly').hidden, false);
+    assert.equal(doc.getElementById('policy-controls').hidden, true);
+    assert.equal(doc.getElementById('policy-submit').hidden, true);
+    assert.equal(doc.getElementById('policy-error').hidden, false);
+  } finally {
+    failedMe.close();
   }
 });

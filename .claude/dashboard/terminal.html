@@ -57,6 +57,7 @@
       </details>
       <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
       <button type="button" class="tbtn btn-pulse" id="btn-pulse" aria-controls="pulse-pane" aria-expanded="false" title="Toggle Pulse dock">Pulse</button>
+      <button type="button" class="tbtn" id="btn-policy">Policy</button>
       <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
     </div>
   </header>
@@ -80,14 +81,11 @@
           <button type="button" class="btn" id="btn-unlock-reconnect" hidden>Unlock to reconnect</button>
         </span>
       </div>
-      <div class="tbanner info" id="banner-takeover" role="status" hidden>
-        <span><strong>Another window controls this terminal.</strong> Taking control disconnects the other window.</span>
-        <button type="button" class="btn btn-primary" id="btn-take-control">Take control</button>
-      </div>
       <div class="term-empty" id="term-empty">
         <h1 id="empty-title">Terminals</h1>
         <p id="empty-text">Checking terminal status…</p>
         <div class="empty-actions">
+          <button type="button" class="btn btn-primary" id="btn-empty-policy" hidden>Terminal policy</button>
           <button type="button" class="btn btn-primary" id="btn-empty-unlock" hidden>Unlock terminals</button>
           <button type="button" class="btn btn-primary" id="btn-empty-new" hidden>New terminal</button>
           <a class="btn" id="btn-empty-login" href="/login?next=%2Fterminal" hidden>Log in</a>
@@ -173,18 +171,14 @@
     <div class="mbody">
       <div class="warn-box">
         <strong>Terminals can run commands as your computer account.</strong><br>
-        Unlocks this browser for 15 minutes of inactivity (8 hours maximum). Ordinary Board pages stay unlocked on this device.
+        Unlocks this browser for your current Board session.
       </div>
       <div class="field" id="unlock-mode-row">
         <label for="unlock-mode">Access mode</label>
         <input id="unlock-mode" type="text" value="This machine (local)" readonly>
       </div>
-      <div class="field" id="unlock-password-row">
-        <label for="unlock-password">Password</label>
-        <input id="unlock-password" name="password" type="password" autocomplete="current-password">
-      </div>
       <div class="field" id="unlock-code-row">
-        <label for="unlock-code">Authenticator code (required remotely; used when configured)</label>
+        <label for="unlock-code">Authenticator code</label>
         <input id="unlock-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000">
       </div>
       <p class="err-box" id="unlock-error" role="alert" hidden></p>
@@ -258,21 +252,45 @@
   </div>
 </div>
 
-<div class="ov-bg" id="modal-paste" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="paste-title">
+<div class="ov-bg" id="modal-policy" hidden>
+  <form class="modal" id="form-policy" role="dialog" aria-modal="true" aria-labelledby="policy-title" novalidate>
     <div class="mhead">
-      <h2 id="paste-title">Send paste?</h2>
-      <button type="button" class="btn" id="paste-close">Close</button>
+      <h2 id="policy-title">Terminal policy</h2>
+      <button type="button" class="btn" id="policy-close">Close</button>
     </div>
     <div class="mbody">
-      <div class="warn-box">This paste contains line breaks. Lines may run immediately in the shell.</div>
-      <pre class="paste-pre" id="paste-preview"></pre>
+      <div class="info-box" id="policy-readonly" hidden></div>
+      <div id="policy-controls">
+        <div class="field">
+          <label for="policy-mode">Mode</label>
+          <select id="policy-mode" name="mode">
+            <option value="off">Off — disable browser terminals</option>
+            <option value="local">Local — loopback only on this machine</option>
+            <option value="admin-mfa">Remote — admin with authenticator (HTTPS)</option>
+          </select>
+        </div>
+        <div class="info-box" id="policy-mode-note"></div>
+        <div class="field" id="policy-owner-row" hidden>
+          <label for="policy-owner">Owner admin</label>
+          <select id="policy-owner" name="owner"></select>
+        </div>
+        <div class="field" id="policy-origin-row" hidden>
+          <label for="policy-origin">Exact HTTPS origin</label>
+          <input id="policy-origin" name="origin" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://board.example.com:8443">
+        </div>
+        <div class="field" id="policy-code-row" hidden>
+          <label for="policy-code">Authenticator code</label>
+          <input id="policy-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000">
+        </div>
+        <div class="warn-box" id="policy-mfa-warn" hidden></div>
+      </div>
+      <p class="err-box" id="policy-error" role="alert" hidden></p>
     </div>
     <div class="mfoot">
-      <button type="button" class="btn" id="paste-cancel">Cancel</button>
-      <button type="button" class="btn btn-primary" id="paste-submit">Send paste</button>
+      <button type="button" class="btn" id="policy-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="policy-submit">Save policy</button>
     </div>
-  </div>
+  </form>
 </div>
 </body>
 </html>

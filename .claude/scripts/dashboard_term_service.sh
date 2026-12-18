@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Dedicated per-user conveyor-term foreground tmux service and private 0700 socket lifecycle.
 # Sourceable for term_tmux() and lifecycle helpers, or runnable directly:
-#   dashboard_term_service.sh <install|uninstall|run|render-unit|render-config|write-config|probe|socket-path|tmux>
+#   dashboard_term_service.sh <install|uninstall|run|ensure|render-unit|render-config|write-config|probe|socket-path|tmux>
 
 TERM_SERVICE_NAME=conveyor-term
 TERM_SYSTEMD_UNIT=conveyor-term.service
@@ -296,7 +296,9 @@ set-option -g status off
 set-option -g mouse off
 set-option -g history-limit 10000
 set-option -s escape-time 10
-set-option -s set-clipboard off
+# Allow plain app-originated OSC 52 writes inside panes; ct-term.js ignores browser clipboard ? queries.
+# Tradeoff: tmux's 'on' answers ? locally from tmux's own top paste buffer ('external' drops plain OSC 52 writes).
+set-option -s set-clipboard on
 set-option -g prefix None
 unbind-key C-b
 set-option -g default-terminal "$default_term"
@@ -477,6 +479,71 @@ term_uninstall() {
   fi
 }
 
+# term_in_systemd_unit -- returns 0 when running inside the Board's systemd service cgroup (dashboard.service).
+term_in_systemd_unit() {
+  [ -r /proc/self/cgroup ] || return 1
+  grep -qE ':([^:]*)/dashboard\.service$' /proc/self/cgroup 2>/dev/null
+}
+
+# term_start_server <bin> <sock> <cfg> -- starts conveyor-term outside dashboard.service on Linux so sessions survive
+# Board restarts and stay outside dashboard.service's MemoryMax cap.
+term_start_server() {
+  local bin=$1 sock=$2 cfg=$3 unit=''
+  if [ "$(term_host_os)" = Linux ]; then
+    if [ -z "${CONVEYOR_TERM_SOCKET:-}${CONVEYOR_TERM_SOCKET_DIR:-}${CONVEYOR_TERM_CONFIG:-}" ]; then
+      unit=$(term_unit_path) || return 1
+      if [ -f "$unit" ]; then
+        if ! command -v systemctl >/dev/null 2>&1; then
+          echo "conveyor-term: $TERM_SYSTEMD_UNIT is installed but systemctl was not found" >&2
+          return 1
+        fi
+        systemctl --user start "$TERM_SYSTEMD_UNIT" || return 1
+        for _ in $(seq 50); do
+          term_socket_active "$sock" "$bin" && return 0
+          sleep 0.1
+        done
+        return 0
+      fi
+    fi
+    if term_in_systemd_unit || {
+      command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 \
+        && systemctl --user show-environment >/dev/null 2>&1
+    }; then
+      if ! command -v systemd-run >/dev/null 2>&1; then
+        echo "conveyor-term: systemd-run is missing; run dashboard_term_service.sh install so sessions survive Board restarts" >&2
+        return 1
+      fi
+      LC_ALL=C systemd-run --user --scope --quiet --collect \
+        --description="Conveyor standalone terminal tmux server" \
+        -- env -u TMUX "$bin" -S "$sock" -f "$cfg" start-server || term_socket_active "$sock" "$bin" || return 1
+      return 0
+    fi
+  fi
+  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f "$cfg" start-server || term_socket_active "$sock" "$bin" || return 1
+}
+
+# term_ensure_server -- ensures a detached conveyor-term tmux server is running on the private 0700 socket.
+term_ensure_server() {
+  local bin sock sock_dir cfg
+  bin=$(term_tmux_bin) || return 1
+  term_probe_no_start "$bin" || return 1
+  sock=$(term_socket_path) || return 1
+  sock_dir=${sock%/*}
+  term_ensure_socket_dir "$sock_dir" || return 1
+  term_verify_socket_file "$sock" || return 1
+  if term_socket_active "$sock" "$bin"; then
+    return 0
+  fi
+  cfg=$(term_config_path) || return 1
+  term_write_config "$cfg" "$bin" || return 1
+  term_start_server "$bin" "$sock" "$cfg" || return 1
+  term_verify_socket_file "$sock" || return 1
+  term_socket_active "$sock" "$bin" || {
+    echo "conveyor-term: tmux server did not stay active on $sock" >&2
+    return 1
+  }
+}
+
 # term_tmux <args...> -- runs tmux against the verified conveyor-term socket with -N so clients never auto-spawn.
 term_tmux() {
   local bin sock sock_dir
@@ -511,6 +578,7 @@ term_service_main() {
     install) shift; term_install "$@" ;;
     uninstall) shift; term_uninstall "$@" ;;
     run) shift; term_run "$@" ;;
+    ensure) shift; term_ensure_server "$@" ;;
     render-unit)
       shift
       if [ "$(term_host_os)" = Darwin ]; then term_render_launchd "$@"
@@ -521,7 +589,7 @@ term_service_main() {
     socket-path) shift; term_socket_path "$@" ;;
     tmux) shift; term_tmux "$@" ;;
     *)
-      echo "usage: dashboard_term_service.sh <install|uninstall|run|render-unit|render-config|write-config|probe|socket-path|tmux>" >&2
+      echo "usage: dashboard_term_service.sh <install|uninstall|run|ensure|render-unit|render-config|write-config|probe|socket-path|tmux>" >&2
       return 2 ;;
   esac
 }

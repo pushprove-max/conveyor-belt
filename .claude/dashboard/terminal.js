@@ -70,8 +70,7 @@
       unlockSubmit: byId('unlock-submit'),
       unlockModeRow: byId('unlock-mode-row'),
       unlockMode: byId('unlock-mode'),
-      unlockPwRow: byId('unlock-password-row'),
-      unlockPw: byId('unlock-password'),
+      unlockCodeRow: byId('unlock-code-row'),
       unlockCode: byId('unlock-code'),
       unlockError: byId('unlock-error'),
       modalNew: byId('modal-new'),
@@ -84,7 +83,7 @@
       newCliHost: byId('new-cli-host'),
       newCliNote: byId('new-cli-note'),
       newError: byId('new-error'),
-    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
+    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_MODALS.collectPolicyEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
   }
 
   function createState() {
@@ -93,6 +92,12 @@
       enrolled: false,
       unlocked: false,
       unauth: false,
+      me: null,
+      meError: '',
+      meLoading: false,
+      policyOpening: false,
+      policyAdmins: [],
+      policyAdminsError: '',
       sessions: [],
       targets: [],
       foremen: [],
@@ -176,13 +181,16 @@
 
   function clearModalSecrets(modalEl) {
     if (modalEl === els.modalUnlock) {
-      els.unlockPw.value = '';
       els.unlockCode.value = '';
       setErr(els.unlockError, '');
     } else if (modalEl === els.modalNew) {
       state.newKind = null;
       termModals.syncCliOptions();
       setErr(els.newError, '');
+    } else if (modalEl === els.modalPolicy) {
+      els.policyCode.value = '';
+      setErr(els.policyError, '');
+      els.policySubmit.disabled = false;
     } else if (termUi) {
       termUi.clearModalState(modalEl);
     }
@@ -272,13 +280,26 @@
   }
 
   async function loadTerms() {
+    let loaded = false;
     try {
       const data = await fetchJson('/api/terms');
       applyCapability(data);
+      loaded = true;
       showNotice('');
     } catch (err) {
-      if (err && err.status === 401) state.unauth = true;
+      if (err && err.status === 401) {
+        state.unauth = true;
+        state.me = null;
+        state.meError = '';
+        state.policyAdmins = [];
+        state.policyAdminsError = '';
+      }
       showNotice(err && err.message ? err.message : 'Could not load terminal status.');
+    }
+    if (loaded && (!state.enrolled || state.mode === 'off')) {
+      const mePromise = termModals.loadMe();
+      renderChrome();
+      await mePromise;
     }
     renderChrome();
     maybeApplyPendingOpen();
@@ -305,13 +326,20 @@
 
   function populateCliOptions() {
     if (!els.newCli) return;
+    const hostOpt = els.newCliHost;
+    let placedHost = false;
     els.newCli.textContent = '';
     for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
       const opt = document.createElement('option');
       opt.value = item.value;
       opt.textContent = item.label;
       els.newCli.appendChild(opt);
+      if (hostOpt && item.value === 'shell-local') {
+        els.newCli.appendChild(hostOpt);
+        placedHost = true;
+      }
     }
+    if (hostOpt && !placedHost) els.newCli.appendChild(hostOpt);
   }
 
   function updatePaneHead(entry) {
@@ -452,16 +480,7 @@
   }
 
   function handleWsMessage(entry, ev) {
-    if (typeof ev.data === 'string') {
-      let msg;
-      try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg && msg.type === 'taken_over') {
-        entry.status = 'taken-over';
-        showNotice('');
-        renderChrome();
-      }
-      return;
-    }
+    if (typeof ev.data === 'string') return;
     if (!entry.adapter || !ev.data) return;
     const bytes = window.ArrayBuffer.isView(ev.data)
       ? new window.Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
@@ -493,11 +512,7 @@
       entry.ws = null;
       if (state.unloading) return;
       if (ev && ev.code === 1008) state.unlocked = false;
-      if ((ev && ev.reason === 'taken over') || entry.status === 'taken-over') {
-        entry.status = 'taken-over';
-      } else {
-        entry.status = 'disconnected';
-      }
+      entry.status = 'disconnected';
       showNotice('');
       renderChrome();
     });
@@ -508,24 +523,17 @@
     });
   }
 
-  async function runConnectSession(entry, opts) {
-    const takeover = Boolean(opts && opts.takeover);
+  async function runConnectSession(entry) {
     entry.status = 'connecting';
     showNotice('');
     renderChrome();
     let ticketData;
     try {
-      const body = takeover ? { sessionId: entry.id, takeover: true } : { sessionId: entry.id };
-      ticketData = await postJson('/api/terms/ticket', body);
+      ticketData = await postJson('/api/terms/ticket', { sessionId: entry.id });
     } catch (err) {
       if (entry.disposed) return;
-      if (err && err.status === 409) {
-        entry.status = 'taken-over';
-        showNotice('');
-      } else {
-        entry.status = 'error';
-        showNotice(err && err.message ? err.message : 'Could not open terminal ticket.');
-      }
+      entry.status = 'error';
+      showNotice(err && err.message ? err.message : 'Could not open terminal ticket.');
       renderChrome();
       return;
     }
@@ -545,10 +553,10 @@
     attachWsEvents(entry, ws);
   }
 
-  function connectSession(entry, opts) {
+  function connectSession(entry) {
     if (entry.disposed || entry.ws) return Promise.resolve();
     if (entry.connectPromise) return entry.connectPromise;
-    const promise = runConnectSession(entry, opts).finally(() => {
+    const promise = runConnectSession(entry).finally(() => {
       if (entry.connectPromise === promise) entry.connectPromise = null;
     });
     entry.connectPromise = promise;
@@ -614,7 +622,7 @@
       if (!entry.disposed) renderChrome();
       return;
     }
-    if (entry.status === 'taken-over' || entry.status === 'disconnected') return;
+    if (entry.status === 'disconnected') return;
     await connectSession(entry);
     if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
     if (entry.ws && entry.ws.readyState === 1) {
@@ -682,8 +690,7 @@
     ev.preventDefault();
     setErr(els.unlockError, '');
     const payload = {};
-    if (state.mode !== 'admin-mfa') payload.password = els.unlockPw.value;
-    if (els.unlockCode.value.trim()) payload.code = els.unlockCode.value.trim();
+    if (state.mode === 'admin-mfa' && els.unlockCode.value.trim()) payload.code = els.unlockCode.value.trim();
     els.unlockSubmit.disabled = true;
     try {
       await postJson('/api/terms/unlock', payload);
@@ -697,6 +704,17 @@
     await loadTerms();
   }
 
+  function resetUnlockedState() {
+    state.unlocked = false;
+    state.sessions = [];
+    state.targets = [];
+    state.foremen = [];
+    state.foremenError = '';
+    state.hostError = '';
+    state.researchClis = {};
+    closeAllTabs();
+  }
+
   async function handleLockClick() {
     if (!state.unlocked) {
       termModals.openUnlockModal();
@@ -708,14 +726,7 @@
       showNotice(err && err.message ? err.message : 'Could not lock terminals.');
       return;
     }
-    state.unlocked = false;
-    state.sessions = [];
-    state.targets = [];
-    state.foremen = [];
-    state.foremenError = '';
-    state.hostError = '';
-    state.researchClis = {};
-    closeAllTabs();
+    resetUnlockedState();
     showNotice('');
     renderChrome();
   }
@@ -865,6 +876,12 @@
     els.emptyNew.addEventListener('click', () => termModals.openNewModal(null));
     els.emptyUnlock.addEventListener('click', () => termModals.openUnlockModal());
     els.btnLock.addEventListener('click', handleLockClick);
+    els.btnPolicy.addEventListener('click', () => termModals.openPolicy());
+    els.emptyPolicy.addEventListener('click', () => termModals.openPolicy());
+    els.policyClose.addEventListener('click', () => setModalState(els.modalPolicy, false));
+    els.policyCancel.addEventListener('click', () => setModalState(els.modalPolicy, false));
+    els.policyMode.addEventListener('change', () => termModals.syncPolicyFields());
+    els.formPolicy.addEventListener('submit', (ev) => termModals.handlePolicySubmit(ev));
     els.unlockClose.addEventListener('click', () => setModalState(els.modalUnlock, false));
     els.unlockCancel.addEventListener('click', () => setModalState(els.modalUnlock, false));
     els.formUnlock.addEventListener('submit', handleUnlockSubmit);
@@ -898,6 +915,13 @@
     actions: {
       setText,
       setErr,
+      showNotice,
+      focusQuiet,
+      fetchJson,
+      postJson,
+      renderChrome,
+      resetUnlockedState,
+      loadTerms,
       setModalState,
     },
   });

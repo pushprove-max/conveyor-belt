@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
+import { OSC8LinkProvider, UrlRegexProvider } from '../../dashboard/vendor/ghostty/ghostty-web.js';
 
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
@@ -19,6 +20,18 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
   Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => visState });
 
   const focusCalls = [];
+  const openCalls = [];
+  const clipboardWrites = [];
+  let clipboardReads = 0;
+  let clipboardImpl = {
+    writeText(text) { clipboardWrites.push(text); return Promise.resolve(); },
+    readText() { clipboardReads += 1; return Promise.resolve('SECRET'); },
+  };
+  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, get: () => clipboardImpl });
+  window.open = (url, target, features) => {
+    openCalls.push({ url, target, features });
+    return null;
+  };
   window.DASH_FOCUS = {
     focusQuiet(el) { focusCalls.push({ kind: 'quiet', el }); },
     focusInto(el) { focusCalls.push({ kind: 'into', el }); },
@@ -71,11 +84,13 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
       this.textarea = doc.createElement('textarea');
       this.textarea.focus = () => { this.bareFocusCalls += 1; };
       el.appendChild(this.textarea);
-      this.providerDisposes = 0;
-      this.detectorDisposed = false;
-      const mkProvider = (name) => ({ name, dispose: () => { this.providerDisposes += 1; } });
+      this.renderer = {
+        hoveredHyperlinkId: 0,
+        setHoveredHyperlinkId(id) { this.hoveredHyperlinkId = id; },
+      };
       this.linkDetector = {
-        providers: [mkProvider('osc8'), mkProvider('url')],
+        providers: [new OSC8LinkProvider(this), new UrlRegexProvider(this)],
+        registerProvider(provider) { this.providers.push(provider); },
         dispose() {
           this.disposed = true;
           for (const p of this.providers) p.dispose();
@@ -83,6 +98,10 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
         },
       };
       this.startRenderLoop();
+    }
+    registerLinkProvider(provider) {
+      if (!this.linkDetector) throw new Error('Terminal must be opened before registering link providers');
+      this.linkDetector.registerProvider(provider);
     }
     startRenderLoop() {
       this.renderStarts += 1;
@@ -142,14 +161,41 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
 
   return {
     dom, window, doc, host, CT: window.CT_TERM, ghostty, terms, fits,
-    loadCalls, focusCalls, canceledFrames, makeAdapter, setVisibility,
+    loadCalls, focusCalls, openCalls, clipboardWrites, canceledFrames, makeAdapter, setVisibility,
+    getClipboardReads: () => clipboardReads,
+    setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
 }
 
+function setTermLines(term, rows, uris = {}) {
+  const lines = rows.map((row) => {
+    const text = typeof row === 'string' ? row : row.text;
+    const ids = typeof row === 'string' ? [] : (row.ids || []);
+    return {
+      length: text.length,
+      getCell(col) {
+        if (col < 0 || col >= text.length) return undefined;
+        return {
+          getCodepoint: () => text.codePointAt(col),
+          getHyperlinkId: () => ids[col] || 0,
+        };
+      },
+    };
+  });
+  term.buffer = { active: { length: lines.length, getLine: (y) => lines[y] } };
+  term.wasmTerm.getHyperlinkUri = (id) => uris[id] || '';
+}
+
+function queryProvider(provider, row) {
+  let out;
+  provider.provideLinks(row, (links) => { out = links; });
+  return out ? Array.from(out) : [];
+}
+
 // Bug it catches: default ghostty-web init() fetches a data: URL blocked by connect-src 'self',
-// leaves auto-registered OSC 8/URL link providers active, or allows unbounded scrollback.
-test('mount loads explicit wasm URL, enforces 2000-line scrollback, and disables auto-links', async () => {
+// leaves unsafe auto-registered OSC 8/URL link providers unwrapped, or allows unbounded scrollback.
+test('mount loads explicit wasm URL, enforces 2000-line scrollback, and wraps vendored link providers in place', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
@@ -159,9 +205,114 @@ test('mount loads explicit wasm URL, enforces 2000-line scrollback, and disables
     assert.equal(term.opts.ghostty, env.ghostty);
     assert.equal(term.opts.scrollback, 2000);
     assert.equal(term.opts.cursorBlink, true);
-    assert.equal(term.linkDetector, null);
-    assert.equal(term.providerDisposes, 2, 'auto-registered OSC 8 and URL providers must be disposed');
+    assert.ok(term.linkDetector, 'linkDetector stays attached for safe link providers');
+    assert.equal(term.linkDetector.providers.length, 2, 'only vendored OSC 8 and URL providers remain registered');
+    assert.ok(term.linkDetector.providers[0] instanceof OSC8LinkProvider);
+    assert.ok(term.linkDetector.providers[1] instanceof UrlRegexProvider);
     assert.equal(term.opened, true);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: plain-text URL provider accepts non-http(s) schemes from vendored URL_REGEX,
+// keeps trailing punctuation, or opens links without Ctrl/Cmd or noopener,noreferrer.
+test('safe URL provider allows only http(s) links and opens with noopener,noreferrer on Ctrl/Cmd click', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const urlProvider = term.linkDetector.providers[1];
+    setTermLines(term, [
+      'see http://example.com/a, (https://example.org/b?x=1).',
+      'bad javascript:alert(1) data:text/html,hi mailto:u@example.com ftp://example.com ssh://h git://h tel:123 magnet:?xt=urn:btih:1 gemini://h gopher://h news:g file:///etc/passwd https://...',
+    ]);
+
+    const safeLinks = queryProvider(urlProvider, 0);
+    assert.deepEqual(safeLinks.map((l) => l.text), ['http://example.com/a', 'https://example.org/b?x=1']);
+    assert.deepEqual(plain(safeLinks[0].range.start), { x: 4, y: 0 });
+    assert.deepEqual(plain(safeLinks[0].range.end), { x: 23, y: 0 });
+    assert.deepEqual(plain(safeLinks[1].range.start), { x: 27, y: 0 });
+    assert.deepEqual(plain(safeLinks[1].range.end), { x: 51, y: 0 });
+    assert.deepEqual(queryProvider(urlProvider, 1), []);
+
+    safeLinks[0].activate({ ctrlKey: false, metaKey: false });
+    assert.deepEqual(env.openCalls, [], 'plain click must not open a tab');
+    safeLinks[0].activate({ ctrlKey: true });
+    safeLinks[1].activate({ metaKey: true });
+    assert.deepEqual(env.openCalls, [
+      { url: 'http://example.com/a', target: '_blank', features: 'noopener,noreferrer' },
+      { url: 'https://example.org/b?x=1', target: '_blank', features: 'noopener,noreferrer' },
+    ]);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: OSC 8 provider allows javascript:, data:, control-char, or other non-http(s) URIs,
+// lets unsafe OSC 8 cells fall through as plain-text URLs, underlines unsafe OSC 8 cells on hover,
+// or drops noopener,noreferrer on open.
+test('safe OSC 8 provider filters schemes, preserves wrapped ranges, masks unsafe cells, suppresses unsafe hover, and enforces noopener,noreferrer', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const [osc8Provider, urlProvider] = term.linkDetector.providers;
+    const maskedText = 'https://safe.example';
+    setTermLines(term, [
+      { text: 'opendocs', ids: [0, 0, 0, 0, 1, 1, 1, 1] },
+      { text: 'docs', ids: [1, 1, 1, 1] },
+      { text: 'click', ids: [2, 2, 2, 2, 2] },
+      { text: maskedText, ids: Array(maskedText.length).fill(3) },
+      { text: 'bad45678', ids: [4, 5, 6, 7, 8, 9, 0, 0] },
+    ], {
+      1: 'HTTPS://Example.COM/docs',
+      2: 'http://127.0.0.1:8080/status',
+      3: 'javascript:alert(1)',
+      4: 'data:text/html,<script>alert(1)</script>',
+      5: 'java\tscript:alert(1)',
+      6: 'vbscript:msgbox(1)',
+      7: 'file:///etc/passwd',
+      8: 'mailto:user@example.com',
+      9: '/relative/path',
+    });
+
+    const row0 = queryProvider(osc8Provider, 0);
+    assert.equal(row0.length, 1);
+    assert.equal(row0[0].text, 'https://example.com/docs');
+    assert.deepEqual(plain(row0[0].range.start), { x: 4, y: 0 });
+    assert.deepEqual(plain(row0[0].range.end), { x: 3, y: 1 });
+
+    const row2 = queryProvider(osc8Provider, 2);
+    assert.equal(row2.length, 1);
+    assert.equal(row2[0].text, 'http://127.0.0.1:8080/status');
+
+    assert.deepEqual(queryProvider(osc8Provider, 3), [], 'javascript: OSC 8 link must be ignored');
+    assert.deepEqual(queryProvider(urlProvider, 3), [], 'unsafe OSC 8 cell must not fall through to plain-text URL provider');
+    assert.deepEqual(queryProvider(osc8Provider, 4), [], 'all non-http(s), control-char, and relative OSC 8 URIs must be ignored');
+
+    // Hovering a safe OSC 8 link sets hoveredHyperlinkId; hovering an unsafe one clears it to 0 so no underline draws.
+    term.renderer.setHoveredHyperlinkId(3);
+    assert.equal(term.renderer.hoveredHyperlinkId, 0, 'javascript: OSC 8 link must not underline on hover');
+    term.renderer.setHoveredHyperlinkId(4);
+    assert.equal(term.renderer.hoveredHyperlinkId, 0, 'data: OSC 8 link must not underline on hover');
+    term.renderer.setHoveredHyperlinkId(1);
+    assert.equal(term.renderer.hoveredHyperlinkId, 1, 'https: OSC 8 link underlines on hover');
+    term.renderer.setHoveredHyperlinkId(3);
+    assert.equal(term.renderer.hoveredHyperlinkId, 0, 'moving from a safe link to an unsafe link clears the underline');
+
+    row0[0].activate({ ctrlKey: false, metaKey: false });
+    assert.deepEqual(env.openCalls, [], 'plain click must not open a tab');
+    row0[0].activate({ metaKey: true });
+    row2[0].activate({ ctrlKey: true });
+    assert.deepEqual(env.openCalls, [
+      { url: 'https://example.com/docs', target: '_blank', features: 'noopener,noreferrer' },
+      { url: 'http://127.0.0.1:8080/status', target: '_blank', features: 'noopener,noreferrer' },
+    ]);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -451,6 +602,68 @@ test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames,
     assert.equal(env.fits[0].disposed, true);
     assert.equal(staleDone, 0);
     assert.equal(adapter.write(new Uint8Array(8)), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3732, D3): OSC 52 copy sequences fail to write clipboard text (including tmux empty selection,
+// ST terminators, UTF-8 text, and sequences split across 16 KiB chunks or writes), leak browser clipboard via '?' read queries,
+// accept oversized/non-clipboard/invalid payloads, or crash when navigator.clipboard is missing or denies writes.
+test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read queries and invalid sequences', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    term.syncWrite = true;
+    const inputs = [];
+    const replies = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    adapter.onTermReply((d) => replies.push(d));
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+    // Valid BEL, ST with empty selection (tmux set-buffer -w), pc selection, and UTF-8 containing 0x9c/0x9d bytes.
+    const utf8Text = 'café “quote”';
+    adapter.write(`${ESC}]52;c;${b64('hello')}\x07`);
+    adapter.write(`${ESC}]52;;${b64('from-tmux')}${ESC}\\`);
+    adapter.write(`${ESC}]52;pc;${b64('both')}\x07`);
+    adapter.write(`prefix “x” ${ESC}]52;c;${b64(utf8Text)}\x07 suffix`);
+
+    // Split across separate write() calls (including ESC/] and ESC/\ boundaries) and across 16 KiB chunks.
+    const big = 'A'.repeat(env.CT.MAX_OSC52_BYTES);
+    adapter.write(ESC);
+    adapter.write(`]52;c;${b64('split-start')}${ESC}`);
+    adapter.write('\\');
+    adapter.write(`${ESC}]52;c;${b64(big)}\x07`);
+
+    // Ignored: '?' read queries, empty payload, non-c selections, invalid base64/UTF-8, oversized, and CAN-aborted.
+    const overBig = 'B'.repeat(env.CT.MAX_OSC52_BYTES + 1);
+    const badUtf8 = Buffer.from([0xff, 0xfe]).toString('base64');
+    adapter.write(`${ESC}]52;c;?\x07`);
+    adapter.write(`${ESC}]52;;?${ESC}\\`);
+    adapter.write(`${ESC}]52;c;\x07`);
+    adapter.write(`${ESC}]52;p;${b64('primary')}\x07`);
+    adapter.write(`${ESC}]52;s;${b64('select')}\x07`);
+    adapter.write(`${ESC}]52;0;${b64('cut0')}\x07`);
+    adapter.write(`${ESC}]52;c;not!base64\x07`);
+    adapter.write(`${ESC}]52;c;abc\x07`);
+    adapter.write(`${ESC}]52;c;${badUtf8}\x07`);
+    adapter.write(`${ESC}]52;c;${b64(overBig)}\x07`);
+    adapter.write(`${ESC}]52;c;${b64('aborted')}\x18${ESC}]52;c;${b64('after-abort')}\x07`);
+
+    assert.deepEqual(env.clipboardWrites, ['hello', 'from-tmux', 'both', utf8Text, 'split-start', big, 'after-abort']);
+    assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
+    assert.deepEqual(inputs, [], 'OSC 52 must never emit user input');
+    assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
+
+    // Missing or rejecting clipboard must not throw or stall terminal writes.
+    env.setClipboard(undefined);
+    assert.equal(adapter.write(`${ESC}]52;c;${b64('no-clip')}\x07`), true);
+    env.setClipboard({ writeText: () => Promise.reject(new Error('denied')) });
+    assert.equal(adapter.write(`${ESC}]52;c;${b64('denied')}\x07`), true);
+    await new Promise((r) => setImmediate(r));
+    adapter.dispose();
   } finally {
     env.cleanup();
   }

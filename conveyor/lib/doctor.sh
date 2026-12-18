@@ -5,7 +5,7 @@
 # through .claude/scripts/dashboard_term_service.sh when terminal mode is enabled.
 
 # The private terminal policy file beside the Board auth store (twin of TERM_POLICY in
-# .claude/scripts/dashboard_server_term.py). Never reads host.json or committed project configuration.
+# .claude/scripts/dashboard_server_term_policy.py). Never reads host.json or committed project configuration.
 termpolicy() {
   local a
   declare -F boardauth >/dev/null || . "${BASH_SOURCE[0]%/*}/install.sh" || return 1
@@ -14,15 +14,15 @@ termpolicy() {
 }
 
 # Reads the terminal mode from <policy-file> (default: termpolicy()).
-# Prints `off` when the file is absent (p_absent) or sets mode "off"; prints `local` or `admin-mfa` when enabled
-# (twin of TERM_MODES in .claude/scripts/dashboard_server_term.py).
+# Prints `local` when the file is absent (p_absent); prints `off`, `local`, or `admin-mfa` from a valid policy file
+# (twin of TERM_MODES and TERM_DEFAULT_POLICY in .claude/scripts/dashboard_server_term_policy.py).
 # Returns 2 when the policy file exists but jq is not on PATH; returns 1 (naming the file and defect on stdout)
 # for a symlink, unreadable/non-regular file, invalid JSON, or any mode outside the allowlist.
 termmode() {
   local f=${1:-} m
   [ -n "$f" ] || f=$(termpolicy) || { echo "the terminal policy path could not be resolved"; return 1; }
   if p_absent "$f"; then
-    echo off
+    echo local
     return 0
   fi
   if [ -L "$f" ]; then
@@ -62,9 +62,9 @@ termfgprobe() { # <tmux_bin>
   return 1
 }
 
-# Doctor's standalone terminal checks: silent and exit 0 when terminal mode is off.
-# When enabled, verifies tmux availability, -D and -N flags, tmux-256color terminfo,
-# and conveyor-term socket liveness via .claude/scripts/dashboard_term_service.sh.
+# Doctor's standalone terminal checks: prints default local when dashboard-term.json is absent, and stays silent
+# when explicit mode is off. When explicitly enabled, verifies tmux availability, -D and -N flags, tmux-256color
+# terminfo, and conveyor-term socket liveness via .claude/scripts/dashboard_term_service.sh.
 termdoctor() {
   local f mode rc=0 svc srv out line bin='' no_start='' ws='' dt='' e sock pid bad=0
   svc=${HERE%/*}/.claude/scripts/dashboard_term_service.sh
@@ -77,6 +77,10 @@ termdoctor() {
   elif [ "$rc" != 0 ]; then
     echo "missing: a valid terminal policy file ($mode); fix: rewrite $f with $BOARD_VENV/bin/python3 $srv terminals off, or terminals local --owner <admin>, or terminals admin-mfa --owner <admin> --origin <https-url>"
     return 1
+  fi
+  if p_absent "$f"; then
+    echo "ok: standalone terminals default to local on loopback ($f is absent; run $BOARD_VENV/bin/python3 $srv terminals off to disable)"
+    return 0
   fi
   [ "$mode" != off ] || return 0
   if [ ! -f "$svc" ]; then

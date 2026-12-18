@@ -6,7 +6,7 @@
 
   function dotClassForStatus(status) {
     if (status === 'connected') return 'dot dot-ok';
-    if (status === 'connecting' || status === 'taken-over') return 'dot dot-warn';
+    if (status === 'connecting') return 'dot dot-warn';
     if (status === 'error') return 'dot dot-bad';
     return 'dot dot-muted';
   }
@@ -14,7 +14,6 @@
   function statusLabel(status) {
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
-    if (status === 'taken-over') return 'Taken over';
     if (status === 'disconnected') return 'Disconnected';
     if (status === 'error') return 'Error';
     return 'Ready';
@@ -125,13 +124,23 @@
     els.emptyUnlock.hidden = true;
     els.emptyNew.hidden = true;
     els.emptyLogin.hidden = true;
+    els.emptyPolicy.hidden = true;
     if (state.unauth) {
       actions.setText(els.emptyTitle, 'Log in required');
       actions.setText(els.emptyText, 'Log in to the Board to open terminals.');
       els.emptyLogin.hidden = false;
     } else if (!state.enrolled || state.mode === 'off') {
       actions.setText(els.emptyTitle, 'Terminals disabled');
-      actions.setText(els.emptyText, 'Enable terminals from the CLI with dashboard_server.py terminals local --owner <admin>.');
+      if (state.meLoading) {
+        actions.setText(els.emptyText, 'Checking account permissions…');
+      } else if (state.me && state.me.role === 'admin') {
+        actions.setText(els.emptyText, 'Turn terminals on here, or from the CLI with dashboard_server.py terminals local --owner <admin>.');
+        els.emptyPolicy.hidden = false;
+      } else if (state.meError) {
+        actions.setText(els.emptyText, 'Could not check account permissions. Reload or use dashboard_server.py terminals local --owner <admin>.');
+      } else {
+        actions.setText(els.emptyText, 'Only an admin can change terminal mode.');
+      }
     } else if (!state.unlocked) {
       actions.setText(els.emptyTitle, 'Terminals locked');
       actions.setText(els.emptyText, 'Unlock this browser to view and open terminal sessions.');
@@ -145,9 +154,15 @@
 
   function renderStatusBar(ctx) {
     const { els, state, actions } = ctx;
-    actions.setText(els.sbarLock, state.unlocked ? 'Unlocked' : 'Locked');
+    const isMfa = state.mode === 'admin-mfa';
+    const lockText = !state.enrolled || state.mode === 'off'
+      ? 'Disabled'
+      : (isMfa ? (state.unlocked ? 'Unlocked' : 'Locked') : (state.unlocked ? 'Board session' : 'Locked'));
+    actions.setText(els.sbarLock, lockText);
+    els.btnLock.hidden = !isMfa;
     actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
-    els.btnLock.disabled = state.unauth || !state.enrolled || state.mode === 'off';
+    els.btnLock.disabled = state.unauth || !isMfa;
+    els.btnPolicy.disabled = state.unauth;
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = session ? state.tabs.get(session.id) : null;
     if (!session || !entry) {

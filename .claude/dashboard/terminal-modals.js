@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Unlock and New terminal modal helpers for /terminal: mode setup, project list
-// population, CLI note updates, and ?open= preselection.
+// Unlock, New terminal, and Terminal policy modal helpers for /terminal: mode setup,
+// project list population, CLI note updates, ?open= preselection, and policy editing.
 (() => {
   'use strict';
 
@@ -24,6 +24,60 @@
     research: 'lane-research',
   });
   const NEW_LANE_KINDS = new Set(['lane-fast', 'lane-research']);
+  const POLICY_MODE_LABELS = Object.freeze({
+    off: 'Off',
+    local: 'Local (loopback only)',
+    'admin-mfa': 'Remote (admin + authenticator)',
+  });
+  const POLICY_MODE_NOTES = Object.freeze({
+    off: 'Disables browser terminals, revokes active unlock grants, and hides the Terminal link on the Board.',
+    local: 'Allows loopback access on this machine only. Remote hosts cannot open terminals.',
+    'admin-mfa': 'Allows remote HTTPS access on the exact origin below. Requires a named admin session and a fresh authenticator code.',
+  });
+
+  function collectPolicyEls(byId) {
+    return {
+      btnPolicy: byId('btn-policy'),
+      emptyPolicy: byId('btn-empty-policy'),
+      modalPolicy: byId('modal-policy'),
+      formPolicy: byId('form-policy'),
+      policyClose: byId('policy-close'),
+      policyCancel: byId('policy-cancel'),
+      policySubmit: byId('policy-submit'),
+      policyReadonly: byId('policy-readonly'),
+      policyControls: byId('policy-controls'),
+      policyMode: byId('policy-mode'),
+      policyModeNote: byId('policy-mode-note'),
+      policyOwnerRow: byId('policy-owner-row'),
+      policyOwner: byId('policy-owner'),
+      policyOriginRow: byId('policy-origin-row'),
+      policyOrigin: byId('policy-origin'),
+      policyCodeRow: byId('policy-code-row'),
+      policyCode: byId('policy-code'),
+      policyMfaWarn: byId('policy-mfa-warn'),
+      policyError: byId('policy-error'),
+    };
+  }
+
+  function buildPolicyPayload(mode, origin, code, owner) {
+    if (mode === 'off') return { mode: 'off' };
+    if (mode === 'local') {
+      const cleanOwner = typeof owner === 'string' ? owner.trim() : '';
+      return cleanOwner ? { mode: 'local', owner: cleanOwner } : { mode: 'local' };
+    }
+    if (mode === 'admin-mfa') {
+      return {
+        mode: 'admin-mfa',
+        origin: typeof origin === 'string' ? origin.trim() : '',
+        code: typeof code === 'string' ? code.trim() : '',
+      };
+    }
+    return null;
+  }
+
+  function policyModeLabel(mode) {
+    return Object.prototype.hasOwnProperty.call(POLICY_MODE_LABELS, mode) ? POLICY_MODE_LABELS[mode] : POLICY_MODE_LABELS.off;
+  }
 
   function resolveOpenLaneKind(rawKind) {
     if (!rawKind || !Object.prototype.hasOwnProperty.call(OPEN_LANE_KIND_MAP, rawKind)) return null;
@@ -51,9 +105,9 @@
     const { els, state, actions } = ctx;
     actions.setErr(els.unlockError, '');
     const remote = state.mode === 'admin-mfa';
-    els.unlockPwRow.hidden = remote;
+    els.unlockCodeRow.hidden = !remote;
     els.unlockMode.value = remote ? 'Remote (admin + authenticator)' : 'This machine (local)';
-    actions.setModalState(els.modalUnlock, true, remote ? els.unlockCode : els.unlockPw);
+    actions.setModalState(els.modalUnlock, true, remote ? els.unlockCode : els.unlockSubmit);
   }
 
   function foremanForRepo(state, repo) {
@@ -179,6 +233,228 @@
     actions.setModalState(els.modalNew, true, els.newSubmit.disabled ? els.newCancel : els.newProject);
   }
 
+  function syncPolicyOwnerOptions(ctx) {
+    const { els, state } = ctx;
+    const prev = els.policyOwner.value;
+    els.policyOwner.textContent = '';
+    const admins = state.policyAdmins;
+    if (admins.length <= 1) return;
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select an admin…';
+    els.policyOwner.appendChild(placeholder);
+    for (const name of admins) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      els.policyOwner.appendChild(opt);
+    }
+    if (prev && admins.includes(prev)) els.policyOwner.value = prev;
+  }
+
+  function syncPolicyFields(ctx) {
+    const { els, state, actions } = ctx;
+    const mode = els.policyMode.value;
+    const isMfa = mode === 'admin-mfa';
+    const isLocalMode = mode === 'local';
+    const isLocalUser = Boolean(state.me && state.me.local);
+    const needOwner = isLocalMode && isLocalUser && state.policyAdmins.length > 1;
+    els.policyOriginRow.hidden = !isMfa;
+    els.policyCodeRow.hidden = !isMfa;
+    els.policyOwnerRow.hidden = !needOwner;
+    if (!isMfa) els.policyCode.value = '';
+    const note = Object.prototype.hasOwnProperty.call(POLICY_MODE_NOTES, mode)
+      ? POLICY_MODE_NOTES[mode]
+      : POLICY_MODE_NOTES.off;
+    actions.setText(els.policyModeNote, note);
+    if (isMfa && isLocalUser) {
+      actions.setText(els.policyMfaWarn, 'Remote mode requires a named admin login session, not local device access.');
+      els.policyMfaWarn.hidden = false;
+    } else if (isMfa && state.me && state.me.mfa === false) {
+      actions.setText(els.policyMfaWarn, 'Enable authenticator MFA on your admin account before saving remote mode.');
+      els.policyMfaWarn.hidden = false;
+    } else if (isLocalMode && isLocalUser && state.policyAdminsError) {
+      actions.setText(els.policyMfaWarn, `Could not load admin accounts: ${state.policyAdminsError}`);
+      els.policyMfaWarn.hidden = false;
+    } else if (isLocalMode && isLocalUser && state.policyAdmins.length === 0) {
+      actions.setText(els.policyMfaWarn, 'No eligible admin account with a password is available for local terminals.');
+      els.policyMfaWarn.hidden = false;
+    } else {
+      els.policyMfaWarn.hidden = true;
+      actions.setText(els.policyMfaWarn, '');
+    }
+  }
+
+  function openPolicyModal(ctx) {
+    const { els, state, actions } = ctx;
+    const isAdmin = Boolean(state.me && state.me.role === 'admin');
+    els.policyCode.value = '';
+    actions.setErr(els.policyError, '');
+    els.policySubmit.disabled = false;
+    if (!isAdmin) {
+      const msg = state.meError
+        ? `Could not verify admin access. Current mode: ${policyModeLabel(state.mode)}.`
+        : `Current mode: ${policyModeLabel(state.mode)}. Only an admin can change terminal mode.`;
+      actions.setText(els.policyReadonly, msg);
+      els.policyReadonly.hidden = false;
+      els.policyControls.hidden = true;
+      els.policySubmit.hidden = true;
+      els.policyCancel.hidden = true;
+      if (state.meError) actions.setErr(els.policyError, state.meError);
+      actions.setModalState(els.modalPolicy, true, els.policyClose);
+      return;
+    }
+    els.policyReadonly.hidden = true;
+    els.policyControls.hidden = false;
+    els.policySubmit.hidden = false;
+    els.policyCancel.hidden = false;
+    els.policyMode.value = Object.prototype.hasOwnProperty.call(POLICY_MODE_LABELS, state.mode) ? state.mode : 'off';
+    if (!els.policyOrigin.value && window.location && typeof window.location.origin === 'string'
+        && window.location.origin.startsWith('https://')) {
+      els.policyOrigin.value = window.location.origin;
+    }
+    syncPolicyOwnerOptions(ctx);
+    syncPolicyFields(ctx);
+    actions.setModalState(els.modalPolicy, true, els.policyMode);
+  }
+
+  async function loadMe(ctx) {
+    const { state, actions } = ctx;
+    state.meLoading = true;
+    try {
+      const data = await actions.fetchJson('/me');
+      if (data && typeof data === 'object' && typeof data.role === 'string') {
+        state.me = data;
+        state.meError = '';
+      } else {
+        state.me = null;
+        state.meError = 'Could not load account permissions.';
+      }
+    } catch (err) {
+      if (err && err.status === 401) {
+        state.unauth = true;
+        state.me = null;
+        state.meError = '';
+      } else {
+        state.me = null;
+        state.meError = err && err.message ? err.message : 'Could not load account permissions.';
+      }
+    } finally {
+      state.meLoading = false;
+    }
+  }
+
+  async function loadPolicyAdmins(ctx) {
+    const { state, actions } = ctx;
+    try {
+      const data = await actions.fetchJson('/users');
+      if (data && typeof data === 'object' && Array.isArray(data.users)) {
+        state.policyAdmins = data.users
+          .filter((u) => u && u.role === 'admin' && u.password && typeof u.user === 'string' && u.user)
+          .map((u) => u.user);
+        state.policyAdminsError = '';
+      } else {
+        state.policyAdmins = [];
+        state.policyAdminsError = 'Could not load admin accounts.';
+      }
+    } catch (err) {
+      if (err && err.status === 401) {
+        state.unauth = true;
+        state.me = null;
+        state.meError = '';
+        state.policyAdmins = [];
+        state.policyAdminsError = '';
+      } else {
+        state.policyAdmins = [];
+        state.policyAdminsError = err && err.message ? err.message : 'Could not load admin accounts.';
+      }
+    }
+  }
+
+  async function openPolicy(ctx) {
+    const { state, actions } = ctx;
+    if (state.unauth || state.policyOpening) return;
+    state.policyOpening = true;
+    try {
+      await loadMe(ctx);
+      if (!state.unauth && state.me && state.me.role === 'admin' && state.me.local) {
+        await loadPolicyAdmins(ctx);
+      } else {
+        state.policyAdmins = [];
+        state.policyAdminsError = '';
+      }
+    } finally {
+      state.policyOpening = false;
+    }
+    if (state.unauth) {
+      actions.showNotice('Log in to change terminal policy.');
+      actions.renderChrome();
+      return;
+    }
+    actions.renderChrome();
+    openPolicyModal(ctx);
+  }
+
+  function validatePolicyPayload(ctx, payload, isLocalUser) {
+    const { els, state, actions } = ctx;
+    if (!payload) {
+      actions.setErr(els.policyError, 'Select a valid terminal mode.');
+      return false;
+    }
+    if (payload.mode === 'local' && isLocalUser) {
+      if (!state.policyAdminsError && state.policyAdmins.length === 0) {
+        actions.setErr(els.policyError, 'No eligible admin account with a password is available for local terminals.');
+        return false;
+      }
+      if (state.policyAdmins.length > 1 && !payload.owner) {
+        actions.setErr(els.policyError, 'Select an admin owner for local terminals.');
+        actions.focusQuiet(els.policyOwner);
+        return false;
+      }
+    }
+    if (payload.mode === 'admin-mfa') {
+      if (!payload.origin) {
+        actions.setErr(els.policyError, 'Enter an exact HTTPS origin URL.');
+        actions.focusQuiet(els.policyOrigin);
+        return false;
+      }
+      if (!payload.code) {
+        actions.setErr(els.policyError, 'Enter a fresh authenticator code.');
+        actions.focusQuiet(els.policyCode);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function handlePolicySubmit(ctx, ev) {
+    ev.preventDefault();
+    const { els, state, actions } = ctx;
+    if (!state.me || state.me.role !== 'admin') return;
+    actions.setErr(els.policyError, '');
+    const isLocalUser = Boolean(state.me && state.me.local);
+    const mode = els.policyMode.value;
+    const owner = (isLocalUser && mode === 'local' && state.policyAdmins.length > 1)
+      ? els.policyOwner.value
+      : '';
+    const payload = buildPolicyPayload(mode, els.policyOrigin.value, els.policyCode.value, owner);
+    if (!validatePolicyPayload(ctx, payload, isLocalUser)) return;
+    els.policySubmit.disabled = true;
+    let res;
+    try {
+      res = await actions.postJson('/api/terms/policy', payload);
+    } catch (err) {
+      actions.setErr(els.policyError, err && err.message ? err.message : 'Could not update terminal policy.');
+      els.policySubmit.disabled = false;
+      return;
+    }
+    els.policyCode.value = '';
+    if (res && res.revoked) actions.resetUnlockedState();
+    await actions.loadTerms();
+    actions.setModalState(els.modalPolicy, false);
+    els.policySubmit.disabled = false;
+  }
+
   function createTermModals(deps) {
     const ctx = {
       els: deps.els,
@@ -188,10 +464,20 @@
     return {
       openUnlockModal: () => openUnlockModal(ctx),
       openNewModal: (openSpec) => openNewModal(ctx, openSpec),
+      loadMe: () => loadMe(ctx),
+      openPolicy: () => openPolicy(ctx),
+      openPolicyModal: () => openPolicyModal(ctx),
+      syncPolicyFields: () => syncPolicyFields(ctx),
+      handlePolicySubmit: (ev) => handlePolicySubmit(ctx, ev),
       syncCliOptions: () => syncCliOptions(ctx),
       updateCliNote: () => updateCliNote(ctx),
     };
   }
 
-  window.DASH_TERM_MODALS = Object.freeze({ createTermModals, buildNewPayload });
+  window.DASH_TERM_MODALS = Object.freeze({
+    collectPolicyEls,
+    buildPolicyPayload,
+    createTermModals,
+    buildNewPayload,
+  });
 })();

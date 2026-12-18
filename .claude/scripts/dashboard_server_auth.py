@@ -669,8 +669,15 @@ def end_session(jar):
     device. Returns the (user, device id) pairs dropped; OSError, with the store unchanged, when the store cannot be
     read or written."""
     s = globals()['SESSIONS'].pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None  # the base part's
+    drop_tickets = globals()['_term_drop_tickets_for_grant']  # the term part's
     if 'pp_term' in jar:
-        globals()['TERM_GRANTS'].pop(sha(jar['pp_term']), None)  # the term part's
+        tk = sha(jar['pp_term'])
+        globals()['TERM_GRANTS'].pop(tk, None)  # the term part's
+        drop_tickets(tk)
+    if 'pp_session' in jar:
+        drop_tickets('sess:' + sha(jar['pp_session']))
+    if 'pp_device' in jar:
+        drop_tickets('dev:' + sha(jar['pp_device']))
     h = sha(jar['pp_device']) if 'pp_device' in jar else None
     now = globals()['time'].time()  # the server's import, as this part runs in its namespace
 

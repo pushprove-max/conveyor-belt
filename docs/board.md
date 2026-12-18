@@ -62,17 +62,34 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 **Terminal** stays hidden when terminal mode is `off` ([Standalone terminals](configuration.md#standalone-terminals)).
 
-### Unlocking and locking
+### Terminal policy
 
-Select **Unlock** to open the **Unlock terminals** modal. Terminals use a separate cookie (`pp_term`) from ordinary
-Board pages. In `local` mode on this machine, enter the owner password (and an authenticator code if enabled). In
-`admin-mfa` mode, sign in as the enrolled admin and enter an authenticator code on the enrolled HTTPS origin.
+Admins can change terminal mode from `/terminal`. Select **Terminal policy** when terminals are disabled, or **Policy**
+in the top bar when terminals are enabled.
 
-An unlock grant expires after 15 minutes of inactivity or 8 hours total. Only your typing and pasted input extend the
-15-minute timer. Polling, window resizes, flow-control acknowledgements, pings and terminal reply frames do not extend
-it. Each WebSocket connection uses a 15-second single-use ticket. Select **Lock** to revoke the grant and close this
-window's tabs right away. Other windows using the same `pp_term` cookie disconnect on their next keystroke or grant
-recheck (up to 5 seconds later).
+- **Off** disables browser terminals, revokes active unlock grants and hides the **Terminal** link on the Board.
+- **Local** allows loopback connections on this machine. When you are not signed in and more than one admin account
+  exists, pick an owner admin before saving.
+- **Remote** (`admin-mfa`) allows remote HTTPS access on an exact origin URL. It requires a signed-in named admin
+  session and a fresh authenticator code before saving.
+
+Saving updates the policy with `POST /api/terms/policy` and refreshes `/terminal` right away, without a reload. Server
+errors appear in the modal. Authenticator codes are never saved to browser storage. Non-admins see a read-only notice
+and cannot edit the policy. You can also set the policy from the command line with `dashboard_server.py terminals`.
+
+### Access and locking
+
+In `local` mode (the default), `/terminal` reuses your normal Board session with no separate terminal password prompt
+and no 15-minute or 8-hour timeout. On this machine, requests that pass normal Board login (or **No login on this
+device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
+Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock.
+
+In `admin-mfa` mode, select **Unlock** to open the **Unlock terminals** modal. Sign in as the enrolled admin and enter
+an authenticator code on the enrolled HTTPS origin. The unlock grant (`pp_term`) stays active for that Board session.
+Select **Lock** to revoke the grant and close this window's tabs right away. Other windows using the same `pp_term`
+cookie disconnect on their next recheck (up to 5 seconds later).
+
+Each WebSocket connection uses a 15-second single-use ticket.
 
 ### Sessions and controls
 
@@ -84,15 +101,21 @@ already runs in another terminal, the page displays a notice with takeover instr
   terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
   to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
-- Pasting text with line breaks opens **Send paste?** with a preview before anything runs.
+- Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
+- `Ctrl`-click (or `Cmd`-click on macOS) opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Links
+  with `javascript:`, `data:` or other schemes are ignored.
+- Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
+  ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
+  tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
   keys and **Paste**.
 - **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
   process and deletes the tmux session.
 - If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
-- Only one window writes to a session at a time. A second window sees **Another window controls this terminal.** and
-  can select **Take control** to disconnect the first window and take ownership.
+- More than one window can attach to and type in the same session at the same time (up to the attachment limit in
+  [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
+  and writable.
 - Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas.
 
 ### Embedded Pulse side pane

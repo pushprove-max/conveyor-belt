@@ -352,9 +352,9 @@ t_doctorbuildcustom() {
     || fail "doctor gave no build-machine line for a record named custom whose main is the checkout $S: $out"
 }
 
-# Issue 3700 (D1). Bug caught: doctor checked tmux or conveyor-term when terminal mode is off (absent policy file or
-# mode "off"), or read terminal mode from host.json instead of the private dashboard-term.json beside the Board auth
-# store, failing installs without tmux.
+# Issue 3700 (D1), updated for #3727. Bug caught: doctor failed without tmux or reported host.json terminal mode
+# when dashboard-term.json is absent (instead of reporting default local on loopback), or ran tmux/conveyor-term checks
+# when dashboard-term.json sets mode "off".
 t_doctortermoff() {
   local X out p notmux; doctor_ro
   p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
@@ -364,8 +364,9 @@ t_doctortermoff() {
     && mv "$T/$CASE/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host.json was not updated"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
     || fail "doctor failed without tmux when terminal policy file is absent: $out"
-  ! grep -qiE 'standalone terminals|conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
-    || fail "doctor ran tmux or conveyor-term checks when terminal policy file is absent: $out"
+  grep -qF "ok: standalone terminals default to local on loopback ($p is absent;" <<<"$out" \
+    && ! grep -qiE 'conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
+    || fail "doctor did not report default local without running tmux/conveyor-term checks when policy file is absent: $out"
   mkdir -p "$(dirname "$p")" && printf '{"mode":"off"}\n' > "$p" || fail "off policy file was not written"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
     || fail "doctor failed without tmux when terminal mode is off: $out"
@@ -465,8 +466,9 @@ t_setupboardpkgs() {
   esac
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin 2>&1) \
     || fail "setup failed to validate BOARD_PKGS with wsproto and h11 present: $out"
-  ! grep -qiE 'standalone terminals|conveyor-term|tmux-256color' <<<"$out" \
-    || fail "setup printed terminal diagnostics when terminal mode is off: $out"
+  grep -q '^ok: standalone terminals default to local on loopback ' <<<"$out" \
+    && ! grep -qiE 'conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
+    || fail "setup did not report default local without running tmux/conveyor-term checks when policy file is absent: $out"
   for pkg in wsproto h11; do
     echo "$pkg" > "$G/nopkg"
     out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --spine no --pin 2>&1) \
