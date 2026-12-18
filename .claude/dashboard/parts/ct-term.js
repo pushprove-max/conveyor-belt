@@ -368,6 +368,12 @@
     return resizeAdapter(state, proposed.cols, proposed.rows);
   }
 
+  function pasteAdapter(state, text) {
+    if (state.disposed || !state.mounted || !state.term || typeof state.term.paste !== 'function') return false;
+    state.term.paste(typeof text === 'string' ? text : String(text));
+    return true;
+  }
+
   function focusAdapter(state) {
     if (state.disposed || !state.term) return;
     const target = state.term.textarea || state.term.element || state.container;
@@ -432,6 +438,7 @@
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
+      paste: (text) => pasteAdapter(state, text),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       pause: () => { state.manualPaused = true; syncPause(state); },

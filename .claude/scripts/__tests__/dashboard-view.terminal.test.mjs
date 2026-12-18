@@ -20,10 +20,13 @@ function makeFakeWsClass(sockets) {
       sockets.push(this);
     }
     send(data) { this.sent.push(data); }
-    close() {
+    close(code = 1000, reason = '') {
       if (this.readyState === 3) return;
       this.readyState = 3;
-      this.dispatchEvent(new Event('close'));
+      const ev = new Event('close');
+      ev.code = code;
+      ev.reason = reason;
+      this.dispatchEvent(ev);
     }
     open() {
       this.readyState = 1;
@@ -45,6 +48,8 @@ function makeFakeTermAdapter(adapters) {
         textarea,
         el: null,
         writes: [],
+        pasteCalls: [],
+        bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
         disposed: false,
@@ -65,6 +70,11 @@ function makeFakeTermAdapter(adapters) {
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
         resize(cols, rows) { return { cols, rows }; },
         fit() { rec.fitCalls += 1; return { cols: 120, rows: 36 }; },
+        paste(text) {
+          rec.pasteCalls.push(text);
+          rec.emitInput(rec.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
+          return true;
+        },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };
@@ -102,6 +112,7 @@ async function bootPage(url, fetchHandler, termAdapter) {
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
+  w.eval(read('terminal-ui.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();
@@ -466,6 +477,344 @@ test('adapter mount failure shows notice, sets Error status, disposes failed ada
     await settle();
     assert.equal(attempt, 2);
     assert.equal(sockets.length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3709, D1): clicking History detached the live WS or failed to fetch/expand/filter scrollback
+// safely, alternate_on notice failed to toggle or auto-open, or Send key failed to emit control bytes as userInput.
+test('History loads and filters scrollback while WS stays open, alternate_on notice toggles, and Send key emits control bytes', async () => {
+  const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-h1', sessionId: 's-1', expiresIn: 15 });
+    }
+    if (url === '/api/terms/s-1/history?lines=2000') {
+      return jsonResp({
+        lines: [
+          '09:18:41 wake Card #179 blocked',
+          '09:19:05 FAIL retry.test.sh timed out',
+          '<img src=x onerror=alert(1)> retry.test.sh',
+        ],
+        historySize: 3,
+        alternateOn: false,
+      });
+    }
+    if (url === '/api/terms/s-1/history?lines=10000') {
+      return jsonResp({
+        lines: [
+          '08:00:00 earlier retry.test.sh line',
+          '09:19:05 FAIL retry.test.sh timed out',
+        ],
+        historySize: 2,
+        alternateOn: true,
+      });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, calls, sockets, adapters, w } = page;
+    const sendkeyMenu = doc.getElementById('sendkey-menu');
+    const sendkeySummary = doc.getElementById('sendkey-summary');
+    assert.equal(sendkeySummary.textContent.trim(), 'Send key ▾');
+
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+
+    // Clicking Send key ▾ while not connected must be blocked by the summary click handler.
+    sendkeySummary.click();
+    assert.equal(sendkeyMenu.open, false);
+
+    sockets[0].open();
+
+    // Open History overlay; WS stays connected and live output still writes underneath.
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.equal(doc.getElementById('history-ov').hidden, false);
+    assert.equal(doc.getElementById('history-title').textContent, 'History · Last 2,000 lines');
+    assert.equal(sockets[0].readyState, 1);
+    sockets[0].receive(new TextEncoder().encode('live chunk').buffer);
+    assert.deepEqual(adapters[0].writes, ['live chunk']);
+
+    // Filter scrollback safely (no HTML injection) and highlight matching substrings.
+    const search = doc.getElementById('history-search');
+    search.value = 'retry.test.sh';
+    search.dispatchEvent(new w.Event('input'));
+    const body = doc.getElementById('history-body');
+    assert.equal(body.querySelectorAll('img').length, 0);
+    assert.equal(body.querySelectorAll('span.hl').length, 2);
+    assert.match(body.textContent, /<img src=x onerror=alert\(1\)>/);
+    assert.doesNotMatch(body.textContent, /Card #179 blocked/);
+
+    // Toggle alternate-screen notice when alternateOn is false.
+    const note = doc.getElementById('history-note');
+    const summary = doc.getElementById('history-note-summary');
+    assert.equal(note.open, false);
+    assert.match(summary.textContent, /Preview alternate-screen notice \(when #\{alternate_on\} is active\)/);
+    summary.click();
+    assert.equal(note.open, true);
+    summary.click();
+    assert.equal(note.open, false);
+
+    // Expand to 10,000 lines with alternateOn: true -> auto-opens notice and keeps search filter.
+    doc.getElementById('btn-history-more').click();
+    await settle();
+    assert.equal(doc.getElementById('history-title').textContent, 'History · Last 10,000 lines');
+    assert.equal(note.open, true);
+    assert.match(body.textContent, /earlier retry\.test\.sh line/);
+    assert.equal(calls.filter((c) => c.url.includes('/history')).length, 2);
+
+    // Back to live closes overlay and focuses adapter.
+    const focusesBefore = adapters[0].focusCalls;
+    findButton(doc, 'Back to live').click();
+    assert.equal(doc.getElementById('history-ov').hidden, true);
+    assert.equal(adapters[0].focusCalls, focusesBefore + 1);
+
+    // Click Send key ▾ summary and click chords -> emits control bytes as userInput and closes menu.
+    const sentBefore = sockets[0].sent.length;
+    sendkeySummary.click();
+    assert.equal(sendkeyMenu.open, true);
+    doc.querySelector('.sendkey-btn[data-key="Ctrl+C"]').click();
+    assert.equal(sendkeyMenu.open, false);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), { type: 'userInput', data: '\x03' });
+
+    sendkeySummary.click();
+    assert.equal(sendkeyMenu.open, true);
+    doc.querySelector('.sendkey-btn[data-key="Ctrl+W"]').click();
+    assert.equal(sendkeyMenu.open, false);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 1]), { type: 'userInput', data: '\x17' });
+
+    sendkeySummary.click();
+    assert.equal(sendkeyMenu.open, true);
+    doc.querySelector('.sendkey-btn[data-key="Esc"]').click();
+    assert.equal(sendkeyMenu.open, false);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 2]), { type: 'userInput', data: '\x1b' });
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3709, E2): expanding History to 10,000 lines committed the count before fetch, so a 502 left
+// "10,000 lines loaded" disabled over an empty body with no retry button.
+test('failed 10,000-line History expansion keeps loaded 2,000 lines and allows retry', async () => {
+  const sessions = [{ id: 's-h2', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
+  let moreCalls = 0;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-h2', sessionId: 's-h2', expiresIn: 15 });
+    }
+    if (url === '/api/terms/s-h2/history?lines=2000') {
+      return jsonResp({ lines: ['kept line one', 'kept line two'], historySize: 2, alternateOn: false });
+    }
+    if (url === '/api/terms/s-h2/history?lines=10000') {
+      moreCalls += 1;
+      if (moreCalls === 1) return jsonResp('tmux-failed', 502);
+      return jsonResp({ lines: ['expanded line 1', 'expanded line 2'], historySize: 2, alternateOn: false });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.equal(doc.getElementById('history-title').textContent, 'History · Last 2,000 lines');
+    assert.match(doc.getElementById('history-body').textContent, /kept line one/);
+
+    const moreBtn = doc.getElementById('btn-history-more');
+    moreBtn.click();
+    await settle();
+    assert.equal(doc.getElementById('history-error').hidden, false);
+    assert.match(doc.getElementById('history-error').textContent, /tmux-failed/);
+    assert.equal(doc.getElementById('history-title').textContent, 'History · Last 2,000 lines');
+    assert.equal(moreBtn.disabled, false);
+    assert.equal(moreBtn.textContent, 'Load 10,000 lines');
+    assert.match(doc.getElementById('history-body').textContent, /kept line one/);
+
+    moreBtn.click();
+    await settle();
+    assert.equal(doc.getElementById('history-error').hidden, true);
+    assert.equal(doc.getElementById('history-title').textContent, 'History · Last 10,000 lines');
+    assert.equal(moreBtn.disabled, true);
+    assert.equal(moreBtn.textContent, '10,000 lines loaded');
+    assert.match(doc.getElementById('history-body').textContent, /expanded line 1/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3709, D2, E1): multiline paste skipped preview and ran immediately, Cancel leaked text over WS,
+// Send paste bypassed adapter.paste() bracketed paste, or single-line paste wrongly triggered the preview dialog.
+test('multiline paste opens preview with line count, Cancel sends nothing, and Send paste transmits text', async () => {
+  const sessions = [{ id: 's-p', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      return jsonResp({ ticket: 'tok-p1', sessionId: 's-p', expiresIn: 15 });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, sockets, adapters, w } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const sentBefore = sockets[0].sent.length;
+    const panes = doc.getElementById('panes');
+
+    const firePaste = (text) => {
+      const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+      ev.clipboardData = { getData: (t) => (t === 'text/plain' ? text : '') };
+      panes.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Single-line paste passes through without opening preview.
+    const single = firePaste('git status');
+    assert.equal(single.defaultPrevented, false);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+
+    // Four-line paste opens preview, marks background inert, and Cancel sends nothing.
+    const multiText = [
+      'git status --short',
+      'conveyor.sh foreman status api',
+      '# Check if #179 lock file is still present',
+      'ls -la .conveyor/',
+    ].join('\n');
+    const multi = firePaste(multiText);
+    assert.equal(multi.defaultPrevented, true);
+    assert.equal(doc.getElementById('modal-paste').hidden, false);
+    assert.equal(doc.getElementById('paste-title').textContent, 'Send 4 lines to Foreman · api?');
+    assert.equal(doc.getElementById('paste-preview').textContent, multiText);
+    assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), true);
+
+    doc.getElementById('paste-cancel').click();
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), false);
+    assert.equal(sockets[0].sent.length, sentBefore);
+
+    // Re-paste and click "Send paste" -> routes through adapter.paste() so bracketed paste wraps the payload.
+    firePaste(multiText);
+    findButton(doc, 'Send paste').click();
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, [multiText]);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
+      type: 'userInput',
+      data: `\x1b[200~${multiText}\x1b[201~`,
+    });
+
+    // When bracketed paste mode is off, adapter.paste() delivers the raw text.
+    adapters[0].bracketedPaste = false;
+    firePaste(multiText);
+    findButton(doc, 'Send paste').click();
+    assert.deepEqual(adapters[0].pasteCalls, [multiText, multiText]);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 1]), { type: 'userInput', data: multiText });
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3709, D3): End session failed to POST /api/terms/kill or close the tab, Disconnect killed
+// the session, or ws close / 409 failed to update ownership/grant state to show Reconnect or Take control.
+test('End modal separates Disconnect from End session, and ws close updates banners for Reconnect or Take control', async () => {
+  const sessions = [{ id: 's-e', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
+  let ticketCalls = 0;
+  let killBody = null;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+    }
+    if (url === '/api/terms/ticket' && opts.method === 'POST') {
+      ticketCalls += 1;
+      const body = JSON.parse(opts.body);
+      if (ticketCalls === 2) {
+        assert.deepEqual(body, { sessionId: 's-e' });
+        return jsonResp({ code: 'already_attached', owner: 'owner' }, 409);
+      }
+      if (ticketCalls === 3) {
+        assert.deepEqual(body, { sessionId: 's-e', takeover: true });
+      }
+      return jsonResp({ ticket: `tok-${ticketCalls}`, sessionId: 's-e', expiresIn: 15 });
+    }
+    if (url === '/api/terms/kill' && opts.method === 'POST') {
+      killBody = JSON.parse(opts.body);
+      return jsonResp({ killed: true, sessionId: 's-e' });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('banner-takeover').hidden, true);
+
+    // End modal -> Disconnect keeps tab open, does not call /api/terms/kill, shows Reconnect.
+    doc.getElementById('btn-sbar-end').click();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-title').textContent, 'End Foreman · api?');
+    doc.getElementById('end-disconnect').click();
+    assert.equal(killBody, null);
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 1);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, true);
+
+    // Reconnect hits 409 already_attached -> shows Take control banner.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('banner-takeover').hidden, false);
+
+    // Take control sends takeover: true and hides banner on ws open.
+    doc.getElementById('btn-take-control').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(doc.getElementById('banner-takeover').hidden, true);
+
+    // Server sends taken_over and closes WS -> end of ws close keeps Take control banner visible.
+    sockets[1].receive(JSON.stringify({ type: 'taken_over' }));
+    sockets[1].close(1000, 'taken over');
+    assert.equal(doc.getElementById('banner-takeover').hidden, false);
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+
+    // Reconnect succeeds, then ws closes with 1008 (grant revoked) -> shows Unlock to reconnect.
+    doc.getElementById('btn-take-control').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    sockets[2].close(1008, 'terminal grant invalid');
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, true);
+    assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, false);
+
+    // End session calls /api/terms/kill, disposes adapter, and closes tab.
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killBody, { sessionId: 's-e' });
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 0);
+    assert.equal(doc.querySelectorAll('#srail-list .sitem').length, 0);
+    assert.equal(adapters[0].disposed, true);
   } finally {
     page.close();
   }

@@ -53,7 +53,11 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
       this.bareFocusCalls = 0;
       this.animationFrameId = undefined;
       this.scrollAnimationFrame = undefined;
-      this.wasmTerm = { readResponse: () => { const r = this.queuedResponse; this.queuedResponse = null; return r; } };
+      this.bracketedPaste = false;
+      this.wasmTerm = {
+        readResponse: () => { const r = this.queuedResponse; this.queuedResponse = null; return r; },
+        hasBracketedPaste: () => this.bracketedPaste,
+      };
       this.onData = (cb) => {
         this.dataListeners.add(cb);
         return { dispose: () => { this.dataSubDisposed = true; this.dataListeners.delete(cb); } };
@@ -99,7 +103,7 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
       if (r) this.emitData(r);
     }
     paste(text) {
-      this.emitData(text);
+      this.emitData(this.wasmTerm.hasBracketedPaste() ? `${ESC}[200~${text}${ESC}[201~` : text);
     }
     resize(cols, rows) {
       this.resizes.push({ cols, rows });
@@ -398,9 +402,21 @@ test('routes terminal replies to onTermReply and keeps keyboard and paste input 
     term.emitData(`${ESC}[A`);
     term.emitData(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
     term.paste(`${ESC}[1;1R`);
-    assert.deepEqual(inputs, ['a', '\r', `${ESC}[A`, `${ESC}[200~${ESC}[1;1R${ESC}[201~`, `${ESC}[1;1R`]);
+    assert.equal(adapter.paste(`${ESC}[1;1R`), true);
+    term.bracketedPaste = true;
+    assert.equal(adapter.paste('line1\nline2'), true);
+    assert.deepEqual(inputs, [
+      'a',
+      '\r',
+      `${ESC}[A`,
+      `${ESC}[200~${ESC}[1;1R${ESC}[201~`,
+      `${ESC}[1;1R`,
+      `${ESC}[1;1R`,
+      `${ESC}[200~line1\nline2${ESC}[201~`,
+    ]);
     assert.equal(replies.length, 8);
     adapter.dispose();
+    assert.equal(adapter.paste('after dispose'), false);
   } finally {
     env.cleanup();
   }

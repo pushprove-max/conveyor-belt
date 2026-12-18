@@ -11,6 +11,7 @@
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <script defer src="/focus.js"></script>
 <script defer src="/parts/ct-term.js"></script>
+<script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
 <body>
@@ -37,6 +38,20 @@
     </nav>
 
     <div class="tbar-right">
+      <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
+      <details class="sendkey hide-phone" id="sendkey-menu">
+        <summary class="tbtn" id="sendkey-summary" aria-disabled="true">Send key ▾</summary>
+        <div class="sendkey-menu" id="sendkey-list">
+          <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+N" disabled>Ctrl+N</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+C" disabled>Ctrl+C</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+D" disabled>Ctrl+D</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+L" disabled>Ctrl+L</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+Z" disabled>Ctrl+Z</button>
+          <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
+        </div>
+      </details>
       <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
     </div>
   </header>
@@ -52,6 +67,17 @@
 
     <main class="panes" id="panes" aria-label="Terminal workspace">
       <div class="tbanner warn" id="term-notice" role="status" hidden></div>
+      <div class="tbanner warn" id="banner-disc" role="status" hidden>
+        <span><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
+        <span class="banner-actions">
+          <button type="button" class="btn btn-primary" id="btn-reconnect">Reconnect</button>
+          <button type="button" class="btn" id="btn-unlock-reconnect" hidden>Unlock to reconnect</button>
+        </span>
+      </div>
+      <div class="tbanner info" id="banner-takeover" role="status" hidden>
+        <span><strong>Another window controls this terminal.</strong> Taking control disconnects the other window.</span>
+        <button type="button" class="btn btn-primary" id="btn-take-control">Take control</button>
+      </div>
       <div class="term-empty" id="term-empty">
         <h1 id="empty-title">Terminals</h1>
         <p id="empty-text">Checking terminal status…</p>
@@ -62,6 +88,25 @@
         </div>
       </div>
       <div class="pane-host" id="pane-host" hidden></div>
+      <section class="history-ov" id="history-ov" aria-label="Terminal history" hidden>
+        <div class="history-head">
+          <div class="history-head-group">
+            <strong id="history-title">History · Last 2,000 lines</strong>
+            <span class="chip chip-info">Plain text · Live terminal stays attached</span>
+          </div>
+          <div class="history-head-group">
+            <input class="history-search" id="history-search" type="search" placeholder="Search history…" aria-label="Search terminal history">
+            <button type="button" class="btn" id="btn-history-more">Load 10,000 lines</button>
+            <button type="button" class="btn btn-primary" id="btn-history-close">Back to live</button>
+          </div>
+        </div>
+        <details class="history-note" id="history-note">
+          <summary class="history-note-summary" id="history-note-summary">Preview alternate-screen notice (when <code>#{alternate_on}</code> is active)</summary>
+          <div class="history-note-body" id="history-note-body">This CLI uses the alternate screen. Use its own history controls to see earlier messages.</div>
+        </details>
+        <p class="err-box history-err" id="history-error" role="alert" hidden></p>
+        <div class="history-body" id="history-body"></div>
+      </section>
     </main>
   </div>
 
@@ -75,6 +120,8 @@
       <span class="hide-phone" id="sbar-dims">—</span>
       <span class="hide-phone">ghostty-vt WASM</span>
       <span id="sbar-lock">Locked</span>
+      <button type="button" class="sbar-act hide-phone" id="btn-sbar-disconnect" hidden>Disconnect</button>
+      <button type="button" class="sbar-act danger" id="btn-sbar-end" hidden>End</button>
     </div>
   </footer>
 </div>
@@ -148,6 +195,50 @@
       <button type="submit" class="btn btn-primary" id="new-submit">Start terminal</button>
     </div>
   </form>
+</div>
+
+<div class="ov-bg" id="modal-end" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="end-title">
+    <div class="mhead">
+      <h2 id="end-title">End session?</h2>
+      <button type="button" class="btn" id="end-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="choice">
+        <strong>Disconnect</strong>
+        <span>Closes this browser link. The session keeps running in tmux.</span>
+        <div class="choice-act">
+          <button type="button" class="btn" id="end-disconnect">Disconnect</button>
+        </div>
+      </div>
+      <div class="choice choice-danger">
+        <strong>End session</strong>
+        <span>Stops the process and removes the tmux session.</span>
+      </div>
+      <p class="err-box" id="end-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="end-cancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="end-confirm">End session</button>
+    </div>
+  </div>
+</div>
+
+<div class="ov-bg" id="modal-paste" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="paste-title">
+    <div class="mhead">
+      <h2 id="paste-title">Send paste?</h2>
+      <button type="button" class="btn" id="paste-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="warn-box">This paste contains line breaks. Lines may run immediately in the shell.</div>
+      <pre class="paste-pre" id="paste-preview"></pre>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="paste-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="paste-submit">Send paste</button>
+    </div>
+  </div>
 </div>
 </body>
 </html>
