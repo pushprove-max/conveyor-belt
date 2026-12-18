@@ -138,7 +138,8 @@ t_opencodestop() {
 t_opencodeguardv2() {
   command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
   ocsetup; echo 'opencode v2.4.1' > "$STUB/oc-version"
-  ocv2stub '[["shell",{"command":"node --max-old-space-size=8192 --test a.test.js"}],["shell",{"command":"rg two"}],["shell",{"command":"cat a.txt"}],["subagent",{"prompt":"x"}],["write",{"path":"package.json","content":"{\"dependencies\": {\"leftpad\": \"1.0.0\"}}"}],["patch",{"patchText":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}]]'
+  local plan=$'## Design\nAppend the second line to a.txt for issue 7.\n## Invariants\nExisting lines of a.txt stay unchanged.\n## Reuse\nReuse the existing a.txt file in the worktree.\n## Tests\nVerify a.txt contains the second line after build.\n'
+  ocv2stub "$(jq -cn --arg plan "$plan" '[["shell",{"command":"node --max-old-space-size=8192 --test a.test.js"}],["shell",{"command":"rg two"}],["shell",{"command":"cat a.txt"}],["subagent",{"prompt":"x"}],["write",{"path":"package.json","content":"{\"dependencies\": {\"leftpad\": \"1.0.0\"}}"}],["patch",{"patchText":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}],["write",{"path":"$PLAN","content":$plan}],["patch",{"patchText":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}]]')"
   out=$(loop run 2>&1) || fail "run exited non-zero: $out" # loop: the session as the engine wires it on 2.x, see above
   g=$(cat "$STUB/oc-guard"); c=$(st 'select(.step == "picked") | .card')
   [ "$(head -n 1 "$STUB/oc-run")" = 'run --standalone --archived --model prov/mod-1 --format json --auto' ] \
@@ -152,6 +153,11 @@ t_opencodeguardv2() {
   grep -qx "refused write: BLOCKED: adding a new dependency ('leftpad' in NEW file $T/$CASE/cards/$c/package.json) requires the owner's explicit approval first." <<<"$g" \
     && grep -qx 'allowed patch: \*\*\* Update File: a.txt' <<<"$g" \
     || fail "write {path: package.json} with a new dependency was not refused as a Write of that file, or the patch of a.txt was refused: $g"
+  # Bug #3687: CONVEYOR_PLAN_REQUIRED=1 blocks edits until $CONVEYOR_BRIEFS/plan holds all four sections; verify
+  # pre-plan patch refusal and plan write allow before the allowed patch of a.txt above.
+  grep -qF 'refused patch: BLOCKED (plan-before-edit): there is no plan yet,' <<<"$g" \
+    && grep -qxF "allowed write: $T/$CASE/cards/$c.briefs/plan" <<<"$g" \
+    || fail "patch {Update File: a.txt} before writing the plan was not refused by plan-before-edit, or write {path: $T/$CASE/cards/$c.briefs/plan} was refused: $g"
 }
 
 # patchcalls() (screen.mjs) as every apply_patch guard reads a patch: OpenCode 2.x applies an update hunk with no `@@`
