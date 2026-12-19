@@ -6,7 +6,7 @@
 
 TERM_SERVICE_NAME=conveyor-term
 TERM_SYSTEMD_UNIT=conveyor-term.service
-# Uses LABEL_PREFIX (com.conveyor.) from dashboard_service.sh (twin of LABEL_PREFIX: a change to one is made to both).
+# Twin of LABEL_PREFIX (com.conveyor.) in dashboard_service.sh: a change to one is made to both.
 TERM_LAUNCHD_LABEL=com.conveyor.term
 
 # CONVEYOR_HOST_OS drives either OS branch in tests (twin of host_os in dashboard.sh: a change to one is made to both).
@@ -292,6 +292,7 @@ term_render_config() {
 # Managed by Conveyor standalone terminal service ($TERM_SERVICE_NAME)
 set-option -s exit-empty off
 set-option -s exit-unattached off
+set-option -gw remain-on-exit on
 set-option -g status off
 set-option -g mouse off
 set-option -g history-limit 10000

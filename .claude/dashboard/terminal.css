@@ -358,6 +358,8 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .sitem:hover { background: var(--chrome-2); }
 .sitem.active { background: var(--chrome-2); border-color: var(--accent); }
 .sitem-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.sitem-top .chip { margin-left: auto; flex-shrink: 0; }
+.sitem-dead { color: var(--chrome-muted); }
 .sitem-sub { font: 11px var(--mono); color: var(--chrome-muted); padding-left: 13px; }
 
 .srail-foot {
@@ -615,6 +617,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .chip-warn { background: var(--warn-bg); color: var(--warn); }
 .chip-bad { background: var(--bad-bg); color: var(--bad); }
 .chip-info { background: var(--info-bg); color: var(--info); }
+.chip-muted { background: var(--chrome-2); color: var(--chrome-muted); border: 1px solid var(--chrome-border); }
 
 /* Modals */
 .ov-bg {
@@ -860,7 +863,6 @@ details.sendkey summary::-webkit-details-marker { display: none; }
     z-index: 30;
     box-shadow: 12px 0 32px rgba(0, 0, 0, .55);
   }
-  .shell-app.rail-collapsed .srail { display: none; }
   .shell-app.rail-sheet-open .srail { display: flex; }
   .shell-app.pulse-sheet .pulse-resizer { display: none; }
   .shell-app.pulse-sheet .pulse-dock {

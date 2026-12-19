@@ -804,11 +804,15 @@ test('external Foreman notice clears on open, tab switch back, and reconnect ins
     { repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null },
   ];
   const created = { id: 's-fm', kind: 'foreman', repo: 'api', cli: 'codex', external: true, label: 'api foreman (codex)' };
+  const sessions = [existing];
   const page = await bootPage('https://localhost:8443/terminal?open=foreman&repo=api', (url, opts) => {
     if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [existing], targets: [], foremen });
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [], foremen });
     }
-    if (url === '/api/terms' && opts.method === 'POST') return jsonResp(created, 201);
+    if (url === '/api/terms' && opts.method === 'POST') {
+      sessions.push(created);
+      return jsonResp(created, 201);
+    }
     if (url === '/api/terms/ticket' && opts.method === 'POST') return jsonResp({ ticket: 'tok-fm' });
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   });
@@ -1623,6 +1627,141 @@ test('Copy attach command copies session attachCommand and falls back to notice 
     await settle();
     assert.match(doc.getElementById('term-notice').textContent, /Clipboard write is unavailable/);
     assert.ok(doc.getElementById('term-notice').textContent.includes(attachCmd));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3742): opening an exited session showed "still running in conveyor-term", left the rail
+// indistinguishable from live sessions, and showed a blank screen instead of the captured exit output.
+test('dead session shows exited badge, exit banner, captured output without WS attach, and End session removes it', async () => {
+  const sessions = [
+    { id: 's-dead', kind: 'foreman', repo: 'api', cli: 'antigravity', label: 'api foreman', dead: true, exitStatus: 1 },
+    { id: 's-live', kind: 'shell-local', repo: 'api', label: 'api shell', dead: false, exitStatus: null },
+  ];
+  let killBody = null;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/s-dead/history?lines=2000' && method === 'GET') {
+        return jsonResp({
+          lines: ['error: missing antigravity login', 'Pane is dead (status 1, Fri Dec 18 19:50:00 2026)'],
+          historySize: 0,
+          alternateOn: false,
+        });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        killBody = JSON.parse(opts.body);
+        return jsonResp({ killed: true, sessionId: 's-dead' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    const deadItem = doc.querySelector('#srail-list .sitem[data-session-id="s-dead"]');
+    const liveItem = doc.querySelector('#srail-list .sitem[data-session-id="s-live"]');
+    assert.ok(deadItem.classList.contains('sitem-dead'));
+    assert.equal(deadItem.querySelector('.chip').textContent, 'exited');
+    assert.ok(deadItem.querySelector('.dot').classList.contains('dot-muted'));
+    assert.equal(liveItem.querySelector('.chip'), null);
+
+    deadItem.click();
+    await settle();
+    await settle();
+
+    // No WebSocket opened for an already-exited pane; captured output is written directly with CRLF line endings.
+    assert.equal(sockets.length, 0);
+    assert.equal(adapters.length, 1);
+    assert.deepEqual(adapters[0].writes, [
+      'error: missing antigravity login\r\nPane is dead (status 1, Fri Dec 18 19:50:00 2026)',
+    ]);
+
+    const banner = doc.getElementById('banner-disc');
+    assert.equal(banner.hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 1\)\./);
+    assert.doesNotMatch(banner.textContent, /still running/);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, true);
+    assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, true);
+    assert.equal(doc.getElementById('btn-banner-end').hidden, false);
+    assert.equal(doc.getElementById('btn-banner-close').hidden, true);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited');
+
+    // End session calls /api/terms/kill and removes the exited session tab.
+    doc.getElementById('btn-banner-end').click();
+    await settle();
+    assert.deepEqual(killBody, { sessionId: 's-dead' });
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-dead"]'), null);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-dead"]'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3742): unexpected WS close on a deleted session (404) or a newly exited session kept
+// showing "Disconnected. The terminal is still running in conveyor-term." with a broken Reconnect button.
+test('unexpected WS close distinguishes ended sessions from newly exited sessions and renders exit output', async () => {
+  let sessions = [
+    { id: 's-vanish', kind: 'shell-local', repo: 'api', label: 'vanish', dead: false, exitStatus: null },
+    { id: 's-exit', kind: 'shell-local', repo: 'api', label: 'exiting', dead: false, exitStatus: null },
+  ];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-ws' });
+      }
+      if (url === '/api/terms/s-exit/history?lines=2000' && method === 'GET') {
+        return jsonResp({ lines: ['finished cleanly'], historySize: 0, alternateOn: false });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        throw new Error('Close on ended session must not call /api/terms/kill');
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    // Case 1: session vanishes externally before WS closes -> Session ended. + Close button.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vanish"]').click();
+    await settle();
+    await settle();
+    sessions = [sessions[1]];
+    sockets[0].close(1006, 'gone');
+    await settle();
+    await settle();
+
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session ended\./);
+    assert.doesNotMatch(doc.getElementById('banner-disc').textContent, /still running/);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, true);
+    assert.equal(doc.getElementById('btn-banner-end').hidden, true);
+    assert.equal(doc.getElementById('btn-banner-close').hidden, false);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Ended');
+
+    doc.getElementById('btn-banner-close').click();
+    await settle();
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-vanish"]'), null);
+
+    // Case 2: session exits with code 0 as WS closes -> Session exited (exit 0). + captured output.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-exit"]').click();
+    await settle();
+    await settle();
+    sessions = [{ id: 's-exit', kind: 'shell-local', repo: 'api', label: 'exiting', dead: true, exitStatus: 0 }];
+    sockets[1].close(1006, 'closed');
+    await settle();
+    await settle();
+
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 0\)\./);
+    assert.equal(doc.getElementById('btn-banner-end').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, true);
+    assert.deepEqual(adapters[1].writes, ['finished cleanly']);
   } finally {
     page.close();
   }

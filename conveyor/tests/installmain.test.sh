@@ -98,3 +98,78 @@ t_leaninstallnew() {
   [ "$(jq -cS . "$p2/settings.json" 2>&1)" = '{"env":{"CLAUDE_CODE_ENABLE_AWAY_SUMMARY":"0","CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"},"skillListingMaxDescChars":400}' ] \
     || fail "install $B ran the running engine's old lean.sh instead of the newly installed commit's lean.sh: $(cat "$p2/settings.json" 2>&1); $(cat "$T/$CASE/out")"
 }
+
+# Issue 3739. Bug caught: board() and boardrenew() skipped refreshing missing BOARD_PKGS into board-venv on updates,
+# ran pip redundantly when all packages already imported, never installed/refreshed conveyor-term when terminal mode is
+# not off, failed the Board restart when tmux was missing, or installed conveyor-term when mode was "off".
+t_boardvenvterm() {
+  local d=$T/$CASE b=$T/$CASE/bin repo
+  setup '[]'; repo=$R; coderepo
+  mkdir -p "$b" "$d/rulings" "$d/run" "$d/data/conveyor/board-venv/bin" "$d/dash"
+  bash "$D/conveyor/conveyor.sh" install "$B" > "$d/inst.out" 2>&1 || fail "install $B failed: $(cat "$d/inst.out")"
+  jq --arg c "$B" '.plugin.commit = $c' "$repo/.conveyor/project.json" > "$d/p" && mv "$d/p" "$repo/.conveyor/project.json" || fail "pack update failed"
+  # stub: board-venv python3 tracks pip runs, clears $d/nopkg on pip unless $d/keepnopkg exists.
+  cat > "$d/data/conveyor/board-venv/bin/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "-m pip" ]; then
+  echo "\$*" >> "$d/pip"
+  [ -e "$d/keepnopkg" ] || rm -f "$d/nopkg"
+  exit 0
+fi
+[ ! -s "$d/nopkg" ] || [ "\$*" != "-c import \$(cat "$d/nopkg")" ]
+EOF
+  # stub: tmux 3.6 with -N support, systemctl, launchctl, and python3 for venv recreation fallback.
+  cat > "$b/tmux" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" != -V ] || { echo 'tmux 3.6'; exit 0; }
+case "${1:-}:${2:-}:${3:-}" in
+  -N:-S:/dev/null/conveyor-term-probe|-D:-S:/dev/null/conveyor-term-probe)
+    printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2; exit 1 ;;
+esac
+exit 0
+EOF
+  printf '#!/bin/sh\necho "systemctl $*" >> "%s/svc"\ncase "$*" in *"is-active"*) exit 1;; esac\n' "$d" > "$b/systemctl"
+  printf '#!/bin/sh\necho "launchctl $*" >> "%s/svc"\ncase "$*" in "print "*) exit 1;; esac\n' "$d" > "$b/launchctl"
+  chmod +x "$d/data/conveyor/board-venv/bin/python3" "$b/tmux" "$b/systemctl" "$b/launchctl"
+  # 1. boardvenv_sync skips pip when all packages import, installs when wsproto fails import, fails if still missing.
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  R=$repo CONVEYOR_MAIN=$repo CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json CONVEYOR_DASHBOARD_DIR=$d/dash \
+    CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' XDG_RUNTIME_DIR=$d/run XDG_CONFIG_HOME=$d/config \
+    XDG_DATA_HOME=$d/data PATH=$b:$PATH fx_in '
+    . "$HERE/lib/install.sh" || exit 9
+    req=$VERSIONS/'"$B"'/.claude/scripts/requirements.txt
+    boardvenv_sync "$req" || exit 11
+    [ ! -s "'"$d"'/pip" ] || exit 12
+    echo wsproto > "'"$d"'/nopkg"
+    boardvenv_sync "$req" || exit 13
+    [ -s "'"$d"'/pip" ] || exit 14
+    echo wsproto > "'"$d"'/nopkg" && : > "'"$d"'/keepnopkg"
+    ! boardvenv_sync "$req" > "'"$d"'/still.out" 2>&1 || exit 15
+    rm -f "'"$d"'/nopkg" "'"$d"'/keepnopkg" "'"$d"'/pip" "'"$d"'/svc"
+    # 2. board() refreshes missing wsproto from the installed commit and installs conveyor-term under default local mode.
+    echo wsproto > "'"$d"'/nopkg"
+    CALLED=$MAIN board > "'"$d"'/b1.out" 2>&1 || exit 16
+    [ -s "'"$d"'/pip" ] || exit 19
+    cp -f "'"$d"'/svc" "'"$d"'/svc1" 2>/dev/null || exit 20
+    # 3. board() skips conveyor-term install and warning when mode is off.
+    rm -f "'"$d"'/svc"
+    printf "{\"mode\":\"off\"}\n" > "'"$d"'/rulings/dashboard-term.json"
+    CALLED=$MAIN board > "'"$d"'/b2.out" 2>&1 || exit 17
+    ! grep -q "conveyor-term" "'"$d"'/svc" 2>/dev/null || exit 21
+    # 4. board() succeeds with a non-fatal warning when mode is local and tmux is missing.
+    rm -f "'"$d"'/svc" "'"$d"'/rulings/dashboard-term.json"
+    CONVEYOR_TERM_TMUX_BIN=/nonexistent/tmux CALLED=$MAIN board > "'"$d"'/b3.out" 2>&1 || exit 18
+  '
+  [ "$RC" = 0 ] || fail "t_boardvenvterm failed (exit $RC): $(cat "$d/run.out" "$d/still.out" "$d/b1.out" "$d/b2.out" "$d/b3.out" 2>/dev/null)"
+  grep -qF 'lacks wsproto after filling' "$d/still.out" || fail "boardvenv_sync did not report still-missing wsproto: $(cat "$d/still.out")"
+  grep -qF 'ensured the conveyor-term service' "$d/b1.out" \
+    && grep -qF "$B/.claude/scripts/requirements.txt" "$d/pip" \
+    && grep -qF 'conveyor-term.service' "$d/svc1" \
+    || fail "board() did not refresh board-venv and install conveyor-term under default local mode: $(cat "$d/b1.out" "$d/pip" "$d/svc1" 2>/dev/null)"
+  ! grep -qiE 'conveyor-term|tmux' "$d/b2.out" || fail "board() touched conveyor-term or warned when mode is off: $(cat "$d/b2.out")"
+  grep -qF 'warning: conveyor-term was not installed' "$d/b3.out" \
+    && grep -qF '/conveyor-belt:setup' "$d/b3.out" \
+    && grep -qF 'brew install tmux' "$d/b3.out" \
+    && grep -qF 'sudo apt install tmux' "$d/b3.out" \
+    || fail "board() did not warn clearly when tmux is missing: $(cat "$d/b3.out")"
+}

@@ -111,23 +111,36 @@ def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, ext
 
 
 def _term_capture_history_with(run_fn, tmux_sid, line_count, check_rc_fn):
-    """Shared #{history_size}/#{alternate_on} metadata check and plain-text capture-pane (omitting -e)."""
+    """Shared #{history_size}/#{alternate_on}/#{pane_dead} metadata check and plain-text capture-pane (omitting -e)."""
     refuse = globals()['_term_refuse']
     target = f'={tmux_sid}:'
     meta = run_fn(
         'has-session', '-t', f'={tmux_sid}', ';',
-        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}',
+        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}\t#{pane_dead}',
     )
     check_rc_fn(meta, 'could not read terminal history metadata')
     parts = meta.stdout.strip().split('\t')
-    if len(parts) != 2 or not parts[0].isdigit() or parts[1] not in ('0', '1'):
+    if len(parts) != 3 or not parts[0].isdigit() or parts[1] not in ('0', '1') or parts[2] not in ('0', '1'):
         raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
-    history_size, alternate_on = int(parts[0]), parts[1] == '1'
-    if history_size == 0:
+    history_size, alternate_on, pane_dead = int(parts[0]), parts[1] == '1', parts[2] == '1'
+    if not pane_dead and history_size == 0:
         return {'lines': [], 'historySize': 0, 'alternateOn': alternate_on}
-    cap = run_fn('capture-pane', '-p', '-S', f'-{line_count}', '-E', '-1', '-t', target)
+    cap_args = ['capture-pane', '-p', '-S', f'-{line_count}']
+    if not pane_dead:
+        cap_args.extend(['-E', '-1'])
+    cap_args.extend(['-t', target])
+    cap = run_fn(*cap_args)
     check_rc_fn(cap, 'could not capture terminal history')
     lines = cap.stdout.removesuffix('\n').split('\n') if cap.stdout else []
+    if pane_dead:
+        if lines and lines[-1].startswith('Pane is dead ('):
+            status_line = lines.pop()
+            while lines and lines[-1] == '':
+                lines.pop()
+            lines.append(status_line)
+        else:
+            while lines and lines[-1] == '':
+                lines.pop()
     return {'lines': lines, 'historySize': history_size, 'alternateOn': alternate_on}
 
 

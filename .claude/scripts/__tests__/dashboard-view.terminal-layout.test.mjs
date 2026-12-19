@@ -54,6 +54,10 @@ test('Split mounts two independent adapters side by side, refits both on resize,
     assert.equal(splitBtn.getAttribute('aria-pressed'), 'false');
 
     // Open first session, then toggle Split -> mounts second adapter side by side and hides rail via .split-mode.
+    // Bug it catches (self-heal): session rail sub line printed raw session.kind instead of CLI label.
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sub').textContent, 'Claude Code');
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"] .sitem-sub').textContent, 'Codex');
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-3"] .sitem-sub').textContent, 'Login shell');
     doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
     await settle();
     await settle();

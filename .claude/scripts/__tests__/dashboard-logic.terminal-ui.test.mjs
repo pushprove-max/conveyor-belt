@@ -91,6 +91,13 @@ test('bannerKindForStatus and formatHistoryTitle match lock state and line limit
     showUnlock: true,
   });
   assert.equal(ui.bannerKindForStatus('connected', true), null);
+  assert.deepEqual(ui.bannerKindForStatus('exited', true, 1), { kind: 'exited', exitStatus: 1 });
+  assert.deepEqual(ui.bannerKindForStatus('exited', true, 0), { kind: 'exited', exitStatus: 0 });
+  assert.deepEqual(ui.bannerKindForStatus('exited', true, null), { kind: 'exited', exitStatus: null });
+  assert.deepEqual(ui.bannerKindForStatus('ended', true), { kind: 'ended' });
+  assert.equal(ui.exitedBannerText(1), 'Session exited (exit 1).');
+  assert.equal(ui.exitedBannerText(0), 'Session exited (exit 0).');
+  assert.equal(ui.exitedBannerText(null), 'Session exited.');
   assert.equal(ui.formatHistoryTitle(2000), 'History · Last 2,000 lines');
   assert.equal(ui.formatHistoryTitle(10000), 'History · Last 10,000 lines');
 });

@@ -116,8 +116,11 @@
       sendkeySummary: byId('sendkey-summary'),
       sendkeyList: byId('sendkey-list'),
       bannerDisc: byId('banner-disc'),
+      bannerDiscText: byId('banner-disc-text'),
       btnReconnect: byId('btn-reconnect'),
       btnUnlockReconnect: byId('btn-unlock-reconnect'),
+      btnBannerEnd: byId('btn-banner-end'),
+      btnBannerClose: byId('btn-banner-close'),
       historyOv: byId('history-ov'),
       historyTitle: byId('history-title'),
       historySearch: byId('history-search'),
@@ -183,9 +186,19 @@
     return `History · Last ${n.toLocaleString('en-US')} lines`;
   }
 
-  function bannerKindForStatus(status, unlocked) {
+  function exitedBannerText(exitStatus) {
+    return Number.isInteger(exitStatus) ? `Session exited (exit ${exitStatus}).` : 'Session exited.';
+  }
+
+  function bannerKindForStatus(status, unlocked, exitStatus) {
     if (status === 'disconnected') {
       return { kind: 'disconnected', showReconnect: Boolean(unlocked), showUnlock: !unlocked };
+    }
+    if (status === 'exited') {
+      return { kind: 'exited', exitStatus: Number.isInteger(exitStatus) ? exitStatus : null };
+    }
+    if (status === 'ended') {
+      return { kind: 'ended' };
     }
     return null;
   }
@@ -239,21 +252,53 @@
   }
 
   function isPulseSheetOpen(ctx) {
-    return Boolean(ctx.actions.isPulseSheetOpen && ctx.actions.isPulseSheetOpen());
+    return ctx.actions.isPulseSheetOpen();
   }
 
   function isInputBlocked(ctx) {
     return Boolean(ctx.state.openModal) || ctx.ui.historyOpen || isPulseSheetOpen(ctx);
   }
 
+  function effectiveBannerInfo(state, session, entry) {
+    if (!entry) return null;
+    if (entry.status === 'ended') return bannerKindForStatus('ended', state.unlocked);
+    if (entry.status === 'exited' || (session && session.dead)) {
+      return bannerKindForStatus('exited', state.unlocked, session ? session.exitStatus : null);
+    }
+    return bannerKindForStatus(entry.status, state.unlocked);
+  }
+
+  function fillBannerDiscText(el, info) {
+    el.textContent = '';
+    const strong = document.createElement('strong');
+    if (info.kind === 'exited') {
+      strong.textContent = exitedBannerText(info.exitStatus);
+      el.append(strong, document.createTextNode(' Output is shown below.'));
+      return;
+    }
+    const code = document.createElement('code');
+    code.textContent = 'conveyor-term';
+    if (info.kind === 'ended') {
+      strong.textContent = 'Session ended.';
+      el.append(strong, document.createTextNode(' This session is no longer in '), code, document.createTextNode('.'));
+      return;
+    }
+    strong.textContent = 'Disconnected.';
+    el.append(strong, document.createTextNode(' The terminal is still running in '), code, document.createTextNode('.'));
+  }
+
   function syncBanners(ctx) {
     const entry = activeEntryOf(ctx.state);
-    const info = entry ? bannerKindForStatus(entry.status, ctx.state.unlocked) : null;
-    ctx.els.bannerDisc.hidden = !(info && info.kind === 'disconnected');
-    if (info && info.kind === 'disconnected') {
-      ctx.els.btnReconnect.hidden = !info.showReconnect;
-      ctx.els.btnUnlockReconnect.hidden = !info.showUnlock;
-    }
+    const session = activeSessionOf(ctx.state);
+    const info = effectiveBannerInfo(ctx.state, session, entry);
+    ctx.els.bannerDisc.hidden = !info;
+    if (!info) return;
+    ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : 'tbanner warn';
+    fillBannerDiscText(ctx.els.bannerDiscText, info);
+    ctx.els.btnReconnect.hidden = !(info.kind === 'disconnected' && info.showReconnect);
+    ctx.els.btnUnlockReconnect.hidden = !(info.kind === 'disconnected' && info.showUnlock);
+    ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
+    ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
   }
 
   function setCtrlArmed(ctx, on) {
@@ -387,7 +432,7 @@
     if (isInputBlocked(ctx)) return;
     const entry = activeEntryOf(state);
     const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(entry) || !entry.adapter || typeof entry.adapter.paste !== 'function') return;
+    if (!session || !isEntryConnected(entry) || !entry.adapter) return;
     const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
       ? ev.clipboardData.getData('text/plain')
       : '';
@@ -420,7 +465,7 @@
     const session = activeSessionOf(state);
     if (!session || !isEntryConnected(liveEntry)) return;
     if (typeof raw !== 'string' || !raw) return;
-    if (liveEntry.adapter && typeof liveEntry.adapter.paste === 'function') {
+    if (liveEntry.adapter) {
       liveEntry.adapter.paste(raw);
     }
   }
@@ -428,7 +473,6 @@
   function handleTouchKeyClick(ctx, ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
     if (!btn || btn.disabled) return;
-    if (ctx.state.openModal || isPulseSheetOpen(ctx)) return;
     const id = btn.dataset.touchKey;
     const entry = activeEntryOf(ctx.state);
     if (!isEntryConnected(entry)) return;
@@ -584,6 +628,89 @@
     actions.showNotice('Copied attach command. Run it in a native terminal to share this session.');
   }
 
+  async function loadExitOutput(ctx, entry) {
+    if (!entry || entry.disposed || entry.exitOutputLoaded || entry.hasOutput || !entry.adapter) return;
+    entry.exitOutputLoaded = true;
+    let data;
+    try {
+      data = await ctx.actions.fetchJson(
+        `/api/terms/${encodeURIComponent(entry.id)}/history?lines=${HISTORY_DEFAULT_LINES}`,
+      );
+    } catch (err) {
+      if (entry.disposed) return;
+      entry.exitOutputLoaded = false;
+      ctx.actions.showNotice(err && err.message ? err.message : 'Could not load exited session output.');
+      return;
+    }
+    if (entry.disposed || ctx.state.tabs.get(entry.id) !== entry || !entry.adapter) return;
+    const lines = Array.isArray(data && data.lines) ? data.lines : [];
+    if (lines.length === 0) return;
+    const bytes = new window.TextEncoder().encode(lines.join('\r\n'));
+    entry.hasOutput = true;
+    entry.adapter.write(bytes);
+  }
+
+  async function openExitedSession(ctx, entry) {
+    if (entry.ws) {
+      const ws = entry.ws;
+      entry.ws = null;
+      try { ws.close(); } catch { /* closing */ }
+    }
+    entry.status = 'exited';
+    ctx.actions.renderChrome();
+    await loadExitOutput(ctx, entry);
+  }
+
+  async function reconcileClosedSession(ctx, entry) {
+    const { state, actions } = ctx;
+    if (!state.unlocked || entry.disposed || state.tabs.get(entry.id) !== entry) return;
+    let data;
+    try {
+      data = await actions.fetchJson('/api/terms');
+    } catch {
+      return;
+    }
+    if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
+    if (!data || !Array.isArray(data.sessions)) return;
+    actions.applyCapability(data);
+    if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
+    const session = state.sessions.find((s) => s.id === entry.id);
+    if (!session) {
+      entry.status = 'ended';
+      actions.renderChrome();
+      return;
+    }
+    if (session.dead) {
+      await openExitedSession(ctx, entry);
+      return;
+    }
+    actions.renderChrome();
+  }
+
+  async function handleBannerEnd(ctx) {
+    const { els, state, actions } = ctx;
+    const entry = activeEntryOf(state);
+    if (!entry) return;
+    const sid = entry.id;
+    els.btnBannerEnd.disabled = true;
+    try {
+      await actions.postJson('/api/terms/kill', { sessionId: sid });
+    } catch (err) {
+      els.btnBannerEnd.disabled = false;
+      if (err && err.status === 404) {
+        entry.status = 'ended';
+        closeHistory(ctx, false);
+        actions.renderChrome();
+        return;
+      }
+      actions.showNotice(err && err.message ? err.message : 'Could not end terminal session.');
+      return;
+    }
+    els.btnBannerEnd.disabled = false;
+    closeHistory(ctx, false);
+    actions.removeSession(sid);
+  }
+
   function wireLifecycleEvents(ctx) {
     const { els, state, actions } = ctx;
     els.btnSbarAttach.addEventListener('click', () => handleCopyAttach(ctx));
@@ -601,6 +728,13 @@
       if (entry) actions.connectSession(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
+    els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
+    els.btnBannerClose.addEventListener('click', () => {
+      const entry = activeEntryOf(state);
+      if (!entry) return;
+      closeHistory(ctx, false);
+      actions.removeSession(entry.id);
+    });
   }
 
   function createTermUi(deps) {
@@ -632,6 +766,8 @@
       resetCtrl: () => setCtrlArmed(ctx, false),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
+      openExitedSession: (entry) => openExitedSession(ctx, entry),
+      reconcileClosedSession: (entry) => reconcileClosedSession(ctx, entry),
     };
   }
 
@@ -654,6 +790,7 @@
     splitPasteLines,
     filterHistoryLines,
     formatHistoryTitle,
+    exitedBannerText,
     bannerKindForStatus,
     endHeading,
     createTermUi,

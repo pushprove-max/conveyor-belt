@@ -287,10 +287,21 @@ def _real(p):
     return os.path.realpath(p) if p and os.path.isdir(p) and os.access(p, os.X_OK) else p
 
 
+def _remote_record_ok(own, repo):
+    """Whether a remote-SSH host record matched by repo name may stand for this local checkout."""
+    if not (host_ssh() and repo and own["repo"] == repo and not os.path.lexists(os.path.join(own["main"], ".git"))):
+        return False
+    local = repo_slug(CONVEYOR_MAIN)
+    remote = host_slug(own["main"]) if local else None
+    return not (local and remote and local != remote)
+
+
 def mine(quiet=False, own_only=False, *, require_record=False):
     """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; with own_only, this
     checkout's own record alone, never its group (lib.sh mine own). None, with the reason on stderr, when the records
-    or foreman.groups are not understood. Launch requires a host record for this exact checkout."""
+    or foreman.groups are not understood. With require_record, launch requires a host record for this exact checkout,
+    or on a remote-SSH setup, the record matching its repository whose main is not a local checkout here and does not
+    disagree on remote slug."""
     recs = records(quiet, require_record=require_record)
     if recs is None:
         return None
@@ -314,7 +325,7 @@ def mine(quiet=False, own_only=False, *, require_record=False):
         return None
     own = next((r for r in rs if r["main"] == CONVEYOR_MAIN or r["real"] == real), None) \
         or next((r for r in rs if n and r["repo"] == n), None)
-    if require_record and (own is None or own["real"] != real):
+    if require_record and (own is None or (own["real"] != real and not _remote_record_ok(own, n))):
         return []
     if own is None:
         return [(CONVEYOR_MAIN.split("/")[-1], CONVEYOR_MAIN)]

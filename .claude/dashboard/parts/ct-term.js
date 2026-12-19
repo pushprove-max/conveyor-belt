@@ -143,9 +143,7 @@
             range: link.range,
             activate(ev) {
               if (!ev || !(ev.ctrlKey || ev.metaKey)) return;
-              if (win && typeof win.open === 'function') {
-                win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
-              }
+              win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
             },
           });
         }
@@ -602,7 +600,7 @@
 
   function pasteAdapter(state, text) {
     if (state.disposed || !state.mounted || !state.term || typeof state.term.paste !== 'function') return false;
-    state.term.paste(typeof text === 'string' ? text : String(text));
+    state.term.paste(text);
     return true;
   }
 

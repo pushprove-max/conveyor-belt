@@ -90,7 +90,6 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
       };
       this.linkDetector = {
         providers: [new OSC8LinkProvider(this), new UrlRegexProvider(this)],
-        registerProvider(provider) { this.providers.push(provider); },
         dispose() {
           this.disposed = true;
           for (const p of this.providers) p.dispose();
@@ -98,10 +97,6 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
         },
       };
       this.startRenderLoop();
-    }
-    registerLinkProvider(provider) {
-      if (!this.linkDetector) throw new Error('Terminal must be opened before registering link providers');
-      this.linkDetector.registerProvider(provider);
     }
     startRenderLoop() {
       this.renderStarts += 1;

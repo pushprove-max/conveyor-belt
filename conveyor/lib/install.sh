@@ -626,6 +626,50 @@ UNIT
   boardrenew || :
   return $ck
 }
+# Validates each package in BOARD_PKGS imports cleanly from the Board's virtualenv after filling from <req>.
+boardpkgs_ok() { # [requirements.txt]
+  local req=${1:-$BOARD_REQ} p
+  for p in $BOARD_PKGS; do
+    "$BOARD_VENV/bin/python3" -c "import $p" 2>/dev/null \
+      || { echo "conveyor: the Board's virtualenv $BOARD_VENV lacks $p after filling from $req" >&2; return 1; }
+  done
+}
+# Ensures the Board's virtualenv exists with pip and every package in BOARD_PKGS, filling from <req> with hashes
+# verified. Pass "force" (as setup() does) to run pip even when every package in BOARD_PKGS already imports.
+boardvenv_sync() { # <requirements.txt> [force]
+  local req=${1:-$BOARD_REQ} force=${2:-}
+  if [ "$force" != force ] && [ -x "$BOARD_VENV/bin/python3" ] && boardpkgs_ok "$req" >/dev/null 2>&1; then
+    return 0
+  fi
+  [ -f "$req" ] || { echo "conveyor: the Board's requirements file $req is missing" >&2; return 1; }
+  # A virtualenv with no pip is what python3 -m venv leaves when ensurepip fails (no python3-venv): it is made again.
+  { "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null || python3 -m venv --clear "$BOARD_VENV"; } \
+    && "$BOARD_VENV/bin/python3" -m pip install -q --require-hashes -r "$req" \
+    || { echo "conveyor: the Board's virtualenv $BOARD_VENV could not be filled from $req" >&2; return 1; }
+  boardpkgs_ok "$req" || return 1
+}
+# Ensures the conveyor-term user service is installed and up to date when terminal mode is not off and tmux passes
+# probe. Warns without failing when tmux 3.2+ is missing or service install fails, so Board restarts and setup finish.
+termservice_ensure() { # <scripts-dir>
+  local scripts=${1:-} svc mode rc=0 f out
+  [ -n "$scripts" ] && svc=$scripts/dashboard_term_service.sh
+  [ -n "${svc:-}" ] && [ -f "$svc" ] || return 0
+  declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh" || return 0
+  f=$(termpolicy) || return 0
+  mode=$(termmode "$f") || rc=$?
+  if [ "$rc" != 0 ] || [ "$mode" = off ]; then
+    return 0
+  fi
+  if ! out=$(bash "$svc" probe 2>&1); then
+    echo "warning: conveyor-term was not installed because tmux 3.2 or newer is missing or incompatible${out:+ (${out//$'\n'/; })}; fix: run /conveyor-belt:setup, or install tmux (brew install tmux, or sudo apt install tmux)" >&2
+    return 0
+  fi
+  if ! out=$(bash "$svc" install </dev/null 2>&1); then
+    echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $svc install" >&2
+    return 0
+  fi
+  echo "conveyor: ensured the conveyor-term service from $svc"
+}
 # `conveyor.sh board`, in a project's checkout: the Board installed as this user's service (dashboard.sh --install),
 # reading this project, from the install of the commit the project runs (its pin, or the commit it took of the
 # releases or main it follows), not from a clone of its own. It asks for no password, so an agent can run it: "No login
@@ -648,7 +692,7 @@ board() { # [password file]
   s=$VERSIONS/$pin/.claude/scripts
   installed "$pin" ro && [ -f "$s/dashboard.sh" ] \
     || { echo "conveyor: the pack of $repo names Conveyor commit ${pin:-(none)}, which is not installed and verified with a Board: run /conveyor-belt:setup" >&2; return 1; }
-  [ -x "$BOARD_VENV/bin/python3" ] || { echo "conveyor: the Board's virtualenv $BOARD_VENV is not there: run /conveyor-belt:setup" >&2; return 1; }
+  boardvenv_sync "$s/requirements.txt" || return 1
   if [ -n "$pw" ] && ! CONVEYOR_MAIN=$repo "$BOARD_VENV/bin/python3" "$s/dashboard_server.py" can-open >/dev/null 2>&1; then
     # An `admin` added on the account page whose setup link was never used is a user with no password: add-user
     # refuses it as already a user, so it gets the password, and the admin role, in place.
@@ -662,6 +706,7 @@ board() { # [password file]
   CONVEYOR_MAIN=$repo "$BASH" "$s/dashboard.sh" --install </dev/null || return 1
   if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=$HOME/.config/systemd/user/dashboard.service; fi
   grep -qxF "$f" "$USES" 2>/dev/null || echo "$f" >> "$USES" || return 1
+  termservice_ensure "$s" || :
   echo "conveyor: the Board runs from $s for $repo, at $(boardurl)"
 }
 # The Board's login store, where dashboard_server.py reads it.

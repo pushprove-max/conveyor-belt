@@ -141,10 +141,8 @@
     }
     const hasHostTarget = state.targets.some((t) => t && t.kind === 'shell-host');
     const allowHost = hasHostTarget && state.newKind !== 'lane-fast' && !isResearch;
-    if (els.newCliHost) {
-      els.newCliHost.hidden = !allowHost;
-      els.newCliHost.disabled = !allowHost;
-    }
+    els.newCliHost.hidden = !allowHost;
+    els.newCliHost.disabled = !allowHost;
     if (isResearch && configured) {
       els.newCli.value = configured;
     } else if (isResearch && (els.newCli.value === 'shell-local' || els.newCli.value === 'shell-host')) {
@@ -238,7 +236,7 @@
     fillNewProjectSelect(ctx, openSpec);
     syncCliOptions(ctx);
     const mapped = mappedOpenCli(rawKind);
-    const allowHost = Boolean(els.newCliHost && !els.newCliHost.disabled);
+    const allowHost = !els.newCliHost.disabled;
     if (mapped && state.newKind !== 'lane-research' && (mapped !== 'shell-host' || allowHost)) {
       els.newCli.value = mapped;
     }

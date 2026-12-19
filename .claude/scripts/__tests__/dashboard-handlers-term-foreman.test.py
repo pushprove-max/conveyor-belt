@@ -457,6 +457,65 @@ class TerminalForemanLauncher(unittest.TestCase):
         self.assertIn('foreman --cli codex', to_line)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_to['id']}, jar).status, 200)
 
+    def test_dead_foreman_session_does_not_hide_external_foreman(self):
+        # Bug (E1): with remain-on-exit on, a dead Foreman pane stayed in conveyor-term and caused
+        # term_foreman_statuses() and term_foreman_external() to report managed: true / external: false.
+        _, sock, _ = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'dead-fm-api'), 'git@github.com:org/dead-fm-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'dead-fm-api', 'main': api}],
+        }))
+        fd = os.path.join(api, 'conveyor', 'state', 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+
+        def tmux_ok(*args, timeout=None):
+            res = subprocess.run([REAL_TMUX, '-N', '-S', sock, *args], env=env, capture_output=True, text=True,
+                                 check=False, timeout=timeout)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res
+
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        tmux_ok('set-option', '-gw', 'remain-on-exit', 'on')
+        r_old = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'dead-fm-api', 'cli': 'claude'}, jar)
+        self.assertEqual(r_old.status, 201)
+        old_id = r_old.json()['id']
+        tmux_ok('wait-for', '-L', 'dead-fm')
+        tmux_ok('set-hook', '-t', f'={old_id}:', 'pane-died', 'wait-for -U dead-fm')
+        tmux_ok('respawn-pane', '-k', '-t', f'={old_id}:', 'false')
+        tmux_ok('wait-for', '-L', 'dead-fm', timeout=5)
+        tmux_ok('wait-for', '-U', 'dead-fm')
+        tmux_ok('set-hook', '-u', '-t', f'={old_id}:', 'pane-died')
+
+        sid = 'fm-codex-' + 'b' * 32
+        dh.write(os.path.join(fd, 'session'), f'{sid} 2026-12-18T12:00:00Z\n')
+        lock_path = os.path.join(fd, f'{sid}.lock')
+        with open(lock_path, 'wb') as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                got = dh.get('/api/terms', jar).json()
+                dead_sess = next((s for s in got['sessions'] if s['id'] == old_id), None)
+                self.assertIsNotNone(dead_sess)
+                self.assertEqual(dead_sess['dead'], True)
+                fm = got['foremen'][0]
+                self.assertEqual((fm['managed'], fm['external'], fm['sessionId']), (False, True, None))
+
+                r_new = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'dead-fm-api', 'cli': 'codex'}, jar)
+                self.assertEqual(r_new.status, 201)
+                self.assertEqual(r_new.json()['external'], True)
+                after = dh.get('/api/terms', jar).json()['foremen'][0]
+                self.assertEqual((after['managed'], after['external'], after['sessionId']),
+                                 (True, False, r_new.json()['id']))
+                self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r_new.json()['id']}, jar).status, 200)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
     def test_attach_command_quoting_and_session_metadata(self):
         # Bug: GET /api/terms and POST /api/terms omitted attachCommand or failed to single-quote socket paths and
         # session names with spaces, single quotes, or shell metacharacters.
