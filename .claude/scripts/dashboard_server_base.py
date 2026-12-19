@@ -671,8 +671,8 @@ def suite_plan_ok(a, v):
 
 def suite_file_rest_ok(v, ssot=False):
     """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
-    as a test-issue's, a text of printable lines with a character that is not a space. With ssot, also allows --batch
-    once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
+    allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
     cards, edited, held, prio, batch = False, set(), False, False, False
     while v:
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
@@ -680,7 +680,7 @@ def suite_file_rest_ok(v, ssot=False):
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
               and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip()
               and (not ssot or len(v[3]) <= globals()['TEST_ISSUE_BODY'])
-              and all(x.isprintable() for x in v[3].split('\n'))):
+              and all(c in ('\n', '\t') or c.isprintable() for c in v[3])):
             edited.add(v[1])
             v = v[4:]
         elif ssot and v[0] == '--batch' and not batch:

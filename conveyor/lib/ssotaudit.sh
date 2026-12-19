@@ -424,7 +424,7 @@ ssotbatchplan() { # <id> <rec json> <plan json> <control json>
     def fmtloc:
       if type == "object" and (.path | type) == "string" and .path != "" then
         "`" + .path
-        + (if (.start | type) == "number" then ":\(.start)" + (if (.end | type) == "number" and .end != .start then "-\(.end)" else "" end) else "" end)
+        + (if (.startLine | type) == "number" then ":\(.startLine)" + (if (.endLine | type) == "number" and .endLine != .startLine then "-\(.endLine)" else "" end) else "" end)
         + "`" + (if (.symbol | type) == "string" and .symbol != "" then " (`\(.symbol)`)" else "" end)
       else null end;
     def details:
