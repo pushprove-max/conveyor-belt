@@ -3639,3 +3639,98 @@ test('remote-only repos disable shell-local, default to shell-host, and render s
     page.close();
   }
 });
+
+// Bug it catches (#3779 D3): finishEndKill skipped removeSession on HTTP 404 for inactive or unopened sessions,
+// stranding externally killed ghost sessions in tabs and rail.
+test('404 on End session removes inactive and unopened ghost sessions from tabs and rail', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'three' },
+    { id: 's-4', kind: 'shell-local', repo: 'db', label: 'four' },
+  ];
+  const killCalls = [];
+  let rejectKillS4 = null;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        killCalls.push(sessionId);
+        if (sessionId === 's-4') {
+          return new Promise((_, reject) => {
+            rejectKillS4 = () => reject(Object.assign(new Error('not found'), { status: 404 }));
+          });
+        }
+        return jsonResp({ error: 'not found' }, 404);
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    // Open s-1, s-2, and s-4, leaving s-3 unopened and s-1 active.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-4"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-sel').click();
+    await settle();
+
+    // 404 on unopened rail session s-3 removes it from tabs and rail without disturbing s-1.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-3"] .sitem-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, true);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'), null);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+
+    // 404 on inactive mounted tab s-2 removes it from tabs and rail, disposes its adapter, and keeps s-1 active.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, true);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'), null);
+    assert.equal(adapters[1].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+
+    // Start End on active s-4, switch to s-1 before 404 arrives -> s-4 is non-active at completion and removed.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-4"] .gtab-sel').click();
+    await settle();
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    doc.getElementById('end-cancel').click();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-sel').click();
+    await settle();
+    rejectKillS4();
+    await settle();
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-4"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-4"]'), null);
+    assert.equal(adapters[2].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+    assert.deepEqual(killCalls, ['s-3', 's-2', 's-4']);
+  } finally {
+    page.close();
+  }
+});

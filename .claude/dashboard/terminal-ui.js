@@ -642,12 +642,15 @@
       ui.endSessionId = null;
       actions.setModalState(els.modalEnd, false);
     }
-    if (notFound && targetEntry && !targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
-      targetEntry.status = 'ended';
-    }
     if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
-    if (notFound) actions.renderChrome();
-    else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) actions.removeSession(sid);
+    if (notFound && targetEntry && state.activeId === sid) {
+      if (!targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
+        targetEntry.status = 'ended';
+      }
+      actions.renderChrome();
+    } else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) {
+      actions.removeSession(sid);
+    }
   }
 
   async function handleEndConfirm(ctx) {
