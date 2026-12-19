@@ -20,6 +20,8 @@ Missing tests: a changed behaviour with no test that fails without the change is
 
 Reuse: search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid). Sibling reuse: a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.
 
+Cross-boundary contracts: flag as P1 or P2 any change that adds or modifies an enum, CLI seat, wake format, control action, JSON schema key, guard payload, or SSH/checkout path without updating sibling consumers or covering the real handoff and remote-SSH case (`records[].main` absent locally, non-interactive macOS SSH `PATH`).
+
 Lint suppressions: a lint suppression the change adds with no stated reason beside it is a finding.
 
 Lint config: a change to lint config or lint policy (the pack's `lint` field, a linter's config file) that the issue does not ask for is a finding.
