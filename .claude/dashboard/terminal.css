@@ -860,7 +860,6 @@ details.sendkey summary::-webkit-details-marker { display: none; }
     z-index: 30;
     box-shadow: 12px 0 32px rgba(0, 0, 0, .55);
   }
-  .shell-app.rail-collapsed .srail { display: none; }
   .shell-app.rail-sheet-open .srail { display: flex; }
   .shell-app.pulse-sheet .pulse-resizer { display: none; }
   .shell-app.pulse-sheet .pulse-dock {

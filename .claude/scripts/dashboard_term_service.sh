@@ -6,7 +6,7 @@
 
 TERM_SERVICE_NAME=conveyor-term
 TERM_SYSTEMD_UNIT=conveyor-term.service
-# Uses LABEL_PREFIX (com.conveyor.) from dashboard_service.sh (twin of LABEL_PREFIX: a change to one is made to both).
+# Twin of LABEL_PREFIX (com.conveyor.) in dashboard_service.sh: a change to one is made to both.
 TERM_LAUNCHD_LABEL=com.conveyor.term
 
 # CONVEYOR_HOST_OS drives either OS branch in tests (twin of host_os in dashboard.sh: a change to one is made to both).

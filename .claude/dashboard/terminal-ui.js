@@ -239,7 +239,7 @@
   }
 
   function isPulseSheetOpen(ctx) {
-    return Boolean(ctx.actions.isPulseSheetOpen && ctx.actions.isPulseSheetOpen());
+    return ctx.actions.isPulseSheetOpen();
   }
 
   function isInputBlocked(ctx) {
@@ -387,7 +387,7 @@
     if (isInputBlocked(ctx)) return;
     const entry = activeEntryOf(state);
     const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(entry) || !entry.adapter || typeof entry.adapter.paste !== 'function') return;
+    if (!session || !isEntryConnected(entry) || !entry.adapter) return;
     const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
       ? ev.clipboardData.getData('text/plain')
       : '';
@@ -420,7 +420,7 @@
     const session = activeSessionOf(state);
     if (!session || !isEntryConnected(liveEntry)) return;
     if (typeof raw !== 'string' || !raw) return;
-    if (liveEntry.adapter && typeof liveEntry.adapter.paste === 'function') {
+    if (liveEntry.adapter) {
       liveEntry.adapter.paste(raw);
     }
   }
@@ -428,7 +428,6 @@
   function handleTouchKeyClick(ctx, ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
     if (!btn || btn.disabled) return;
-    if (ctx.state.openModal || isPulseSheetOpen(ctx)) return;
     const id = btn.dataset.touchKey;
     const entry = activeEntryOf(ctx.state);
     if (!isEntryConnected(entry)) return;
