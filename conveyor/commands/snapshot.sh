@@ -590,9 +590,7 @@ ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(.card as $c | select((
 # row whose step changes is at it since that step line (stepAt, the Board's "At this step since"); bug: it kept the
 # time of the step before. So is a row whose step line since is newer than its stepAt in the same step (a build start
 # after an answered decision); bug: it kept the time of the first build start.
-STEPSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.steps[.card].step | type) == "string"
-      and (.step != $r.steps[.card].step or ((.stepAt | strings) // "") < $r.steps[.card].at)
-    then .step = $r.steps[.card].step | .stepAt = $r.steps[.card].at else . end)'
+STEPSNOW=$'\n'$(<"$HERE/jq/stepsnow.jq") || { echo "conveyor: $HERE/jq/stepsnow.jq could not be read" >&2; exit 1; }
 # snapprint()'s filter, after the started cards, of the acts of each belt row whose card has a line since (snapacts()):
 # land and fix the build read stay while the card's Test step's start is still its last start or closing line, and
 # shut is there when `shut` ends the card now. Bug: the row kept the build's acts, so the Board offered Stop, keep work
