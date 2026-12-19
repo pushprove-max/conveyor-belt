@@ -5,7 +5,9 @@ import functools
 import json
 import os
 import shutil
+import socket
 import ssl
+import struct
 import subprocess
 import tempfile
 import threading
@@ -107,3 +109,134 @@ def stop_isolated_tmux(sock_dir, sock, tmux_env, saved, real_tmux):
     shutil.rmtree(sock_dir, ignore_errors=True)
     with ds.TERM_ATTACH_LOCK:
         ds.TERM_ATTACHMENTS.clear()
+
+
+def ws_masked_text_frame(text):
+    """Build a valid RFC 6455 masked client text frame (for pipelining right after HTTP upgrade headers)."""
+    payload = text.encode('utf-8')
+    mask, n = os.urandom(4), len(payload)
+    if n < 126:
+        hdr = bytes([0x81, 0x80 | n])
+    elif n < 65536:
+        hdr = bytes([0x81, 0x80 | 126]) + struct.pack('!H', n)
+    else:
+        hdr = bytes([0x81, 0x80 | 127]) + struct.pack('!Q', n)
+    return hdr + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+
+
+class WsTlsClient:
+    """Real loopback TLS + wsproto client keeping raw 101 header bytes for exact assertion."""
+
+    def __init__(self, port, path, *, wsproto_mod, ws_events, ws_utils, host=None, origin=None, cookie='',
+                 subprotocols=None, pipelined_texts=None, timeout=10.0):
+        self._ws_events = ws_events
+        self._ws_utils = ws_utils
+        self.host = host or f'127.0.0.1:{port}'
+        self.ws = wsproto_mod.WSConnection(wsproto_mod.ConnectionType.CLIENT)
+        self.raw_head, self.raw_body, self.raw_headers, self.headers = b'', b'', [], {}
+        self.events, self.closed, self.close_event, self.eof = [], False, None, False
+        raw = socket.create_connection(('127.0.0.1', port), timeout=timeout)
+        self.sock = ssl._create_unverified_context().wrap_socket(raw, server_hostname='127.0.0.1')
+        self.sock.settimeout(timeout)
+        try:
+            self._handshake(path, origin, cookie, subprotocols or [], pipelined_texts or [], timeout)
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def _handshake(self, path, origin, cookie, subprotocols, pipelined, timeout):
+        pipelined_frames = [ws_masked_text_frame(t) for t in pipelined]
+        self.status, self.raw_head, self.raw_headers, self.headers, raw_buf, rest = ws_handshake(
+            self.sock, self.ws, path, host=self.host, origin=origin, cookie=cookie,
+            subprotocols=subprotocols, pipelined=pipelined_frames, timeout=timeout, ws_events=self._ws_events,
+        )
+        if self.status == 101:
+            self._feed(raw_buf)
+        else:
+            self._read_error_body(rest)
+
+    def _read_error_body(self, rest):
+        self.raw_body = rest
+        cl = self.headers.get('content-length')
+        want = int(cl) if cl and cl.isdigit() else 0
+        while len(self.raw_body) < want:
+            chunk = self.sock.recv(min(4096, want - len(self.raw_body)))
+            if not chunk:
+                break
+            self.raw_body += chunk
+
+    def _feed(self, data):
+        self.ws.receive_data(data)
+        for ev in self.ws.events():
+            if isinstance(ev, self._ws_events.CloseConnection):
+                self.closed, self.close_event = True, ev
+            self.events.append(ev)
+
+    def send_json(self, obj):
+        self.sock.sendall(self.ws.send(self._ws_events.TextMessage(data=json.dumps(obj))))
+
+    def send_bytes(self, data):
+        self.sock.sendall(self.ws.send(self._ws_events.BytesMessage(data=data)))
+
+    def recv_more(self, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.sock.settimeout(min(0.25, max(0.05, deadline - time.monotonic())))
+            try:
+                chunk = self.sock.recv(32768)
+            except TimeoutError:
+                if self.events:
+                    return True
+                continue
+            except (ssl.SSLZeroReturnError, ssl.SSLEOFError, OSError):
+                self.eof = True
+                return False
+            if not chunk:
+                self.eof = True
+                return False
+            self._feed(chunk)
+            return True
+        return False
+
+    def pop_event(self, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while not self.events:
+            left = deadline - time.monotonic()
+            if left <= 0 or self.eof:
+                return None
+            self.recv_more(timeout=left)
+        return self.events.pop(0)
+
+    def wait_for_bytes(self, needle, timeout=6.0):
+        buf, deadline = bytearray(), time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            ev = self.pop_event(timeout=max(0.05, deadline - time.monotonic()))
+            if ev is None or isinstance(ev, self._ws_events.CloseConnection):
+                break
+            if isinstance(ev, self._ws_events.BytesMessage):
+                buf.extend(ev.data)
+                if needle in buf:
+                    return bytes(buf)
+        raise AssertionError(f'did not see {needle!r} in PTY output (got {bytes(buf)!r})')
+
+    def wait_close(self, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while not self.closed and not self.eof:
+            if time.monotonic() >= deadline:
+                raise AssertionError('WebSocket did not close in time')
+            self.recv_more(timeout=max(0.05, deadline - time.monotonic()))
+        return self.close_event
+
+    def close(self):
+        try:
+            if self.status == 101 and not self.closed and not self.eof:
+                self.closed = True
+                try:
+                    self.sock.sendall(self.ws.send(self._ws_events.CloseConnection(code=1000)))
+                except (OSError, self._ws_utils.LocalProtocolError):
+                    pass
+        finally:
+            try:
+                self.sock.close()
+            except OSError:
+                pass

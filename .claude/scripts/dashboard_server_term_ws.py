@@ -279,9 +279,9 @@ def _term_parse_control_msg(text):
     return parser(msg) if parser is not None else (None, 'unknown-type')
 
 
-def _term_spawn_attach(session_id, attach_argv=None):
-    """Open a nonblocking PTY pair and launch tmux attach-session (or an isolated ssh -tt attach argv) via
-    conveyor_pty_exec.py (no preexec_fn)."""
+def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None):
+    """Open a nonblocking PTY pair, optionally apply initial TIOCSWINSZ, and launch tmux attach-session (or an
+    isolated ssh -tt attach argv) via conveyor_pty_exec.py (no preexec_fn)."""
     g = globals()
     master_fd, slave_fd = os.openpty()
     proc = None
@@ -293,6 +293,8 @@ def _term_spawn_attach(session_id, attach_argv=None):
         'bash', g['TERM_SERVICE_SCRIPT'], 'tmux', 'attach-session', '-t', f'={session_id}',
     ]
     try:
+        if cols is not None and rows is not None:
+            _term_set_winsize(master_fd, cols, rows)
         proc = subprocess.Popen(
             [sys.executable, g['TERM_PTY_EXEC'], '--slave-fd', str(slave_fd), '--', *cmd],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -942,7 +944,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     validated = globals()['_term_ws_validate_upgrade'](handler, path, user, store)
     if validated is None:
         return None
-    session_id, ticket_rec, ctx = validated
+    session_id, ticket_rec, ctx, (cols, rows) = validated
 
     master_fd = -1
     proc = None
@@ -979,7 +981,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
             reason = 'evicted'
             return None
 
-        master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv)
+        master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv, cols=cols, rows=rows)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)
         reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, slot=slot, **ctx)

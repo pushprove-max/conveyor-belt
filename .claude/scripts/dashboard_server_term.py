@@ -476,9 +476,29 @@ def _term_ws_check_session(handler, user, target, session_id):
     return False, None
 
 
+def _term_parse_ws_size(query):
+    """Strict allowlist parser for optional GET /ws/term/<id>?cols=<1..500>&rows=<1..200>.
+    Returns (cols, rows) when valid, (None, None) when query is empty, or None on any invalid input."""
+    if not query:
+        return (None, None)
+    try:
+        q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return None
+    if set(q) != {'cols', 'rows'} or len(q['cols']) != 1 or len(q['rows']) != 1:
+        return None
+    raw_cols, raw_rows = q['cols'][0], q['rows'][0]
+    if not (raw_cols.isascii() and raw_cols.isdigit() and raw_rows.isascii() and raw_rows.isdigit()):
+        return None
+    if len(raw_cols) > 10 or len(raw_rows) > 10:
+        return None
+    kind, val = globals()['_term_parse_resize']({'type': 'resize', 'cols': int(raw_cols), 'rows': int(raw_rows)})
+    return val if kind == 'resize' else None
+
+
 def _term_ws_validate_upgrade(handler, path, user, store):
-    """Validate path, upgrade headers, grant, subprotocol, and single-use ticket.
-    Returns (session_id, ticket_rec, ctx) or None after sending an error reply."""
+    """Validate path, upgrade headers, optional size query, grant, subprotocol, and single-use ticket.
+    Returns (session_id, ticket_rec, ctx, (cols, rows)) or None after sending an error reply."""
     g = globals()
     prefix = '/ws/term/'
     session_id = path[len(prefix):] if path.startswith(prefix) else ''
@@ -493,6 +513,11 @@ def _term_ws_validate_upgrade(handler, path, user, store):
     if not g['_term_ws_upgrade_ok'](handler.headers):
         handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-upgrade', sessionId=session_id)
         handler.reply(400, 'invalid WebSocket upgrade headers', {'Cache-Control': 'no-store'})
+        return None
+    size = _term_parse_ws_size(urllib.parse.urlsplit(handler.path).query)
+    if size is None:
+        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body', sessionId=session_id)
+        handler.reply(400, 'cols must be 1..500 and rows must be 1..200', {'Cache-Control': 'no-store'})
         return None
     ctx = {
         'peer_ip': handler.client_address[0],
@@ -522,7 +547,7 @@ def _term_ws_validate_upgrade(handler, path, user, store):
         handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-ticket', sessionId=session_id)
         handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
         return None
-    return session_id, ticket_rec, ctx
+    return session_id, ticket_rec, ctx, size
 
 
 def _term_refusal_reason(err):

@@ -14,7 +14,6 @@ import selectors
 import shutil
 import socket
 import ssl
-import struct
 import subprocess
 import threading
 import time
@@ -73,19 +72,6 @@ def _https_json(port, method, path, body=None, *, jar=None, origin=None, host=No
         conn.close()
 
 
-def _ws_masked_text_frame(text):
-    """Build a valid RFC 6455 masked client text frame (for pipelining right after HTTP upgrade headers)."""
-    payload = text.encode('utf-8')
-    mask, n = os.urandom(4), len(payload)
-    if n < 126:
-        hdr = bytes([0x81, 0x80 | n])
-    elif n < 65536:
-        hdr = bytes([0x81, 0x80 | 126]) + struct.pack('!H', n)
-    else:
-        hdr = bytes([0x81, 0x80 | 127]) + struct.pack('!Q', n)
-    return hdr + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
-
-
 def _make_open_ws_client(host, target, subprotocols):
     ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
     req_bytes = ws.send(ws_events.Request(host=host, target=target, subprotocols=subprotocols))
@@ -139,120 +125,11 @@ class _FakeTlsSock:
         return self._sock.send(data)
 
 
-class _WsTlsClient:
-    """Real loopback TLS + wsproto client keeping raw 101 header bytes for exact assertion."""
+class _WsTlsClient(twh.WsTlsClient):
+    """Bind this test module's wsproto modules onto the shared WsTlsClient helper."""
 
-    def __init__(self, port, path, *, host=None, origin=None, cookie='', subprotocols=None,
-                 pipelined_texts=None, timeout=10.0):
-        self.host = host or f'127.0.0.1:{port}'
-        self.ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
-        self.raw_head, self.raw_body, self.raw_headers, self.headers = b'', b'', [], {}
-        self.events, self.closed, self.close_event, self.eof = [], False, None, False
-        raw = socket.create_connection(('127.0.0.1', port), timeout=timeout)
-        self.sock = ssl._create_unverified_context().wrap_socket(raw, server_hostname='127.0.0.1')
-        self.sock.settimeout(timeout)
-        try:
-            self._handshake(path, origin, cookie, subprotocols or [], pipelined_texts or [], timeout)
-        except BaseException:
-            self.sock.close()
-            raise
-
-    def _handshake(self, path, origin, cookie, subprotocols, pipelined, timeout):
-        pipelined_frames = [_ws_masked_text_frame(t) for t in pipelined]
-        self.status, self.raw_head, self.raw_headers, self.headers, raw_buf, rest = twh.ws_handshake(
-            self.sock, self.ws, path, host=self.host, origin=origin, cookie=cookie,
-            subprotocols=subprotocols, pipelined=pipelined_frames, timeout=timeout, ws_events=ws_events,
-        )
-        if self.status == 101:
-            self._feed(raw_buf)
-        else:
-            self._read_error_body(rest)
-
-    def _read_error_body(self, rest):
-        self.raw_body = rest
-        cl = self.headers.get('content-length')
-        want = int(cl) if cl and cl.isdigit() else 0
-        while len(self.raw_body) < want:
-            chunk = self.sock.recv(min(4096, want - len(self.raw_body)))
-            if not chunk:
-                break
-            self.raw_body += chunk
-
-    def _feed(self, data):
-        self.ws.receive_data(data)
-        for ev in self.ws.events():
-            if isinstance(ev, ws_events.CloseConnection):
-                self.closed, self.close_event = True, ev
-            self.events.append(ev)
-
-    def send_json(self, obj):
-        self.sock.sendall(self.ws.send(ws_events.TextMessage(data=json.dumps(obj))))
-
-    def send_bytes(self, data):
-        self.sock.sendall(self.ws.send(ws_events.BytesMessage(data=data)))
-
-    def recv_more(self, timeout=5.0):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self.sock.settimeout(min(0.25, max(0.05, deadline - time.monotonic())))
-            try:
-                chunk = self.sock.recv(32768)
-            except TimeoutError:
-                if self.events:
-                    return True
-                continue
-            except (ssl.SSLZeroReturnError, ssl.SSLEOFError, OSError):
-                self.eof = True
-                return False
-            if not chunk:
-                self.eof = True
-                return False
-            self._feed(chunk)
-            return True
-        return False
-
-    def pop_event(self, timeout=5.0):
-        deadline = time.monotonic() + timeout
-        while not self.events:
-            left = deadline - time.monotonic()
-            if left <= 0 or self.eof:
-                return None
-            self.recv_more(timeout=left)
-        return self.events.pop(0)
-
-    def wait_for_bytes(self, needle, timeout=6.0):
-        buf, deadline = bytearray(), time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            ev = self.pop_event(timeout=max(0.05, deadline - time.monotonic()))
-            if ev is None or isinstance(ev, ws_events.CloseConnection):
-                break
-            if isinstance(ev, ws_events.BytesMessage):
-                buf.extend(ev.data)
-                if needle in buf:
-                    return bytes(buf)
-        raise AssertionError(f'did not see {needle!r} in PTY output (got {bytes(buf)!r})')
-
-    def wait_close(self, timeout=5.0):
-        deadline = time.monotonic() + timeout
-        while not self.closed and not self.eof:
-            if time.monotonic() >= deadline:
-                raise AssertionError('WebSocket did not close in time')
-            self.recv_more(timeout=max(0.05, deadline - time.monotonic()))
-        return self.close_event
-
-    def close(self):
-        try:
-            if self.status == 101 and not self.closed and not self.eof:
-                self.closed = True
-                try:
-                    self.sock.sendall(self.ws.send(ws_events.CloseConnection(code=1000)))
-                except (OSError, ws_utils.LocalProtocolError):
-                    pass
-        finally:
-            try:
-                self.sock.close()
-            except OSError:
-                pass
+    def __init__(self, port, path, **kw):
+        super().__init__(port, path, wsproto_mod=wsproto, ws_events=ws_events, ws_utils=ws_utils, **kw)
 
 
 class TerminalWebSocketLoopbackTests(unittest.TestCase):
@@ -299,9 +176,9 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
         return json.loads(raw)['ticket']
 
-    def _connect(self, sid, ticket, jar, **kw):
+    def _connect(self, sid, ticket, jar, query='', **kw):
         c = _WsTlsClient(
-            self.port, f'/ws/term/{sid}',
+            self.port, f'/ws/term/{sid}{query}',
             host=kw.pop('host', self.host), origin=kw.pop('origin', self.origin),
             cookie=kw.pop('cookie', jar.header()),
             subprotocols=kw.pop('subprotocols', [WS_PROTO, f'{TICKET_PREFIX}{ticket}']),
@@ -837,6 +714,59 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         finally:
             pump.sel.close()
 
+    def test_ws_initial_winsize_applied_before_spawn_and_invalid_query_refused(self):
+        # Bug: GET /ws/term/<id> ignored cols/rows query params and _term_spawn_attach omitted TIOCSWINSZ
+        # before spawning tmux, causing wrong-size initial paints and silently accepting invalid dimensions.
+        jar, sid = self._setup_local_session()
+        tok = self._issue_ticket(jar, sid)
+        bad_queries = [
+            '?cols=0&rows=24',
+            '?cols=501&rows=24',
+            '?cols=80&rows=0',
+            '?cols=80&rows=201',
+            '?cols=80',
+            '?rows=24',
+            '?cols=80&rows=24&extra=1',
+            '?cols=80&cols=90&rows=24',
+            '?cols=abc&rows=24',
+            '?cols=&rows=24',
+            '?cols=-1&rows=24',
+            '?cols=+80&rows=24',
+            '?cols=80.0&rows=24',
+            '?cols=80&rows=24&',
+            '?foo',
+        ]
+        with mock.patch.object(ds, '_term_spawn_attach', side_effect=AssertionError('must not spawn on bad size')):
+            for q in bad_queries:
+                c = self._connect(sid, tok, jar, query=q)
+                self.assertEqual(c.status, 400, f'expected 400 for query {q!r}, got {c.status}')
+
+        # Same ticket must remain unburned after 400 refusals and apply TIOCSWINSZ before Popen.
+        events = []
+        orig_set_winsize = ds._term_set_winsize
+        orig_popen = ds.subprocess.Popen
+
+        def spy_winsize(fd, cols, rows):
+            events.append(('winsize', cols, rows))
+            return orig_set_winsize(fd, cols, rows)
+
+        def spy_popen(*args, **kwargs):
+            if args and ds.TERM_PTY_EXEC in args[0]:
+                events.append(('popen',))
+            return orig_popen(*args, **kwargs)
+
+        with mock.patch.object(ds, '_term_set_winsize', side_effect=spy_winsize), \
+                mock.patch.object(ds.subprocess, 'Popen', side_effect=spy_popen):
+            c = self._connect(sid, tok, jar, query='?cols=117&rows=43')
+        self.assertEqual(c.status, 101)
+        self.assertEqual(events, [('winsize', 117, 43), ('popen',)])
+
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and self._tmux_cmd(sid, '#{pane_width} #{pane_height}') != '117 43':
+            time.sleep(0.05)  # wait for tmux attach client to report initial PTY winsize
+        self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
+        c.close()
+
 
 class TermWsPumpUnitTests(unittest.TestCase):
     def _new_pump(self, sid, sock=None):
@@ -976,6 +906,40 @@ class TermWsPumpUnitTests(unittest.TestCase):
         self.assertEqual(len(evs), 2)
         self.assertEqual((type(evs[0]), json.loads(evs[0].data)), (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 5}))
         self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
+
+    def test_parse_ws_size_and_spawn_attach_optional_dims(self):
+        # Bug: invalid query shapes (unicode digits, huge digit strings, missing pair) must be refused,
+        # boundary values 1..500 and 1..200 must pass, and omitting dims must skip TIOCSWINSZ.
+        self.assertEqual(ds._term_parse_ws_size(''), (None, None))
+        self.assertEqual(ds._term_parse_ws_size('cols=1&rows=1'), (1, 1))
+        self.assertEqual(ds._term_parse_ws_size('cols=500&rows=200'), (500, 200))
+        for bad in (
+            'cols=0&rows=1', 'cols=501&rows=1', 'cols=1&rows=0', 'cols=1&rows=201',
+            'cols=80', 'rows=24', 'cols=80&rows=24&x=1', 'cols=80&rows=24&rows=25',
+            'cols=80&rows=24&', 'cols=%D9%A8%D9%A0&rows=24', f'cols={"9" * 5000}&rows=24',
+        ):
+            self.assertIsNone(ds._term_parse_ws_size(bad), f'expected None for {bad[:40]!r}')
+
+        fake_proc = mock.Mock(pid=12345)
+        fake_proc.poll.return_value = 0
+        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
+                mock.patch.object(ds.os, 'close'), \
+                mock.patch.object(ds.os, 'set_blocking'), \
+                mock.patch.object(ds, '_term_set_winsize') as m_ws, \
+                mock.patch.object(ds.subprocess, 'Popen', return_value=fake_proc) as m_popen:
+            master_fd, proc = ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'])
+        self.assertEqual((master_fd, proc), (10, fake_proc))
+        m_ws.assert_not_called()
+        m_popen.assert_called_once()
+
+        order = []
+        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
+                mock.patch.object(ds.os, 'close'), \
+                mock.patch.object(ds.os, 'set_blocking'), \
+                mock.patch.object(ds, '_term_set_winsize', side_effect=lambda *a: order.append(('ws', a))), \
+                mock.patch.object(ds.subprocess, 'Popen', side_effect=lambda *a, **kw: (order.append(('popen',)), fake_proc)[1]):
+            ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'], cols=90, rows=30)
+        self.assertEqual(order, [('ws', (10, 90, 30)), ('popen',)])
 
 
 if __name__ == '__main__':
