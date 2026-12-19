@@ -1801,7 +1801,8 @@ sessions survive Board restarts.
   starts `conveyor-term` detached on demand when the socket is not yet running. On Linux, it uses
   `conveyor-term.service` when installed, or a transient `systemd-run --user --scope` unit outside `dashboard.service`.
   On macOS, it starts `tmux start-server` directly. Use `install` for boot or login persistence (`conveyor-term.service`
-  on Linux, `com.conveyor.term` on macOS).
+  on Linux, `com.conveyor.term` on macOS). Running `install` or `write-config` reloads the config on an active server
+  without closing sessions.
 - The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
   Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS. On macOS, when that default path is 104 bytes or
   longer, Conveyor falls back to `/tmp/ct-<uid>/tmux.sock`.

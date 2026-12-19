@@ -426,6 +426,33 @@ term_write_config() {
   fi
 }
 
+# term_reload_config <sock> <cfg> <tmux_bin> -- applies managed config to an active server without killing sessions.
+term_reload_config() {
+  local sock=$1 cfg=$2 bin=$3
+  term_socket_active "$sock" "$bin" || return 0
+  env -u TMUX "$bin" -N -S "$sock" source-file "$cfg"
+}
+
+# term_write_config_reload [config_path] [tmux_bin] -- writes managed tmux config and reloads an active server.
+term_write_config_reload() {
+  local cfg=${1:-} bin=${2:-} sock='' sock_dir=''
+  [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
+  [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
+  term_write_config "$cfg" "$bin" || return 1
+  if [ -n "${CONVEYOR_TERM_SOCKET:-}${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then
+    sock=$(term_socket_path) || return 1
+  elif [ -z "${1:-}${CONVEYOR_TERM_CONFIG:-}" ]; then
+    sock=$(term_socket_path 2>/dev/null) || return 0
+  else
+    return 0
+  fi
+  sock_dir=${sock%/*}
+  [ -e "$sock" ] || [ -L "$sock" ] || return 0
+  term_verify_socket_dir "$sock_dir" || return 1
+  term_verify_socket_file "$sock" || return 1
+  term_reload_config "$sock" "$cfg" "$bin"
+}
+
 # term_verify_env_val <name> <value> -- rejects CR/LF characters in generated unit environment values.
 term_verify_env_val() {
   local name=$1 val=$2
@@ -554,9 +581,10 @@ term_launchd_apply() {
   fi
   if [ "$loaded" -eq 1 ]; then
     if [ "$plist_changed" -eq 0 ]; then
-      return 0
-    fi
-    if term_socket_active "$sock" "$bin"; then
+      if term_socket_active "$sock" "$bin"; then
+        return 0
+      fi
+    elif term_socket_active "$sock" "$bin"; then
       echo "conveyor-term: updated $unit while server is active; run launchctl bootout gui/$uid/$TERM_LAUNCHD_LABEL && launchctl bootstrap gui/$uid $unit after ending sessions" >&2
       return 0
     fi
@@ -681,6 +709,7 @@ term_install() {
     locked=1
     term_verify_socket_file "$sock" || exit 1
     term_write_config "$cfg" "$bin" || exit 1
+    term_reload_config "$sock" "$cfg" "$bin" || exit 1
     unit=$(term_unit_path) || exit 1
     if [ -L "$unit" ] || [ -d "$unit" ]; then
       echo "conveyor-term: refusing symlink or directory unit path: $unit" >&2
@@ -859,7 +888,7 @@ term_service_main() {
       if [ "$(term_host_os)" = Darwin ]; then term_render_launchd "$@"
       else term_render_systemd "$@"; fi ;;
     render-config) shift; term_render_config "$@" ;;
-    write-config) shift; term_write_config "$@" ;;
+    write-config) shift; term_write_config_reload "$@" ;;
     probe) shift; term_probe "$@" ;;
     socket-path) shift; term_socket_path "$@" ;;
     tmux) shift; term_tmux "$@" ;;

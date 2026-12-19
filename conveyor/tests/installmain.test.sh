@@ -194,8 +194,13 @@ t_termserviceensure() {
     [ ! -e "'"$d"'/inst" ] || exit 16
     printf "#!/usr/bin/env bash\nexit 0\n" > "'"$d"'/tmux-ok" && chmod +x "'"$d"'/tmux-ok"
     TS_TMUX_BIN="'"$d"'/tmux-ok" TS_INST_RC=1 termservice_ensure "'"$sdir"'" > "'"$d"'/fail.out" 2>&1 || exit 13
-    # Run real setup() and real boardrenew() to verify setup skips the second termservice_ensure() when board() ran it.
+    # Run real setup() and real boardrenew() to verify setup skips the second termservice_ensure() when board() ran it,
+    # and passes $VERSIONS/<commit>/.claude/scripts (issue #3781, D3) in both full setup() and setup --foreman.
     . "$HERE/lib/setup.sh" || exit 14
+    pin_c=$(git -C "$HERE" rev-parse HEAD) || exit 14
+    want_scripts=$VERSIONS/$pin_c/.claude/scripts
+    mkdir -p "$want_scripts" && cp "'"$sdir"'/dashboard_term_service.sh" "$want_scripts/dashboard_term_service.sh" || exit 14
+    printf "%s\n" "$want_scripts" > "'"$d"'/want.txt"
     routeask() { return 0; }
     autoupdate() { return 0; }
     install() { return 0; }
@@ -214,15 +219,20 @@ t_termserviceensure() {
     lintother() { return 0; }
     relanywhere() { return 1; }
     board() { termservice_ensure "'"$sdir"'" || :; return 0; }
-    termservice_ensure() { calls=$((calls + 1)); return 0; }
-    calls=0
+    termservice_ensure() { calls=$((calls + 1)); printf "%s\n" "${1-}" >> "$cur_args"; return 0; }
+    calls=0; cur_args="'"$d"'/args1.txt"; : > "$cur_args"
     boardold() { [ "$calls" -eq 0 ] && printf "123\tdeadbeef\tfeedface\n"; }
     setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s1.out" 2>&1 || exit 15
     printf "%s\n" "$calls" > "'"$d"'/calls.txt"
-    calls=0
+    calls=0; cur_args="'"$d"'/args2.txt"; : > "$cur_args"
     boardold() { return 1; }
     setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s2.out" 2>&1 || exit 16
     printf "%s\n" "$calls" > "'"$d"'/calls2.txt"
+    calls=0; cur_args="'"$d"'/args3.txt"; : > "$cur_args"
+    bash() { [ "${1-}" = "$HERE/foreman/foreman.sh" ] && return 0; command bash "$@"; }
+    setup --foreman > "'"$d"'/s3.out" 2>&1 || exit 17
+    unset -f bash
+    printf "%s\n" "$calls" > "'"$d"'/calls3.txt"
   '
   [ "$RC" = 0 ] || fail "t_termserviceensure failed (exit $RC): $(cat "$d/run.out" "$d"/*.out 2>/dev/null)"
   grep -qF 'warning: conveyor-term was not installed because terminal policy file' "$d/bad.out" \
@@ -231,6 +241,67 @@ t_termserviceensure() {
     || fail "termservice_ensure did not reject missing -D before installing: $(cat "$d/nod.out")"
   grep -qF "run bash $T/$CASE/ts/sp\\ scripts/dashboard_term_service.sh install" "$d/fail.out" \
     || fail "termservice_ensure did not quote path with spaces in install fix: $(cat "$d/fail.out")"
-  [ "$(cat "$d/calls.txt")" = 1 ] && [ "$(cat "$d/calls2.txt")" = 1 ] \
-    || fail "boardrenew/setup termservice_ensure call counts wrong: renewed=$(cat "$d/calls.txt") skipped=$(cat "$d/calls2.txt")"
+  [ "$(cat "$d/calls.txt")" = 1 ] && [ "$(cat "$d/calls2.txt")" = 1 ] && [ "$(cat "$d/calls3.txt")" = 1 ] \
+    || fail "boardrenew/setup termservice_ensure call counts wrong: renewed=$(cat "$d/calls.txt") skipped=$(cat "$d/calls2.txt") foreman=$(cat "$d/calls3.txt")"
+  [ "$(cat "$d/args2.txt")" = "$(cat "$d/want.txt")" ] && [ "$(cat "$d/args3.txt")" = "$(cat "$d/want.txt")" ] \
+    || fail "setup() did not pass versioned scripts dir: want=$(cat "$d/want.txt") full=$(cat "$d/args2.txt") foreman=$(cat "$d/args3.txt")"
+}
+
+# Issue #3781 (D3, D4). Bug caught: termservice_ensure did not record conveyor-term units in USES (or duplicated
+# term_unit_path instead of calling the script's helper), services() ignored dashboard_term_service.sh and
+# com.conveyor.term.plist (allowing prune() to delete the active version), and doctor() printed the wrong fix.
+# (setup() wiring of termservice_scripts is covered through real setup() in t_termserviceensure.)
+t_termprune() {
+  local d=$T/$CASE b=$T/$CASE/bin
+  local c1=1111111111111111111111111111111111111111 c2=2222222222222222222222222222222222222222
+  local c3=3333333333333333333333333333333333333333 c4=4444444444444444444444444444444444444444
+  local c5=5555555555555555555555555555555555555555
+  setup '[]'; codeenv
+  mkdir -p "$b" "$d/rulings" "$d/home/Library/LaunchAgents" "$d/cfg/systemd/user" \
+    "$V/$c1/.claude/scripts" "$V/$c2" "$V/$c3/.claude/scripts" "$V/$c4" "$V/$c5"
+  # stub: sources real dashboard_term_service.sh for term_unit_path; stubs probe/install to avoid systemctl/launchctl.
+  printf '#!/usr/bin/env bash\n. "%s"\nif [ "${BASH_SOURCE[0]}" = "$0" ]; then\n  case "${1:-}" in probe) printf "tmux=%%s\\nno_start=yes\\nwindow_size_latest=yes\\ndefault_terminal=tmux-256color\\n" "%s";; install) exit 0;; esac\nfi\n' \
+    "${SRC%/*}/.claude/scripts/dashboard_term_service.sh" "$b/tmux" \
+    > "$V/$c1/.claude/scripts/dashboard_term_service.sh"
+  cp "$V/$c1/.claude/scripts/dashboard_term_service.sh" "$V/$c3/.claude/scripts/dashboard_term_service.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$b/tmux"
+  printf '#!/usr/bin/env bash\nexit 7\n' > "$b/curl"
+  chmod +x "$V/$c1/.claude/scripts/dashboard_term_service.sh" "$V/$c3/.claude/scripts/dashboard_term_service.sh" "$b/tmux" "$b/curl"
+  jq -n --arg c1 "$c1" --arg c2 "$c2" --arg c3 "$c3" --arg c4 "$c4" --arg c5 "$c5" \
+    '{commit: $c5, taken: [$c1, $c2, $c3, $c4, $c5]}' > "$R/.git/conveyor-engine.json"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  PATH=$b:$PATH CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json HOME=$d/home XDG_CONFIG_HOME=$d/cfg fx_in '
+    . "$HERE/lib/install.sh" || exit 9
+    [ "$(termservice_scripts "'"$c1"'")" = "$VERSIONS/'"$c1"'/.claude/scripts" ] || exit 11
+    [ "$(termservice_scripts "'"$c2"'")" = "${HERE%/*}/.claude/scripts" ] || exit 12
+    CONVEYOR_HOST_OS=Linux termservice_ensure "$VERSIONS/'"$c1"'/.claude/scripts" > "'"$d"'/l.out" 2>&1 || exit 13
+    CONVEYOR_HOST_OS=Darwin termservice_ensure "$VERSIONS/'"$c3"'/.claude/scripts" > "'"$d"'/m.out" 2>&1 || exit 14
+    CONVEYOR_HOST_OS=Linux termservice_ensure "$VERSIONS/'"$c1"'/.claude/scripts" >> "'"$d"'/l.out" 2>&1 || exit 15
+    CONVEYOR_HOST_OS=Darwin HOME="relative/bad" termservice_ensure "$VERSIONS/'"$c3"'/.claude/scripts" > "'"$d"'/bad.out" 2>&1 || exit 21
+    ! grep -qF "relative/bad" "$USES" || exit 22
+    printf "[Service]\nExecStart=\"/bin/bash\" \"%s\" run --service\n" "$VERSIONS/'"$c1"'/.claude/scripts/dashboard_term_service.sh" > "'"$d"'/cfg/systemd/user/conveyor-term.service"
+    printf "<array><string>/bin/bash</string><string>%s</string></array>\n" "$VERSIONS/'"$c3"'/.claude/scripts/dashboard_term_service.sh" > "'"$d"'/home/Library/LaunchAgents/com.conveyor.term.plist"
+    services > "'"$d"'/svc.out" || exit 16
+    [ "$(grep -cF "'"$d"'/cfg/systemd/user/conveyor-term.service" "$USES")" = 1 ] || exit 17
+    [ "$(grep -cF "'"$d"'/home/Library/LaunchAgents/com.conveyor.term.plist" "$USES")" = 1 ] || exit 18
+    # Clear USES to prove services() alone also protects conveyor-term units in prune().
+    : > "$USES"
+    prune > "'"$d"'/prune.out" 2>&1 || exit 19
+    # Verify real doctor() prints the conveyor-term fix for a missing dashboard_term_service.sh (not install-service).
+    rm -f "$VERSIONS/'"$c1"'/.claude/scripts/dashboard_term_service.sh"
+    . "$HERE/lib/setup.sh" || exit 20
+    { doctor 2>&1 || :; } > "'"$d"'/doc.out"
+  '
+  [ "$RC" = 0 ] || fail "t_termprune failed (exit $RC): $(cat "$d/run.out" "$d"/*.out 2>/dev/null)"
+  grep -qF 'refusing unsafe path' "$d/bad.out" \
+    || fail "termservice_ensure did not use term_unit_path path-safety check: $(cat "$d/bad.out")"
+  grep -qF "$d/cfg/systemd/user/conveyor-term.service"$'\t'"$V/$c1/.claude/scripts/dashboard_term_service.sh" "$d/svc.out" \
+    && grep -qF "$d/home/Library/LaunchAgents/com.conveyor.term.plist"$'\t'"$V/$c3/.claude/scripts/dashboard_term_service.sh" "$d/svc.out" \
+    || fail "services() did not list conveyor-term systemd and launchd units: $(cat "$d/svc.out")"
+  [ -d "$V/$c1" ] && [ -d "$V/$c3" ] && [ ! -e "$V/$c2" ] \
+    || fail "prune() did not keep conveyor-term versions ($c1, $c3) and drop unreferenced $c2: $(cat "$d/prune.out")"
+  local docline
+  docline=$(grep -F "dashboard_term_service.sh" "$d/doc.out")
+  grep -qF "conveyor.sh board" <<<"$docline" && ! grep -qF "install-service" <<<"$docline" \
+    || fail "doctor() printed wrong fix for missing dashboard_term_service.sh: $(cat "$d/doc.out")"
 }

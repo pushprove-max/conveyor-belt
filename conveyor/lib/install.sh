@@ -381,19 +381,20 @@ foremanon() { # <dir>
 }
 # The engine commits the cards in flight of the card records <file> run on (each worktree line's engine), one a line.
 inflight() { jq -rs 'group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not)) | .[].engine // empty' "$1" 2>/dev/null; }
-# The Conveyor services of this machine, the machine's and any per-project one of before: each systemd user unit or
-# launchd agent whose start runs a conveyor.sh, one a line, "<its file>\t<the conveyor.sh it runs>", with systemd's
-# quotes and $$, %% and \ escapes, or the plist's &lt; &gt; &amp;, undone. For prune() and doctor.
+# The Conveyor services of this machine, the machine's, any per-project one of before, and conveyor-term: each systemd
+# user unit or launchd agent whose start runs a conveyor.sh or dashboard_term_service.sh, one a line,
+# "<its file>\t<the script it runs>", with systemd's quotes and $$, %% and \ escapes, or the plist's &lt; &gt; &amp;,
+# undone. For prune() and doctor.
 services() {
   local o s
   for o in "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/conveyor*.service; do
     [ -f "$o" ] || continue
-    s=$(sed -nE 's/^ExecStart=(.*[ =])?("[^"]*conveyor\.sh"|[^" ]*conveyor\.sh)( .*)?$/\2/p' "$o" | head -1 | sed 's/^"//; s/"$//; s/\\\(.\)/\1/g; s/%%/%/g; s/\$\$/$/g')
+    s=$(sed -nE 's/^ExecStart=(.*[ =])?("[^"]*(conveyor\.sh|dashboard_term_service\.sh)"|[^" ]*(conveyor\.sh|dashboard_term_service\.sh))( .*)?$/\2/p' "$o" | sed -n '1p' | sed 's/^"//; s/"$//; s/\\\(.\)/\1/g; s/%%/%/g; s/\$\$/$/g')
     [ -z "$s" ] || printf '%s\t%s\n' "$o" "$s"
   done
-  for o in "$HOME"/Library/LaunchAgents/conveyor[.-]*.plist; do
+  for o in "$HOME"/Library/LaunchAgents/conveyor[.-]*.plist "$HOME"/Library/LaunchAgents/com.conveyor.term.plist; do
     [ -f "$o" ] || continue
-    s=$(sed -n 's/.*<string>\([^<]*conveyor\.sh\)<\/string>.*/\1/p' "$o" | head -1 | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g')
+    s=$(sed -nE 's/.*<string>([^<]*(conveyor\.sh|dashboard_term_service\.sh))<\/string>.*/\1/p' "$o" | sed -n '1p' | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g')
     [ -z "$s" ] || printf '%s\t%s\n' "$o" "$s"
   done
 }
@@ -497,7 +498,7 @@ installservice() {
   [ -z "$f" ] || { [ -s "$repo/.git/conveyor-engine.json" ] || CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(jq -r '.commit // empty' "$repo/.git/conveyor-engine.json" 2>/dev/null); }
   # A pack that pins and follows nothing, its project served by a service of before from its own checkout's code (the
   # plugin's own belt): that code runs the machine's Conveyor, and the project is recorded as run from its checkout.
-  [ -n "$pin$f" ] || code=$(services | while IFS=$'\t' read -r _ s; do [ "$(ownckout "$s")" = "$repo" ] && { echo "$s"; break; }; done)
+  [ -n "$pin$f" ] || code=$(services | while IFS=$'\t' read -r _ s; do [[ $s == */conveyor.sh ]] && [ "$(ownckout "$s")" = "$repo" ] && { echo "$s"; break; }; done)
   if [ -n "$pin$f" ] || [ -z "$code" ]; then
     code=$VERSIONS/$pin/conveyor/conveyor.sh
     installed "$pin" ro && [ -f "$code" ] \
@@ -651,11 +652,22 @@ boardvenv_sync() { # <requirements.txt> [force]
     || { echo "conveyor: the Board's virtualenv $BOARD_VENV could not be filled from $req" >&2; return 1; }
   boardpkgs_ok "$req" || return 1
 }
+# Returns the .claude/scripts directory for conveyor-term: the installed $VERSIONS/<commit> copy when present,
+# else this checkout's copy.
+termservice_scripts() { # [<commit>]
+  local c=${1:-}
+  [ -n "$c" ] || enginepin c 2>/dev/null || c=''
+  if [ -n "$c" ] && [ -f "$VERSIONS/$c/.claude/scripts/dashboard_term_service.sh" ]; then
+    printf '%s\n' "$VERSIONS/$c/.claude/scripts"
+  else
+    printf '%s\n' "${HERE%/*}/.claude/scripts"
+  fi
+}
 # Ensures the conveyor-term user service is installed and up to date when terminal mode is not off and tmux passes
-# probe and -D checks. Warns without failing on malformed policy, missing jq, incompatible tmux, or install failure,
-# so Board restarts and setup finish.
+# probe and -D checks. Records the installed unit/plist in USES so prune() protects its engine version. Warns without
+# failing on malformed policy, missing jq, incompatible tmux, or install failure, so Board restarts and setup finish.
 termservice_ensure() { # <scripts-dir>
-  local scripts=${1:-} svc mode rc=0 f out bin='' line qsvc
+  local scripts=${1:-} svc mode rc=0 f out bin='' line qsvc unit=''
   [ -n "$scripts" ] && svc=$scripts/dashboard_term_service.sh
   [ -n "${svc:-}" ] && [ -f "$svc" ] || return 0
   declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh" || return 0
@@ -684,6 +696,14 @@ termservice_ensure() { # <scripts-dir>
     printf -v qsvc '%q' "$svc"
     echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $qsvc install" >&2
     return 0
+  fi
+  # shellcheck source=/dev/null # $svc is chosen at run time (versioned or checkout dashboard_term_service.sh)
+  if unit=$(set --; . "$svc" 2>&1 && term_unit_path 2>&1) && [ -n "$unit" ]; then
+    mkdir -p "${USES%/*}" 2>/dev/null || :
+    grep -qxF "$unit" "$USES" 2>/dev/null || echo "$unit" >> "$USES" \
+      || echo "warning: could not record $unit in $USES for prune() protection" >&2
+  else
+    echo "warning: could not resolve conveyor-term unit path from $svc${unit:+ (${unit//$'\n'/; })} for prune() protection" >&2
   fi
   echo "conveyor: ensured the conveyor-term service from $svc"
 }

@@ -112,7 +112,7 @@ setup() { # as SETUP_USAGE
     [ -f "$PACK" ] || { echo "conveyor: $MAIN has no pack ($PACK); run /conveyor-belt:setup first" >&2; return 2; }
     CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" setup || return 1
     boardrenew || return 1
-    [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "${HERE%/*}/.claude/scripts" || :
+    [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts)" || :
     return 0
   fi
   while [ $# -gt 0 ]; do
@@ -395,7 +395,7 @@ setup() { # as SETUP_USAGE
   # A Board left on older Conveyor would keep running it (it may not read the host file just written): started again
   # (which calls termservice_ensure()).
   boardrenew
-  [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "${HERE%/*}/.claude/scripts" || :
+  [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts "$p")" || :
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || :
   agentfiles
   # Last of the writes, so the first count sees the files setup wrote (.conveyor/test-machine.sh, say)
@@ -1786,11 +1786,17 @@ doctor() {
   if [ -n "$s" ]; then ok "cores kept for you (the host file's reserveCores): not available on this machine, as $s"
   elif s=$(slot_keep); then ok "cores kept for you (the host file's reserveCores): cores $(slot_reserved | paste -sd, -); card sessions and test runs run on cores $s, and $sl"
   else ok "no cores kept for you (the host file's reserveCores is 0): $sl"; fi
-  # A Conveyor service whose conveyor.sh is gone (an install removed under it): its loop may run now, on code it moved
-  # to, but a restart or a reboot does not start it.
+  # A Conveyor or conveyor-term service whose script is gone (an install removed under it): it may still run now, but
+  # a restart or a reboot does not start it.
   while IFS=$'\t' read -r t c; do
-    [ -f "$c" ] || no "the file $c that the service $t starts (a restart or a reboot does not start its loop)" \
-      "run conveyor.sh install-service in the project's checkout, which writes the machine's service on an installed commit"
+    [ ! -f "$c" ] || continue
+    if [[ $c == */dashboard_term_service.sh ]]; then
+      no "the file $c that the service $t starts (a restart or a reboot does not start conveyor-term)" \
+        "run conveyor.sh board in the project's checkout, which writes the conveyor-term service on an installed commit"
+    else
+      no "the file $c that the service $t starts (a restart or a reboot does not start its loop)" \
+        "run conveyor.sh install-service in the project's checkout, which writes the machine's service on an installed commit"
+    fi
   done < <(services)
   # setup makes the virtualenv with python3 -m venv, which Debian and Ubuntu leave out of python3 (python3-venv); there,
   # it leaves a virtualenv with a python3 but no pip, which counts as no virtualenv.

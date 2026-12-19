@@ -517,3 +517,74 @@ EOF
     bash "$(basename "$SCRIPT")" probe 2>&1) || { fail "bare-name probe failed: $pout"; return; }
   check_has "$pout" 'window_size_latest=yes' "bare-name script invocation loads probe helper"
 }
+
+# Case 14 (#3781): Live tmux config reload on install/write-config and macOS stopped-but-loaded recovery.
+# Bug it catches: updated conveyor-term.conf sitting inert on disk until tmux restarts, write-config sourcing an
+# unrelated override config into a live default server, or macOS install returning 0 on a loaded-but-stopped job.
+case_live_reload_and_macos_recovery() {
+  local d=$T/reload real_tmux sock_dir sock cfg srv_pid lc_log
+  mkdir -p "$d/home" "$d/config" "$d/run/conveyor-term" "$d/bin"
+  chmod 700 "$d/run/conveyor-term"
+  cfg=$d/config/conveyor/conveyor-term.conf
+
+  # 14a/14b/14c: Live reload against a real tmux server when tmux is installed.
+  if real_tmux=$(command -v tmux 2>/dev/null); then
+    sock_dir=$d/run/conveyor-term
+    sock=$sock_dir/tmux.sock
+    ENSURE_TMUX_SOCK=$sock
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/systemctl"
+    chmod +x "$d/bin/systemctl"
+    env -u TMUX "$real_tmux" -S "$sock" -f /dev/null new-session -d -s keepme \
+      || { fail "could not start real tmux session for reload check"; return; }
+    env -u TMUX "$real_tmux" -N -S "$sock" set-option -s exit-empty off \
+      && env -u TMUX "$real_tmux" -N -S "$sock" set-option -g mouse off \
+      || { fail "could not configure real tmux session for reload check"; return; }
+    srv_pid=$(env -u TMUX "$real_tmux" -N -S "$sock" display-message -p '#{pid}')
+
+    # 14a: install reloads config live without killing the session or changing server PID.
+    CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+      CONVEYOR_TERM_TMUX_BIN="$real_tmux" PATH="$d/bin:$PATH" \
+      bash "$SCRIPT" install || { fail "install live-reload failed"; return; }
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$sock" show-option -gv mouse)" "on" "install applied mouse on live"
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$sock" display-message -p '#{pid}')" "$srv_pid" "install kept live tmux PID"
+    check_has "$(env -u TMUX "$real_tmux" -N -S "$sock" list-sessions -F '#S')" "keepme" "install kept live session"
+
+    # 14b: write-config with explicit socket reloads config live without killing the session.
+    env -u TMUX "$real_tmux" -N -S "$sock" set-option -g mouse off || fail "could not reset mouse off"
+    HOME="$d/home" XDG_CONFIG_HOME="$d/config" CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_CONFIG="$cfg" \
+      CONVEYOR_TERM_TMUX_BIN="$real_tmux" bash "$SCRIPT" write-config || { fail "write-config live-reload failed"; return; }
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$sock" show-option -gv mouse)" "on" "write-config applied mouse on live"
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$sock" display-message -p '#{pid}')" "$srv_pid" "write-config kept live tmux PID"
+
+    # 14c: write-config with an override CONVEYOR_TERM_CONFIG and no socket env leaves default server untouched.
+    env -u TMUX "$real_tmux" -N -S "$sock" set-option -g mouse off || fail "could not reset mouse off for override check"
+    env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR \
+      HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+      CONVEYOR_TERM_CONFIG="$d/other.conf" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+      bash "$SCRIPT" write-config || { fail "override write-config failed"; return; }
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$sock" show-option -gv mouse)" "off" "override write-config did not reload default server"
+
+    env -u TMUX "$real_tmux" -N -S "$sock" kill-server >/dev/null 2>&1 || true
+    # shellcheck disable=SC2034 # read by cleanup() in dashboard-term-service.test.sh
+    ENSURE_TMUX_SOCK=''
+  fi
+
+  # 14d: macOS unchanged plist with loaded=1 and stopped server runs bootout + bootstrap.
+  local dm=$T/macos-recover
+  mkdir -p "$dm/home/Library/LaunchAgents" "$dm/config" "$dm/sockdir" "$dm/bin"
+  chmod 700 "$dm/sockdir"
+  make_tmux_stub "$dm/bin/tmux" ok
+  make_infocmp_stub "$dm/bin/infocmp" 0
+  make_launchctl_reload_stub "$dm"
+  CONVEYOR_HOST_OS=Darwin HOME="$dm/home" XDG_CONFIG_HOME="$dm/config" \
+    CONVEYOR_TERM_SOCKET_DIR="$dm/sockdir" CONVEYOR_TERM_TMUX_BIN="$dm/bin/tmux" PATH="$dm/bin:$PATH" \
+    bash "$SCRIPT" install || { fail "initial macOS install failed"; return; }
+  : > "$dm/loaded"
+  : > "$dm/launchctl.log"
+  CONVEYOR_HOST_OS=Darwin HOME="$dm/home" XDG_CONFIG_HOME="$dm/config" \
+    CONVEYOR_TERM_SOCKET_DIR="$dm/sockdir" CONVEYOR_TERM_TMUX_BIN="$dm/bin/tmux" PATH="$dm/bin:$PATH" \
+    bash "$SCRIPT" install || { fail "macOS stopped-but-loaded install failed"; return; }
+  lc_log=$(<"$dm/launchctl.log")
+  check_has "$lc_log" 'bootout ' "unchanged loaded stopped plist triggers bootout"
+  check_has "$lc_log" 'bootstrap ' "unchanged loaded stopped plist triggers bootstrap"
+}
