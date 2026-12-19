@@ -573,3 +573,27 @@ t_researchrecordwt() {
     || fail "expected default fallback worktree $R-research: $out"
   return 0
 }
+
+# Bug caught (#3767): start() read only CONVEYOR_INTERACTIVE_CLI (matching agy) while guard() read only
+# CONVEYOR_RESEARCH_CLI (matching antigravity), so either env var alone or both together gave mismatched modes.
+t_researchclienv() {
+  local row r i exp s_out g_out s_mode g_mode d=$T/$CASE rdir=$T/$CASE/r ldir=$T/$CASE/ld ev
+  mkdir -p "$rdir" "$ldir"
+  for row in "antigravity|-|nonclaude" "codex|-|nonclaude" "opencode|-|nonclaude" "agy|-|nonclaude" \
+    "-|agy|nonclaude" "-|codex|nonclaude" "-|opencode|nonclaude" "=|agy|nonclaude" "=|codex|nonclaude" \
+    "claude|codex|claude" "unknown|codex|claude" "opencode|agy|nonclaude" "agy|claude|nonclaude" "-|-|claude" "=|=|claude"; do
+    IFS='|' read -r r i exp <<<"$row"
+    ev=(env -u CONVEYOR_RESEARCH_CLI -u CONVEYOR_INTERACTIVE_CLI -u CONVEYOR_LANE "CLAUDE_CODE_SHELL=/bin/bash" "CONVEYOR_RESEARCH_REPORTS=$rdir" "CONVEYOR_RESEARCH_DIR=$ldir")
+    [ "$r" = - ] || ev+=("CONVEYOR_RESEARCH_CLI=${r#=}")
+    [ "$i" = - ] || ev+=("CONVEYOR_INTERACTIVE_CLI=${i#=}")
+    s_out=$("${ev[@]}" bash "$SRC/lanes/research.sh" start <<<"$(jq -cn --arg d "$d" '{source:"compact",cwd:$d}')")
+    g_out=$("${ev[@]}" bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$d" '{cwd:$d,tool_name:"Bash",tool_input:{command:"git status"}}')")
+    s_mode=bad
+    [[ $s_out == *"Tracked files in this worktree are read-only"* && $s_out != *"Bash runs in a sandbox"* && $s_out != *"Bash has no network"* ]] && s_mode=nonclaude
+    [[ $s_out == *"Bash runs in a sandbox"* && $s_out == *"Bash has no network"* ]] && s_mode=claude
+    g_mode=bad
+    jq -e '.hookSpecificOutput.updatedInput.command | strings | contains("research-bash")' <<<"$g_out" >/dev/null 2>&1 && g_mode=nonclaude
+    jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("is not the one Claude Code runs here"))' <<<"$g_out" >/dev/null 2>&1 && g_mode=claude
+    [ "$s_mode" = "$exp" ] && [ "$g_mode" = "$exp" ] || fail "CLI env ($r, $i): want $exp, got start=$s_mode guard=$g_mode (start=$s_out guard=$g_out)"
+  done
+}
