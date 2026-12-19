@@ -5,7 +5,52 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { OSC8LinkProvider, UrlRegexProvider } from '../../dashboard/vendor/ghostty/ghostty-web.js';
+import { Ghostty, OSC8LinkProvider, Terminal, UrlRegexProvider } from '../../dashboard/vendor/ghostty/ghostty-web.js';
+
+const GHOSTTY_WASM_URL = new URL('../../dashboard/vendor/ghostty/ghostty-vt.wasm', import.meta.url);
+let ghosttyPromise;
+function loadRealGhostty() {
+  if (!ghosttyPromise) {
+    ghosttyPromise = WebAssembly.compile(readFileSync(GHOSTTY_WASM_URL))
+      .then((mod) => WebAssembly.instantiate(mod, { env: { log: () => {} } }))
+      .then((inst) => new Ghostty(inst));
+  }
+  return ghosttyPromise;
+}
+
+async function withWheelTerm({ cols = 80, rows = 24 } = {}, fn) {
+  const ghostty = await loadRealGhostty();
+  const term = new Terminal({ ghostty, cols, rows });
+  const wasmTerm = ghostty.createTerminal(cols, rows);
+  const emitted = [];
+  const sub = term.onData((data) => emitted.push(data));
+  term.wasmTerm = wasmTerm;
+  term.canvas = { getBoundingClientRect: () => ({ left: 100, top: 50, width: cols * 10, height: rows * 20 }) };
+  term.renderer = { getMetrics: () => ({ width: 10, height: 20 }) };
+  const wheel = (overrides = {}) => {
+    let prevented = false;
+    let stopped = false;
+    term.handleWheel({
+      deltaY: 0,
+      deltaMode: 0,
+      clientX: 125,
+      clientY: 95,
+      shiftKey: false,
+      altKey: false,
+      ctrlKey: false,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+      ...overrides,
+    });
+    return { prevented, stopped };
+  };
+  try {
+    await fn({ term, wasmTerm, emitted, wheel });
+  } finally {
+    sub.dispose();
+    wasmTerm.free();
+  }
+}
 
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
@@ -930,4 +975,135 @@ test('mount forwards fontFamily, fitAdapter clamps cols to inner content width, 
   } finally {
     env.cleanup();
   }
+});
+
+test('ghostty-web alternate-screen wheel emits SGR 1006 reports when mouse tracking is active', async () => {
+  // Bug it catches (#3750 D6): Terminal.handleWheel ignored active mouse tracking in alternate screen and
+  // always emitted up to 5 synthetic Up/Down arrow keys instead of real mouse wheel events.
+  await withWheelTerm({}, ({ term, wasmTerm, emitted, wheel }) => {
+    wasmTerm.write('\x1b[?1049h\x1b[?1006h');
+    for (const mode of [1000, 1002, 1003]) {
+      emitted.length = 0;
+      wasmTerm.write(`\x1b[?${mode}h`);
+      const res = wheel({ deltaY: -120, clientX: 125, clientY: 95 });
+      assert.deepEqual(res, { prevented: true, stopped: true });
+      assert.deepEqual(emitted, Array(5).fill('\x1b[<64;3;3M'));
+
+      emitted.length = 0;
+      wheel({ deltaY: 120, shiftKey: true, altKey: true, ctrlKey: true, clientX: 9999, clientY: -10 });
+      assert.deepEqual(emitted, Array(5).fill('\x1b[<93;80;1M'));
+
+      emitted.length = 0;
+      wheel({ deltaY: 0 });
+      assert.deepEqual(emitted, []);
+
+      wasmTerm.write(`\x1b[?${mode}l`);
+    }
+
+    // Missing metrics/rect or non-finite coordinates fall back safely to cell (1, 1).
+    // At 20px cell height, two 10px pixel deltas accumulate to one down report.
+    wasmTerm.write('\x1b[?1000h');
+    emitted.length = 0;
+    term.canvas = null;
+    wheel({ deltaY: 10, clientX: Number.NaN, clientY: undefined });
+    assert.deepEqual(emitted, []);
+    wheel({ deltaY: 10, clientX: Number.NaN, clientY: undefined });
+    assert.deepEqual(emitted, ['\x1b[<65;1;1M']);
+
+    // Custom wheel handler still takes precedence and suppresses emission.
+    emitted.length = 0;
+    term.attachCustomWheelEventHandler(() => true);
+    wheel({ deltaY: 100 });
+    assert.deepEqual(emitted, []);
+  });
+});
+
+test('ghostty-web alternate-screen wheel supports URXVT 1015, legacy X11 clamp, and off-mode arrows', async () => {
+  // Bug it catches (#3750 D6): non-SGR mouse modes (1015 and default X11) must encode wheel events properly,
+  // and disabling mouse tracking must restore alternate-screen Up/Down arrow scrolling.
+  await withWheelTerm({ cols: 250, rows: 250 }, ({ wasmTerm, emitted, wheel }) => {
+    // URXVT 1015 (100px / 20px cell height = 5 reports each)
+    wasmTerm.write('\x1b[?1049h\x1b[?1000h\x1b[?1015h');
+    wheel({ deltaY: -100, clientX: 125, clientY: 95 });
+    wheel({ deltaY: 100, clientX: 125, clientY: 95 });
+    assert.deepEqual(emitted, [...Array(5).fill('\x1b[96;3;3M'), ...Array(5).fill('\x1b[97;3;3M')]);
+
+    // Legacy X11 over UTF-8 userInput transport: clamps coordinates above 95 to 95 so every byte stays <= 0x7f
+    // (code points >= 128 encode to 2 UTF-8 bytes and corrupt the report with a stray byte).
+    emitted.length = 0;
+    wasmTerm.write('\x1b[?1015l');
+    wheel({ deltaY: -20, clientX: 125, clientY: 95 });
+    wheel({ deltaY: -20, clientX: 100 + 99 * 10, clientY: 50 });
+    wheel({ deltaY: -100, clientX: 100 + 240 * 10, clientY: 50 + 240 * 20 });
+    const wantX11 = [
+      [0x1b, 0x5b, 0x4d, 96, 35, 35],
+      [0x1b, 0x5b, 0x4d, 96, 127, 33],
+      ...Array(5).fill([0x1b, 0x5b, 0x4d, 96, 127, 127]),
+    ];
+    assert.deepEqual(emitted.map((s) => [...Buffer.from(s, 'utf8')]), wantX11);
+
+    // Mouse tracking disabled: falls back to existing synthetic arrow-key scrolling.
+    emitted.length = 0;
+    wasmTerm.write('\x1b[?1000l');
+    wheel({ deltaY: -100 });
+    assert.deepEqual(emitted, ['\x1b[A', '\x1b[A', '\x1b[A']);
+    emitted.length = 0;
+    wheel({ deltaY: 200 });
+    assert.deepEqual(emitted, ['\x1b[B', '\x1b[B', '\x1b[B', '\x1b[B', '\x1b[B']);
+  });
+});
+
+test('ghostty-web alternate-screen wheel scales deltaY/deltaMode and accumulates fractional deltas', async () => {
+  // Bug it catches (E1 on #3750 D6): emitting one wheel report per non-zero wheel event flooded alternate-screen
+  // apps on small trackpad pixel deltas and ignored deltaMode/cell-height scaling and remainder reset rules.
+  await withWheelTerm({}, ({ wasmTerm, emitted, wheel }) => {
+    wasmTerm.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
+
+    // Small pixel deltas (cell height 20px): 6 + 6 + 10 = 22px -> 1 down report, 2px (0.1) kept.
+    wheel({ deltaY: 6 });
+    wheel({ deltaY: 6 });
+    assert.deepEqual(emitted, []);
+    wheel({ deltaY: 10 });
+    assert.deepEqual(emitted, ['\x1b[<65;3;3M']);
+
+    // Non-finite deltaY emits nothing and leaves the 0.1 remainder intact (+ 18px = 1.0 -> 1 down report).
+    emitted.length = 0;
+    wheel({ deltaY: Number.NaN });
+    wheel({ deltaY: Number.POSITIVE_INFINITY });
+    assert.deepEqual(emitted, []);
+    wheel({ deltaY: 18 });
+    assert.deepEqual(emitted, ['\x1b[<65;3;3M']);
+
+    // Direction change resets positive remainder instead of cancelling against it.
+    emitted.length = 0;
+    wheel({ deltaY: 15 });
+    wheel({ deltaY: -10 });
+    assert.deepEqual(emitted, []);
+    wheel({ deltaY: -10 });
+    assert.deepEqual(emitted, ['\x1b[<64;3;3M']);
+
+    // deltaMode 1 (line) and deltaMode 2 (page, capped at 5 reports with excess discarded).
+    emitted.length = 0;
+    wheel({ deltaMode: 1, deltaY: -2 });
+    assert.deepEqual(emitted, Array(2).fill('\x1b[<64;3;3M'));
+    emitted.length = 0;
+    wheel({ deltaMode: 2, deltaY: 1 });
+    assert.deepEqual(emitted, Array(5).fill('\x1b[<65;3;3M'));
+    emitted.length = 0;
+    wheel({ deltaY: 5 });
+    assert.deepEqual(emitted, []);
+
+    // Disabling mouse tracking clears the leftover 0.25 remainder so re-enabling starts from 0.
+    wasmTerm.write('\x1b[?1000l');
+    wheel({ deltaY: 0 });
+    wasmTerm.write('\x1b[?1000h');
+    emitted.length = 0;
+    wheel({ deltaY: 15 });
+    assert.deepEqual(emitted, []);
+
+    // Unknown deltaMode falls back to dividing by 33 (matches normal-screen fallback).
+    emitted.length = 0;
+    wheel({ deltaMode: 3, deltaY: 66 });
+    assert.deepEqual(emitted, Array(2).fill('\x1b[<65;3;3M'));
+  });
 });

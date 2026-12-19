@@ -2159,10 +2159,46 @@ class IA {
       if (g.preventDefault(), g.stopPropagation(), this.customWheelEventHandler && this.customWheelEventHandler(g))
         return;
       if (((C = this.wasmTerm) == null ? void 0 : C.isAlternateScreen()) ?? !1) {
+        if (typeof C.hasMouseTracking == "function" && C.hasMouseTracking()) {
+          if (!Number.isFinite(g.deltaY) || !g.deltaY)
+            return;
+          const s = (I = this.renderer) == null ? void 0 : I.getMetrics(), H = g.deltaMode === 0 ? g.deltaY / (s && s.height > 0 ? s.height : 20) : g.deltaMode === 1 ? g.deltaY : g.deltaMode === 2 ? g.deltaY * this.rows : g.deltaY / 33;
+          if (!Number.isFinite(H) || !H)
+            return;
+          const P = this.mouseWheelRemainder || 0;
+          this.mouseWheelRemainder = P * H < 0 ? H : P + H;
+          const T = Math.trunc(this.mouseWheelRemainder);
+          if (this.mouseWheelRemainder -= T, !T)
+            return;
+          const O = Math.min(Math.abs(T), 5);
+          let w = T > 0 ? 65 : 64;
+          g.shiftKey && (w += 4), g.altKey && (w += 8), g.ctrlKey && (w += 16);
+          const N = this.canvas && typeof this.canvas.getBoundingClientRect == "function" ? this.canvas.getBoundingClientRect() : null;
+          let k = 1, M = 1;
+          if (N && s && s.width > 0 && s.height > 0) {
+            const h = Math.floor((g.clientX - N.left) / s.width) + 1, G = Math.floor((g.clientY - N.top) / s.height) + 1;
+            Number.isFinite(h) && (k = Math.max(1, Math.min(this.cols, h))), Number.isFinite(G) && (M = Math.max(1, Math.min(this.rows, G)));
+          }
+          const a = typeof C.getMode == "function" ? (h) => C.getMode(h, !1) : () => !1;
+          let R;
+          if (a(1006))
+            R = `\x1B[<${w};${k};${M}M`;
+          else if (a(1015))
+            R = `\x1B[${w + 32};${k};${M}M`;
+          else {
+            const h = Math.min(95, k), G = Math.min(95, M);
+            R = `\x1B[M${String.fromCharCode(w + 32, h + 32, G + 32)}`;
+          }
+          for (let h = 0; h < O; h++)
+            this.dataEmitter.fire(R);
+          return;
+        }
+        this.mouseWheelRemainder = 0;
         const i = g.deltaY > 0 ? "down" : "up", w = Math.min(Math.abs(Math.round(g.deltaY / 33)), 5);
         for (let s = 0; s < w; s++)
           i === "up" ? this.dataEmitter.fire("\x1B[A") : this.dataEmitter.fire("\x1B[B");
       } else {
+        this.mouseWheelRemainder = 0;
         let i;
         if (g.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
           const w = ((D = (I = this.renderer) == null ? void 0 : I.getMetrics()) == null ? void 0 : D.height) ?? 20;
