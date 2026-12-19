@@ -46,7 +46,7 @@ class OpenCode:
             ) for c in row["connections"])
             for row in auth
         ):
-            raise step.Pause("Sign in to the private profile with\n" + client.login(self.cli, self.path))
+            raise client.login_required(self.cli, env)
 
     def exists(self, native, env):
         sid = _id(native)

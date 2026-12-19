@@ -289,10 +289,32 @@ def _reload(cli, sid, move):
                     CONVEYOR_FOREMAN_RELOAD_AWAY="1" if move.away else ""))
 
 
+def _connect(cli, path):
+    try:
+        return DRIVERS[cli](path)
+    except step.LoginRequired as exc:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise
+        print(f"{cli} needs a one-time sign-in for Conveyor's private Foreman profile.", flush=True)
+        if cli == "antigravity":
+            print("Interactive agy sign-in needs a local browser callback; on a remote host, set GEMINI_API_KEY "
+                  'and modelProvider: "gemini" instead.', flush=True)
+        try:
+            answer = input("Sign in now? [Y/n] ").strip().lower()
+        except EOFError as eof:
+            raise exc from eof
+        if answer not in ("", "y", "yes"):
+            raise
+        rc = client.run_login(cli, path)
+        if rc != 0:
+            raise step.Pause(f"{cli} sign-in exited with status {rc}.\n{exc}")
+        return DRIVERS[cli](path)
+
+
 def launch(cli, path, new):
     root = common._real(run.MAIN)
     try:
-        driver, reader = DRIVERS[cli](path)
+        driver, reader = _connect(cli, path)
         if driver.cli != cli:
             raise step.Pause("The driver does not match the selected CLI.")
         takeover = os.environ.pop("CONVEYOR_FOREMAN_TAKEOVER", "") == "1"

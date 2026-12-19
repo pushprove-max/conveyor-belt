@@ -10,6 +10,9 @@
 #   {"type": "ack", "bytes": <int > 0>}                     -> release backpressure credit
 #   {"type": "ping"}                                        -> reply {"type": "pong"}
 #   {"type": "userInput", "data": "<non-empty utf-8 str>"}  -> write PTY bytes
+# Server text JSON control frames:
+#   {"type": "pong"}                                        -> reply to ping
+#   {"type": "exited", "exitStatus": <int|null>}            -> pane exited under remain-on-exit before WS close
 # Binary client frames carry raw PTY bytes (e.g. terminal replies).
 import errno
 import fcntl
@@ -36,14 +39,15 @@ TERM_WS_CHUNK_SIZE = 16 * 1024    # 16 KiB binary WS frame chunks for PTY output
 TERM_WS_HIGH_WATER = 256 * 1024   # pause PTY reads when unacked output reaches 256 KiB
 TERM_WS_LOW_WATER = 64 * 1024     # resume PTY reads when unacked output drops to <= 64 KiB
 TERM_WS_STALL_TIMEOUT = 30.0      # detach after 30 s stalled at backpressure watermark
-TERM_WS_RECHECK_INTERVAL = 5.0    # recheck exact grant every 5 s against live store/policy/session
+TERM_WS_RECHECK_INTERVAL = 5.0    # recheck exact grant and #{pane_dead} every 5 s
+TERM_WS_DEAD_INITIAL_DELAY = 0.5  # short post-attach #{pane_dead} probe delay under remain-on-exit on
 TERM_WS_HANDSHAKE_TIMEOUT = 10.0  # blocking send timeout for HTTP 101 response
 TERM_WS_CLOSE_TIMEOUT = 2.0       # best-effort flush window when sending a WS close frame
 TERM_WS_EVICT_WAIT = TERM_WS_CLOSE_TIMEOUT + 3.0  # wait budget for an evicted attachment to release its slot
 TERM_WS_MAX_WS_OUT = 512 * 1024   # cap queued outgoing WS bytes even before client stops ACKing
 TERM_WS_MAX_PTY_IN = 256 * 1024   # cap queued incoming PTY bytes
 TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming text JSON control message bytes
-TERM_WS_DRAIN_MAX = 16            # cap TLS pending() reads per loop turn so timers/writes stay fair
+TERM_WS_DRAIN_MAX = 16            # cap TLS pending() and pre-close PTY drain reads per turn so timers/writes stay fair
 TERM_WS_MIN_COLS, TERM_WS_MAX_COLS = 1, 500
 TERM_WS_MIN_ROWS, TERM_WS_MAX_ROWS = 1, 200
 TERM_PTY_EXEC = os.path.join(globals()['HERE'], 'conveyor_pty_exec.py')
@@ -341,7 +345,7 @@ class _TermWsPump:
     """Single-thread nonblocking SSLSocket + PTY DefaultSelector pump."""
 
     def __init__(self, sock, master_fd, ws, ws_events, ws_utils, *,
-                 cookies, peer_ip, host, server_port, origin, slot=None):
+                 cookies, peer_ip, host, server_port, origin, slot=None, session_id=None):
         g = globals()
         self.sock = sock
         self.master_fd = master_fd
@@ -354,6 +358,7 @@ class _TermWsPump:
         self.server_port = server_port
         self.origin = origin
         self.slot = slot
+        self.session_id = session_id if session_id is not None else (slot.session_id if slot is not None else None)
         self.wake_fd = -1
         self.chunk_size = g['TERM_WS_CHUNK_SIZE']
         self.high_water = g['TERM_WS_HIGH_WATER']
@@ -380,7 +385,15 @@ class _TermWsPump:
         self.closing = False
         self.close_deadline = None
         self.close_reason = 'closed'
-        self.next_recheck = time.monotonic() + self.recheck_interval
+        now = time.monotonic()
+        self.next_recheck = now + self.recheck_interval
+        self.is_remote = bool(self.session_id and g['term_is_remote_session_id'](self.session_id))
+        self.next_dead_check = now + g['TERM_WS_DEAD_INITIAL_DELAY'] if self.session_id else None
+        self._dead_probe_lock = threading.Lock()
+        self._dead_probe_inflight = False
+        self._dead_probe_done = False
+        self._dead_probe_status = None
+        self._dead_probe_thread = None
         self.sock_mask = 0
         self.pty_mask = 0
 
@@ -678,6 +691,79 @@ class _TermWsPump:
         return (not self.sock_read_want_write and not self.sock_eof
                 and not self.closing and _term_ssl_pending(self.sock) > 0)
 
+    def _drain_pty_before_close(self):
+        if not self.pty_open:
+            return
+        for _ in range(TERM_WS_DRAIN_MAX):
+            if len(self.ws_out) + len(self.ws_inflight) >= self.max_ws_out:
+                return
+            try:
+                data = os.read(self.master_fd, self.chunk_size)
+            except BlockingIOError:
+                return
+            except OSError as e:
+                if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EIO, errno.EBADF):
+                    return
+                raise
+            if not data:
+                return
+            if self._queue_event(self.ws_events.BytesMessage(data=data)):
+                self.unacked_bytes += len(data)
+
+    def _apply_pane_dead(self, status, now):
+        if status is not None and status[0]:
+            self._drain_pty_before_close()
+            payload = json.dumps({'type': 'exited', 'exitStatus': status[1]}, separators=(',', ':'))
+            self._queue_event(self.ws_events.TextMessage(data=payload))
+            self._begin_close(1000, 'session exited', 'pane-dead')
+            return
+        self.next_dead_check = now + self.recheck_interval
+
+    def _run_remote_dead_probe(self):
+        status = None
+        done = False
+        try:
+            status = globals()['term_pane_dead_status'](self.session_id)
+            done = True
+        finally:
+            with self._dead_probe_lock:
+                if done:
+                    self._dead_probe_status = status
+                    self._dead_probe_done = True
+                self._dead_probe_inflight = False
+
+    def _check_remote_pane_dead(self, now):
+        # Run remote SSH pane_dead probes off the pump thread so handshakes/timeouts never stall PTY I/O.
+        with self._dead_probe_lock:
+            if self._dead_probe_done:
+                status = self._dead_probe_status
+                self._dead_probe_status = None
+                self._dead_probe_done = False
+                has_result = True
+            else:
+                status = None
+                has_result = False
+        if has_result:
+            self._apply_pane_dead(status, now)
+            return
+        if self.next_dead_check is None or now < self.next_dead_check:
+            return
+        with self._dead_probe_lock:
+            if self._dead_probe_inflight:
+                self.next_dead_check = now + self.recheck_interval
+                return
+            self._dead_probe_inflight = True
+        self.next_dead_check = now + self.recheck_interval
+        thread = threading.Thread(target=self._run_remote_dead_probe, name='term-ws-dead-probe', daemon=True)
+        self._dead_probe_thread = thread
+        thread.start()
+
+    def _check_pane_dead(self, now):
+        if not self.session_id or self.next_dead_check is None or now < self.next_dead_check:
+            return
+        status = globals()['term_pane_dead_status'](self.session_id)
+        self._apply_pane_dead(status, now)
+
     def _check_timers(self, now):
         self._begin_evict_close()
         if not self.closing and now >= self.next_recheck:
@@ -685,6 +771,11 @@ class _TermWsPump:
                 self._begin_close(1008, 'terminal grant invalid', 'grant-revoked')
             else:
                 self.next_recheck = now + self.recheck_interval
+        if not self.closing:
+            if self.is_remote:
+                self._check_remote_pane_dead(now)
+            else:
+                self._check_pane_dead(now)
         if not self.closing and self.stall_since is not None and now - self.stall_since >= self.stall_timeout:
             self._begin_close(1013, 'output stalled', 'backpressure-stall')
 
@@ -693,6 +784,8 @@ class _TermWsPump:
             return 0.0
         now = time.monotonic()
         wake = self.close_deadline if self.closing else self.next_recheck
+        if not self.closing and self.next_dead_check is not None:
+            wake = min(wake, self.next_dead_check)
         if not self.closing and self.stall_since is not None:
             wake = min(wake, self.stall_since + self.stall_timeout)
         return max(0.0, wake - now)
@@ -792,94 +885,6 @@ def _term_ws_pump(sock, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx
     return _TermWsPump(sock, master_fd, ws, ws_events, ws_utils, **ctx).run(initial_bytes)
 
 
-def _term_ws_check_host_session(handler, user, target, session_id):
-    """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
-    g = globals()
-    try:
-        return g['term_host_check_session'](session_id)
-    except g['Refused'] as e:
-        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
-                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return None
-
-
-def _term_ws_check_session(handler, user, target, session_id):
-    """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
-    Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
-    g = globals()
-    if g['term_is_remote_session_id'](session_id):
-        attach_argv = _term_ws_check_host_session(handler, user, target, session_id)
-        return (attach_argv is not None, attach_argv)
-    try:
-        chk = g['term_tmux_run']('has-session', '-t', f'={session_id}')
-    except g['Refused'] as e:
-        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
-                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return False, None
-    if chk.returncode == 0:
-        return True, None
-    if g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_ABSENT']):
-        status, reason, msg = 503, 'service-unavailable', 'conveyor-term service is not running: run /conveyor-belt:setup'
-    elif g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_NOT_FOUND']):
-        status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
-    else:
-        status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
-    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
-    handler.reply(status, msg, {'Cache-Control': 'no-store'})
-    return False, None
-
-
-def _term_ws_validate_upgrade(handler, path, user, store):
-    """Validate path, upgrade headers, grant, subprotocol, and single-use ticket.
-    Returns (session_id, ticket_rec, ctx) or None after sending an error reply."""
-    g = globals()
-    prefix = '/ws/term/'
-    session_id = path[len(prefix):] if path.startswith(prefix) else ''
-    if not session_id or '/' in session_id:
-        handler._term_audit('term-ws', user, result='refused', status=404, reason='not-found')
-        handler.send_error(404)
-        return None
-    if not g['TERM_SESSION_ID'].fullmatch(session_id):
-        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body')
-        handler.send_error(400)
-        return None
-    if not _term_ws_upgrade_ok(handler.headers):
-        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-upgrade', sessionId=session_id)
-        handler.reply(400, 'invalid WebSocket upgrade headers', {'Cache-Control': 'no-store'})
-        return None
-    ctx = {
-        'peer_ip': handler.client_address[0],
-        'host': handler.headers.get('Host', ''),
-        'server_port': handler.server.server_address[1],
-        'origin': handler.headers.get('Origin'),
-        'cookies': handler.headers.get('Cookie', ''),
-    }
-    try:
-        g['term_require_grant'](ctx['cookies'], peer_ip=ctx['peer_ip'], host=ctx['host'],
-                                server_port=ctx['server_port'], origin=ctx['origin'], store=store)
-    except g['Refused'] as e:
-        handler._term_audit('term-ws', user, '-', result='refused', status=e.code,
-                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return None
-    ticket = _term_ws_subprotocols(handler.headers)
-    if ticket is None:
-        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-subprotocol', sessionId=session_id)
-        handler.reply(403, 'invalid terminal WebSocket subprotocol', {'Cache-Control': 'no-store'})
-        return None
-    ticket_rec = g['term_consume_ticket'](
-        ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
-        host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], store=store,
-    )
-    if ticket_rec is None:
-        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-ticket', sessionId=session_id)
-        handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
-        return None
-    return session_id, ticket_rec, ctx
-
-
 def _term_ws_acquire_slot(handler, user, target, session_id):
     """Reserve a global attachment slot under TERM_ATTACH_LOCK, evicting the stalest/disconnected slot if full."""
     global _TERM_ATTACH_SEQ
@@ -935,7 +940,7 @@ def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slo
 
 def term_ws_serve(handler, path, user, store, wsproto_mod):
     """Handle GET /ws/term/<id> after authed(), own_origin(), and lazy term_wsproto() checks."""
-    validated = _term_ws_validate_upgrade(handler, path, user, store)
+    validated = globals()['_term_ws_validate_upgrade'](handler, path, user, store)
     if validated is None:
         return None
     session_id, ticket_rec, ctx = validated
@@ -945,7 +950,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     slot = None
     reason = 'error'
     try:
-        ok, attach_argv = _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
+        ok, attach_argv = globals()['_term_ws_check_session'](handler, user, ticket_rec['user'], session_id)
         if not ok:
             return None
         ws, ws_events, ws_utils, resp = _term_ws_accept(

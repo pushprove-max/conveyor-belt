@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
+"""foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> [<argument>...]
 | note <card> [--ask] <what you do> | off [session id] | start | rules | state | words | live | filing | filed
 | procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
@@ -143,7 +143,7 @@ from . import (
     terminal,
 )
 
-USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
+USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
@@ -523,6 +523,18 @@ def launch(args):
     return _launch_cli(cli, new, extra)
 
 
+def login_cmd(args):
+    cli = args[1]
+    path = _launch_ok("agy" if cli == "antigravity" else cli)
+    if not path or not _state(common.FD):
+        return 1
+    try:
+        return client.run_login(cli, path)
+    except (OSError, ValueError, step.Pause) as exc:
+        _err(f"foreman: {exc}")
+        return 1
+
+
 def _launch_cli(cli, new, extra):
     binary = "agy" if cli == "antigravity" else cli
     path = _launch_ok(binary)
@@ -532,17 +544,7 @@ def _launch_cli(cli, new, extra):
         return _claude(extra, new)
     if not _state(common.FD):
         return 1
-    if cli in terminal.DRIVERS:
-        return terminal.launch(cli, path, new)
-    # Never fall back to the interactive CLI.
-    try:
-        login = client.login(cli, path)
-    except (OSError, ValueError) as e:
-        _err(f"foreman: {cli} profile setup failed: {e}")
-        return 1
-    _err(f"foreman: {cli} cannot start. This engine cannot verify that all native tools are off. "
-         f"Use conveyor.sh foreman --cli claude. To sign in to the private {cli} profile, run\n{login}")
-    return 1
+    return terminal.launch(cli, path, new)
 
 
 def _claude(args, new):
@@ -702,17 +704,29 @@ def _words(raw):
     return not run.WORDS or os.path.isfile(top + "/.conveyor/project.json")
 
 
+def _usage_flag(argv):
+    """Validate fixed 3-argument commands (wait, native, login); return 2 on error, None if valid."""
+    cmd = argv[0]
+    if cmd == "login":
+        ok = len(argv) == 3 and argv[1] == "--cli" and argv[2] in common.CLIENTS
+        msg = f"usage: conveyor.sh foreman login --cli <{'|'.join(common.CLIENTS)}>"
+    else:
+        options = ("--session",) if cmd == "wait" else ("PreInvocation", "Stop", "PostToolUse", "tick")
+        ok = len(argv) == 3 and step.valid_id(argv[2]) and argv[1] in options
+        msg = ("usage: conveyor.sh foreman wait --session <id>" if cmd == "wait" else
+               f"usage: foreman.sh native <{'|'.join(options)}> <id>")
+    if ok:
+        return None
+    _err(msg)
+    return 2
+
+
 def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
-    if cmd in ("wait", "native"):
-        options = ("--session",) if cmd == "wait" else ("PreInvocation", "Stop", "PostToolUse", "tick")
-        if len(argv) == 3 and step.valid_id(argv[2]) and argv[1] in options:
-            return None
-        _err("usage: conveyor.sh foreman wait --session <id>" if cmd == "wait" else
-             f"usage: foreman.sh native <{'|'.join(options)}> <id>")
-        return 2
+    if cmd in ("wait", "native", "login"):
+        return _usage_flag(argv)
     if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not step.valid_id(argv[1])):
         _err("usage: foreman.sh off [session id]")
         return 2
@@ -783,7 +797,7 @@ def main(argv):
     with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
                  "wait": _native, "native": _native,
                  "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
-                 "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
+                 "launch": launch, "login": login_cmd, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
     return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state}[cmd]()

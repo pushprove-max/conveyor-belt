@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh foreman [--cli <name>] [--new]`: launch from the main checkout. Sourced by conveyor.sh.
+# `conveyor.sh foreman login --cli <name>`: sign in to the private Foreman profile for codex, opencode or antigravity.
 # `conveyor.sh foreman status [<project>]`: the state of the Foreman's records as short plain text
 # (foreman/watch-conveyor.sh --status).
 # `conveyor.sh foreman note ...`: the Foreman's notes on this record's blocked cards (commands/foreman-note.sh).
@@ -9,6 +10,7 @@
 # (foreman/check-issue.sh).
 shift
 [ "${1:-}" != wait ] || { CONVEYOR_MAIN=$MAIN exec bash "$HERE/foreman/foreman.sh" "$@"; }
+[ "${1:-}" != login ] || { cd "$CALLED" || exit 2; CONVEYOR_MAIN=$MAIN exec bash "$HERE/foreman/foreman.sh" "$@"; }
 [ "${1:-}" != status ] || { shift; CONVEYOR_MAIN=$MAIN exec bash "$HERE/foreman/watch-conveyor.sh" --status "$@"; }
 [ "${1:-}" != note ] || { shift; . "$HERE/commands/foreman-note.sh"; exit; }
 [ "${1:-}" != note-drop ] || { [ $# = 2 ] || { echo "usage: conveyor.sh foreman note-drop <line>" >&2; exit 2; }

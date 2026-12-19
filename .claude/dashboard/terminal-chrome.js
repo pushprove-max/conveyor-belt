@@ -11,11 +11,13 @@
     return 'dot dot-muted';
   }
 
-  function statusLabel(status) {
+  function statusLabel(status, session) {
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
     if (status === 'disconnected') return 'Disconnected';
-    if (status === 'exited') return 'Exited';
+    if (status === 'exited') {
+      return session && Number.isInteger(session.exitStatus) ? `Exited (${session.exitStatus})` : 'Exited';
+    }
     if (status === 'ended') return 'Ended';
     if (status === 'error') return 'Error';
     return 'Ready';
@@ -214,7 +216,7 @@
     actions.setText(els.sbarSession, statusBarSessionLabel(session, entry));
     els.sbarState.hidden = false;
     els.sbarState.className = 'chip ' + statusChipClass(effStatus, session);
-    actions.setText(els.sbarState, statusLabel(effStatus));
+    actions.setText(els.sbarState, statusLabel(effStatus, session));
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
   }
 
@@ -233,6 +235,61 @@
     }
   }
 
+  function themeKeyOf(theme) {
+    return theme ? `${theme.background}|${theme.foreground}` : '';
+  }
+
+  function mountOptions(entry) {
+    const opts = { fontSize: window.DASH_TERM_UI.termFontSizeForWidth(window.innerWidth) };
+    const theme = window.DASH_TERM_UI.readTermTheme(document, window);
+    if (theme) opts.theme = theme;
+    if (entry) entry.themeKey = themeKeyOf(theme);
+    return opts;
+  }
+
+  function syncAdapterTheme(entry, theme) {
+    if (!entry || !entry.adapter || typeof entry.adapter.setTheme !== 'function') return;
+    const next = theme !== undefined ? theme : window.DASH_TERM_UI.readTermTheme(document, window);
+    if (!next) return;
+    const key = themeKeyOf(next);
+    if (entry.themeKey === key) return;
+    entry.themeKey = key;
+    entry.adapter.setTheme(next);
+  }
+
+  function syncAdaptersTheme(ctx) {
+    const theme = window.DASH_TERM_UI.readTermTheme(document, window);
+    if (!theme) return;
+    for (const entry of ctx.state.tabs.values()) syncAdapterTheme(entry, theme);
+  }
+
+  function syncAdaptersFontSize(ctx) {
+    const size = window.DASH_TERM_UI.termFontSizeForWidth(window.innerWidth);
+    for (const entry of ctx.state.tabs.values()) {
+      if (entry.adapter && typeof entry.adapter.setFontSize === 'function') entry.adapter.setFontSize(size);
+    }
+  }
+
+  function watchTheme(ctx) {
+    const onTheme = () => syncAdaptersTheme(ctx);
+    let obs = null;
+    if (typeof window.MutationObserver === 'function' && document.documentElement) {
+      obs = new window.MutationObserver(onTheme);
+      obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+    let mq = null;
+    if (typeof window.matchMedia === 'function') {
+      mq = window.matchMedia('(prefers-color-scheme: light)');
+      if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', onTheme);
+    }
+    const cleanup = () => {
+      if (obs) obs.disconnect();
+      if (mq && typeof mq.removeEventListener === 'function') mq.removeEventListener('change', onTheme);
+    };
+    window.addEventListener('pagehide', cleanup, { once: true });
+    return cleanup;
+  }
+
   function createTermChrome(deps) {
     applyEmbeddedChrome();
     const ctx = {
@@ -245,6 +302,10 @@
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),
       renderStatusBar: () => renderStatusBar(ctx),
+      mountOptions,
+      syncAdapterTheme,
+      syncAdaptersFontSize: () => syncAdaptersFontSize(ctx),
+      watchTheme: () => watchTheme(ctx),
     };
   }
 

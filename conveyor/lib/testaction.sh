@@ -652,8 +652,8 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
 # retry and TERM-stop cleanup. Reads caller's how, tools, pm, sb, box (for debug) and stopped; sets rc.
 tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
   local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
-  local _how=${how:-} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() tp='' tx txp k px=''
-  [ "$_how" != debug ] || _box=("${box[@]}")
+  local _how=${how:-} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() tp='' tx txp k px=''
+  if [ "$_how" = debug ]; then _box=("${box[@]}"); else _restrict=("${CLAUDE_RESTRICT[@]}"); fi
   rc=0
   # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
   # (loginfallback()): its output is read once it is all written, so each try has its own writer.
@@ -678,7 +678,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       case $cli in
         claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
           cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
-            --tools "$_tools" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
+            --tools "$_tools" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
         codex) cd "$wt" && codexargs && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
           -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
         opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ;;
@@ -710,7 +710,7 @@ tarun() { # <the record> <worktree> <prompt>
   [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; [ "$cli" != claude ] || { bx=$(tadebugbox) || { tadrop "$wt"; tafail "$id" "the sandbox of the debugger could not be set: no Git folder of $MAIN"; return 1; }; box=(--settings "$bx"); }; }
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
-  : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN (lib/control.sh)
+  : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
   tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
     rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.opencode.json" "$wt.ochome"

@@ -863,52 +863,55 @@ cacheenv() {
 # help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
 # CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
 # kept and exported as CONVEYOR_CLAUDEDYN is). It also says, in CONVEYOR_CLAUDEHEADLESS
-# (four digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
-# --no-chrome, --permission-prompts and --max-budget-usd: the array CLAUDE_HL holds each of the first two it takes (a
-# build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash
-# command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh),
-# and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue limits
-# leave, usdstop() in lib/records.sh: builder(), lib/session.sh). Any one of the answers not of its form reads the help again.
+# (five digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
+# --no-chrome, --permission-prompts, --max-budget-usd and --restricted: the array CLAUDE_HL holds each of the first two it
+# takes (a build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no
+# slash command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(),
+# lib/review.sh), CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue
+# limits leave, usdstop() in lib/records.sh: builder(), lib/session.sh), and CLAUDE_RESTRICT holds --restricted when it
+# takes that one (claudebare(), reviewtools(), planexec(), healsrun(), and non-debug tasess()). Any one of the answers
+# not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
-  if [[ ${CONVEYOR_CLAUDEAPPEND:-} != [01] || ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01] ]]; then
+  if [[ ${CONVEYOR_CLAUDEAPPEND:-} != [01] || ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01][01] ]]; then
     if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
     grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
     grep -qE -- '(^|[[:space:],])--json-schema([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDESCHEMA=1 || CONVEYOR_CLAUDESCHEMA=0
     grep -qE -- '(^|[[:space:],])--append-system-prompt([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEAPPEND=1 || CONVEYOR_CLAUDEAPPEND=0
-    for f in --disable-slash-commands --no-chrome --permission-prompts --max-budget-usd; do
+    for f in --disable-slash-commands --no-chrome --permission-prompts --max-budget-usd --restricted; do
       grep -qE -- "(^|[[:space:],])$f([[:space:],=]|\$)" <<<"$h" && hl+='1' || hl+='0'
     done
     CONVEYOR_CLAUDEHEADLESS=$hl
     export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS CONVEYOR_CLAUDEAPPEND
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh
+  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh; CLAUDE_RESTRICT by claudebare(), lib/review.sh, lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
-  CLAUDE_HL=() CLAUDE_PP=() CLAUDE_MB=0
+  CLAUDE_HL=() CLAUDE_PP=() CLAUDE_MB=0 CLAUDE_RESTRICT=()
   [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
   [ "${CONVEYOR_CLAUDEHEADLESS:1:1}" != 1 ] || CLAUDE_HL+=(--no-chrome)
   # shellcheck disable=SC2034
   [ "${CONVEYOR_CLAUDEHEADLESS:2:1}" != 1 ] || CLAUDE_PP=(--permission-prompts none)
   # shellcheck disable=SC2034
   [ "${CONVEYOR_CLAUDEHEADLESS:3:1}" != 1 ] || CLAUDE_MB=1
+  [ "${CONVEYOR_CLAUDEHEADLESS:4:1}" != 1 ] || CLAUDE_RESTRICT=(--restricted)
 }
 # The arguments every engine `claude -p` shares, a build or fix session's (builder(), lib/session.sh) and each call with
 # no tools' (claudebare()), as the array CLAUDE_ARGS: no settings source but <settings file>, no MCP server it does not
-# name, then CLAUDE_DYN and CLAUDE_HL (claudedyn(), run here, which sets CLAUDE_PP and CLAUDE_MB too).
+# name, then CLAUDE_DYN and CLAUDE_HL (claudedyn(), run here, which sets CLAUDE_PP, CLAUDE_MB and CLAUDE_RESTRICT too).
 claudeargs() { # <settings file>
   claudedyn
   CLAUDE_ARGS=(--setting-sources "" --strict-mcp-config --settings "$1" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}")
 }
 # A call with no tools (askmodel(), lib/pick.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
 # (issue 3059: `--tools ""` with `--setting-sources ""` came back empty through a proxy): CLAUDE_ARGS (claudeargs()) on
-# the settings file <folder>/claude-settings.json, written here as {}, after permission mode default and every built-in
+# the settings file <folder>/claude-settings.json, written here as {}, after permission mode default, every built-in
 # tool disallowed (CLAUDENOTOOLS, lib/session.sh, which each command that makes such a call loads; without it, the call
-# fails). A tool the list misses is still refused: mode default has no terminal to ask.
+# fails), and CLAUDE_RESTRICT (claudedyn()). A tool the list misses is still refused: mode default has no terminal to ask.
 claudebare() { # <the call's scratch folder>
   [ -n "${CLAUDENOTOOLS-}" ] || return 1
   echo '{}' > "$1/claude-settings.json" || return 1
   claudeargs "$1/claude-settings.json"
-  CLAUDE_ARGS=(--permission-mode default --disallowedTools "$CLAUDENOTOOLS" "${CLAUDE_ARGS[@]}")
+  CLAUDE_ARGS=(--permission-mode default --disallowedTools "$CLAUDENOTOOLS" "${CLAUDE_RESTRICT[@]}" "${CLAUDE_ARGS[@]}")
 }
 # Models through an API proxy. Claude's: card sessions run with --setting-sources "", so a base URL in the user's
 # settings.json never reaches them; the host file's claudeProxy, else the pack's models.claudeProxy, names it and the

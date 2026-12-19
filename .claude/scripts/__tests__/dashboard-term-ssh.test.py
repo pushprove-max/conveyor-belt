@@ -13,6 +13,9 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -361,6 +364,65 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         with self.assertRaises(ds.Refused) as ctx:
             ds.term_host_check_session('host-ct-0123456789ab')
         self.assertEqual(ctx.exception.code, 409)
+
+    def test_remote_pane_dead_probe_runs_off_pump_thread_without_stalling(self):
+        # Bug (E1): _TermWsPump._check_timers called term_host_pane_dead_status synchronously on the pump thread,
+        # stalling remote PTY output and typing for two SSH handshakes (up to 4 s) on every 5 s recheck.
+        remote_sid = 'host-ct-0123456789ab'
+        s_srv, s_cli = socket.socketpair()
+        s_srv.setblocking(False)
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        self.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
+
+        sent = []
+        ws = types.SimpleNamespace(send=lambda ev: (sent.append(ev), b'x')[1])
+        ws_events = types.SimpleNamespace(
+            BytesMessage=lambda data: ('bytes', data),
+            TextMessage=lambda data: ('text', data),
+            CloseConnection=lambda code, reason='': ('close', code, reason),
+        )
+        ws_utils = types.SimpleNamespace(LocalProtocolError=RuntimeError)
+        pump = ds._TermWsPump(s_srv, r_fd, ws, ws_events, ws_utils,
+                              cookies='', peer_ip='127.0.0.1',
+                              host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',
+                              session_id=remote_sid)
+        self.addCleanup(pump.sel.close)
+
+        started = threading.Event()
+        release = threading.Event()
+        calls = 0
+
+        def slow_probe(sid):
+            nonlocal calls
+            calls += 1
+            self.assertEqual(sid, remote_sid)
+            started.set()
+            release.wait(timeout=5)
+            return (True, 3)
+
+        self.addCleanup(release.set)
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
+            # Must return before release is set (non-blocking), and must not start a second concurrent probe.
+            pump._check_timers(pump.next_dead_check)
+            self.assertTrue(started.wait(timeout=5), 'background remote probe did not start')
+            self.assertFalse(pump.closing)
+            pump._check_timers(pump.next_dead_check)
+            self.assertEqual(calls, 1)
+
+            release.set()
+            pump._dead_probe_thread.join(timeout=5)
+            self.assertFalse(pump._dead_probe_thread.is_alive())
+            pump._check_timers(time.monotonic())
+
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'pane-dead')
+        self.assertEqual(sent, [
+            ('text', '{"type":"exited","exitStatus":3}'),
+            ('close', 1000, 'session exited'),
+        ])
 
 
 if __name__ == '__main__':

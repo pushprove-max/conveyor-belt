@@ -14,7 +14,10 @@ to the private profile. Antigravity can use your system keyring. Conveyor passes
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY`
 from your shell to the CLI. Codex uses `OPENAI_API_KEY` only when it has no `auth.json`.
 Conveyor keeps hooks, MCP servers and plugins separate.
-If Conveyor asks you to sign in, run the command it shows and start the Foreman again.
+To sign in to the private profile for `codex`, `opencode` or `antigravity`, run
+`conveyor.sh foreman login --cli <name>`. Then start the Foreman again.
+In an interactive terminal, `conveyor.sh foreman --cli <name>` also offers to run that sign-in
+and continues into the Foreman when sign-in succeeds.
 Codex uses a read-only sandbox.
 The picker sends your answer back to the same thread. Use `--new` to start a new thread.
 Waiting for a wake costs no model turns. Each step that asks the model what to do next uses a turn.
@@ -165,9 +168,9 @@ It listens for wakes even while the session sits idle. If OpenCode refuses a wak
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
-If Antigravity cannot use your keyring, run the sign-in command the Foreman shows.
-It starts `agy` in your terminal. To use an API key instead, set `modelProvider` to `gemini`
-in the settings file the Foreman names and set `GEMINI_API_KEY`.
+If Antigravity cannot use your keyring, run `conveyor.sh foreman login --cli antigravity`.
+It starts `agy` in the private Foreman profile in your terminal. To use an API key instead,
+set `modelProvider` to `gemini` in the settings file the Foreman names and set `GEMINI_API_KEY`.
 
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to

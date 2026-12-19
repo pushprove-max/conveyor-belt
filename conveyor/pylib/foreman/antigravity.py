@@ -56,15 +56,15 @@ class Antigravity:
         self.path = path
         self.command = client.command(path)
 
-    def _probe(self, cwd, env, *args):
+    def _probe(self, cwd, env, *args, auth=False):
         _isolated(env)
-        return client.probe(self, cwd, env, *args)
+        return client.probe(self, cwd, env, *args, auth=auth)
 
     def _check(self, cwd, env):
         version = self._probe(cwd, env, "--version")
         if not client.version_allowed(self.cli, version, MIN_VERSION):
             raise step.Pause("Antigravity Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
-        self._probe(cwd, env, "usage", "--json")
+        self._probe(cwd, env, "usage", "--json", auth=True)
         _isolated(env)
 
     def exists(self, native, env):

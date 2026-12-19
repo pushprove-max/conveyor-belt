@@ -188,7 +188,7 @@ healscheckrun() { # <w> <the record>
   trap 'HCSTOP=1' TERM
   me=$BASHPID # the runner: a $( ) is a subshell with a BASHPID of its own
   healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { healscheckrm "$w"; return 1; }
-  HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
+  HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
   # Each step's model, read at the start: a `control heals` while the check runs is for the next one.
   m1=$(healsmodel check.first) && m2=$(healsmodel check.second) || { HCWHY="the models of the check's steps could not be read"; rc=1; }
   # All groups share the copy. Install the guard once before making it read-only.
@@ -338,7 +338,7 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
     claude) d=$(acctenv "${HCACCT:-}") || { echo "$d" >&2; exit 1; }
       (cd "$2" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$4" claude -p --model "$model" --effort "$effort" \
         --permission-mode "$pm" --tools "$tools" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json \
-        "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}") < "$3.ask" & p=$! ;;
+        "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${CLAUDE_RESTRICT[@]}") < "$3.ask" & p=$! ;;
     codex) model=$(codexmodel "$model") || { echo "$model" >&2; exit 1; }
       (cd "$2" && codexargs && exec timeout --kill-after=30 "$4" codex exec --json --skip-git-repo-check "${sb[@]}" "${CODEX_PX[@]}" \
         -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$3.ans" -) < "$3.ask" & p=$! ;;

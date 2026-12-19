@@ -31,6 +31,7 @@ TERM_TMUX_LIST_FMT = (
 TERM_TMUX_PANES_FMT = (
     '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
 )
+TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}'
 
 # Serializes session cap checks with session creation/kill against the conveyor-term tmux server.
 TERM_SESSIONS_LOCK = threading.Lock()
@@ -401,6 +402,124 @@ def term_capture_history(session_id, line_count):
         term_tmux_run, session_id, line_count,
         lambda run, msg: _term_check_tmux_rc(run, session_id, msg),
     )
+
+
+def _term_parse_pane_dead(stdout):
+    """Parse `#{pane_dead}\\t#{pane_dead_status}` output strictly.
+    Returns (is_dead, exit_status_or_None), or None for any unexpected shape."""
+    line = (stdout or '').rstrip('\r\n')
+    if not line or '\n' in line or '\r' in line:
+        return None
+    parts = line.split('\t')
+    if len(parts) != 2 or parts[0] not in ('0', '1'):
+        return None
+    if parts[0] == '0':
+        return False, None
+    exit_status = int(parts[1]) if parts[1].isdigit() else None
+    return True, exit_status
+
+
+def term_pane_dead_status(session_id):
+    """Check #{pane_dead} and #{pane_dead_status} for a local or remote session via existing tmux helpers.
+    Returns (True, exit_status_or_None) when dead, (False, None) when alive, or None if unavailable/unprobed."""
+    g = globals()
+    if g['term_is_remote_session_id'](session_id):
+        return g['term_host_pane_dead_status'](session_id)
+    try:
+        run = term_tmux_run('display-message', '-p', '-t', f'={session_id}:', TERM_TMUX_DEAD_FMT, timeout=2)
+    except g['Refused']:
+        return None
+    if run.returncode != 0:
+        return None
+    return _term_parse_pane_dead(run.stdout)
+
+
+def _term_ws_check_host_session(handler, user, target, session_id):
+    """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
+    g = globals()
+    try:
+        return g['term_host_check_session'](session_id)
+    except g['Refused'] as e:
+        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
+                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return None
+
+
+def _term_ws_check_session(handler, user, target, session_id):
+    """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
+    Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
+    g = globals()
+    if g['term_is_remote_session_id'](session_id):
+        attach_argv = _term_ws_check_host_session(handler, user, target, session_id)
+        return (attach_argv is not None, attach_argv)
+    try:
+        chk = g['term_tmux_run']('has-session', '-t', f'={session_id}')
+    except g['Refused'] as e:
+        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
+                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return False, None
+    if chk.returncode == 0:
+        return True, None
+    if g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_ABSENT']):
+        status, reason, msg = 503, 'service-unavailable', 'conveyor-term service is not running: run /conveyor-belt:setup'
+    elif g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_NOT_FOUND']):
+        status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
+    else:
+        status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
+    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
+    handler.reply(status, msg, {'Cache-Control': 'no-store'})
+    return False, None
+
+
+def _term_ws_validate_upgrade(handler, path, user, store):
+    """Validate path, upgrade headers, grant, subprotocol, and single-use ticket.
+    Returns (session_id, ticket_rec, ctx) or None after sending an error reply."""
+    g = globals()
+    prefix = '/ws/term/'
+    session_id = path[len(prefix):] if path.startswith(prefix) else ''
+    if not session_id or '/' in session_id:
+        handler._term_audit('term-ws', user, result='refused', status=404, reason='not-found')
+        handler.send_error(404)
+        return None
+    if not g['TERM_SESSION_ID'].fullmatch(session_id):
+        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body')
+        handler.send_error(400)
+        return None
+    if not g['_term_ws_upgrade_ok'](handler.headers):
+        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-upgrade', sessionId=session_id)
+        handler.reply(400, 'invalid WebSocket upgrade headers', {'Cache-Control': 'no-store'})
+        return None
+    ctx = {
+        'peer_ip': handler.client_address[0],
+        'host': handler.headers.get('Host', ''),
+        'server_port': handler.server.server_address[1],
+        'origin': handler.headers.get('Origin'),
+        'cookies': handler.headers.get('Cookie', ''),
+    }
+    try:
+        g['term_require_grant'](ctx['cookies'], peer_ip=ctx['peer_ip'], host=ctx['host'],
+                                server_port=ctx['server_port'], origin=ctx['origin'], store=store)
+    except g['Refused'] as e:
+        handler._term_audit('term-ws', user, '-', result='refused', status=e.code,
+                            reason=g['_term_refusal_reason'](e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return None
+    ticket = g['_term_ws_subprotocols'](handler.headers)
+    if ticket is None:
+        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-subprotocol', sessionId=session_id)
+        handler.reply(403, 'invalid terminal WebSocket subprotocol', {'Cache-Control': 'no-store'})
+        return None
+    ticket_rec = g['term_consume_ticket'](
+        ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
+        host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], store=store,
+    )
+    if ticket_rec is None:
+        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-ticket', sessionId=session_id)
+        handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
+        return None
+    return session_id, ticket_rec, ctx
 
 
 def _term_refusal_reason(err):

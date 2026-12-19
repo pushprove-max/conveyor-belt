@@ -736,6 +736,99 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             for r in rows:
                 self.assertNotIn(tok, json.dumps(r))
 
+    def test_live_pane_dead_drains_output_emits_exited_and_closes(self):
+        # Bug: under remain-on-exit on, a pane exiting while attached over WebSocket left the WS open showing
+        # green Connected instead of draining output, emitting {"type":"exited","exitStatus":7}, and closing.
+        with mock.patch.object(ds, 'TERM_WS_DEAD_INITIAL_DELAY', 0.15), \
+                mock.patch.object(ds, 'TERM_WS_RECHECK_INTERVAL', 0.2):
+            jar, sid = self._setup_local_session()
+            subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'set-option', '-t', f'={sid}:', 'remain-on-exit', 'on'],
+                           env=self.tmux_env, check=True)
+            c = self._connect(sid, self._issue_ticket(jar, sid), jar)
+            self.assertEqual(c.status, 101)
+            c.send_json({'type': 'userInput', 'data': 'echo BY""E_NOW; exit 7\r'})
+
+            pty_buf = bytearray()
+            exited_msgs = []
+            close_ev = None
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and close_ev is None:
+                ev = c.pop_event(timeout=max(0.05, deadline - time.monotonic()))
+                if ev is None:
+                    continue
+                if isinstance(ev, ws_events.BytesMessage):
+                    pty_buf.extend(ev.data)
+                elif isinstance(ev, ws_events.TextMessage):
+                    exited_msgs.append(json.loads(ev.data))
+                elif isinstance(ev, ws_events.CloseConnection):
+                    close_ev = ev
+
+            self.assertIn(b'BYE_NOW', pty_buf)
+            self.assertEqual(exited_msgs, [{'type': 'exited', 'exitStatus': 7}])
+            self.assertIsNotNone(close_ev, 'WebSocket did not close after pane exited')
+            self.assertEqual(close_ev.code, 1000)
+            self.assertTrue(self._tmux_has(sid), 'pane-dead close must leave retained tmux session alive')
+
+    def test_pane_dead_probe_degrades_gracefully_for_remote_and_failures(self):
+        # Bug: failing remote SSH or local pane_dead probes disconnected live WebSockets instead of degrading
+        # gracefully, or _term_parse_pane_dead accepted malformed output / stripped empty status tabs.
+        self.assertEqual(ds._term_parse_pane_dead('0\t\n'), (False, None))
+        self.assertEqual(ds._term_parse_pane_dead('1\t0\n'), (True, 0))
+        self.assertEqual(ds._term_parse_pane_dead('1\t137\n'), (True, 137))
+        self.assertEqual(ds._term_parse_pane_dead('1\t\n'), (True, None))
+        self.assertEqual(ds._term_parse_pane_dead('1\tabc\n'), (True, None))
+        for bad in ('', '2\t0\n', '1\n', '1\t0\nextra\n', '1\t0\textra\n'):
+            self.assertIsNone(ds._term_parse_pane_dead(bad), f'expected None for {bad!r}')
+
+        remote_sid = 'host-ct-0123456789ab'
+        refused = ds._term_refuse('ssh down', 502, 'ssh-failed')
+        with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
+                mock.patch.object(ds, 'term_host_socket_path', side_effect=refused):
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+        with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
+                mock.patch.object(ds, 'term_host_socket_path', return_value='/tmp/sock'), \
+                mock.patch.object(ds, 'term_tmux_host_run', return_value=subprocess.CompletedProcess([], 255, '', 'ssh error')):
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+        with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
+                mock.patch.object(ds, 'term_host_socket_path', return_value='/tmp/sock'), \
+                mock.patch.object(ds, 'term_tmux_host_run', return_value=subprocess.CompletedProcess([], 0, '1\t3\n', '')):
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 3))
+
+        s_srv, s_cli = socket.socketpair()
+        s_srv.setblocking(False)
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        self.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
+        cli_ws = _synthetic_client_ws('127.0.0.1', f'/ws/term/{remote_sid}', WS_PROTO)
+        srv_ws = _make_server_ws(remote_sid)
+        pump = ds._TermWsPump(s_srv, r_fd, srv_ws, ws_events, ws_utils,
+                              cookies='', peer_ip='127.0.0.1',
+                              host=self.host, server_port=self.port, origin=self.origin,
+                              session_id=remote_sid)
+        try:
+            now = pump.next_dead_check
+            with mock.patch.object(ds, 'term_pane_dead_status', return_value=None):
+                pump._check_pane_dead(now)
+            self.assertFalse(pump.closing)
+            self.assertEqual(bytes(pump.ws_out), b'')
+            self.assertGreater(pump.next_dead_check, now)
+
+            os.write(w_fd, b'TAIL_OUT')
+            now2 = pump.next_dead_check
+            with mock.patch.object(ds, 'term_pane_dead_status', return_value=(True, 0)):
+                pump._check_pane_dead(now2)
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'pane-dead')
+            cli_ws.receive_data(bytes(pump.ws_out))
+            evs = list(cli_ws.events())
+            self.assertEqual(len(evs), 3)
+            self.assertEqual((type(evs[0]), evs[0].data), (ws_events.BytesMessage, b'TAIL_OUT'))
+            self.assertEqual((type(evs[1]), json.loads(evs[1].data)), (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 0}))
+            self.assertEqual((type(evs[2]), evs[2].code), (ws_events.CloseConnection, 1000))
+        finally:
+            pump.sel.close()
+
 
 if __name__ == '__main__':
     unittest.main()

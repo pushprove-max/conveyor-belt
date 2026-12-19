@@ -19,6 +19,9 @@
   const MAX_ROWS = 200;
   const DEFAULT_COLS = 80;
   const DEFAULT_ROWS = 24;
+  // ghostty-vt.wasm substitutes these defaults when fgColor / bgColor are omitted or 0.
+  const DEFAULT_WASM_FG = Object.freeze({ r: 204, g: 204, b: 204 });
+  const DEFAULT_WASM_BG = Object.freeze({ r: 0, g: 0, b: 0 });
   // ghostty-vt.wasm ships with min=19 pages and no WASM max_pages limit, so enforce a hard cap here.
   const MAX_WASM_MEMORY_BYTES = 64 * 1024 * 1024;
   const ESC = '\u001b';
@@ -517,6 +520,73 @@
     state.doc.addEventListener('visibilitychange', state.onVisibility);
   }
 
+  function parseCssRgb(value) {
+    if (typeof value !== 'string') return null;
+    const s = value.trim();
+    if (!s) return null;
+    if (s.startsWith('#')) {
+      let hex = s.slice(1);
+      if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+      if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
+      const n = Number.parseInt(hex, 16);
+      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+    }
+    const m = s.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+    if (!m) return null;
+    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    if (r > 255 || g > 255 || b > 255) return null;
+    return { r, g, b };
+  }
+
+  function sameRgb(r, g, b, target) {
+    return Boolean(target) && r === target.r && g === target.g && b === target.b;
+  }
+
+  function remapCell(remap, cell) {
+    if (!remap || !cell) return cell;
+    const swapFg = remap.activeFg && remap.baseFg
+      && !sameRgb(remap.activeFg.r, remap.activeFg.g, remap.activeFg.b, remap.baseFg)
+      && sameRgb(cell.fg_r, cell.fg_g, cell.fg_b, remap.baseFg);
+    const swapBg = remap.activeBg && remap.baseBg
+      && !sameRgb(remap.activeBg.r, remap.activeBg.g, remap.activeBg.b, remap.baseBg)
+      && sameRgb(cell.bg_r, cell.bg_g, cell.bg_b, remap.baseBg);
+    if (!swapFg && !swapBg) return cell;
+    return Object.assign({}, cell, {
+      fg_r: swapFg ? remap.activeFg.r : cell.fg_r,
+      fg_g: swapFg ? remap.activeFg.g : cell.fg_g,
+      fg_b: swapFg ? remap.activeFg.b : cell.fg_b,
+      bg_r: swapBg ? remap.activeBg.r : cell.bg_r,
+      bg_g: swapBg ? remap.activeBg.g : cell.bg_g,
+      bg_b: swapBg ? remap.activeBg.b : cell.bg_b,
+    });
+  }
+
+  // Ghostty bakes mount fg/bg RGB directly into WASM cells and has no post-open setter or OSC 10/11
+  // allocator, so remap default cell colors in the renderer to keep text and bg readable on toggle.
+  function installThemeRemap(state, term, mountTheme) {
+    const parsedFg = mountTheme && parseCssRgb(mountTheme.foreground);
+    const parsedBg = mountTheme && parseCssRgb(mountTheme.background);
+    const isZero = (c) => c && c.r === 0 && c.g === 0 && c.b === 0;
+    const baseFg = (parsedFg && !isZero(parsedFg)) ? parsedFg : DEFAULT_WASM_FG;
+    const baseBg = parsedBg || DEFAULT_WASM_BG;
+    const remap = { baseFg, baseBg, activeFg: baseFg, activeBg: baseBg };
+    state.themeRemap = remap;
+    const renderer = term.renderer;
+    if (!renderer) return;
+    if (typeof renderer.renderCellBackground === 'function') {
+      const origBg = renderer.renderCellBackground;
+      renderer.renderCellBackground = function renderCellBackground(cell, col, row) {
+        return origBg.call(this, remapCell(remap, cell), col, row);
+      };
+    }
+    if (typeof renderer.renderCellText === 'function') {
+      const origText = renderer.renderCellText;
+      renderer.renderCellText = function renderCellText(cell, col, row) {
+        return origText.call(this, remapCell(remap, cell), col, row);
+      };
+    }
+  }
+
   function cleanupMount(state, term, fitAddon) {
     if (state.dataSub && typeof state.dataSub.dispose === 'function') state.dataSub.dispose();
     state.dataSub = null;
@@ -526,6 +596,7 @@
       state.doc.removeEventListener('visibilitychange', state.onVisibility);
     }
     state.onVisibility = null;
+    state.themeRemap = null;
     state.term = null;
     state.fitAddon = null;
     state.ghostty = null;
@@ -545,12 +616,14 @@
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
     checkMemory(ghostty, state.maxMemoryBytes);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
-    const term = new runtime.Terminal(buildTermOptions(ghostty, dims, opts));
+    const termOpts = buildTermOptions(ghostty, dims, opts);
+    const term = new runtime.Terminal(termOpts);
     let fitAddon = null;
     try {
       term.open(el);
       installSafeLinks(term, state.win);
       wireTerminal(state, term);
+      installThemeRemap(state, term, termOpts.theme);
       if (runtime.FitAddon) {
         fitAddon = new runtime.FitAddon();
         if (typeof term.loadAddon === 'function') term.loadAddon(fitAddon);
@@ -611,6 +684,34 @@
     if (target && helper && typeof helper.focusQuiet === 'function') helper.focusQuiet(target);
   }
 
+  function setThemeAdapter(state, theme) {
+    if (state.disposed || !state.term || !theme || typeof theme !== 'object') return false;
+    const renderer = state.term.renderer;
+    if (!renderer || typeof renderer.setTheme !== 'function') return false;
+    // Ghostty logs a warning instead of updating the renderer on options.theme writes after open().
+    renderer.setTheme(Object.assign({}, theme));
+    if (state.themeRemap) {
+      const bgSrc = theme.background !== undefined ? theme.background : (renderer.theme && renderer.theme.background);
+      const fgSrc = theme.foreground !== undefined ? theme.foreground : (renderer.theme && renderer.theme.foreground);
+      const nextBg = parseCssRgb(bgSrc);
+      const nextFg = parseCssRgb(fgSrc);
+      if (nextBg) state.themeRemap.activeBg = nextBg;
+      if (nextFg) state.themeRemap.activeFg = nextFg;
+    }
+    if (state.term.wasmTerm && typeof renderer.render === 'function') {
+      renderer.render(state.term.wasmTerm, true, state.term.viewportY || 0, state.term, state.term.scrollbarOpacity);
+    }
+    return true;
+  }
+
+  function setFontSizeAdapter(state, size) {
+    if (state.disposed || !state.term || !state.term.options) return false;
+    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return false;
+    if (state.term.options.fontSize === size) return false;
+    state.term.options.fontSize = size;
+    return true;
+  }
+
   function disposeAdapter(state) {
     if (state.disposed) return;
     state.disposed = true;
@@ -642,7 +743,7 @@
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
       onError: deps && typeof deps.onError === 'function' ? deps.onError : null,
       maxMemoryBytes: MAX_WASM_MEMORY_BYTES,
-      ghostty: null, term: null, fitAddon: null, container: null, dataSub: null, onVisibility: null,
+      ghostty: null, term: null, fitAddon: null, container: null, dataSub: null, onVisibility: null, themeRemap: null,
       mounted: false, disposed: false, failed: null, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlight: false, flushing: false, inWrite: false, inPaste: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
@@ -670,6 +771,8 @@
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
+      setTheme: (theme) => setThemeAdapter(state, theme),
+      setFontSize: (size) => setFontSizeAdapter(state, size),
       paste: (text) => pasteAdapter(state, text),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),

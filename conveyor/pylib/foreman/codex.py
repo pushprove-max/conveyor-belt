@@ -70,7 +70,7 @@ class Codex:
             raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         # login status only checks stored sign-ins, while exec also reads CODEX_API_KEY.
         if not env.get("CODEX_API_KEY"):
-            client.probe(self, cwd, env, "login", "status")
+            client.probe(self, cwd, env, "login", "status", auth=True)
 
     def exists(self, native, env):
         sid = _id(native)

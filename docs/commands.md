@@ -1283,8 +1283,8 @@ Lanes and the Foreman:
   For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
   folder. Conveyor checks the [minimum version](foreman.md) before the CLI takes the role.
   You can use your usual CLI sign-in or an API key from your shell. The private folder keeps
-  your hooks, MCP servers and plugins out of the session. If Conveyor prints a sign-in command,
-  run it in a terminal and start the Foreman again.
+  your hooks, MCP servers and plugins out of the session. Run `foreman login --cli <name>`
+  to sign in to the private profile for `codex`, `opencode` or `antigravity`, then start the Foreman again.
   The [terminal Foreman](foreman.md) can read tracked project files without an exact path in your
   message. It needs a valid ruling to add, change or delete a rule or profile line.
   Codex and Antigravity can take a tracked PNG, JPG, JPEG or WebP image up to 10 MiB.

@@ -536,15 +536,18 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 .gcanvas {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  overflow: clip;
   padding: 8px 10px;
   background: var(--term-bg);
   color: var(--term-text);
   font: 13px/1.45 var(--mono);
 }
+.gcanvas > canvas { display: block; }
 
 /* Touch accessory bar (phone viewports <= 700px) */
 .touch-bar {
@@ -874,4 +877,12 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   }
   .touch-bar { display: flex; }
   .gcanvas { padding: 10px 12px; font-size: 12px; }
+  .shell-app.embedded .tbar { height: 32px; padding: 0 6px; }
+  .shell-app.embedded .tbar-left { padding-right: 4px; margin-right: 2px; border-right: 0; }
+  .shell-app.embedded .gtab { height: 27px; margin-top: 5px; padding: 0 8px; }
+  .shell-app.embedded .gtab-plus { width: 24px; height: 24px; margin: 0 0 2px 2px; }
+  .shell-app.embedded .tbtn { height: 24px; padding: 0 6px; }
+  .shell-app.embedded .touch-bar { bottom: 22px; padding: 4px 6px; gap: 4px; }
+  .shell-app.embedded .touch-key { padding: 4px 8px; font-size: 11px; }
+  .shell-app.embedded .sbar { height: 22px; padding: 0 8px; font-size: 11px; }
 }

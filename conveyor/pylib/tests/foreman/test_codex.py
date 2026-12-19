@@ -275,8 +275,12 @@ class Codex(Base):
             (self.home() / "signed-out").touch()
             self.binary(self.floor)
             del os.environ["OPENAI_API_KEY"]
-            self.assertEqual(main.launch(["--cli", self.cli]), 1)
+            with mock.patch("sys.stdin", io.StringIO()):
+                self.assertEqual(main.launch(["--cli", self.cli]), 1)
             self.assertIn("Sign in", err.getvalue())
+            self.assertIn(f"conveyor.sh foreman login --cli {self.cli}", err.getvalue())
+            self.assertNotIn("umask 077", err.getvalue())
+            self.assertNotIn("mktemp", err.getvalue())
             self.assertNotIn("inherited", err.getvalue())
             claim.assert_not_called()
 
@@ -669,6 +673,236 @@ class Notes(Base):
             self.assertIsNone(step.turn(driver, "next", lambda request: None))
             self.assertIn("Remove credentials", err.getvalue())
             write.assert_called_once_with(common_claim.terminal_sid, card, "--does", line)
+
+
+class LoginRecovery(Base):
+    """Tests for distinct LoginRequired errors, TTY login recovery, and short non-TTY errors."""
+
+    def setUp(self):
+        super().setUp()
+        for key in (*terminal.client.API_KEYS, *terminal.client._SESSION, "OPENCODE_SERVER_URL",
+                    "CONVEYOR_FOREMAN_LIVE_CHECK"):
+            os.environ.pop(key, None)
+        os.environ.update(
+            HOME=self.t,
+            CODEX_HOME=os.path.join(self.t, "host-codex"),
+            XDG_DATA_HOME=os.path.join(self.t, "host-data"),
+            XDG_STATE_HOME=os.path.join(self.t, "host-state"),
+            XDG_CONFIG_HOME=os.path.join(self.t, "host-config"),
+        )
+
+    def _spec(self):
+        return (
+            ("codex", Codex.floor, "CODEX_HOME", "login"),
+            ("opencode", OpenCode.floor, "XDG_DATA_HOME", "opencode"),
+            ("antigravity", Antigravity.floor, "HOME", "agy"),
+        )
+
+    def _stub_binary(self, cli, floor, signed_out_file, report_file):
+        script = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+marker = Path({str(signed_out_file)!r})
+if args == ["--version"]:
+    print({floor!r})
+    sys.exit(0)
+if args == ["--standalone", "debug", "config"]:
+    perms = [{{"action": k, "resource": "*", "effect": "deny"}} for k in ("*", "question")]
+    print(json.dumps([{{"type": "directory", "path": os.environ["XDG_CONFIG_HOME"] + "/opencode"}},
+                      {{"type": "document", "info": {{"update": "disable", "permissions": perms, "plugins": []}}}}]))
+    sys.exit(0)
+if args == ["--standalone", "auth", "list", "--format", "json"]:
+    print("[]" if marker.exists() else '[{{"connections":[{{"type":"credential","id":"c1"}}]}}]')
+    sys.exit(0)
+if args in (["login", "status"], ["usage", "--json"]):
+    print("{{}}")
+    sys.exit(1 if marker.exists() else 0)
+if args in (["login"], ["--standalone", "auth", "login"], []):
+    report = {{"argv": args, "cwd_mode": os.stat(".").st_mode & 0o777,
+              "umask": os.umask(0o077), "env": dict(os.environ)}}
+    Path({str(report_file)!r}).write_text(json.dumps(report), encoding="utf-8")
+    marker.unlink(missing_ok=True)
+    sys.exit(0)
+sys.exit(2)
+"""
+        path = Path(self.t, "bin", "agy" if cli == "antigravity" else cli)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(script, encoding="utf-8")
+        path.chmod(0o700)
+        return str(path)
+
+    def _assert_short_error(self, cli, text, home):
+        self.assertIn(f"conveyor.sh foreman login --cli {cli}", text)
+        for raw in ("umask 077", "mktemp", "env -i"):
+            self.assertNotIn(raw, text)
+        if cli == "antigravity":
+            self.assertIn("GEMINI_API_KEY", text)
+            self.assertIn('modelProvider: "gemini"', text)
+            self.assertIn(f"{home}/.gemini/antigravity-cli/settings.json", text)
+
+    def test_auth_vs_probe_errors(self):
+        # Bug caught: treating broken binaries, timeouts, exec errors, or isolation failures as missing sign-in,
+        # or formatting the raw multi-line shell snippet / leaking OPENCODE_CONFIG_CONTENT on probe errors.
+        Path(common.FD).mkdir(exist_ok=True)
+        report = Path(self.t, "report.json")
+        for cli, floor, _, _ in self._spec():
+            with self.subTest(cli=cli):
+                marker = Path(self.t, f"{cli}-signed-out")
+                marker.touch()
+                binary = self._stub_binary(cli, floor, marker, report)
+                env = terminal.client.profile(cli)
+                with self.assertRaises(step.LoginRequired) as ctx:
+                    terminal.DRIVERS[cli](binary)
+                self.assertIsInstance(ctx.exception, step.Pause)
+                self.assertEqual(ctx.exception.cli, cli)
+                self._assert_short_error(cli, str(ctx.exception), env["HOME"])
+
+                driver = (codex.Codex if cli == "codex" else opencode.OpenCode if cli == "opencode"
+                          else antigravity.Antigravity)(binary)
+                with tempfile.TemporaryDirectory(dir=terminal.client.scratch_root()) as cwd:
+                    # Non-auth probe failure (--version) and auth subprocess crashes/timeouts raise plain Pause.
+                    for exc in (
+                        subprocess.CalledProcessError(127, driver.command),
+                        subprocess.CalledProcessError(-9, driver.command),
+                        subprocess.TimeoutExpired(driver.command, 10),
+                        OSError("exec format error"),
+                    ):
+                        with mock.patch("subprocess.run", side_effect=exc), \
+                                self.assertRaises(step.Pause) as pctx:
+                            terminal.client.probe(driver, cwd, env, "probe", auth=True)
+                        self.assertNotIsInstance(pctx.exception, step.LoginRequired)
+                        self.assertIn(f"{cli} cannot start", str(pctx.exception))
+                        self.assertNotIn("OPENCODE_CONFIG_CONTENT", str(pctx.exception))
+                        self.assertNotIn("umask 077", str(pctx.exception))
+
+                    with mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, driver.command)), \
+                            self.assertRaises(step.Pause) as vctx:
+                        terminal.client.probe(driver, cwd, env, "--version")
+                    self.assertNotIsInstance(vctx.exception, step.LoginRequired)
+                    self.assertIn(f"{cli} cannot start", str(vctx.exception))
+                    self.assertNotIn("OPENCODE_CONFIG_CONTENT", str(vctx.exception))
+
+                    if cli == "opencode":
+                        def fail_auth(cmd, *, _floor=floor, _cfg=env["XDG_CONFIG_HOME"], **_kwargs):
+                            if "auth" in cmd:
+                                raise subprocess.CalledProcessError(1, cmd)
+                            if "--version" in cmd:
+                                return mock.Mock(stdout=f"{_floor}\n".encode())
+                            perms = [{"action": k, "resource": "*", "effect": "deny"} for k in ("*", "question")]
+                            payload = [{"type": "directory", "path": _cfg + "/opencode"},
+                                       {"type": "document", "info": {"update": "disable", "permissions": perms,
+                                                                     "plugins": []}}]
+                            return mock.Mock(stdout=json.dumps(payload).encode())
+
+                        with mock.patch("subprocess.run", side_effect=fail_auth), \
+                                self.assertRaises(step.Pause) as octx:
+                            driver._check(cwd, env)
+                        self.assertNotIsInstance(octx.exception, step.LoginRequired)
+
+                    if cli == "antigravity":
+                        cfg = Path(env["HOME"], ".gemini/config")
+                        cfg.mkdir(parents=True, mode=0o700, exist_ok=True)
+                        hook = cfg / "hooks.json"
+                        hook.touch()
+                        try:
+                            with self.assertRaises(step.Pause) as ictx:
+                                driver._check(cwd, env)
+                            self.assertNotIsInstance(ictx.exception, step.LoginRequired)
+                        finally:
+                            hook.unlink()
+
+    def test_tty_interactive_login_continues_into_foreman(self):
+        # Bug caught: interactive TTY launch exiting dead instead of running isolated login and re-probing into
+        # Foreman, leaking API keys into login, or looping/claiming when login or re-probe fails.
+        Path(common.FD).mkdir(exist_ok=True)
+        tty_in = mock.Mock(isatty=lambda: True)
+        tty_out = io.StringIO()
+        tty_out.isatty = lambda: True
+        for cli, floor, _, _ in self._spec():
+            with self.subTest(cli=cli):
+                marker = Path(self.t, f"{cli}-tty-out")
+                marker.touch()
+                report_file = Path(self.t, f"{cli}-report.json")
+                binary = self._stub_binary(cli, floor, marker, report_file)
+                tty_out.seek(0)
+                tty_out.truncate(0)
+                # Use ANTHROPIC_API_KEY so codex does not treat OPENAI_API_KEY as an active CODEX_API_KEY sign-in.
+                env_patch = {"ANTHROPIC_API_KEY": "secret-key", "DBUS_SESSION_BUS_ADDRESS": "bus-addr"}
+                with mock.patch.dict(os.environ, env_patch), \
+                        mock.patch("sys.stdin", tty_in), mock.patch("sys.stdout", tty_out), \
+                        mock.patch("sys.stderr", io.StringIO()), \
+                        mock.patch("builtins.input", return_value="y") as prompt, \
+                        mock.patch.object(terminal.run, "MAIN", common.CONVEYOR_MAIN), \
+                        mock.patch.object(terminal, "_session", return_value=0) as session:
+                    rc = terminal.launch(cli, binary, False)
+                self.assertEqual(rc, 0)
+                prompt.assert_called_once()
+                session.assert_called_once()
+                self.assertEqual(session.call_args.args[2]["cli"], cli)
+                self.assertIn(f"{cli} needs a one-time sign-in", tty_out.getvalue())
+                if cli == "antigravity":
+                    self.assertIn("browser callback", tty_out.getvalue())
+                    self.assertIn("GEMINI_API_KEY", tty_out.getvalue())
+                    self.assertIn('modelProvider: "gemini"', tty_out.getvalue())
+                report = json.loads(report_file.read_text(encoding="utf-8"))
+                self.assertEqual(report["cwd_mode"], 0o700)
+                self.assertEqual(report["umask"], 0o077)
+                self.assertNotIn("ANTHROPIC_API_KEY", report["env"])
+                self.assertEqual(report["env"]["DBUS_SESSION_BUS_ADDRESS"], "bus-addr")
+                self.assertFalse(marker.exists())
+
+        # Failed login exit status and still-signed-out re-probe must exit 1 without claiming or looping.
+        marker = Path(self.t, "codex-fail-out")
+        marker.touch()
+        binary = self._stub_binary("codex", Codex.floor, marker, Path(self.t, "unused.json"))
+        for login_rc, expect_msg in ((2, "sign-in exited with status 2"), (0, "conveyor.sh foreman login --cli codex")):
+            err = io.StringIO()
+            with mock.patch("sys.stdin", tty_in), mock.patch("sys.stdout", tty_out), mock.patch("sys.stderr", err), \
+                    mock.patch("builtins.input", return_value=""), \
+                    mock.patch.object(terminal.client, "run_login", return_value=login_rc) as login_mock, \
+                    mock.patch.object(terminal.common_claim, "terminal_claim") as claim, \
+                    mock.patch.object(terminal.run, "MAIN", common.CONVEYOR_MAIN), \
+                    mock.patch.object(terminal, "_session") as session:
+                self.assertEqual(terminal.launch("codex", binary, False), 1)
+            login_mock.assert_called_once_with("codex", binary)
+            claim.assert_not_called()
+            session.assert_not_called()
+            self.assertIn(expect_msg, err.getvalue())
+            self.assertIn("conveyor.sh foreman login --cli codex", err.getvalue())
+
+    def test_nontty_and_declined_print_short_error(self):
+        # Bug caught: non-TTY runs blocking on interactive input, or declined/EOF TTY login exiting 0 or printing
+        # the raw umask/mktemp/env -i shell snippet instead of the short foreman login command.
+        Path(common.FD).mkdir(exist_ok=True)
+        tty_in = mock.Mock(isatty=lambda: True)
+        tty_out = io.StringIO()
+        tty_out.isatty = lambda: True
+        for cli, floor, _, _ in self._spec():
+            marker = Path(self.t, f"{cli}-nontty-out")
+            marker.touch()
+            binary = self._stub_binary(cli, floor, marker, Path(self.t, f"{cli}-unused.json"))
+            home = terminal.client.profile(cli)["HOME"]
+            for mode in ("nontty", "decline", "eof"):
+                with self.subTest(cli=cli, mode=mode):
+                    err = io.StringIO()
+                    in_stream = io.StringIO() if mode == "nontty" else tty_in
+                    out_stream = io.StringIO() if mode == "nontty" else tty_out
+                    side_effect = EOFError if mode == "eof" else None
+                    with mock.patch("sys.stdin", in_stream), mock.patch("sys.stdout", out_stream), \
+                            mock.patch("sys.stderr", err), \
+                            mock.patch("builtins.input", return_value="n", side_effect=side_effect) as prompt, \
+                            mock.patch.object(terminal.client, "run_login") as login_mock, \
+                            mock.patch.object(terminal.common_claim, "terminal_claim") as claim, \
+                            mock.patch.object(terminal.run, "MAIN", common.CONVEYOR_MAIN):
+                        self.assertEqual(terminal.launch(cli, binary, False), 1)
+                    if mode == "nontty":
+                        prompt.assert_not_called()
+                    else:
+                        prompt.assert_called_once()
+                    login_mock.assert_not_called()
+                    claim.assert_not_called()
+                    self._assert_short_error(cli, err.getvalue(), home)
 
 
 if __name__ == "__main__":

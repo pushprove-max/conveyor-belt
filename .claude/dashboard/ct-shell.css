@@ -545,7 +545,8 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .top-right { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
   #pill-pulse { min-width: 0; overflow: hidden; }
   #pill-pulse .pulse-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .top-nav { order: 3; flex: 1 0 100%; }
+  .top-nav { order: 3; flex: 1 0 100%; padding-right: 8px; scroll-padding-inline: 8px; }
+  .top-nav::after { content: ''; flex: 0 0 6px; }
   .nav-btn { min-height: 32px; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }

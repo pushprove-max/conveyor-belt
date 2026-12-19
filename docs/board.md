@@ -117,8 +117,9 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
   tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
-- On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
-  keys and **Paste**.
+- On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
+  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. When embedded in the Board, the terminal bars are more compact.
+- Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `tmux -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
@@ -126,10 +127,11 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 - **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
   process and deletes the tmux session.
 - If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
-- Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. In
-  the left rail, exited sessions show an **exited** badge. When the session limit is reached, `conveyor-term` reclaims
-  exited sessions first. If a session is no longer in `conveyor-term`, the banner reads **Session ended.** and offers
-  **Close**.
+- Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
+  command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
+  **Session exited** banner. In the left rail, exited sessions show an **exited** badge. When the session limit is
+  reached, `conveyor-term` reclaims exited sessions first. If a session is no longer in `conveyor-term`, the banner reads
+  **Session ended.** and offers **Close**.
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
   and writable.
