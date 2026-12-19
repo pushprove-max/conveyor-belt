@@ -324,6 +324,73 @@ class TermWsPumpUnitTests(unittest.TestCase):
             pump2._dead_probe_thread.join(timeout=5)
             self.assertEqual(calls, 2)
 
+    def test_shutdown_triggers_1012_clamps_deadline_refuses_new_slots_and_bounds_stalled(self):
+        # Bug (#3764 slice 2): _TermAttachment/_TermWsPump lacked a server-restart shutdown signal (1012),
+        # so SIGTERM could not wake active pumps to send 1012, clamp already-closing deadlines, refuse new
+        # slots during shutdown, or bound stalled clients within the 2s exit budget.
+        self.addCleanup(setattr, ds, 'TERM_WS_SHUTTING_DOWN', False)
+        self.addCleanup(lambda: ds.TERM_ATTACHMENTS.clear())
+
+        sid = 'ct-0123456789ab'
+        pump, slot, cli_ws, _ = self._new_pump(sid)
+        with ds.TERM_ATTACH_LOCK:
+            ds.TERM_ATTACHMENTS.add(slot)
+        deadline = time.monotonic() + 1.0
+        slots = ds.term_ws_begin_shutdown(deadline)
+        self.assertIn(slot, slots)
+        self.assertTrue(ds.TERM_WS_SHUTTING_DOWN)
+        self.assertTrue(slot.evicting)
+        self.assertTrue(slot.shutdown.is_set())
+        self.assertEqual(slot.shutdown_deadline, deadline)
+
+        pump._begin_evict_close()
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'server-restart')
+        self.assertLessEqual(pump.close_deadline, deadline)
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual(len(evs), 1)
+        self.assertEqual((type(evs[0]), evs[0].code, evs[0].reason),
+                         (ws_events.CloseConnection, 1012, 'service restart'))
+
+        # A pump that is already closing with a longer deadline must be clamped to shutdown_deadline.
+        pump2, slot2, _, _ = self._new_pump('ct-abcdef012345')
+        pump2.closing = True
+        pump2.close_deadline = time.monotonic() + 30.0
+        slot2.trigger_shutdown(time.monotonic() + 0.2)
+        pump2._begin_evict_close()
+        self.assertAlmostEqual(pump2.close_deadline, slot2.shutdown_deadline)
+
+        # A new upgrade arriving during shutdown must be refused with 503 before HTTP 101.
+        handler = mock.Mock()
+        self.assertIsNone(ds._term_ws_acquire_slot(handler, 'max', 'max', 'ct-newslot00001'))
+        handler.reply.assert_called_once()
+        self.assertEqual(handler.reply.call_args[0][0], 503)
+
+        # A stalled client waiting on TLS write must exit at shutdown_deadline without blocking past it.
+        class _WantReadSock:
+            def fileno(self):
+                return sock_fd
+
+            def send(self, _buf):
+                raise ds.ssl.SSLWantReadError('stalled tls write')
+
+            def recv(self, _n):
+                raise BlockingIOError()
+
+        pump3, slot3, _, raw_sock = self._new_pump('ct-stalled00001')
+        sock_fd = raw_sock.fileno()
+        pump3.sock = _WantReadSock()
+        pump3.sock_write_want_read = True
+        pump3.next_dead_check = None
+        pump3.next_recheck = time.monotonic() + 999.0
+        slot3.trigger_shutdown(time.monotonic() + 0.15)
+        t0 = time.monotonic()
+        reason = pump3.run(b'')
+        elapsed = time.monotonic() - t0
+        self.assertEqual(reason, 'server-restart')
+        self.assertLess(elapsed, 0.8)
+
 
 if __name__ == '__main__':
     unittest.main()

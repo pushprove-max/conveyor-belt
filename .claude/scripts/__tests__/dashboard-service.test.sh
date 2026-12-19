@@ -319,4 +319,68 @@ grep -qF "<key>CONVEYOR_TERM_SOCKET</key><string>$TERM_SOCK</string>" "$IH_PLIST
 grep -qF "<key>CONVEYOR_TERM_TMUX_BIN</key><string>$TERM_TMUX</string>" "$IH_PLIST" \
   || fail "launchd plist dropped CONVEYOR_TERM_TMUX_BIN: $(cat "$IH_PLIST")"
 
+# Bug it catches (#3764 slice 2): dashboard.sh --loop cleanup() sent SIGTERM to dashboard_server.py and exited
+# immediately without waiting for the 2 s graceful WS close (1012) drain, letting systemd/launchd SIGKILL it mid-drain.
+SD=$T/sigterm-drain
+mkdir -p "$SD/.claude/scripts" "$SD/conveyor/lib" "$SD/proj" "$SD/out" "$SD/home" "$SD/bin" "$SD/data/conveyor/board-venv/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SD/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SD/conveyor/lib/"
+mkfifo "$SD/srv.fifo"
+cat > "$SD/data/conveyor/board-venv/bin/python3" <<EOF
+#!/usr/bin/env bash
+case "\${2:-}" in
+  make-cert) echo "certificate kept: stub"; exit 0 ;;
+esac
+if [ "\${FAKE_SRV_MODE:-}" = drain ]; then
+  trap 'sleep 0.3; printf "drained\n" > "$SD/drained"; exit 0' TERM # sleep: simulate 0.3 s WS drain before exit
+  printf 'ready\n' > "$SD/srv.fifo"
+  while :; do sleep 1 & wait \$!; done # sleep: hold stub server alive until SIGTERM arrives
+else
+  trap '' TERM
+  printf '%s\n' "\$\$" > "$SD/hang.pid"
+  printf 'ready\n' > "$SD/srv.fifo"
+  while :; do sleep 1 & wait \$!; done # sleep: simulate hung server ignoring SIGTERM past 2 s
+fi
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SD/bin/timeout"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SD/bin/python3"
+chmod +x "$SD/data/conveyor/board-venv/bin/python3" "$SD/bin/timeout" "$SD/bin/python3"
+
+# 1. Server drains cleanly in 0.3 s: --loop must wait until the server finishes draining before exiting.
+rm -f "$SD/drained"
+FAKE_SRV_MODE=drain env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SD/home" XDG_DATA_HOME="$SD/data" PATH="$SD/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SD/proj" CONVEYOR_DASHBOARD_DIR="$SD/out" \
+  bash "$SD/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$SD/drain.err" &
+LOOP_PID=$!
+[ "$(timeout "$(loadlimit 15)" head -n 1 "$SD/srv.fifo")" = ready ] || fail "drain stub server did not start (err: $(cat "$SD/drain.err"))"
+kill -TERM "$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+LOOP_PID=''
+[ "$(cat "$SD/drained" 2>/dev/null)" = drained ] \
+  || fail "dashboard.sh --loop exited before dashboard_server.py finished its SIGTERM drain"
+
+# 2. Server ignores SIGTERM (hung past 2 s): --loop must force-stop it and exit promptly rather than hanging.
+rm -f "$SD/srv.fifo" && mkfifo "$SD/srv.fifo"
+t0=$SECONDS
+python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  env -u CONVEYOR_HOOK_FIRE_LOG FAKE_SRV_MODE=hang HOME="$SD/home" XDG_DATA_HOME="$SD/data" PATH="$SD/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SD/proj" CONVEYOR_DASHBOARD_DIR="$SD/out" \
+  bash "$SD/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$SD/hang.err" &
+LOOP_PID=$!
+[ "$(timeout "$(loadlimit 15)" head -n 1 "$SD/srv.fifo")" = ready ] || fail "hang stub server did not start (err: $(cat "$SD/hang.err"))"
+kill -TERM "$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+hang_pid=$(cat "$SD/hang.pid" 2>/dev/null || true)
+[ -z "$hang_pid" ] || ! kill -0 "$hang_pid" 2>/dev/null || fail "dashboard.sh --loop left hung server PID $hang_pid alive after 2 s timeout"
+kill -KILL -- -"$LOOP_PID" 2>/dev/null || true
+LOOP_PID=''
+elapsed=$((SECONDS - t0))
+[ "$elapsed" -le 5 ] || fail "dashboard.sh --loop waited too long for hung server: ${elapsed}s"
+
+# 3. RESTART_FILES tracks all WS shutdown files so auto --update triggers the graceful drain restart.
+rf_list=$(bash -c 'source "$1" && printf "%s\n" "${RESTART_FILES[@]}"' _ "$HERE/dashboard_service.sh")
+for f in .claude/scripts/dashboard.sh .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws.py; do
+  grep -qxF "$f" <<<"$rf_list" || fail "RESTART_FILES missing $f"
+done
+
 echo "dashboard-service: ok"

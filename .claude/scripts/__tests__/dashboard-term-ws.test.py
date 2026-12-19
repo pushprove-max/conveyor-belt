@@ -12,6 +12,7 @@ import json
 import os
 import selectors
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -699,6 +700,103 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             time.sleep(0.05)  # wait for tmux attach client to report initial PTY winsize
         self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
         c.close()
+
+    def test_sigterm_sends_1012_and_keeps_tmux_alive(self):
+        # Bug (#3764 slice 2): dashboard_server.py had no SIGTERM handler, killing active terminal WS
+        # bridges abruptly instead of sending close code 1012 (Service Restart) and exiting within 2 s.
+        dh.quiet(ds.cli_terminals, ['local', '--owner', 'max'])
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(('127.0.0.1', 0))
+            sub_port = probe.getsockname()[1]
+        server_py = os.path.join(dh.SCRIPTS, 'dashboard_server.py')
+        proc = subprocess.Popen(
+            [dh.sys.executable, server_py, str(sub_port), dh.OUT],
+            env=dict(os.environ), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+
+        def stop_proc():
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+            if proc.stderr:
+                proc.stderr.close()
+
+        self.addCleanup(stop_proc)
+
+        # Real dashboard_server.py subprocess: a direct _shutdown_server call cannot show that serve()'s
+        # SIGTERM handler and self-pipe wake DefaultSelector, send close 1012, and exit 0 on a real OS signal.
+        deadline = time.monotonic() + 10.0
+        ready = False
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                with socket.create_connection(('127.0.0.1', sub_port), timeout=0.2):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.05)  # wait for the subprocess listener to bind its port
+        self.assertTrue(ready, f'dashboard_server.py failed to listen (rc={proc.poll()}, err={proc.stderr.read() if proc.poll() is not None else b""!r})')
+
+        sub_origin = f'https://127.0.0.1:{sub_port}'
+        jar = dh.Jar()
+        self.assertEqual(twh.https_json(sub_port, 'POST', '/login',
+                                        {'user': 'max', 'password': PW, 'trust': False, 'label': 'x'},
+                                        jar=jar, origin=sub_origin, host=f'127.0.0.1:{sub_port}')[0], 200)
+        self.assertEqual(twh.https_json(sub_port, 'POST', '/api/terms/unlock', {},
+                                        jar=jar, origin=sub_origin, host=f'127.0.0.1:{sub_port}')[0], 200)
+        st, _, raw = twh.https_json(sub_port, 'POST', '/api/terms', {'kind': 'shell-local', 'repo': 'project'},
+                                    jar=jar, origin=sub_origin, host=f'127.0.0.1:{sub_port}')
+        self.assertEqual(st, 201, raw.decode('utf-8', 'replace'))
+        sid = json.loads(raw)['id']
+        st, _, raw = twh.https_json(sub_port, 'POST', '/api/terms/ticket', {'sessionId': sid},
+                                    jar=jar, origin=sub_origin, host=f'127.0.0.1:{sub_port}')
+        self.assertEqual(st, 200, raw.decode('utf-8', 'replace'))
+        tok = json.loads(raw)['ticket']
+
+        c = _WsTlsClient(
+            sub_port, f'/ws/term/{sid}',
+            host=f'127.0.0.1:{sub_port}', origin=sub_origin, cookie=jar.header(),
+            subprotocols=[WS_PROTO, f'{TICKET_PREFIX}{tok}'],
+        )
+        self.addCleanup(c.close)
+        self.assertEqual(c.status, 101)
+
+        t0 = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        close_ev = c.wait_close(timeout=2.0)
+        close_elapsed = time.monotonic() - t0
+        rc = proc.wait(timeout=2.0)
+        exit_elapsed = time.monotonic() - t0
+        self.assertIsNotNone(close_ev, 'expected WS close frame 1012 on SIGTERM')
+        self.assertEqual(close_ev.code, 1012)
+        self.assertEqual(close_ev.reason, 'service restart')
+        self.assertLess(close_elapsed, 2.0)
+        self.assertEqual(rc, 0)
+        self.assertLess(exit_elapsed, 2.0)
+        self.assertTrue(self._tmux_has(sid), 'SIGTERM drain must leave independent conveyor-term tmux session alive')
+
+    def test_shutdown_server_bounds_stalled_client_and_closes_healthy_1012(self):
+        # Bug (#3764 slice 2): a stalled WS attachment that never releases must not delay shutdown past 2 s,
+        # while a healthy sibling client on the same server still receives close code 1012.
+        self.addCleanup(setattr, ds, 'TERM_WS_SHUTTING_DOWN', False)
+        self.addCleanup(lambda: ds.TERM_ATTACHMENTS.clear())
+
+        jar, sid = self._setup_local_session()
+        c = self._connect(sid, self._issue_ticket(jar, sid), jar)
+        self.assertEqual(c.status, 101)
+        self._wait_attachments(1)
+
+        # Register a stalled attachment slot whose released Event is never set.
+        stalled = ds._TermAttachment('ct-stalled00002', 'max', 999)
+        with ds.TERM_ATTACH_LOCK:
+            ds.TERM_ATTACHMENTS.add(stalled)
+
+        t0 = time.monotonic()
+        ds._shutdown_server(self.srv, self.srv_thread)
+        elapsed = time.monotonic() - t0
+        self.assertEqual(c.wait_close(timeout=1.0).code, 1012)
+        self.assertTrue(stalled.shutdown.is_set())
+        self.assertLess(elapsed, 2.0, f'_shutdown_server exceeded 2 s budget with stalled client: {elapsed:.3f}s')
+        self.assertTrue(self._tmux_has(sid), 'shutdown must leave tmux session alive')
 
 
 class TermWsPumpUnitTests(unittest.TestCase):

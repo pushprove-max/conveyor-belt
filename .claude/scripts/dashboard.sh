@@ -154,11 +154,31 @@ publish_unlock() {
   { exec {LCK_FD}>&-; } 2>/dev/null || true
   LCK_FD=''
 }
+# wait_srv <pid> -- wait up to 2 s for the page server to send WS close 1012 and exit; kill it if it hangs past 2 s.
+wait_srv() {
+  local p=$1 wd sp=''
+  [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 0
+  (
+    # Reset cleanup's ignored SIGTERM and install the trap before spawning sleep 2 so kill -TERM kills and reaps it.
+    trap - TERM
+    trap '[ -z "$sp" ] || { kill "$sp" 2>/dev/null || true; wait "$sp" 2>/dev/null || true; }; exit 0' TERM
+    sleep 2 &
+    sp=$!
+    wait "$sp" 2>/dev/null || true
+    kill -KILL "$p" 2>/dev/null || true
+  ) &
+  wd=$!
+  wait "$p" 2>/dev/null || true
+  kill -TERM "$wd" 2>/dev/null || true
+  wait "$wd" 2>/dev/null || true
+}
 cleanup() {
   local p
+  trap '' TERM
   rm -rf "${RUN:-}" "${PUB:-}"
   publish_unlock
   for p in "$SRV" "$ALV" "$STM"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done
+  wait_srv "$SRV"
 }
 # The heartbeat, the page server and the live feed end with the loop, or the page would read a stopped collector as
 # alive. A build's lock of data.js goes with it.

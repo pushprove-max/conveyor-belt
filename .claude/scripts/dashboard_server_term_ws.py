@@ -227,7 +227,16 @@ class _TermWsPump:
             self._queue_event(self.ws_events.CloseConnection(code=code, reason=text))
 
     def _begin_evict_close(self):
-        if self.slot is None or not self.slot.evicted.is_set():
+        if self.slot is None:
+            return
+        if self.slot.shutdown.is_set():
+            if not self.closing:
+                self._begin_close(1012, 'service restart', 'server-restart')
+            dl = self.slot.shutdown_deadline
+            if dl is not None and (self.close_deadline is None or dl < self.close_deadline):
+                self.close_deadline = dl
+            return
+        if not self.slot.evicted.is_set():
             return
         if not self.closing:
             self._begin_close(1000, 'attachment evicted', 'evicted')
@@ -697,20 +706,29 @@ def _term_ws_acquire_slot(handler, user, target, session_id):
     while True:
         victim = None
         wait_on = None
+        shutting_down = False
         with lock:
-            if len(attachments) < limit:
+            if g['TERM_WS_SHUTTING_DOWN']:
+                shutting_down = True
+            elif len(attachments) < limit:
                 _TERM_ATTACH_SEQ += 1
                 cand = attach_cls(session_id, target, _TERM_ATTACH_SEQ)
                 attachments.add(cand)
                 return cand
-            evicting_slots = [att for att in attachments if att.evicting]
-            if evicting_slots:
-                wait_on = evicting_slots[0]
             else:
-                candidates = list(attachments)
-                if candidates:
-                    victim = min(candidates, key=evict_rank)
-                    victim.evicting = True
+                evicting_slots = [att for att in attachments if att.evicting]
+                if evicting_slots:
+                    wait_on = evicting_slots[0]
+                else:
+                    candidates = list(attachments)
+                    if candidates:
+                        victim = min(candidates, key=evict_rank)
+                        victim.evicting = True
+        if shutting_down:
+            handler._term_audit('term-ws', user, target, result='refused', status=503,
+                                reason='server-restart', sessionId=session_id)
+            handler.reply(503, 'server is restarting', {'Cache-Control': 'no-store'})
+            return None
         if victim is not None:
             handler._term_audit('term-ws-evict', user, target, result='ok',
                                 sessionId=session_id, evictedSessionId=victim.session_id)
@@ -793,6 +811,9 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
                                 mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
             return None
 
+        if slot.shutdown.is_set():
+            reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, **ctx)
+            return None
         if slot.evicted.is_set():
             reason = 'evicted'
             return None

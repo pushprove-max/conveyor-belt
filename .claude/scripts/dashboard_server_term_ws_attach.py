@@ -7,6 +7,9 @@ import time
 
 TERM_ATTACH_LOCK = threading.Lock()
 TERM_ATTACHMENTS = set()
+TERM_WS_SHUTTING_DOWN = False
+TERM_WS_SHUTDOWN_DRAIN = 1.4  # close-frame flush budget on SIGTERM (headroom under 2 s exit limit)
+TERM_WS_SHUTDOWN_EXIT = 1.6   # total wait budget on SIGTERM before closing the server and exiting
 _TERM_ATTACH_SEQ = 0
 
 
@@ -24,6 +27,8 @@ class _TermAttachment:
         self.disconnected = False
         self.evicting = False
         self.evicted = threading.Event()
+        self.shutdown = threading.Event()
+        self.shutdown_deadline = None
         self.released = threading.Event()
         self._wake_lock = threading.Lock()
         self.wake_r = -1
@@ -38,7 +43,7 @@ class _TermAttachment:
         os.set_blocking(r_fd, False)
         os.set_blocking(w_fd, False)
         with self._wake_lock:
-            if self.evicted.is_set():
+            if self.evicted.is_set() or self.shutdown.is_set():
                 close_now = True
             else:
                 self.wake_r = r_fd
@@ -62,6 +67,12 @@ class _TermAttachment:
     def trigger_evict(self):
         """Mark this attachment evicted and wake its selector loop immediately."""
         self.evicted.set()
+        self.wake()
+
+    def trigger_shutdown(self, deadline):
+        """Mark this attachment for server-restart close (1012) and wake its selector loop immediately."""
+        self.shutdown_deadline = deadline
+        self.shutdown.set()
         self.wake()
 
     def close_wake_pipe(self):
@@ -91,3 +102,25 @@ def term_attached_session_ids():
     """Return session IDs with an active non-evicting WebSocket attachment."""
     with TERM_ATTACH_LOCK:
         return frozenset(att.session_id for att in TERM_ATTACHMENTS if not att.evicting)
+
+
+def term_ws_begin_shutdown(deadline):
+    """Refuse new WS slots, trigger close 1012 on every active slot, and return the active slot snapshot."""
+    global TERM_WS_SHUTTING_DOWN
+    with TERM_ATTACH_LOCK:
+        TERM_WS_SHUTTING_DOWN = True
+        active = list(TERM_ATTACHMENTS)
+        for att in active:
+            att.evicting = True
+    for att in active:
+        att.trigger_shutdown(deadline)
+    return active
+
+
+def term_ws_wait_drained(slots, deadline):
+    """Wait until every slot in slots releases, bounded by monotonic deadline."""
+    for att in slots:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not att.released.wait(timeout=remaining):
+            return False
+    return True

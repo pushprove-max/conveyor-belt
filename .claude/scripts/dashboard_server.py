@@ -122,6 +122,7 @@ import os
 import platform
 import re
 import secrets
+import selectors
 import shlex
 import signal
 import socket
@@ -191,6 +192,41 @@ class Server(http.server.ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+def _register_stop_signal():
+    """Register a SIGTERM handler backed by a nonblocking self-pipe and return (r_fd, w_fd, prev)."""
+    r_fd, w_fd = os.pipe()
+    os.set_blocking(r_fd, False)
+    os.set_blocking(w_fd, False)
+
+    def _on_term(_signum, _frame):
+        try:
+            os.write(w_fd, b'1')
+        except OSError:
+            pass
+
+    prev = signal.signal(signal.SIGTERM, _on_term)
+    return r_fd, w_fd, prev
+
+
+def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
+    """Gracefully close active WS bridges with 1012 and stop srv within the shutdown budget."""
+    g = globals()
+    now = time.monotonic()
+    drain_dl = now + (g['TERM_WS_SHUTDOWN_DRAIN'] if drain_sec is None else drain_sec)
+    exit_dl = now + (g['TERM_WS_SHUTDOWN_EXIT'] if exit_sec is None else exit_sec)
+    slots = g['term_ws_begin_shutdown'](drain_dl)
+    stop_thread = threading.Thread(target=srv.shutdown, daemon=True)
+    stop_thread.start()
+    g['term_ws_wait_drained'](slots, exit_dl)
+    rem = exit_dl - time.monotonic()
+    if rem > 0:
+        stop_thread.join(timeout=rem)
+        rem = exit_dl - time.monotonic()
+    if rem > 0:
+        srv_thread.join(timeout=rem)
+    srv.server_close()
+
+
 def serve(port, directory):
     if not (os.path.exists(CERT) and os.path.exists(KEY)):
         sys.exit('no certificate: run dashboard_server.py make-cert')
@@ -202,7 +238,19 @@ def serve(port, directory):
     threading.Thread(target=FEED[0].run, daemon=True).start()
     # The handshake runs in each request's own thread: done at accept(), one silent client would stop the whole server.
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
-    srv.serve_forever()
+    r_fd, w_fd, prev = _register_stop_signal()
+    srv_thread = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
+    srv_thread.start()
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(r_fd, selectors.EVENT_READ)
+            while not sel.select(timeout=None):
+                pass
+        _shutdown_server(srv, srv_thread)
+    finally:
+        signal.signal(signal.SIGTERM, prev)
+        os.close(r_fd)
+        os.close(w_fd)
 
 
 if __name__ == '__main__':
