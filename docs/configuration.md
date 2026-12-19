@@ -2430,7 +2430,9 @@ Merge PR sets who merges the pull request of Land as `pr`.
   the release on the default branch. A release
   that a check stops merges nothing.
 - `idle`: Conveyor merges it when no card is on the belt and no issue or card with no GitHub issue can be picked. While
-  a failed release waits on its fix cards, unrelated queued work does not hold the merge. When Test before a push or Push
+  a failed release waits on its fix cards, unrelated queued work does not hold the merge. Before its suite,
+  `release-prep` holds the merge while a ready card with no GitHub issue waits to start, even though the release limit
+  is on, or when the queue or those cards cannot be read. When Test before a push or Push
   after a combined test run is on, Conveyor first runs the test files linked to every card in the pull request (every test file with `pushbatchtests` `all`), each one alone, on the head of
   `conveyor/landing`. Conveyor merges only when they all pass. A file that fails goes to a main-fix card, as in the run
   before a push. This run needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form

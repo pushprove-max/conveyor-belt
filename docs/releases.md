@@ -274,7 +274,8 @@ pull request from `conveyor/landing` holds commits that `main` lacks. If it cann
 either branch, it names what it could not read and stops before the suite.
 
 - With `idle`, Conveyor runs the linked test files if the push check calls for them, then tries to merge the pull
-  request. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
+  request. It holds the merge while a ready card with no GitHub issue waits to start, or when the queue or those cards
+  cannot be read. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
 - With `button`, Conveyor leaves the merge to you.
 
 If the merge is refused or left to you, `release-prep` stops before the suite. It gives the pull request number,

@@ -161,7 +161,7 @@ t_relfixidlemerge() {
   # Fail closed: bad fixesOwn makes rellimit() fail while idlerule() still succeeds; idlequeue() must fail even with an
   # empty queue (not fall back to RELONLY='') and idlemerge() must not merge.
   jq '.fixesOwn = "bad"' "$run" > "$run.new" && mv -f "$run.new" "$run" || fail "could not corrupt fixesOwn"
-  ! la_eng eval 'cd "$R" && IDLEOPEN="[]" TACARDS="" idlequeue' 2>/dev/null \
+  ! la_eng eval 'cd "$R" && IDLEOPEN="[]" TACARDS="$ST/testactions/missing.json" idlequeue' 2>/dev/null \
     || fail "idlequeue did not fail closed on bad fixesOwn with an empty queue"
   out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed on bad fixesOwn: $out"
   [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
@@ -183,4 +183,29 @@ t_relfixidlemerge() {
   [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
     && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
     || fail "relfixes did not restart release-prep 1.1.0 after idlemerge merged #7: $(cat "$run" "$STUB/release-run" 2>/dev/null); $out"
+}
+
+# Bug it catches: release-prep.sh did not source lib/testaction.sh, leaving TACARDS unset, so idlequeue() reported idle
+# and merged the landing PR while a ready no-issue card waited in $TESTACTS/cards.json; also verifies open issues stay
+# under the release limit during release-prep and idlequeue() fails closed when TACARDS or testpick is unavailable.
+t_relpreptacards() {
+  local out
+  la_relpr; tune '.push.prMerge = "idle"'
+  jq -cs . <(issue 5 2026-01-01 P1) > "$STUB/issues.json" \
+    && mkdir -p "$ST/testactions" \
+    && jq -n '{cards: [{file: null, label: "Other", labels: [], parent: null, title: "Queued card",
+      body: "Do work.", time: "2026-11-19T10:30:00Z", id: "c20261119T103000-p-0", card: null, held: false}]}' \
+      > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  relprepstop
+  [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
+    || fail "release-prep merged #7 while a ready no-issue card waited in TACARDS: $(cat "$STUB/pr-calls")"
+  ! la_eng eval 'cd "$R" && IDLEOPEN="[]" TACARDS="" idlequeue' 2>/dev/null \
+    || fail "idlequeue did not fail closed when TACARDS was empty"
+  ! la_eng eval 'cd "$R" && IDLEOPEN="[]" TACARDS="$ST/testactions/missing.json" && unset -f testpick && idlequeue' 2>/dev/null \
+    || fail "idlequeue did not fail closed when testpick was unavailable"
+  # With no ready no-issue cards, an open unheld issue must not stop release-prep's idle merge (release limit stays on for upnext).
+  jq -n '{cards: []}' > "$ST/testactions/cards.json" || fail "could not clear TACARDS"
+  out=$(CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0 2>&1) || fail "release-prep did not merge #7 with only open issue #5 waiting: $out"
+  [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
+    || fail "release-prep did not merge #7 with only open issue #5 and no ready no-issue cards: $(cat "$STUB/pr-calls"); $out"
 }

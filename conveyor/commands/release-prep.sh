@@ -97,6 +97,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
+. "$HERE/lib/testaction.sh" || exit 1 # TACARDS and testpick() for the idle merge's queue check (idlequeue(), lib/push.sh)
 . "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
