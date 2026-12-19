@@ -305,9 +305,24 @@ def _term_expected_remote(primary_main, target):
     return term_parse_git_remote(run.stdout.strip())
 
 
+def _term_git_common_main(path):
+    """Return the main checkout path for git directory or linked worktree path when common-dir ends with /.git."""
+    try:
+        run = globals()['run_script'](
+            ['git', '-C', path, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+            TERM_FOREMAN_TIMEOUT,
+            stdin='',
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    common_dir = run.stdout.strip()
+    if run.returncode == 0 and common_dir.endswith('/.git'):
+        return common_dir[:-5]
+    return None
+
+
 def _term_registry_candidates():
     """Local checkout roots from registered Foremen (live non-empty session first), matching dashboard.sh."""
-    g = globals()
     base = os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')
     reg = os.path.join(base, 'conveyor', 'foremen')
     active, other = [], []
@@ -322,17 +337,9 @@ def _term_registry_candidates():
             other.append(fd)
     out = []
     for fd in (*active, *other):
-        try:
-            run = g['run_script'](
-                ['git', '-C', fd, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                TERM_FOREMAN_TIMEOUT,
-                stdin='',
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        common_dir = run.stdout.strip()
-        if run.returncode == 0 and common_dir.endswith('/.git'):
-            out.append(common_dir[:-5])
+        main = _term_git_common_main(fd)
+        if main is not None:
+            out.append(main)
     return out
 
 
@@ -360,10 +367,55 @@ def _term_remote_candidates(primary_main, ledger):
     return out
 
 
+def _term_match_remote_checkout(repo, primary_main, meta, *, extra_cands=None):
+    """Resolve and verify an owned local checkout for repo by exact SSH remote identity (host, owner, name)."""
+    refuse = globals()['_term_refuse']
+    expected = _term_expected_remote(primary_main, meta['target'])
+    if expected is None:
+        raise refuse(f'could not verify git remote identity for {repo}', 409, 'invalid-repo')
+    seen = set()
+    for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(repo)):
+        key = os.path.realpath(cand) if os.path.exists(cand) else cand
+        seen.add(key)
+        real = _term_dir_owned_by_me(cand)
+        if real is not None and _term_checkout_remote(real) == expected:
+            return real, expected
+    if extra_cands is not None:
+        for cand in extra_cands():
+            if not cand:
+                continue
+            key = os.path.realpath(cand) if os.path.exists(cand) else cand
+            if key in seen:
+                continue
+            seen.add(key)
+            real = _term_dir_owned_by_me(cand)
+            if real is not None and _term_checkout_remote(real) == expected:
+                return real, expected
+    raise refuse(
+        f'no verified local checkout for {repo} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
+        409,
+        'invalid-repo',
+    )
+
+
+def _term_local_remote_checkout(repo, primary_main, meta):
+    """SSH-free lookup of an owned local checkout whose remote name matches repo with a single unique identity."""
+    matches = []
+    for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(repo)):
+        real = _term_dir_owned_by_me(cand)
+        if real is None:
+            continue
+        remote = _term_checkout_remote(real)
+        if remote is not None and remote[2] == repo.lower():
+            matches.append((real, remote))
+    if matches and len({remote for _, remote in matches}) == 1:
+        return matches[0][0]
+    return None
+
+
 def _term_resolve_foreman_checkout(repo):
     """Resolve and verify the local main checkout for repo (or its group's first project)."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = globals()['_term_refuse']
     try:
         meta = _term_host_meta()
     except ValueError as e:
@@ -388,28 +440,16 @@ def _term_resolve_foreman_checkout(repo):
             'engine': meta['engine'],
             'remote': _term_checkout_remote(real),
         }
-    expected = _term_expected_remote(primary_main, meta['target'])
-    if expected is None:
-        raise refuse(f'could not verify git remote identity for {primary}', 409, 'invalid-repo')
-    for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(primary)):
-        real = _term_dir_owned_by_me(cand)
-        if real is None:
-            continue
-        if _term_checkout_remote(real) == expected:
-            return {
-                'primaryRepo': primary,
-                'projects': projects,
-                'group': is_group,
-                'cwd': real,
-                'foremanDir': _term_foreman_dir_for(real, meta),
-                'engine': None,
-                'remote': expected,
-            }
-    raise refuse(
-        f'no verified local checkout for {primary} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
-        409,
-        'invalid-repo',
-    )
+    real, expected = _term_match_remote_checkout(primary, primary_main, meta)
+    return {
+        'primaryRepo': primary,
+        'projects': projects,
+        'group': is_group,
+        'cwd': real,
+        'foremanDir': _term_foreman_dir_for(real, meta),
+        'engine': None,
+        'remote': expected,
+    }
 
 
 def _term_foreman_running(foreman_dir, sid):
@@ -455,16 +495,9 @@ def _term_local_foreman_dir(primary, primary_main, meta):
     if real_primary is not None:
         return _term_foreman_dir_for(real_primary, meta)
     if meta['target']:
-        matches = []
-        for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(primary)):
-            real = _term_dir_owned_by_me(cand)
-            if real is None:
-                continue
-            remote = _term_checkout_remote(real)
-            if remote is not None and remote[2] == primary.lower():
-                matches.append((real, remote))
-        if matches and len({remote for _, remote in matches}) == 1:
-            return _term_foreman_dir_for(matches[0][0], meta)
+        real = _term_local_remote_checkout(primary, primary_main, meta)
+        if real is not None:
+            return _term_foreman_dir_for(real, meta)
         if meta['stateDir'] and _term_state_owner_matches(primary_main, meta['stateOwner']):
             return os.path.join(meta['stateDir'], 'foreman')
     return None

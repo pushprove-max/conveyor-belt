@@ -18,7 +18,9 @@ Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
 of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
-the checkout that holds the decision ledger and the folders beside the Board's checkout.
+the checkout that holds the decision ledger and the folders beside the Board's checkout. For Fast and Research
+lanes, it also checks the main checkout of a lane worktree recorded in `records[].lanes.research.worktree` or
+`records[].lanes.fast.worktree`.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
 waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,

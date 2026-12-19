@@ -194,6 +194,34 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
     return lane_real
 
 
+def _term_lane_worktree_mains(raw_host, repo, lane_keys=('research', 'fast')):
+    """Resolve owned local main checkouts from recorded non-symlink, user-owned lane worktrees via git-common-dir."""
+    g = globals()
+    me = os.getuid()
+    out = []
+    for lane_key in lane_keys:
+        try:
+            wt = _term_lane_override(raw_host, repo, lane_key, 'Lane')
+        except g['Refused']:
+            continue
+        clean = _term_clean_abs_dir(wt)
+        if not clean or not os.path.isabs(clean) or g['CONTROL_CHAR'].search(clean) or '..' in clean.split('/'):
+            continue
+        try:
+            st = os.lstat(clean)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != me:
+            continue
+        wt_main = g['_term_git_common_main'](clean)
+        if wt_main is None:
+            continue
+        real = g['_term_dir_owned_by_me'](wt_main)
+        if real is not None and real not in out:
+            out.append(real)
+    return out
+
+
 def _term_resolve_host_main(repo):
     g = globals()
     refuse = g['_term_refuse']
@@ -205,7 +233,15 @@ def _term_resolve_host_main(repo):
         raise refuse(str(e), 503, 'invalid-repo') from None
     if repo not in meta['recordsMap']:
         raise refuse(f'No project named {repo} is in conveyor/host.json.', 409, 'invalid-repo')
-    main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(meta['recordsMap'][repo]))
+    primary_main = meta['recordsMap'][repo]
+    main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(primary_main))
+    if main_real is None and meta['target']:
+        main_real, _ = g['_term_match_remote_checkout'](
+            repo,
+            primary_main,
+            meta,
+            extra_cands=lambda: _term_lane_worktree_mains(raw_host, repo),
+        )
     if main_real is None:
         raise refuse(
             f'Local checkout for {repo} is missing, a symlink, or not owned by this user.',
@@ -313,15 +349,26 @@ def _term_read_research_cli(main_real):
 
 
 def term_research_clis():
-    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research."""
+    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.
+    On SSH build-host setups, resolves local checkouts without SSH via recorded lane worktrees or unambiguous
+    remote-name matches."""
     g = globals()
     try:
-        _, _, _, records = g['conveyor_host']()
+        meta = g['_term_host_meta']()
     except ValueError:
         return {}
+    raw_host = {}
+    if meta['target']:
+        try:
+            raw_host = g['host_file']()
+        except ValueError:
+            raw_host = {}
     out = {}
-    for repo, main in sorted(records.items()):
+    for repo, main in sorted(meta['recordsMap'].items()):
         main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(main))
+        if main_real is None and meta['target']:
+            mains = _term_lane_worktree_mains(raw_host, repo, ('research', 'fast'))
+            main_real = mains[0] if mains else g['_term_local_remote_checkout'](repo, main, meta)
         if main_real is None:
             continue
         cli, err = _term_read_research_cli(main_real)

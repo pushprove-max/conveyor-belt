@@ -1129,9 +1129,10 @@ prepares those settings, hooks and environment and runs the CLI directly when th
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each
-project's lanes from there, on the machine it runs on. The record is the one whose `main` is the checkout; with no
-such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
-fails the command.
+project's lanes from there, on the machine it runs on. The command uses the record whose `main` is the checkout. With
+a build machine over SSH, if no record matches locally, it checks each record's git remote over SSH. It uses the one
+record whose remote matches this checkout's remote. With no matching record, it writes nothing and names the entry to
+add by hand. A host file that cannot be written fails the command.
 
 All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
