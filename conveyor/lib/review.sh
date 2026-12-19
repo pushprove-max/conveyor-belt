@@ -828,13 +828,78 @@ def refused($d; $e):
          or ($kind == "other" and ($p | IN("P2", "P3")))
          or ($kind == "rare case" and ($p | IN($rare[]))) | not)
     else $d.d == "OUTSIDE" and ($e | IN($k[])) and (listable | not) end;'
+# Rewrites <worktree>.review from <source> with each ruled line marked DECLINED, OUTSIDE or SELFHEALS, and VERDICT GO if none remain.
+judgerewrite() { # <worktree> <source review> <decisions file>
+  jq -rRn --slurpfile d "$3" '($d[0].d | map(select((.accept | not) or .heals))) as $no | ($d[0].d | all((.accept | not) or .heals)) as $go
+    | inputs | . as $l | gsub("^[[:space:]]+|[[:space:]]+$"; "") as $s | ([$no[] | select(.finding == $s)] | first) as $x
+    | if $x then "\(if $x.heals then "SELFHEALS" elif $x.outside then "OUTSIDE" else "DECLINED" end): \($s) (judge: \(if $x.heals then "\($x.effect): " else "" end)\($x.reason))"
+      elif $go and startswith("VERDICT:") then "VERDICT: GO" else $l end' "$2" > "$1.review.new" \
+    && mv -f "$1.review.new" "$1.review"
+}
+# Applies judged()'s side effects after healsput() from <worktree>.judge.said (healsunput, healsseenput, declined, .outside, .effects).
+judgeeffects() { # <card> <issue> <worktree>
+  local wt=$3
+  # A finding this round does not send to a list leaves it, as an earlier round put it there (healsunput()).
+  healsunput "$1" "$wt.judge.said" || echo "conveyor: cannot take the findings of $1 that the judge no longer sorts for a list off that list" >&2; healsseenput "$1" "$2" "$wt.judge.said" || echo "conveyor: cannot tell the self-heals list which of the findings of $1 were seen again" >&2
+  # The declined findings go to the declined list (declined()) in one write, each with its kind when its reason starts with one.
+  jq -r '.d[] | select((.accept or .outside) | not) | [.reason, .finding, .kind // ""] | map(gsub("[[:space:]]+"; " ")) | join("\t")' "$wt.judge.said" \
+    | declined "$1" "$2" judge - || echo "conveyor: cannot write the declined findings of $1 to the declined list" >&2
+  # Each outside finding goes to <worktree>.outside, {finding, reason, effect} a line, once a finding: the card files them when it lands.
+  # This round's ruling of a finding replaces an earlier round's: one this round sends to the list, or finds in the
+  # change, leaves the file, so it is never both on the list and filed (tofile(), lib/followups.sh). One a batch card
+  # holds already (an entry of this card with batched, healsbatch(), lib/heals.sh) leaves it too: the batch card fixes
+  # it, so a later harm ruling files no second card for it.
+  { [ ! -s "$wt.outside" ] && ! jq -e 'any(.d[]; .outside and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
+    || { { cat "$wt.outside" 2>/dev/null; jq -c --arg c "$1" --slurpfile b <(cat "$SELFHEALS" "$DOCSDRIFT" 2>/dev/null | jq -c 'objects | select(.batched != null) | {card, finding}' 2>/dev/null || :) \
+        "$HEALSONE"'.d[] | {finding, reason, keep: (.outside and (.heals | not) and ({card: $c, finding: (.finding | one)} | IN($b[]) | not))} + if .effect then {effect} else {} end' "$wt.judge.said"; } \
+      | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.keep != false) | del(.keep)' > "$wt.outside.new" && mv -f "$wt.outside.new" "$wt.outside"; } \
+    || echo "conveyor: cannot write the findings of $1 that the judge found outside its change to $wt.outside" >&2
+  # Each accepted finding's effect, the last ruling of a finding kept, for followups(); each self-heals one for the list, to the list.
+  # A later ruling with no kind (or no longer accepted) removes the earlier one's effect: with no kind it is harm.
+  { [ ! -s "$wt.effects" ] && ! jq -e 'any(.d[]; .accept and .effect and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
+    || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason} + (if .heal then {heal} else {} end) + (if .round1 then {round1} else {} end)' "$wt.judge.said"; } \
+      | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.effect)' > "$wt.effects.new" && mv -f "$wt.effects.new" "$wt.effects"; } \
+    || echo "conveyor: cannot write the kinds of the findings of $1 to $wt.effects; a finding with no kind is filed as harm" >&2
+}
+judgeinfo() { # <base json> <decisions file> <raw file>
+  jq -c --slurpfile d "$2" --rawfile r "$3" '$d[0] as $s | $s.d as $d | . + {accepted: ($d | map(select(.accept and (.heals | not)) | del(.accept, .outside, .undecided))), declined: ($d | map(select((.accept or .outside) | not) | del(.accept, .outside))),
+    outside: ($d | map(select(.outside and (.heals | not)) | del(.accept, .outside)))} + (($d | map(select(.heals) | del(.accept, .heals))) as $h | if $h == [] then {} else {selfheals: $h} end)
+    + (if $s.whole then {} else {failed: "the answer of the judge does not hold exactly one line for each finding and no other, each accepted one with its reason and cost", decided: ($d | map(select(.undecided | not)) | length), raw: ($r | .[-2000:])} end)' <<<"$1"
+}
+# Commits side effects deferred by judged() under JUDGEHOLD=1 (<worktree>.judge.hold, keeping REVIEWWHOLE) when freshreview() keeps attempt 1.
+judgecommit() { # <card> <issue> <worktree> <fields json>
+  local wt=$3 out=$4 area whole j
+  [ -e "$wt.judge.hold" ] || { printf '%s\n' "$out"; return 0; }
+  whole=$(jq -r '.whole // ""' "$wt.judge.hold" 2>/dev/null) || whole=''
+  if [ "$(jq -r '.stood // false' "$wt.judge.hold" 2>/dev/null)" = true ]; then
+    REVIEWWHOLE=$whole healsstood "$1" "$2" "$wt"
+  else
+    area=$(jq -r '.area // ""' "$wt.judge.hold" 2>/dev/null) || area=''
+    cp "$wt.judge.said" "$wt.judge.said.pre" 2>/dev/null || :
+    if ! healsput "$1" "$2" "$area" "$wt.judge.said" "$wt"; then
+      [ ! -f "$wt.review.pre" ] || mv -f "$wt.review.pre" "$wt.review"
+      REVIEWWHOLE=$whole healsstood "$1" "$2" "$wt"
+      j=$(jq -cn '{failed: "the findings for the self-heals list could not be sorted from the answer of the judge"}')
+      out=$(jq -ce --argjson j "$j" '.judge = ((.judge | {before, read, judgedAt, back} | del(.[] | nulls)) + $j)' <<<"$out" 2>/dev/null) || out=$4
+    else
+      if ! cmp -s "$wt.judge.said.pre" "$wt.judge.said"; then
+        [ ! -f "$wt.review.pre" ] || ! judgerewrite "$wt" "$wt.review.pre" "$wt.judge.said" || minor "$wt"
+        j=$(judgeinfo "$(jq -c '.judge | del(.accepted, .declined, .outside, .selfheals, .failed, .decided, .raw)' <<<"$out")" "$wt.judge.said" "$wt.judge.raw") \
+          && out=$(jq -ce --argjson j "$j" '.judge = $j' <<<"$out" 2>/dev/null) || out=$4
+      fi
+      judgeeffects "$1" "$2" "$wt"
+    fi
+  fi
+  rm -f "$wt.judge.hold" "$wt.judge.said" "$wt.judge.said.pre" "$wt.review.pre" "$wt.judge.raw" "$wt.review.new" "$wt.outside.new" "$wt.effects.new" "$wt.judge.said.new"
+  printf '%s\n' "$out"
+}
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
 # The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
-# judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
+# judge seat (judgeseat()). With JUDGEHOLD=1, side effects wait in <worktree>.judge.hold for judgecommit().
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees>]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
-    || { healsstood "$1" "$2" "$wt"; printf '%s\n' "$5"; return 0; }
+    || { if [ -n "${JUDGEHOLD:-}" ]; then jq -cn --arg w "${REVIEWWHOLE:-}" '{stood: true, whole: $w}' > "$wt.judge.hold"; else healsstood "$1" "$2" "$wt"; fi; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
   # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict). With unreadable records, keep the first review protections.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
@@ -883,46 +948,33 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
       | if all($s[]; .undecided) then error("none") else {whole: (all($s[]; .undecided | not) and ($all | length) == ($said | length) and ($all | unique_by(.n | tonumber) | length) == ($s | length)),
         d: (if $every then $s | map(if .accept then .heals = true else . end) else $s end)} + (if $every then {every: true} else {} end) end' > "$wt.judge.said" 2>/dev/null; then
     j=$(jq -c --rawfile r "$wt.judge" '. + {failed: "the answer of the judge holds no decision line that could be read", decided: 0, raw: ($r | .[-2000:])}' <<<"$j"); stood=1
+  elif [ -n "${JUDGEHOLD:-}" ]; then
+    if ! guardsaid "$wt" || ! cp "$wt.review" "$wt.review.pre" 2>/dev/null; then
+      j=$(jq -cn '{failed: "the findings for the self-heals list could not be sorted from the answer of the judge"}'); stood=1
+    elif ! judgerewrite "$wt" "$wt.review" "$wt.judge.said"; then
+      j=$(jq -c '. + {failed: "the review could not be written again with what the judge declined"}' <<<"$j"); stood=1
+    else
+      j=$(judgeinfo "$j" "$wt.judge.said" "$wt.judge")
+      cp "$wt.judge" "$wt.judge.raw" 2>/dev/null || : > "$wt.judge.raw"
+      jq -cn --arg a "$area" --arg w "${REVIEWWHOLE:-}" '{area: $a, whole: $w}' > "$wt.judge.hold"
+    fi
   elif ! guardsaid "$wt" || ! healsput "$1" "$2" "$area" "$wt.judge.said" "$wt"; then
     # The review stands as the reviewer wrote it, each finding a finding: none stays on the list (healsnone(), below).
     j=$(jq -cn '{failed: "the findings for the self-heals list could not be sorted from the answer of the judge"}'); stood=1
-  # The review with each declined finding as a DECLINED line, each outside one as an OUTSIDE line and each one for a
-  # list (the self-heals list or the docs list) as a SELFHEALS line; with no finding left, its verdict is GO.
-  elif ! { jq -rRn --slurpfile d "$wt.judge.said" '($d[0].d | map(select((.accept | not) or .heals))) as $no | ($d[0].d | all((.accept | not) or .heals)) as $go
-      | inputs | . as $l | gsub("^[[:space:]]+|[[:space:]]+$"; "") as $s | ([$no[] | select(.finding == $s)] | first) as $x
-      | if $x then "\(if $x.heals then "SELFHEALS" elif $x.outside then "OUTSIDE" else "DECLINED" end): \($s) (judge: \(if $x.heals then "\($x.effect): " else "" end)\($x.reason))"
-        elif $go and startswith("VERDICT:") then "VERDICT: GO" else $l end' "$wt.review" > "$wt.review.new" \
-      && mv -f "$wt.review.new" "$wt.review"; } 2>/dev/null; then
+  elif ! judgerewrite "$wt" "$wt.review" "$wt.judge.said"; then
     j=$(jq -c '. + {failed: "the review could not be written again with what the judge declined"}' <<<"$j"); stood=1
   else
-    # A finding this round does not send to a list leaves it, as an earlier round put it there (healsunput()).
-    healsunput "$1" "$wt.judge.said" || echo "conveyor: cannot take the findings of $1 that the judge no longer sorts for a list off that list" >&2; healsseenput "$1" "$2" "$wt.judge.said" || echo "conveyor: cannot tell the self-heals list which of the findings of $1 were seen again" >&2
-    # The declined findings go to the declined list (declined()) in one write, each with its kind when its reason starts with one.
-    jq -r '.d[] | select((.accept or .outside) | not) | [.reason, .finding, .kind // ""] | map(gsub("[[:space:]]+"; " ")) | join("\t")' "$wt.judge.said" \
-      | declined "$1" "$2" judge - || echo "conveyor: cannot write the declined findings of $1 to the declined list" >&2
-    # Each outside finding goes to <worktree>.outside, {finding, reason, effect} a line, once a finding: the card files them when it lands.
-    # This round's ruling of a finding replaces an earlier round's: one this round sends to the list, or finds in the
-    # change, leaves the file, so it is never both on the list and filed (tofile(), lib/followups.sh). One a batch card
-    # holds already (an entry of this card with batched, healsbatch(), lib/heals.sh) leaves it too: the batch card fixes
-    # it, so a later harm ruling files no second card for it.
-    { [ ! -s "$wt.outside" ] && ! jq -e 'any(.d[]; .outside and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
-      || { { cat "$wt.outside" 2>/dev/null; jq -c --arg c "$1" --slurpfile b <(cat "$SELFHEALS" "$DOCSDRIFT" 2>/dev/null | jq -c 'objects | select(.batched != null) | {card, finding}' 2>/dev/null || :) \
-          "$HEALSONE"'.d[] | {finding, reason, keep: (.outside and (.heals | not) and ({card: $c, finding: (.finding | one)} | IN($b[]) | not))} + if .effect then {effect} else {} end' "$wt.judge.said"; } \
-        | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.keep != false) | del(.keep)' > "$wt.outside.new" && mv -f "$wt.outside.new" "$wt.outside"; } \
-      || echo "conveyor: cannot write the findings of $1 that the judge found outside its change to $wt.outside" >&2
-    # Each accepted finding's effect, the last ruling of a finding kept, for followups(); each self-heals one for the list, to the list.
-    # A later ruling with no kind (or no longer accepted) removes the earlier one's effect: with no kind it is harm.
-    { [ ! -s "$wt.effects" ] && ! jq -e 'any(.d[]; .accept and .effect and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
-      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason} + (if .heal then {heal} else {} end) + (if .round1 then {round1} else {} end)' "$wt.judge.said"; } \
-        | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.effect)' > "$wt.effects.new" && mv -f "$wt.effects.new" "$wt.effects"; } \
-      || echo "conveyor: cannot write the kinds of the findings of $1 to $wt.effects; a finding with no kind is filed as harm" >&2
-    j=$(jq -c --slurpfile d "$wt.judge.said" --rawfile r "$wt.judge" '$d[0] as $s | $s.d as $d | . + {accepted: ($d | map(select(.accept and (.heals | not)) | del(.accept, .outside, .undecided))), declined: ($d | map(select((.accept or .outside) | not) | del(.accept, .outside))),
-      outside: ($d | map(select(.outside and (.heals | not)) | del(.accept, .outside)))} + (($d | map(select(.heals) | del(.accept, .heals))) as $h | if $h == [] then {} else {selfheals: $h} end)
-      + (if $s.whole then {} else {failed: "the answer of the judge does not hold exactly one line for each finding and no other, each accepted one with its reason and cost", decided: ($d | map(select(.undecided | not)) | length), raw: ($r | .[-2000:])} end)' <<<"$j")
+    judgeeffects "$1" "$2" "$wt"
+    j=$(judgeinfo "$j" "$wt.judge.said" "$wt.judge")
   fi
-  # A review that stands as the reviewer wrote it: its findings keep no kind an earlier round gave them, and reset any matching self-heals entry's expiry date (healsstood()).
-  [ -z "$stood" ] || healsstood "$1" "$2" "$wt"
-  rm -f "$wt.judge" "$wt.judge.marks" "$wt.judge.said" "$wt.judge.events" "$wt.judge.err" "$wt.review.new" "$wt.outside.new" "$wt.effects.new" "$wt.judge.said.new"
+  if [ -n "$stood" ]; then
+    if [ -n "${JUDGEHOLD:-}" ]; then jq -cn --arg w "${REVIEWWHOLE:-}" '{stood: true, whole: $w}' > "$wt.judge.hold"; else healsstood "$1" "$2" "$wt"; fi
+  fi
+  if [ -n "${JUDGEHOLD:-}" ] && [ -e "$wt.judge.hold" ] && [ -z "$stood" ]; then
+    rm -f "$wt.judge" "$wt.judge.marks" "$wt.judge.events" "$wt.judge.err" "$wt.review.new" "$wt.outside.new" "$wt.effects.new" "$wt.judge.said.new"
+  else
+    rm -f "$wt.judge" "$wt.judge.marks" "$wt.judge.said" "$wt.judge.events" "$wt.judge.err" "$wt.review.new" "$wt.outside.new" "$wt.effects.new" "$wt.judge.said.new" "$wt.review.pre" "$wt.judge.raw"
+  fi
   # The judge's line keeps the findings of the last fix round it was given (back: fixedbefore()'s lines, with their
   # E<n> ids), which the judge replay (lib/replay.sh) gives its judge in turn: the rounds file is not kept with the records.
   # It keeps the declined lines it was given (before, [] for none) and when it read them (read, before seatwait()): a

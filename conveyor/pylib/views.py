@@ -194,6 +194,22 @@ def records(data):
     return out
 
 
+def _judgestep(obj, t):
+    return {"step": SPEND_JUDGE, "model": obj.get("model"), "usage": obj.get("usage"), "tokens": obj.get("tokens"), "time": t}
+
+
+def _spendstep(line, t):
+    rec = line.rec
+    if rec.step in SPEND:
+        return line, got(rec.judge)
+    if (rec.step in SPEND_USAGE and isinstance(got(rec.usage), dict)) or (rec.step in SPEND_UNREAD and isinstance(got(rec.unread), str)):
+        return line, None
+    if rec.step == "blocked" and isinstance(rec.spent, dict):
+        x = {"time": t, **rec.spent}
+        return x, x.get("judge")
+    return None, None
+
+
 def steps(lines):
     """The view steps (the module's docstring)."""
     out, jt = [], {}
@@ -202,23 +218,25 @@ def steps(lines):
         t = got(rec.time)
         # A review's judge line (reviewlines(), lib/card.sh) is the card's line right before its review line: the judge
         # call is dated by it, as the snapshot dates it (jq/rows.jq), not by the review line, which can fall on the next day.
-        j = jt.pop(rec.card, None)
+        # An unpaired judge line (attempt 1 of a DONE-WHEN review retry, or a pass stopped between writes) is emitted
+        # on its own when it has sec so its cost is not dropped.
+        p = jt.pop(rec.card, None)
+        x, judge = _spendstep(line, t)
+        pair = rec.step == "review" and isinstance(judge, dict) and "sec" in judge
+        if pair and p is not None:
+            t = p[1]
+        if p is not None and not pair and "sec" in p[0]:
+            out.append(_judgestep(p[0], p[1]))
         if rec.step == "judge" and got(rec.of) == "review":
-            jt[rec.card] = t
-        if rec.step in SPEND:
-            x, judge = line, got(rec.judge)
-            if rec.step == "review" and j is not None:
-                t = j
-        elif (rec.step in SPEND_USAGE and isinstance(got(rec.usage), dict)) or (rec.step in SPEND_UNREAD and isinstance(got(rec.unread), str)):
-            x, judge = line, None
-        elif rec.step == "blocked" and isinstance(rec.spent, dict):
-            x = {"time": t, **rec.spent}
-            judge = x.get("judge")
-        else:
+            jt[rec.card] = (line, t)
+        if x is None:
             continue
         out.append(x)
         if isinstance(judge, dict) and "sec" in judge:
-            out.append({"step": SPEND_JUDGE, "model": judge.get("model"), "usage": judge.get("usage"), "tokens": judge.get("tokens"), "time": t})
+            out.append(_judgestep(judge, t))
+    for p in jt.values():
+        if "sec" in p[0]:
+            out.append(_judgestep(p[0], p[1]))
     return out
 
 
