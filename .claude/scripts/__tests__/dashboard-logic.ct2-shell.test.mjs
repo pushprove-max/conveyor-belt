@@ -339,3 +339,23 @@ test('SUBS.selfheals: six views, ?list=docs -> ?view=docs routing, and scoped li
   assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'sample' }).ssot, '2');
   assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'other' }).ssot, 'LIVE');
 });
+
+// Bug it catches (#3766): bare ?rule=, ?group=, and ?list= URLs auto-opened Terminal instead of staying on their view,
+// drawTerminal(null) left stale capability/badge state, and the 30 s periodic refresh helper was missing.
+test('Terminal shell rules: shouldAutoOpenTerm, termCapability, and termRefreshDue', () => {
+  assert.equal(CT.shouldAutoOpenTerm('https://dash.test/index.html'), true);
+  assert.equal(CT.shouldAutoOpenTerm('https://dash.test/index.html?project=sample&repo=sample'), true);
+  for (const q of ['?tab=overview', '?view=push', '?notesOf=1', '?notes=1', '?declined=1', '?rule=dayusd', '?group=automation', '?list=docs', '?list=other', '#panel-cost']) {
+    assert.equal(CT.shouldAutoOpenTerm(`https://dash.test/index.html${q}`), false, `excluded: ${q}`);
+  }
+  assert.deepEqual(plain(CT.termCapability(null)), { valid: false, explicitOff: false, on: false, count: 0 });
+  assert.deepEqual(plain(CT.termCapability({})), { valid: false, explicitOff: false, on: false, count: 0 });
+  assert.deepEqual(plain(CT.termCapability({ mode: 'off', unlocked: true, sessions: [{ id: '1' }] })), { valid: true, explicitOff: true, on: false, count: 0 });
+  assert.deepEqual(plain(CT.termCapability({ mode: 'local', unlocked: false, sessions: [{ id: '1' }] })), { valid: true, explicitOff: false, on: true, count: 0 });
+  assert.deepEqual(plain(CT.termCapability({ mode: 'local', unlocked: true, sessions: [{ id: '1' }, { id: '2' }] })), { valid: true, explicitOff: false, on: true, count: 2 });
+  assert.equal(CT.termRefreshDue(1000, null), true);
+  assert.equal(CT.termRefreshDue(29999, 0), false);
+  assert.equal(CT.termRefreshDue(30000, 0), true);
+  assert.equal(CT.termRefreshDue(59999, 30000), false);
+  assert.equal(CT.termRefreshDue(60000, 30000), true);
+});

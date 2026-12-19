@@ -67,11 +67,12 @@
     host.append(frame);
   }
   function syncTermView() {
-    const isTerm = cur.dest === 'terminal';
+    const isTerm = cur.dest === 'terminal' && termState.on;
+    const waitTerm = CT.termWaiting(termKnown, userMoved, cur.dest, autoOpenTerm);
     if (isTerm) ensureTermFrame();
     app.setHidden(byId('term-view'), !isTerm);
-    app.setHidden(byId('kpi-strip'), isTerm);
-    app.setHidden(byId('workspace'), isTerm);
+    app.setHidden(byId('kpi-strip'), isTerm || waitTerm);
+    app.setHidden(byId('workspace'), isTerm || waitTerm);
   }
   function focusTermFrame() {
     const frame = byId('term-frame');
@@ -172,7 +173,7 @@
   function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
   function go(dest, sub, push = true, auto = false) {
     const d = destOf(dest), was = app.tab;
-    if (!d) return;
+    if (!d || (dest === 'terminal' && !termState.on)) return;
     if (!auto) { userMoved = true; autoOpenTerm = false; }
     cur = { dest, sub: subOf(dest, sub) ? sub : firstSub(dest) };
     write(push);
@@ -216,14 +217,16 @@
     app = given;
     base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, tick: app.tick, params: app.params, panelHref: app.panelHref };
     return {
-      setTab(t, push, set) { base.setTab(t, push, set); if (started && !jumping) sync(); },
+      setTab(t, push, set) { if (started && !jumping) { userMoved = true; autoOpenTerm = false; } base.setTab(t, push, set); if (started && !jumping) sync(); },
       // A view of the destination in view set in the address by a panel (Rules' own bar, its summary tiles and its
       // search) shows that view's panels. A view set before a panel's jump to another tab is left to that jump.
       params(set) {
         base.params(set);
         if (!started || jumping || !set || !Object.prototype.hasOwnProperty.call(set, 'view')) return;
+        if (set.view) { userMoved = true; autoOpenTerm = false; }
         const at = fromAddress();
-        if (at.dest !== cur.dest || at.sub === cur.sub) return;
+        if (at.dest !== cur.dest || at.sub === cur.sub) { if (set.view && at.dest === cur.dest) syncTermView(); return; }
+        userMoved = true; autoOpenTerm = false;
         cur = at;
         apply();
         draw();
@@ -249,7 +252,7 @@
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
-      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
+      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); if (CT.termRefreshDue(Date.now(), termLastAt)) loadTerminalCapability(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -643,7 +646,7 @@
     // No project picker here: it is in view in a row at every width (#pill-scope, parts/ct-top.js).
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     body.append(link('Open Pulse', '/pulse', true));
-    const term = link('Terminal', '/terminal', true); term.dataset.act = 'menu-terminal';
+    const term = item('Terminal', () => { OV.close(false); go('terminal', last.terminal || null); }); term.dataset.act = 'menu-terminal';
     body.append(term);
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
@@ -662,7 +665,7 @@
     if (r) app.setHidden(r, byId('restart').hidden);
   }
   let termState = { on: false, count: 0 };
-  let termLoading = false;
+  let termLoading = false, termKnown = false, termLastAt = null;
   function menuTerminal() {
     const t = byId('menu-pop').querySelector('[data-act="menu-terminal"]');
     if (!t) return;
@@ -856,6 +859,8 @@
   // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).
   function onKey(e) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    const frame = byId('term-frame');
+    if (cur.dest === 'terminal' && frame && (e.target === frame || document.activeElement === frame)) { e.stopPropagation(); return; }
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     // n hides or shows the Action Dock; app.js's own n (a jump to the panel) then does nothing.
     if (e.key === 'n') { e.preventDefault(); showDock(!dock.open); return; }
@@ -904,7 +909,7 @@
       if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'conveyor-term-focus-escape') return;
       DASH_FOCUS.focusQuiet(byId('nav-terminal') || byId('top-nav'));
     });
-    window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); apply(); draw(); });
+    window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); if (cur.dest === 'terminal' && termKnown && !termState.on) cur = { dest: 'live', sub: firstSub('live') }; apply(); draw(); });
   }
   const start0 = DA.start;
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)
@@ -923,35 +928,43 @@
     // A link with a destination's key for its tab (?tab=benchmarks) is put in that destination's own address first,
     // which app.js's start reads (CT.destAddress).
     try {
-      const u = new URL(window.location.href), q = u.searchParams;
-      autoOpenTerm = !(q.has('tab') || q.has('view') || q.has('notesOf') || q.has('notes') || q.has('declined') || q.get('list') === 'docs' || (u.hash && u.hash !== '#'));
+      autoOpenTerm = CT.shouldAutoOpenTerm(window.location.href);
       const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to);
     } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
-  // Terminal tab capability: hidden only when mode is explicitly off; opens by default without explicit ?tab=.
-  function drawTerminal(data) {
-    if (!data || !data.mode) return;
-    const explicitOff = data.mode === 'off', on = !explicitOff;
-    const n = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
-    const wasOn = termState.on;
-    termState = { on, count: n };
-    menuTerminal();
-    drawNav();
-    if (wasOn !== on && app.panels && app.panels.has('lanes')) app.panels.get('lanes').ctx.redraw();
+  function termViewAfterCap(on, explicitOff, wasWaiting) {
     if (on && autoOpenTerm && !userMoved && cur.dest !== 'terminal') {
       autoOpenTerm = false;
       go('terminal', null, false, true);
-    } else if (explicitOff) {
+    } else if (!on) {
       autoOpenTerm = false;
-      const f = byId('term-frame');
-      if (f) f.remove();
+      if (explicitOff) byId('term-frame')?.remove();
       if (cur.dest === 'terminal') go('live', null, false, true);
+      else if (wasWaiting) { syncTermView(); app.arrangeSoon(); }
+    } else if (wasWaiting || (cur.dest === 'terminal' && (!byId('term-frame') || byId('term-view').hidden))) {
+      syncTermView();
+      app.arrangeSoon();
     }
+  }
+  // Terminal tab capability: hidden when mode is off or /api/terms fails before Terminal is open;
+  // a failed refresh after Terminal is open clears the stale badge and keeps the tab accessible.
+  function drawTerminal(data) {
+    const cap = CT.termCapability(data);
+    const { explicitOff, count } = cap;
+    const wasOn = termState.on, wasWaiting = CT.termWaiting(termKnown, userMoved, cur.dest, autoOpenTerm);
+    const on = cap.on || CT.termKeepOpen(cap, wasOn, Boolean(byId('term-frame')));
+    termKnown = true;
+    termState = { on, count };
+    menuTerminal();
+    drawNav();
+    if (wasOn !== on && app.panels?.has('lanes')) app.panels.get('lanes').ctx.redraw();
+    termViewAfterCap(on, explicitOff, wasWaiting);
   }
   function loadTerminalCapability() {
     if (!byId('top-nav') || typeof window.fetch !== 'function' || termLoading) return;
     termLoading = true;
+    termLastAt = Date.now();
     window.fetch('/api/terms')
       .then((res) => (res && res.ok ? res.json() : null))
       .then((data) => drawTerminal(data))

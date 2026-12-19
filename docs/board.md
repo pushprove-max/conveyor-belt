@@ -53,8 +53,9 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 `/terminal` opens interactive shells, Foremen and lane sessions in a page powered by `xterm.js`
 (`@xterm/xterm` 6.0.0). When terminals are enabled (the default `local` mode), **Terminal** appears as the first tab in
-the Board's top strip, before **Live Floor**, and opens by default when you visit the Board without a `?tab=`
-parameter. Switching to **Live Floor**, **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
+the Board's top strip, before **Live Floor**, and opens by default on a bare Board address (without `?tab=`, `?view=`,
+`?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
+**Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
 hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
@@ -67,8 +68,9 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
   host configured.
 - `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
 
-**Terminal** stays hidden only when terminal mode is explicitly `off`, and **Live Floor** then opens by default
-([Standalone terminals](configuration.md#standalone-terminals)).
+**Terminal** stays hidden when terminal mode is `off` or when `/api/terms` fails before you open it, and **Live Floor**
+then opens by default ([Standalone terminals](configuration.md#standalone-terminals)). A failed status refresh after
+you open **Terminal** clears the running count and keeps the tab visible without moving you off it.
 
 ### Terminal policy
 
@@ -828,7 +830,7 @@ The top strip shows **Terminal** first (when terminals are enabled), followed by
 Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
 Board shortcuts. A badge on a destination counts what to look at there:
 
-- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window.
+- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window and at most every 30 seconds while visible.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
@@ -883,7 +885,7 @@ On the right of the strip:
 
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
-**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**, along with a **Terminal** pop-out link when terminals are enabled.
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**, along with a **Terminal** button that switches to the in-Board **Terminal** tab when terminals are enabled.
 On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
