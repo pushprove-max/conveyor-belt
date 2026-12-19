@@ -33,7 +33,8 @@ _TERM_HOST_TMUX_MISSING = (
 TERM_HOST_SESSIONS_LOCK = threading.Lock()
 _TERM_HOST_PROBE_LOCK = threading.Lock()
 _TERM_HOST_SOCK_CACHE = {}       # target -> validated remote_sock
-_TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic)
+_TERM_HOST_PROBE_ONLY = object()  # marker: back off pane_dead probe only (host/list still reachable)
+_TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic, Refused | None | _TERM_HOST_PROBE_ONLY)
 # Interactive user-facing attachCommand keeps ControlMaster=no and ControlPath=none (so ssh_mux_clear() and
 # polling never touch it) while omitting BatchMode=yes (allow prompts/2FA) and EscapeChar=none (allow ~.).
 TERM_SSH_ATTACH_OPTS = (
@@ -403,38 +404,99 @@ def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None):
     return sessions
 
 
-def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False):
-    """List active tmux sessions on the remote conveyor-term socket, prefixing exposed ids with host-."""
-    g = globals()
-    refuse = g['_term_refuse']
-    if remote_sock is None:
-        try:
-            remote_sock = term_host_socket_path(target)
-        except g['Refused'] as e:
-            if not require_service and e.code == 503 and getattr(e, 'reason', None) == 'service-unavailable':
-                return []
-            raise
-    def _handle_rc(run):
-        if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
-            return []
-        if _term_host_tmux_absent(run.stderr):
-            if not require_service:
-                return []
-            raise refuse(f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
-                         503, 'service-unavailable')
-        print(f'dashboard: term_host_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
-        _term_host_check_rc(run, None, target, f'could not list remote terminal sessions on {target}')
+def _term_host_list_probe_state(target, remote_sock, require_service):
+    """Return (skip, active_sock) for term_host_list_sessions; raises stored Refused during backoff."""
+    if remote_sock is not None:
+        return False, remote_sock
+    with _TERM_HOST_PROBE_LOCK:
+        if not require_service:
+            backoff = _TERM_HOST_PROBE_BACKOFF.get(target)
+            if backoff is not None and backoff[2] is not _TERM_HOST_PROBE_ONLY and time.monotonic() < backoff[1]:
+                if backoff[2] is not None:
+                    raise backoff[2]
+                return True, None
+        return False, _TERM_HOST_SOCK_CACHE.get(target)
 
-    run = term_tmux_host_run(target, remote_sock, ['list-sessions', '-F', g['TERM_TMUX_LIST_FMT']])
+
+def _term_host_list_run(target, active_sock, tmux_args):
+    """Run a list-sessions/list-panes command (cold combined probe+tmux when active_sock is None)."""
+    try:
+        if active_sock is None:
+            argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), tty=False)
+            return _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term sessions')
+        return term_tmux_host_run(target, active_sock, tmux_args)
+    except globals()['Refused'] as e:
+        _term_host_probe_fail(target, error=e)
+        raise
+
+
+def _term_host_list_error(res, target, sock, *, require_service, from_cold=False):
+    """Handle a non-zero remote list-sessions or list-panes exit, updating cache/backoff."""
+    g = globals()
+    if res.returncode == 1 and 'no sessions' in (res.stderr or '').lower():
+        new_sock = _term_host_split_probe_stdout(res.stdout)[0] if from_cold else None
+        with _TERM_HOST_PROBE_LOCK:
+            if new_sock is not None:
+                _TERM_HOST_SOCK_CACHE[target] = new_sock
+            _TERM_HOST_PROBE_BACKOFF.pop(target, None)
+        return []
+    bad_sock = sock if sock and _term_host_sock_absent(res.stderr) else None
+    if _term_host_tmux_absent(res.stderr):
+        _term_host_probe_fail(target, invalidate_sock=bad_sock)
+        if not require_service:
+            return []
+        raise g['_term_refuse'](
+            f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
+            503, 'service-unavailable',
+        )
+    print(f'dashboard: term_host_list_sessions failed: {(res.stderr or "").strip()}', file=sys.stderr, flush=True)
+    try:
+        _term_host_check_rc(res, None, target, f'could not list remote terminal sessions on {target}')
+    except g['Refused'] as e:
+        _term_host_probe_fail(target, invalidate_sock=bad_sock, error=e)
+        raise
+
+
+def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False):
+    """List active tmux sessions on the remote conveyor-term socket, prefixing exposed ids with host-.
+    Reuses _TERM_HOST_SOCK_CACHE (single combined probe+list when cold) and updates/honors
+    _TERM_HOST_PROBE_BACKOFF on failures when polling (remote_sock is None and not require_service)."""
+    g = globals()
+    skip, active_sock = _term_host_list_probe_state(target, remote_sock, require_service)
+    if skip:
+        return []
+    cold = active_sock is None
+    run = _term_host_list_run(target, active_sock, ['list-sessions', '-F', g['TERM_TMUX_LIST_FMT']])
     if run.returncode != 0:
-        return _handle_rc(run)
-    sessions = _term_parse_host_sessions(run.stdout, host, target=target, remote_sock=remote_sock)
-    return g['_term_reconcile_dead_sessions'](
+        return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
+    list_out = run.stdout
+    if cold:
+        new_sock, list_out = _term_host_split_probe_stdout(run.stdout)
+        if new_sock is None:
+            err = g['_term_refuse'](f'remote conveyor-term socket path on {target} is invalid', 502, 'tmux-failed')
+            _term_host_probe_fail(target, error=err)
+            raise err
+        active_sock = new_sock
+        with _TERM_HOST_PROBE_LOCK:
+            _TERM_HOST_SOCK_CACHE[target] = new_sock
+    sessions = _term_parse_host_sessions(list_out, host, target=target, remote_sock=active_sock)
+    hit_error = False
+
+    def _on_reconcile_error(res):
+        nonlocal hit_error
+        hit_error = True
+        return _term_host_list_error(res, target, active_sock, require_service=require_service)
+
+    result = g['_term_reconcile_dead_sessions'](
         sessions,
-        lambda *a: term_tmux_host_run(target, remote_sock, list(a)),
+        lambda *a: _term_host_list_run(target, active_sock, list(a)),
         id_prefix=TERM_HOST_SESSION_PREFIX,
-        on_error=_handle_rc,
+        on_error=_on_reconcile_error,
     )
+    if not hit_error:
+        with _TERM_HOST_PROBE_LOCK:
+            _TERM_HOST_PROBE_BACKOFF.pop(target, None)
+    return result
 
 
 def term_host_status_sessions():
@@ -588,15 +650,15 @@ def _term_host_pane_dead_probe_script(raw_sid, fmt):
     return _term_host_sock_tmux_script(['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt])
 
 
-def _term_host_probe_fail(target, *, invalidate_sock=None):
+def _term_host_probe_fail(target, *, invalidate_sock=None, error=None):
     now = time.monotonic()
     with _TERM_HOST_PROBE_LOCK:
         if invalidate_sock is not None and _TERM_HOST_SOCK_CACHE.get(target) == invalidate_sock:
             _TERM_HOST_SOCK_CACHE.pop(target, None)
-        fails, _ = _TERM_HOST_PROBE_BACKOFF.get(target, (0, 0.0))
-        fails += 1
+        prev = _TERM_HOST_PROBE_BACKOFF.get(target)
+        fails = (prev[0] if prev is not None else 0) + 1
         delay = min(TERM_HOST_PROBE_BACKOFF_BASE * (1 << min(fails - 1, 10)), TERM_HOST_PROBE_BACKOFF_MAX)
-        _TERM_HOST_PROBE_BACKOFF[target] = (fails, now + delay)
+        _TERM_HOST_PROBE_BACKOFF[target] = (fails, now + delay, error)
 
 
 def _term_host_parse_probe_output(stdout, cached_sock):
@@ -611,6 +673,20 @@ def _term_host_parse_probe_output(stdout, cached_sock):
     if parsed is None:
         return None, None
     return parsed, sock_line
+
+
+def _term_host_probe_record_error(run, session_id, target, cached_sock):
+    """Classify a non-zero pane_dead probe exit and record cache invalidation and backoff."""
+    bad_sock = cached_sock if (cached_sock is not None and _term_host_sock_absent(run.stderr)) else None
+    try:
+        _term_host_check_rc(run, session_id, target, f'could not probe remote terminal session on {target}')
+    except globals()['Refused'] as e:
+        if e.reason == 'service-unavailable':
+            _term_host_probe_fail(target, invalidate_sock=bad_sock)
+        elif e.reason == 'not-found':
+            _term_host_probe_fail(target, invalidate_sock=bad_sock, error=_TERM_HOST_PROBE_ONLY)
+        else:
+            _term_host_probe_fail(target, invalidate_sock=bad_sock, error=e)
 
 
 def term_host_pane_dead_status(session_id):
@@ -641,16 +717,15 @@ def term_host_pane_dead_status(session_id):
         else:
             argv = term_ssh_argv(target, _term_host_pane_dead_probe_script(raw_sid, fmt), tty=False)
             run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term pane_dead probe')
-    except g['Refused']:
-        _term_host_probe_fail(target)
+    except g['Refused'] as e:
+        _term_host_probe_fail(target, error=e)
         return None
     if run.returncode != 0:
-        bad_sock = cached_sock if (cached_sock is not None and _term_host_sock_absent(run.stderr)) else None
-        _term_host_probe_fail(target, invalidate_sock=bad_sock)
+        _term_host_probe_record_error(run, session_id, target, cached_sock)
         return None
     parsed, new_sock = _term_host_parse_probe_output(run.stdout, cached_sock)
     if parsed is None:
-        _term_host_probe_fail(target)
+        _term_host_probe_fail(target, error=_TERM_HOST_PROBE_ONLY)
         return None
     with _TERM_HOST_PROBE_LOCK:
         if new_sock is not None:
