@@ -89,6 +89,12 @@ def preset_ok(v):
     return False
 
 
+def body_ok(x):
+    """Whether x is a multiline text body: non-blank printable lines, up to TEST_ISSUE_BODY chars."""
+    return (1 <= len(x.strip()) and len(x) <= globals()['TEST_ISSUE_BODY']
+            and all(line.isprintable() for line in x.split('\n')))
+
+
 def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
@@ -182,14 +188,15 @@ def control_ok(body):
         return globals()['ISSUE'].fullmatch(v[0]) is not None and (
             v[1:] in (['--fresh'], ['--no-decision']) or
             n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
-    if a in ('comment-retry', 'decide') and n == 2:
-        key = globals()['ISSUE' if a == 'comment-retry' else 'BELTCARD']
+    if a == 'comment-retry' and n == 2:
+        return globals()['ISSUE'].fullmatch(v[0]) is not None and body_ok(v[1])
+    if a == 'decide' and n == 2:
         # A bare number selects an option and must carry the question's --asked time.
-        return (key.fullmatch(v[0]) is not None and globals()['said_ok'](v[1], 500)
-                and (a != 'decide' or not re.fullmatch('[0-9]+', v[1])))
+        return (globals()['BELTCARD'].fullmatch(v[0]) is not None and globals()['said_ok'](v[1], 500)
+                and not re.fullmatch('[0-9]+', v[1]))
     if a in ('shut', 'skip-tests'):
         return n > 0 and globals()['BELTCARD'].fullmatch(v[0]) is not None and (
-            n == 1 if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
+            (n == 1 or (n == 2 and v[1] == '--done')) if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
     if a == 'undo-auto':
         return n == 1 and re.fullmatch(r'[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+', v[0]) is not None
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
@@ -336,8 +343,8 @@ def control_ok(body):
         return n in (1, 2) and MODEL.fullmatch(v[0]) is not None and (n == 1 or v[1] in EFFORTS)
     if a == 'test-issue':  # File an issue about a test file, or one about each of a list: the file, the title, then the body the owner read and edited
         return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
-            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
-            and all(line.isprintable() for line in b.split('\n')) for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
+            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and body_ok(b)
+            for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id

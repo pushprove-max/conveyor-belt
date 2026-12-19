@@ -186,7 +186,7 @@
       else button('Enable nightly', 'rules', ['nightly=on'], 'rec-btn btn-ok');
     } else if (kind === 'onMain') {
       head.append(ctx.chip('ALREADY ON MAIN', 'ok'), ctx.cardLink(x), fill(h('span'), x.title || x.card));
-      button('Shut card', 'shut', [x.card], 'rec-btn btn-ok');
+      button('Shut card', 'shut', x.part ? [x.card, '--done'] : [x.card], 'rec-btn btn-ok');
       if (triage) standingControls(x, ctx, sent, form, fill);
     } else if (kind === 'heldCards') {
       heldCardControls(x, h, head, fill, button);
