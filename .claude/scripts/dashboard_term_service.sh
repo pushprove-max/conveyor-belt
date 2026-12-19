@@ -269,44 +269,78 @@ term_probe_no_start() {
   return 1
 }
 
-# term_probe_window_size [tmux_bin] -- returns 0 iff tmux accepts window-size latest.
-term_probe_window_size() {
-  local bin=${1:-} base probe_dir sock rc=0
+# term_tmux_version_at_least <tmux_bin> <major> <minor> -- returns 0 iff tmux -V reports major.minor or newer.
+term_tmux_version_at_least() {
+  local bin=${1:-} req_maj=${2:-} req_min=${3:-} out='' got_maj got_min
+  [ -n "$bin" ] && [ -n "$req_maj" ] && [ -n "$req_min" ] || return 1
+  out=$(LC_ALL=C "$bin" -V 2>/dev/null) || return 1
+  [[ $out =~ ([0-9]+)\.([0-9]+) ]] || return 1
+  got_maj=${BASH_REMATCH[1]}
+  got_min=${BASH_REMATCH[2]}
+  (( 10#$got_maj > 10#$req_maj || (10#$got_maj == 10#$req_maj && 10#$got_min >= 10#$req_min) ))
+}
+
+# term_probe_option <tmux_bin> <scope> <option> <value> -- returns 0 iff tmux accepts the set-option directive.
+term_probe_option() {
+  local bin=${1:-} scope=${2:-} opt=${3:-} val=${4:-} base probe_dir sock rc=0
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   base=$(term_strip_slashes "${TMPDIR:-/tmp}")
   if [ -z "$base" ] || [ ! -d "$base" ] || [ "${#base}" -gt 85 ]; then base=/tmp; fi
   probe_dir=$(umask 077 && mktemp -d "$base/ct-p.XXXXXX") || return 1
   sock=$probe_dir/s
-  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f /dev/null start-server \; set-option -gw window-size latest >/dev/null 2>&1 || rc=$?
+  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f /dev/null start-server \; set-option "$scope" "$opt" "$val" >/dev/null 2>&1 || rc=$?
   LC_ALL=C env -u TMUX "$bin" -N -S "$sock" kill-server >/dev/null 2>&1 || true
   rm -rf "$probe_dir"
   return "$rc"
 }
 
+# term_probe_window_size [tmux_bin] -- returns 0 iff tmux accepts window-size latest.
+term_probe_window_size() {
+  term_probe_option "${1:-}" -gw window-size latest
+}
+
 # term_render_config [tmux_bin] -- prints the managed tmux configuration for conveyor-term.
 term_render_config() {
-  local bin=${1:-} default_term
+  local bin=${1:-} default_term tf=RGB:usstyle
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   default_term=$(term_default_terminal)
   cat <<EOF
 # Managed by Conveyor standalone terminal service ($TERM_SERVICE_NAME)
+# Service invariants: keep exit-empty off and exit-unattached off so sessions survive disconnects.
 set-option -s exit-empty off
 set-option -s exit-unattached off
 set-option -gw remain-on-exit on
-set-option -g status off
+set-option -g status on
 set-option -g mouse on
 set-option -g history-limit 10000
 set-option -s escape-time 10
+set-option -s focus-events on
 # Allow plain app-originated OSC 52 writes inside panes; ct-term.js ignores browser clipboard ? queries.
 # Tradeoff: tmux's 'on' answers ? locally from tmux's own top paste buffer ('external' drops plain OSC 52 writes).
 set-option -s set-clipboard on
-set-option -g prefix None
-unbind-key C-b
 set-option -g default-terminal "$default_term"
 EOF
-  if term_probe_window_size "$bin"; then
+  if term_probe_option "$bin" -gw window-size latest; then
     printf 'set-option -gw window-size latest\n'
   fi
+  if term_probe_option "$bin" -s extended-keys on; then
+    printf 'set-option -s extended-keys on\n'
+  fi
+  if term_probe_option "$bin" -gw allow-passthrough on; then
+    printf 'set-option -gw allow-passthrough on\n'
+  fi
+  # tmux accepts unknown terminal-features names without error, so gate hyperlinks on tmux 3.4+.
+  if term_tmux_version_at_least "$bin" 3 4; then
+    tf=RGB:hyperlinks:usstyle
+  fi
+  if term_probe_option "$bin" -as terminal-features "xterm*:$tf"; then
+    printf "set-option -as terminal-features 'xterm*:%s'\n" "$tf"
+    printf "set-option -as terminal-features 'tmux*:%s'\n" "$tf"
+  fi
+  cat <<'EOF'
+# Load user overrides after managed defaults; keep exit-empty off and exit-unattached off in ~/.tmux.conf.
+source-file -q ~/.tmux.conf
+EOF
 }
 
 # term_write_config [config_path] [tmux_bin] -- atomically writes the managed 0600 tmux config.

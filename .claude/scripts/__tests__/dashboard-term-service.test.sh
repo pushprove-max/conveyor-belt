@@ -42,13 +42,20 @@ check_lacks() {
   ! grep -qE -- "$2" <<<"$1" || fail "$3: unexpected match '$2'"
 }
 
-# Helper: writes a stub tmux binary supporting -N and configurable window-size/no-start behaviour.
+# Helper: writes a stub tmux binary supporting -N, -V, and configurable option-probe/no-start behaviour.
 make_tmux_stub() {
   local dest=$1 mode=${2:-ok} log=${3:-}
   cat > "$dest" <<EOF
 #!/usr/bin/env bash
 if [ -n "$log" ]; then
   { printf 'TMUX=%s\n' "\${TMUX-<unset>}"; printf '%s\n' "\$@"; } > "$log"
+fi
+if [ "\${1:-}" = -V ]; then
+  case "$mode" in
+    tmux32) printf 'tmux 3.2a\n' ;;
+    *) printf 'tmux 3.6\n' ;;
+  esac
+  exit 0
 fi
 case "$mode" in
   no-n)
@@ -61,6 +68,20 @@ case "$mode" in
     for a in "\$@"; do
       if [ "\$a" = "window-size" ]; then
         printf 'unknown option: window-size\n' >&2
+        exit 1
+      fi
+    done ;;
+  tmux32)
+    for a in "\$@"; do
+      if [ "\$a" = "allow-passthrough" ]; then
+        printf 'invalid option: allow-passthrough\n' >&2
+        exit 1
+      fi
+    done ;;
+  no-extkeys)
+    for a in "\$@"; do
+      if [ "\$a" = "extended-keys" ]; then
+        printf 'invalid option: extended-keys\n' >&2
         exit 1
       fi
     done ;;
@@ -299,38 +320,48 @@ EOF
 }
 
 # Case 4 (D1, D3): Generated config options, terminfo fallback, and capability probes.
-# Bug it catches: missing required tmux config directives, broken tmux-256color -> screen-256color fallback,
+# Bug it catches: stripped tmux prefix/status/focus/extended-keys/passthrough/terminal-features/user-config directives,
+# emitting tmux 3.3+/3.4+ options on tmux 3.2, broken tmux-256color -> screen-256color fallback,
 # failing to gate out old tmux without -N, or failing to omit window-size latest when unsupported.
 case_config_terminfo_and_probes() {
-  local d=$T/cfg cfg_ok cfg_fb cfg_nows err='' rc=0
-  mkdir -p "$d/bin-ok" "$d/bin-fb" "$d/bin-nows" "$d/bin-non" "$d/bin-badn" "$d/out"
+  local d=$T/cfg cfg_ok cfg_fb cfg_nows cfg_32 cfg_noek err='' rc=0
+  mkdir -p "$d/bin-ok" "$d/bin-fb" "$d/bin-nows" "$d/bin-32" "$d/bin-noek" "$d/bin-non" "$d/bin-badn" "$d/out"
   make_tmux_stub "$d/bin-ok/tmux" ok
   make_infocmp_stub "$d/bin-ok/infocmp" 0
   make_tmux_stub "$d/bin-fb/tmux" ok
   make_infocmp_stub "$d/bin-fb/infocmp" 1
   make_tmux_stub "$d/bin-nows/tmux" no-ws
   make_infocmp_stub "$d/bin-nows/infocmp" 0
+  make_tmux_stub "$d/bin-32/tmux" tmux32
+  make_infocmp_stub "$d/bin-32/infocmp" 0
+  make_tmux_stub "$d/bin-noek/tmux" no-extkeys
+  make_infocmp_stub "$d/bin-noek/infocmp" 0
   make_tmux_stub "$d/bin-non/tmux" no-n
   make_tmux_stub "$d/bin-badn/tmux" bad-n
 
-  # 4a: Full config when terminfo and window-size latest are supported.
+  # 4a: Full config when terminfo and tmux 3.6 features are supported.
   CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" CONVEYOR_TERM_CONFIG="$d/out/ok.conf" PATH="$d/bin-ok:$PATH" \
     bash "$SCRIPT" write-config || { fail "write-config ok failed"; return; }
   cfg_ok=$(<"$d/out/ok.conf")
   check_has "$cfg_ok" 'set-option -s exit-empty off' "config exit-empty off"
   check_has "$cfg_ok" 'set-option -s exit-unattached off' "config exit-unattached off"
   check_has "$cfg_ok" 'set-option -gw remain-on-exit on' "config remain-on-exit on"
-  check_has "$cfg_ok" 'set-option -g status off' "config status off"
+  check_has "$cfg_ok" 'set-option -g status on' "config status on"
   check_has "$cfg_ok" 'set-option -g mouse on' "config mouse on"
   check_has "$cfg_ok" 'set-option -g history-limit 10000' "config history-limit 10000"
   check_has "$cfg_ok" 'set-option -s escape-time 10' "config escape-time 10"
+  check_has "$cfg_ok" 'set-option -s focus-events on' "config focus-events on"
   # set-clipboard on lets plain app-originated OSC 52 writes work; ct-term.js ignores browser ? queries,
   # while tmux answers ? locally from its own top paste buffer.
   check_has "$cfg_ok" 'set-option -s set-clipboard on' "config set-clipboard on"
-  check_has "$cfg_ok" 'set-option -g prefix None' "config prefix None"
-  check_has "$cfg_ok" 'unbind-key C-b' "config unbind-key C-b"
+  check_lacks "$cfg_ok" 'prefix None|unbind-key C-b' "config preserves default tmux prefix"
   check_has "$cfg_ok" 'set-option -g default-terminal "tmux-256color"' "config default-terminal tmux-256color"
   check_has "$cfg_ok" 'set-option -gw window-size latest' "config window-size latest when probed"
+  check_has "$cfg_ok" 'set-option -s extended-keys on' "config extended-keys on when probed"
+  check_has "$cfg_ok" 'set-option -gw allow-passthrough on' "config allow-passthrough on when probed"
+  check_has "$cfg_ok" "set-option -as terminal-features 'xterm*:RGB:hyperlinks:usstyle'" "config xterm terminal-features"
+  check_has "$cfg_ok" "set-option -as terminal-features 'tmux*:RGB:hyperlinks:usstyle'" "config tmux terminal-features"
+  check_eq "$(tail -n 1 "$d/out/ok.conf")" 'source-file -q ~/.tmux.conf' "config sources ~/.tmux.conf last"
 
   local st
   st=$(term_stat_uid_mode "$d/out/ok.conf") || st=''
@@ -344,6 +375,17 @@ case_config_terminfo_and_probes() {
   # 4c: window-size latest omitted when tmux probe fails.
   cfg_nows=$(CONVEYOR_TERM_TMUX_BIN="$d/bin-nows/tmux" PATH="$d/bin-nows:$PATH" bash "$SCRIPT" render-config)
   check_lacks "$cfg_nows" 'window-size latest' "window-size latest omitted when probe fails"
+
+  # 4c2: tmux 3.2 omits allow-passthrough and hyperlinks while keeping RGB:usstyle and extended-keys.
+  cfg_32=$(CONVEYOR_TERM_TMUX_BIN="$d/bin-32/tmux" PATH="$d/bin-32:$PATH" bash "$SCRIPT" render-config)
+  check_lacks "$cfg_32" 'allow-passthrough|hyperlinks' "tmux 3.2 omits allow-passthrough and hyperlinks"
+  check_has "$cfg_32" "set-option -as terminal-features 'xterm*:RGB:usstyle'" "tmux 3.2 keeps xterm RGB:usstyle"
+  check_has "$cfg_32" "set-option -as terminal-features 'tmux*:RGB:usstyle'" "tmux 3.2 keeps tmux RGB:usstyle"
+  check_has "$cfg_32" 'set-option -s extended-keys on' "tmux 3.2 keeps extended-keys on"
+
+  # 4c3: extended-keys omitted when tmux probe rejects it.
+  cfg_noek=$(CONVEYOR_TERM_TMUX_BIN="$d/bin-noek/tmux" PATH="$d/bin-noek:$PATH" bash "$SCRIPT" render-config)
+  check_lacks "$cfg_noek" 'extended-keys' "extended-keys omitted when probe fails"
 
   # 4d: Old tmux lacking -N is refused by probe.
   rc=0
@@ -408,9 +450,11 @@ case_real_tmux_lifecycle() {
   local real_tmux
   real_tmux=$(command -v tmux 2>/dev/null) || return 0
   local d=$T/real sock err='' rc=0
-  mkdir -p "$d/sockdir" "$d/cfg"
+  mkdir -p "$d/sockdir" "$d/cfg" "$d/home"
   chmod 700 "$d/sockdir"
   sock=$d/sockdir/tmux.sock
+  # Verify ~/.tmux.conf overrides load after managed defaults without touching the host's ~/.tmux.conf.
+  printf 'set-option -g base-index 1\n' > "$d/home/.tmux.conf"
 
   # 6a: Probe succeeds on real tmux.
   CONVEYOR_TERM_TMUX_BIN="$real_tmux" bash "$SCRIPT" probe >/dev/null \
@@ -435,7 +479,7 @@ case_real_tmux_lifecycle() {
     || fail "real tmux server was auto-spawned on stale socket"
 
   # 6d: Foreground term_run starts real tmux -D cleanly on top of stale socket and loads all required options.
-  CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" \
+  HOME="$d/home" CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" \
     CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     bash "$SCRIPT" run </dev/null >"$d/run.out" 2>"$d/run.err" &
   REAL_TMUX_PID=$!
@@ -443,19 +487,33 @@ case_real_tmux_lifecycle() {
   WAIT_CEILING=15 wait_until "term_socket_active '$sock' '$real_tmux'" "cat '$d/run.err'" \
     || { fail "real tmux foreground server did not become active"; return; }
 
-  local opts_s opts_g srv_pid inode_before inode_after
+  local opts_s opts_g opts_w srv_pid inode_before inode_after
   opts_s=$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     bash -c '. "$1"; term_tmux show-options -s' _ "$SCRIPT")
   opts_g=$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     bash -c '. "$1"; term_tmux show-options -g' _ "$SCRIPT")
+  opts_w=$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    bash -c '. "$1"; term_tmux show-options -gw' _ "$SCRIPT")
   check_has "$opts_s" 'exit-empty off' "live tmux exit-empty off"
   check_has "$opts_s" 'exit-unattached off' "live tmux exit-unattached off"
   check_has "$opts_s" 'escape-time 10' "live tmux escape-time 10"
+  check_has "$opts_s" 'focus-events on' "live tmux focus-events on"
   check_has "$opts_s" 'set-clipboard on' "live tmux set-clipboard on"
-  check_has "$opts_g" 'status off' "live tmux status off"
+  check_has "$opts_s" 'extended-keys on' "live tmux extended-keys on"
+  check_has "$opts_s" 'xterm*:RGB:' "live tmux xterm RGB terminal-features"
+  check_has "$opts_s" 'tmux*:RGB:' "live tmux tmux RGB terminal-features"
+  check_has "$opts_s" ':usstyle' "live tmux usstyle terminal-features"
+  if term_tmux_version_at_least "$real_tmux" 3 4; then
+    check_has "$opts_s" ':hyperlinks:' "live tmux hyperlinks terminal-features"
+  fi
+  if term_tmux_version_at_least "$real_tmux" 3 3; then
+    check_has "$opts_w" 'allow-passthrough on' "live tmux allow-passthrough on"
+  fi
+  check_has "$opts_g" 'status on' "live tmux status on"
   check_has "$opts_g" 'mouse on' "live tmux mouse on"
   check_has "$opts_g" 'history-limit 10000' "live tmux history-limit 10000"
-  check_has "$opts_g" 'prefix None' "live tmux prefix None"
+  check_has "$opts_g" 'prefix C-b' "live tmux default prefix C-b"
+  check_has "$opts_g" 'base-index 1' "live tmux loaded ~/.tmux.conf override"
   check_eq "$(<"$d/run.err")" "" "real tmux -D loaded config with zero stderr"
 
   # 6e: Active socket is never unlinked when a second term_run is attempted.
@@ -484,7 +542,7 @@ case_term_ensure_server() {
   local real_tmux
   real_tmux=$(command -v tmux 2>/dev/null) || return 0
   local d=$T/ensure sock_dir sock cfg st srv_pid inode_before inode_after rc=0 err=''
-  mkdir -p "$d/bin" "$d/cfg" "$d/target"
+  mkdir -p "$d/bin" "$d/cfg" "$d/target" "$d/home"
   # Force the direct detached tmux path so this case never depends on or creates units in the host's user bus.
   printf '#!/usr/bin/env bash\nexit 1\n' > "$d/bin/systemctl"
   printf '#!/usr/bin/env bash\necho "unexpected systemd-run call in direct-start test" >&2\nexit 1\n' > "$d/bin/systemd-run"
@@ -495,7 +553,7 @@ case_term_ensure_server() {
   ENSURE_TMUX_SOCK=$sock
 
   # 7a: Missing socket dir + absent server -> ensure creates 0700 dir, 0600 config, and starts detached tmux.
-  CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+  HOME="$d/home" CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     PATH="$d/bin:$PATH" bash "$SCRIPT" ensure || { fail "ensure failed to start detached tmux server"; return; }
   st=$(term_stat_uid_mode "$sock_dir") || st=''
   check_eq "${st##* }" "700" "ensure creates socket dir with mode 0700"

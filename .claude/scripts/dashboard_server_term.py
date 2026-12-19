@@ -463,7 +463,7 @@ def _term_ws_check_session(handler, user, target, session_id):
     if chk.returncode == 0:
         return True, None
     if g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_ABSENT']):
-        status, reason, msg = 503, 'service-unavailable', 'conveyor-term service is not running: run /conveyor-belt:setup'
+        status, reason, msg = 503, 'service-unavailable', 'conveyor-term service is not running (auto-starts on session create, or run dashboard_term_service.sh ensure)'
     elif g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_NOT_FOUND']):
         status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
     else:

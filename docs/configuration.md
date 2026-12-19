@@ -1796,6 +1796,11 @@ sessions survive Board restarts.
   Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS.
 - The service requires `tmux` 3.2 or newer (with `-D` and `-N` support) and `wsproto` and `h11` in the Board's
   virtualenv.
+- The generated tmux config keeps the default prefix (`C-b`), shows the status bar (`status on`), and turns on
+  `mouse on`, `focus-events on` and `set-clipboard on`. It probes the installed `tmux` before adding
+  `window-size latest`, `extended-keys on`, `allow-passthrough on` and `terminal-features` entries for `RGB`,
+  `usstyle` and (on `tmux` 3.4 or newer) `hyperlinks`. At the end, `source-file -q ~/.tmux.conf` loads your own
+  overrides; keep `exit-empty off` and `exit-unattached off` there so sessions survive disconnects.
 
 ### Build-host SSH launcher
 
