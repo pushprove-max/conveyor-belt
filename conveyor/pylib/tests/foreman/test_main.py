@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751), and ask planissues --mockup (AskPlanMockup,
-issue 2771), launch's MCP flags (McpConfig, issue 3133), and the subagents' model (SubagentModel, issue 3134). The Foreman read all of procedures.md (12.7K
+"""pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751), _pinned/_launch_ok (issue 3771),
+launch's MCP flags (McpConfig, issue 3133), and the subagents' model (SubagentModel, issue 3134). AskPlanMockup and
+AskReleaseSkip live in test_main_ask.py. The Foreman read all of procedures.md (12.7K
 characters) at each step that needed one section of it, and each read stayed in its context. Each case calls
 main.procedures on the plugin's own procedures.md, with stdout and stderr caught, and puts them back. Run by
 conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
@@ -152,74 +153,6 @@ class Procedures(unittest.TestCase):
         rc, out, err = self.run_it("filing", "an issue")
         self.assertEqual((rc, out), (2, ""))
         self.assertIn('usage: foreman.sh procedures ["<section>"]', err)
-
-
-class AskPlanMockup(unittest.TestCase):
-    """foreman.sh ask <project> planissues <plan> --mockup <file> (issue 2771): the mockup is a file of the Foreman's
-    machine, so the ask sends it on stdin (ASK_IN) and the command reads `-`, as `ask <project> mockup` does. Bug it
-    catches: the path was passed on to a project run over ssh, where the file is not, and the filing was refused."""
-
-    def ask(self, *rest):
-        calls, err = [], io.StringIO()
-        with mock.patch.object(common, "mine", return_value=[("alpha", "/main")]), \
-                mock.patch.object(main.common_filing, "ask", side_effect=lambda *a, **k: calls.append((a, k)) or (0, "")), \
-                mock.patch("sys.stderr", err):
-            rc = main.ask_cmd(["alpha", *rest])
-        return rc, calls, err.getvalue()
-
-    def test_local_mockup_goes_on_stdin(self):
-        rc, calls, _ = self.ask("planissues", "plan.md", "--mockup", PROC, "One", "body")
-        self.assertEqual((rc, calls), (0, [(("alpha", "/main", "planissues", "plan.md", "--mockup", "-", "One", "body"),
-                                            {"envs": {"ASK_IN": PROC}})]), "ask planissues --mockup <a local file>")
-
-    def test_missing_mockup_files_nothing(self):
-        # Bug it catches: a mockup path the Foreman's machine cannot read was sent on, so the refusal came from the
-        # build machine with no word of whose machine lacks it.
-        gone = PROC + ".none.html"  # beside procedures.md in the plugin, never there
-        rc, calls, err = self.ask("planissues", "plan.md", "--mockup", gone, "One", "body")
-        self.assertEqual((rc, calls), (1, []), f"ask planissues --mockup {gone}")
-        self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
-
-
-class AskReleaseSkip(unittest.TestCase):
-    """foreman.sh ask <project> release-run skip ... (self-heals he52cc4a0b527): release-run skip waits until the
-    detached release finishes, so ask_cmd must run it with no ask time limit rather than the 45-second default."""
-
-    def test_release_skip_has_no_ask_limit(self):
-        # Bug it catches (E1): ask_cmd routed `release-run skip` through common_filing.ask with default ASK_LIMIT 45,
-        # stopping a slow release at 45 s (exit 124) instead of waiting for the tag address or refusal.
-        seen = []
-
-        def fake_limited(argv, limit=None, merge=False, env=None, err=None, infile=None, inherit=False):
-            seen.append((argv, limit, err, inherit))
-            return 0, ""
-
-        with mock.patch.object(common, "mine", return_value=[("alpha", "/main")]), \
-                mock.patch.object(common, "host_ssh", return_value=""), \
-                mock.patch.object(common, "_limited", side_effect=fake_limited), \
-                mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("ASK_LIMIT", None)
-            os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
-            rc = main.ask_cmd(["alpha", "release-run", "skip", "1.2.3", "--by", "owner"])
-            self.assertEqual(rc, 0)
-            self.assertEqual(len(seen), 1)
-            argv, limit, err, inherit = seen[0]
-            self.assertIsNone(limit, f"release-run skip got ask limit {limit!r}")
-            self.assertIs(err, common.INHERIT)
-            self.assertTrue(inherit)
-            self.assertIn("release-run skip 1.2.3 --by owner", argv[-1])
-
-            # An ASK_LIMIT in the environment still does not cut off release-run skip.
-            seen.clear()
-            os.environ["ASK_LIMIT"] = "45"
-            rc = main.ask_cmd(["alpha", "release-run", "skip", "1.2.3", "--by", "owner"])
-            self.assertEqual((rc, seen[0][1]), (0, None))
-
-            # Another non-filing ask still keeps the default 45-second limit.
-            seen.clear()
-            os.environ.pop("ASK_LIMIT", None)
-            rc = main.ask_cmd(["alpha", "health"])
-            self.assertEqual((rc, seen[0][1]), (0, 45))
 
 
 class Launch(unittest.TestCase):
@@ -527,6 +460,137 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
                     slug.reset_mock()
                     self.assertIsNone(main._launch_ok("claude"), bad)
                     slug.assert_not_called()
+
+
+class PinAndLaunchOk(unittest.TestCase):
+    """_pinned and _launch_ok (issue 3771): follow: "releases" was rejected and all three launch checks shared one
+    misleading "run from the main checkout root" message."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.base = os.path.realpath(self.tmp.name)
+        self.root = os.path.join(self.base, "alpha")
+        self.linked = os.path.join(self.base, "linked")
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        subprocess.run(["git", "-C", self.root, "-c", "user.email=t@example.com", "-c", "user.name=t",
+                        "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        subprocess.run(["git", "-C", self.root, "worktree", "add", "-q", "--detach", self.linked], check=True)
+        os.makedirs(os.path.join(self.root, ".conveyor"), exist_ok=True)
+        self.pack = os.path.join(self.root, ".conveyor/project.json")
+        self.host = os.path.join(self.base, "host.json")
+        Path(self.host).write_text(json.dumps({"records": [{"repo": "alpha", "main": self.root}]}), encoding="utf-8")
+        os.chdir(self.root)
+
+    def _write_pack(self, data):
+        Path(self.pack).write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+
+    def _run_launch_ok(self, main_dir=None):
+        err = io.StringIO()
+        target = self.root if main_dir is None else main_dir
+        with mock.patch.dict(os.environ, {"HOME": self.base, "PATH": os.environ["PATH"]}, clear=True), \
+                mock.patch.object(common, "CONVEYOR_MAIN", target), \
+                mock.patch.object(common, "HOSTF", self.host), \
+                mock.patch.object(run, "MAIN", target), \
+                mock.patch("shutil.which", return_value="/bin/claude"), \
+                mock.patch("sys.stderr", err):
+            res = main._launch_ok("claude")
+        return res, err.getvalue()
+
+    def test_pinned_accepts_valid_and_rejects_invalid_values(self):
+        # Bug caught: _pinned rejected plugin.follow "releases" (setup's default) and cross-accepted "main" as commit
+        # or a 40-hex SHA as follow.
+        sha = "a" * 40
+        for valid in (
+            {"plugin": {"follow": "releases"}},
+            {"plugin": {"follow": "main"}},
+            {"plugin": {"commit": sha}},
+            {"plugin": {"commit": False, "follow": "releases"}},
+            {"plugin": {"commit": None, "follow": "main"}},
+        ):
+            self._write_pack(valid)
+            self.assertTrue(main._pinned(self.root), valid)
+            res, err = self._run_launch_ok()
+            self.assertEqual((res, err), ("/bin/claude", ""), valid)
+
+        for invalid in (
+            {"plugin": {"commit": "releases"}},
+            {"plugin": {"commit": "main"}},
+            {"plugin": {"commit": "A" * 40}},
+            {"plugin": {"commit": "a" * 39}},
+            {"plugin": {"commit": "a" * 40 + "\n"}},
+            {"plugin": {"commit": ""}},
+            {"plugin": {"commit": False}},
+            {"plugin": {"commit": 0, "follow": "releases"}},
+            {"plugin": {"commit": True}},
+            {"plugin": {"follow": sha}},
+            {"plugin": {"follow": "beta"}},
+            {"plugin": {"follow": "releases\n"}},
+            {"plugin": {"follow": ""}},
+            {"plugin": {"follow": True}},
+            {"plugin": {}},
+            {"plugin": None},
+            {"plugin": "releases"},
+            {},
+            [],
+            "{bad json",
+        ):
+            self._write_pack(invalid)
+            self.assertFalse(main._pinned(self.root), invalid)
+
+        os.unlink(self.pack)
+        self.assertFalse(main._pinned(self.root))
+
+    def test_launch_ok_reports_distinct_error_for_each_failure(self):
+        # Bug caught: _launch_ok combined cwd != main, non-main checkout, and invalid/missing pack into one
+        # misleading "run from the main checkout root" message.
+        self._write_pack({"plugin": {"follow": "releases"}})
+
+        # 1. Wrong directory (cwd != _real(main))
+        os.chdir(self.linked)
+        res, err_cwd = self._run_launch_ok(self.root)
+        self.assertIsNone(res)
+        self.assertIn("main checkout root", err_cwd)
+        self.assertIn(self.root, err_cwd)
+        self.assertIn(self.linked, err_cwd)
+        self.assertNotIn("project.json", err_cwd)
+
+        # 2. Not the git main checkout (CONVEYOR_MAIN points to the linked worktree itself)
+        res, err_wt = self._run_launch_ok(self.linked)
+        self.assertIsNone(res)
+        self.assertIn(self.linked, err_wt)
+        self.assertIn("not the repository's main checkout", err_wt)
+        self.assertIn("worktree", err_wt)
+        self.assertNotIn("main checkout root", err_wt)
+
+        # 3. Invalid / missing / unreadable pack settings
+        os.chdir(self.root)
+        for pack, setting, value in (
+            ({"plugin": {"follow": "nightly"}}, "plugin.follow", '"nightly"'),
+            ({"plugin": {"commit": "releases"}}, "plugin.commit", '"releases"'),
+            ({"plugin": {"commit": False}}, "plugin.commit", "false"),
+            ({"plugin": {}}, "plugin.commit or plugin.follow", "missing"),
+            ({"plugin": "releases"}, "plugin", '"releases"'),
+            ({}, "plugin", "missing"),
+            ("{bad json", "project.json", "not valid JSON"),
+        ):
+            self._write_pack(pack)
+            res, err_pack = self._run_launch_ok(self.root)
+            self.assertIsNone(res, pack)
+            self.assertIn(self.pack, err_pack, pack)
+            self.assertIn(setting, err_pack, pack)
+            self.assertIn(value, err_pack, pack)
+            self.assertIn("/conveyor-belt:setup", err_pack, pack)
+            self.assertNotIn("main checkout root", err_pack, pack)
+
+        os.unlink(self.pack)
+        res, err_missing = self._run_launch_ok(self.root)
+        self.assertIsNone(res)
+        self.assertIn(self.pack, err_missing)
+        self.assertIn("unreadable", err_missing)
+        self.assertIn("/conveyor-belt:setup", err_missing)
+        self.assertNotIn("main checkout root", err_missing)
 
 
 class McpConfig(unittest.TestCase):

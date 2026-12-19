@@ -165,7 +165,7 @@ def setup(_args):
         return 1
     n, main, fd = " ".join(r for r, _ in m), run.MAIN, common.FD
     if not _pinned(main):
-        _err(f"foreman: the pack of {main} pins no Conveyor commit and follows no main; run /conveyor-belt:setup first")
+        _err(f"foreman: the pack of {main} pins no Conveyor commit and follows no release or main. Run /conveyor-belt:setup first")
         return 1
     # foreman.compactAt and foreman.subagentModel, read before any file is written: a bad value changes none.
     pct, sub = _compact(), _subagent_model()
@@ -293,16 +293,49 @@ def _install_hooks(path, launcher, error, merge):
     return False
 
 
-def _pinned(main):
-    """Whether the pack of main pins a Conveyor commit or follows main."""
+def _fmt_pin(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _valid_commit(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
+
+
+def _pin_plugin_error(pack, plug):
+    """Validate the plugin object of a project pack; return None when valid, else an error message."""
+    want = 'set plugin.commit (40-char commit) or plugin.follow ("releases" or "main")'
+    if not isinstance(plug, dict):
+        label = "is missing plugin" if plug is None else f"has invalid plugin ({_fmt_pin(plug)})"
+        return f"{pack} {label}: {want}"
+    commit, follow = plug.get("commit"), plug.get("follow")
+    if commit is not None and commit is not False:
+        return None if _valid_commit(commit) else f"{pack} has invalid plugin.commit ({_fmt_pin(commit)}): {want}"
+    if follow in ("main", "releases"):
+        return None
+    if follow is not None:
+        return f"{pack} has invalid plugin.follow ({_fmt_pin(follow)}): {want}"
+    label = "has invalid plugin.commit (false)" if commit is False else "is missing plugin.commit or plugin.follow"
+    return f"{pack} {label}: {want}"
+
+
+def _pin_error(main):
+    """Return None when main's pack pins a valid 40-char commit or follows releases/main, else the error text."""
+    pack = f"{main}/.conveyor/project.json"
     try:
-        with open(main + "/.conveyor/project.json", encoding="utf-8") as f:
-            plug = json.loads(f.read()).get("plugin")
-        pin = plug.get("commit")
-        pin = pin if pin is not None and pin is not False else plug.get("follow")  # jq's //
-    except (OSError, ValueError, AttributeError):
-        pin = None
-    return isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}|main", pin) is not None
+        with open(pack, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError as exc:
+        return f"{pack} is unreadable ({exc.strerror or exc})"
+    except ValueError:
+        return f"{pack} is not valid JSON"
+    if not isinstance(data, dict):
+        return f"{pack} must be a JSON object with plugin.commit or plugin.follow"
+    return _pin_plugin_error(pack, data.get("plugin"))
+
+
+def _pinned(main):
+    """Whether the pack of main pins a 40-char Conveyor commit or follows releases or main."""
+    return _pin_error(main) is None
 
 
 def _compact():
@@ -482,10 +515,15 @@ def _local(main, pct, sub):
 
 def _launch_ok(binary):
     main = run.MAIN
+    cwd = os.getcwd()
     if os.environ.get("CONVEYOR_CARD") or os.environ.get("CONVEYOR_LANE"):
         _err("foreman: start outside a card or lane")
-    elif os.getcwd() != common._real(main) or common._real(common.git_main()) != os.getcwd() or not _pinned(main):
-        _err(f"foreman: run from the main checkout root {main} after /conveyor-belt:setup")
+    elif cwd != common._real(main):
+        _err(f"foreman: run from the main checkout root {main} (current directory is {cwd})")
+    elif common._real(common.git_main()) != cwd:
+        _err(f"foreman: {cwd} is not the repository's main checkout (for example, a worktree)")
+    elif pin_err := _pin_error(main):
+        _err(f"foreman: {pin_err}. Run /conveyor-belt:setup")
     elif not common.mine(require_record=True):
         _err(f"foreman: check the record for {main} in {common.HOSTF}")
     else:
