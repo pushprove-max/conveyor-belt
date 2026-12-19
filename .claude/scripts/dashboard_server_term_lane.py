@@ -11,6 +11,13 @@ import subprocess
 
 TERM_LANE_FAST_CLIS = globals()['TERM_FOREMAN_CLIS'] | frozenset({'shell-local'})
 TERM_LANE_RESEARCH_CLIS = globals()['TERM_FOREMAN_CLIS']
+_TERM_LANE_UNSET_ENV = (
+    'CONVEYOR_FOREMAN',
+    'CONVEYOR_FOREMAN_DIR',
+    'CONVEYOR_FOREMAN_TAKEOVER',
+    'CONVEYOR_FOREMAN_LAUNCH',
+    'CONVEYOR_CARD',
+)
 _TERM_LANE_PATH_SCRIPT = (
     'set -u\n'
     'lane_sh=$1; main=$2; host=$3\n'
@@ -63,6 +70,14 @@ def _term_clean_abs_dir(path):
     if not isinstance(path, str) or not path:
         return None
     return path.rstrip('/') or '/'
+
+
+def _term_lane_env_args(main_real):
+    args = ['env']
+    for name in _TERM_LANE_UNSET_ENV:
+        args.extend(['-u', name])
+    args.append(f'CONVEYOR_MAIN={main_real}')
+    return args
 
 
 def _term_lane_override(raw_host, repo, lane_key, lane_label):
@@ -208,7 +223,7 @@ def _term_resolve_fast_lane(repo):
     explicit = _term_lane_override(raw_host, repo, 'fast', 'Fast lane')
     candidate = explicit if explicit is not None else _term_default_fast_lane_path(lane_sh, main_real, host_json, repo)
     clean = _term_check_lane_dir(candidate, repo)
-    return _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explicit, repo)
+    return main_real, _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explicit, repo)
 
 
 def _term_verify_research_lane_worktree(main_real, clean, repo):
@@ -254,10 +269,14 @@ def term_create_lane_fast(repo, cli, owner):
             'Invalid Fast lane CLI: expected claude, codex, opencode, antigravity, or shell-local.',
             400, 'bad-body',
         )
-    lane_real = _term_resolve_fast_lane(repo)
+    main_real, lane_real = _term_resolve_fast_lane(repo)
     label_cli = 'shell' if cli == 'shell-local' else cli
     label = f'{repo} fast lane ({label_cli})'
-    command = None if cli == 'shell-local' else shlex.join(['agy' if cli == 'antigravity' else cli])
+    env_args = _term_lane_env_args(main_real)
+    if cli == 'shell-local':
+        command = shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
+    else:
+        command = shlex.join([*env_args, 'agy' if cli == 'antigravity' else cli])
     return g['_term_create_session'](
         kind='lane-fast',
         repo=repo,
@@ -294,7 +313,7 @@ def _term_read_research_cli(main_real):
 
 
 def term_research_clis():
-    """Return {repo: cli} for local checkouts whose .conveyor/project.json sets a valid lanes.research."""
+    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research."""
     g = globals()
     try:
         _, _, _, records = g['conveyor_host']()
@@ -302,11 +321,10 @@ def term_research_clis():
         return {}
     out = {}
     for repo, main in sorted(records.items()):
-        if not (isinstance(main, str) and os.path.isabs(main) and not g['CONTROL_CHAR'].search(main)):
+        main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(main))
+        if main_real is None:
             continue
-        if not os.path.isdir(main):
-            continue
-        cli, err = _term_read_research_cli(main)
+        cli, err = _term_read_research_cli(main_real)
         if err is None:
             out[repo] = cli
     return out
@@ -322,10 +340,10 @@ def term_create_lane_research(repo, cli, owner):
             'Invalid Research lane CLI: expected claude, codex, opencode, or antigravity.',
             400, 'bad-body',
         )
-    conveyor_sh = os.path.join(g['PLUGIN_ROOT'], 'conveyor', 'conveyor.sh')
-    if not os.path.isfile(conveyor_sh):
-        raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
     main_real, lane_real = _term_resolve_research_lane(repo)
+    conveyor_sh = g['_term_foreman_script'](main_real)
+    if conveyor_sh is None:
+        raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
     pack_cli, cli_err = _term_read_research_cli(main_real)
     if cli_err == 'missing':
         raise refuse(
@@ -346,7 +364,7 @@ def term_create_lane_research(repo, cli, owner):
             409, 'invalid-repo',
         )
     label = f'{repo} research lane ({cli})'
-    command = shlex.join(['env', f'CONVEYOR_MAIN={main_real}', 'bash', conveyor_sh, 'lane', 'research', 'exec', '--cli', cli])
+    command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, 'lane', 'research', 'exec', '--cli', cli])
     return g['_term_create_session'](
         kind='lane-research',
         repo=repo,

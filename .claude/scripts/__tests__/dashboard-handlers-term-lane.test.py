@@ -4,6 +4,7 @@ checks, worktree verification (conveyor/lib/lane.sh for Fast; detached linked wo
 (rejecting bare shells for Research), exclusive `lane research exec --cli` launch, real tmux launch, and RESTART_FILES."""
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -15,6 +16,21 @@ import dashboard_handlers as dh
 from dashboard_handlers import AU, ds
 
 REAL_TMUX = shutil.which('tmux')
+LANE_UNSET_ENV = (
+    'CONVEYOR_FOREMAN',
+    'CONVEYOR_FOREMAN_DIR',
+    'CONVEYOR_FOREMAN_TAKEOVER',
+    'CONVEYOR_FOREMAN_LAUNCH',
+    'CONVEYOR_CARD',
+)
+
+
+def lane_env_args(main_real):
+    args = ['env']
+    for name in LANE_UNSET_ENV:
+        args.extend(['-u', name])
+    args.append(f'CONVEYOR_MAIN={main_real}')
+    return args
 
 
 def unlock_local(jar):
@@ -101,8 +117,9 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         return jar
 
     def test_lane_fast_cli_validation_and_tmux_launch(self):
-        # Bug: POST /api/terms refused kind=lane-fast, accepted invalid CLIs or extra keys, or failed to spawn
-        # the selected CLI (including agy for antigravity and login shell for shell-local) inside the Fast lane.
+        # Bug: POST /api/terms refused kind=lane-fast, accepted invalid CLIs or extra keys, or spawned the selected
+        # CLI (including agy for antigravity and login shell for shell-local) without unsetting CONVEYOR_FOREMAN* /
+        # CONVEYOR_CARD and setting CONVEYOR_MAIN inside the Fast lane.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         lanes_dir = os.path.join(dh.M, 'lanes')
@@ -120,12 +137,13 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
 
         real_wt = os.path.realpath(default_wt)
+        env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
         for cli, expect_cmd in (
             ('claude', 'claude'),
             ('codex', 'codex'),
             ('opencode', 'opencode'),
             ('antigravity', 'agy'),
-            ('shell-local', None),
+            ('shell-local', shlex.join(['sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])),
         ):
             r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': cli}, jar)
             self.assertEqual((r.status, r.headers.get('Cache-Control')), (201, 'no-store'))
@@ -141,10 +159,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertIn('@conveyor_kind lane-fast', launch)
             self.assertIn('@conveyor_repo api', launch)
             self.assertIn(f'@conveyor_cli {cli}', launch)
-            if expect_cmd is None:
-                self.assertIn(f'-c {real_wt} ; set-option', launch)
-            else:
-                self.assertIn(f'-c {real_wt} {expect_cmd} ; set-option', launch)
+            self.assertIn(f'-c {real_wt} {env_prefix} {expect_cmd} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # Explicit records[].lanes.fast.worktree is also honored when it is a verified linked worktree on fast-lane.
@@ -294,6 +309,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         pack_path = os.path.join(api, '.conveyor', 'project.json')
         api_real = os.path.realpath(api)
         wt_real = os.path.realpath(default_wt)
+        env_prefix = shlex.join(lane_env_args(api_real))
         conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
         for cli in ('claude', 'codex', 'opencode', 'antigravity'):
             research_cfg = {'model': 'm', 'effort': 'low'} if cli == 'claude' else {'cli': cli, 'model': 'm', 'effort': 'low'}
@@ -309,7 +325,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             tmux_lines = dh.lines(log)
             launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {wt_real}' in ln), '')
             self.assertTrue(launch, f'expected tmux launch in {wt_real} for {cli}: {tmux_lines!r}')
-            expected_cmd = f'env CONVEYOR_MAIN={api_real} bash {conveyor_sh} lane research exec --cli {cli}'
+            expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli}'
             self.assertIn(f'-c {wt_real} {expected_cmd} ; set-option', launch)
             self.assertIn('@conveyor_kind lane-research', launch)
             self.assertIn('@conveyor_repo api', launch)
@@ -380,6 +396,88 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 409)
             self.assertIn('Research lane folder', str(ctx.exception))
             self.assertIn('not owned by this user', str(ctx.exception))
+
+    def test_lane_research_prefers_checkout_script_and_unsets_env(self):
+        # Bug: term_create_lane_research() hardcoded PLUGIN_ROOT/conveyor/conveyor.sh instead of reusing
+        # _term_foreman_script(main_real), and did not unset CONVEYOR_FOREMAN* / CONVEYOR_CARD.
+        log = self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
+        self._write_host([{'repo': 'api', 'main': api}])
+        dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({
+            'lanes': {'research': {'cli': 'codex', 'model': 'm', 'effort': 'low'}},
+        }))
+        jar = self._enroll_and_unlock()
+        api_real = os.path.realpath(api)
+        wt_real = os.path.realpath(wt)
+        env_prefix = shlex.join(lane_env_args(api_real))
+
+        local_conv = os.path.join(api_real, 'conveyor', 'conveyor.sh')
+        dh.write(local_conv, '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
+        # Prefer the checkout copy even when PLUGIN_ROOT also has conveyor/conveyor.sh.
+        r_pref = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
+        self.assertEqual(r_pref.status, 201, r_pref.body)
+        pref_id = r_pref.json()['id']
+        pref_launch = next((ln for ln in dh.lines(log) if f'-s {pref_id} -c {wt_real}' in ln), '')
+        self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex ; set-option', pref_launch)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': pref_id}, jar).status, 200)
+
+        # Also succeed when PLUGIN_ROOT has no conveyor.sh.
+        fake_plugin = os.path.join(dh.M, 'empty-plugin')
+        os.makedirs(fake_plugin, exist_ok=True)
+        with mock.patch.dict(ds.__dict__, {'PLUGIN_ROOT': fake_plugin}):
+            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
+            self.assertEqual(r.status, 201, r.body)
+            sess_id = r.json()['id']
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
+            self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex ; set-option', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
+
+        # When neither checkout nor PLUGIN_ROOT has conveyor.sh, return 503.
+        os.remove(local_conv)
+        with mock.patch.dict(ds.__dict__, {'PLUGIN_ROOT': fake_plugin}):
+            r_miss = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
+            self.assertEqual(r_miss.status, 503)
+            self.assertIn('conveyor.sh not found', r_miss.body.decode())
+
+    def test_research_clis_gates_on_owned_main_checkout(self):
+        # Bug: term_research_clis() checked only os.path.isdir(main), exposing symlinks (including trailing slash),
+        # non-git directories, linked worktrees, and wrong-owner directories in GET /api/terms researchClis.
+        valid = init_main_repo(os.path.join(dh.M, 'valid'))
+        pack_body = json.dumps({'lanes': {'research': {'cli': 'codex', 'model': 'm', 'effort': 'low'}}})
+        dh.write(os.path.join(valid, '.conveyor', 'project.json'), pack_body)
+
+        sym = os.path.join(dh.M, 'sym-valid')
+        os.symlink(valid, sym)
+
+        plain_dir = os.path.join(dh.M, 'plain-dir')
+        dh.write(os.path.join(plain_dir, '.conveyor', 'project.json'), pack_body)
+
+        linked_wt = add_worktree(valid, os.path.join(dh.M, 'linked-wt'), 'topic')
+        dh.write(os.path.join(linked_wt, '.conveyor', 'project.json'), pack_body)
+
+        other_owner = init_main_repo(os.path.join(dh.M, 'other-owner'))
+        dh.write(os.path.join(other_owner, '.conveyor', 'project.json'), pack_body)
+
+        self._write_host([
+            {'repo': 'valid', 'main': valid},
+            {'repo': 'sym', 'main': sym},
+            {'repo': 'sym-slash', 'main': sym + '/'},
+            {'repo': 'plain', 'main': plain_dir},
+            {'repo': 'linked', 'main': linked_wt},
+            {'repo': 'other-owner', 'main': other_owner},
+        ])
+        other_real = os.path.realpath(other_owner)
+        real_lstat = os.lstat
+
+        def fake_lstat(p):
+            st = real_lstat(p)
+            if p in (other_owner, other_real):
+                return mock.Mock(st_mode=st.st_mode, st_uid=os.getuid() + 1)
+            return st
+
+        with mock.patch.object(os, 'lstat', side_effect=fake_lstat):
+            self.assertEqual(ds.term_research_clis(), {'valid': 'codex'})
 
 
 if __name__ == '__main__':
