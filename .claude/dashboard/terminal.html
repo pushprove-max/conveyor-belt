@@ -157,6 +157,7 @@
       <span class="hide-phone" id="sbar-dims">—</span>
       <span class="hide-phone">ghostty-vt WASM</span>
       <span id="sbar-lock">Locked</span>
+      <button type="button" class="sbar-act hide-phone" id="btn-sbar-attach" hidden>Copy attach command</button>
       <button type="button" class="sbar-act hide-phone" id="btn-sbar-disconnect" hidden>Disconnect</button>
       <button type="button" class="sbar-act danger" id="btn-sbar-end" hidden>End</button>
     </div>
@@ -222,6 +223,33 @@
     <div class="mfoot">
       <button type="button" class="btn" id="new-cancel">Cancel</button>
       <button type="submit" class="btn btn-primary" id="new-submit">Start terminal</button>
+    </div>
+  </form>
+</div>
+
+<div class="ov-bg" id="modal-takeover" hidden>
+  <form class="modal" id="form-takeover" role="dialog" aria-modal="true" aria-labelledby="takeover-title" novalidate>
+    <div class="mhead">
+      <h2 id="takeover-title">Take over Foreman?</h2>
+      <button type="button" class="btn" id="takeover-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="info-box">
+        Starts the Foreman in <code>conveyor-term</code> and transfers the active Foreman claim and waiter to the new
+        managed session. The old external shell stays untouched as an ordinary terminal or chat.
+      </div>
+      <div class="warn-box">
+        Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in <code>conveyor-term</code>.
+      </div>
+      <div class="field">
+        <label for="takeover-cli">CLI</label>
+        <select id="takeover-cli" name="cli"></select>
+      </div>
+      <p class="err-box" id="takeover-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="takeover-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="takeover-submit">Take over</button>
     </div>
   </form>
 </div>

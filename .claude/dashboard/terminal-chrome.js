@@ -73,7 +73,13 @@
       const note = document.createElement('span');
       note.className = 'srail-ext-note';
       note.textContent = 'Running in another terminal';
-      box.append(name, note);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn srail-ext-btn';
+      btn.dataset.repo = fm.repo || '';
+      btn.textContent = 'Take over';
+      btn.addEventListener('click', () => { ctx.actions.openTakeoverModal(fm); });
+      box.append(name, note, btn);
       els.srailList.appendChild(box);
     }
   }

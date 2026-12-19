@@ -27,6 +27,7 @@ from pylib.foreman import (
     opencode,
     picker,
     run,
+    start,
     step,
     terminal,
 )
@@ -592,6 +593,45 @@ message({"reply":"Idle"})''', None, wait_for=b"Idle\n")
     def test_expired_takeover(self):
         """An expired chat must not block or duplicate delivery to the unattended terminal."""
         self.takeover(5461, None)
+
+    def test_env_takeover_skips_prompt_and_clears_env(self):
+        # Bug (#3736): CONVEYOR_FOREMAN_TAKEOVER=1 still blocked on the interactive Take over / Leave it prompt or
+        # stayed in os.environ for child processes, and start._take() let a non-launcher SessionStart steal the role.
+        mark = self.fd / "session"
+        launch_file = self.fd / "launch"
+        self.fd.mkdir(parents=True, exist_ok=True)
+        mark.write_text("chat\n")
+        with mock.patch.multiple(common, FD=str(self.fd), MARK=str(mark), PENDING=str(self.fd / "pending")):
+            with mock.patch.object(native.time, "time", return_value=time.time() - 61):
+                native.begin("chat")
+            self.assertTrue(common.pending_put("Takeover wake\n"))
+            with mock.patch.dict(self.env, {"CONVEYOR_FOREMAN_TAKEOVER": "1"}):
+                out = self.launch(Antigravity, 'import os\nassert "CONVEYOR_FOREMAN_TAKEOVER" not in os.environ\n'
+                                  'assert not resume and "Takeover wake" in prompt\n'
+                                  'message({"reply":"Taken"})', None, wait_for=b"Taken\n")
+            self.assertNotIn("Take over / Leave it", out)
+            self.assertTrue(common.marked().startswith("fm-antigravity-"))
+
+            # start._take() ignores CONVEYOR_FOREMAN_TAKEOVER=1 without a matching launch file (subagent/child safety).
+            mark.write_text("old-live\n")
+            with mock.patch.object(start, "running", return_value=True), \
+                    mock.patch.object(start, "claim_", return_value=0) as claim_mock, \
+                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_TAKEOVER": "1",
+                                                 "CONVEYOR_FOREMAN_LAUNCH": "999"}):
+                with mock.patch.object(start.run, "SID", "new-sid"):
+                    self.assertEqual(start._take("new-sid", "startup"), "old-live")
+                claim_mock.assert_not_called()
+
+            # With a matching launch file, start._take() consumes it and calls claim_(sid, observed=m) under claim.lock.
+            launch_file.write_text("999\n")
+            with mock.patch.object(start, "running", return_value=True), \
+                    mock.patch.object(start, "claim_", return_value=0) as claim_mock, \
+                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_TAKEOVER": "1",
+                                                 "CONVEYOR_FOREMAN_LAUNCH": "999"}):
+                with mock.patch.object(start.run, "SID", "new-sid"):
+                    self.assertEqual(start._take("new-sid", "startup"), 0)
+                claim_mock.assert_called_once_with("new-sid", observed="old-live")
+                self.assertFalse(launch_file.exists())
 
     def test_resume(self):
         """A second launch must pass the saved ID back to agy."""

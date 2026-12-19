@@ -482,9 +482,10 @@ def _term_foreman_script(cwd):
     return None
 
 
-def term_create_foreman(repo, cli, owner):
+def term_create_foreman(repo, cli, owner, *, takeover=False):
     """Validate cli and repo, resolve verified local checkout (or group's first project), enforce MAX_TERM_SESSIONS,
-    detect external Foremen, and start the official `foreman --cli <cli>` inside conveyor-term tmux."""
+    detect external Foremen, and start the official `foreman --cli <cli>` inside conveyor-term tmux. When takeover is
+    True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
     g = globals()
     refuse = g['_term_refuse']
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
@@ -495,7 +496,13 @@ def term_create_foreman(repo, cli, owner):
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')
     primary = info['primaryRepo']
     label = f'{primary} foreman ({cli})'
-    cmd = shlex.join(['env', f"CONVEYOR_MAIN={info['cwd']}", 'bash', conv_sh, 'foreman', '--cli', cli])
+    env_args = [f"CONVEYOR_MAIN={info['cwd']}"]
+    if takeover:
+        env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
+    cmd = shlex.join(['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli])
+    extra_fields = {'cli': cli, 'group': info['group'], 'projects': info['projects']}
+    if takeover:
+        extra_fields['takeover'] = True
     return g['_term_create_session'](
         kind='foreman',
         repo=primary,
@@ -505,5 +512,5 @@ def term_create_foreman(repo, cli, owner):
         command=cmd,
         extra_options=(('@conveyor_cli', cli),),
         before_create=lambda existing: {'external': term_foreman_external(info['foremanDir'], existing, info['projects'])},
-        extra_fields={'cli': cli, 'group': info['group'], 'projects': info['projects']},
+        extra_fields=extra_fields,
     )

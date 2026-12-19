@@ -212,7 +212,17 @@ def term_host_targets():
     return out
 
 
-def _term_parse_host_sessions(stdout, host):
+def term_host_attach_command(target, remote_sock, raw_sid):
+    """Build a shell-safe `ssh -tt ... 'tmux -N -S ... attach-session -t ...'` command for a remote session."""
+    if not _term_valid_ssh_target(target) or not _term_valid_remote_sock(remote_sock):
+        return None
+    inner = globals()['term_attach_command'](remote_sock, raw_sid, no_start=True)
+    if not inner:
+        return None
+    return shlex.join(term_ssh_argv(target, inner, tty=True))
+
+
+def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None):
     """Parse tmux list-sessions output lines, prefixing each valid id with TERM_HOST_SESSION_PREFIX."""
     g = globals()
     sessions = []
@@ -220,11 +230,17 @@ def _term_parse_host_sessions(stdout, host):
         item = g['_term_parse_session_line'](line)
         if item is None:
             continue
-        prefixed = f'{TERM_HOST_SESSION_PREFIX}{item["id"]}'
+        raw_sid = item['id']
+        prefixed = f'{TERM_HOST_SESSION_PREFIX}{raw_sid}'
         if not g['TERM_SESSION_ID'].fullmatch(prefixed):
             continue
         item['id'] = prefixed
         item['host'] = host
+        attach_cmd = term_host_attach_command(target, remote_sock, raw_sid) if (target and remote_sock) else None
+        if attach_cmd:
+            item['attachCommand'] = attach_cmd
+        else:
+            item.pop('attachCommand', None)
         sessions.append(item)
     return sessions
 
@@ -251,7 +267,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
                          503, 'service-unavailable')
         print(f'dashboard: term_host_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
         _term_host_check_rc(run, None, target, f'could not list remote terminal sessions on {target}')
-    return _term_parse_host_sessions(run.stdout, host)
+    return _term_parse_host_sessions(run.stdout, host, target=target, remote_sock=remote_sock)
 
 
 def term_host_status_sessions():
@@ -304,7 +320,7 @@ def term_create_host_shell(repo, owner):
     _term_host_check_rc(run, None, target, f'could not create remote terminal session on {target}')
     created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
     created_at = g['stamp'](int(created_s)) if created_s.isdigit() else g['stamp'](time.time())
-    return {
+    session = {
         'id': f'{TERM_HOST_SESSION_PREFIX}{raw_sid}',
         'kind': 'shell-host',
         'repo': repo,
@@ -314,6 +330,10 @@ def term_create_host_shell(repo, owner):
         'createdAt': created_at,
         'attached': 0,
     }
+    attach_cmd = term_host_attach_command(target, remote_sock, raw_sid)
+    if attach_cmd:
+        session['attachCommand'] = attach_cmd
+    return session
 
 
 def term_host_kill_session(session_id):

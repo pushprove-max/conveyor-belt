@@ -25,7 +25,8 @@ TERM_SESSION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 TERM_SERVICE_SCRIPT = os.path.join(globals()['HERE'], 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
-    '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}'
+    '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
+    '#{socket_path}'
 )
 TERM_TMUX_PANES_FMT = (
     '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
@@ -91,11 +92,28 @@ def term_ensure_service():
     raise refuse('could not start conveyor-term tmux server', 502, 'tmux-failed')
 
 
+def _term_shell_quote(value):
+    """Wrap value in POSIX single quotes (safe in sh, bash, and zsh, including leading '=' and single quotes)."""
+    return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+def term_attach_command(sock_path, session_name, *, no_start=False):
+    """Build a shell-safe `tmux [-N] -S '<sock>' attach-session -t '=<session>'` command for sharing with a native
+    terminal, or None when either input fails validation."""
+    if not (isinstance(sock_path, str) and sock_path.startswith('/')
+            and not globals()['CONTROL_CHAR'].search(sock_path)):
+        return None
+    if not (isinstance(session_name, str) and TERM_SESSION_ID.fullmatch(session_name)):
+        return None
+    prefix = 'tmux -N -S' if no_start else 'tmux -S'
+    return f'{prefix} {_term_shell_quote(sock_path)} attach-session -t {_term_shell_quote("=" + session_name)}'
+
+
 def _term_parse_session_line(line):
-    parts = line.split('\t')
-    if len(parts) < 8:
-        parts += [''] * (8 - len(parts))
-    sid, created_s, attached_s, kind, repo, owner, label, cli = parts[:8]
+    parts = line.split('\t', 8)
+    if len(parts) < 9:
+        parts += [''] * (9 - len(parts))
+    sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path = parts[:9]
     if not sid:
         return None
     item = {
@@ -109,6 +127,9 @@ def _term_parse_session_line(line):
     }
     if cli:
         item['cli'] = cli
+    attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
+    if attach_cmd:
+        item['attachCommand'] = attach_cmd
     return item
 
 
@@ -287,6 +308,18 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         'attached': 0,
     }
     session.update(extra)
+    try:
+        sock_run = term_tmux_run(action='socket-path')
+    except g['Refused'] as e:
+        print(f'dashboard: term socket-path failed: {e}', file=sys.stderr, flush=True)
+    else:
+        if sock_run.returncode == 0:
+            attach_cmd = term_attach_command(sock_run.stdout.strip(), sid)
+            if attach_cmd:
+                session['attachCommand'] = attach_cmd
+        else:
+            print(f'dashboard: term socket-path failed: {(sock_run.stderr or "").strip()}',
+                  file=sys.stderr, flush=True)
     return session
 
 
@@ -556,10 +589,13 @@ class Terms:
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
             return None
-        kind, repo, cli = body.get('kind'), body.get('repo'), body.get('cli')
+        kind, repo, cli, takeover = body.get('kind'), body.get('repo'), body.get('cli'), body.get('takeover')
         repo_ok = isinstance(repo, str) and bool(g['REPO'].fullmatch(repo))
         shell_ok = kind in ('shell-local', 'shell-host') and set(body) == {'kind', 'repo'} and repo_ok
-        foreman_ok = (kind == 'foreman' and set(body) == {'kind', 'repo', 'cli'} and repo_ok
+        foreman_keys_ok = set(body) == {'kind', 'repo', 'cli'} or (
+            set(body) == {'kind', 'repo', 'cli', 'takeover'} and isinstance(takeover, bool)
+        )
+        foreman_ok = (kind == 'foreman' and foreman_keys_ok and repo_ok
                       and isinstance(cli, str) and cli in g['TERM_FOREMAN_CLIS'])
         lane = g['TERM_LANE_LAUNCHERS'].get(kind) if isinstance(kind, str) else None
         lane_ok = (lane is not None and set(body) == {'kind', 'repo', 'cli'} and repo_ok
@@ -568,6 +604,8 @@ class Terms:
             self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         more = {'cli': cli} if (kind == 'foreman' or lane is not None) else {}
+        if kind == 'foreman' and takeover is True:
+            more['takeover'] = True
         try:
             _, grant = g['term_require_grant'](
                 self.headers.get('Cookie', ''),
@@ -578,7 +616,7 @@ class Terms:
                 store=store,
             )
             if kind == 'foreman':
-                session = g['term_create_foreman'](repo, cli, grant['user'])
+                session = g['term_create_foreman'](repo, cli, grant['user'], takeover=(takeover is True))
             elif lane is not None:
                 session = lane[1](repo, cli, grant['user'])
             elif kind == 'shell-host':

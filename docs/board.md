@@ -100,7 +100,11 @@ Each WebSocket connection uses a 15-second single-use ticket.
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
 terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. When a Foreman
-already runs in another terminal, the page displays a notice with takeover instructions.
+already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
+Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
+transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
+ordinary terminal or chat. Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in
+`conveyor-term`. The external row disappears once the managed session is active.
 
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
@@ -115,6 +119,10 @@ already runs in another terminal, the page displays a notice with takeover instr
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), a touch bar above the status line provides **Esc**, **Ctrl**, **Tab**, arrow
   keys and **Paste**.
+- **Copy attach command** in the status bar copies a shell-safe `tmux -S '<socket>' attach-session -t '=<session>'`
+  command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
+  Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
+  notice bar displays the command.
 - **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
   process and deletes the tmux session.
 - If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).

@@ -332,6 +332,14 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   font-size: 11px;
 }
 
+.srail-ext-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
 .sitem {
   display: flex;
   flex-direction: column;
