@@ -891,6 +891,7 @@
     });
     termChrome.watchTheme();
     termChrome.watchFonts(() => fitVisibleEntries());
+    window.addEventListener('message', termChrome.handleParentMessage);
     window.addEventListener('focus', () => {
       if (!state.unloading) loadTerms();
     });
@@ -940,6 +941,9 @@
       syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
       syncCliOptions: () => termModals.syncCliOptions(),
       clearUiModalState: (modalEl) => { if (termUi) termUi.clearModalState(modalEl); },
+      applyPendingOpen: maybeApplyPendingOpen,
+      openNewModal: (spec) => termModals.openNewModal(spec),
+      openUnlockModal: () => termModals.openUnlockModal(),
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({

@@ -359,3 +359,25 @@ test('Terminal shell rules: shouldAutoOpenTerm, termCapability, and termRefreshD
   assert.equal(CT.termRefreshDue(59999, 30000), false);
   assert.equal(CT.termRefreshDue(60000, 30000), true);
 });
+
+// Bug it catches (#3766): ensureTermFrame dropped deep-link queries or risked forwarding non-allowlisted params.
+test('Terminal deep-link helpers allowlist only open, repo, and session', () => {
+  assert.deepEqual(plain(CT.termOpenParams('/terminal?open=%20foreman%20&repo=my%2Frepo&session=s-2&token=secret&tab=terminal')), {
+    open: 'foreman',
+    repo: 'my/repo',
+    session: 's-2',
+  });
+  assert.deepEqual(plain(CT.termOpenParams('?open=lane-fast&repo=api&evil=1')), { open: 'lane-fast', repo: 'api' });
+  assert.deepEqual(plain(CT.termOpenParams({ open: ' foreman ', repo: '  ', session: 42, extra: 'drop' })), { open: 'foreman' });
+  assert.equal(CT.termOpenParams('/terminal?foo=bar'), null);
+  assert.equal(CT.termOpenParams(''), null);
+  assert.equal(CT.termOpenParams([]), null);
+  assert.equal(CT.termFrameSrc('/terminal?open=foreman&repo=api&evil=1'), '/terminal?open=foreman&repo=api');
+  assert.equal(CT.termFrameSrc('/terminal?evil=1'), '/terminal');
+  assert.deepEqual(plain(CT.termOpenMessage({ open: 'foreman', repo: 'api', evil: '1' })), {
+    type: 'conveyor-term-open',
+    open: 'foreman',
+    repo: 'api',
+  });
+  assert.equal(CT.termOpenMessage({ evil: '1' }), null);
+});

@@ -36,3 +36,16 @@ test('meterOver: exact pause marks like $11.70 on a $13 limit keep the warning c
   assert.equal(R().meterOver(LIMIT, { usd: 13, was: 12 }, 11.7, 13), true, '$11.70 is at the 90% pause mark of $13');
   assert.equal(R().meterOver(LIMIT, { usd: 13, was: 12 }, 11.69, 13), false, '$11.69 is under the 90% pause mark of $13');
 });
+
+// Bug it catches (#3766): Foreman rows showed links while terminals were off, or dropped non-first projects
+// on a group Foreman, or expanded non-group rows beyond the first project.
+test('foremanLinks: gates links on terminalsOn and preserves all projects only for groups of two or more', () => {
+  assert.deepEqual([...R().foremanLinks(['api', 'web'], true, false)], [], 'hidden when terminals are off');
+  assert.deepEqual([...R().foremanLinks(['api'], false, undefined)], [], 'hidden when terminalsOn is not true');
+  assert.deepEqual([...R().foremanLinks([], true, true)], [], 'empty project list produces no links');
+  assert.deepEqual([...R().foremanLinks(null, true, true)], [], 'missing project list produces no links');
+  assert.deepEqual([...R().foremanLinks(['api', 'web'], true, true)], ['api', 'web'], 'group of two or more keeps all projects');
+  assert.deepEqual([...R().foremanLinks(['api'], true, true)], ['api'], 'group of one returns its project');
+  assert.deepEqual([...R().foremanLinks(['api', 'web'], false, true)], ['api'], 'non-group keeps only the first project');
+  assert.deepEqual([...R().foremanLinks(['api'], false, true)], ['api'], 'single project returns itself');
+});

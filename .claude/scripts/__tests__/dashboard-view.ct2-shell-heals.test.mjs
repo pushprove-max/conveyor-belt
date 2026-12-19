@@ -502,3 +502,78 @@ test('failed /api/terms refresh after opening Terminal clears the stale badge an
   assert.equal($(w, '#term-frame'), null, 'explicit mode=off removes Terminal iframe');
   assert.equal($(w, '#nav-terminal').hidden, true, 'explicit mode=off hides Terminal tab');
 });
+
+// Bug it catches (#3766): ensureTermFrame hardcoded /terminal without forwarding allowlisted queries, and Open in
+// Terminal always opened a new browser tab instead of routing plain clicks into #term-frame via src/postMessage.
+test('ensureTermFrame forwards allowlisted queries and Open in Terminal routes plain clicks in-Board', async () => {
+  const wUrl = v2({
+    width: 1381,
+    query: '?tab=terminal&open=foreman&repo=api&session=s-2&extra=drop',
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [] }) };',
+  });
+  await settle();
+  await settle();
+  const initialFrame = $(wUrl, '#term-frame');
+  assert.ok(initialFrame);
+  assert.equal(initialFrame.getAttribute('src'), '/terminal?open=foreman&repo=api&session=s-2');
+
+  const data = full();
+  data.panels.lanes = {
+    rev: 'l1',
+    data: {
+      records: [{
+        repo: 'api',
+        fast: { present: true, branch: 'fast-lane', ahead: 1, dirty: 0, landing: { state: 'none' } },
+        research: { present: true, branch: 'research', ahead: 0, dirty: 0, run: null },
+      }],
+    },
+  };
+  const w = v2({
+    query: '?tab=overview&view=lanes',
+    open: ['lanes'],
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [] }) };',
+  });
+  deliver(w, data);
+  await settle();
+  await settle();
+  const fastLink = panel(w, 'lanes').querySelector('a[data-act="open-fast-lane"]');
+  const researchLink = panel(w, 'lanes').querySelector('a[data-act="open-research-lane"]');
+  assert.ok(fastLink && researchLink);
+
+  const shiftEv = new w.MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true });
+  fastLink.dispatchEvent(shiftEv);
+  assert.equal(shiftEv.defaultPrevented, false, 'Shift-click keeps native new-tab navigation');
+  assert.equal($(w, '#term-frame'), null);
+
+  const midEv = new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 1 });
+  fastLink.dispatchEvent(midEv);
+  assert.equal(midEv.defaultPrevented, false, 'middle-click keeps native new-tab navigation');
+  assert.equal($(w, '#term-frame'), null);
+
+  // First plain click mounts #term-frame with allowlisted src.
+  const firstClick = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+  fastLink.dispatchEvent(firstClick);
+  assert.equal(firstClick.defaultPrevented, true);
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  const frame = $(w, '#term-frame');
+  assert.ok(frame);
+  assert.equal(frame.getAttribute('src'), '/terminal?open=lane-fast&repo=api');
+
+  // Second plain click reuses #term-frame and posts conveyor-term-open without reloading src.
+  const posted = [];
+  Object.defineProperty(frame, 'contentWindow', {
+    configurable: true,
+    value: { postMessage: (msg, origin) => posted.push({ msg, origin }) },
+  });
+  $(w, '#nav-live').click();
+  const secondClick = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+  researchLink.dispatchEvent(secondClick);
+  assert.equal(secondClick.defaultPrevented, true);
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal($(w, '#term-frame'), frame, 'reuses mounted iframe without replacing it');
+  assert.equal(frame.getAttribute('src'), '/terminal?open=lane-fast&repo=api', 'does not reload iframe src');
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{
+    msg: { type: 'conveyor-term-open', open: 'lane-research', repo: 'api' },
+    origin: w.location.origin,
+  }]);
+});

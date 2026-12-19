@@ -274,6 +274,46 @@
     return raw || null;
   }
 
+  function parseOpenMessage(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.type !== 'conveyor-term-open') return null;
+    const sp = new URLSearchParams();
+    for (const k of ['open', 'repo', 'session']) {
+      if (!Object.prototype.hasOwnProperty.call(data, k)) continue;
+      const v = data[k];
+      if (typeof v === 'string' && v.trim()) sp.set(k, v.trim());
+    }
+    const qs = sp.toString();
+    if (!qs) return null;
+    const open = parseOpenParam(qs);
+    const session = parseSessionParam(qs);
+    return (open || session) ? { open, session } : null;
+  }
+
+  function handleParentMessage(ctx, ev) {
+    if (!ev || ev.origin !== window.location.origin) return;
+    if (!window.parent || window.parent === window || ev.source !== window.parent) return;
+    const spec = parseOpenMessage(ev.data);
+    if (!spec) return;
+    const { els, state, actions } = ctx;
+    if (spec.session) {
+      state.pendingSession = spec.session;
+      state.pendingOpen = spec.open;
+    } else if (spec.open) {
+      state.pendingSession = null;
+      state.pendingOpen = spec.open;
+    }
+    if (!state.unlocked) {
+      if (state.enrolled && state.mode !== 'off' && !state.openModal) actions.openUnlockModal();
+      return;
+    }
+    if (spec.open && !spec.session && state.openModal === els.modalNew) {
+      state.pendingOpen = null;
+      actions.openNewModal(spec.open);
+      return;
+    }
+    actions.applyPendingOpen();
+  }
+
   function populateCliOptions(els) {
     const hostOpt = els.newCliHost;
     let placedHost = false;
@@ -646,6 +686,7 @@
       focusEntry,
       isVisible,
       restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),
+      handleParentMessage: (ev) => handleParentMessage(ctx, ev),
     };
   }
 
@@ -664,5 +705,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseCapability, focusEscapeKey, requestParentFocus, collectChromeEls, createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, collectChromeEls, createTermChrome });
 })();

@@ -61,9 +61,11 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
-- **Open Foreman** opens `/terminal?open=foreman&repo=<project>`.
-- **Open in Terminal** on a Fast lane or Research lane card opens `/terminal?open=lane-fast&repo=<repo>` or
-  `/terminal?open=lane-research&repo=<repo>`.
+- **Open Foreman** switches to the in-Board **Terminal** tab with `open=foreman&repo=<project>` preselected (Shift-click
+  or middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab).
+- **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
+  `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
+  tab).
 - `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
   host configured.
 - `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
@@ -595,11 +597,13 @@ the note under **Pause all projects** say what the button does, at each width.
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
-  (pause a project in Pause and stop). **Open Foreman** opens `/terminal?open=foreman&repo=<project>` in a new tab
-  with that project picked in the **New terminal** dialog without starting a session. Below the projects are the Foremen. A Foreman whose note on a
+  (pause a project in Pause and stop). When terminals are enabled, **Open Foreman** switches to the in-Board
+  **Terminal** tab with that project picked in the **New terminal** dialog without starting a session (Shift-click or
+  middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab); when terminal mode is `off`, the button is
+  hidden. Below the projects are the Foremen. A Foreman whose note on a
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
   waiting on it. Its row shows the time of its last note, also after the note ends, lists each item waiting on it,
-  and includes **Open Foreman** for the Foreman's first project.
+  and, when terminals are enabled, includes **Open Foreman** (one link per project for a group Foreman).
   In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -1664,7 +1668,7 @@ The Board records each successful action in the ruling log.
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
   `land` or `reset` command: commit the change first. A new file alone does not stop `land`, and stops `reset` only when `main` tracks that path. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
-  When terminals are enabled, a Fast lane or Research lane card with a worktree also shows **Open in Terminal**, which opens `/terminal?open=lane-fast&repo=<repo>` or `/terminal?open=lane-research&repo=<repo>` in a new tab.
+  When terminals are enabled, a Fast lane or Research lane card with a worktree also shows **Open in Terminal**, which switches to the in-Board **Terminal** tab with `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new tab).
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.

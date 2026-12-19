@@ -3031,3 +3031,63 @@ test('terminal modal CSS constrains height to 90dvh and scrolls .mbody without c
   assert.match(phone, /\.mbody\s*\{[^}]*overflow-y:\s*auto;/);
   assert.match(phone, /\.mfoot\s*\{[^}]*flex-shrink:\s*0;/);
 });
+
+// Bug it catches (#3766): already-mounted /terminal iframe ignored conveyor-term-open messages from its Board parent
+// or accepted untrusted origin/source/non-allowlisted payloads.
+test('embedded /terminal handles allowlisted conveyor-term-open messages and rejects untrusted ones', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const targets = [
+    { kind: 'foreman', repo: 'api', label: 'api' },
+    { kind: 'foreman', repo: 'web', label: 'web' },
+  ];
+  const parentWin = { postMessage() {} };
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-msg' });
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc } = page;
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+
+    // Wrong origin, wrong source, wrong type, and non-allowlisted-only payloads are ignored.
+    const send = (data, origin = 'https://localhost:8443', source = parentWin) => {
+      w.dispatchEvent(new w.MessageEvent('message', { data, origin, source }));
+    };
+    send({ type: 'conveyor-term-open', open: 'foreman', repo: 'web' }, 'https://evil.example', parentWin);
+    send({ type: 'conveyor-term-open', open: 'foreman', repo: 'web' }, 'https://localhost:8443', {});
+    send({ type: 'other-type', open: 'foreman', repo: 'web' });
+    send({ type: 'conveyor-term-open', extra: 'only' });
+    assert.equal(doc.getElementById('new-project').value, 'api', 'rejected messages leave modal unchanged');
+
+    // Valid open message updates the already-open New modal and drops extra fields.
+    send({ type: 'conveyor-term-open', open: 'foreman', repo: 'web', extra: 'drop' });
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'web');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+
+    // Close modal, then send a valid session message to activate s-2 without reopening the modal.
+    doc.getElementById('new-cancel').click();
+    send({ type: 'conveyor-term-open', session: 's-2', extra: 'drop' });
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-new').hidden, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').classList.contains('active'));
+  } finally {
+    page.close();
+  }
+});

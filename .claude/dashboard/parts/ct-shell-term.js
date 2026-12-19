@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's Terminal tab lifecycle (loaded before parts/ct-shell.js): /api/terms capability polling,
+// lazy #term-frame creation with allowlisted query forwarding (open, repo, session), postMessage forwarding when
+// #term-frame is already mounted, delegated in-Board deep-link routing for Open Foreman / Open in Terminal,
+// Menu badge sync, and redrawing Lanes and Projects & Foremen when terminal capability flips.
+(() => {
+  'use strict';
+
+  const DEEP_LINK_SEL = 'a[data-act="open-foreman"], a[data-act="open-fast-lane"], a[data-act="open-research-lane"]';
+
+  function menuTerminal(ctx) {
+    const t = ctx.byId('menu-pop')?.querySelector('[data-act="menu-terminal"]');
+    if (!t) return;
+    ctx.app().setHidden(t, !ctx.state.on);
+    ctx.app().setText(t, ctx.state.count > 0 ? `Terminal (${ctx.state.count})` : 'Terminal');
+  }
+
+  function ensureTermFrame(ctx, openParams) {
+    const host = ctx.byId('term-view');
+    if (!host) return;
+    const existing = ctx.byId('term-frame');
+    if (existing) {
+      const msg = openParams ? ctx.CT.termOpenMessage(openParams) : null;
+      if (msg && existing.contentWindow && typeof existing.contentWindow.postMessage === 'function') {
+        existing.contentWindow.postMessage(msg, window.location.origin);
+      }
+      return;
+    }
+    const frame = document.createElement('iframe');
+    frame.id = 'term-frame';
+    frame.className = 'term-frame';
+    frame.title = 'Conveyor Terminal';
+    frame.src = ctx.CT.termFrameSrc(openParams || window.location.href);
+    host.append(frame);
+  }
+
+  function syncTermView(ctx, openParams) {
+    const isTerm = ctx.getCur().dest === 'terminal' && ctx.state.on;
+    const waitTerm = ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), ctx.getCur().dest, ctx.getAutoOpenTerm());
+    if (isTerm) ensureTermFrame(ctx, openParams);
+    ctx.app().setHidden(ctx.byId('term-view'), !isTerm);
+    ctx.app().setHidden(ctx.byId('kpi-strip'), isTerm || waitTerm);
+    ctx.app().setHidden(ctx.byId('workspace'), isTerm || waitTerm);
+  }
+
+  function focusTermFrame(ctx) {
+    const frame = ctx.byId('term-frame');
+    if (frame) DASH_FOCUS.focusQuiet(frame);
+  }
+
+  function onDeepLink(ctx, e) {
+    const a = e.target && e.target.closest ? e.target.closest(DEEP_LINK_SEL) : null;
+    if (!a || !ctx.plain(e) || !ctx.state.on) return;
+    const href = a.getAttribute('href');
+    if (!href) return;
+    let u;
+    try { u = new URL(href, window.location.href); } catch { return; }
+    if (u.origin !== window.location.origin || u.pathname !== '/terminal') return;
+    const params = ctx.CT.termOpenParams(u.search);
+    if (!params) return;
+    e.preventDefault();
+    ctx.go('terminal', null, true, false, params);
+  }
+
+  function termViewAfterCap(ctx, on, explicitOff, wasWaiting) {
+    const cur = ctx.getCur();
+    if (on && ctx.getAutoOpenTerm() && !ctx.getUserMoved() && cur.dest !== 'terminal') {
+      ctx.setAutoOpenTerm(false);
+      ctx.go('terminal', null, false, true);
+    } else if (!on) {
+      ctx.setAutoOpenTerm(false);
+      if (explicitOff) ctx.byId('term-frame')?.remove();
+      if (cur.dest === 'terminal') ctx.go('live', null, false, true);
+      else if (wasWaiting) { syncTermView(ctx); ctx.app().arrangeSoon(); }
+    } else if (wasWaiting || (cur.dest === 'terminal' && (!ctx.byId('term-frame') || ctx.byId('term-view').hidden))) {
+      syncTermView(ctx);
+      ctx.app().arrangeSoon();
+    }
+  }
+
+  // Terminal tab capability: hidden when mode is off or /api/terms fails before Terminal is open;
+  // a failed refresh after Terminal is open clears the stale badge and keeps the tab accessible.
+  function drawTerminal(ctx, data) {
+    const cap = ctx.CT.termCapability(data);
+    const { explicitOff, count } = cap;
+    const wasOn = ctx.state.on;
+    const wasWaiting = ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), ctx.getCur().dest, ctx.getAutoOpenTerm());
+    const on = cap.on || ctx.CT.termKeepOpen(cap, wasOn, Boolean(ctx.byId('term-frame')));
+    ctx.known = true;
+    ctx.state = { on, count };
+    menuTerminal(ctx);
+    ctx.drawNav();
+    if (wasOn !== on) {
+      for (const id of ['lanes', 'machine']) {
+        if (ctx.app().panels?.has(id)) ctx.app().panels.get(id).ctx.redraw();
+      }
+    }
+    termViewAfterCap(ctx, on, explicitOff, wasWaiting);
+  }
+
+  function loadTerminalCapability(ctx) {
+    if (!ctx.byId('top-nav') || typeof window.fetch !== 'function' || ctx.loading) return;
+    ctx.loading = true;
+    ctx.lastAt = Date.now();
+    window.fetch('/api/terms')
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => drawTerminal(ctx, data))
+      .catch(() => drawTerminal(ctx, null))
+      .finally(() => { ctx.loading = false; });
+  }
+
+  function watchTerminal(ctx) {
+    window.addEventListener('focus', () => loadTerminalCapability(ctx));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') loadTerminalCapability(ctx);
+    });
+  }
+
+  function create(deps) {
+    const ctx = { ...deps, state: { on: false, count: 0 }, loading: false, known: false, lastAt: null };
+    return {
+      isOn: () => ctx.state.on === true,
+      isKnown: () => ctx.known,
+      count: () => ctx.state.count,
+      menuTerminal: () => menuTerminal(ctx),
+      syncTermView: (openParams) => syncTermView(ctx, openParams),
+      focusTermFrame: () => focusTermFrame(ctx),
+      onDeepLink: (e) => onDeepLink(ctx, e),
+      loadTerminalCapability: () => loadTerminalCapability(ctx),
+      refreshIfDue: () => { if (ctx.CT.termRefreshDue(Date.now(), ctx.lastAt)) loadTerminalCapability(ctx); },
+      watchTerminal: () => watchTerminal(ctx),
+    };
+  }
+
+  window.CT_SHELL_TERM = Object.freeze({ create });
+})();
