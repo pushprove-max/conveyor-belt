@@ -1283,11 +1283,26 @@ testcheck() {
 # its record says so ("engine": "checkout"), the record already there too.
 hostadd() { mlocked hostput "$@"; }
 hostput() { # [checkout]
-  local p n t i e=${1:-}
+  local p n t i e=${1:-} c r h err f
   p=$(cd "$MAIN" && pwd -P) || return 1
+  if [ -e "$HOST" ]; then
+    jq -e 'type == "object" and (.records == null or (.records | type == "array"))' "$HOST" >/dev/null 2>&1 \
+      || { echo "conveyor: the host file $HOST does not read as an object with a records list: this project is not added to the machine's Conveyor" >&2; return 1; }
+  fi
+  # A host file targeting a remote build machine (hostfile.sh: local false) holds the remote's records, not this client's.
+  c=${HERE%/*}/.claude/scripts/hostfile.sh
+  if [ -f "$c" ] && { [ -e "$HOST" ] || [ -e "$MAIN/conveyor/host.json" ]; }; then
+    r=$(bash "$c" "$MAIN" 2>/dev/null) || :
+    if [ "$(jq -r '.local' <<<"$r" 2>/dev/null)" = false ]; then
+      f=$HOST; [ -e "$HOST" ] || f=$MAIN/conveyor/host.json
+      err=$(jq -r '.error // empty' <<<"$r" 2>/dev/null)
+      [ -z "$err" ] || { echo "conveyor: the host file $f targets a remote build machine, but $err" >&2; return 1; }
+      h=$(jq -r '.host' <<<"$r")
+      echo "conveyor: $f targets the build machine $h: did not add $MAIN to its records"
+      return 0
+    fi
+  fi
   [ -e "$HOST" ] || { mkdir -p "${HOST%/*}" && echo '{}' > "$HOST"; } || return 1
-  jq -e 'type == "object" and (.records == null or (.records | type == "array"))' "$HOST" >/dev/null 2>&1 \
-    || { echo "conveyor: the host file $HOST does not read as an object with a records list: this project is not added to the machine's Conveyor" >&2; return 1; }
   while IFS=$'\t' read -r i n; do
     [ "$(cd "$n" 2>/dev/null && pwd -P)" = "$p" ] || continue
     [ -n "$e" ] && ! jq -e --argjson i "$i" '.records[$i].engine == "checkout"' "$HOST" >/dev/null || return 0
@@ -1574,7 +1589,7 @@ doctormerge() {
 # main is this checkout (links followed) serves it: with none, the machine's Conveyor does not (setup adds none when
 # another record has its folder's name). Returns 1 when no record serves it. Needs jq.
 doctorrecord() {
-  local p e='' t c h=''
+  local p e='' hit='' t c r='' rem='' h='' err=''
   p=$(cd "$MAIN" 2>/dev/null && pwd -P) && while IFS= read -r t; do
     [ "$(cd "$t" 2>/dev/null && pwd -P)" != "$p" ] || { e=1; break; }
   done < <(jq -r '.records | arrays | .[] | objects | .main | strings' "$HOST")
@@ -1583,10 +1598,23 @@ doctorrecord() {
   # or, on a checkout at the same path there, is a record of this checkout's path under a name given by hand (setup's
   # name collision): that record serves this checkout, and a record of this checkout here would start a second engine
   # on the repository. setup (commands/setup.md) offers no service on this machine when doctor prints this ok line.
+  # When no record names this project on a remote build machine, do not tell the user to run setup (hostput skips it)
+  # or to add this client checkout's path.
   t=${MAIN##*/}; t=${t//[^A-Za-z0-9._-]/-}; c=${HERE%/*}/.claude/scripts/hostfile.sh
-  [ ! -f "$c" ] || { [ -z "$e" ] && ! jq -e --arg n "$t" 'any(.records | arrays | .[] | objects; .repo == $n)' "$HOST" >/dev/null; } \
-    || h=$(bash "$c" "$MAIN" 2>/dev/null | jq -r 'select(.local == false) | .host | strings')
-  if [ -n "$h" ]; then echo "ok: the project $t is served on the build machine $h (its record of the host file $HOST): Conveyor for it runs there, not on this machine"
+  if [ -n "$e" ] || jq -e --arg n "$t" 'any(.records | arrays | .[] | objects; .repo == $n)' "$HOST" >/dev/null; then hit=1; fi
+  if [ -f "$c" ]; then
+    r=$(bash "$c" "$MAIN" 2>/dev/null) || :
+    if [ "$(jq -r '.local' <<<"$r" 2>/dev/null)" = false ]; then
+      rem=1
+      h=$(jq -r '.host | strings' <<<"$r" 2>/dev/null)
+      err=$(jq -r '.error // empty' <<<"$r" 2>/dev/null)
+    fi
+  fi
+  if [ -n "$h" ] && [ -n "$hit" ]; then echo "ok: the project $t is served on the build machine $h (its record of the host file $HOST): Conveyor for it runs there, not on this machine"
+  elif [ -n "$rem" ]; then
+    if [ -n "$err" ]; then echo "missing: a record of the host file $HOST for this project on the build machine${h:+ $h} ($err); fix: correct $HOST, and add {\"repo\": \"$t\", \"main\": \"<its main checkout on ${h:-the build machine}>\"} to its records"
+    else echo "missing: a record of the host file $HOST for this project on the build machine $h (the build machine's Conveyor serves only the checkouts its records name); fix: add {\"repo\": \"$t\", \"main\": \"<its main checkout on $h>\"} to the host file's records on $h and in $HOST"; fi
+    return 1
   elif [ -z "$e" ]; then echo "missing: a record of the host file $HOST for this checkout $MAIN (the machine's Conveyor serves only the checkouts its records name); fix: run /conveyor-belt:setup; when it says another record has this checkout's name, add {\"repo\": \"<name>\", \"main\": \"$MAIN\"} to the host file's records by hand"
     return 1; fi
 }

@@ -305,3 +305,62 @@ t_termprune() {
   grep -qF "conveyor.sh board" <<<"$docline" && ! grep -qF "install-service" <<<"$docline" \
     || fail "doctor() printed wrong fix for missing dashboard_term_service.sh: $(cat "$d/doc.out")"
 }
+
+# Bug (#3782): hostput() (called by hostadd()) never checked hostfile.sh local:false, so setup on a remote-SSH client
+# aborted on matching folder basenames or appended the client's local path to the remote build host's records; and
+# doctorrecord() told the user to re-run setup or add the client's local path when no remote record matched.
+t_hostputremote() {
+  local d=$T/$CASE/hp b
+  setup '[]'
+  mkdir -p "$d"
+  b=${R##*/}; b=${b//[^A-Za-z0-9._-]/-}
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  R=$R fx_in '
+    . "$HERE/lib/setup.sh" || exit 9
+    mkdir -p "${HOST%/*}" || exit 10
+    # 1. Matching basename on remote build host: skip without aborting or mutating (checkout flag included).
+    jq -n --arg r "'"$b"'" "{host: \"buildbox\", ssh: \"buildbox\", main: \"/srv/remote\", records: [{repo: \$r, main: \"/srv/remote\"}]}" > "$HOST"
+    cp "$HOST" "'"$d"'/match.want"
+    hostadd > "'"$d"'/match.out" 2>&1 || exit 11
+    hostadd checkout > "'"$d"'/matchco.out" 2>&1 || exit 12
+    cmp -s "$HOST" "'"$d"'/match.want" || exit 13
+    doctorrecord > "'"$d"'/matchdoc.out" 2>&1 || exit 21
+    # 2. Different basename on remote build host: skip without appending local client path; doctorrecord must not
+    # tell the user to run setup again or add the client path.
+    jq -n "{host: \"buildbox\", ssh: \"buildbox\", main: \"/srv/remote\", records: [{repo: \"other-name\", main: \"/srv/other\"}]}" > "$HOST"
+    cp "$HOST" "'"$d"'/diff.want"
+    hostadd > "'"$d"'/diff.out" 2>&1 || exit 14
+    cmp -s "$HOST" "'"$d"'/diff.want" || exit 15
+    ! doctorrecord > "'"$d"'/diffdoc.out" 2>&1 || exit 22
+    # 3. Missing $HOST with committed remote $MAIN/conveyor/host.json: do not create $HOST.
+    rm -f "$HOST"
+    mkdir -p "$MAIN/conveyor"
+    jq -n "{host: \"buildbox\", ssh: \"buildbox\", main: \"/srv/remote\"}" > "$MAIN/conveyor/host.json"
+    hostadd > "'"$d"'/comm.out" 2>&1 || exit 16
+    [ ! -e "$HOST" ] || exit 17
+    rm -rf "$MAIN/conveyor"
+    # 4. Broken remote host.json (missing main): fail and report the hostfile.sh error in both hostadd and doctorrecord.
+    jq -n "{host: \"buildbox\", ssh: \"buildbox\"}" > "$HOST"
+    ! hostadd > "'"$d"'/bad.out" 2>&1 || exit 18
+    ! doctorrecord > "'"$d"'/baddoc.out" 2>&1 || exit 23
+    # 5. Local host.json (no ssh): still appends $MAIN as before.
+    jq -n "{records: [{repo: \"existing\", main: \"/tmp/existing\"}]}" > "$HOST"
+    hostadd > "'"$d"'/local.out" 2>&1 || exit 19
+    jq -e --arg m "$MAIN" "any(.records[]; .main == \$m)" "$HOST" >/dev/null || exit 20
+  '
+  [ "$RC" = 0 ] || fail "t_hostputremote failed (exit $RC): $(cat "$T/$CASE/run.out" "$d"/*.out 2>/dev/null)"
+  grep -qF 'targets the build machine buildbox: did not add' "$d/match.out" \
+    && grep -qF 'targets the build machine buildbox: did not add' "$d/matchco.out" \
+    && grep -qF 'targets the build machine buildbox: did not add' "$d/diff.out" \
+    && grep -qF "$R/conveyor/host.json targets the build machine buildbox: did not add" "$d/comm.out" \
+    && grep -qF 'targets a remote build machine, but conveyor/host.json names no main' "$d/bad.out" \
+    && grep -qF "ok: the project $b is served on the build machine buildbox " "$d/matchdoc.out" \
+    && grep -qF "missing: a record of the host file $XDG_CONFIG_HOME/conveyor/host.json for this project on the build machine buildbox " "$d/diffdoc.out" \
+    && grep -qF "<its main checkout on buildbox>" "$d/diffdoc.out" \
+    && ! grep -qF '/conveyor-belt:setup' "$d/diffdoc.out" \
+    && ! grep -qF "\"main\": \"$R\"" "$d/diffdoc.out" \
+    && grep -qF "conveyor/host.json names no main" "$d/baddoc.out" \
+    && ! grep -qF '/conveyor-belt:setup' "$d/baddoc.out" \
+    && ! grep -qF "\"main\": \"$R\"" "$d/baddoc.out" \
+    || fail "unexpected hostput output: $(head -n 20 "$d"/*.out)"
+}
