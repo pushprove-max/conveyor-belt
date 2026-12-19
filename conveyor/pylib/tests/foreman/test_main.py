@@ -309,6 +309,52 @@ class Launch(unittest.TestCase):
                 self.assertEqual(main.launch(["--cli", "opencode"]), 1)
                 self.assertIn("private directory", err.getvalue())
 
+    def test_launch_ok_remote_ssh(self):
+        # Bug caught: _launch_ok() rejected launching Foreman from the workstation's local main checkout when host.json
+        # points over SSH to a remote build host record.main, or let a worktree, conflicting checkout, or wrong repo pass.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp, "PATH": os.environ["PATH"]},
+                                                                  clear=True):
+            root = os.path.realpath(tmp) + "/alpha"
+            linked = tmp + "/linked"
+            other = os.path.realpath(tmp) + "/other-alpha"
+            remote = "/mnt/build/alpha"
+            subprocess.run(["git", "init", "-q", root], check=True)
+            subprocess.run(["git", "-C", root, "remote", "add", "origin", "https://github.com/example/alpha.git"], check=True)
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(root)
+            subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q",
+                            "--allow-empty", "-m", "one"], check=True)
+            subprocess.run(["git", "worktree", "add", "-q", "--detach", linked], check=True)
+            subprocess.run(["git", "init", "-q", other], check=True)
+            os.mkdir(".conveyor")
+            with open(".conveyor/project.json", "w", encoding="utf-8") as f:
+                json.dump({"plugin": {"follow": "main"}}, f)
+            host = tmp + "/host.json"
+
+            def write_host(data):
+                with open(host, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+
+            write_host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": remote}]})
+            with mock.patch.object(common, "CONVEYOR_MAIN", root), mock.patch.object(common, "HOSTF", host), \
+                    mock.patch.object(run, "MAIN", root), mock.patch("shutil.which", return_value="/bin/claude"), \
+                    mock.patch.object(common, "host_slug", return_value="example/alpha") as slug, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(main._launch_ok("claude"), "/bin/claude")
+                self.assertEqual(main.member("alpha", require_record=True), remote)
+                with mock.patch.object(common, "host_slug", return_value="other/alpha"):
+                    self.assertIsNone(main._launch_ok("claude"))
+                os.chdir(linked)
+                self.assertIsNone(main._launch_ok("claude"))
+                os.chdir(root)
+                for bad in ({"records": [{"repo": "alpha", "main": remote}]},
+                            {"ssh": "buildhost", "records": [{"repo": "alpha", "main": other}]},
+                            {"ssh": "buildhost", "records": [{"repo": "beta", "main": "/mnt/build/beta"}]}):
+                    write_host(bad)
+                    slug.reset_mock()
+                    self.assertIsNone(main._launch_ok("claude"), bad)
+                    slug.assert_not_called()
+
 
 class McpConfig(unittest.TestCase):
     """foreman.mcpConfig and --strict-mcp-config (issue 3133): the Foreman loaded every user MCP server's tools, about
