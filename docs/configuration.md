@@ -1763,10 +1763,11 @@ Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Con
 allowed origin and `Host` on the server's port or the active enrolled HTTPS `--origin`):
 
 - `{"mode": "off"}`: disables terminals.
-- `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: must be submitted from loopback. Reuses
-  normal Board auth (loopback and remote admins) and preserves `owner` pinning
-  when `owner` is named. Without a named session, loopback access uses the existing local access rules and cannot
-  downgrade an active `admin-mfa` policy.
+- `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: the request to save `local` mode must
+  come from a direct loopback connection (peer IP and `Host` on the server's port, never proxy headers), and any
+  `origin` must be an exact loopback HTTPS URL. Once saved, `local` mode allows both loopback connections and signed-in
+  Board admins connecting remotely. It preserves `owner` pinning when `owner` is named. Without a named session,
+  loopback access uses the existing local access rules and cannot downgrade an active `admin-mfa` policy.
 - `{"mode": "admin-mfa", "origin": "<https-url>", "code": "<totp-or-recovery>", "owner"?: "<admin>"}`: requires a live
   named admin session (never `pp_device` alone), an exact valid HTTPS `origin`, an admin with MFA configured, and a
   fresh code checked under the auth store lock.
@@ -1775,7 +1776,7 @@ Every HTTP policy update writes `dashboard-term.json` atomically (`0600`, `O_NOF
 cache, revokes active unlock grants and WebSocket tickets on disable or policy change, and writes an audit entry without
 secrets.
 
-### Unlock TTLs and limits
+### Session limits and timing
 
 - Terminal access follows the Board auth session (no 15-minute idle or 8-hour absolute grant expiry).
 - WebSocket ticket TTL: 15 seconds, single-use, bound to session or grant, terminal session, origin and peer IP.
@@ -1797,9 +1798,10 @@ sessions survive Board restarts.
 
 - Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `ensure`,
   `render-unit`, `render-config`, `write-config`, `probe`, `socket-path`, `tmux`). Creating a local terminal session
-  starts `conveyor-term` detached on demand when the socket is not yet running (on Linux, via `conveyor-term.service`
-  when installed or a transient `systemd-run --user --scope` unit outside `dashboard.service`); use `install` for boot
-  persistence.
+  starts `conveyor-term` detached on demand when the socket is not yet running. On Linux, it uses
+  `conveyor-term.service` when installed, or a transient `systemd-run --user --scope` unit outside `dashboard.service`.
+  On macOS, it starts `tmux start-server` directly. Use `install` for boot or login persistence (`conveyor-term.service`
+  on Linux, `com.conveyor.term` on macOS).
 - The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
   Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS. On macOS, when that default path is 104 bytes or
   longer, Conveyor falls back to `/tmp/ct-<uid>/tmux.sock`.
@@ -1808,8 +1810,10 @@ sessions survive Board restarts.
 - The generated tmux config keeps the default prefix (`C-b`), shows the status bar (`status on`), and turns on
   `mouse on`, `focus-events on` and `set-clipboard on`. It probes the installed `tmux` before adding
   `window-size latest`, `extended-keys on`, `allow-passthrough on` and `terminal-features` entries for `RGB`,
-  `usstyle` and (on `tmux` 3.4 or newer) `hyperlinks`. At the end, `source-file -q ~/.tmux.conf` loads your own
-  overrides; keep `exit-empty off` and `exit-unattached off` there so sessions survive disconnects.
+  `usstyle` and (on `tmux` 3.4 or newer) `hyperlinks`. `set-clipboard on` lets plain programs inside panes use OSC 52
+  writes (`external` drops them). The terminal page ignores OSC 52 read queries (`?`) and never reads the browser
+  clipboard, though tmux answers `?` locally from its own top paste buffer. At the end, `source-file -q ~/.tmux.conf`
+  loads your own overrides; keep `exit-empty off` and `exit-unattached off` there so sessions survive disconnects.
 
 ### Build-host SSH launcher
 

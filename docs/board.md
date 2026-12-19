@@ -5,7 +5,7 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
-## The Dashboard side pane
+## Pulse
 
 Pulse shows the belt in a narrow pane you can put beside your CLI.
 On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** in the top strip.
@@ -63,6 +63,9 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
 - **Open Foreman** opens `/terminal?open=foreman&repo=<project>`.
 - **Open in Terminal** on a Fast lane or Research lane card opens `/terminal?open=lane-fast&repo=<repo>` or
   `/terminal?open=lane-research&repo=<repo>`.
+- `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
+  host configured.
+- `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
 
 **Terminal** stays hidden only when terminal mode is explicitly `off`, and **Live Floor** then opens by default
 ([Standalone terminals](configuration.md#standalone-terminals)).
@@ -73,8 +76,8 @@ Admins can change terminal mode from `/terminal`. Select **Terminal policy** whe
 in the top bar when terminals are enabled.
 
 - **Off** disables browser terminals, revokes active unlock grants and hides the **Terminal** link on the Board.
-- **Local** allows loopback connections on this machine. When you are not signed in and more than one admin account
-  exists, pick an owner admin before saving.
+- **Local** reuses your normal Board login on this machine and for signed-in Board admins connecting remotely. When
+  you are not signed in and more than one admin account exists, pick an owner admin before saving.
 - **Remote** (`admin-mfa`) allows remote HTTPS access on an exact origin URL. It requires a signed-in named admin
   session and a fresh authenticator code before saving.
 
@@ -89,7 +92,8 @@ and no 15-minute or 8-hour timeout. On this machine, requests that pass normal B
 device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
 Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock. Non-admin members receive
 `403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
-shows that notice.
+shows that notice. The **Unlock** and **Lock** button in the top bar stays hidden in `local` mode and appears only in
+`admin-mfa` mode.
 
 HTTPS origin and `Host` checks for the Board and `/terminal` accept an IP literal, `localhost`, `*.local`, `*.ts.net`,
 `*.lan`, `*.home.arpa`, or `*.internal` on the Board server's port, or the active enrolled HTTPS origin (including
@@ -108,7 +112,8 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. At 820 pixels
+terminal** to start a local shell, a build-host shell over non-multiplexed SSH (`ControlMaster=no`,
+`ControlPath=none`), a Foreman or a lane session. At 820 pixels
 wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
@@ -132,8 +137,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   based on the mode the active program enables.
 - On touch screens, press and hold on the terminal to start a text selection, then drag to extend it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
-  ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
-  tmux answers `?` locally from its own top paste buffer.
+  ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
+  `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
   **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. When embedded in the Board, the terminal bars are more compact.
@@ -156,7 +161,7 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
-  [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
+  [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
   and writable.
 - Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas. When embedded in the Board, it
   moves focus back to the Board shell.
@@ -165,7 +170,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 
 Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
 terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
-and saved-log evidence). `/terminal` does not open a second live event feed of its own.
+and saved-log evidence). `/terminal` does not open a second live event feed of its own. When `/terminal` is embedded
+inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state does not auto-open.
 
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of

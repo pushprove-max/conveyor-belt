@@ -472,7 +472,7 @@ From a shell, in your project's checkout, the same steps are
 then `conveyor.sh doctor`.
 
 In Claude Code, run [`/pulse`](units.md#in-claude-code) to see the board.
-With any CLI, you can open [Pulse on the Board](board.md#the-dashboard-side-pane) at `/pulse`.
+With any CLI, you can open [Pulse on the Board](board.md#pulse) at `/pulse`.
 For one project, replace `sample` in `/pulse?project=sample` with the project name.
 
 To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup desktop` in your project's checkout
