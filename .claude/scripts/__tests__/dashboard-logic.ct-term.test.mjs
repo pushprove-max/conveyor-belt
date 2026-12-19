@@ -819,9 +819,10 @@ test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cle
   }
 });
 
-// Bug it catches (#3754, E1, E3): vendored xterm.js UMD scripts fail to mount through CT_TERM, drop
-// onTitleChange on Uint8Array writes, misroute async DECRQM/OSC 11 replies to onUserInput instead of
-// onTermReply, or break bracketed paste encoding and input routing.
+// Bug it catches (#3754, E1, E3; #3753): vendored xterm.js UMD scripts fail to mount through CT_TERM,
+// drop onTitleChange on Uint8Array writes, misroute async DECRQM/OSC 11 replies to onUserInput instead of
+// onTermReply, break bracketed paste encoding and input routing, default cursorBlink off, or rewrite
+// explicit truecolor cell RGB values on setTheme() like the removed remapCell() helper.
 test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate async replies from input, and bracket pastes', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
     runScripts: 'outside-only',
@@ -838,7 +839,14 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     window.eval(FIT_JS);
     window.eval(WEBLINKS_JS);
     window.eval(SRC);
-    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    let mountedTerm = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(options) {
+        super(options);
+        mountedTerm = this;
+      }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, Terminal: SpyTerminal });
     const titles = [];
     const inputs = [];
     const replies = [];
@@ -852,6 +860,7 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     });
     assert.deepEqual(plain(dims), { cols: 80, rows: 24 });
     assert.ok(window.document.querySelector('#host .xterm'), 'xterm root element must mount');
+    assert.equal(mountedTerm.options.cursorBlink, true, 'real xterm.js must mount with cursorBlink enabled by default');
 
     const enc = new TextEncoder();
     await new Promise((resolve) => {
@@ -880,6 +889,30 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
       `${ESC}[200~${ESC}[?1;2c${ESC}[201~`,
     ]);
     assert.equal(replies.length, 2, 'pasted text (including reply-like sequences) must never route to onTermReply');
+
+    // Explicit 24-bit RGB cells matching the initial theme's fg/bg must not be rewritten on setTheme().
+    await new Promise((resolve) => {
+      adapter.write(
+        enc.encode(`${ESC}[H${ESC}[38;2;230;235;244;48;2;11;14;20mX${ESC}[38;2;11;14;20;48;2;230;235;244mY${ESC}[0m`),
+        resolve,
+      );
+    });
+    const light = { background: '#fbfcfe', foreground: '#171c26' };
+    assert.equal(adapter.setTheme(light), true);
+    assert.deepEqual(plain(mountedTerm.options.theme), light);
+    const line = mountedTerm.buffer.active.getLine(0);
+    const cellX = line.getCell(0);
+    const cellY = line.getCell(1);
+    assert.equal(cellX.getChars(), 'X');
+    assert.equal(cellX.isFgRGB(), true);
+    assert.equal(cellX.getFgColor(), 0xe6ebf4);
+    assert.equal(cellX.isBgRGB(), true);
+    assert.equal(cellX.getBgColor(), 0x0b0e14);
+    assert.equal(cellY.getChars(), 'Y');
+    assert.equal(cellY.isFgRGB(), true);
+    assert.equal(cellY.getFgColor(), 0x0b0e14);
+    assert.equal(cellY.isBgRGB(), true);
+    assert.equal(cellY.getBgColor(), 0xe6ebf4);
 
     adapter.dispose();
     assert.equal(rafs.size, 0, 'dispose must leave no pending requestAnimationFrame callbacks');
