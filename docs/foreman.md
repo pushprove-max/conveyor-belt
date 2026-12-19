@@ -16,6 +16,8 @@ from your shell to the CLI. Codex uses `OPENAI_API_KEY` only when it has no `aut
 Conveyor keeps hooks, MCP servers and plugins separate.
 To sign in to the private profile for `codex`, `opencode` or `antigravity`, run
 `conveyor.sh foreman login --cli <name>`. Then start the Foreman again.
+In an interactive terminal, `conveyor.sh foreman --cli <name>` also offers to run that sign-in
+and continues into the Foreman when sign-in succeeds.
 Codex uses a read-only sandbox.
 The picker sends your answer back to the same thread. Use `--new` to start a new thread.
 Waiting for a wake costs no model turns. Each step that asks the model what to do next uses a turn.

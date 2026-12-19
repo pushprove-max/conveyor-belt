@@ -223,14 +223,6 @@ class AskReleaseSkip(unittest.TestCase):
 
 
 class Launch(unittest.TestCase):
-    def test_antigravity_sign_in_without_nonexistent_agy_login(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "FD", tmp):
-            guidance = main.client.login("antigravity", os.path.join(tmp, "agy"))
-        self.assertNotIn("agy login", guidance)
-        self.assertIn("/agy)", guidance)
-        self.assertIn("interactively", guidance)
-        self.assertIn("GEMINI_API_KEY", guidance)
-
     def test_login_cli_dispatch_and_isolation(self):
         # Bug caught: foreman login --cli dropping CLI args, running in the checkout or with loose umask,
         # leaking API keys/config overrides, bypassing linked-worktree or profile-isolation checks, or failing
@@ -389,7 +381,9 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
     def _check_profile_and_state(self, fd, cli, message):
         self.assertIn(f"{cli} cannot start", message)
         home = os.path.realpath(fd) + "/clients/" + cli
-        self.assertIn("HOME=" + home, message)
+        self.assertNotIn("HOME=", message)
+        self.assertNotIn("umask 077", message)
+        self.assertNotIn("mktemp", message)
         self.assertEqual(os.stat(home).st_mode & 0o777, 0o700)
         self.assertNotIn("OPENCODE_CONFIG_CONTENT", message)
         with open(fd + "/state.md", "r+", encoding="utf-8") as f:

@@ -58,6 +58,14 @@ class Pause(Exception):
     """The caller must leave the work pending."""
 
 
+class LoginRequired(Pause):
+    """The CLI's private Foreman profile needs sign-in."""
+
+    def __init__(self, cli, message):
+        super().__init__(message)
+        self.cli = cli
+
+
 def _unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):

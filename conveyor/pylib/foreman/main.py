@@ -544,17 +544,7 @@ def _launch_cli(cli, new, extra):
         return _claude(extra, new)
     if not _state(common.FD):
         return 1
-    if cli in terminal.DRIVERS:
-        return terminal.launch(cli, path, new)
-    # Never fall back to the interactive CLI.
-    try:
-        login = client.login(cli, path)
-    except (OSError, ValueError) as e:
-        _err(f"foreman: {cli} profile setup failed: {e}")
-        return 1
-    _err(f"foreman: {cli} cannot start. This engine cannot verify that all native tools are off. "
-         f"Use conveyor.sh foreman --cli claude. To sign in to the private {cli} profile, run\n{login}")
-    return 1
+    return terminal.launch(cli, path, new)
 
 
 def _claude(args, new):

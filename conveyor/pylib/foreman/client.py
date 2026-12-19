@@ -2,7 +2,6 @@
 """Private Foreman client roots. Only engine drivers can verify a native policy."""
 import os
 import re
-import shlex
 import stat
 import subprocess
 import tempfile
@@ -113,15 +112,37 @@ def command(path):
     return ["/usr/bin/env", f"PATH={os.defpath}{os.pathsep}{bindir}", path]
 
 
-def probe(driver, cwd, env, *args):
+def login_message(cli, home=None):
+    message = f"Sign in to the private {cli} Foreman profile with: conveyor.sh foreman login --cli {cli}"
+    if cli == "antigravity":
+        settings = (f"{home}/.gemini/antigravity-cli/settings.json" if home
+                    else "<profile>/.gemini/antigravity-cli/settings.json")
+        message += f'\nOr set GEMINI_API_KEY and modelProvider: "gemini" in {settings}.'
+    return message
+
+
+def login_required(cli, env=None):
+    from .step import LoginRequired
+
+    return LoginRequired(cli, login_message(cli, env.get("HOME") if env else None))
+
+
+def probe(driver, cwd, env, *args, auth=False):
     from .step import Pause
 
     try:
         return subprocess.run([*driver.command, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=10, check=True).stdout
     except (OSError, subprocess.SubprocessError) as exc:
-        raise Pause(f"{driver.cli} cannot start. Sign in to the private profile with\n"
-                    + login(driver.cli, driver.path)) from exc
+        if auth and isinstance(exc, subprocess.CalledProcessError) and 0 < exc.returncode < 126:
+            raise login_required(driver.cli, env) from exc
+        if isinstance(exc, subprocess.CalledProcessError):
+            detail = f"exit status {exc.returncode}"
+        elif isinstance(exc, subprocess.TimeoutExpired):
+            detail = f"timed out after {exc.timeout}s"
+        else:
+            detail = str(exc)
+        raise Pause(f"{driver.cli} cannot start ({detail}).") from exc
 
 
 def version_allowed(cli, output, min_version):
@@ -157,15 +178,3 @@ def run_login(cli, binary):
         antigravity._isolated(env)
     with tempfile.TemporaryDirectory(dir=scratch_root(), prefix="foreman.") as cwd:
         return subprocess.run(argv, cwd=cwd, env=env, umask=0o077, check=False).returncode
-
-
-def login(cli, binary):
-    argv, env = _login_spec(cli, binary)
-    template = shlex.quote(scratch_root() + "/foreman.XXXXXXXX")
-    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *argv]
-    command = (f'(umask 077 && dir=$(/usr/bin/mktemp -d {template}) && '
-               'trap \'/bin/rmdir "$dir"\' EXIT && cd "$dir" && ' + shlex.join(cmd) + ')')
-    if cli == "antigravity":
-        return (command + "\nSign in interactively in agy. Or set modelProvider to gemini in "
-                f"{env['HOME']}/.gemini/antigravity-cli/settings.json and set GEMINI_API_KEY.")
-    return command
