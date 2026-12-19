@@ -27,7 +27,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
   }));
   decisions[0].triage = { diag: 'Choose a release.', recommended: { label: 'Answer', action: 'answer', args: [decisions[0].id] } };
   decisions[0].triage.alwaysRule = { kind: 'first-test-retry' };
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const deck = $(w, '.needs-deck-canvas');
   assert.equal(deck.querySelector('[data-group="blocked"] .diag-strip code').textContent, 'USD');
   assert.match(deck.querySelector('[data-group="asks"] .precedent').textContent, /Limit by route\? · Yes/);
@@ -39,7 +39,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
   const input = decision.querySelector('.field');
   input.value = 'Still checking';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
-  const reload = live({ open: ['needs'], session: w.sessionStorage }, d);
+  const reload = live({ query: '?tab=overview', open: ['needs'], session: w.sessionStorage }, d);
   const restored = $(reload, '[data-group="decisions"] .custom-wrap');
   assert.equal(restored.querySelector('input').value, input.value);
   assert.equal(restored.hidden, false);
@@ -124,7 +124,7 @@ test('Saving a standing rule emits open-drawer without handling the card or leav
     safe: true, diag: 'Tests failed.', alwaysRule: { kind: 'first-test-retry' },
     recommended: { action: 'comment-retry', args: [card.issue, card.tail], label: 'Retry', why: 'Check `step two`.' },
   };
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const row = () => $(w, '.needs-deck-canvas [data-group="blocked"] .triage').closest('li');
   const save = [...row().querySelectorAll('button')].find((b) => b.textContent === 'Always do this');
   let trigger;
@@ -157,7 +157,7 @@ test('Saving a standing rule emits open-drawer without handling the card or leav
 
 test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar after sending', async () => {
   const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const bar = $(w, '.needs-deck-canvas .batch-bar');
   assert.ok(bar.hidden, 'no triage in the snapshot');
   const add = (issue, action, args, flags = {}) => cards.push({
@@ -218,7 +218,7 @@ test('Ops targets the row’s project and waits for removal before releasing or 
   entries.shutDeps = [409, 410].map((dependency) => ({
     repo, issue: 422, dependency, direct: dependency === 409, card: `c1-${dependency}`, title: 'Export audit CSV',
   }));
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const rows = (group) => w.document.querySelectorAll(`.needs-deck-canvas [data-group="${group}"] .ops-item`);
   const [merge, push] = rows('pushes'), [remove, close] = rows('shutDeps');
   assert.doesNotMatch(close.textContent, /Remove dep/, 'a follow-up cannot be removed from Depends on');
@@ -268,7 +268,7 @@ test('Held cards without issues raise the badge and each button targets its own 
   data.entries.heldCards = ['c20261210T182707-r-0', 'c20261210T182708-r-0'].map((card) => ({
     repo, card, title: 'Fix `copy`', label: 'Review follow-up of #7', reason: 'Held for approval',
   }));
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   assert.equal($(w, '#pill-needs').getAttribute('aria-label'), 'Needs you: 2');
   const rows = w.document.querySelectorAll('.needs-deck-canvas [data-group="heldCards"] .ops-item');
   assert.equal(rows.length, 2);
@@ -287,7 +287,7 @@ test('Held Intake sends the selected issue and never marks a sibling handled', a
   d.panels.needs.data.cards.pipeline = [424, 425, 426, 427].map((issue) => ({
     repo, issue, title: 'Repeated block', cost: 'One check', triage: { diag: 'Repeated block', guardrail: 'Pipeline' },
   }));
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const rows = [...w.document.querySelectorAll('.needs-deck-canvas [data-group="pipeline"] .ops-item')];
   assert.equal(rows.length, 4);
   assert.match(rows[0].textContent, /Cost to every card: One check/);
@@ -365,7 +365,7 @@ test('Needs You keeps untriaged cards, separates push failures and refreshes the
   data.cards.blocked.push({ ...card, card: 'c3-14', issue: 14 }, { ...card, card: 'c4-15', issue: 15, push: true });
   data.entries.stopped = [{ repo: 'sample', title: 'Stopped' }];
   data.autopilot = { on: true, handledToday: 4 };
-  const w = live({ open: ['needs'] }, d);
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const deck = $(w, '.needs-deck-canvas');
   const tabs = () => Array.from(deck.querySelectorAll('.needs-subbar .tab'));
   const labels = ['All (6)', 'Blocked (2)', 'Questions (1)', 'Ops & Deps (2)', 'Held Intake (1)'];

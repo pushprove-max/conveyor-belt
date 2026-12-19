@@ -9,7 +9,7 @@ import { v2, live, snap, two, showAt, shown, coreOf } from './dashboard-view.ct2
 const test = cases(import.meta.url);
 // The page with the feed open and its first snapshot drawn; es sends the test's events.
 function fed(o = {}, first = full()) {
-  const w = live(o, first);
+  const w = live({ query: '?tab=overview', ...o }, first);
   frames(w);
   return { w, es: w.sources[0] };
 }

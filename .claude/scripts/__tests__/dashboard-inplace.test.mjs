@@ -779,7 +779,7 @@ const innerRounds = [
 ];
 for (const [said, start, opts] of innerRounds) {
   test(`${said} that takes Belt's first card off puts Belt's inner scroll back once arrange() made room for it`, () => {
-    const w = v2({ width: 600, ...opts });
+    const w = v2({ query: '?tab=overview', width: 600, ...opts });
     laidOut(w);
     const round = start(w);
     const body = clamped(w);

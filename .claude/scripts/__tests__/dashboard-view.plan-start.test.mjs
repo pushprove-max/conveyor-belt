@@ -37,14 +37,15 @@ async function page(query, plans = {}, d = full(), talk) {
 const step = (w, n) => $(w, `#plan-stage-${n}`);
 const at = (w) => $(w, '.onboard-work .plan-stage').dataset.stage;
 
-// Bug it catches: the strip drawn out of the owner's order, or a key that opens a destination other than the one at
-// its place in the strip (4 not Plan, 9 not Benchmarks).
+// Bug it catches: the strip drawn out of the owner's order (Terminal first, hidden when off, then Live Floor through
+// Benchmarks), or a key 1 to 9 that opens a destination other than Live Floor through Benchmarks (4 not Plan, 9 not Benchmarks).
 test('the strip draws the owner\'s order, keys 1 to 9 open it in that order, and 4 opens Plan', async () => {
   const w = await page('?tab=overview');
   const want = ['live', 'queue', 'belt3d', 'plan', 'rules', 'tests', 'selfheals', 'telemetry', 'benchmarks'];
-  assert.deepEqual([...$(w, '#top-nav').children].map((b) => b.dataset.nav), want, 'the drawn strip');
+  assert.deepEqual([...$(w, '#top-nav').children].map((b) => b.dataset.nav), ['terminal', ...want], 'the drawn strip');
+  assert.equal($(w, '#nav-terminal').hidden, true, 'Terminal stays hidden when terminals are off');
   assert.deepEqual([...w.document.querySelectorAll('#top-nav .nav-name')].map((s) => s.textContent),
-    ['Live Floor', 'Queue', '3D View', 'Plan', 'Rules', 'Tests', 'Self-heals', 'Telemetry', 'Benchmarks'], 'the strip\'s names');
+    ['Terminal', 'Live Floor', 'Queue', '3D View', 'Plan', 'Rules', 'Tests', 'Self-heals', 'Telemetry', 'Benchmarks'], 'the strip\'s names');
   want.forEach((d, i) => { key(w, String(i + 1)); assert.equal(dest(w), d, `key ${i + 1}`); });
   key(w, '4');
   assert.equal(dest(w), 'plan', 'key 4');
