@@ -301,7 +301,16 @@ printf '{bad json\n' > "$IH/auth/dashboard-term.json"
 ! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG=wsproto \
   || fail "install() succeeded without wsproto when dashboard-term.json is malformed"
 grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing wsproto on malformed policy: $(cat "$IH/install.err")"
-rm -f "$IH/auth/dashboard-term.json"
+# Symlinked policy pointing to mode off must fail closed and still require wsproto and h11.
+printf '{"mode":"off"}\n' > "$IH/auth/off-target.json"
+ln -sf "$IH/auth/off-target.json" "$IH/auth/dashboard-term.json"
+for pkg in wsproto h11; do
+  ! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG="$pkg" \
+    || fail "install() succeeded without $pkg when dashboard-term.json is a symlink"
+  grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing $pkg on symlinked policy: $(cat "$IH/install.err")"
+  [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted without $pkg on symlinked policy"
+done
+rm -f "$IH/auth/dashboard-term.json" "$IH/auth/off-target.json"
 
 # Linux systemd unit: MemoryMax=512M and CONVEYOR_TERM_* omitted when unset.
 ih_install CONVEYOR_HOST_OS=Linux || fail "Linux install() failed with all assets and packages: $(cat "$IH/install.err")"
