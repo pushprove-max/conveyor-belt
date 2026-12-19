@@ -508,3 +508,55 @@ STUBEOF
     && grep -qxF 'silent|1|' "$T/$CASE/out" \
     || fail "askmodel() did not surface Antigravity errors cleanly from \$d/err and \$d/events: $(cat "$T/$CASE/out")"
 }
+# Issue 3746. Bug it catches: claudedyn() fails to detect --restricted (or accepts --restricted-mode / keeps a stale
+# 4-bit CONVEYOR_CLAUDEHEADLESS), a no-tool or read-only caller omits --restricted when advertised (or passes it when
+# absent), or a builder / debug testaction call passes --restricted.
+t_contractclauderestrict() {
+  local s
+  s=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = --help ]; then echo help >> "$STUB/helps"; cat "$STUB/help"; exit 0; fi
+cat > /dev/null
+has=no; case " $* " in *" --restricted "*) has=yes ;; esac
+echo "${TAG:-?}:$has" >> "$STUB/seen"
+case " $* " in
+  *" --output-format stream-json "*) echo '{"type":"system","subtype":"init"}'; echo '{"type":"result","is_error":false,"subtype":"success","result":"OK","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}' ;;
+  *) echo '{"type":"result","is_error":false,"subtype":"success","result":"OK","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}' ;;
+esac
+STUBEOF
+)
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  # stub: records whether --restricted is passed on each claude -p call and prints controlled --help flags
+  cread 'printf "%s\n" "$s" > "$STUB/claude" && chmod +x "$STUB/claude"
+    . "$SRC/lib/planexec.sh" && . "$SRC/lib/healscheck.sh"
+    planacct() { echo ""; }; REVIEW_TIMEOUT=60 PLANLIMIT=60
+    echo "  --restricted-mode   not the flag" > "$STUB/help"
+    CONVEYOR_CLAUDEHEADLESS=0000; claudedyn; echo "near=$CONVEYOR_CLAUDEHEADLESS:${CLAUDE_RESTRICT[*]}"
+    echo "  --restricted   strip command tools" > "$STUB/help"
+    CONVEYOR_CLAUDEHEADLESS=0000; claudedyn; echo "on=$CONVEYOR_CLAUDEHEADLESS:${CLAUDE_RESTRICT[*]}"
+    w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w.rv" && echo "{}" > "$w.settings"
+    d=$T/$CASE/d && mkdir -p "$d" && : > "$d/h.ask"
+    for mode in on off; do
+      if [ "$mode" = on ]; then CONVEYOR_CLAUDEHEADLESS=00001; else CONVEYOR_CLAUDEHEADLESS=00000; fi
+      export CONVEYOR_CLAUDEHEADLESS; claudedyn
+      TAG=$mode-ask askmodel "$d" 60 low "" q > /dev/null
+      TAG=$mode-rev claudereview "$w" b i m low > /dev/null 2>&1
+      ( TAG=$mode-plan planexec claude m low "$w" <<<q ) > /dev/null 2>&1
+      ( TAG=$mode-heals healsrun "{\"agent\":\"claude\",\"model\":\"m\",\"effort\":\"low\"}" "$w" "$d/h" 60 )
+      TAG=$mode-ta stopped="" tasess claude m low "" "$w" q "$d/ta.txt" "$d/ta.ev" "$d/ta.err" 60
+    done
+    CONVEYOR_CLAUDEHEADLESS=00001; export CONVEYOR_CLAUDEHEADLESS; claudedyn
+    ( how=debug stopped="" tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits box=(--settings "{}"); TAG=on-debug tasess claude m low "" "$w" q "$d/td.txt" "$d/td.ev" "$d/td.err" 60 )
+    ( buildersandbox() { KEEP=(); }; TAG=on-build session1 "$w" brief build ) > /dev/null 2>&1
+    echo "helps=$(wc -l < "$STUB/helps")"'
+  local want
+  want=$(printf '%s\n' \
+    on-ask:yes on-rev:yes on-plan:yes on-heals:yes on-ta:yes \
+    off-ask:no off-rev:no off-plan:no off-heals:no off-ta:no \
+    on-debug:no on-build:no)
+  grep -qx 'near=00000:' "$T/$CASE/out" \
+    && grep -qx 'on=00001:--restricted' "$T/$CASE/out" \
+    && grep -qx 'helps=2' "$T/$CASE/out" \
+    && [ "$(cat "$STUB/seen" 2>&1)" = "$want" ] \
+    || fail "claudedyn()/callers mishandled --restricted: out=$(cat "$T/$CASE/out") seen=$(cat "$STUB/seen" 2>&1)"
+}

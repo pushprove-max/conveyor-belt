@@ -354,14 +354,14 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   echo "$s"; return "${no:-1}"
 }
 # What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers (Serena's search tools are added by serenaargs(),
-# lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none when the claude takes it (CLAUDE_PP, claudedyn(), lib/control.sh).
+# lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none and --restricted when the claude takes them (CLAUDE_PP, CLAUDE_RESTRICT, claudedyn(), lib/control.sh).
 # With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review), also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
 reviewtools() { # [noshell]
-  local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP (lib/control.sh)
+  local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP, CLAUDE_RESTRICT (lib/control.sh)
   REVIEW_BIN='' REVIEW_SAY='You have no shell'; [ "${1:-}" = noshell ] || reviewbin
   if [ -n "$REVIEW_BIN" ]; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
     REVIEW_SAY="Your shell is read-only: it runs cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...]), and Claude Code's own read-only commands. It refuses every command that writes"; fi
-  REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
+  REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" "${CLAUDE_RESTRICT[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
 # REVIEW_BIN: bin/ (cb-ast) when bin/ast-grep runs, else empty; reviewpath() puts it first on PATH (a Codex one too).
 reviewbin() { REVIEW_BIN=$(sgbindir) || REVIEW_BIN=''; } # sgbindir(): lib/agy.sh
