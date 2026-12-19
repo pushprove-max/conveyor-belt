@@ -87,7 +87,13 @@ and cannot edit the policy. You can also set the policy from the command line wi
 In `local` mode (the default), `/terminal` reuses your normal Board session with no separate terminal password prompt
 and no 15-minute or 8-hour timeout. On this machine, requests that pass normal Board login (or **No login on this
 device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
-Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock.
+Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock. Non-admin members receive
+`403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
+shows that notice.
+
+HTTPS origin and `Host` checks for the Board and `/terminal` accept an IP literal, `localhost`, `*.local`, `*.ts.net`,
+`*.lan`, `*.home.arpa`, or `*.internal` on the Board server's port, or the active enrolled HTTPS origin (including
+another port, such as port 443 behind a proxy). Unknown cross-origin `Origin` headers and other hostnames return `403`.
 
 In `admin-mfa` mode, select **Unlock** to open the **Unlock terminals** modal. Sign in as the enrolled admin and enter
 an authenticator code on the enrolled HTTPS origin. The unlock grant (`pp_term`) stays active for that Board session.

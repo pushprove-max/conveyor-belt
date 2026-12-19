@@ -171,11 +171,26 @@ def notes_script(engine, main, version, save):
                   f'elif git -C {q(main)} cat-file -e {doc} 2>/dev/null; then echo main; git -C {q(main)} show {doc}; else echo none; fi')
 
 
+TERM_LOCAL_SUFFIXES = ('.local', '.ts.net', '.lan', '.home.arpa', '.internal')
+
+
+def _enrolled_term_origin():
+    """Active enrolled HTTPS origin from dashboard-term.json, or None when absent, off, unpinned, or invalid."""
+    g = globals()
+    pol = g['read_term_policy']()
+    if not isinstance(pol, dict) or pol.get('mode') not in ('local', 'admin-mfa') or not pol.get('origin'):
+        return None
+    state = g['term_policy_state'](policy=pol)
+    return state['origin'] if state['enabled'] else None
+
+
 def own_origin_ok(origin, host, server_port):
-    """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost or *.local on
-    server_port, stopping DNS rebinding): shared by JSON writes (own_page()) and WebSocket upgrades."""
+    """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost, *.local, *.ts.net,
+    *.lan, *.home.arpa or *.internal on server_port, or the active enrolled terminal origin, stopping DNS rebinding):
+    shared by JSON writes (own_page()) and WebSocket upgrades."""
     if not isinstance(origin, str) or not isinstance(host, str) or not host or origin != 'https://' + host:
         return False
+    g = globals()
     if host.startswith('[') and host.endswith(']'):
         name, port = host, '443'
     else:
@@ -183,16 +198,21 @@ def own_origin_ok(origin, host, server_port):
         if not sep:
             name, port = host, '443'
     if port != str(server_port):
-        return False
-    g = globals()
+        pinned = _enrolled_term_origin()
+        return bool(pinned and origin == pinned)
     bracketed = name.startswith('[') and name.endswith(']')
     bare = name[1:-1] if bracketed else name
     try:
         ip = g['ipaddress'].ip_address(bare)
         return (ip.version == 6) if bracketed else (ip.version == 4)
     except ValueError:
-        return (not bracketed and (bare == 'localhost'
-                                   or g['re'].fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', bare or '') is not None))
+        if bracketed:
+            return False
+        if bare == 'localhost' or (bool(bare) and len(bare) <= 253 and g['TERM_HOSTNAME'].fullmatch(bare) is not None
+                                   and bare.endswith(TERM_LOCAL_SUFFIXES)):
+            return True
+        pinned = _enrolled_term_origin()
+        return bool(pinned and origin == pinned)
 
 
 TERMINAL_PATHS = frozenset({'/terminal', '/terminal/', '/terminal.html'})
@@ -472,14 +492,15 @@ class Pages:
         return body
 
     def own_origin(self):
-        """Whether Origin, Host and port match this server's own page: shared by own_page() and WebSocket upgrades."""
+        """Whether Origin and Host match this server's own page (on this server's port, or the active enrolled
+        terminal origin): shared by own_page() and WebSocket upgrades."""
         return own_origin_ok(self.headers.get('Origin'), self.headers.get('Host', ''), self.server.server_address[1])
 
     def own_page(self):
         """Whether a write comes from this server's own page. A JSON content type makes a browser ask first (a
         preflight this server never answers), so another site's page cannot send it from the owner's browser; the Origin
-        must be this page's; and the Host must be a name no other site can point here (DNS rebinding gives its
-        page a matching Origin), on this server's port."""
+        must be this page's; and the Host must be an allowed name on this server's port, or the active enrolled terminal
+        origin (stopping DNS rebinding, which gives another site's page a matching Origin)."""
         return self.headers.get('Content-Type') == 'application/json' and self.own_origin()
 
     def reply(self, code, text, headers=None):

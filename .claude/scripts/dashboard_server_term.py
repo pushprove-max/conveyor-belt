@@ -629,9 +629,9 @@ class Terms:
             self._term_audit('term-status', user, result='refused', status=404, reason='not-found')
             return self.send_error(404)
         state = g['term_policy_state'](store, g['read_term_policy']())
-        if state['mode'] == 'local' and g['role_of'](store, user) != 'admin':
-            return self.json_reply(200, {'mode': 'off', 'enrolled': False, 'unlocked': False},
-                                   {'Cache-Control': 'no-store'})
+        if state['enabled'] and state['mode'] == 'local' and g['role_of'](store, user) != 'admin':
+            self._term_audit('term-status', user, result='refused', status=403, reason='admin-required')
+            return self.reply(403, 'admin access is required to use terminals', {'Cache-Control': 'no-store'})
         grant = g['term_check_grant'](
             self.headers.get('Cookie', ''),
             peer_ip=self.client_address[0],

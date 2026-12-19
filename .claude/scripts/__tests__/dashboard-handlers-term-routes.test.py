@@ -68,10 +68,17 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertEqual(r_def_remote.status, 200)
         self.assertEqual((r_def_remote.json()['mode'], r_def_remote.json()['unlocked']), ('local', True))
 
-        # Non-admin member is refused session metadata on both loopback and remote.
+        # Non-admin member is refused with 403 admin-required on both loopback and remote, matching /history.
         for peer, host in (('127.0.0.1', H), ('192.0.2.10', remote_host)):
             r_mem = dh.call('GET', '/api/terms', jar=ana, headers=[('Host', host)], client=peer)
-            self.assertEqual(r_mem.json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
+            r_hist = dh.call('GET', '/api/terms/sess-1/history', jar=ana, headers=[('Host', host)], client=peer)
+            self.assertEqual((r_mem.status, r_mem.headers.get('Cache-Control'), r_mem.text),
+                             (403, 'no-store', 'admin access is required to use terminals'))
+            self.assertEqual((r_mem.status, r_mem.headers.get('Cache-Control'), r_mem.text),
+                             (r_hist.status, r_hist.headers.get('Cache-Control'), r_hist.text))
+        mem_audits = {(r['action'], r.get('result'), r.get('status'), r.get('reason')) for r in audit_rows()}
+        self.assertIn(('term-status', 'refused', 403, 'admin-required'), mem_audits)
+        self.assertIn(('term-history', 'refused', 403, 'admin-required'), mem_audits)
 
         # Non-own-origin Host is refused session metadata in local mode.
         r_bad_host = dh.get('/api/terms', jar, headers=[('Host', f'evil.example.com:{PORT}')])
@@ -109,7 +116,8 @@ class TerminalHttpRoutes(unittest.TestCase):
             self.assertEqual(r_host.json(), {'mode': 'admin-mfa', 'enrolled': True, 'unlocked': False})
 
     def test_shared_own_origin_checks_origin_host_and_port_for_posts_and_ws(self):
-        # Bug: own_origin() and own_page() diverging or accepting DNS-rebindable hosts, wrong ports, or bad IPv6.
+        # Bug: own_origin() and own_page() diverging, blocking *.ts.net or LAN hostnames, or accepting DNS-rebindable
+        # hosts, bare suffixes, suffix spoofs, wrong ports, or bad IPv6.
         for origin, host, port in (
             (U, H, PORT),
             (f'https://[::1]:{PORT}', f'[::1]:{PORT}', PORT),
@@ -117,14 +125,29 @@ class TerminalHttpRoutes(unittest.TestCase):
             (MDNS_ORIGIN, MDNS_HOST, PORT),
             ('https://mybox.local', 'mybox.local', 443),
             ('https://[::1]', '[::1]', 443),
+            (f'https://mybox.tail1234.ts.net:{PORT}', f'mybox.tail1234.ts.net:{PORT}', PORT),
+            ('https://mybox.ts.net', 'mybox.ts.net', 443),
+            (f'https://mybox.lan:{PORT}', f'mybox.lan:{PORT}', PORT),
+            (f'https://mybox.home.arpa:{PORT}', f'mybox.home.arpa:{PORT}', PORT),
+            (f'https://mybox.internal:{PORT}', f'mybox.internal:{PORT}', PORT),
         ):
             self.assertTrue(ds.own_origin_ok(origin, host, port), f'should accept {(origin, host, port)!r}')
         for origin, host, port in (
             (None, H, PORT),
             ('', H, PORT),
             (f'http://{H}', H, PORT),
+            (f'http://mybox.tail1234.ts.net:{PORT}', f'mybox.tail1234.ts.net:{PORT}', PORT),
             (f'https://evil.example.com:{PORT}', f'evil.example.com:{PORT}', PORT),
             (f'https://evil.example.com:{PORT}', H, PORT),
+            (f'https://evil.example.com:{PORT}', f'mybox.tail1234.ts.net:{PORT}', PORT),
+            (f'https://ts.net:{PORT}', f'ts.net:{PORT}', PORT),
+            (f'https://.ts.net:{PORT}', f'.ts.net:{PORT}', PORT),
+            (f'https://-bad.ts.net:{PORT}', f'-bad.ts.net:{PORT}', PORT),
+            (f'https://mybox.ts.net.evil.com:{PORT}', f'mybox.ts.net.evil.com:{PORT}', PORT),
+            (f'https://lan:{PORT}', f'lan:{PORT}', PORT),
+            (f'https://home.arpa:{PORT}', f'home.arpa:{PORT}', PORT),
+            (f'https://internal:{PORT}', f'internal:{PORT}', PORT),
+            (f'https://mybox.tail1234.ts.net:{PORT + 1}', f'mybox.tail1234.ts.net:{PORT + 1}', PORT),
             (U, '127.0.0.1:9999', PORT),
             ('https://127.0.0.1', '127.0.0.1', PORT),
             (f'https://[127.0.0.1]:{PORT}', f'[127.0.0.1]:{PORT}', PORT),
@@ -139,6 +162,79 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertFalse(h.own_page())
         h.headers['Content-Type'] = dh.J
         self.assertTrue(h.own_page())
+
+    @mock.patch.object(dh, 'OUT', dh.VIEW)
+    def test_tailscale_lan_and_enrolled_origins_on_terminal_api_and_ws(self):
+        # Bug (#3759): *.ts.net, explicit LAN hostnames, and enrolled/pinned HTTPS origins (including port-443 proxy
+        # origins) returned 403 on /api/terms* or /ws/term/*, or cross-origin CSWSH Origin headers bypassed own_origin().
+        _, jar = dh.login()
+
+        def ws_headers(host, origin, ticket):
+            return [
+                ('Host', host),
+                ('Origin', origin),
+                ('Upgrade', 'websocket'),
+                ('Connection', 'Upgrade'),
+                ('Sec-WebSocket-Version', '13'),
+                ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ=='),
+                ('Sec-WebSocket-Protocol', f'{ds.TERM_WS_PROTO}, {ds.TERM_WS_TICKET_PREFIX}{ticket}'),
+            ]
+
+        def check_ws_allowed(sess_id, host, origin, client_jar, client='192.0.2.10'):
+            tk = dh.call('POST', '/api/terms/ticket', {'sessionId': sess_id},
+                         dh.page(origin=origin, host=host), client_jar, client=client)
+            self.assertEqual(tk.status, 200, f'ticket failed for {origin!r}: {tk!r}')
+            with mock.patch.object(ds, 'term_wsproto', return_value=object()), \
+                    mock.patch.object(ds, '_term_ws_check_session',
+                                      side_effect=lambda h, *_: (h.reply(200, 'ws-ok'), (False, None))[1]):
+                r = dh.call('GET', f'/ws/term/{sess_id}', jar=client_jar,
+                            headers=ws_headers(host, origin, tk.json()['ticket']), client=client)
+            self.assertEqual((r.status, r.text), (200, 'ws-ok'), f'ws failed for {origin!r}: {r!r}')
+
+        # Local mode: *.ts.net and explicit LAN hostnames succeed on /terminal, /api/terms, /api/terms/ticket, /ws/term/*.
+        for host in (f'mybox.tail1234.ts.net:{PORT}', f'mybox.lan:{PORT}',
+                     f'mybox.home.arpa:{PORT}', f'mybox.internal:{PORT}'):
+            origin = f'https://{host}'
+            self.assertEqual(dh.call('GET', '/terminal', jar=jar, headers=[('Host', host)], client='192.0.2.10').status, 200)
+            st = dh.call('GET', '/api/terms', jar=jar, headers=[('Host', host), ('Origin', origin)], client='192.0.2.10')
+            self.assertEqual((st.status, st.json()['unlocked']), (200, True), f'/api/terms failed for {host!r}')
+            check_ws_allowed('term-1', host, origin, jar)
+            # Cross-origin CSWSH Origin header must be refused with 403 on both /api/terms/ticket and /ws/term/*.
+            evil = f'https://evil.example.com:{PORT}'
+            self.assertEqual(dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                                     dh.page(origin=evil, host=host), jar, client='192.0.2.10').status, 403)
+            r_cswsh = dh.call('GET', '/ws/term/term-1', jar=jar,
+                              headers=ws_headers(host, evil, 'a' * 32), client='192.0.2.10')
+            self.assertEqual(r_cswsh.status, 403, f'CSWSH must be rejected for {host!r}')
+
+        # Enrolled admin-mfa origin on a custom hostname (port 443 proxy origin) succeeds across all routes.
+        ext_host = 'board.example.com'
+        ext_origin = f'https://{ext_host}'
+        secret, mfa_jar, t_login = enroll_admin_mfa_session(ext_origin)
+        self.assertTrue(ds.own_origin_ok(ext_origin, ext_host, PORT))
+        self.assertFalse(ds.own_origin_ok(f'{ext_origin}:443', f'{ext_host}:443', PORT))
+        self.assertFalse(ds.own_origin_ok('https://evil.example.com', ext_host, PORT))
+        code, t_un = next_totp('max', secret, now=t_login + 30)
+        with mock.patch.object(ds.time, 'time', return_value=t_un):
+            self.assertEqual(dh.call('GET', '/terminal', jar=mfa_jar,
+                                     headers=[('Host', ext_host)], client='192.0.2.10').status, 200)
+            r_un = dh.call('POST', '/api/terms/unlock', {'code': code},
+                           dh.page(origin=ext_origin, host=ext_host), mfa_jar, mfa_jar, client='192.0.2.10')
+            self.assertEqual(r_un.status, 200, f'admin-mfa unlock failed for enrolled origin: {r_un!r}')
+            r_st = dh.call('GET', '/api/terms', jar=mfa_jar,
+                           headers=[('Host', ext_host), ('Origin', ext_origin)], client='192.0.2.10')
+            self.assertEqual((r_st.status, r_st.json()['unlocked']), (200, True))
+            check_ws_allowed('term-2', ext_host, ext_origin, mfa_jar)
+            # Cross-origin CSWSH against enrolled host must be rejected with 403 and audited as own-origin.
+            r_cswsh_mfa = dh.call('GET', '/ws/term/term-2', jar=mfa_jar,
+                                  headers=ws_headers(ext_host, 'https://evil.example.com', 'b' * 32),
+                                  client='192.0.2.10')
+            self.assertEqual(r_cswsh_mfa.status, 403)
+            # Once policy is turned off, the previously enrolled hostname is no longer accepted.
+            self.assertIsNone(dh.quiet(ds.cli_terminals, ['off']))
+            self.assertFalse(ds.own_origin_ok(ext_origin, ext_host, PORT))
+        ws_refusals = {(r['action'], r.get('status'), r.get('reason')) for r in audit_rows()}
+        self.assertIn(('term-ws', 403, 'own-origin'), ws_refusals)
 
     def test_unlock_and_lock_enforce_own_page_admin_role_and_local_no_cookie(self):
         # Bug: unlock/lock bypassing own_page(), allowing non-admin members, or minting unnecessary pp_term cookies in

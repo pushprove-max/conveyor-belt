@@ -1746,13 +1746,17 @@ dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 - `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
   re-enable it from the command line or via `POST /api/terms/policy`.
 - `local` reuses normal Board auth on this machine and for authenticated Board admins remotely, with no separate
-  terminal password or forced authenticator prompt. Same-origin and `Host` checks stay enforced (and an explicit
-  `--origin` stays enforced if set).
+  terminal password or forced authenticator prompt. Non-admin members receive `403` with
+  `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal` shows that
+  notice. Same-origin and `Host` checks accept an IP literal, `localhost`, `*.local`, `*.ts.net`, `*.lan`,
+  `*.home.arpa`, or `*.internal` on the Board server's port, or the active enrolled HTTPS `--origin` (even on another
+  port, such as port 443). Unknown cross-origin `Origin` headers and other hostnames return `403`. An explicit
+  `--origin` stays enforced if set.
 - `admin-mfa` is opt-in and requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact
-  match on the enrolled HTTPS `--origin`.
+  match on the enrolled HTTPS `--origin` (including port 443 behind a proxy).
 
-Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, same
-origin/host/port):
+Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, from an
+allowed origin and `Host` on the server's port or the active enrolled HTTPS `--origin`):
 
 - `{"mode": "off"}`: disables terminals.
 - `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: must be submitted from loopback. Reuses
