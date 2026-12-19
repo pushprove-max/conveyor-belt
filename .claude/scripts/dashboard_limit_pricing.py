@@ -266,7 +266,9 @@ def card_costs(part, lines=None, kept=None, dest=None):
     A card with a step running may hold `live`, that step's tokens so far: it is priced the same way into
     live.usd, and is no part of the card's usd, which stays the finished steps'.
 
-    Each priced step names the model it was priced at (pricedAs), so the snapshot can sum the dollars by model.
+    Each priced step names the model it was priced at (pricedAs), so the snapshot can sum the dollars by model, except a
+    test run or a non-`unread` zero-token step with no price (or an OpenCode step with zero tokens and no positive
+    cost), which is $0 with no pricedAs or pricedBy.
 
     A session's result names the models that actually ran (stats.models) and each one's tokens (stats.byModel):
     those are what is priced, not the model the session was launched on (asked for Sonnet, ran Opus: Opus rates). One
@@ -274,7 +276,9 @@ def card_costs(part, lines=None, kept=None, dest=None):
     pricedAs is the one that cost most. The 1-hour cache writes are each model's own (byModel write1h, read from the
     answers each model gave); those no model's count accounts for go to the one model that wrote cache with no count
     of its own, and with more than one such model the step is unpriced: whose they were is not known.
-    A model that ran with no price leaves the step unpriced, never priced at another model's rate.
+    A model that ran with no price leaves the step unpriced, never priced at another model's rate, except when the step
+    is not `unread`, counted zero tokens (with no non-zero or unreadable `stats.byModel` tokens), and has no positive
+    OpenCode cost: that step is $0 with no pricedAs or pricedBy.
 
     Each priced step also has pricedBy, {model: {usd, tokens}}: what each model that ran it cost and used, so the
     totals by model split a session that ran on two models between them.
@@ -287,7 +291,9 @@ def card_costs(part, lines=None, kept=None, dest=None):
 
     A session OpenCode ran (model opencode:<provider>/<model>) is priced at the dollars OpenCode reported for it
     (usage.cost, the sum of its calls' costs): no list price here names its model, and none is guessed. One whose usage
-    holds no cost (a call reported none) is unpriced. One whose model the pack prices, or names as an alias of a
+    holds no cost (a call reported none) is unpriced, unless the step is not `unread` and counted zero tokens (with no
+    non-zero or unreadable `stats.byModel` tokens), in which case it is $0 with no pricedAs or pricedBy. One whose model
+    the pack prices, or names as an alias of a
     model, is priced at that price instead, from its token split.
 
     The part's `prices` (the pack's prices, added models and aliases) are put over the table first (use_prices), and
@@ -295,9 +301,11 @@ def card_costs(part, lines=None, kept=None, dest=None):
     means. A step priced at a model an override prices has override: true. The part gets `table`, the built-in rows as
     they were before ({model: [input, output, cache read]}), `aliases`, the built-in aliases ({alias: model}), and `names`, the display name each model of the table or
     the pack has when the pack gives it none (display), for the Rules tab's Model prices. With `since` (a time as the steps' lines write it), it
-    gets `seen` too: each model ID the steps of that time or later ran ({model, sessions: how many steps, routes: the
-    routes their lines name (proxy, subscription), as: the model it is priced as, null when none prices it}), the most
-    used first. The part's `research` ({worktree, projects}: the research lane's folder and Claude Code's projects
+    gets `seen` too: each model ID run by tries of that time or later that counted tokens, are `unread`, reported a
+    positive `usage.cost`, or had non-zero or unreadable `stats.byModel` tokens ({model, sessions: how many steps,
+    routes: the routes their lines name (proxy, subscription), as: the model it is priced as, null when none prices it}),
+    the most used first. Zero-token non-`unread` tries with no positive cost and no non-zero or unreadable
+    `stats.byModel` tokens are left out of `seen`. The part's `research` ({worktree, projects}: the research lane's folder and Claude Code's projects
     folder), taken out of the part, adds the model IDs its sessions ran from that time on (lane_models), one session
     each: they are no card's step. An ID only they ran has lane: true, as the belt never runs it: the Board counts its
     sessions, and does not list it as a model with no price. With <kept>, the transcripts read are kept in
@@ -343,6 +351,21 @@ def card_costs(part, lines=None, kept=None, dest=None):
 
     def counted(u):
         return any(nums(u, ("input", "write", "write1h", "read", "output")) or ())
+
+    def pos_cost(u):
+        c = u.get("cost") if isinstance(u, dict) else None
+        return not isinstance(c, bool) and isinstance(c, (int, float)) and c > 0
+
+    def zero_ran(r):
+        if r is None:
+            return True
+        for v in r.values():
+            if v is None:
+                continue
+            k = nums(v, ("input", "write", "write1h", "read", "output"))
+            if k is None or any(k):
+                return False
+        return True
 
     def none_counted(step):
         """True when the step counted no token, of its own or in alsoUsed: only such a step takes a median
@@ -392,6 +415,13 @@ def card_costs(part, lines=None, kept=None, dest=None):
         if n is None:
             return None, None, "a token count is not a number", None
         m = step.get("model")
+        # A non-unread step with zero tokens costs $0 regardless of model (e.g. a rejected or misspelled model slug);
+        # keep the normal path when all models are already known or OpenCode reported a positive cost.
+        if not any(n) and zero_ran(r) and not (isinstance(m, str) and m.startswith("opencode:") and pos_cost(u)):
+            opencode_unpriced = isinstance(m, str) and m.startswith("opencode:") and known(m) is None
+            if opencode_unpriced or (r is None and not (isinstance(m, str) and known(m) is not None)) \
+                    or (r is not None and any(known(x) is None for x in r)):
+                return 0, None, None, None
         if isinstance(m, str) and m.startswith("opencode:") and known(m) is not None:
             k = known(m)
             d = rnd(split(n, rate_at(k, step.get("time"))))
@@ -467,8 +497,9 @@ def card_costs(part, lines=None, kept=None, dest=None):
         return None
 
     def priced(card):
-        """The card priced, in place. Returns {uses: what seen counts of it: each step's [time, the models it ran, its
-        route or None], of every time (count() keeps those of since or later); costs: each step priced exactly, [time,
+        """The card priced, in place. Returns {uses: what seen counts of it: each step's [time, the models of its tries
+        that counted tokens, were unread, reported a positive cost, or had non-zero or unreadable stats.byModel tokens,
+        its route or None], of every time (count() keeps those of since or later); costs: each step priced exactly, [time,
         the model it was priced at, its kind, its dollars], what estimate_rest takes its medians from; rest: whether a
         step of it waits for estimate_rest}."""
         uses, costs = [], []
@@ -478,7 +509,9 @@ def card_costs(part, lines=None, kept=None, dest=None):
             if s.get("step") != "test" and isinstance(s.get("time"), str):
                 # Each try's models: an earlier try kept in alsoUsed (TRYFOLD) ran the step too.
                 tries = [s, *(a for a in (s.get("alsoUsed") if isinstance(s.get("alsoUsed"), list) else []) if isinstance(a, dict))]
-                xs = sorted({x for t in tries for x in (ran(t) or [t.get("model")]) if isinstance(x, str) and x})
+                xs = sorted({x for t in tries
+                             if counted(t.get("usage")) or unread(t) or pos_cost(t.get("usage")) or not zero_ran(ran(t))
+                             for x in (ran(t) or [t.get("model")]) if isinstance(x, str) and x})
                 if xs:
                     uses.append([s["time"], xs, s["route"] if isinstance(s.get("route"), str) and s["route"] else None])
             s["usd"], m, why, by = step_usd(s, None)
