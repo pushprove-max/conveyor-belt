@@ -20,6 +20,7 @@ samplebase() {
   sampleenv; export XDG_DATA_HOME=$T/$CASE/data
   template sample samplemake && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_DATA_HOME/conveyor" && cp -a "$FIXTURE.sample/sample" "$S" \
     && cp -a "$FIXTURE.sample/gh" "$G" && cp -a "$FIXTURE.sample/board-venv" "$XDG_DATA_HOME/conveyor/board-venv" \
+    && termsock \
     || fail "the sample repo was not made"
   echo '[{"tagName":"v1.0.0","isDraft":false,"isPrerelease":false}]' > "$G/releases"
   PATH=$G:$PATH
@@ -37,6 +38,16 @@ sampleenv() {
   export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
   # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
   export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json
+  # Keep conveyor-term's runtime socket dir and socket path inside the case temp dir, never /run/user/$UID or
+  # ~/Library/Caches/conveyor-term (also works when a test overrides HOME, and stays short for macOS sun_path).
+  export XDG_RUNTIME_DIR=$T/$CASE/run
+  export CONVEYOR_TERM_SOCKET=$T/$CASE/run/t.sock
+}
+# Private 0700 dir and Unix socket at CONVEYOR_TERM_SOCKET so default local-mode doctor passes against $G/tmux.
+termsock() {
+  local s=$CONVEYOR_TERM_SOCKET
+  (umask 077 && mkdir -p "${s%/*}" && chmod 700 "${s%/*}") && rm -f "$s" \
+    && python3 -c 'import socket, sys; k = socket.socket(socket.AF_UNIX); k.bind(sys.argv[1])' "$s"
 }
 samplemake() { # <folder>: what sample copies, in <folder>: sample, origin.git, gh (G) and board-venv
   local S=$1/sample G=$1/gh
@@ -94,7 +105,22 @@ EOF
   # An OpenCode that lists no models: the host's own, found otherwise, is asked `opencode models` by doctor and the
   # Board's check (hostclis), and can take its whole 20 s timeout to answer.
   # stub: setup's host opencode, in $G and not $STUB, that lists no models
-  printf '#!/bin/sh\nexit 1\n' > "$G/opencode"; chmod +x "$G/gh" "$G/claude" "$G/codex" "$G/opencode" || return 1
+  printf '#!/bin/sh\nexit 1\n' > "$G/opencode"
+  # Keep setup's conveyor-term service install hermetic: never touch the host's systemd or launchd.
+  printf '#!/bin/sh\necho "systemctl $*" >> "$G/svc"\ncase "$*" in *"is-active"*) exit 1;; esac\n' > "$G/systemctl"
+  printf '#!/bin/sh\necho "launchctl $*" >> "$G/svc"\ncase "$*" in "print "*) exit 1;; esac\n' > "$G/launchctl"
+  # stub: setup's host tmux 3.6 with -D/-N support and a live display-message answer for conveyor-term checks.
+  cat > "$G/tmux" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" != -V ] || { echo 'tmux 3.6'; exit 0; }
+case "${1:-}:${2:-}:${3:-}" in
+  -N:-S:/dev/null/conveyor-term-probe|-D:-S:/dev/null/conveyor-term-probe)
+    printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2; exit 1 ;;
+esac
+[ "${4:-}" != display-message ] || { echo 4242; exit 0; }
+exit 0
+EOF
+  chmod +x "$G/gh" "$G/claude" "$G/codex" "$G/opencode" "$G/systemctl" "$G/launchctl" "$G/tmux" || return 1
   # The Board's virtualenv, already made: its python3 records each pip call in $G/pip and, as pip with
   # --require-hashes does, fails unless the file it is given pins each package the Board imports, with a hash; it
   # fails to import the package $G/nopkg names. Bug: the file did not pin ast-grep-cli, so setup installed no ast-grep

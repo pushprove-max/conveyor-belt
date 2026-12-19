@@ -38,6 +38,7 @@ doctordone() {
   e=$(printf '%s' "$DOCTORTPL" | sed 's/[][\.*^$#]/\\&/g')
   grep -rlIZF --exclude-dir=objects -- "$DOCTORTPL" "$T/$CASE" | xargs -0 -r sed -i "s#$e#$T/$CASE#g" || fail "the copy's paths were not set"
   [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u-w || fail "the copy's read-only files were not kept so"
+  termsock || fail "the conveyor-term socket fixture was not made"
   doctorpath
 }
 doctormake() ( # <folder>: the sample, set up with its pin, made as a case whose folder is <folder>
@@ -50,6 +51,7 @@ doctormake() ( # <folder>: the sample, set up with its pin, made as a case whose
   local c=$SRC/../.claude f; rm "$D/.claude" && mkdir -p "$D/.claude/scripts" || fail "the code repo's .claude was not made"
   for f in "$c"/*; do [ "${f##*/}" = scripts ] || ln -s "$f" "$D/.claude/" || fail "$f was not linked"; done
   for f in "$c"/scripts/*; do [ "${f##*/}" = dashboard.sh ] || ln -s "$f" "$D/.claude/scripts/" || fail "$f was not linked"; done
+  rm -f "$CONVEYOR_TERM_SOCKET"
 )
 # The Board running (#108), for a doctor run with $T/$CASE/board first on PATH and CONVEYOR_DASHBOARD_PORT=8791: curl
 # gets its login page, under its own certificate (there, beside the case's login store, sample), on the port the Board

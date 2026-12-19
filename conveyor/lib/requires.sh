@@ -19,7 +19,7 @@ REQ_HERE=.; [[ ${BASH_SOURCE[0]} != */* ]] || REQ_HERE=${BASH_SOURCE[0]%/*}
 
 # The requirements, in the order they are installed. The GNU tools are macOS's only.
 req_names() {
-  echo bash jq git flock python3 gh claude codex openssl
+  echo bash jq git flock python3 gh claude codex openssl tmux
   [ "$(uname -s)" != Darwin ] || echo coreutils findutils gnu-sed grep
 }
 # What a requirement is, as its lines name it.
@@ -28,10 +28,11 @@ req_desc() {
     bash) echo "bash $(req_min bash) or newer" ;; jq) echo "jq $(req_min jq) or newer" ;; python3) echo "Python 3 with venv" ;;
     gh) echo "gh, the GitHub CLI" ;; claude) echo "the Claude Code CLI (claude) $(req_min claude) or newer" ;;
     codex) echo "the Codex CLI (codex)" ;; openssl) echo "openssl, with -addext" ;;
+    tmux) echo "tmux $(req_min tmux) or newer, for standalone terminals" ;;
     coreutils|findutils|gnu-sed|grep) echo "Homebrew's $1" ;; *) echo "$1" ;;
   esac
 }
-req_min() { case $1 in bash) echo 5.1 ;; jq) echo 1.8 ;; claude) echo 2.1.337 ;; esac; }
+req_min() { case $1 in bash) echo 5.1 ;; jq) echo 1.8 ;; claude) echo 2.1.337 ;; tmux) echo 3.2 ;; esac; }
 # 0 when the dotted version <a> is <b> or newer.
 req_vge() { # <a> <b>
   local IFS=. a b i=0
@@ -57,7 +58,9 @@ req_state() { # <name>
   # type -P: the file, never the engine's own function of that name (git).
   p=$(type -P "$1") || { REQ_WHY="none on PATH"; return 0; }
   REQ_AT=$p
-  if [ "$1" = openssl ]; then REQ_VER=$("$p" version 2>/dev/null); else REQ_VER=$("$p" --version 2>/dev/null); fi
+  if [ "$1" = openssl ]; then REQ_VER=$("$p" version 2>/dev/null)
+  elif [ "$1" = tmux ]; then REQ_VER=$("$p" -V 2>/dev/null)
+  else REQ_VER=$("$p" --version 2>/dev/null); fi
   REQ_VER=$(printf '%s\n' "$REQ_VER" | sed -n '1s/^[^0-9]*\([0-9][0-9]*\(\.[0-9][0-9]*\)*\).*/\1/p')
   m=$(req_min "$1")
   if [ -n "$m" ] && { [ -z "$REQ_VER" ] || ! req_vge "$REQ_VER" "$m"; }; then REQ_WHY="found ${REQ_VER:-no version} at $p"

@@ -63,8 +63,8 @@ termfgprobe() { # <tmux_bin>
 }
 
 # Doctor's standalone terminal checks: prints default local when dashboard-term.json is absent, and stays silent
-# when explicit mode is off. When explicitly enabled, verifies tmux availability, -D and -N flags, tmux-256color
-# terminfo, and conveyor-term socket liveness via .claude/scripts/dashboard_term_service.sh.
+# when explicit mode is off. When mode is local (including default absent) or admin-mfa, verifies tmux availability,
+# -D and -N flags, tmux-256color terminfo, and conveyor-term socket liveness via .claude/scripts/dashboard_term_service.sh.
 termdoctor() {
   local f mode rc=0 svc srv out line bin='' no_start='' ws='' dt='' e sock pid bad=0
   svc=${HERE%/*}/.claude/scripts/dashboard_term_service.sh
@@ -80,7 +80,6 @@ termdoctor() {
   fi
   if p_absent "$f"; then
     echo "ok: standalone terminals default to local on loopback ($f is absent; run $BOARD_VENV/bin/python3 $srv terminals off to disable)"
-    return 0
   fi
   [ "$mode" != off ] || return 0
   if [ ! -f "$svc" ]; then

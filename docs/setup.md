@@ -32,7 +32,7 @@ found and where.
   it is not signed in, setup starts `codex login`.
 - For the Board, an `openssl` whose `req` takes `-addext`: OpenSSL 1.1.1 or newer, or the LibreSSL in macOS's `/usr/bin/openssl`. It makes the Board's certificate.
 - On macOS, Homebrew's coreutils, findutils, gnu-sed and grep. To install the Homebrew requirements by hand:
-  `brew install bash jq coreutils findutils gnu-sed grep flock`.
+  `brew install bash jq coreutils findutils gnu-sed grep flock tmux`.
 - Matt Pocock's skills, the plugin `mattpocock-skills` of the official marketplace. `/conveyor-belt:plan` reads it.
   When it is missing, setup offers to install it (`claude plugin install mattpocock-skills@claude-plugins-official`).
   Not now skips the install, and setup still finishes. If the install fails, setup shows the command and continues.
@@ -61,15 +61,15 @@ found and where.
   symbolic link.
 - `tmux` 3.2 or newer (with `-D` and `-N` support), for standalone terminals on
   `/terminal` (enabled by default in `local` mode on loopback when `dashboard-term.json` is absent, or when set to `local`
-  or `admin-mfa` in `dashboard-term.json` beside the Board's login store). Setup does not install `tmux`. Creating a
-  local session starts the `conveyor-term` tmux server on demand; install the `conveyor-term` user service with
-  `.claude/scripts/dashboard_term_service.sh install` only for boot persistence. When terminal mode is `off`, setup and
-  `conveyor.sh doctor` skip the `tmux` and `conveyor-term` checks. When `dashboard-term.json` is absent, setup and
-  `conveyor.sh doctor` report that standalone terminals default to `local` on loopback and skip the `tmux` and
-  `conveyor-term` checks (even though the default `local` mode still needs `tmux` to start a session). When
-  `dashboard-term.json` sets `local` or `admin-mfa`, setup prints the terminal checks and `conveyor.sh doctor` checks
-  `tmux` and `conveyor-term`. `conveyor.sh doctor` fails if `dashboard-term.json` is not valid, `tmux` is missing or
-  lacks `-D` or `-N` support, or `conveyor-term` is stopped. When the `tmux-256color` terminfo entry is missing,
+  or `admin-mfa` in `dashboard-term.json` beside the Board's login store). `/conveyor-belt:setup` installs `tmux` and
+  the `conveyor-term` user service. Board installs and updates refresh the Board's virtualenv when a required Python
+  package is missing and install or refresh `conveyor-term` when terminal mode is not `off` and `tmux` 3.2 or newer is
+  available. If `tmux` is missing during an unattended update, Conveyor prints a warning and leaves the Board running.
+  When `dashboard-term.json` is absent, setup and `conveyor.sh doctor` report that standalone terminals default to
+  `local` on loopback and check `tmux` and `conveyor-term`. When terminal mode is `off`, setup and `conveyor.sh doctor`
+  skip the `tmux` and `conveyor-term` terminal checks (while `conveyor.sh doctor` still checks `tmux` as a
+  requirement). `conveyor.sh doctor` fails if `dashboard-term.json` is not valid, `tmux` is missing or lacks `-D` or
+  `-N` support, or `conveyor-term` is stopped. When the `tmux-256color` terminfo entry is missing,
   `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).
 
 Conveyor runs on macOS and Linux.

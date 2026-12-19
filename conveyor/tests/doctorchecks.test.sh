@@ -30,6 +30,7 @@ doctor_ro() {
     || fail "the set-up sample was not copied"
   e=$(printf '%s' "$DOCTORTPL/sample" | sed 's/[][\.*^$#]/\\&/g')
   sed "s#$e#$S#g" "$DOCTORTPL/config/conveyor/host.json" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file was not written"
+  termsock || fail "the conveyor-term socket fixture was not made"
   doctorpath "$DOCTORTPL/code"
 }
 # Un-setup sample fixture without coderepo copy or dashboard.sh/serena probes: shares immutable $DOCTORTPL/code
@@ -352,9 +353,9 @@ t_doctorbuildcustom() {
     || fail "doctor gave no build-machine line for a record named custom whose main is the checkout $S: $out"
 }
 
-# Issue 3700 (D1), updated for #3727. Bug caught: doctor failed without tmux or reported host.json terminal mode
-# when dashboard-term.json is absent (instead of reporting default local on loopback), or ran tmux/conveyor-term checks
-# when dashboard-term.json sets mode "off".
+# Issue 3700 (D1), updated for #3739. Bug caught: termdoctor() returned 0 early when dashboard-term.json is absent
+# (instead of checking tmux/conveyor-term under default local mode), or ran tmux/conveyor-term checks when
+# dashboard-term.json sets mode "off".
 t_doctortermoff() {
   local X out p notmux; doctor_ro
   p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
@@ -363,15 +364,23 @@ t_doctortermoff() {
   jq '. + {terminal: {mode: "local"}}' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/$CASE/h" \
     && mv "$T/$CASE/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host.json was not updated"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
-    || fail "doctor failed without tmux when terminal policy file is absent: $out"
+    && fail "doctor passed without tmux when terminal policy file is absent (default local): $out"
   grep -qF "ok: standalone terminals default to local on loopback ($p is absent;" <<<"$out" \
-    && ! grep -qiE 'conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
-    || fail "doctor did not report default local without running tmux/conveyor-term checks when policy file is absent: $out"
+    && grep -q '^missing: tmux, for standalone terminals ' <<<"$out" \
+    || fail "doctor did not report default local and check tmux when policy file is absent: $out"
   mkdir -p "$(dirname "$p")" && printf '{"mode":"off"}\n' > "$p" || fail "off policy file was not written"
+  # Call termdoctor directly to confirm mode "off" emits no terminal checks even with tmux absent.
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  R=$S PATH=$notmux CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' fx_in '
+    . "$HERE/lib/install.sh" && . "$HERE/lib/doctor.sh" && termdoctor
+  '
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] \
+    || fail "termdoctor ran checks or failed when terminal mode is off (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
-    || fail "doctor failed without tmux when terminal mode is off: $out"
-  ! grep -qiE 'standalone terminals|conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
-    || fail "doctor ran tmux or conveyor-term checks when terminal mode is off: $out"
+    && fail "doctor passed without required tmux on PATH: $out"
+  ! grep -qiE 'ok: standalone terminals default|conveyor-term|tmux-256color|^missing: tmux, ' <<<"$out" \
+    && grep -q '^missing: tmux 3.2 or newer, for standalone terminals (none on PATH);' <<<"$out" \
+    || fail "doctor ran terminal checks or skipped requirement check for tmux when mode is off: $out"
 }
 
 # Issue 3700 (D2). Bug caught: when terminal mode is enabled (local or admin-mfa) in dashboard-term.json beside the
@@ -390,6 +399,7 @@ t_doctortermenabled() {
   # Stub tmux and infocmp for stopped-service, live-service, terminfo fallback, and -D/-N flag checks.
   cat > "$b/tmux" <<'EOF'
 #!/usr/bin/env bash
+[ "${1:-}" != -V ] || { echo 'tmux 3.6'; exit 0; }
 case "${TMUX_STUB_MODE:-ok}" in
   no-n) printf 'tmux: unknown option -- N\nusage: tmux [-2CDlVv]\n' >&2; exit 1 ;;
   no-d) [ "${1:-}" != -D ] || { printf 'tmux: unknown option -- D\nusage: tmux [-2ClNVv]\n' >&2; exit 1; } ;;
@@ -453,10 +463,11 @@ EOF
     || fail "termdoctor did not refuse invalid, symlink, or multi-object policy file with runnable fix: $(cat "$T/$CASE/bad.out" "$T/$CASE/link.out" "$T/$CASE/two.out")"
 }
 
-# Issue 3700 (D3). Bug caught: BOARD_PKGS lacked wsproto or h11, requirements.txt did not pin them, setup/doctor did
-# not validate them in the Board virtualenv after filling, or setup skipped terminal diagnostics when enabled.
+# Issue 3700 (D3), updated for #3739. Bug caught: BOARD_PKGS lacked wsproto or h11, requirements.txt did not pin them,
+# setup/doctor did not validate them in the Board virtualenv after filling, or setup skipped conveyor-term install /
+# terminal checks under default local mode (or ran them when mode is off).
 t_setupboardpkgs() {
-  local X out pkg p notmux; doctor_sample
+  local X out pkg p notmux b=$T/$CASE/tbin; doctor_sample
   out=$(R=$S bash -c 'HERE=$1; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" && printf "%s\n" "$BOARD_PKGS"' _ "$D/conveyor")
   case " $out " in
     *" wsproto "*) ;; *) fail "BOARD_PKGS does not include wsproto: $out" ;;
@@ -464,11 +475,30 @@ t_setupboardpkgs() {
   case " $out " in
     *" h11 "*) ;; *) fail "BOARD_PKGS does not include h11: $out" ;;
   esac
-  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin 2>&1) \
+  mkdir -p "$b"
+  # stub: tmux 3.6 with -D/-N support so setup runs termservice_ensure without depending on host tmux.
+  cat > "$b/tmux" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" != -V ] || { echo 'tmux 3.6'; exit 0; }
+case "${1:-}:${2:-}:${3:-}" in
+  -N:-S:/dev/null/conveyor-term-probe|-D:-S:/dev/null/conveyor-term-probe)
+    printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2; exit 1 ;;
+esac
+exit 0
+EOF
+  chmod +x "$b/tmux" || fail "tmux stub failed"
+  out=$(cd "$S" && CONVEYOR_TERM_TMUX_BIN='' PATH=$b:$PATH bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin 2>&1) \
     || fail "setup failed to validate BOARD_PKGS with wsproto and h11 present: $out"
   grep -q '^ok: standalone terminals default to local on loopback ' <<<"$out" \
-    && ! grep -qiE 'conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
-    || fail "setup did not report default local without running tmux/conveyor-term checks when policy file is absent: $out"
+    && grep -q "^ok: tmux ($b/tmux), with -D and -N support, for standalone terminals$" <<<"$out" \
+    && grep -qE 'conveyor-term\.service|com\.conveyor\.term' "$G/svc" \
+    || fail "setup did not check tmux and install conveyor-term under default local mode: $out $(cat "$G/svc" 2>/dev/null)"
+  p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
+  rm -f "$G/svc" && mkdir -p "$(dirname "$p")" && printf '{"mode":"off"}\n' > "$p" || fail "off policy failed"
+  out=$(cd "$S" && CONVEYOR_TERM_TMUX_BIN='' PATH=$b:$PATH bash "$X" setup --fast-lane no --research-lane no --spine no --pin 2>&1) \
+    || fail "setup failed when terminal mode is off: $out"
+  [ ! -s "$G/svc" ] && ! grep -qiE 'conveyor-term|tmux-256color|^(ok|missing|warning|not checked): tmux' <<<"$out" \
+    || fail "setup installed conveyor-term or ran terminal checks when mode is off: $out $(cat "$G/svc" 2>/dev/null)"
   for pkg in wsproto h11; do
     echo "$pkg" > "$G/nopkg"
     out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --spine no --pin 2>&1) \
@@ -486,11 +516,39 @@ t_setupboardpkgs() {
     && grep -qxF "ok: h11, in the Board's virtualenv $XDG_DATA_HOME/conveyor/board-venv" <<<"$out" \
     || fail "doctor did not report wsproto and h11 ok: $out"
   # Verify setup surfaces terminal diagnostics when dashboard-term.json enables terminals without aborting setup.
-  p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
   notmux=$(without tmux) || fail "without tmux gave no PATH"
-  mkdir -p "$(dirname "$p")" && printf '{"mode":"admin-mfa"}\n' > "$p" || fail "admin-mfa policy was not written"
+  printf '{"mode":"admin-mfa"}\n' > "$p" || fail "admin-mfa policy was not written"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" setup --fast-lane no --research-lane no --spine no --pin 2>&1) \
     || fail "setup aborted on missing tmux diagnostic when terminals are enabled: $out"
   grep -q '^missing: tmux, for standalone terminals ' <<<"$out" \
     || fail "setup did not surface missing tmux when terminals are enabled: $out"
+}
+
+# Issue 3739. Bug caught: requires.sh omitted tmux 3.2+ from req_names/req_min/req_desc or queried --version instead
+# of -V, so setup never detected missing or older tmux and never installed it.
+t_requirestmux() {
+  local d=$T/$CASE/req b=$T/$CASE/req/bin notmux out
+  mkdir -p "$b"
+  notmux=$(without tmux) || fail "without tmux gave no PATH"
+  # stub: Darwin uname and brew so req_install runs without root or host package managers.
+  printf '#!/bin/sh\necho Darwin\n' > "$b/uname"
+  printf '#!/bin/sh\necho "brew $*" >> "%s/brew"\n' "$d" > "$b/brew"
+  chmod +x "$b/uname" "$b/brew" || fail "brew/uname stubs failed"
+  out=$(PATH=$b:$notmux bash -c '. "$1" && req_names && req_state tmux && printf "at=%s\nver=%s\nwhy=%s\n" "$REQ_AT" "$REQ_VER" "$REQ_WHY" && req_install tmux' _ "$SRC/lib/requires.sh" 2>&1) \
+    || fail "requires.sh failed for missing tmux: $out"
+  grep -qwF 'tmux' <<<"$out" && grep -qxF 'why=none on PATH' <<<"$out" \
+    && grep -qxF "brew install tmux" "$d/brew" \
+    || fail "requires.sh did not report missing tmux and install via brew: $out $(cat "$d/brew" 2>/dev/null)"
+  # Old tmux 3.1c (< 3.2) parsed via -V must be rejected; 3.8a must pass.
+  printf '#!/bin/sh\n[ "$1" = -V ] && echo "tmux 3.1c" || exit 2\n' > "$b/tmux" && chmod +x "$b/tmux"
+  out=$(PATH=$b:$notmux bash -c '. "$1" && req_state tmux && printf "ver=%s\nwhy=%s\n" "$REQ_VER" "$REQ_WHY" && req_report | grep tmux || true' _ "$SRC/lib/requires.sh" 2>&1)
+  grep -qxF 'ver=3.1' <<<"$out" && grep -q '^why=found 3.1 at ' <<<"$out" \
+    && grep -q '^missing: tmux 3.2 or newer, for standalone terminals ' <<<"$out" \
+    || fail "requires.sh did not reject tmux 3.1c via -V: $out"
+  printf '#!/bin/sh\n[ "$1" = -V ] && echo "tmux 3.8a" || exit 2\n' > "$b/tmux" && chmod +x "$b/tmux"
+  out=$(PATH=$b:$notmux bash -c '. "$1" && req_state tmux && printf "ver=%s\nwhy=%s\n" "$REQ_VER" "$REQ_WHY" && req_report | grep tmux' _ "$SRC/lib/requires.sh" 2>&1) \
+    || fail "requires.sh failed for tmux 3.8a: $out"
+  grep -qxF 'ver=3.8' <<<"$out" && grep -qxF 'why=' <<<"$out" \
+    && grep -q '^ok: tmux 3.8, at ' <<<"$out" \
+    || fail "requires.sh did not accept tmux 3.8a via -V: $out"
 }
