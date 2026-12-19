@@ -748,7 +748,7 @@ git config --global url."https://github.com/pushprove-max/conveyor-belt".instead
    `launchctl bootout gui/$(id -u)/conveyor-machine` on macOS. Then delete that unit or agent file
    (`install-service` printed its path).
 2. Stop the Board: `systemctl --user disable --now dashboard.service` on Linux, then delete
-   `~/.config/systemd/user/dashboard.service`; or `launchctl bootout gui/$(id -u)/com.conveyor.dashboard` on macOS,
+   `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service`; or `launchctl bootout gui/$(id -u)/com.conveyor.dashboard` on macOS,
    then delete `~/Library/LaunchAgents/com.conveyor.dashboard.plist`.
 3. Remove the plugin: `/plugin uninstall conveyor-belt@conveyor-belt` in Claude Code.
 4. Remove the installed commits (they are read-only) and the host file:

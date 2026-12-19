@@ -76,6 +76,7 @@ scrub_install() {
 install() {
   local script=$BOARD/scripts/$NAME.sh lib=${BOARD%/*}/conveyor/lib f
   for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
+    "$BOARD/scripts/dashboard_term_probe.sh" \
     "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" \
     "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
     "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
@@ -101,13 +102,18 @@ install() {
   # so the store checked is the store the restarted job serves.
   "$BOARD_PY" "${script%/*}/dashboard_server.py" can-open || return 1
   scrub_install || return 1
+  # Reuse systemd escaping and newline validation from dashboard_term_service.sh.
+  # shellcheck source=/dev/null # resolved relative to $BOARD at runtime
+  . "$BOARD/scripts/dashboard_term_service.sh" || return 1
   # Every override set at install time goes into the job; with only PATH and HOME it reads the default folders.
   local k mac="" sysd=""
   for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES \
-    CONVEYOR_SCRATCH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME \
+    CONVEYOR_SCRATCH CONVEYOR_DASHBOARD_PORT XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME \
     CONVEYOR_TERM_SOCKET_DIR CONVEYOR_TERM_SOCKET CONVEYOR_TERM_TMUX_BIN; do
     [ -n "${!k:-}" ] || continue
-    mac+="<key>$k</key><string>$(xml "${!k}")</string>"; sysd+="Environment=\"$k=${!k}\""$'\n'
+    term_verify_env_val "$k" "${!k}" dashboard || return 1
+    mac+="<key>$k</key><string>$(xml "${!k}")</string>"
+    sysd+="Environment=\"$k=$(term_sd_quote "${!k}")\""$'\n'
   done
   if [ "$(host_os)" = Darwin ]; then
     local plist=$HOME/Library/LaunchAgents/$LABEL_PREFIX$NAME.plist
@@ -130,16 +136,18 @@ EOF
     for _ in $(seq 50); do launchctl print "gui/$(id -u)/$LABEL_PREFIX$NAME" >/dev/null 2>&1 || break; sleep 0.1; done
     launchctl bootstrap "gui/$(id -u)" "$plist" || { echo "dashboard: launchctl refused $plist" >&2; return 1; }
   else
-    local svc=$HOME/.config/systemd/user/$NAME.service
+    term_verify_env_val OUT "$OUT" dashboard && term_verify_env_val BASH "$BASH" dashboard && term_verify_env_val script "$script" dashboard \
+      && term_verify_env_val PATH "$PATH" dashboard && term_verify_env_val HOME "$HOME" dashboard || return 1
+    local svc=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$NAME.service
     mkdir -p "${svc%/*}" || return 1
     cat > "$svc" <<EOF || return 1
 [Unit]
-Description=Conveyor dashboard: re-collects $OUT/data.js every 60 s
+Description=Conveyor dashboard: re-collects $(term_sd_pct "$OUT")/data.js every 60 s
 
 [Service]
-ExecStart="$BASH" "$script" --loop
-Environment="PATH=$PATH"
-Environment="HOME=$HOME"
+ExecStart="$(term_sd_exec "$BASH")" "$(term_sd_exec "$script")" --loop
+Environment="PATH=$(term_sd_quote "$PATH")"
+Environment="HOME=$(term_sd_quote "$HOME")"
 ${sysd}Restart=always
 RestartSec=10
 MemoryMax=512M
@@ -243,7 +251,7 @@ uninstall() {
     rm -f "$HOME/Library/LaunchAgents/$LABEL_PREFIX$NAME.plist"
   else
     systemctl --user disable --now "$NAME.service" 2>/dev/null || true
-    rm -f "$HOME/.config/systemd/user/$NAME.service"
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$NAME.service"
     systemctl --user daemon-reload
   fi
 }

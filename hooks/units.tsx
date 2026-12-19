@@ -106,6 +106,8 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
 // With the argument service it prints the job's script (its dashboard.sh) in place of the folder, exit 4 with none:
 // board_service_ in conveyor/guards/lib/board-open.sh, for shotsboards in conveyor/commands/shots.sh.
 const FEED_DIR = String.raw`
+cfg=$XDG_CONFIG_HOME
+[ -n "$cfg" ] || cfg=$HOME/.config
 unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
 keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
 if [ "$(uname -s)" = Darwin ]; then
@@ -113,7 +115,7 @@ if [ "$(uname -s)" = Darwin ]; then
   s=$(plutil -extract ProgramArguments.1 raw -o - "$j" 2>/dev/null) || exit 4
   for k in $keys; do v=$(plutil -extract "EnvironmentVariables.$k" raw -o - "$j" 2>/dev/null) && export "$k=$v"; done
 else
-  j=$HOME/.config/systemd/user/dashboard.service
+  j=$cfg/systemd/user/dashboard.service
   s=$(sed -n 's/^ExecStart="[^"]*" "\(.*\)" --loop$/\1/p' "$j" 2>/dev/null)
   for k in $keys; do v=$(sed -n "s/^Environment=\"$k=\(.*\)\"\$/\1/p" "$j" 2>/dev/null) && [ -n "$v" ] && export "$k=$v"; done
 fi

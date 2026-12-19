@@ -475,6 +475,12 @@ t_takewaitrecover() {
     || fail "board did not recover when conveyor-engine.json had head without commit: $out"
   [ "$(jq -r '.commit // empty' "$eng")" = "$B" ] && grep -qF "took Conveyor commit $B" <<<"$out" \
     || fail "board did not run take wait and record commit $B: $(cat "$eng"); $out"
+  # Issue #3783 (slice 4, D4): board() must record XDG_CONFIG_HOME unit path in USES instead of $HOME/.config.
+  if [ "$(uname -s)" != Darwin ]; then
+    grep -qxF "$d/config/systemd/user/dashboard.service" "$d/data/conveyor/uses" \
+      && [ -s "$d/config/systemd/user/dashboard.service" ] && [ ! -e "$d/home/.config/systemd/user/dashboard.service" ] \
+      || fail "board() did not use XDG_CONFIG_HOME for unit path and USES: $(cat "$d/data/conveyor/uses" 2>/dev/null)"
+  fi
   # 2. install-service recovers from a refused first take that left refused/head with no .commit.
   jq -n --arg a "$A" '{refused: {commit: $a, reason: "pack check failed", since: "2026-01-01T00:00:00Z"}, head: {commit: $a, name: "main"}}' > "$eng"
   out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" install-service 2>&1) \

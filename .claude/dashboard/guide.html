@@ -608,7 +608,7 @@ footer {
           <tr>
             <td>Linux</td>
             <td><code>systemd</code> user unit (<code>conveyor-machine.service</code>)</td>
-            <td><code>systemd</code> user unit (<code>$HOME/.config/systemd/user/dashboard.service</code>)</td>
+            <td><code>systemd</code> user unit (<code>${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service</code>)</td>
             <td>Setup and <code>machine-restart</code> restart the user unit through <code>systemctl</code>.</td>
           </tr>
         </tbody>

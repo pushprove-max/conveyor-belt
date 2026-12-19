@@ -453,11 +453,11 @@ term_write_config_reload() {
   term_reload_config "$sock" "$cfg" "$bin"
 }
 
-# term_verify_env_val <name> <value> -- rejects CR/LF characters in generated unit environment values.
+# term_verify_env_val <name> <value> [label] -- rejects CR/LF characters in generated unit environment values.
 term_verify_env_val() {
-  local name=$1 val=$2
+  local name=$1 val=$2 label=${3:-conveyor-term}
   if [[ $val == *$'\n'* || $val == *$'\r'* ]]; then
-    echo "conveyor-term: refusing $name containing newline" >&2
+    echo "$label: refusing $name containing newline" >&2
     return 1
   fi
 }

@@ -752,7 +752,7 @@ board() { # [password file]
     fi
   fi
   CONVEYOR_MAIN=$repo "$BASH" "$s/dashboard.sh" --install </dev/null || return 1
-  if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=$HOME/.config/systemd/user/dashboard.service; fi
+  if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service; fi
   grep -qxF "$f" "$USES" 2>/dev/null || echo "$f" >> "$USES" || return 1
   termservice_ensure "$s" || :
   echo "conveyor: the Board runs from $s for $repo, at $(boardurl)"
