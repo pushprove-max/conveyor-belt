@@ -61,6 +61,9 @@ _TERM_TMUX_NOT_FOUND = (
     'session not found',
     'no current target',
 )
+_TERM_SERVICE_ABSENT_MSG = (
+    'conveyor-term service is not running (auto-starts on session create, or run dashboard_term_service.sh ensure)'
+)
 
 
 def _term_tmux_matches(stderr, needles):
@@ -154,7 +157,7 @@ def term_list_sessions(*, require_service=False, auto_start=False):
                 return term_list_sessions(require_service=True, auto_start=False)
             if not require_service:
                 return []
-            raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
+            raise refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
         print(f'dashboard: term_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
         raise refuse('could not list terminal sessions', 502, 'tmux-failed')
     sessions = []
@@ -299,7 +302,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         run = term_tmux_run(*args)
     if run.returncode != 0:
         if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
-            raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
+            raise refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
         raise refuse('could not create terminal session', 502, 'tmux-failed')
     created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
     created_at = g['stamp'](int(created_s)) if created_s.isdigit() else g['stamp'](time.time())
@@ -386,7 +389,7 @@ def _term_check_tmux_rc(run, session_id, fallback_msg):
         return
     refuse = globals()['_term_refuse']
     if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
-        raise refuse('conveyor-term service is not running: run /conveyor-belt:setup', 503, 'service-unavailable')
+        raise refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
     if _term_tmux_matches(run.stderr, _TERM_TMUX_NOT_FOUND):
         raise refuse(f'terminal session not found: {session_id}', 404, 'not-found')
     raise refuse(fallback_msg, 502, 'tmux-failed')
@@ -463,7 +466,7 @@ def _term_ws_check_session(handler, user, target, session_id):
     if chk.returncode == 0:
         return True, None
     if g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_ABSENT']):
-        status, reason, msg = 503, 'service-unavailable', 'conveyor-term service is not running (auto-starts on session create, or run dashboard_term_service.sh ensure)'
+        status, reason, msg = 503, 'service-unavailable', _TERM_SERVICE_ABSENT_MSG
     elif g['_term_tmux_matches'](chk.stderr, g['_TERM_TMUX_NOT_FOUND']):
         status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
     else:

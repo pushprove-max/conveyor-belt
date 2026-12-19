@@ -309,7 +309,43 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(dh.get('/api/terms', jar).json()['sessions'], [])
         r_down_kill = dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar)
         self.assertEqual(r_down_kill.status, 503)
-        self.assertIn('/conveyor-belt:setup', r_down_kill.text)
+        self.assertNotIn('/conveyor-belt:setup', r_down_kill.text)
+        self.assertIn('dashboard_term_service.sh ensure', r_down_kill.text)
+
+    def test_absent_service_messages_omit_stale_setup_hint(self):
+        # Bug: POST /api/terms returning the stale '/conveyor-belt:setup' 503 message from term_list_sessions
+        # (after ensure exits 0 but the socket stays absent) or _term_create_session (when new-session reports absent).
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        absent = subprocess.CompletedProcess(['tmux'], 1, '', 'conveyor-term: tmux socket absent\n')
+        ok_empty = subprocess.CompletedProcess(['tmux'], 0, '', '')
+
+        # Proof input: list-sessions absent -> ensure exits 0 -> retry list-sessions still absent (term_list_sessions).
+        calls = []
+
+        def fake_absent_after_ensure(*args, **kw):
+            calls.append((kw.get('action', 'tmux'), args))
+            return ok_empty if kw.get('action') == 'ensure' else absent
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_absent_after_ensure):
+            r_retry = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_retry.status, 503)
+        self.assertNotIn('/conveyor-belt:setup', r_retry.text)
+        self.assertIn('dashboard_term_service.sh ensure', r_retry.text)
+        self.assertEqual([c[0] for c in calls], ['tmux', 'ensure', 'tmux'])
+
+        # Same stale-message path on new-session reporting absent (_term_create_session).
+        def fake_new_session_absent(*args, **kw):
+            return absent if args[:1] == ('new-session',) else ok_empty
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_new_session_absent):
+            r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_new.status, 503)
+        self.assertNotIn('/conveyor-belt:setup', r_new.text)
+        self.assertIn('dashboard_term_service.sh ensure', r_new.text)
 
     def test_create_local_shell_auto_starts_tmux_on_private_socket(self):
         # Bug: POST /api/terms failing with 503 when conveyor-term has not been manually installed or started,
