@@ -213,7 +213,7 @@ pushgatehook() {
 # test slot, as the push's hook does (pushone(), lib/push.sh): it waits for a slot while every one is held. A hook that
 # does not name CONVEYOR_PUSH_GATE is not run here: it can run a whole suite, which the card's own test step covers.
 # While it waits and runs, <worktree>.live says so, so the loop does not take the card for one with no process of its
-# step (stuckcard(), lib/run.sh) and stop it before its time limit. 0: it passed, or there is no such hook. 1: PUSH_WHY
+# step (stuckcard(), lib/stuck.sh) and stop it before its time limit. 0: it passed, or there is no such hook. 1: PUSH_WHY
 # is the reason: the hook failed (the reason names the check, the word after its last "FAILED", and the hook's output
 # follows it), it ran past its time limit (PUSHLATE), or it could not run.
 PUSHLATE='its checks not finished'
@@ -241,9 +241,12 @@ pushgaterun() { # <card> <worktree>
   k=$(jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]' <<<"$out")
   PUSH_WHY="push check: $k failed on the card's change (exit $rc); nothing landed."$'\n'"$out"; return 1
 }
-# The live record of the push checks (pushgaterun()): the Test step, doing <action>.
-pushgatelive() { # <worktree> <action>
-  jq -cn --arg a "$2" '{step: "test", at: (now | todate), last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null, action: $a}' > "$1.live.tmp" 2>/dev/null \
+# The live record of a step waiting or running outside watch() (pushgaterun(), redpushrun(), hiddenauthor(),
+# hiddentest()): <step> (default test), doing <action>.
+pushgatelive() { # <worktree> <action> [<step>]
+  local s=${3:-test}
+  jq -cn --arg s "$s" --arg a "$2" '{step: $s, at: (now | todate), last: (now | todate), turns: 0, action: $a}
+    + (if $s == "test" then {files: {run: 0, of: null}, tests: null} else {} end)' > "$1.live.tmp" 2>/dev/null \
     && mv -f "$1.live.tmp" "$1.live"
 }
 # At the landing gate (cardtest(), lib/cardland.sh, after contractgate()). 0: on to land. 1: the card is blocked with

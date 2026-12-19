@@ -201,7 +201,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
 # gets the pack's push.env and the load factor, under one pushTimeout times that factor for every URL together, as
 # the push does, on a test slot, as pushgaterun() (lib/contract.sh) runs the hook for a card's change; while it waits
 # and runs, <worktree>.live says so (pushgatelive()), so the loop does not take the card for one with no process of
-# its step (stuckcard(), lib/run.sh) and stop it before its time limit. Git's trace2 events of the dry run
+# its step (stuckcard(), lib/stuck.sh) and stop it before its time limit. Git's trace2 events of the dry run
 # (<worktree>.trace, read by hookfailed(), lib/push.sh) tell a hook that failed from a dry run that failed with no hook
 # failing (a remote that refuses the push or cannot be reached). Sets REDSHA (the commit
 # it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed(), redflaky()). Sets REDPUSHWHY to the result. 0: it passed:

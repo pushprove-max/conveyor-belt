@@ -216,12 +216,180 @@ t_hiddenauthornone() {
   rm -f "$T/$CASE/built" "$T/$CASE/block"
   ha_cardbuild "$iss" '{"rules":{"hiddenauthor":true}}' 'echo "boom" >&2; exit 1'
   [ "$RC" = 0 ] && [ -e "$T/$CASE/built" ] && [ ! -e "$ST/hidden/7/hidden.json" ] \
-    && jq -e '.status == "failed" and .accepted == 0 and .falsePositives == null' "$af" >/dev/null \
-    || fail "failed author call did not continue gracefully: $(cat "$T/$CASE/run.out" "$af" 2>&1)"
+    && jq -e '.status == "failed" and (.reason | test("boom")) and .accepted == 0 and .falsePositives == null' "$af" >/dev/null \
+    || fail "failed author call did not continue gracefully with diagnostic reason: $(cat "$T/$CASE/run.out" "$af" 2>&1)"
 
   # Plain `hidden drop` keeps the card artifact and leaves falsePositives as null.
   mkdir -p "$ST/hidden/7" && echo '{"files":[]}' > "$ST/hidden/7/hidden.json"
   (cd "$R" && loop hidden drop 7) > "$T/$CASE/drop.out" 2>&1 || fail "plain hidden drop failed: $(cat "$T/$CASE/drop.out")"
   [ ! -e "$ST/hidden/7" ] && [ -f "$af" ] && jq -e '.falsePositives == null' "$af" >/dev/null \
     || fail "plain hidden drop removed artifact or set falsePositives: $(cat "$af" 2>&1)"
+}
+
+# Bugs it catches: hiddenauthor() runs without $CARDS/<card>.live so stuckcard() falsely kills it past
+# STUCK + REVIEW_PAUSE, or leaks $CARDS/<card>.live after exit; stuckcard() ignores $CARDS/<card>.live or fresh mtimes
+# in $CARDS/hiddenauthor/<card>.* or $CARDS/hiddenrun/<card>.*; leftin() misses marked processes working in
+# hiddenauthor/<card>.*, hiddenrun/<issue>.* (created by hiddenauthorsubmit() via `hidden put`), or hiddenrun/<card>.*
+# (or falsely matches unmarked processes or sibling card c70).
+t_hiddenauthorlive() {
+  local c=c7 saw=$T/$CASE/saw.live iss
+  . "$SRC/tests/helpers/revive.sh"
+  setup '[]'
+  tune '.test.fileCommand = "bash"'
+  fx_wt "echo six > s.txt" s.txt six
+  gonecard "$c" 7 $$ "$(p_started $$)" build
+  iss=$(ha_issue 7 'Fix s.txt' $'s.txt must hold seven.\n\n## Done when\n- s.txt holds seven')
+  ha_cardbuild "$iss" '{"rules":{"hiddenauthor":true}}' "cp \"$T/$CASE/cards/c7.live\" \"$saw\" 2>/dev/null; echo '{\"candidates\":[]}'"
+  [ "$RC" = 0 ] && [ -s "$saw" ] && jq -e '.step == "build" and (.action | type == "string" and length > 0)' "$saw" >/dev/null \
+    || fail "hiddenauthor() did not write step=build live record while running: $(cat "$saw" 2>&1)"
+  [ ! -e "$T/$CASE/cards/$c.live" ] && [ ! -e "$T/$CASE/cards/$c.live.tmp" ] \
+    || fail "hiddenauthor() left live file behind after exit"
+
+  # stuckcard() recognizes the live record hiddenauthor() writes and fresh mtimes in hiddenauthor/<c>.* and
+  # hiddenrun/<c>.*, and reports stuck once none applies and STUCK + REVIEW_PAUSE wall and awake seconds pass.
+  cp "$saw" "$T/$CASE/saved.live"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'c=c7; now=$(date +%s); unset EPOCHSECONDS
+    STUCK=10 REVIEW_PAUSE=2
+    export awake_clock=100 CONVEYOR_AWAKE_CMD="printenv awake_clock"
+    mkdir -p "$CARDS/hiddenauthor/$c.abc" "$CARDS/hiddenrun/7.abc" "$CARDS/hiddenrun/$c.abc" "$CARDS/hiddenrun/c70.abc"
+    touch -d "@$((now - 10))" "$CARDS/hiddenauthor/$c.abc" "$CARDS/hiddenrun/7.abc" "$CARDS/hiddenrun/$c.abc" "$CARDS/hiddenrun/c70.abc"
+    EPOCHSECONDS=$((now + 100))
+    stuckcard "$c" && exit 10
+    cp "$T/$CASE/saved.live" "$CARDS/$c.live"
+    touch -d "@$((now - 10))" "$CARDS/$c.live"
+    EPOCHSECONDS=$((now + 3600)); awake_clock=200
+    stuckcard "$c" && exit 11
+    rm -f "$CARDS/$c.live"
+    # Fresh mtime in hiddenauthor/$c.* resets the anchor past STUCK + REVIEW_PAUSE.
+    touch -d "@$((now + 3620))" "$CARDS/hiddenauthor/$c.abc"
+    EPOCHSECONDS=$((now + 3620)); awake_clock=220
+    stuckcard "$c" && exit 12
+    # Fresh mtime in hiddenrun/$c.* resets the anchor past STUCK + REVIEW_PAUSE.
+    touch -d "@$((now + 3640))" "$CARDS/hiddenrun/$c.abc"
+    EPOCHSECONDS=$((now + 3640)); awake_clock=240
+    stuckcard "$c" && exit 13
+    EPOCHSECONDS=$((now + 3660)); awake_clock=260
+    stuckcard "$c"'
+  [ "$RC" = 0 ] && grep -qx "$$ build stuck" "$T/$CASE/run.out" \
+    || fail "stuckcard() did not recognize hiddenauthor/hiddenrun live file or mtimes (RC=$RC): $(cat "$T/$CASE/run.out")"
+
+  # leftin() finds CONVEYOR_CARDRUN=c7 processes in hiddenauthor/c7.*, hiddenrun/7.* (hiddenauthorsubmit()'s `hidden put`
+  # folder) and hiddenrun/c7.* (hiddentest()'s folder), ignoring unmarked processes or sibling card c70.
+  local p1 p2 p3 p4 p5 p6 got want
+  (cd "$T/$CASE/cards/hiddenauthor/c7.abc" && exec env CONVEYOR_CARDRUN=c7 sleep 60) & p1=$! # sleep: stand-in orphan process in hiddenauthor
+  (cd "$T/$CASE/cards/hiddenrun/7.abc" && exec env CONVEYOR_CARDRUN=c7 sleep 60) & p2=$! # sleep: stand-in orphan process in hidden put's issue folder
+  (cd "$T/$CASE/cards/hiddenrun/c7.abc" && exec env CONVEYOR_CARDRUN=c7 sleep 60) & p3=$! # sleep: stand-in orphan process in hiddentest's card folder
+  (cd "$T/$CASE/cards/hiddenauthor/c7.abc" && exec env -u CONVEYOR_CARDRUN sleep 60) & p4=$! # sleep: stand-in unmarked operator shell in hiddenauthor
+  (cd "$T/$CASE/cards/hiddenrun/7.abc" && exec env -u CONVEYOR_CARDRUN sleep 60) & p5=$! # sleep: stand-in manual hidden put process
+  (cd "$T/$CASE/cards/hiddenrun/c70.abc" && exec env CONVEYOR_CARDRUN=c70 sleep 60) & p6=$! # sleep: stand-in process for sibling card c70
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'leftin c7 | sort -n | tr "\n" " "'
+  kill "$p1" "$p2" "$p3" "$p4" "$p5" "$p6" 2>/dev/null; wait "$p1" "$p2" "$p3" "$p4" "$p5" "$p6" 2>/dev/null
+  got=$(cat "$T/$CASE/run.out")
+  want=$(printf '%s\n%s\n%s\n' "$p1" "$p2" "$p3" | sort -n | tr '\n' ' ')
+  [ "$RC" = 0 ] && [ "$got" = "$want" ] \
+    || fail "leftin() did not match exactly hiddenauthor/hiddenrun processes of c7 (got=[$got] want=[$want])"
+}
+
+# Bugs it catches: hiddenauthorcall() drops CLI failure diagnostics (leaving "author call failed: " blank), leaks
+# credentials from stderr or JSON events into reason/.hiddenauthor.json, or skips ocpurge()/agypurge() leaving ephemeral
+# OpenCode/Antigravity sessions on disk on success or failure.
+t_hiddenauthorcalldiag() {
+  local iss af oclog=$T/$CASE/oc.del agylog=$T/$CASE/agy.del
+  setup '[]'
+  af=$ST/kept/c7/c7.hiddenauthor.json
+  tune '.test.fileCommand = "bash"'
+  fx_wt "echo six > s.txt" s.txt six
+  iss=$(ha_issue 7 'Fix s.txt' $'s.txt must hold seven.\n\n## Done when\n- s.txt holds seven')
+
+  # 1) Custom command stderr with credential token is sanitized and recorded (not blank, no secret leaked).
+  ha_cardbuild "$iss" '{"rules":{"hiddenauthor":true}}' 'echo "boom token=supersecret123" >&2; exit 1'
+  [ "$RC" = 0 ] && jq -e '.status == "failed" and (.reason | test("exit 1: boom token=\\[left out\\]"))' "$af" >/dev/null \
+    && ! grep -q 'supersecret123' "$af" "$ST/cards.jsonl" \
+    || fail "custom author command failure reason missing or leaked secret: $(cat "$af" 2>&1)"
+
+  # 2) Claude error event in $awt.events (empty stderr) is extracted via NOSTARTSAID and redacted via cliwords.
+  # stub: real claude would call Anthropic's API; emits an error event carrying a secret token with empty stderr
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null
+printf '{"type":"result","is_error":true,"result":"API Error: 401 Bearer sk-test-marker-0000"}\n'
+exit 1
+EOF
+  chmod +x "$STUB/claude"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'cd "$R"; awt=$CARDS/hiddenauthor/c7.cl; mkdir -p "$awt"
+    unset CONVEYOR_HIDDEN_AUTHOR_CMD
+    cc=$(jq -cn "{builder:{cli:\"claude\",model:\"claude-sonnet-5-5\",effort:\"medium\"}}")
+    out=$(hiddenauthorcall "$awt" "prompt" "$cc"); rc=$?
+    echo "rc=$rc out=$out"
+    rm -rf "$awt" "$awt".*'
+  grep -qx 'rc=1 out=exit 1: API Error: 401 Bearer \[left out\]' "$T/$CASE/run.out" \
+    || grep -qF 'rc=1 out=exit 1: API Error: 401 Bearer [left out]' "$T/$CASE/run.out" \
+    && ! grep -q 'sk-test-marker-0000' "$T/$CASE/run.out" \
+    || fail "claude hiddenauthorcall() did not extract/redact event error: $(cat "$T/$CASE/run.out")"
+
+  # 3) OpenCode ok and fail both invoke `opencode session delete` for the sessionID in $awt.events and drop .ocids.
+  # stub: opencode is not installed in tests; logs `session delete` calls and emits a sessionID + optional error
+  cat > "$STUB/opencode" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = session ] && [ "\$2" = delete ]; then echo "\$3" >> "$oclog"; exit 0; fi
+if [ "\$1" = --version ]; then echo "opencode v2.4.1"; exit 0; fi
+cat > /dev/null
+if [ "\${HA_OC_FAIL:-0}" = 1 ]; then
+  printf '{"type":"error","sessionID":"ses_ok123456","error":{"message":"bad key Bearer sk-test-marker-0000"}}\n'
+  exit 1
+fi
+printf '{"type":"step_start","sessionID":"ses_ok123456"}\n{"type":"text","sessionID":"ses_ok123456","part":{"text":"{\\"candidates\\":[]}"}}\n{"type":"step_finish","sessionID":"ses_ok123456","part":{"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}\n'
+EOF
+  chmod +x "$STUB/opencode"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'cd "$R"; awt=$CARDS/hiddenauthor/c7.oc; mkdir -p "$awt"
+    unset CONVEYOR_HIDDEN_AUTHOR_CMD
+    ocrun() { opencode run "$@"; }
+    seat() { jq -cn "{agent:\"opencode\",model:\"opencode:p/m\",effort:\"medium\"}"; }
+    cc=$(jq -cn "{builder:{cli:\"opencode\",model:\"opencode:p/m\",effort:\"medium\"}}")
+    out0=$(HA_OC_FAIL=0 hiddenauthorcall "$awt" "prompt" "$cc"); rc0=$?
+    [ ! -e "$awt.ocids" ] && echo "ok_ocids=gone" || echo "ok_ocids=left"
+    out1=$(HA_OC_FAIL=1 hiddenauthorcall "$awt" "prompt" "$cc"); rc1=$?
+    [ ! -e "$awt.ocids" ] && echo "fail_ocids=gone" || echo "fail_ocids=left"
+    echo "rc0=$rc0 rc1=$rc1 out1=$out1"
+    rm -rf "$awt" "$awt".*'
+  grep -qx 'ok_ocids=gone' "$T/$CASE/run.out" && grep -qx 'fail_ocids=gone' "$T/$CASE/run.out" \
+    && grep -qF 'rc0=0 rc1=1 out1=exit 1: bad key Bearer [left out]' "$T/$CASE/run.out" \
+    && ! grep -q 'sk-test-marker-0000' "$T/$CASE/run.out" \
+    && [ "$(wc -l < "$oclog" | tr -d ' ')" = 2 ] && [ "$(sort -u "$oclog")" = ses_ok123456 ] \
+    || fail "opencode hiddenauthorcall() did not purge sessions or sanitize error: $(cat "$T/$CASE/run.out") del=$(cat "$oclog" 2>&1)"
+
+  # 4) Antigravity ok and fail both invoke `agy conversations clean` for conversation_id in $awt.events and drop .agyids.
+  # stub: agy is not installed in tests; logs `conversations clean` calls and emits a conversation_id + optional error
+  cat > "$STUB/agy" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = conversations ] && [ "\$2" = clean ]; then echo "\$3" >> "$agylog"; exit 0; fi
+cat > /dev/null
+if [ "\${HA_AGY_FAIL:-0}" = 1 ]; then
+  printf '{"event":"init","conversation_id":"cv_ok123456"}\n{"event":"result","conversation_id":"cv_ok123456","result":{"status":"ERROR","error":{"message":"auth failed Bearer sk-test-marker-0000"}}}\n'
+  exit 1
+fi
+printf '{"event":"init","conversation_id":"cv_ok123456"}\n{"event":"result","conversation_id":"cv_ok123456","result":{"status":"SUCCESS","response":"{\\"candidates\\":[]}","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}}\n'
+EOF
+  chmod +x "$STUB/agy"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'cd "$R"; awt=$CARDS/hiddenauthor/c7.agy; mkdir -p "$awt"
+    unset CONVEYOR_HIDDEN_AUTHOR_CMD
+    agyready() { return 0; }; agyro() { agy "$@"; }
+    seat() { jq -cn "{agent:\"antigravity\",model:\"gem-1\",effort:\"medium\"}"; }
+    cc=$(jq -cn "{builder:{cli:\"antigravity\",model:\"gem-1\",effort:\"medium\"}}")
+    out0=$(HA_AGY_FAIL=0 hiddenauthorcall "$awt" "prompt" "$cc"); rc0=$?
+    [ ! -e "$awt.agyids" ] && echo "ok_agyids=gone" || echo "ok_agyids=left"
+    out1=$(HA_AGY_FAIL=1 hiddenauthorcall "$awt" "prompt" "$cc"); rc1=$?
+    [ ! -e "$awt.agyids" ] && echo "fail_agyids=gone" || echo "fail_agyids=left"
+    echo "rc0=$rc0 rc1=$rc1 out1=$out1"
+    rm -rf "$awt" "$awt".*'
+  grep -qx 'ok_agyids=gone' "$T/$CASE/run.out" && grep -qx 'fail_agyids=gone' "$T/$CASE/run.out" \
+    && grep -qF 'rc0=0 rc1=1 out1=exit 1: auth failed Bearer [left out]' "$T/$CASE/run.out" \
+    && ! grep -q 'sk-test-marker-0000' "$T/$CASE/run.out" \
+    && [ "$(wc -l < "$agylog" | tr -d ' ')" = 2 ] && [ "$(sort -u "$agylog")" = cv_ok123456 ] \
+    || fail "antigravity hiddenauthorcall() did not purge conversations or sanitize error: $(cat "$T/$CASE/run.out") del=$(cat "$agylog" 2>&1)"
 }

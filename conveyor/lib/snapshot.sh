@@ -501,7 +501,7 @@ queuedfarkeep() {
   queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new"
 }
 # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
-# the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the
+# the stopped and stuck reasons of stuckwhy() (lib/stuck.sh) less the step before them and, of the stuck one, the
 # seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
 # (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
 # end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).

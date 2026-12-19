@@ -9,7 +9,7 @@
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
-# What block() and gonewt() need, to end a card stuck in flight first (unstick(), lib/run.sh).
+# What block() and gonewt() need, to end a card stuck in flight first (unstick(), lib/stuck.sh).
 . "$HERE/lib/session.sh" || exit 1
 . "$HERE/lib/review.sh" || exit 1
 . "$HERE/lib/testrun.sh" || exit 1
@@ -22,7 +22,7 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 # An open card (#1030), the issue's or the one named by its card id, is ended first, whatever its step: its processes
-# ended and the card blocked with its work kept, outside the lock (shutopen(), lib/run.sh), so it is shut as a blocked
+# ended and the card blocked with its work kept, outside the lock (shutopen(), lib/stuck.sh), so it is shut as a blocked
 # card is. A main-red fix card, or a land-branch card of issue 0, which has no issue, is shut by its card id; so is
 # any other card. The cards it ended are passed to shut() by id, so each is closed as the owner's stop even when the
 # loop blocked it first, with its own reason, once its process was killed. A card it could not end (shutopen() fails:

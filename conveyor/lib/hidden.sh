@@ -145,13 +145,15 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
   pid=${pid%% *}
   mkdir -p "${d}/runs" && printf '=== %s: card %s, commit %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$head" >> "$log" \
     || { rm -rf "$snap"; HIDDENWHY="the log of the issue's hidden test runs could not be written"; return 2; }
+  pushgatelive "$3" "running the issue's hidden test files"
   if ! o=$({ git -C "$MAIN" worktree add -q --detach "$hwt" "$head" && deps "$hwt"; } 2>&1 < /dev/null); then
-    tadrop "$hwt"; rm -rf "$hwt".* "$snap"; HIDDENWHY="the copy of the card's commit to run its hidden tests in could not be made: ${o:0:300}"; return 2
+    tadrop "$hwt"; rm -rf "$hwt".* "$snap"; rm -f "$3.live" "$3.live.tmp"; HIDDENWHY="the copy of the card's commit to run its hidden tests in could not be made: ${o:0:300}"; return 2
   fi
   for i in "${!ps[@]}"; do
     p=${ps[i]}
     if hiddenlinked "$hwt" "$p" > /dev/null; then why="entry $((i + 1)) is in a folder that is a link in the copy of the card's commit"; break; fi
     { mkdir -p "$(dirname "$hwt/$p")" && cp -- "$snap/files/$p" "$hwt/$p"; } 2> /dev/null || { why="entry $((i + 1)) could not be put in the copy of the card's commit"; break; }
+    pushgatelive "$3" "running hidden test $((i + 1)) of ${#ps[@]}"
     s=$SECONDS
     # Each failed file's output, without the run's own worktree path, goes to <worktree>.hout as a digest for HIDDENSIG.
     o=$(if hiddenone "$hwt" "$p"; then echo "$hr_rc"; printf '%s' "${hr_out//"$hwt"/}" | p_sha256 > "$hwt.hout"; else echo "no result: $hr_why" > "$hwt.why"; fi)
@@ -167,7 +169,7 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
     sig=$(jq -c --argjson i "$i" --arg p "$p" --arg r "$o" --arg h "$(cat "$hwt.hout" 2>/dev/null)" --argjson e "$j" \
       '. + [{file: $p, fail: "exit \($r)", output: "\($e[$i].sha256) \($h)"}]' <<<"$sig")
   done
-  tadrop "$hwt"; rm -rf "$hwt".* "$snap"
+  tadrop "$hwt"; rm -rf "$hwt".* "$snap"; rm -f "$3.live" "$3.live.tmp"
   [ -z "$why" ] || { HIDDENWHY="a hidden test file of the issue could not run: $why"; return 2; }
   r=true; [ -z "$fail" ] || r=false
   s=false; [ ! -e "$3.hiddenseen" ] || s=true # hiddenseen(): a build or fix session of the card named the store's folder

@@ -511,3 +511,46 @@ t_hiddensplitrefit() {
   [ "$(cat "$T/$CASE/delta")" = 'A hidden test failed. It checks: s.txt holds seven.' ] \
     || fail "c2's fixer was not told the says line: $(cat "$T/$CASE/delta" 2>&1)"
 }
+
+# Bug it catches: hiddentest() runs in $CARDS/hiddenrun/<card>.* with no $CARDS/<card>.live file, so stuckcard()
+# falsely kills a live card past STUCK + REVIEW_PAUSE, or leaks $CARDS/<card>.live after exit, or leaks the hidden
+# test path inside $CARDS/<card>.live's action field.
+t_hiddentestlive() {
+  local saw=$T/$CASE/saw.live
+  . "$SRC/tests/helpers/revive.sh"
+  hiddenlivefile() {
+    hiddenkeep tests/h.test.sh 's.txt holds seven.' "cp $(printf %q "$T/$CASE/cards/c7.live") $(printf %q "$saw") 2>/dev/null; grep -qx seven s.txt"
+  }
+  hiddencard seven '' hiddenlivefile
+  [ "$RC" = 0 ] && [ -s "$saw" ] \
+    && jq -e '.step == "test" and (.action | type == "string" and length > 0 and (contains("tests/h.test.sh") | not))' "$saw" >/dev/null \
+    || fail "hiddentest() did not write step=test live file without leaking path: $(cat "$saw" 2>&1)"
+  [ ! -e "$T/$CASE/cards/c7.live" ] && [ ! -e "$T/$CASE/cards/c7.live.tmp" ] \
+    || fail "hiddentest() left $T/$CASE/cards/c7.live behind after passing run"
+
+  # Failing run also removes $T/$CASE/cards/c7.live, and stuckcard() recognizes the captured live record as live.
+  rm -f "$saw"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'cd "$R"; echo six > "$FXWT/s.txt"; git -C "$FXWT" add s.txt
+    hiddentest c7 7 "$FXWT" "$(jq -cn "{number:7,body:\"\"}")"; echo "fail_rc=$?"'
+  [ "$RC" = 0 ] && grep -qx 'fail_rc=1' "$T/$CASE/run.out" && [ -s "$saw" ] \
+    && [ ! -e "$T/$CASE/cards/c7.live" ] && [ ! -e "$T/$CASE/cards/c7.live.tmp" ] \
+    || fail "hiddentest() did not write and clean up $T/$CASE/cards/c7.live on failing run: $(cat "$T/$CASE/run.out")"
+  gonecard c7 7 $$ "$(p_started $$)" test
+  cp "$saw" "$T/$CASE/saved.live"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'c=c7; now=$(date +%s); unset EPOCHSECONDS
+    STUCK=10 REVIEW_PAUSE=2
+    export awake_clock=100 CONVEYOR_AWAKE_CMD="printenv awake_clock"
+    EPOCHSECONDS=$((now + 100))
+    stuckcard "$c" && exit 10
+    cp "$T/$CASE/saved.live" "$CARDS/$c.live"
+    touch -d "@$((now - 10))" "$CARDS/$c.live"
+    EPOCHSECONDS=$((now + 3600)); awake_clock=200
+    stuckcard "$c" && exit 11
+    rm -f "$CARDS/$c.live"
+    EPOCHSECONDS=$((now + 3620)); awake_clock=220
+    stuckcard "$c"'
+  [ "$RC" = 0 ] && grep -qx "$$ test stuck" "$T/$CASE/run.out" \
+    || fail "stuckcard() did not recognize hiddentest() live record as alive (RC=$RC): $(cat "$T/$CASE/run.out")"
+}

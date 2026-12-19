@@ -171,7 +171,7 @@ t_repeatyes() {
   [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three blocks for the owner's yes of each form filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
 }
 
-# `shut` ends an open card through endcard() (shutopen(), lib/run.sh), whose block() line has the reason OWNSHUT
+# `shut` ends an open card through endcard() (shutopen(), lib/stuck.sh), whose block() line has the reason OWNSHUT
 # (lib/issues.sh): the owner's own act, no failure of the engine. Bug it catches: each shut counted, so the owner's
 # shuts filed a repeat issue "Repeated block: shut by the owner" that no engine fix could close. Three blocks have the
 # bare reason, three the note block() adds when Conveyor's privacy check refuses the issue comment or cannot run (gh_write() exit 3,

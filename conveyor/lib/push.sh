@@ -1580,7 +1580,7 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
 # After the lock goes, a blocked product change keeps its screenshots (keepshots()) or those of the same
 # patch on a retry (keptshots()), then pairs them with Before screenshots (beforeshots()).
-# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
+# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/stuck.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
 # its work stays in the worktree, which is left where it is, and no patch of it is made.
 # A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
 # (<worktree>.patch and .base, the landing's), as a held one does: after a rebuild that left no change, that patch is
@@ -1610,7 +1610,7 @@ blockspent() { # <worktree>
 }
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d=0 size=null sp named=null err ws=null bl hb
-  # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
+  # One block of a card at a time: `retry` or `shut` (endcard(), lib/stuck.sh) and the loop (turnended(), revive()) can
   # end the same card at once. Each holds the card's lock (<cards>/<card>.block) through record(), and leaves a card that has
   # a blocked or closed line by then (exit 2): a second block would stage the worktree the first one removes, and
   # remove the patch the first one kept. A card that landed is still blocked when its findings at the follow-up depth cap cannot be

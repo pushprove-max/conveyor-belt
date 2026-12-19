@@ -533,7 +533,7 @@ cardfailed() {
 # meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until a turn of the loop finds room for it
 # under the cap and takes both marks away (capfree()). It wakes the loop (wakeloop(), lib/control.sh), so with room
 # already there that turn comes at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/run.sh)
-# and `shut` (shutopen(), lib/run.sh) end a card that waits here: no landing of it is under way. Its landing turn
+# and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way. Its landing turn
 # (turnon(), lib/claim.sh) ends first: a card that waits for that turn at its land step counts against the cap, so
 # the two would wait on each other for ever. A card that no loop runs (land-branch, `lane fast land`) has no turn to
 # let it go: it goes on at once. Nor does a main-red fix card or a Tests page repair card for main (capred(): named in
@@ -542,7 +542,7 @@ cardfailed() {
 # and does not itself wait for main (redfix(), redtests()). As it waits, its live record says so and is brought up to
 # date (as in releasewait(), lib/push.sh), so `health` and the loop's stuck check (turnended(), lib/run.sh) see a card
 # that waits.
-# The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/run.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
+# The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/stuck.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
 # Whether card $1 (issue $2) is a main-red fix card (an entry of MAINRED names it) or a Tests page card filed to
 # repair main (redfix.sh redtacard(), matching redhere(), lib/mainred.sh): neither caphold() nor capask() holds such
 # a card for room under the cap, as cards that fill the cap may wait for main; other issue-0 cards (follow-ups, heals,

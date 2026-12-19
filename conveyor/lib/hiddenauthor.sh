@@ -53,9 +53,19 @@ hiddenauthorprompt() { # <issue json> <base sha>
     + "# Done when\n\($dw)"'
 }
 
+# Formats a sanitized failure reason for a non-zero hiddenauthorcall() exit from <awt>.events and <awt>.err.
+hiddenauthorerr() { # <awt> <rc>
+  local raw
+  raw=$( { [ ! -s "$1.events" ] || jq -rRn "$NOSTARTSAID" "$1.events" 2>/dev/null; [ ! -s "$1.err" ] || tail -n 20 "$1.err" 2>/dev/null; } | tr -d '\000' )
+  raw=$(cliwords "$raw" | jq -Rrs 'split("\n") | map(select(. != "")) | join("; ")')
+  printf '%s%s\n' "$(exitsaid "$2" "$HIDDEN_AUTHOR_TIMEOUT")" "${raw:+: $raw}"
+}
+
 # Runs one read-only author call in the detached baseline main worktree <awt>. Writes the raw text answer to
 # <awt>.answer and usage metadata ({model, effort, cli, sec, tokens, usage} or {..., unread}) to <awt>.meta.
 # Uses CONVEYOR_HIDDEN_AUTHOR_CMD when set (matching CONVEYOR_SPLIT_CMD in lib/slices.sh).
+# On non-zero exit, prints a sanitized reason from <awt>.events/<awt>.err (hiddenauthorerr()).
+# Cleans up ephemeral OpenCode/Antigravity sessions before returning (ocpurge()/agypurge(), lib/claudelast.sh).
 hiddenauthorcall() { # <awt> <prompt> <control record>
   local awt=$1 p=$2 cc=$3 s model='' effort=medium agent='' rc=1 sec=0 d roll='' o meta='{}'
   if [ -n "${CONVEYOR_HIDDEN_AUTHOR_CMD:-}" ]; then
@@ -68,6 +78,7 @@ hiddenauthorcall() { # <awt> <prompt> <control record>
       meta=$(jq -cn --argjson s "$sec" '{sec: $s, unread: "no usage metadata"}')
     fi
     printf '%s\n' "$meta" > "$awt.meta"
+    [ "$rc" = 0 ] || hiddenauthorerr "$awt" "$rc"
     return "$rc"
   fi
   s=$(seat builder "$cc" 2>/dev/null) && jqget "$s" model model effort effort agent agent || { echo "no builder model"; return 1; }
@@ -99,18 +110,21 @@ hiddenauthorcall() { # <awt> <prompt> <control record>
       sec=$((SECONDS - sec))
       meta=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$awt.events" 2>/dev/null | tail -n 1)
       jq -e 'objects' <<<"$meta" >/dev/null 2>&1 || meta=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the author output could not be read"}')
-      [ "$rc" != 0 ] || jq -Rrn "$OPENCODEANSWER" "$awt.events" > "$awt.answer" 2>/dev/null || rc=1 ;;
+      [ "$rc" != 0 ] || jq -Rrn "$OPENCODEANSWER" "$awt.events" > "$awt.answer" 2>/dev/null || rc=1
+      ocpurge "$awt" ;;
     antigravity)
       s=$(agyready "$awt" readonly) || { echo "$s"; return 1; }
       (REVIEW_TIMEOUT=$HIDDEN_AUTHOR_TIMEOUT agyro "$awt" "$model" "$effort" <<<"$p" > "$awt.events" 2>"$awt.err" 8>&- 9>&-); rc=$?
       sec=$((SECONDS - sec))
       meta=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$AGYREAD" "$awt.events" 2>/dev/null | tail -n 1)
       jq -e 'objects' <<<"$meta" >/dev/null 2>&1 || meta=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the author output could not be read"}')
-      [ "$rc" != 0 ] || jq -Rrn "$AGYANSWER" "$awt.events" > "$awt.answer" 2>/dev/null || rc=1 ;;
+      [ "$rc" != 0 ] || jq -Rrn "$AGYANSWER" "$awt.events" > "$awt.answer" 2>/dev/null || rc=1
+      agypurge "$awt" ;;
     *) echo "unsupported CLI $agent for hidden-test author"; return 1 ;;
   esac
   meta=$(jq -c --arg a "$agent" 'del(.ok, .cause) + {cli: $a}' <<<"$meta" 2>/dev/null || printf '%s\n' "$meta")
   printf '%s\n' "$meta" > "$awt.meta"
+  [ "$rc" = 0 ] || hiddenauthorerr "$awt" "$rc"
   return "$rc"
 }
 
@@ -205,8 +219,9 @@ hiddenauthor() { # <card> <issue number> <worktree> <issue json>
     return 0
   fi
   awt=$CARDS/hiddenauthor/$c.$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  pushgatelive "$wt" "running hidden-test author" build
   if ! mkdir -p "${awt%/*}" || ! err=$(git -C "$MAIN" worktree add -q --detach "$awt" "$sha" 2>&1 < /dev/null); then
-    tadrop "$awt"; rm -rf "$awt".*
+    tadrop "$awt"; rm -rf "$awt".*; rm -f "$wt.live" "$wt.live.tmp"
     hiddenauthorwrite "$c" "$n" "$sha" failed "could not create baseline worktree: ${err:0:200}"
     return 0
   fi
@@ -222,10 +237,11 @@ hiddenauthor() { # <card> <issue number> <worktree> <issue json>
     elif [ "$(jq 'length' <<<"$cands")" = 0 ]; then
       status=empty why="author returned no candidate tests"
     else
+      pushgatelive "$wt" "submitting hidden-test candidates" build
       hiddenauthorsubmit "$n" "$cands" "$awt"
     fi
   fi
-  tadrop "$awt"; rm -rf "$awt".*
+  tadrop "$awt"; rm -rf "$awt".*; rm -f "$wt.live" "$wt.live.tmp"
   hiddenauthorwrite "$c" "$n" "$sha" "$status" "$why"
   return 0
 }
