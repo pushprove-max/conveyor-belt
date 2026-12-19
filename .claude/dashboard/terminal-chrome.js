@@ -11,12 +11,19 @@
     return 'dot dot-muted';
   }
 
-  function statusLabel(status, session) {
+  function exitStatusOf(session, entry) {
+    if (session && Number.isInteger(session.exitStatus)) return session.exitStatus;
+    if (entry && Number.isInteger(entry.exitStatus)) return entry.exitStatus;
+    return null;
+  }
+
+  function statusLabel(status, session, entry) {
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
     if (status === 'disconnected') return 'Disconnected';
     if (status === 'exited') {
-      return session && Number.isInteger(session.exitStatus) ? `Exited (${session.exitStatus})` : 'Exited';
+      const code = exitStatusOf(session, entry);
+      return code !== null ? `Exited (${code})` : 'Exited';
     }
     if (status === 'ended') return 'Ended';
     if (status === 'error') return 'Error';
@@ -29,14 +36,15 @@
     return entry ? entry.status : 'idle';
   }
 
-  function exitedChipClass(session) {
-    return session && Number.isInteger(session.exitStatus) && session.exitStatus !== 0 ? 'chip-bad' : 'chip-muted';
+  function exitedChipClass(session, entry) {
+    const code = exitStatusOf(session, entry);
+    return code !== null && code !== 0 ? 'chip-bad' : 'chip-muted';
   }
 
-  function statusChipClass(effStatus, session) {
+  function statusChipClass(effStatus, session, entry) {
     if (effStatus === 'connected') return 'chip-ok';
     if (effStatus === 'error') return 'chip-bad';
-    if (effStatus === 'exited') return exitedChipClass(session);
+    if (effStatus === 'exited') return exitedChipClass(session, entry);
     if (effStatus === 'ended') return 'chip-muted';
     return 'chip-warn';
   }
@@ -142,7 +150,7 @@
     top.append(dot, lbl);
     if (session.dead) {
       const badge = document.createElement('span');
-      badge.className = 'chip ' + exitedChipClass(session);
+      badge.className = 'chip ' + exitedChipClass(session, entry);
       badge.textContent = 'exited';
       top.appendChild(badge);
     }
@@ -208,7 +216,7 @@
     syncPopoutHref(ctx);
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-    if ((!session && !(entry && entry.status === 'ended')) || !entry) {
+    if ((!session && !(entry && (entry.status === 'ended' || entry.status === 'exited'))) || !entry) {
       els.sbarDot.className = 'dot dot-muted';
       actions.setText(els.sbarSession, 'No active session');
       els.sbarState.hidden = true;
@@ -219,8 +227,8 @@
     els.sbarDot.className = dotClassForStatus(effStatus);
     actions.setText(els.sbarSession, statusBarSessionLabel(session, entry));
     els.sbarState.hidden = false;
-    els.sbarState.className = 'chip ' + statusChipClass(effStatus, session);
-    actions.setText(els.sbarState, statusLabel(effStatus, session));
+    els.sbarState.className = 'chip ' + statusChipClass(effStatus, session, entry);
+    actions.setText(els.sbarState, statusLabel(effStatus, session, entry));
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
   }
 
@@ -383,13 +391,148 @@
     }
   }
 
+  const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
+
+  function hasLastingError(state) {
+    return Boolean(state.loadError || state.foremenError || state.hostError);
+  }
+
+  function restoreLastingError(ctx) {
+    if (!ctx.state.noticeText || ctx.state.noticeText === EXTERNAL_NOTICE || !hasLastingError(ctx.state)) return false;
+    showNotice(ctx, '');
+    return true;
+  }
+
+  function syncNotice(ctx) {
+    const { els, state, actions } = ctx;
+    const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
+    const wasHidden = els.notice.hidden;
+    actions.setText(els.notice, msg);
+    els.notice.hidden = !msg;
+    if (wasHidden !== els.notice.hidden) actions.fitVisibleEntries();
+  }
+
+  function showNotice(ctx, text, sessionId, sticky) {
+    ctx.state.noticeText = text || '';
+    ctx.state.noticeSessionId = ctx.state.noticeText ? (sessionId || null) : null;
+    ctx.state.noticeSticky = Boolean(ctx.state.noticeText && sticky);
+    syncNotice(ctx);
+  }
+
+  function clearNotice(ctx) {
+    if (ctx.state.noticeText && (!ctx.state.noticeSticky || hasLastingError(ctx.state))) showNotice(ctx, '');
+  }
+
+  function clearExternalNotice(ctx, sessionId) {
+    if (ctx.state.noticeText === EXTERNAL_NOTICE && (!sessionId || ctx.state.noticeSessionId === sessionId)) {
+      showNotice(ctx, '');
+    } else {
+      restoreLastingError(ctx);
+    }
+  }
+
+  function setElInert(el, on) {
+    if (!el) return;
+    el.inert = on;
+    if (on) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }
+
+  function syncPanesInert(ctx) {
+    const { els, state, actions } = ctx;
+    const pulseSheet = Boolean(actions.isPulseSheetOpen());
+    const on = Boolean(state.openModal) || pulseSheet;
+    const historyOpen = actions.isHistoryOpen();
+    setElInert(els.panes, on);
+    setElInert(els.paneHost, historyOpen);
+    setElInert(els.touchBar, on);
+    setElInert(els.tbar, pulseSheet);
+    setElInert(els.srail, pulseSheet);
+    setElInert(els.sbar, pulseSheet);
+    actions.syncTouchBar();
+  }
+
+  function setBackgroundInert(ctx, on) {
+    setElInert(ctx.els.shell, on);
+    syncPanesInert(ctx);
+  }
+
+  function focusEntry(entry) {
+    if (!entry || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
+    entry.adapter.focusQuiet();
+  }
+
+  function isVisible(el) {
+    return Boolean(el && !el.hidden && !el.disabled && el.closest && !el.closest('[hidden]'));
+  }
+
+  function restoreTermFocus(ctx, fallbackEl) {
+    const entry = ctx.state.activeId ? ctx.state.tabs.get(ctx.state.activeId) : null;
+    if (entry && entry.adapter) {
+      focusEntry(entry);
+      return;
+    }
+    ctx.actions.focusQuiet(fallbackEl);
+  }
+
+  function restoreFocusAfterModal(ctx, opener) {
+    if (opener && opener !== document.body && document.documentElement.contains(opener) && isVisible(opener)) {
+      ctx.actions.focusQuiet(opener);
+      return;
+    }
+    restoreTermFocus(ctx, isVisible(ctx.els.emptyNew) ? ctx.els.emptyNew : ctx.els.btnNew);
+  }
+
+  function clearModalSecrets(ctx, modalEl) {
+    const { els, state, actions } = ctx;
+    if (modalEl === els.modalUnlock) {
+      els.unlockCode.value = '';
+      actions.setErr(els.unlockError, '');
+    } else if (modalEl === els.modalNew) {
+      state.newKind = null;
+      actions.syncCliOptions();
+      actions.setErr(els.newError, '');
+    } else if (modalEl === els.modalPolicy) {
+      els.policyCode.value = '';
+      actions.setErr(els.policyError, '');
+      els.policySubmit.disabled = false;
+    } else if (modalEl === els.modalTakeover) {
+      state.takeoverRepo = null;
+      actions.setErr(els.takeoverError, '');
+      els.takeoverSubmit.disabled = false;
+    } else {
+      actions.clearUiModalState(modalEl);
+    }
+  }
+
+  function setModalState(ctx, modalEl, open, focusTarget) {
+    const { state, actions } = ctx;
+    if (open) {
+      if (!state.openModal) state.modalOpener = document.activeElement;
+      if (state.openModal && state.openModal !== modalEl) state.openModal.hidden = true;
+      state.openModal = modalEl;
+      modalEl.hidden = false;
+      setBackgroundInert(ctx, true);
+      actions.focusQuiet(focusTarget);
+      return;
+    }
+    if (state.openModal !== modalEl) return;
+    modalEl.hidden = true;
+    state.openModal = null;
+    setBackgroundInert(ctx, false);
+    const opener = state.modalOpener;
+    state.modalOpener = null;
+    clearModalSecrets(ctx, modalEl);
+    restoreFocusAfterModal(ctx, opener);
+  }
+
   function watchFonts(ctx, onRefit) {
     if (!document.fonts || !document.fonts.ready || typeof document.fonts.ready.then !== 'function') return;
     document.fonts.ready.then(() => {
       if (ctx.state.unloading) return;
       remeasureAdaptersFont(ctx);
       onRefit();
-    });
+    }).catch(() => { /* font load failure must not surface as unhandled rejection */ });
   }
 
   function collectChromeEls(byId) {
@@ -461,8 +604,34 @@
       syncAdaptersFontSize: () => syncAdaptersFontSize(ctx),
       watchTheme: () => watchTheme(ctx),
       watchFonts: (onRefit) => watchFonts(ctx, onRefit),
+      restoreLastingError: () => restoreLastingError(ctx),
+      syncNotice: () => syncNotice(ctx),
+      showNotice: (text, sessionId, sticky) => showNotice(ctx, text, sessionId, sticky),
+      clearNotice: () => clearNotice(ctx),
+      clearExternalNotice: (sessionId) => clearExternalNotice(ctx, sessionId),
+      EXTERNAL_NOTICE,
+      syncPanesInert: () => syncPanesInert(ctx),
+      setModalState: (modalEl, open, focusTarget) => setModalState(ctx, modalEl, open, focusTarget),
+      focusEntry,
+      isVisible,
+      restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, focusEscapeKey, requestParentFocus, collectChromeEls, createTermChrome });
+  function parseCapability(data) {
+    const rawClis = data.researchClis;
+    return {
+      mode: data.mode || 'off',
+      enrolled: Boolean(data.enrolled),
+      unlocked: Boolean(data.unlocked),
+      sessions: Array.isArray(data.sessions) ? data.sessions : [],
+      targets: Array.isArray(data.targets) ? data.targets : [],
+      foremen: Array.isArray(data.foremen) ? data.foremen : [],
+      foremenError: typeof data.foremenError === 'string' ? data.foremenError : '',
+      hostError: typeof data.hostError === 'string' ? data.hostError : '',
+      researchClis: (rawClis && typeof rawClis === 'object' && !Array.isArray(rawClis)) ? rawClis : {},
+    };
+  }
+
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseCapability, focusEscapeKey, requestParentFocus, collectChromeEls, createTermChrome });
 })();

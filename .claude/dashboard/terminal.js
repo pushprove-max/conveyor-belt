@@ -78,44 +78,19 @@
   let termChrome = null;
   let termModals = null;
   let termPulse = null;
+  let loadTermsSeq = 0;
 
   function setText(el, text) { if (el) el.textContent = text; }
 
-  const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
+  function restoreLastingError() { return termChrome.restoreLastingError(); }
 
-  function hasLastingError() {
-    return Boolean(state.loadError || state.foremenError || state.hostError);
-  }
+  function syncNotice() { termChrome.syncNotice(); }
 
-  function restoreLastingError() {
-    if (!state.noticeText || state.noticeText === EXTERNAL_NOTICE || !hasLastingError()) return false;
-    showNotice('');
-    return true;
-  }
+  function showNotice(text, sessionId, sticky) { termChrome.showNotice(text, sessionId, sticky); }
 
-  function syncNotice() {
-    const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
-    const wasHidden = els.notice.hidden;
-    setText(els.notice, msg);
-    els.notice.hidden = !msg;
-    if (wasHidden !== els.notice.hidden) fitVisibleEntries();
-  }
+  function clearNotice() { termChrome.clearNotice(); }
 
-  function showNotice(text, sessionId, sticky) {
-    state.noticeText = text || '';
-    state.noticeSessionId = state.noticeText ? (sessionId || null) : null;
-    state.noticeSticky = Boolean(state.noticeText && sticky);
-    syncNotice();
-  }
-
-  function clearNotice() {
-    if (state.noticeText && (!state.noticeSticky || hasLastingError())) showNotice('');
-  }
-
-  function clearExternalNotice(sessionId) {
-    if (state.noticeText === EXTERNAL_NOTICE && (!sessionId || state.noticeSessionId === sessionId)) showNotice('');
-    else restoreLastingError();
-  }
+  function clearExternalNotice(sessionId) { termChrome.clearExternalNotice(sessionId); }
 
   function setEntryError(entry, msg) {
     entry.status = 'error';
@@ -127,97 +102,15 @@
     el.hidden = !text;
   }
 
-  function setElInert(el, on) {
-    if (!el) return;
-    el.inert = on;
-    if (on) el.setAttribute('inert', '');
-    else el.removeAttribute('inert');
-  }
+  function syncPanesInert() { termChrome.syncPanesInert(); }
 
-  function syncPanesInert() {
-    const pulseSheet = Boolean(termPulse && termPulse.isSheetOpen());
-    const on = Boolean(state.openModal) || pulseSheet;
-    const historyOpen = Boolean(termUi && termUi.isHistoryOpen());
-    setElInert(els.panes, on);
-    setElInert(els.paneHost, historyOpen);
-    setElInert(els.touchBar, on);
-    setElInert(els.tbar, pulseSheet);
-    setElInert(els.srail, pulseSheet);
-    setElInert(els.sbar, pulseSheet);
-    if (termUi) termUi.syncTouchBar();
-  }
+  function setModalState(modalEl, open, focusTarget) { termChrome.setModalState(modalEl, open, focusTarget); }
 
-  function setBackgroundInert(on) {
-    setElInert(els.shell, on);
-    syncPanesInert();
-  }
+  function focusEntry(entry) { termChrome.focusEntry(entry); }
 
-  function setModalState(modalEl, open, focusTarget) {
-    if (open) {
-      if (!state.openModal) state.modalOpener = document.activeElement;
-      if (state.openModal && state.openModal !== modalEl) state.openModal.hidden = true;
-      state.openModal = modalEl;
-      modalEl.hidden = false;
-      setBackgroundInert(true);
-      focusQuiet(focusTarget);
-      return;
-    }
-    if (state.openModal !== modalEl) return;
-    modalEl.hidden = true;
-    state.openModal = null;
-    setBackgroundInert(false);
-    const opener = state.modalOpener;
-    state.modalOpener = null;
-    clearModalSecrets(modalEl);
-    restoreFocusAfterModal(opener);
-  }
+  function isVisible(el) { return termChrome.isVisible(el); }
 
-  function clearModalSecrets(modalEl) {
-    if (modalEl === els.modalUnlock) {
-      els.unlockCode.value = '';
-      setErr(els.unlockError, '');
-    } else if (modalEl === els.modalNew) {
-      state.newKind = null;
-      termModals.syncCliOptions();
-      setErr(els.newError, '');
-    } else if (modalEl === els.modalPolicy) {
-      els.policyCode.value = '';
-      setErr(els.policyError, '');
-      els.policySubmit.disabled = false;
-    } else if (modalEl === els.modalTakeover) {
-      state.takeoverRepo = null;
-      setErr(els.takeoverError, '');
-      els.takeoverSubmit.disabled = false;
-    } else if (termUi) {
-      termUi.clearModalState(modalEl);
-    }
-  }
-
-  function focusEntry(entry) {
-    if (!entry || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
-    entry.adapter.focusQuiet();
-  }
-
-  function isVisible(el) {
-    return Boolean(el && !el.hidden && !el.disabled && el.closest && !el.closest('[hidden]'));
-  }
-
-  function restoreTermFocus(fallbackEl) {
-    const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-    if (entry && entry.adapter) {
-      focusEntry(entry);
-      return;
-    }
-    focusQuiet(fallbackEl);
-  }
-
-  function restoreFocusAfterModal(opener) {
-    if (opener && opener !== document.body && document.documentElement.contains(opener) && isVisible(opener)) {
-      focusQuiet(opener);
-      return;
-    }
-    restoreTermFocus(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
-  }
+  function restoreTermFocus(fallbackEl) { termChrome.restoreTermFocus(fallbackEl); }
 
   function renderChrome() {
     termChrome.renderTabs();
@@ -256,35 +149,58 @@
     });
   }
 
-  function applyCapability(data) {
+  function applyCapability(data, opts) {
     state.unauth = false;
-    state.mode = data.mode || 'off';
-    state.enrolled = Boolean(data.enrolled);
-    state.unlocked = Boolean(data.unlocked);
-    state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
-    state.targets = Array.isArray(data.targets) ? data.targets : [];
-    state.foremen = Array.isArray(data.foremen) ? data.foremen : [];
-    state.foremenError = typeof data.foremenError === 'string' ? data.foremenError : '';
-    state.hostError = typeof data.hostError === 'string' ? data.hostError : '';
-    state.researchClis = (data.researchClis && typeof data.researchClis === 'object' && !Array.isArray(data.researchClis))
-      ? data.researchClis : {};
-    if (!state.unlocked) closeAllTabs();
-    else if (state.splitIds && !state.splitIds.every((id) => state.sessions.some((s) => s.id === id))) {
+    Object.assign(state, window.DASH_TERM_CHROME.parseCapability(data));
+    if (!state.unlocked) {
+      closeAllTabs();
+      return;
+    }
+    const keepId = opts && opts.keepId ? opts.keepId : null;
+    const liveIds = new Set(state.sessions.map((s) => s.id));
+    let changed = false;
+    for (const [id, entry] of [...state.tabs.entries()]) {
+      if (liveIds.has(id) || id === keepId) continue;
+      if (state.activeId === id) {
+        clearNotice();
+        if (termUi) {
+          termUi.resetCtrl();
+          termUi.closeHistory(false);
+        }
+      }
+      state.tabs.delete(id);
+      disposeEntry(entry);
+      changed = true;
+    }
+    if (state.splitIds && !state.splitIds.every((id) => liveIds.has(id))) {
+      const survivor = state.splitIds.find((id) => state.tabs.has(id)) || null;
       state.splitIds = null;
+      if (state.activeId && !state.tabs.has(state.activeId)) {
+        state.activeId = survivor || state.tabs.keys().next().value || null;
+      }
+      changed = true;
+    } else if (state.activeId && !state.tabs.has(state.activeId)) {
+      state.activeId = state.tabs.keys().next().value || null;
+      changed = true;
+    }
+    if (changed) {
       syncPaneVisibility();
       syncViewportLayout();
     }
   }
 
   async function loadTerms() {
+    const seq = (loadTermsSeq += 1);
     let loaded = false;
     try {
       const data = await fetchJson('/api/terms');
+      if (seq !== loadTermsSeq || state.unloading) return;
       applyCapability(data);
       loaded = true;
       state.loadError = '';
       if (!restoreLastingError()) syncNotice();
     } catch (err) {
+      if (seq !== loadTermsSeq || state.unloading) return;
       if (err && err.status === 401) {
         state.unauth = true;
         state.me = null;
@@ -299,6 +215,7 @@
       const mePromise = termModals.loadMe();
       renderChrome();
       await mePromise;
+      if (seq !== loadTermsSeq || state.unloading) return;
     }
     renderChrome();
     maybeApplyPendingOpen();
@@ -379,7 +296,7 @@
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
       ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
-      exitOutputLoaded: false, hasOutput: false,
+      exitOutputLoaded: false, hasOutput: false, exitStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
     };
     state.tabs.set(session.id, entry);
     updatePaneHead(entry);
@@ -457,9 +374,56 @@
     return startMount(entry);
   }
 
+  function isEntryVisible(entry) {
+    if (!entry || entry.disposed || state.tabs.get(entry.id) !== entry) return false;
+    return state.splitIds ? state.splitIds.includes(entry.id) : entry.id === state.activeId;
+  }
+
+  function clearReconnectTimer(entry) {
+    if (!entry || entry.reconnectTimer === null) return;
+    window.clearTimeout(entry.reconnectTimer);
+    entry.reconnectTimer = null;
+  }
+
+  function cancelPendingConnect(entry) {
+    if (!entry) return;
+    clearReconnectTimer(entry);
+    entry.connectSeq += 1;
+    entry.connectPromise = null;
+    if (!entry.ws && entry.status === 'connecting') entry.status = 'idle';
+  }
+
+  function scheduleReconnect(entry) {
+    if (!entry || entry.disposed || state.unloading || !state.unlocked || entry.ws) return;
+    if (state.tabs.get(entry.id) !== entry) return;
+    if (entry.status === 'ended' || entry.status === 'exited' || entry.status === 'error') return;
+    clearReconnectTimer(entry);
+    const ui = window.DASH_TERM_UI;
+    if (entry.reconnectAttempts >= ui.RECONNECT_MAX_ATTEMPTS) {
+      entry.status = 'disconnected';
+      entry.errorMessage = '';
+      renderChrome();
+      return;
+    }
+    entry.reconnectAttempts += 1;
+    const delay = ui.reconnectDelayMs(entry.reconnectAttempts);
+    entry.status = 'connecting';
+    entry.errorMessage = '';
+    renderChrome();
+    entry.reconnectTimer = window.setTimeout(() => {
+      entry.reconnectTimer = null;
+      if (entry.disposed || state.unloading || !state.unlocked || entry.ws) return;
+      if (state.tabs.get(entry.id) !== entry) return;
+      if (entry.status === 'ended' || entry.status === 'exited' || entry.status === 'disconnected') return;
+      connectSession(entry);
+    }, delay);
+  }
+
   function attachWsEvents(entry, ws) {
     ws.addEventListener('open', () => {
       if (entry.ws !== ws) return;
+      clearReconnectTimer(entry);
+      entry.reconnectAttempts = 0;
       entry.status = 'connected';
       entry.errorMessage = '';
       clearExternalNotice(entry.id);
@@ -476,8 +440,10 @@
     ws.addEventListener('close', (ev) => {
       if (entry.ws !== ws) return;
       entry.ws = null;
+      clearReconnectTimer(entry);
       if (state.unloading) return;
       if (ev && ev.code === 1008) {
+        entry.reconnectAttempts = 0;
         entry.errorMessage = '';
         state.unlocked = false;
         entry.status = 'disconnected';
@@ -487,20 +453,22 @@
       }
       if (entry.status !== 'error') {
         entry.errorMessage = '';
-        entry.status = 'disconnected';
+        entry.status = state.unlocked ? 'connecting' : 'disconnected';
       }
       clearExternalNotice(entry.id);
       renderChrome();
-      termUi.reconcileClosedSession(entry);
+      if (entry.status === 'connecting') termUi.reconcileClosedSession(entry);
     });
     ws.addEventListener('error', () => {
       if (entry.ws !== ws || state.unloading) return;
+      clearReconnectTimer(entry);
       setEntryError(entry, 'Terminal WebSocket connection failed.');
       renderChrome();
     });
   }
 
   async function runConnectSession(entry) {
+    const seq = (entry.connectSeq += 1);
     entry.status = 'connecting';
     entry.errorMessage = '';
     restoreLastingError();
@@ -509,12 +477,18 @@
     try {
       ticketData = await postJson('/api/terms/ticket', { sessionId: entry.id });
     } catch (err) {
-      if (entry.disposed) return;
+      if (entry.disposed || state.tabs.get(entry.id) !== entry || seq !== entry.connectSeq) return;
+      const status = err && err.status;
+      if (status !== 401 && status !== 403 && status !== 404
+        && entry.reconnectAttempts > 0 && entry.reconnectAttempts < window.DASH_TERM_UI.RECONNECT_MAX_ATTEMPTS) {
+        scheduleReconnect(entry);
+        return;
+      }
       setEntryError(entry, err && err.message ? err.message : 'Could not open terminal ticket.');
       renderChrome();
       return;
     }
-    if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
+    if (entry.disposed || state.tabs.get(entry.id) !== entry || seq !== entry.connectSeq) return;
     if (!ticketData || !ticketData.ticket) {
       setEntryError(entry, 'Server returned no terminal ticket.');
       renderChrome();
@@ -539,14 +513,24 @@
     return promise;
   }
 
+  function closeEntryWs(entry) {
+    if (!entry || !entry.ws) return false;
+    const ws = entry.ws;
+    entry.ws = null;
+    try { ws.close(); } catch { /* closing */ }
+    return true;
+  }
+
   function disconnectEntry(entry) {
     if (!entry) return;
-    const ws = entry.ws;
+    cancelPendingConnect(entry);
+    entry.reconnectAttempts = 0;
     entry.status = 'disconnected';
     entry.errorMessage = '';
-    if (ws) {
-      entry.ws = null;
-      try { ws.close(); } catch { /* closing */ }
+    closeEntryWs(entry);
+    if (termUi && (state.activeId === entry.id || termUi.historySessionId() === entry.id)) {
+      termUi.resetCtrl();
+      termUi.closeHistory(false);
     }
     clearExternalNotice(entry.id);
     renderChrome();
@@ -554,11 +538,9 @@
 
   function retryEntry(entry) {
     if (!entry || entry.disposed) return Promise.resolve();
-    if (entry.status === 'error' && entry.ws) {
-      const ws = entry.ws;
-      entry.ws = null;
-      try { ws.close(); } catch { /* closing failed socket before retry */ }
-    }
+    clearReconnectTimer(entry);
+    entry.reconnectAttempts = 0;
+    if (entry.status === 'error') closeEntryWs(entry);
     return entry.adapter ? connectSession(entry) : mountAndConnectEntry(entry);
   }
 
@@ -605,7 +587,7 @@
 
   async function mountAndConnectEntry(entry) {
     const ok = await ensureMounted(entry);
-    if (!ok || entry.disposed || state.tabs.get(entry.id) !== entry) {
+    if (!ok || !isEntryVisible(entry)) {
       if (!entry.disposed) renderChrome();
       return;
     }
@@ -614,7 +596,7 @@
     if (session && session.dead) { await termUi.openExitedSession(entry); return; }
     if (entry.status === 'disconnected' || entry.status === 'ended') return;
     await connectSession(entry);
-    if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
+    if (!isEntryVisible(entry)) return;
     if (entry.ws && entry.ws.readyState === 1) {
       fitAndResize(entry);
       if (!state.openModal && state.activeId === entry.id) focusEntry(entry);
@@ -629,15 +611,25 @@
       focusSplitPane(id);
       return;
     }
-    if (termUi && state.activeId !== id) {
-      termUi.resetCtrl();
-      termUi.closeHistory(false);
+    const prevId = state.activeId;
+    if (prevId && prevId !== id) {
+      const prevEntry = state.tabs.get(prevId);
+      if (termUi) {
+        termUi.resetCtrl();
+        termUi.closeHistory(false);
+      }
+      clearNotice();
+      if (state.splitIds) {
+        state.splitIds = state.splitIds.map((sid) => (sid === prevId ? id : sid));
+        if (prevEntry) {
+          cancelPendingConnect(prevEntry);
+          if (closeEntryWs(prevEntry)) prevEntry.status = 'idle';
+        }
+      } else if (prevEntry && !prevEntry.ws) {
+        cancelPendingConnect(prevEntry);
+      }
     }
-    if (state.activeId !== id) clearNotice();
     const entry = ensurePaneEntry(session);
-    if (state.splitIds) {
-      state.splitIds = state.splitIds.map((sid) => (sid === state.activeId ? id : sid));
-    }
     state.activeId = id;
     syncPaneVisibility();
     renderChrome();
@@ -646,13 +638,11 @@
 
   function disposeEntry(entry) {
     entry.disposed = true;
+    clearReconnectTimer(entry);
+    entry.connectSeq += 1;
     entry.mountPromise = null;
     entry.connectPromise = null;
-    const ws = entry.ws;
-    entry.ws = null;
-    if (ws) {
-      try { ws.close(); } catch { /* closing */ }
-    }
+    closeEntryWs(entry);
     if (entry.inputUnsub) entry.inputUnsub();
     entry.inputUnsub = null;
     if (entry.replyUnsub) entry.replyUnsub();
@@ -750,7 +740,7 @@
     await activateSession(session.id);
     if (session.external && state.activeId === session.id) {
       const entry = state.tabs.get(session.id);
-      if (entry && entry.status === 'connecting') showNotice(EXTERNAL_NOTICE, session.id);
+      if (entry && entry.status === 'connecting') showNotice(termChrome.EXTERNAL_NOTICE, session.id);
     }
   }
 
@@ -857,18 +847,7 @@
     }
   }
 
-  function wireEvents() {
-    els.btnRail.addEventListener('click', toggleRail);
-    els.btnRailHide.addEventListener('click', toggleRail);
-    els.btnSplit.addEventListener('click', toggleSplit);
-    els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
-    els.btnNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
-    els.btnRailNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
-    els.emptyNew.addEventListener('click', () => termModals.openNewModal(null));
-    els.emptyUnlock.addEventListener('click', () => termModals.openUnlockModal());
-    els.btnLock.addEventListener('click', handleLockClick);
-    els.btnPolicy.addEventListener('click', () => termModals.openPolicy());
-    els.emptyPolicy.addEventListener('click', () => termModals.openPolicy());
+  function wireModalEvents() {
     els.policyClose.addEventListener('click', () => setModalState(els.modalPolicy, false));
     els.policyCancel.addEventListener('click', () => setModalState(els.modalPolicy, false));
     els.policyMode.addEventListener('change', () => termModals.syncPolicyFields());
@@ -887,6 +866,21 @@
     els.takeoverClose.addEventListener('click', () => setModalState(els.modalTakeover, false));
     els.takeoverCancel.addEventListener('click', () => setModalState(els.modalTakeover, false));
     els.formTakeover.addEventListener('submit', (ev) => termModals.handleTakeoverSubmit(ev));
+  }
+
+  function wireEvents() {
+    els.btnRail.addEventListener('click', toggleRail);
+    els.btnRailHide.addEventListener('click', toggleRail);
+    els.btnSplit.addEventListener('click', toggleSplit);
+    els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
+    els.btnNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
+    els.btnRailNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
+    els.emptyNew.addEventListener('click', () => termModals.openNewModal(null));
+    els.emptyUnlock.addEventListener('click', () => termModals.openUnlockModal());
+    els.btnLock.addEventListener('click', handleLockClick);
+    els.btnPolicy.addEventListener('click', () => termModals.openPolicy());
+    els.emptyPolicy.addEventListener('click', () => termModals.openPolicy());
+    wireModalEvents();
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', () => {
       syncViewportLayout();
@@ -896,6 +890,12 @@
     });
     termChrome.watchTheme();
     termChrome.watchFonts(() => fitVisibleEntries());
+    window.addEventListener('focus', () => {
+      if (!state.unloading) loadTerms();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!state.unloading && !document.hidden) loadTerms();
+    });
     window.addEventListener('pagehide', () => {
       state.unloading = true;
       closeAllTabs();
@@ -928,8 +928,16 @@
     state,
     actions: {
       setText,
+      setErr,
+      focusQuiet,
+      fitVisibleEntries,
       activateSession,
       openTakeoverModal: (fm) => termModals.openTakeoverModal(fm),
+      isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
+      isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()),
+      syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
+      syncCliOptions: () => termModals.syncCliOptions(),
+      clearUiModalState: (modalEl) => { if (termUi) termUi.clearModalState(modalEl); },
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({
@@ -946,6 +954,7 @@
       postJson,
       sendWsJson,
       connectSession,
+      scheduleReconnect,
       retryEntry,
       disconnectEntry,
       removeSession,

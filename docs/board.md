@@ -144,7 +144,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   notice bar displays the command.
 - **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
   process and deletes the tmux session.
-- If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked). If a
+- If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
+  banner with **Reconnect** (or **Unlock to reconnect** if locked). If a
   connection fails, the **Error.** banner shows the error message and offers **Retry** (or **Unlock to reconnect** if
   locked).
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
@@ -152,6 +153,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   **Session exited** banner. In the left rail, exited sessions show an **exited** badge. When the session limit is
   reached, `conveyor-term` reclaims exited sessions first. If a session is no longer in `conveyor-term`, the banner reads
   **Session ended.** and offers **Close**.
+- Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
+  showing the **Session ended.** banner.
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
   and writable.

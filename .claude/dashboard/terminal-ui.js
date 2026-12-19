@@ -7,6 +7,9 @@
 
   const HISTORY_DEFAULT_LINES = 2000;
   const HISTORY_MAX_LINES = 10000;
+  const RECONNECT_BASE_MS = 1000;
+  const RECONNECT_MAX_MS = 8000;
+  const RECONNECT_MAX_ATTEMPTS = 5;
   const SPLIT_MIN_WIDTH = 1100;
   const RAIL_SHEET_MAX_WIDTH = 820;
   const PHONE_MAX_WIDTH = 700;
@@ -91,6 +94,11 @@
     const code = ch.toUpperCase().charCodeAt(0);
     if (code >= 65 && code <= 90) return String.fromCharCode(code & 0x1f);
     return null;
+  }
+
+  function reconnectDelayMs(attempt) {
+    const n = Math.max(1, Math.floor(Number(attempt) || 1));
+    return Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * (2 ** (n - 1)));
   }
 
   function isSplitViewport(width) {
@@ -320,7 +328,10 @@
     if (!entry) return null;
     if (entry.status === 'ended') return bannerKindForStatus('ended', state.unlocked);
     if (entry.status === 'exited' || (session && session.dead)) {
-      return bannerKindForStatus('exited', state.unlocked, session ? session.exitStatus : null);
+      const exitStatus = session && Number.isInteger(session.exitStatus)
+        ? session.exitStatus
+        : (Number.isInteger(entry.exitStatus) ? entry.exitStatus : null);
+      return bannerKindForStatus('exited', state.unlocked, exitStatus);
     }
     return bannerKindForStatus(entry.status, state.unlocked, null, entry.errorMessage);
   }
@@ -346,7 +357,7 @@
       return;
     }
     strong.textContent = 'Disconnected.';
-    el.append(strong, document.createTextNode(' The terminal is still running in '), code, document.createTextNode('.'));
+    el.append(strong, document.createTextNode(' Connection closed. Reconnect to check the session in '), code, document.createTextNode('.'));
   }
 
   function syncBanners(ctx) {
@@ -363,6 +374,7 @@
       ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
       ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
+      ctx.els.btnBannerEnd.disabled = ctx.ui.killingIds.has(entry.id);
       ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
     }
     if (wasHidden !== ctx.els.bannerDisc.hidden) {
@@ -413,7 +425,7 @@
     syncTouchBar(ctx);
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
-    els.btnSbarDisconnect.hidden = !(entry && entry.ws);
+    els.btnSbarDisconnect.hidden = !connected;
     els.btnSbarEnd.hidden = !hasActive;
     syncBanners(ctx);
   }
@@ -464,8 +476,10 @@
     try {
       data = await actions.fetchJson(`/api/terms/${encodeURIComponent(sessionId)}/history?lines=${lineCount}`);
     } catch (err) {
-      if (seq !== ui.historySeq || !ui.historyOpen) return;
+      if (seq !== ui.historySeq || !ui.historyOpen || state.activeId !== sessionId) return;
       ui.historyLoaded = true;
+      els.historyNote.hidden = true;
+      els.historyNote.open = false;
       actions.setErr(els.historyError, err && err.message ? err.message : 'Could not load terminal history.');
       drawHistory(ctx, '');
       return;
@@ -604,7 +618,7 @@
     ui.endSessionId = session.id;
     actions.setText(els.endTitle, endHeading(sessionLabelOf(session)));
     actions.setErr(els.endError, '');
-    els.endConfirm.disabled = false;
+    els.endConfirm.disabled = ui.killingIds.has(session.id);
     actions.setModalState(els.modalEnd, true, els.endCancel);
   }
 
@@ -617,24 +631,58 @@
     if (entry) actions.disconnectEntry(entry);
   }
 
+  function isEndModalFor(ctx, sid) {
+    const { els, ui, state } = ctx;
+    return state.openModal === els.modalEnd && ui.endSessionId === sid;
+  }
+
+  function syncBannerEndDisabled(ctx) {
+    const { els, ui, state } = ctx;
+    els.btnBannerEnd.disabled = Boolean(state.activeId && ui.killingIds.has(state.activeId));
+  }
+
+  function finishEndKill(ctx, sid, targetEntry, notFound) {
+    const { els, ui, state, actions } = ctx;
+    if (isEndModalFor(ctx, sid)) {
+      els.endConfirm.disabled = false;
+      ui.endSessionId = null;
+      actions.setModalState(els.modalEnd, false);
+    }
+    if (notFound && targetEntry && !targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
+      targetEntry.status = 'ended';
+    }
+    if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
+    if (notFound) actions.renderChrome();
+    else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) actions.removeSession(sid);
+  }
+
   async function handleEndConfirm(ctx) {
-    const { els, ui, actions } = ctx;
+    const { els, ui, state, actions } = ctx;
     const sid = ui.endSessionId;
-    if (!sid) return;
+    if (!sid || ui.killingIds.has(sid)) return;
+    const targetEntry = state.tabs.get(sid) || null;
+    ui.killingIds.add(sid);
     actions.setErr(els.endError, '');
     els.endConfirm.disabled = true;
+    syncBannerEndDisabled(ctx);
     try {
       await actions.postJson('/api/terms/kill', { sessionId: sid });
     } catch (err) {
-      actions.setErr(els.endError, err && err.message ? err.message : 'Could not end terminal session.');
-      els.endConfirm.disabled = false;
+      ui.killingIds.delete(sid);
+      syncBannerEndDisabled(ctx);
+      if (err && err.status === 404) {
+        finishEndKill(ctx, sid, targetEntry, true);
+        return;
+      }
+      if (isEndModalFor(ctx, sid)) {
+        actions.setErr(els.endError, err && err.message ? err.message : 'Could not end terminal session.');
+        els.endConfirm.disabled = false;
+      }
       return;
     }
-    els.endConfirm.disabled = false;
-    ui.endSessionId = null;
-    actions.setModalState(els.modalEnd, false);
-    closeHistory(ctx, false);
-    actions.removeSession(sid);
+    ui.killingIds.delete(sid);
+    syncBannerEndDisabled(ctx);
+    finishEndKill(ctx, sid, targetEntry, false);
   }
 
   function clearModalState(ctx, modalEl) {
@@ -706,7 +754,7 @@
   }
 
   async function loadExitOutput(ctx, entry) {
-    if (!entry || entry.disposed || entry.exitOutputLoaded || entry.hasOutput || !entry.adapter) return;
+    if (!entry || entry.disposed || entry.exitOutputLoaded || !entry.adapter) return;
     entry.exitOutputLoaded = true;
     let data;
     try {
@@ -722,7 +770,9 @@
     if (entry.disposed || ctx.state.tabs.get(entry.id) !== entry || !entry.adapter) return;
     const lines = Array.isArray(data && data.lines) ? data.lines : [];
     if (lines.length === 0) return;
-    const bytes = new window.TextEncoder().encode(lines.join('\r\n'));
+    // Reset screen and scrollback (RIS) before replaying capture-pane output so live lines do not duplicate.
+    const prefix = entry.hasOutput ? '\x1bc' : '';
+    const bytes = new window.TextEncoder().encode(prefix + lines.join('\r\n'));
     entry.hasOutput = true;
     entry.adapter.write(bytes);
   }
@@ -745,6 +795,7 @@
     if (typeof ev.data === 'string') {
       const msg = parseWsControlMessage(ev.data);
       if (!msg) return;
+      entry.exitStatus = msg.exitStatus;
       const session = ctx.state.sessions.find((s) => s.id === entry.id);
       if (session) {
         session.dead = true;
@@ -787,11 +838,12 @@
     try {
       data = await actions.fetchJson('/api/terms');
     } catch {
+      actions.scheduleReconnect(entry);
       return;
     }
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
     if (!data || !Array.isArray(data.sessions)) return;
-    actions.applyCapability(data);
+    actions.applyCapability(data, { keepId: entry.id });
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
     const session = state.sessions.find((s) => s.id === entry.id);
     if (!session) {
@@ -803,31 +855,39 @@
       await openExitedSession(ctx, entry);
       return;
     }
-    actions.renderChrome();
+    actions.scheduleReconnect(entry);
   }
 
   async function handleBannerEnd(ctx) {
-    const { els, state, actions } = ctx;
+    const { els, ui, state, actions } = ctx;
     const entry = activeEntryOf(state);
-    if (!entry) return;
-    const sid = entry.id;
+    if (!entry || ui.killingIds.has(entry.id)) return;
+    const targetEntry = entry;
+    const sid = targetEntry.id;
+    ui.killingIds.add(sid);
     els.btnBannerEnd.disabled = true;
     try {
       await actions.postJson('/api/terms/kill', { sessionId: sid });
     } catch (err) {
-      els.btnBannerEnd.disabled = false;
+      ui.killingIds.delete(sid);
+      syncBannerEndDisabled(ctx);
       if (err && err.status === 404) {
-        entry.status = 'ended';
-        closeHistory(ctx, false);
-        actions.renderChrome();
+        finishEndKill(ctx, sid, targetEntry, true);
         return;
       }
-      actions.showNotice(err && err.message ? err.message : 'Could not end terminal session.');
+      const msg = err && err.message ? err.message : 'Could not end terminal session.';
+      if (isEndModalFor(ctx, sid)) {
+        actions.setErr(els.endError, msg);
+        els.endConfirm.disabled = false;
+      }
+      if (state.activeId === sid) {
+        actions.showNotice(msg);
+      }
       return;
     }
-    els.btnBannerEnd.disabled = false;
-    closeHistory(ctx, false);
-    actions.removeSession(sid);
+    ui.killingIds.delete(sid);
+    syncBannerEndDisabled(ctx);
+    finishEndKill(ctx, sid, targetEntry, false);
   }
 
   function wireLifecycleEvents(ctx) {
@@ -869,6 +929,7 @@
         historySeq: 0,
         historyLoaded: false,
         endSessionId: null,
+        killingIds: new Set(),
         ctrlArmed: false,
       },
     };
@@ -882,6 +943,7 @@
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       handleEscape: () => handleEscape(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
+      historySessionId: () => ctx.ui.historySessionId,
       resetCtrl: () => setCtrlArmed(ctx, false),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
@@ -902,6 +964,10 @@
     MOBILE_FONT_SIZE,
     HISTORY_DEFAULT_LINES,
     HISTORY_MAX_LINES,
+    RECONNECT_BASE_MS,
+    RECONNECT_MAX_MS,
+    RECONNECT_MAX_ATTEMPTS,
+    reconnectDelayMs,
     controlBytesForKey,
     touchBytesForKey,
     ctrlByteForChar,
