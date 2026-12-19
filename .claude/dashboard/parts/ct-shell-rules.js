@@ -369,6 +369,14 @@
     }
     return controls;
   }
+  function autopilotOf(needs, repo) {
+    if (!obj(needs)) return null;
+    if (obj(needs.byRepo)) {
+      const entry = repo && Object.prototype.hasOwnProperty.call(needs.byRepo, repo) ? needs.byRepo[repo] : null;
+      return obj(entry) ? entry.autopilot ?? null : null;
+    }
+    return needs.autopilot ?? null;
+  }
   const handledCount = (a) => Number.isSafeInteger(a?.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
   function autopilotLabel(a) {
     if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
@@ -927,7 +935,7 @@
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

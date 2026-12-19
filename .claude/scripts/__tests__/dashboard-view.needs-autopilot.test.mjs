@@ -180,3 +180,93 @@ test('Autopilot dismisses both layers and refreshes an open drawer without keepi
   bg.click();
   visible(false);
 });
+
+// Bug it catches (#3790): viewing a non-steered project rendered the steered project's autopilot rules/rulings while
+// posting standing, reserved, and undo-auto mutations to board.repo (cross-project write and HTTP 400 on Undo).
+test('Autopilot drawer reads and mutates the viewed non-steered project and never leaks steered data', async () => {
+  const mkMulti = (query) => {
+    const d = full();
+    const alphaRuling = { id: 'r-20261214-090000-s-alpha1', source: 'standing', utc: d.updatedAt, answer: 'hold 11' };
+    const betaRuling = { id: 'r-20261214-090001-s-beta01', source: 'standing', utc: d.updatedAt, answer: 'release #22' };
+    const alpha = { on: true, handledToday: 1, standing: ['first-test-retry'], reserved: ['alpha-only'], recentRulings: [alphaRuling] };
+    const beta = { on: false, handledToday: 4, standing: ['push-retry'], reserved: ['beta-only'], recentRulings: [betaRuling] };
+    d.panels.machine.data.repos = ['alpha', 'beta', 'gamma'];
+    const baseBoard = d.panels.board.data;
+    d.panels.board.data = {
+      ...baseBoard, repo: 'alpha', repos: ['alpha', 'beta', 'gamma'],
+      others: { beta: { ...baseBoard, repo: 'beta' }, gamma: { ...baseBoard, repo: 'gamma' } },
+    };
+    const baseRules = d.panels.rules.data;
+    d.panels.rules.data = {
+      ...baseRules, repo: 'alpha', repos: ['alpha', 'beta', 'gamma'], standing: alpha.standing,
+      others: {
+        beta: { ...baseRules, repo: 'beta', standing: beta.standing },
+        gamma: { ...baseRules, repo: 'gamma', standing: [] },
+      },
+    };
+    d.panels.needs.data.autopilot = alpha;
+    d.panels.needs.data.byRepo = { alpha: { autopilot: alpha }, beta: { autopilot: beta } };
+    return { w: live({ open: ['needs'], query }, d), d, alphaRuling, betaRuling };
+  };
+
+  // Both ?project=beta&repo=beta and ?repo=beta (without ?project=) must read and mutate beta.
+  for (const query of ['?project=beta&repo=beta', '?repo=beta']) {
+    const { w, d, betaRuling } = mkMulti(query);
+    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot OFF · 4 auto-handled · Rules', query);
+    $(w, '#btn-autopilot-drawer').click();
+    const drawer = $(w, '#needs-autopilot');
+    assert.match(drawer.textContent, /Without Asking \(4\).*release #22/, query);
+    assert.doesNotMatch(drawer.textContent, /hold 11|alpha-only/, query);
+    assert.ok(drawer.querySelector('[aria-label="Remove beta-only"]'), query);
+    const pushBox = drawer.querySelector('input[aria-label="Retry a failed push"]');
+    assert.equal(pushBox.checked, true, query);
+    assert.equal(drawer.querySelector('input[aria-label="Retry failed tests"]').checked, false, query);
+
+    const headers = { get: (n) => n === 'X-Answered-At' ? String(Date.parse(d.updatedAt) / 1000 + 1) : null };
+    w.reply = { ok: true, status: 200, headers, text: async () => 'Applied' };
+    const undoBtn = [...drawer.querySelectorAll('.drow button')].find((b) => b.textContent === 'Undo');
+    undoBtn.click();
+    await settle();
+    pushBox.click();
+    await settle();
+    drawer.querySelector('[aria-label="Remove beta-only"]').click();
+    await settle();
+    assert.deepEqual(w.posts, [
+      { url: 'control', body: { action: 'undo-auto', args: [betaRuling.id], repo: 'beta' } },
+      { url: 'control', body: { action: 'standing', args: ['push-retry', 'off'], repo: 'beta' } },
+      { url: 'control', body: { action: 'reserved', args: ['remove', 'beta-only'], repo: 'beta' } },
+    ], query);
+  }
+
+  // A project missing from byRepo must show unavailable instead of leaking alpha's rulings or rules.
+  {
+    const { w } = mkMulti('?project=gamma&repo=gamma');
+    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot unavailable');
+    $(w, '#btn-autopilot-drawer').click();
+    const drawer = $(w, '#needs-autopilot');
+    assert.doesNotMatch(drawer.textContent, /hold 11|alpha-only/);
+    assert.equal(drawer.querySelector('.drow'), null);
+  }
+
+  // While board is still alpha (cut snapshot transition) and Scope is beta, mutations must stay disabled.
+  {
+    const d = full();
+    const betaRuling = { id: 'r-20261214-090001-s-beta01', source: 'standing', utc: d.updatedAt, answer: 'release #22' };
+    const alpha = { on: true, handledToday: 1, standing: ['first-test-retry'], reserved: ['alpha-only'], recentRulings: [] };
+    const beta = { on: false, handledToday: 4, standing: ['push-retry'], reserved: ['beta-only'], recentRulings: [betaRuling] };
+    d.panels.machine.data.repos = ['alpha', 'beta'];
+    d.panels.board.data = { ...d.panels.board.data, repo: 'alpha', repos: ['alpha', 'beta'], others: {} };
+    d.panels.rules.data = { ...d.panels.rules.data, repo: 'alpha', repos: ['alpha', 'beta'], standing: alpha.standing, others: {} };
+    d.panels.needs.data.autopilot = alpha;
+    d.panels.needs.data.byRepo = { alpha: { autopilot: alpha }, beta: { autopilot: beta } };
+    const w = live({ open: ['needs'], query: '?project=beta&repo=beta' }, d);
+    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot OFF · 4 auto-handled · Rules');
+    $(w, '#btn-autopilot-drawer').click();
+    const drawer = $(w, '#needs-autopilot');
+    assert.doesNotMatch(drawer.textContent, /hold 11|alpha-only/);
+    assert.equal(drawer.querySelectorAll('.drow button').length, 0);
+    assert.ok(drawer.querySelector('.keywords input').disabled);
+    assert.ok(drawer.querySelector('[aria-label="Remove beta-only"]').disabled);
+    assert.ok([...drawer.querySelectorAll('input[type="checkbox"]')].every((b) => b.disabled));
+  }
+});

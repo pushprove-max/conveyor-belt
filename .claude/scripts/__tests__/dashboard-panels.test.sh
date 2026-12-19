@@ -51,6 +51,11 @@ parts '{"limit": null}' "$(snap '{"autopilot":{"on":false,"standing":["first-tes
 q '.panels.needs.data | [.autopilot, .cards.blocked[0].triage, .entries.blocked[0].triage,
    .engines[0].triage.diag, .testRules[0].triage.diag, .prices[0].triage.diag]' \
   '[{"on":false,"standing":["first-test-retry"]},{"safe":false},{"safe":false},"update","cap","price"]' "Needs You lost snapshot data"
+# Bug it catches (#3790): needs.data only carried the steered record's autopilot, so viewing a non-steered project
+# read the steered project's rules and rulings; byRepo must carry each record's own autopilot (null when absent).
+q '.panels.needs.data.byRepo' '{"p0":{"autopilot":{"on":false,"standing":["first-test-retry"]}},"p1":{"autopilot":{"on":true}}}' "Needs You byRepo missing per-project autopilot"
+parts '{"limit": null}' "$(snap '{"autopilot":{"on":false}}')" "$(snap '{}')"
+q '.panels.needs.data.byRepo' '{"p0":{"autopilot":{"on":false}},"p1":{"autopilot":null}}' "Needs You byRepo must set missing autopilot to null"
 
 # A push must not offer another repo's PR, or a shut follow-up a direct dependency's remove action.
 parts '{"limit": null}' "$(snap '{"health":{"landingPr":{"number":12}}}')" \

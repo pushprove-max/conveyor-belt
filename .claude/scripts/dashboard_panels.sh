@@ -7,7 +7,7 @@
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
 # be read at all; a part read in part carries the reason beside the missing piece (cardsError, limitError, ...). A
 # figure that was not read is null, never 0. The parts:
-#   needs   autopilot from the steered record (null if absent), triage on each item that has it,
+#   needs   autopilot from the steered record (null if absent), byRepo ({repo: {autopilot}}: each record's own), triage on each item that has it,
 #           cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
 #           testSkip (as belt's),
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
@@ -564,6 +564,7 @@ _PANELS_JQ='
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
       else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, asks: $asks, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
         autopilot: ([$R[]? | select(.steered)][0].snap.autopilot),
+        byRepo: ($R // [] | map({key: .repo, value: {autopilot: (.snap.autopilot // null)}}) | from_entries),
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.
