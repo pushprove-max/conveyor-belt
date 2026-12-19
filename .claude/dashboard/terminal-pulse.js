@@ -3,7 +3,7 @@
 // lazy unsandboxed iframe lifecycle, persisted open state and width, ?pulse=1 deep link,
 // /me auth check with 401 recovery (never treating non-401/SSE errors as logout),
 // All projects vs This repo scope switch (remount on click only), Split overlay vs dock,
-// phone full-height sheet with Ghostty inert, and conveyor-board-layout-2 theme sync.
+// phone full-height sheet with the terminal inert, and conveyor-board-layout-2 theme sync.
 (() => {
   'use strict';
 
@@ -15,6 +15,7 @@
   const PULSE_MAX_VW = 0.45;
   const RESIZE_STEP = 20;
   const RESIZE_STEP_LARGE = 60;
+  const ME_MIN_INTERVAL_MS = 5000;
 
   function parsePulseParam(search) {
     return new URLSearchParams(search || '').get('pulse') === '1';
@@ -126,6 +127,7 @@
   function showAuthExpired(ctx) {
     unmountIframe(ctx);
     ctx.pulse.authExpired = true;
+    ctx.pulse.loginReloaded = false;
     setPulseNotice(ctx, '');
     ctx.els.pulseSigninLink.href = signinHrefForLocation(window.location);
     ctx.els.pulseAuth.hidden = false;
@@ -134,6 +136,7 @@
   function recheckAuth(ctx) {
     const { pulse } = ctx;
     if (!pulse.open) return;
+    if (pulse.lastAuthCheckAt !== null && Date.now() - pulse.lastAuthCheckAt < ME_MIN_INTERVAL_MS) return;
     if (pulse.authExpired) checkAndMount(ctx, currentTargetUrl(pulse));
     else if (pulse.iframe) checkAndMount(ctx, currentTargetUrl(pulse), { keepOnNon401: true });
   }
@@ -163,9 +166,10 @@
         unreadable = true;
       }
       if (unreadable || path === '/login' || path === '/login.html') {
-        checkAndMount(ctx, url, { keepOnNon401: true });
+        checkAndMount(ctx, url, { fromLogin: true });
         return;
       }
+      pulse.loginReloaded = false;
       if (win && typeof win.addEventListener === 'function') {
         try {
           win.removeEventListener?.('focus', onFrameFocus);
@@ -178,15 +182,37 @@
     pulse.mountedUrl = url;
   }
 
+  function handleAuthOk(ctx, url, keepOnNon401, fromLogin) {
+    const { pulse } = ctx;
+    if (fromLogin) {
+      if (pulse.loginReloaded) {
+        unmountIframe(ctx);
+        setPulseNotice(ctx, 'Could not load Pulse. Sign in again or open Pulse in a new tab.');
+        return;
+      }
+      pulse.loginReloaded = true;
+      mountIframe(ctx, url);
+      return;
+    }
+    if (keepOnNon401 && pulse.mountedUrl === url && pulse.iframe && !pulse.authExpired) {
+      setPulseNotice(ctx, '');
+      return;
+    }
+    mountIframe(ctx, url);
+  }
+
   async function checkAndMount(ctx, url, opts) {
     const { pulse } = ctx;
     const seq = (pulse.authSeq += 1);
     const keepOnNon401 = Boolean(opts && opts.keepOnNon401);
+    const fromLogin = Boolean(opts && opts.fromLogin);
+    pulse.lastAuthCheckAt = Date.now();
     let res;
     try {
-      res = await window.fetch('/me');
+      res = await window.fetch('/me', { cache: 'no-store' });
     } catch {
       if (seq !== pulse.authSeq || !pulse.open) return;
+      if (fromLogin) unmountIframe(ctx);
       setPulseNotice(ctx, 'Could not verify session. Pulse may be temporarily unreachable.');
       return;
     }
@@ -196,14 +222,11 @@
       return;
     }
     if (!res || !res.ok) {
+      if (fromLogin) unmountIframe(ctx);
       setPulseNotice(ctx, `Could not load Pulse (${res ? res.status : 'error'}).`);
       return;
     }
-    if (keepOnNon401 && pulse.mountedUrl === url && pulse.iframe && !pulse.authExpired) {
-      setPulseNotice(ctx, '');
-      return;
-    }
-    mountIframe(ctx, url);
+    handleAuthOk(ctx, url, keepOnNon401, fromLogin);
   }
 
   function syncScopeUi(ctx) {
@@ -216,11 +239,12 @@
     els.btnPulseRepo.setAttribute('aria-pressed', String(!isAll));
     els.btnPulseRepo.disabled = !repo;
     els.btnPulseRepo.title = repo ? `Show Pulse for ${repo}` : 'Open a repo terminal to filter Pulse';
-    els.pulseOpenLink.href = currentTargetUrl(pulse);
+    els.pulseOpenLink.href = pulse.scope === 'repo' ? pulseUrlForScope('repo', repo || pulse.pinnedRepo) : '/pulse';
   }
 
   function syncLayout(ctx) {
     const { els, state, pulse, actions } = ctx;
+    const prevMode = pulse.mode;
     const vw = window.innerWidth;
     const max = maxPulseWidth(vw);
     const effective = clampPulseWidth(pulse.width, vw);
@@ -248,6 +272,10 @@
     els.pulseResizer.setAttribute('aria-valuemax', String(max));
     els.pulseResizer.setAttribute('aria-valuenow', String(effective));
     actions.syncPanesInert();
+    if (mode === 'sheet' && prevMode !== 'sheet') {
+      if (state.railSheetOpen) actions.closeRailSheet();
+      if (!els.pulsePane.contains(document.activeElement)) actions.focusQuiet(els.btnPulseClose);
+    }
   }
 
   function setOpen(ctx, open, opts) {
@@ -256,15 +284,18 @@
     const persist = !opts || opts.persist !== false;
     const restoreFocus = Boolean(opts && opts.restoreFocus);
     const wasOpen = pulse.open;
+    const wasSheet = pulse.mode === 'sheet';
     pulse.open = next;
     if (persist) writePulsePrefs(next, pulse.width);
     if (!next) {
       pulse.authSeq += 1;
       pulse.authExpired = false;
+      pulse.loginReloaded = false;
       setPulseNotice(ctx, '');
       ctx.els.pulseAuth.hidden = true;
       unmountIframe(ctx);
       syncLayout(ctx);
+      if (wasSheet && ctx.state.railSheetOpen) actions.closeRailSheet();
       if (wasOpen) {
         actions.fitVisibleEntries();
         if (restoreFocus) actions.restoreFocus(ctx.els.btnPulse);
@@ -275,6 +306,7 @@
     syncLayout(ctx);
     actions.fitVisibleEntries();
     if (!pulse.iframe && !pulse.authExpired) {
+      pulse.loginReloaded = false;
       checkAndMount(ctx, currentTargetUrl(pulse));
     }
   }
@@ -302,6 +334,7 @@
     if (!pulse.open) return;
     const url = currentTargetUrl(pulse);
     if (pulse.mountedUrl !== url || pulse.authExpired || !pulse.iframe) {
+      pulse.loginReloaded = false;
       checkAndMount(ctx, url);
     }
   }
@@ -337,12 +370,12 @@
       try { els.pulseResizer.setPointerCapture?.(ev.pointerId); } catch { /* unsupported */ }
     });
     const onMove = (ev) => {
-      if (!pulse.drag || pulse.drag.lastX === ev.clientX) return;
+      if (!pulse.drag || ev.pointerId !== pulse.drag.pointerId || pulse.drag.lastX === ev.clientX) return;
       pulse.drag.lastX = ev.clientX;
       setWidth(ctx, pulse.drag.startWidth + (pulse.drag.startX - ev.clientX), false);
     };
-    const onEnd = () => {
-      if (!pulse.drag) return;
+    const onEnd = (ev) => {
+      if (!pulse.drag || ev.pointerId !== pulse.drag.pointerId) return;
       const pid = pulse.drag.pointerId;
       pulse.drag = null;
       els.shell.classList.remove('pulse-resizing');
@@ -354,6 +387,7 @@
     els.pulseResizer.addEventListener('pointercancel', onEnd);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
     els.pulseResizer.addEventListener('keydown', (ev) => handleResizerKeydown(ctx, ev));
   }
 
@@ -398,6 +432,8 @@
         mountedUrl: null,
         authSeq: 0,
         authExpired: false,
+        lastAuthCheckAt: null,
+        loginReloaded: false,
         drag: null,
       },
     };

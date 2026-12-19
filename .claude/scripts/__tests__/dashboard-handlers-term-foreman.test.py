@@ -247,10 +247,19 @@ class TerminalForemanLauncher(unittest.TestCase):
                 self.assertEqual(got['foremen'][0]['external'], True)
                 self.assertEqual(got['foremen'][0]['managed'], False)
 
-                # Launching inside conveyor-term surfaces external: true on creation, then managed: true on GET.
-                r_new = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'ext-api', 'cli': 'claude'}, jar)
+                # Non-takeover launch refuses with 409 and spawns no session while an external Foreman holds the lock.
+                r_ref = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'ext-api', 'cli': 'claude'}, jar)
+                self.assertEqual(r_ref.status, 409)
+                got_ref = dh.get('/api/terms', jar).json()
+                self.assertEqual(got_ref['sessions'], [])
+                self.assertEqual(got_ref['foremen'][0]['managed'], False)
+                self.assertEqual(got_ref['foremen'][0]['external'], True)
+
+                # Explicit takeover launches inside conveyor-term with external: true and takeover: true.
+                r_new = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'ext-api', 'cli': 'claude', 'takeover': True}, jar)
                 self.assertEqual(r_new.status, 201)
                 self.assertEqual(r_new.json()['external'], True)
+                self.assertEqual(r_new.json()['takeover'], True)
                 after = dh.get('/api/terms', jar).json()
                 self.assertEqual(after['foremen'][0]['managed'], True)
                 self.assertEqual(after['foremen'][0]['external'], False)
@@ -506,9 +515,14 @@ class TerminalForemanLauncher(unittest.TestCase):
                 fm = got['foremen'][0]
                 self.assertEqual((fm['managed'], fm['external'], fm['sessionId']), (False, True, None))
 
-                r_new = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'dead-fm-api', 'cli': 'codex'}, jar)
+                r_ref = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'dead-fm-api', 'cli': 'codex', 'takeover': False}, jar)
+                self.assertEqual(r_ref.status, 409)
+                self.assertEqual([s['id'] for s in dh.get('/api/terms', jar).json()['sessions']], [old_id])
+
+                r_new = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'dead-fm-api', 'cli': 'codex', 'takeover': True}, jar)
                 self.assertEqual(r_new.status, 201)
                 self.assertEqual(r_new.json()['external'], True)
+                self.assertEqual(r_new.json()['takeover'], True)
                 after = dh.get('/api/terms', jar).json()['foremen'][0]
                 self.assertEqual((after['managed'], after['external'], after['sessionId']),
                                  (True, False, r_new.json()['id']))
@@ -534,7 +548,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         quoted = ds.term_attach_command("/tmp/it's $HOME $(id);a/tmux.sock", 'ct-0123456789ab')
         self.assertEqual(
             quoted,
-            "tmux -S '/tmp/it'\"'\"'s $HOME $(id);a/tmux.sock' attach-session -t '=ct-0123456789ab'",
+            "env -u TMUX tmux -N -S '/tmp/it'\"'\"'s $HOME $(id);a/tmux.sock' attach-session -t '=ct-0123456789ab'",
         )
         for bad_sock, bad_sid in (
             ('relative/tmux.sock', 'ct-1'),
@@ -547,13 +561,136 @@ class TerminalForemanLauncher(unittest.TestCase):
         r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'att-api'}, jar)
         self.assertEqual(r_new.status, 201)
         sess = r_new.json()
-        want = f"tmux -S '{sock}' attach-session -t '={sess['id']}'"
+        want = f"env -u TMUX tmux -N -S '{sock}' attach-session -t '={sess['id']}'"
         self.assertEqual(sess['attachCommand'], want)
 
         listed = dh.get('/api/terms', jar).json()['sessions']
         self.assertEqual(len(listed), 1)
         self.assertEqual(listed[0]['attachCommand'], want)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+    def test_foreman_dir_for_matches_common_init_state_dir_rule(self):
+        # Bug (#3758): _term_foreman_dir_for() compared against hostfile.sh's hostMain (board_main() fallback)
+        # instead of paths.sh's owner (raw.main // raw.records[0].main // null), missing stateDir on non-hostMain
+        # projects and falsely assigning stateDir to board_main().
+        api = init_git_repo(os.path.join(dh.M, 'sd-api'), 'git@github.com:org/sd-api.git', with_conveyor=True)
+        web = init_git_repo(os.path.join(dh.M, 'sd-web'), 'git@github.com:org/sd-web.git', with_conveyor=True)
+        state_dir = os.path.join(dh.M, 'shared-state')
+        api_link = os.path.join(dh.M, 'sd-api-link')
+        os.symlink(api, api_link)
+        short_host = socket.gethostname().split('.')[0]
+
+        # No top-level main: records[0].main (api) owns stateDir even when board_main() is dh.M; web keeps its own.
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'stateDir': state_dir,
+            'records': [{'repo': 'sd-api', 'main': api}, {'repo': 'sd-web', 'main': web}],
+        }))
+        meta = ds._term_host_meta()
+        self.assertEqual(ds._term_foreman_dir_for(api, meta), os.path.join(state_dir, 'foreman'))
+        self.assertEqual(ds._term_foreman_dir_for(web, meta), os.path.join(web, 'conveyor', 'state', 'foreman'))
+        self.assertEqual(ds._term_foreman_dir_for(dh.M, meta), os.path.join(dh.M, 'conveyor', 'state', 'foreman'))
+
+        # Neither main nor records: stateDir applies to every checkout (paths.sh $o == null).
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'stateDir': state_dir,
+        }))
+        meta_none = ds._term_host_meta()
+        self.assertEqual(ds._term_foreman_dir_for(api, meta_none), os.path.join(state_dir, 'foreman'))
+        self.assertEqual(ds._term_foreman_dir_for(web, meta_none), os.path.join(state_dir, 'foreman'))
+
+        # Explicit symlinked main matches realpath(api); empty string main matches no checkout (jq "" // ...).
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api_link,
+            'stateDir': state_dir,
+            'records': [{'repo': 'sd-api', 'main': api}, {'repo': 'sd-web', 'main': web}],
+        }))
+        meta_link = ds._term_host_meta()
+        self.assertEqual(ds._term_foreman_dir_for(api, meta_link), os.path.join(state_dir, 'foreman'))
+        self.assertEqual(ds._term_foreman_dir_for(web, meta_link), os.path.join(web, 'conveyor', 'state', 'foreman'))
+
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': '',
+            'stateDir': state_dir,
+            'records': [{'repo': 'sd-api', 'main': api}],
+        }))
+        meta_empty = ds._term_host_meta()
+        self.assertEqual(ds._term_foreman_dir_for(api, meta_empty), os.path.join(api, 'conveyor', 'state', 'foreman'))
+
+        # Verify live external Foreman detection uses stateDir/foreman for non-hostMain records[0].
+        fd = os.path.join(state_dir, 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'stateDir': state_dir,
+            'records': [{'repo': 'sd-api', 'main': api}, {'repo': 'sd-web', 'main': web}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        sid = 'fm-codex-' + 'c' * 32
+        dh.write(os.path.join(fd, 'session'), f'{sid} 2026-12-18T12:00:00Z\n')
+        with open(os.path.join(fd, f'{sid}.lock'), 'wb') as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                foremen = {f['repo']: f for f in dh.get('/api/terms', jar).json()['foremen']}
+                self.assertEqual(foremen['sd-api']['external'], True)
+                self.assertEqual(foremen['sd-web']['external'], False)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+    def test_local_foreman_dir_requires_ownership_and_unambiguous_full_remote_identity(self):
+        # Bug (#3758): _term_local_foreman_dir() accepted symlinks/wrong-owner/non-git primary_main directories and
+        # in SSH mode picked the first basename-only match even when distinct (host, owner, name) remotes collided.
+        parent = os.path.dirname(dh.M)
+        evil = init_git_repo(os.path.join(parent, 'l-a-evil-dup'), 'https://github.com/evil/dupapp.git', with_conveyor=True)
+        other_host = init_git_repo(os.path.join(parent, 'l-b-other-dup'), 'https://gitlab.example.com/org/dupapp.git', with_conveyor=True)
+        good = init_git_repo(os.path.join(parent, 'l-c-good-dup'), 'git@github.com:org/dupapp.git', with_conveyor=True)
+        same_https = init_git_repo(os.path.join(parent, 'l-d-same-one'), 'https://github.com/org/oneapp.git', with_conveyor=True)
+        same_ssh = init_git_repo(os.path.join(parent, 'l-e-same-one'), 'git@github.com:org/oneapp.git', with_conveyor=True)
+        sym = os.path.join(parent, 'l-f-sym-dup')
+        os.symlink(good, sym)
+        plain_dir = os.path.join(parent, 'l-g-plain')
+        os.makedirs(plain_dir, exist_ok=True)
+        self.addCleanup(lambda: [shutil.rmtree(p, ignore_errors=True) for p in (evil, other_host, good, same_https, same_ssh, plain_dir)]
+                        + ([os.unlink(sym)] if os.path.islink(sym) else []))
+
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': sym,
+            'records': [{'repo': 'dupapp', 'main': sym}],
+        }))
+        meta_local = ds._term_host_meta()
+        # Symlink, non-git dir, and wrong-owner dir must all be refused.
+        self.assertIsNone(ds._term_local_foreman_dir('dupapp', sym, meta_local))
+        self.assertIsNone(ds._term_local_foreman_dir('dupapp', plain_dir, meta_local))
+        real_lstat = os.lstat
+        with mock.patch.object(os, 'lstat', side_effect=lambda p: mock.Mock(
+            st_mode=real_lstat(p).st_mode, st_uid=os.getuid() + 1 if p == good else real_lstat(p).st_uid
+        )):
+            self.assertIsNone(ds._term_local_foreman_dir('dupapp', good, meta_local))
+
+        # SSH mode with colliding (host, owner, name) remotes sharing basename 'dupapp' must refuse to guess.
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': 'buildhost',
+            'ssh': 'buildhost',
+            'main': '/remote/dupapp',
+            'records': [
+                {'repo': 'dupapp', 'main': '/remote/dupapp'},
+                {'repo': 'oneapp', 'main': '/remote/oneapp'},
+            ],
+        }))
+        meta_ssh = ds._term_host_meta()
+        self.assertIsNone(ds._term_local_foreman_dir('dupapp', '/remote/dupapp', meta_ssh))
+        # Multiple clones sharing the exact same canonical (host, owner, name) identity still resolve cleanly.
+        self.assertEqual(
+            ds._term_local_foreman_dir('oneapp', '/remote/oneapp', meta_ssh),
+            os.path.join(os.path.realpath(same_https), 'conveyor', 'state', 'foreman'),
+        )
 
 
 if __name__ == '__main__':

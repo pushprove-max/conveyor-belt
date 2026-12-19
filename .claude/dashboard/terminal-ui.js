@@ -7,7 +7,11 @@
 
   const HISTORY_DEFAULT_LINES = 2000;
   const HISTORY_MAX_LINES = 10000;
+  const RECONNECT_BASE_MS = 1000;
+  const RECONNECT_MAX_MS = 8000;
+  const RECONNECT_MAX_ATTEMPTS = 5;
   const SPLIT_MIN_WIDTH = 1100;
+  const RAIL_SHEET_MAX_WIDTH = 820;
   const PHONE_MAX_WIDTH = 700;
   const DESKTOP_FONT_SIZE = 15;
   const MOBILE_FONT_SIZE = 12;
@@ -92,8 +96,17 @@
     return null;
   }
 
+  function reconnectDelayMs(attempt) {
+    const n = Math.max(1, Math.floor(Number(attempt) || 1));
+    return Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * (2 ** (n - 1)));
+  }
+
   function isSplitViewport(width) {
     return Number(width) >= SPLIT_MIN_WIDTH;
+  }
+
+  function isRailSheetViewport(width) {
+    return Number(width) <= RAIL_SHEET_MAX_WIDTH;
   }
 
   function isPhoneViewport(width) {
@@ -234,9 +247,17 @@
     return Number.isInteger(exitStatus) ? `Session exited (exit ${exitStatus}).` : 'Session exited.';
   }
 
-  function bannerKindForStatus(status, unlocked, exitStatus) {
+  function bannerKindForStatus(status, unlocked, exitStatus, errorMessage) {
     if (status === 'disconnected') {
       return { kind: 'disconnected', showReconnect: Boolean(unlocked), showUnlock: !unlocked };
+    }
+    if (status === 'error') {
+      return {
+        kind: 'error',
+        showReconnect: Boolean(unlocked),
+        showUnlock: !unlocked,
+        message: typeof errorMessage === 'string' && errorMessage ? errorMessage : 'Terminal connection error.',
+      };
     }
     if (status === 'exited') {
       return { kind: 'exited', exitStatus: Number.isInteger(exitStatus) ? exitStatus : null };
@@ -307,28 +328,12 @@
     if (!entry) return null;
     if (entry.status === 'ended') return bannerKindForStatus('ended', state.unlocked);
     if (entry.status === 'exited' || (session && session.dead)) {
-      return bannerKindForStatus('exited', state.unlocked, session ? session.exitStatus : null);
+      const exitStatus = session && Number.isInteger(session.exitStatus)
+        ? session.exitStatus
+        : (Number.isInteger(entry.exitStatus) ? entry.exitStatus : null);
+      return bannerKindForStatus('exited', state.unlocked, exitStatus);
     }
-    return bannerKindForStatus(entry.status, state.unlocked);
-  }
-
-  function fillBannerDiscText(el, info) {
-    el.textContent = '';
-    const strong = document.createElement('strong');
-    if (info.kind === 'exited') {
-      strong.textContent = exitedBannerText(info.exitStatus);
-      el.append(strong, document.createTextNode(' Output is shown below.'));
-      return;
-    }
-    const code = document.createElement('code');
-    code.textContent = 'conveyor-term';
-    if (info.kind === 'ended') {
-      strong.textContent = 'Session ended.';
-      el.append(strong, document.createTextNode(' This session is no longer in '), code, document.createTextNode('.'));
-      return;
-    }
-    strong.textContent = 'Disconnected.';
-    el.append(strong, document.createTextNode(' The terminal is still running in '), code, document.createTextNode('.'));
+    return bannerKindForStatus(entry.status, state.unlocked, null, entry.errorMessage);
   }
 
   function syncBanners(ctx) {
@@ -338,11 +343,14 @@
     const wasHidden = ctx.els.bannerDisc.hidden;
     ctx.els.bannerDisc.hidden = !info;
     if (info) {
-      ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : 'tbanner warn';
-      fillBannerDiscText(ctx.els.bannerDiscText, info);
-      ctx.els.btnReconnect.hidden = !(info.kind === 'disconnected' && info.showReconnect);
-      ctx.els.btnUnlockReconnect.hidden = !(info.kind === 'disconnected' && info.showUnlock);
+      ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : (info.kind === 'error' ? 'tbanner bad' : 'tbanner warn');
+      window.DASH_TERM_CHROME.fillBannerDiscText(ctx.els.bannerDiscText, info);
+      ctx.actions.setText(ctx.els.btnReconnect, info.kind === 'error' ? 'Retry' : 'Reconnect');
+      const canRetry = info.kind === 'disconnected' || info.kind === 'error';
+      ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
+      ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
+      ctx.els.btnBannerEnd.disabled = ctx.ui.killingIds.has(entry.id);
       ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
     }
     if (wasHidden !== ctx.els.bannerDisc.hidden) {
@@ -360,7 +368,7 @@
   function syncTouchBar(ctx) {
     const { els, state, ui } = ctx;
     const connected = isEntryConnected(activeEntryOf(state));
-    const enabled = connected && !state.openModal && !isPulseSheetOpen(ctx);
+    const enabled = connected && !isInputBlocked(ctx);
     if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
     for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
       btn.disabled = !enabled;
@@ -369,6 +377,12 @@
         btn.setAttribute('aria-pressed', String(ui.ctrlArmed));
       }
     }
+  }
+
+  function setSendkeyOpen(els, open) {
+    const next = Boolean(open);
+    if (els.sendkeyMenu.open !== next) els.sendkeyMenu.open = next;
+    els.sendkeySummary.setAttribute('aria-expanded', String(next));
   }
 
   function syncToolbar(ctx) {
@@ -384,7 +398,7 @@
     for (const btn of els.sendkeyList.querySelectorAll('.sendkey-btn')) {
       btn.disabled = !connected;
     }
-    if (!connected && els.sendkeyMenu.open) els.sendkeyMenu.open = false;
+    if (!connected && els.sendkeyMenu.open) setSendkeyOpen(els, false);
     const splitOn = Boolean(state.splitIds);
     const canSplit = isSplitViewport(window.innerWidth) && state.unlocked && state.sessions.length >= 2;
     els.btnSplit.disabled = !(splitOn || canSplit);
@@ -393,7 +407,7 @@
     syncTouchBar(ctx);
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
-    els.btnSbarDisconnect.hidden = !(entry && entry.ws);
+    els.btnSbarDisconnect.hidden = !connected;
     els.btnSbarEnd.hidden = !hasActive;
     syncBanners(ctx);
   }
@@ -420,7 +434,10 @@
     ui.historyLoaded = false;
     ui.historySeq += 1;
     els.historyOv.hidden = true;
+    els.historyNote.hidden = true;
+    els.historyNote.open = false;
     actions.setErr(els.historyError, '');
+    actions.syncPanesInert();
     syncToolbar(ctx);
     if (!restoreFocus) return;
     const entry = activeEntryOf(state);
@@ -433,14 +450,18 @@
     const seq = (ui.historySeq += 1);
     ui.historySessionId = sessionId;
     ui.historyLoaded = false;
+    els.historyNote.hidden = true;
+    els.historyNote.open = false;
     actions.setErr(els.historyError, '');
     drawHistory(ctx);
     let data;
     try {
       data = await actions.fetchJson(`/api/terms/${encodeURIComponent(sessionId)}/history?lines=${lineCount}`);
     } catch (err) {
-      if (seq !== ui.historySeq || !ui.historyOpen) return;
+      if (seq !== ui.historySeq || !ui.historyOpen || state.activeId !== sessionId) return;
       ui.historyLoaded = true;
+      els.historyNote.hidden = true;
+      els.historyNote.open = false;
       actions.setErr(els.historyError, err && err.message ? err.message : 'Could not load terminal history.');
       drawHistory(ctx, '');
       return;
@@ -449,7 +470,9 @@
     ui.historyLineCount = lineCount;
     ui.historyLines = Array.isArray(data && data.lines) ? data.lines : [];
     ui.historyLoaded = true;
-    els.historyNote.open = Boolean(data && data.alternateOn);
+    const altOn = Boolean(data && data.alternateOn);
+    els.historyNote.hidden = !altOn;
+    els.historyNote.open = altOn;
     drawHistory(ctx);
   }
 
@@ -457,9 +480,10 @@
     const { els, ui, state, actions } = ctx;
     const session = activeSessionOf(state);
     if (!state.unlocked || !session) return;
-    if (els.sendkeyMenu.open) els.sendkeyMenu.open = false;
+    if (els.sendkeyMenu.open) setSendkeyOpen(els, false);
     ui.historyOpen = true;
     els.historyOv.hidden = false;
+    actions.syncPanesInert();
     syncToolbar(ctx);
     actions.focusQuiet(els.historySearch);
     fetchHistory(ctx, session.id, HISTORY_DEFAULT_LINES);
@@ -472,7 +496,7 @@
     const entry = activeEntryOf(ctx.state);
     if (!bytes || !isEntryConnected(entry)) return;
     ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
-    ctx.els.sendkeyMenu.open = false;
+    setSendkeyOpen(ctx.els, false);
     ctx.actions.focusEntry(entry);
   }
 
@@ -499,14 +523,14 @@
     const targetId = entry.id;
     const clip = window.navigator && window.navigator.clipboard;
     if (!clip || typeof clip.readText !== 'function') {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
       return;
     }
     let raw;
     try {
       raw = await clip.readText();
     } catch {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
       return;
     }
     if (isInputBlocked(ctx) || state.activeId !== targetId) return;
@@ -569,14 +593,17 @@
     return true;
   }
 
-  function openEndModal(ctx) {
+  function openEndModal(ctx, sessionId) {
     const { els, ui, state, actions } = ctx;
-    const session = activeSessionOf(state);
+    const session = sessionId
+      ? state.sessions.find((s) => s.id === sessionId) || null
+      : activeSessionOf(state);
     if (!session) return;
     ui.endSessionId = session.id;
     actions.setText(els.endTitle, endHeading(sessionLabelOf(session)));
     actions.setErr(els.endError, '');
-    els.endConfirm.disabled = false;
+    els.endDisconnect.disabled = !state.tabs.has(session.id);
+    els.endConfirm.disabled = ui.killingIds.has(session.id);
     actions.setModalState(els.modalEnd, true, els.endCancel);
   }
 
@@ -589,24 +616,58 @@
     if (entry) actions.disconnectEntry(entry);
   }
 
+  function isEndModalFor(ctx, sid) {
+    const { els, ui, state } = ctx;
+    return state.openModal === els.modalEnd && ui.endSessionId === sid;
+  }
+
+  function syncBannerEndDisabled(ctx) {
+    const { els, ui, state } = ctx;
+    els.btnBannerEnd.disabled = Boolean(state.activeId && ui.killingIds.has(state.activeId));
+  }
+
+  function finishEndKill(ctx, sid, targetEntry, notFound) {
+    const { els, ui, state, actions } = ctx;
+    if (isEndModalFor(ctx, sid)) {
+      els.endConfirm.disabled = false;
+      ui.endSessionId = null;
+      actions.setModalState(els.modalEnd, false);
+    }
+    if (notFound && targetEntry && !targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
+      targetEntry.status = 'ended';
+    }
+    if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
+    if (notFound) actions.renderChrome();
+    else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) actions.removeSession(sid);
+  }
+
   async function handleEndConfirm(ctx) {
-    const { els, ui, actions } = ctx;
+    const { els, ui, state, actions } = ctx;
     const sid = ui.endSessionId;
-    if (!sid) return;
+    if (!sid || ui.killingIds.has(sid)) return;
+    const targetEntry = state.tabs.get(sid) || null;
+    ui.killingIds.add(sid);
     actions.setErr(els.endError, '');
     els.endConfirm.disabled = true;
+    syncBannerEndDisabled(ctx);
     try {
       await actions.postJson('/api/terms/kill', { sessionId: sid });
     } catch (err) {
-      actions.setErr(els.endError, err && err.message ? err.message : 'Could not end terminal session.');
-      els.endConfirm.disabled = false;
+      ui.killingIds.delete(sid);
+      syncBannerEndDisabled(ctx);
+      if (err && err.status === 404) {
+        finishEndKill(ctx, sid, targetEntry, true);
+        return;
+      }
+      if (isEndModalFor(ctx, sid)) {
+        actions.setErr(els.endError, err && err.message ? err.message : 'Could not end terminal session.');
+        els.endConfirm.disabled = false;
+      }
       return;
     }
-    els.endConfirm.disabled = false;
-    ui.endSessionId = null;
-    actions.setModalState(els.modalEnd, false);
-    closeHistory(ctx, false);
-    actions.removeSession(sid);
+    ui.killingIds.delete(sid);
+    syncBannerEndDisabled(ctx);
+    finishEndKill(ctx, sid, targetEntry, false);
   }
 
   function clearModalState(ctx, modalEl) {
@@ -619,7 +680,7 @@
 
   function handleEscape(ctx) {
     if (ctx.els.sendkeyMenu.open) {
-      ctx.els.sendkeyMenu.open = false;
+      setSendkeyOpen(ctx.els, false);
       ctx.actions.focusQuiet(ctx.els.sendkeySummary);
       return true;
     }
@@ -644,15 +705,18 @@
 
   function wireControlEvents(ctx) {
     const { els, state } = ctx;
+    els.sendkeyMenu.addEventListener('toggle', () => {
+      els.sendkeySummary.setAttribute('aria-expanded', String(Boolean(els.sendkeyMenu.open)));
+    });
     els.sendkeySummary.addEventListener('click', (ev) => {
       if (!isEntryConnected(activeEntryOf(state))) {
         ev.preventDefault();
-        els.sendkeyMenu.open = false;
+        setSendkeyOpen(els, false);
       }
     });
     els.sendkeyList.addEventListener('click', (ev) => handleSendkeyClick(ctx, ev));
     document.addEventListener('click', (ev) => {
-      if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) els.sendkeyMenu.open = false;
+      if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) setSendkeyOpen(els, false);
     });
     els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
@@ -665,20 +729,20 @@
     if (!cmd) return;
     const clip = window.navigator && window.navigator.clipboard;
     if (!clip || typeof clip.writeText !== 'function') {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`);
+      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
     try {
       await clip.writeText(cmd);
     } catch {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`);
+      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
     actions.showNotice('Copied attach command. Run it in a native terminal to share this session.');
   }
 
   async function loadExitOutput(ctx, entry) {
-    if (!entry || entry.disposed || entry.exitOutputLoaded || entry.hasOutput || !entry.adapter) return;
+    if (!entry || entry.disposed || entry.exitOutputLoaded || !entry.adapter) return;
     entry.exitOutputLoaded = true;
     let data;
     try {
@@ -694,7 +758,9 @@
     if (entry.disposed || ctx.state.tabs.get(entry.id) !== entry || !entry.adapter) return;
     const lines = Array.isArray(data && data.lines) ? data.lines : [];
     if (lines.length === 0) return;
-    const bytes = new window.TextEncoder().encode(lines.join('\r\n'));
+    // Reset screen and scrollback (RIS) before replaying capture-pane output so live lines do not duplicate.
+    const prefix = entry.hasOutput ? '\x1bc' : '';
+    const bytes = new window.TextEncoder().encode(prefix + lines.join('\r\n'));
     entry.hasOutput = true;
     entry.adapter.write(bytes);
   }
@@ -717,6 +783,7 @@
     if (typeof ev.data === 'string') {
       const msg = parseWsControlMessage(ev.data);
       if (!msg) return;
+      entry.exitStatus = msg.exitStatus;
       const session = ctx.state.sessions.find((s) => s.id === entry.id);
       if (session) {
         session.dead = true;
@@ -759,11 +826,21 @@
     try {
       data = await actions.fetchJson('/api/terms');
     } catch {
+      actions.scheduleReconnect(entry);
       return;
     }
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
-    if (!data || !Array.isArray(data.sessions)) return;
-    actions.applyCapability(data);
+    if (data && data.unlocked === false) {
+      actions.applyCapability(data, { keepId: entry.id });
+      actions.renderChrome();
+      return;
+    }
+    if (!data || !Array.isArray(data.sessions)) {
+      entry.status = 'disconnected';
+      actions.renderChrome();
+      return;
+    }
+    actions.applyCapability(data, { keepId: entry.id });
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
     const session = state.sessions.find((s) => s.id === entry.id);
     if (!session) {
@@ -775,31 +852,39 @@
       await openExitedSession(ctx, entry);
       return;
     }
-    actions.renderChrome();
+    actions.scheduleReconnect(entry);
   }
 
   async function handleBannerEnd(ctx) {
-    const { els, state, actions } = ctx;
+    const { els, ui, state, actions } = ctx;
     const entry = activeEntryOf(state);
-    if (!entry) return;
-    const sid = entry.id;
+    if (!entry || ui.killingIds.has(entry.id)) return;
+    const targetEntry = entry;
+    const sid = targetEntry.id;
+    ui.killingIds.add(sid);
     els.btnBannerEnd.disabled = true;
     try {
       await actions.postJson('/api/terms/kill', { sessionId: sid });
     } catch (err) {
-      els.btnBannerEnd.disabled = false;
+      ui.killingIds.delete(sid);
+      syncBannerEndDisabled(ctx);
       if (err && err.status === 404) {
-        entry.status = 'ended';
-        closeHistory(ctx, false);
-        actions.renderChrome();
+        finishEndKill(ctx, sid, targetEntry, true);
         return;
       }
-      actions.showNotice(err && err.message ? err.message : 'Could not end terminal session.');
+      const msg = err && err.message ? err.message : 'Could not end terminal session.';
+      if (isEndModalFor(ctx, sid)) {
+        actions.setErr(els.endError, msg);
+        els.endConfirm.disabled = false;
+      }
+      if (state.activeId === sid) {
+        actions.showNotice(msg);
+      }
       return;
     }
-    els.btnBannerEnd.disabled = false;
-    closeHistory(ctx, false);
-    actions.removeSession(sid);
+    ui.killingIds.delete(sid);
+    syncBannerEndDisabled(ctx);
+    finishEndKill(ctx, sid, targetEntry, false);
   }
 
   function wireLifecycleEvents(ctx) {
@@ -816,7 +901,7 @@
     els.endConfirm.addEventListener('click', () => handleEndConfirm(ctx));
     els.btnReconnect.addEventListener('click', () => {
       const entry = activeEntryOf(state);
-      if (entry) actions.connectSession(entry);
+      if (entry) actions.retryEntry(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
     els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
@@ -841,6 +926,7 @@
         historySeq: 0,
         historyLoaded: false,
         endSessionId: null,
+        killingIds: new Set(),
         ctrlArmed: false,
       },
     };
@@ -852,8 +938,10 @@
       syncTouchBar: () => syncTouchBar(ctx),
       closeHistory: (restoreFocus) => closeHistory(ctx, restoreFocus),
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
+      openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
+      historySessionId: () => ctx.ui.historySessionId,
       resetCtrl: () => setCtrlArmed(ctx, false),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
@@ -868,16 +956,22 @@
     TOUCH_KEYS,
     CLI_OPTIONS,
     SPLIT_MIN_WIDTH,
+    RAIL_SHEET_MAX_WIDTH,
     PHONE_MAX_WIDTH,
     DESKTOP_FONT_SIZE,
     MOBILE_FONT_SIZE,
     HISTORY_DEFAULT_LINES,
     HISTORY_MAX_LINES,
+    RECONNECT_BASE_MS,
+    RECONNECT_MAX_MS,
+    RECONNECT_MAX_ATTEMPTS,
+    reconnectDelayMs,
     controlBytesForKey,
     touchBytesForKey,
     ctrlByteForChar,
     sessionCliLabel,
     isSplitViewport,
+    isRailSheetViewport,
     isPhoneViewport,
     termFontSizeForWidth,
     buildTermTheme,

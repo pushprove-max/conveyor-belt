@@ -2,7 +2,7 @@
 
 ## The Dashboard side pane
 
-Pulse shows Conveyor's board beside any CLI. On [the Board](board.md#the-dashboard-side-pane), choose the
+Pulse shows Conveyor's board beside any CLI. On [the Board](board.md#pulse), choose the
 **Open Pulse** side pane icon. On a narrow screen, choose **Menu → Open Pulse**.
 Both open `/pulse` in a new tab.
 To see one project, replace `sample` in `/pulse?project=sample` with its name.

@@ -312,9 +312,9 @@ test('touch Paste sends multiline and single-line text via adapter.paste() witho
   }
 });
 
-// Bug it catches (#3714 F1): switching to an already-connected tab left the prior tab's notice bar visible
-// (external Foreman launch notice or touch Paste clipboard error) because activateSession stopped calling showNotice('').
-test('switching to an already-connected tab clears prior external Foreman and clipboard error notices', async () => {
+// Bug it catches (#3714 F1, #3757): switching tabs must clear the launch-time external Foreman notice,
+// while transient clipboard error notices must persist across tab switches and background WS events.
+test('tab switch clears external Foreman notice while clipboard error notice persists across tab switches and WS events', async () => {
   const existing = { id: 's-shell', kind: 'shell-local', repo: 'web', label: 'web shell' };
   const foremen = [
     { repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null },
@@ -375,11 +375,11 @@ test('switching to an already-connected tab clears prior external Foreman and cl
     assert.equal(notice.hidden, false);
     assert.match(notice.textContent, /Clipboard read is unavailable/);
 
-    // Switch to already-connected Foreman tab -> notice must clear (b3ca69ffa: external notice does not stick).
+    // Switch to already-connected Foreman tab -> clipboard error notice persists instead of being wiped.
     extTab().click();
     await settle();
-    assert.equal(notice.hidden, true);
-    assert.equal(notice.textContent, '');
+    assert.equal(notice.hidden, false);
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
     assert.equal(sockets.length, 2, 'switching between already-connected tabs must not open new sockets');
   } finally {
     page.close();
@@ -387,9 +387,9 @@ test('switching to an already-connected tab clears prior external Foreman and cl
 });
 
 // Stylesheet media-rule check: jsdom performs no layout, so assert the CSS breakpoints directly.
-// Bug it catches (#3714, F2): wrong media thresholds hid Split at 1100px, exposed Split at 1099px, showed the
-// rail or rail button on tablets (701-820px), or left the rail button or touch bar hidden at 700px.
-test('terminal.css hides Split below 1100px, hides rail and rail button on tablets (701-820px), and activates phone rail button, sheet rail, and touch bar at <= 700px', () => {
+// Bug it catches (#3714 F2, #3757): wrong media thresholds hid Split at 1100px, hid both rail and rail button
+// on tablets (701-820px), left touch bar visible above 700px, or left dead position: sticky on .touch-bar.
+test('terminal.css hides Split below 1100px, makes rail toggleable at 701-820px, and keeps touch bar at <= 700px without sticky', () => {
   const sheet = read('terminal.css');
   const html = read('terminal.html');
   const wide = cssAt(1100, sheet);
@@ -400,23 +400,59 @@ test('terminal.css hides Split below 1100px, hides rail and rail button on table
   const abovePhone = cssAt(701, sheet);
 
   const btnRailTag = html.match(/<button[^>]*id="btn-rail"[^>]*>/)?.[0] || '';
-  assert.match(btnRailTag, /\bclass="[^"]*\bhide-phone\b[^"]*"/);
+  assert.doesNotMatch(btnRailTag, /\bhide-phone\b/);
   assert.doesNotMatch(wide, /\.btn-split\s*\{\s*display:\s*none;/);
   assert.match(mid, /\.btn-split\s*\{\s*display:\s*none;/);
   assert.match(wide, /\.shell-app\.split-mode\s+\.srail\s*\{\s*display:\s*none;/);
-  assert.match(tablet, /\.srail,\s*\.hide-phone\s*\{\s*display:\s*none;/);
-  assert.match(abovePhone, /\.srail,\s*\.hide-phone\s*\{\s*display:\s*none;/);
-  assert.match(cssAt(820, sheet), /\.srail,\s*\.hide-phone\s*\{\s*display:\s*none;/);
-  assert.doesNotMatch(tabletWide, /\.srail,\s*\.hide-phone\s*\{\s*display:\s*none;/);
-  assert.doesNotMatch(abovePhone, /\.btn-rail\s*\{\s*display:\s*inline-flex;/);
-  assert.doesNotMatch(tablet, /\.btn-rail\s*\{\s*display:\s*inline-flex;/);
-  assert.doesNotMatch(cssAt(820, sheet), /\.btn-rail\s*\{\s*display:\s*inline-flex;/);
-  const hideIdx = phone.search(/\.srail,\s*\.hide-phone\s*\{\s*display:\s*none;/);
-  const showBtnIdx = phone.search(/\.btn-rail\s*\{\s*display:\s*inline-flex;/);
-  assert.ok(hideIdx >= 0 && showBtnIdx > hideIdx, 'phone rule must re-show .btn-rail after .hide-phone');
+  assert.match(tablet, /\.srail\s*\{[^}]*display:\s*none;/);
+  assert.match(abovePhone, /\.srail\s*\{[^}]*display:\s*none;/);
+  assert.match(cssAt(820, sheet), /\.srail\s*\{[^}]*display:\s*none;/);
+  assert.match(tablet, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
+  assert.match(abovePhone, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
+  assert.match(cssAt(820, sheet), /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
+  assert.match(tablet, /\.btn-rail\s*\{\s*display:\s*inline-flex;/);
+  assert.doesNotMatch(tabletWide, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
   assert.match(phone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
   assert.match(phone, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
   assert.doesNotMatch(abovePhone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
+  assert.doesNotMatch(sheet, /\.touch-bar\s*\{[^}]*position:\s*sticky;/);
+});
+
+// Bug it catches (#3757): at 701-820px (tablet), rail was hidden with no sheet toggle, so clicking #btn-rail
+// toggled rail-collapsed while .srail stayed display: none.
+test('tablet viewport (768px) toggles rail as an overlay sheet and closes on backdrop, Escape, or pick', async () => {
+  const sessions = [
+    { id: 's-tab1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+  ];
+  const page = await bootLayoutPage({ width: 768, sessions });
+  try {
+    const { w, doc } = page;
+    const shell = doc.getElementById('term-shell');
+    const railBtn = doc.getElementById('btn-rail');
+    const backdrop = doc.getElementById('srail-backdrop');
+
+    assert.equal(shell.classList.contains('rail-sheet-open'), false);
+    assert.equal(railBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(backdrop.hidden, true);
+    railBtn.click();
+    assert.equal(shell.classList.contains('rail-sheet-open'), true);
+    assert.equal(railBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(backdrop.hidden, false);
+    backdrop.click();
+    assert.equal(shell.classList.contains('rail-sheet-open'), false);
+    assert.equal(backdrop.hidden, true);
+
+    railBtn.click();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(shell.classList.contains('rail-sheet-open'), false);
+
+    railBtn.click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-tab1"]').click();
+    assert.equal(shell.classList.contains('rail-sheet-open'), false);
+    await settle();
+  } finally {
+    page.close();
+  }
 });
 
 // Bug it catches (#3744 slice 1): Ghostty mounted with default #1e1e1e background and fixed 15px font,
@@ -620,5 +656,111 @@ test('document.fonts.ready remeasures fonts before refitting and banner visibili
     assert.equal(adapters[0].fitCalls, fitsBeforeHide);
   } finally {
     page2.close();
+  }
+});
+
+// Stylesheet and markup check: jsdom has no layout engine, viewport handler, or screen reader, so check
+// terminal.html attributes and terminal.css rules directly.
+// Bug it catches (#3765 slice 4): narrow phone .tbar clipped controls at <=420px, .tab-strip clipped
+// .gtab.active's -1px bottom border bridge, light mode kept hardcoded dark shadows/backdrops, viewport meta
+// lacked viewport-fit=cover / interactive-widget=resizes-content, or required ARIA/skip-link markup was missing.
+test('terminal.html and terminal.css cover narrow phone header, tab bridge, light-mode shadows, viewport meta, and a11y markup', () => {
+  const html = read('terminal.html');
+  const sheet = read('terminal.css');
+  const plain = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
+  const narrow = cssAt(420, sheet);
+  const wide = cssAt(1280, sheet);
+
+  assert.match(narrow, /\.tbar\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(narrow, /\.tbar\s*\{[^}]*height:\s*auto;/);
+  assert.match(narrow, /\.tab-strip\s*\{[^}]*width:\s*100%;/);
+  assert.match(wide, /\.tab-strip\s*\{[^}]*margin-bottom:\s*-1px;/);
+  assert.match(wide, /\.tab-strip\s*\{[^}]*padding-bottom:\s*1px;/);
+  assert.match(wide, /\.skip\s*\{/);
+  assert.match(wide, /\.skip:focus\s*\{/);
+
+  // No hardcoded dark rgba() shadows or backdrops outside :root theme variable definitions.
+  for (const sel of ['\\.sendkey-menu', '\\.modal', '\\.srail-backdrop', '\\.ov-bg']) {
+    const rule = wide.match(new RegExp(`${sel}\\s*\\{[^}]*\\}`))?.[0] || '';
+    assert.ok(rule, `missing rule for ${sel}`);
+    assert.doesNotMatch(rule, /rgba\(/);
+  }
+  const lightBlock = plain.match(/:root\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] || '';
+  const mediaLightBlock = plain.match(/@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/)?.[1] || '';
+  for (const token of ['--shadow-menu', '--shadow-modal', '--shadow-dock-left', '--shadow-dock-right', '--backdrop-rail', '--backdrop-modal']) {
+    assert.match(lightBlock, new RegExp(`${token}:`));
+    assert.match(mediaLightBlock, new RegExp(`${token}:`));
+  }
+  assert.doesNotMatch(lightBlock, /rgba\(0,\s*0,\s*0/);
+  assert.doesNotMatch(mediaLightBlock, /rgba\(0,\s*0,\s*0/);
+
+  const vp = html.match(/<meta\s+name="viewport"\s+content="([^"]+)"/)?.[1] || '';
+  assert.match(vp, /\bviewport-fit=cover\b/);
+  assert.match(vp, /\binteractive-widget=resizes-content\b/);
+
+  const headerInner = html.match(/<header\s+class="tbar">([\s\S]*?)<\/header>/)?.[1] || '';
+  assert.match(headerInner, /^\s*<a\s+class="skip"\s+href="#panes">/);
+  assert.match(html, /<main[^>]*id="panes"[^>]*tabindex="-1"/);
+  assert.match(html, /<button[^>]*id="btn-rail"[^>]*aria-label="[^"]+"/);
+  assert.match(html, /<div[^>]*id="tab-list"[^>]*role="tablist"/);
+  assert.match(html, /<summary[^>]*id="sendkey-summary"[^>]*aria-controls="sendkey-list"[^>]*aria-expanded="false"/);
+  for (const id of ['sbar-session', 'sbar-state', 'sbar-lock']) {
+    assert.match(html, new RegExp(`<span[^>]*id="${id}"[^>]*role="status"`), `${id} needs role="status"`);
+  }
+  for (const id of ['unlock-code', 'policy-mode', 'policy-owner', 'policy-origin', 'policy-code']) {
+    const tag = html.match(new RegExp(`<(?:input|select)[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    const desc = tag.match(/\baria-describedby="([^"]+)"/)?.[1] || '';
+    assert.ok(desc, `${id} needs aria-describedby`);
+    for (const ref of desc.split(/\s+/)) {
+      assert.match(html, new RegExp(`id="${ref}"`), `${id} aria-describedby references missing #${ref}`);
+    }
+  }
+});
+
+// Bug it catches (#3765 slice 4): tablist buttons lacked role="tab" / aria-selected, and #sendkey-summary
+// left aria-expanded stale when opening or closing the Send key menu.
+test('tabs expose role="tab" with synced aria-selected and #sendkey-summary tracks menu open state', async () => {
+  const sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const page = await bootLayoutPage({ width: 1280, sessions });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    await settle();
+
+    const tabBtns = () => [...doc.querySelectorAll('#tab-list .gtab-sel')];
+    assert.equal(tabBtns().length, 2);
+    assert.equal(tabBtns()[0].getAttribute('role'), 'tab');
+    assert.equal(tabBtns()[0].getAttribute('aria-selected'), 'true');
+    assert.equal(tabBtns()[1].getAttribute('role'), 'tab');
+    assert.equal(tabBtns()[1].getAttribute('aria-selected'), 'false');
+
+    doc.querySelector('#tab-list .gtab[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(tabBtns()[0].getAttribute('aria-selected'), 'false');
+    assert.equal(tabBtns()[1].getAttribute('aria-selected'), 'true');
+
+    const menu = doc.getElementById('sendkey-menu');
+    const summary = doc.getElementById('sendkey-summary');
+    assert.equal(summary.getAttribute('aria-controls'), 'sendkey-list');
+    assert.equal(summary.getAttribute('aria-expanded'), 'false');
+
+    sockets[1].open();
+    await settle();
+    menu.open = true;
+    menu.dispatchEvent(new w.Event('toggle'));
+    assert.equal(summary.getAttribute('aria-expanded'), 'true');
+
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(menu.open, false);
+    assert.equal(summary.getAttribute('aria-expanded'), 'false');
+  } finally {
+    page.close();
   }
 });

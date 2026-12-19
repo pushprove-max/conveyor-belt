@@ -87,6 +87,67 @@
     const view = u.searchParams.get('view');
     return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
   }
+  const AUTO_TERM_EXCLUDE = ['tab', 'view', 'notesOf', 'notes', 'declined', 'rule', 'group', 'list'];
+  const TERM_REFRESH_MS = 30000;
+  const TERM_QUERY_KEYS = ['open', 'repo', 'session'];
+  // Extract only allowlisted, trimmed non-empty string Terminal params (open, repo, session) from a URL, query string, or object.
+  function termOpenParams(input) {
+    const out = {};
+    let has = false;
+    if (typeof input === 'string') {
+      const raw = input.trim();
+      if (!raw) return null;
+      let sp;
+      try {
+        sp = new URL(raw.startsWith('?') ? `/${raw}` : raw, 'http://localhost').searchParams;
+      } catch {
+        return null;
+      }
+      for (const k of TERM_QUERY_KEYS) {
+        const v = sp.get(k);
+        if (typeof v === 'string' && v.trim()) { out[k] = v.trim(); has = true; }
+      }
+      return has ? out : null;
+    }
+    if (!obj(input) || Array.isArray(input)) return null;
+    for (const k of TERM_QUERY_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(input, k)) continue;
+      const v = input[k];
+      if (typeof v === 'string' && v.trim()) { out[k] = v.trim(); has = true; }
+    }
+    return has ? out : null;
+  }
+  function termFrameSrc(input) {
+    const clean = termOpenParams(input);
+    if (!clean) return '/terminal';
+    const u = new URL('/terminal', 'http://localhost');
+    for (const k of TERM_QUERY_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(clean, k)) u.searchParams.set(k, clean[k]);
+    }
+    return `${u.pathname}${u.search}`;
+  }
+  function termOpenMessage(input) {
+    const clean = termOpenParams(input);
+    return clean ? { type: 'conveyor-term-open', ...clean } : null;
+  }
+  // Whether href is a bare Board address that should auto-open Terminal when terminals are enabled.
+  function shouldAutoOpenTerm(href) {
+    const u = new URL(href), q = u.searchParams;
+    return !(AUTO_TERM_EXCLUDE.some((k) => q.has(k)) || (u.hash && u.hash !== '#'));
+  }
+  // Parse an /api/terms response; missing or invalid data clears on and count instead of leaving stale state.
+  function termCapability(data) {
+    const valid = Boolean(obj(data) && typeof data.mode === 'string' && data.mode);
+    const explicitOff = valid && data.mode === 'off';
+    const on = valid && !explicitOff;
+    const count = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
+    return { valid, explicitOff, on, count };
+  }
+  const termRefreshDue = (now, lastAt) => num(now) && (!num(lastAt) || now - lastAt >= TERM_REFRESH_MS);
+  // Whether the shell is still waiting on the first /api/terms response before showing Live Floor.
+  const termWaiting = (known, moved, dest, autoOpen) => !known && !moved && (dest === 'terminal' || Boolean(autoOpen));
+  // Whether a transient /api/terms failure keeps Terminal accessible because its frame is already mounted.
+  const termKeepOpen = (cap, wasOn, hasFrame) => Boolean(obj(cap) && !cap.on && !cap.explicitOff && wasOn === true && hasFrame === true);
   // The panels of ids (the panels of dest's tab, in order) that view sub of dest shows. A panel that no view of its tab
   // names shows on the first view of the tab's first destination: a new panel is never left out of every view.
   function shownPanels(dest, sub, ids) {
@@ -865,7 +926,7 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };

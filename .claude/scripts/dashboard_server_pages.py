@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the first half of the
 # page server's request handler, which Handler (dashboard_server_handler.py) takes from Pages.
+import posixpath
 import stat
+
+
+def _norm_path(raw):
+    """Normalize a URL path (percent-decode, collapse leading/extra slashes and dot segments, lowercase) for policy checks."""
+    return posixpath.normpath('/' + globals()['urllib'].parse.unquote(raw).lstrip('/')).lower()
 
 
 def notes_lock(path):
@@ -171,11 +177,26 @@ def notes_script(engine, main, version, save):
                   f'elif git -C {q(main)} cat-file -e {doc} 2>/dev/null; then echo main; git -C {q(main)} show {doc}; else echo none; fi')
 
 
+TERM_LOCAL_SUFFIXES = ('.local', '.ts.net', '.lan', '.home.arpa', '.internal')
+
+
+def _enrolled_term_origin():
+    """Active enrolled HTTPS origin from dashboard-term.json, or None when absent, off, unpinned, or invalid."""
+    g = globals()
+    pol = g['read_term_policy']()
+    if not isinstance(pol, dict) or pol.get('mode') not in ('local', 'admin-mfa') or not pol.get('origin'):
+        return None
+    state = g['term_policy_state'](policy=pol)
+    return state['origin'] if state['enabled'] else None
+
+
 def own_origin_ok(origin, host, server_port):
-    """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost or *.local on
-    server_port, stopping DNS rebinding): shared by JSON writes (own_page()) and WebSocket upgrades."""
+    """Whether Origin, Host and server_port match this server's own page (an IP literal, localhost, *.local, *.ts.net,
+    *.lan, *.home.arpa or *.internal on server_port, or the active enrolled terminal origin, stopping DNS rebinding):
+    shared by JSON writes (own_page()) and WebSocket upgrades."""
     if not isinstance(origin, str) or not isinstance(host, str) or not host or origin != 'https://' + host:
         return False
+    g = globals()
     if host.startswith('[') and host.endswith(']'):
         name, port = host, '443'
     else:
@@ -183,21 +204,38 @@ def own_origin_ok(origin, host, server_port):
         if not sep:
             name, port = host, '443'
     if port != str(server_port):
-        return False
-    g = globals()
+        pinned = _enrolled_term_origin()
+        return bool(pinned and origin == pinned)
     bracketed = name.startswith('[') and name.endswith(']')
     bare = name[1:-1] if bracketed else name
     try:
         ip = g['ipaddress'].ip_address(bare)
         return (ip.version == 6) if bracketed else (ip.version == 4)
     except ValueError:
-        return (not bracketed and (bare == 'localhost'
-                                   or g['re'].fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.local', bare or '') is not None))
+        if bracketed:
+            return False
+        if bare == 'localhost' or (bool(bare) and len(bare) <= 253 and g['TERM_HOSTNAME'].fullmatch(bare) is not None
+                                   and bare.endswith(TERM_LOCAL_SUFFIXES)):
+            return True
+        pinned = _enrolled_term_origin()
+        return bool(pinned and origin == pinned)
 
 
 TERMINAL_PATHS = frozenset({'/terminal', '/terminal/', '/terminal.html'})
 LOGIN_PATHS = frozenset({'/login', '/login.html'})
 PULSE_PATHS = frozenset({'/pulse', '/pulse/', '/pulse.html'})
+
+
+def _login_for_terminal(query):
+    """Whether ?next= in /login's query targets a terminal page on this server."""
+    parse = globals()['urllib'].parse
+    nxt = parse.parse_qs(query).get('next', [''])[0]
+    if not nxt or not nxt.startswith('/') or nxt.startswith('//') or '\\' in nxt:
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in nxt):
+        return False
+    target = parse.urlsplit(nxt)
+    return not target.scheme and not target.netloc and target.path in TERMINAL_PATHS
 
 
 class Pages:
@@ -210,11 +248,15 @@ class Pages:
 
     def send_response(self, code, message=None):
         self._cache_control = False
+        self._csp_sent = False
         super().send_response(code, message)
 
     def send_header(self, keyword, value):
-        if keyword.lower() == 'cache-control':
+        low = keyword.lower()
+        if low == 'cache-control':
             self._cache_control = True
+        elif low == 'content-security-policy':
+            self._csp_sent = True
         super().send_header(keyword, value)
 
     def end_headers(self):
@@ -230,8 +272,9 @@ class Pages:
         if tag:
             self.send_header('ETag', tag)
         csp, self._csp = getattr(self, '_csp', None), None
-        if csp:
-            self.send_header('Content-Security-Policy', csp)
+        csp_sent, self._csp_sent = getattr(self, '_csp_sent', False), False
+        if not csp_sent:
+            self.send_header('Content-Security-Policy', csp or "frame-ancestors 'none'")
         super().end_headers()
 
     def resolve_dir(self, path):
@@ -240,8 +283,11 @@ class Pages:
         os_, parse = g['os'], g['urllib'].parse
         parts = parse.urlsplit(self.path)
         if not parts.path.endswith(('/', '%2f', '%2F')):
+            safe_path = '/' + parts.path.lstrip('/')
+            if not safe_path.endswith('/'):
+                safe_path += '/'
             self.send_response(301)
-            self.send_header('Location', parse.urlunsplit((parts[0], parts[1], parts[2] + '/', parts[3], parts[4])))
+            self.send_header('Location', parse.urlunsplit(('', '', safe_path, parts[3], parts[4])))
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None, None
@@ -290,6 +336,7 @@ class Pages:
             self.send_header('Content-Type', self.guess_type(path))
             self.send_header('Content-Encoding', 'gzip')
             self.send_header('Content-Length', str(len(body)))
+            self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Last-Modified', self.date_time_string(st.st_mtime))
             self.end_headers()
             return g['io'].BytesIO(body)
@@ -305,6 +352,7 @@ class Pages:
             self.send_response(200)
             self.send_header('Content-Type', self.guess_type(path))
             self.send_header('Content-Length', str(fs.st_size))
+            self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Last-Modified', self.date_time_string(fs.st_mtime))
             self.end_headers()
             return f
@@ -332,12 +380,13 @@ class Pages:
         if path.endswith('/') or not stat.S_ISREG(st.st_mode):
             self.send_error(404, 'File not found')
             return None
-        zipped = path.endswith(g['GZIP_TYPES']) and g['accepts_gzip'](self.headers.get('Accept-Encoding'))
+        zipped = path.lower().endswith(g['GZIP_TYPES']) and g['accepts_gzip'](self.headers.get('Accept-Encoding'))
         self.tag = g['etag'](st, zipped)
         return None if self.not_modified(st) else self.send_static(path, st, zipped)
 
     def public(self):
-        return (self.command, urllib.parse.urlsplit(self.path).path) in PUBLIC
+        g = globals()
+        return (self.command, _norm_path(g['urllib'].parse.urlsplit(self.path).path)) in g['PUBLIC']
 
     def authed(self, store=None):
         """The logged-in user's name, or None. A live session (unexpired, of a user still in the store, made under that
@@ -378,36 +427,33 @@ class Pages:
         (DNS rebinding) never gets its page in through the owner's browser."""
         if not no_login_here(store):
             return False
-        try:
-            peer = ipaddress.ip_address(self.client_address[0])
-        except ValueError:
-            return False
-        peer = getattr(peer, 'ipv4_mapped', None) or peer
-        name, _, port = self.headers.get('Host', '').rpartition(':')
-        name = name[1:-1] if name.startswith('[') and name.endswith(']') else name
-        try:
-            loopback_host = name == 'localhost' or ipaddress.ip_address(name).is_loopback
-        except ValueError:
-            loopback_host = False
-        return peer.is_loopback and loopback_host and port == str(self.server.server_address[1])
+        return globals()['term_is_loopback'](
+            self.client_address[0],
+            self.headers.get('Host', ''),
+            self.server.server_address[1],
+        )
 
     def send_head(self):
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
         asked = parse.urlsplit(self.path)
-        path = asked.path
-        if path in LOGIN_PATHS:
-            self._csp = "frame-ancestors 'none'"
-        elif path in TERMINAL_PATHS or path in PULSE_PATHS:
+        path = _norm_path(asked.path)
+        if path in TERMINAL_PATHS or path in PULSE_PATHS:
             self._csp = "frame-ancestors 'self'"
+        else:
+            self._csp = "frame-ancestors 'none'"
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
-        if path == '/login' and self.authed() not in (None, LOCAL):
-            # A trusted device or a live session needs no login: the login page sends it on to the Board.
-            self.send_response(302)
-            self.send_header('Location', '/')
-            self.send_header('Content-Length', '0')
-            self.end_headers()
-            return None
+        if path in LOGIN_PATHS and self.authed() not in (None, globals()['LOCAL']):
+            # A live session (or a trusted device not re-authenticating for /terminal) needs no login.
+            g = globals()
+            jar = g['own_cookies'](self.headers.get('Cookie', ''))
+            live = g['_term_live_caller_session'](jar, g['read_store'](), g['time'].time())[0] is not None
+            if live or not _login_for_terminal(asked.query):
+                self.send_response(302)
+                self.send_header('Location', '/')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return None
         if self.public():
             self.path = '/login.html'
             return self.file_head()
@@ -472,14 +518,15 @@ class Pages:
         return body
 
     def own_origin(self):
-        """Whether Origin, Host and port match this server's own page: shared by own_page() and WebSocket upgrades."""
+        """Whether Origin and Host match this server's own page (on this server's port, or the active enrolled
+        terminal origin): shared by own_page() and WebSocket upgrades."""
         return own_origin_ok(self.headers.get('Origin'), self.headers.get('Host', ''), self.server.server_address[1])
 
     def own_page(self):
         """Whether a write comes from this server's own page. A JSON content type makes a browser ask first (a
         preflight this server never answers), so another site's page cannot send it from the owner's browser; the Origin
-        must be this page's; and the Host must be a name no other site can point here (DNS rebinding gives its
-        page a matching Origin), on this server's port."""
+        must be this page's; and the Host must be an allowed name on this server's port, or the active enrolled terminal
+        origin (stopping DNS rebinding, which gives another site's page a matching Origin)."""
         return self.headers.get('Content-Type') == 'application/json' and self.own_origin()
 
     def reply(self, code, text, headers=None):
@@ -744,7 +791,7 @@ class Pages:
             except ValueError as e:
                 return self.reply(500, 'the note cannot be filed: %s' % e)
             title, text = note_issue(body['line'])
-            return self.reply(200, json.dumps({'title': title, 'body': text, 'repo': repo}))
+            return self.json_reply(200, {'title': title, 'body': text, 'repo': repo})
         url = None
         if act == 'file':
             url = self.note_file(body, user)

@@ -280,8 +280,12 @@ def restart():
     ds.MFA_PENDING.clear()
     ds.STORE[:] = [None, None]
     ds.TERM_GRANTS.clear()
+    ds.TERM_GRANTS_CACHE[0] = None
     ds.TERM_TICKETS.clear()
+    ds.TERM_MFA_FAILS.clear()
     ds.TERM_POLICY_CACHE[:] = [None, None]
+    ds._TERM_HOST_SOCK_CACHE.clear()
+    ds._TERM_HOST_PROBE_BACKOFF.clear()
 
 
 def write(path, text, mode=None):

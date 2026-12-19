@@ -1746,19 +1746,28 @@ dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 - `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
   re-enable it from the command line or via `POST /api/terms/policy`.
 - `local` reuses normal Board auth on this machine and for authenticated Board admins remotely, with no separate
-  terminal password or forced authenticator prompt. Same-origin and `Host` checks stay enforced (and an explicit
-  `--origin` stays enforced if set).
+  terminal password or forced authenticator prompt. Explicit `local` mode stays enabled when the owner changes their
+  password or authenticator settings (a password change still ends old Board sessions). Non-admin members receive
+  `403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
+  shows that notice. Same-origin and `Host` checks accept an IP literal, `localhost`, `*.local`, `*.ts.net`, `*.lan`,
+  `*.home.arpa`, or `*.internal` on the Board server's port, or the active enrolled HTTPS `--origin` (even on another
+  port, such as port 443). Unknown cross-origin `Origin` headers and other hostnames return `403`. An explicit
+  `--origin` stays enforced if set.
 - `admin-mfa` is opt-in and requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact
-  match on the enrolled HTTPS `--origin`.
+  match on the enrolled HTTPS `--origin` (including port 443 behind a proxy). Repeated wrong terminal MFA codes trigger
+  only an in-memory per-user cooldown capped at 60 seconds and do not trigger the 15-minute Board login lockout. Active
+  grants are stored in `dashboard-term-grants.json` (`0600`) beside the Board's login store so trusted-device sessions
+  keep their grant across Board restarts.
 
-Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, same
-origin/host/port):
+Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, from an
+allowed origin and `Host` on the server's port or the active enrolled HTTPS `--origin`):
 
 - `{"mode": "off"}`: disables terminals.
-- `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: must be submitted from loopback. Reuses
-  normal Board auth (loopback and remote admins) and preserves `owner` pinning
-  when `owner` is named. Without a named session, loopback access uses the existing local access rules and cannot
-  downgrade an active `admin-mfa` policy.
+- `{"mode": "local", "owner"?: "<admin>", "origin"?: "<loopback-https-url>"}`: the request to save `local` mode must
+  come from a direct loopback connection (peer IP and `Host` on the server's port, never proxy headers), and any
+  `origin` must be an exact loopback HTTPS URL. Once saved, `local` mode allows both loopback connections and signed-in
+  Board admins connecting remotely. It preserves `owner` pinning when `owner` is named. Without a named session,
+  loopback access uses the existing local access rules and cannot downgrade an active `admin-mfa` policy.
 - `{"mode": "admin-mfa", "origin": "<https-url>", "code": "<totp-or-recovery>", "owner"?: "<admin>"}`: requires a live
   named admin session (never `pp_device` alone), an exact valid HTTPS `origin`, an admin with MFA configured, and a
   fresh code checked under the auth store lock.
@@ -1767,7 +1776,7 @@ Every HTTP policy update writes `dashboard-term.json` atomically (`0600`, `O_NOF
 cache, revokes active unlock grants and WebSocket tickets on disable or policy change, and writes an audit entry without
 secrets.
 
-### Unlock TTLs and limits
+### Session limits and timing
 
 - Terminal access follows the Board auth session (no 15-minute idle or 8-hour absolute grant expiry).
 - WebSocket ticket TTL: 15 seconds, single-use, bound to session or grant, terminal session, origin and peer IP.
@@ -1789,13 +1798,22 @@ sessions survive Board restarts.
 
 - Manage the service with `.claude/scripts/dashboard_term_service.sh` (`install`, `uninstall`, `run`, `ensure`,
   `render-unit`, `render-config`, `write-config`, `probe`, `socket-path`, `tmux`). Creating a local terminal session
-  starts `conveyor-term` detached on demand when the socket is not yet running (on Linux, via `conveyor-term.service`
-  when installed or a transient `systemd-run --user --scope` unit outside `dashboard.service`); use `install` for boot
-  persistence.
+  starts `conveyor-term` detached on demand when the socket is not yet running. On Linux, it uses
+  `conveyor-term.service` when installed, or a transient `systemd-run --user --scope` unit outside `dashboard.service`.
+  On macOS, it starts `tmux start-server` directly. Use `install` for boot or login persistence (`conveyor-term.service`
+  on Linux, `com.conveyor.term` on macOS).
 - The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
-  Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS.
+  Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS. On macOS, when that default path is 104 bytes or
+  longer, Conveyor falls back to `/tmp/ct-<uid>/tmux.sock`.
 - The service requires `tmux` 3.2 or newer (with `-D` and `-N` support) and `wsproto` and `h11` in the Board's
   virtualenv.
+- The generated tmux config keeps the default prefix (`C-b`), shows the status bar (`status on`), and turns on
+  `mouse on`, `focus-events on` and `set-clipboard on`. It probes the installed `tmux` before adding
+  `window-size latest`, `extended-keys on`, `allow-passthrough on` and `terminal-features` entries for `RGB`,
+  `usstyle` and (on `tmux` 3.4 or newer) `hyperlinks`. `set-clipboard on` lets plain programs inside panes use OSC 52
+  writes (`external` drops them). The terminal page ignores OSC 52 read queries (`?`) and never reads the browser
+  clipboard, though tmux answers `?` locally from its own top paste buffer. At the end, `source-file -q ~/.tmux.conf`
+  loads your own overrides; keep `exit-empty off` and `exit-unattached off` there so sessions survive disconnects.
 
 ### Build-host SSH launcher
 
@@ -1804,11 +1822,12 @@ The build-host shell target (`shell-host`) connects with non-multiplexed SSH (`s
 `~/.ssh/config`. Polling errors and multiplexed socket resets leave active terminal sessions running. The remote build
 host must run its own `conveyor-term` service.
 
-### Ghostty WASM isolation
+### xterm.js isolation
 
-`ghostty-web` 0.4.0 and `ghostty-vt.wasm` are vendored under `.claude/dashboard/vendor/ghostty/` and loaded only on
-`/terminal`. The Board keeps `'wasm-unsafe-eval'` isolated to `/terminal`'s Content-Security-Policy and sends
-`frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it. Ordinary Board pages do not allow WebAssembly eval.
+`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `@xterm/addon-web-links` 0.12.0 are vendored under
+`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page keeps `script-src 'self'` with no
+`'wasm-unsafe-eval'`, allows `'unsafe-inline'` in `style-src` on `/terminal` only for xterm.js styles, and sends
+`frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it.
 
 ## Cores kept for you
 

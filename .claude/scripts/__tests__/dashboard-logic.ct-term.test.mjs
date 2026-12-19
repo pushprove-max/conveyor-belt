@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// jsdom tests for the async Ghostty terminal adapter (parts/ct-term.js, window.CT_TERM, #3707).
+// jsdom tests for the xterm.js terminal adapter (parts/ct-term.js, window.CT_TERM, #3754).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { OSC8LinkProvider, UrlRegexProvider } from '../../dashboard/vendor/ghostty/ghostty-web.js';
 
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
+const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
+const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
+const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
 
-function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDims = { cols: 120, rows: 40 } } = {}) {
+function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 } } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>');
   const { window } = dom;
   const doc = window.document;
@@ -36,105 +38,125 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
     focusQuiet(el) { focusCalls.push({ kind: 'quiet', el }); },
     focusInto(el) { focusCalls.push({ kind: 'into', el }); },
   };
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  window.setTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  window.clearTimeout = (id) => { timers.delete(id); };
+
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
-  const loadCalls = [];
-  const canceledFrames = [];
-  let nextFrameId = 10;
-  const ghostty = {
-    memory: { buffer: new ArrayBuffer(memBytes) },
-  };
   const terms = [];
   const fits = [];
+  const webLinks = [];
 
   class FakeTerminal {
     constructor(opts) {
       this.opts = opts;
+      this.options = { ...opts };
       this.opened = false;
       this.disposed = false;
       this.resizes = [];
       this.writes = [];
       this.writeCallbacks = [];
-      this.renderStarts = 0;
       this.syncWrite = false;
       this.writeReply = null;
-      this.queuedResponse = null;
       this.dataListeners = new Set();
+      this.titleListeners = new Set();
+      this.csiHandlers = [];
       this.dataSubDisposed = false;
+      this.titleSubDisposed = false;
       this.addons = [];
       this.bareFocusCalls = 0;
-      this.animationFrameId = undefined;
-      this.scrollAnimationFrame = undefined;
-      this.bracketedPaste = false;
-      this.wasmTerm = {
-        readResponse: () => { const r = this.queuedResponse; this.queuedResponse = null; return r; },
-        hasBracketedPaste: () => this.bracketedPaste,
+      this.selectionActive = false;
+      this.selections = [];
+      this.customKeyHandler = null;
+      this.buffer = { active: { viewportY: 0 } };
+      this.listenerCounts = new Map();
+      this._core = {
+        _renderService: {
+          dimensions: { css: { cell: { width: 8, height: 16 } } },
+          handleCharSizeChangedCalls: 0,
+          handleCharSizeChanged() { this.handleCharSizeChangedCalls += 1; },
+        },
+        _charSizeService: {
+          measureCalls: 0,
+          measure() { this.measureCalls += 1; },
+        },
+      };
+      this.parser = {
+        registerCsiHandler: (id, cb) => {
+          const entry = { id, cb, disposed: false };
+          this.csiHandlers.push(entry);
+          return { dispose: () => { entry.disposed = true; } };
+        },
       };
       this.onData = (cb) => {
         this.dataListeners.add(cb);
         return { dispose: () => { this.dataSubDisposed = true; this.dataListeners.delete(cb); } };
       };
+      this.onTitleChange = (cb) => {
+        this.titleListeners.add(cb);
+        return { dispose: () => { this.titleSubDisposed = true; this.titleListeners.delete(cb); } };
+      };
       this.emitData = (d) => { for (const cb of this.dataListeners) cb(d); };
+      this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
+      this.triggerCsi = (prefix, final, params) => {
+        for (const h of this.csiHandlers) {
+          if (!h.disposed && h.id.prefix === prefix && h.id.final === final) h.cb(params);
+        }
+      };
       terms.push(this);
     }
     open(el) {
       this.opened = true;
-      this.element = el;
+      this.element = doc.createElement('div');
+      this.element.className = 'xterm';
+      const origAdd = this.element.addEventListener.bind(this.element);
+      const origRem = this.element.removeEventListener.bind(this.element);
+      this.element.addEventListener = (type, fn, opts) => {
+        this.listenerCounts.set(type, (this.listenerCounts.get(type) || 0) + 1);
+        return origAdd(type, fn, opts);
+      };
+      this.element.removeEventListener = (type, fn, opts) => {
+        this.listenerCounts.set(type, Math.max(0, (this.listenerCounts.get(type) || 0) - 1));
+        return origRem(type, fn, opts);
+      };
+      this.screen = doc.createElement('div');
+      this.screen.className = 'xterm-screen';
+      this.screen.getBoundingClientRect = () => ({ left: 10, top: 20, width: 640, height: 384 });
       this.textarea = doc.createElement('textarea');
       this.textarea.focus = () => { this.bareFocusCalls += 1; };
-      el.appendChild(this.textarea);
-      this.renderer = {
-        hoveredHyperlinkId: 0,
-        setHoveredHyperlinkId(id) { this.hoveredHyperlinkId = id; },
-        theme: this.opts && this.opts.theme ? { ...this.opts.theme } : {},
-        renderedBg: [],
-        renderedText: [],
-        setTheme(t) { this.theme = { ...t }; },
-        renderCellBackground(cell, col, row) { this.renderedBg.push({ cell: plain(cell), col, row }); },
-        renderCellText(cell, col, row) { this.renderedText.push({ cell: plain(cell), col, row }); },
-      };
-      this.linkDetector = {
-        providers: [new OSC8LinkProvider(this), new UrlRegexProvider(this)],
-        dispose() {
-          this.disposed = true;
-          for (const p of this.providers) p.dispose();
-          this.providers.length = 0;
-        },
-      };
-      this.startRenderLoop();
+      this.element.appendChild(this.screen);
+      this.element.appendChild(this.textarea);
+      el.appendChild(this.element);
     }
-    startRenderLoop() {
-      this.renderStarts += 1;
-      this.animationFrameId = nextFrameId++;
+    attachCustomKeyEventHandler(fn) {
+      this.customKeyHandler = fn;
     }
+    hasSelection() { return this.selectionActive; }
+    select(col, row, length) { this.selections.push({ col, row, length }); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
       if (this.writeReply !== null) this.emitData(this.writeReply);
-      this.processTerminalResponses();
       if (this.syncWrite) {
         if (cb) cb();
       } else if (cb) {
         this.writeCallbacks.push(cb);
       }
     }
-    processTerminalResponses() {
-      const r = this.wasmTerm.readResponse();
-      if (r) this.emitData(r);
-    }
-    paste(text) {
-      this.emitData(this.wasmTerm.hasBracketedPaste() ? `${ESC}[200~${text}${ESC}[201~` : text);
-    }
-    resize(cols, rows) {
-      this.resizes.push({ cols, rows });
-    }
+    paste(text) { this.emitData(text); }
+    resize(cols, rows) { this.resizes.push({ cols, rows }); }
     loadAddon(addon) {
       this.addons.push(addon);
       addon.activate(this);
     }
-    dispose() {
-      this.disposed = true;
-    }
+    dispose() { this.disposed = true; }
   }
 
   class FakeFitAddon {
@@ -144,13 +166,23 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
     dispose() { this.disposed = true; }
   }
 
+  class FakeWebLinksAddon {
+    constructor(handler) {
+      this.handler = handler;
+      this.activated = false;
+      this.disposed = false;
+      webLinks.push(this);
+    }
+    activate(t) { this.activated = Boolean(t); }
+    dispose() { this.disposed = true; }
+  }
+
   const makeAdapter = (extra = {}) => window.CT_TERM.createTermAdapter({
     win: window,
     doc,
-    load: async (path) => { loadCalls.push(path); return ghostty; },
     Terminal: FakeTerminal,
     FitAddon: FakeFitAddon,
-    caf: (id) => canceledFrames.push(id),
+    WebLinksAddon: FakeWebLinksAddon,
     encode: (s) => new TextEncoder().encode(s),
     ...extra,
   });
@@ -160,167 +192,245 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
     doc.dispatchEvent(new window.Event('visibilitychange'));
   };
 
+  const fireTimers = () => {
+    for (const [id, entry] of Array.from(timers.entries())) {
+      timers.delete(id);
+      entry.fn();
+    }
+  };
+
   return {
-    dom, window, doc, host, CT: window.CT_TERM, ghostty, terms, fits,
-    loadCalls, focusCalls, openCalls, clipboardWrites, canceledFrames, makeAdapter, setVisibility,
+    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks,
+    focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
     setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
 }
 
-function setTermLines(term, rows, uris = {}) {
-  const lines = rows.map((row) => {
-    const text = typeof row === 'string' ? row : row.text;
-    const ids = typeof row === 'string' ? [] : (row.ids || []);
-    return {
-      length: text.length,
-      getCell(col) {
-        if (col < 0 || col >= text.length) return undefined;
-        return {
-          getCodepoint: () => text.codePointAt(col),
-          getHyperlinkId: () => ids[col] || 0,
-        };
-      },
-    };
-  });
-  term.buffer = { active: { length: lines.length, getLine: (y) => lines[y] } };
-  term.wasmTerm.getHyperlinkUri = (id) => uris[id] || '';
-}
-
-function queryProvider(provider, row) {
-  let out;
-  provider.provideLinks(row, (links) => { out = links; });
-  return out ? Array.from(out) : [];
-}
-
-// Bug it catches: default ghostty-web init() fetches a data: URL blocked by connect-src 'self',
-// leaves unsafe auto-registered OSC 8/URL link providers unwrapped, or allows unbounded scrollback.
-test('mount loads explicit wasm URL, enforces 2000-line scrollback, and wraps vendored link providers in place', async () => {
+// Bug it catches (#3754): mount dropped 10k scrollback cap, cursorBlink: true default (or override),
+// FitAddon/WebLinksAddon loading, or theme/fontSize/fontFamily forwarding.
+test('mount applies 10k scrollback, cursorBlink default/override, options, and loads FitAddon + WebLinksAddon', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
-    await adapter.mount(env.host, { terminalOptions: { scrollback: 50000, cursorBlink: true } });
-    const term = env.terms[0];
-    assert.deepEqual(env.loadCalls, ['/vendor/ghostty/ghostty-vt.wasm']);
-    assert.equal(term.opts.ghostty, env.ghostty);
-    assert.equal(term.opts.scrollback, 2000);
-    assert.equal(term.opts.cursorBlink, true);
-    assert.ok(term.linkDetector, 'linkDetector stays attached for safe link providers');
-    assert.equal(term.linkDetector.providers.length, 2, 'only vendored OSC 8 and URL providers remain registered');
-    assert.ok(term.linkDetector.providers[0] instanceof OSC8LinkProvider);
-    assert.ok(term.linkDetector.providers[1] instanceof UrlRegexProvider);
-    assert.equal(term.opened, true);
-    adapter.dispose();
-  } finally {
-    env.cleanup();
-  }
-});
-
-// Bug it catches: plain-text URL provider accepts non-http(s) schemes from vendored URL_REGEX,
-// keeps trailing punctuation, or opens links without Ctrl/Cmd or noopener,noreferrer.
-test('safe URL provider allows only http(s) links and opens with noopener,noreferrer on Ctrl/Cmd click', async () => {
-  const env = makeEnv();
-  try {
-    const adapter = env.makeAdapter();
-    await adapter.mount(env.host);
-    const term = env.terms[0];
-    const urlProvider = term.linkDetector.providers[1];
-    setTermLines(term, [
-      'see http://example.com/a, (https://example.org/b?x=1).',
-      'bad javascript:alert(1) data:text/html,hi mailto:u@example.com ftp://example.com ssh://h git://h tel:123 magnet:?xt=urn:btih:1 gemini://h gopher://h news:g file:///etc/passwd https://...',
-    ]);
-
-    const safeLinks = queryProvider(urlProvider, 0);
-    assert.deepEqual(safeLinks.map((l) => l.text), ['http://example.com/a', 'https://example.org/b?x=1']);
-    assert.deepEqual(plain(safeLinks[0].range.start), { x: 4, y: 0 });
-    assert.deepEqual(plain(safeLinks[0].range.end), { x: 23, y: 0 });
-    assert.deepEqual(plain(safeLinks[1].range.start), { x: 27, y: 0 });
-    assert.deepEqual(plain(safeLinks[1].range.end), { x: 51, y: 0 });
-    assert.deepEqual(queryProvider(urlProvider, 1), []);
-
-    safeLinks[0].activate({ ctrlKey: false, metaKey: false });
-    assert.deepEqual(env.openCalls, [], 'plain click must not open a tab');
-    safeLinks[0].activate({ ctrlKey: true });
-    safeLinks[1].activate({ metaKey: true });
-    assert.deepEqual(env.openCalls, [
-      { url: 'http://example.com/a', target: '_blank', features: 'noopener,noreferrer' },
-      { url: 'https://example.org/b?x=1', target: '_blank', features: 'noopener,noreferrer' },
-    ]);
-    adapter.dispose();
-  } finally {
-    env.cleanup();
-  }
-});
-
-// Bug it catches: OSC 8 provider allows javascript:, data:, control-char, or other non-http(s) URIs,
-// lets unsafe OSC 8 cells fall through as plain-text URLs, underlines unsafe OSC 8 cells on hover,
-// or drops noopener,noreferrer on open.
-test('safe OSC 8 provider filters schemes, preserves wrapped ranges, masks unsafe cells, suppresses unsafe hover, and enforces noopener,noreferrer', async () => {
-  const env = makeEnv();
-  try {
-    const adapter = env.makeAdapter();
-    await adapter.mount(env.host);
-    const term = env.terms[0];
-    const [osc8Provider, urlProvider] = term.linkDetector.providers;
-    const maskedText = 'https://safe.example';
-    setTermLines(term, [
-      { text: 'opendocs', ids: [0, 0, 0, 0, 1, 1, 1, 1] },
-      { text: 'docs', ids: [1, 1, 1, 1] },
-      { text: 'click', ids: [2, 2, 2, 2, 2] },
-      { text: maskedText, ids: Array(maskedText.length).fill(3) },
-      { text: 'bad45678', ids: [4, 5, 6, 7, 8, 9, 0, 0] },
-    ], {
-      1: 'HTTPS://Example.COM/docs',
-      2: 'http://127.0.0.1:8080/status',
-      3: 'javascript:alert(1)',
-      4: 'data:text/html,<script>alert(1)</script>',
-      5: 'java\tscript:alert(1)',
-      6: 'vbscript:msgbox(1)',
-      7: 'file:///etc/passwd',
-      8: 'mailto:user@example.com',
-      9: '/relative/path',
+    const dark = { background: '#0b0e14', foreground: '#e6ebf4' };
+    await adapter.mount(env.host, {
+      terminalOptions: { scrollback: 99999, theme: dark, fontSize: 13, fontFamily: 'monospace' },
     });
+    const term = env.terms[0];
+    assert.equal(term.opts.scrollback, 10000);
+    assert.equal(term.opts.cursorBlink, true);
+    assert.equal(term.opts.fontSize, 13);
+    assert.equal(term.opts.fontFamily, 'monospace');
+    assert.deepEqual(plain(term.opts.theme), dark);
+    assert.equal(term.opts.linkHandler.allowNonHttpProtocols, false);
+    assert.equal(env.fits[0].activated, true);
+    assert.equal(env.webLinks[0].activated, true);
+    assert.equal(term.opened, true);
 
-    const row0 = queryProvider(osc8Provider, 0);
-    assert.equal(row0.length, 1);
-    assert.equal(row0[0].text, 'https://example.com/docs');
-    assert.deepEqual(plain(row0[0].range.start), { x: 4, y: 0 });
-    assert.deepEqual(plain(row0[0].range.end), { x: 3, y: 1 });
+    const adapter2 = env.makeAdapter();
+    await adapter2.mount(env.host, { terminalOptions: { cursorBlink: false } });
+    assert.equal(env.terms[1].opts.cursorBlink, false);
+    adapter.dispose();
+    adapter2.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
 
-    const row2 = queryProvider(osc8Provider, 2);
-    assert.equal(row2.length, 1);
-    assert.equal(row2[0].text, 'http://127.0.0.1:8080/status');
+// Bug it catches (#3754): links open non-http(s) or control-char URIs, omit noopener,noreferrer,
+// or fire accidentally at the end of a drag-selection.
+test('single-click http(s) links enforce noopener,noreferrer, block unsafe schemes, and suppress drag-select', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const oscActivate = term.opts.linkHandler.activate;
+    const webActivate = env.webLinks[0].handler;
 
-    assert.deepEqual(queryProvider(osc8Provider, 3), [], 'javascript: OSC 8 link must be ignored');
-    assert.deepEqual(queryProvider(urlProvider, 3), [], 'unsafe OSC 8 cell must not fall through to plain-text URL provider');
-    assert.deepEqual(queryProvider(osc8Provider, 4), [], 'all non-http(s), control-char, and relative OSC 8 URIs must be ignored');
-
-    // Hovering a safe OSC 8 link sets hoveredHyperlinkId; hovering an unsafe one clears it to 0 so no underline draws.
-    term.renderer.setHoveredHyperlinkId(3);
-    assert.equal(term.renderer.hoveredHyperlinkId, 0, 'javascript: OSC 8 link must not underline on hover');
-    term.renderer.setHoveredHyperlinkId(4);
-    assert.equal(term.renderer.hoveredHyperlinkId, 0, 'data: OSC 8 link must not underline on hover');
-    term.renderer.setHoveredHyperlinkId(1);
-    assert.equal(term.renderer.hoveredHyperlinkId, 1, 'https: OSC 8 link underlines on hover');
-    term.renderer.setHoveredHyperlinkId(3);
-    assert.equal(term.renderer.hoveredHyperlinkId, 0, 'moving from a safe link to an unsafe link clears the underline');
-
-    row0[0].activate({ ctrlKey: false, metaKey: false });
-    assert.deepEqual(env.openCalls, [], 'plain click must not open a tab');
-    row0[0].activate({ metaKey: true });
-    row2[0].activate({ ctrlKey: true });
+    // Plain single click opens http(s) links with noopener,noreferrer.
+    oscActivate({}, 'HTTPS://Example.COM/docs');
+    webActivate({}, 'http://127.0.0.1:8080/status');
     assert.deepEqual(env.openCalls, [
       { url: 'https://example.com/docs', target: '_blank', features: 'noopener,noreferrer' },
       { url: 'http://127.0.0.1:8080/status', target: '_blank', features: 'noopener,noreferrer' },
     ]);
+
+    // Unsafe schemes, control chars, and relative URLs are blocked.
+    env.openCalls.length = 0;
+    for (const bad of [
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'java\tscript:alert(1)',
+      'vbscript:msgbox(1)',
+      'file:///etc/passwd',
+      'mailto:user@example.com',
+      '/relative/path',
+      'ftp://example.com/file',
+    ]) {
+      oscActivate({}, bad);
+      webActivate({}, bad);
+    }
+    assert.deepEqual(env.openCalls, []);
+
+    // Drag beyond threshold suppresses link activation until the next clean mousedown.
+    term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
+    term.element.dispatchEvent(new env.window.MouseEvent('mousemove', { clientX: 30, clientY: 10 }));
+    oscActivate({}, 'https://example.com/after-drag');
+    webActivate({}, 'https://example.com/after-drag');
+    assert.deepEqual(env.openCalls, []);
+
+    // Active selection also suppresses link activation even without drag distance.
+    term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
+    term.selectionActive = true;
+    oscActivate({}, 'https://example.com/selected');
+    assert.deepEqual(env.openCalls, []);
+
+    // Clean single click after selection clears opens again.
+    term.selectionActive = false;
+    oscActivate({}, 'https://example.com/clean');
+    assert.deepEqual(env.openCalls, [
+      { url: 'https://example.com/clean', target: '_blank', features: 'noopener,noreferrer' },
+    ]);
+
+    // Right click suppresses link activation.
+    env.openCalls.length = 0;
+    term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 2, clientX: 10, clientY: 10 }));
+    webActivate({}, 'https://example.com/right-click');
+    assert.deepEqual(env.openCalls, []);
     adapter.dispose();
   } finally {
     env.cleanup();
   }
 });
 
-// Bug it catches: unclamped dimensions on mount(), resize(), or fit() trigger giant WASM allocations or 0-size crashes.
+// Bug it catches (#3754): Shift+Enter loses Shift in legacy/modifyOtherKeys/Kitty modes, or Shift+Tab is swallowed.
+test('Shift+Enter encodes legacy, modifyOtherKeys, and Kitty sequences; Shift+Tab passes through to xterm', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+
+    const sendKey = (props) => {
+      let prevented = false;
+      const ret = term.customKeyHandler({
+        type: 'keydown',
+        shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, isComposing: false,
+        preventDefault: () => { prevented = true; },
+        ...props,
+      });
+      return { ret, prevented };
+    };
+
+    // Legacy mode sends ESC + CR.
+    assert.deepEqual(sendKey({ key: 'Enter', shiftKey: true }), { ret: false, prevented: true });
+
+    // Plain Enter and Shift+Tab pass through to xterm's native Keyboard.ts handler.
+    assert.deepEqual(sendKey({ key: 'Enter', shiftKey: false }), { ret: true, prevented: false });
+    assert.deepEqual(sendKey({ key: 'Tab', shiftKey: true }), { ret: true, prevented: false });
+
+    // modifyOtherKeys level 1 sends CSI 27;2;13~.
+    term.triggerCsi('>', 'm', [4, 1]);
+    assert.deepEqual(sendKey({ key: 'Enter', shiftKey: true }), { ret: false, prevented: true });
+
+    // Kitty keyboard protocol push/pop switches between CSI 13;2u and previous mode.
+    term.triggerCsi('>', 'u', [1]);
+    assert.deepEqual(sendKey({ key: 'Enter', shiftKey: true }), { ret: false, prevented: true });
+    term.triggerCsi('<', 'u', [1]);
+    assert.deepEqual(sendKey({ key: 'Enter', shiftKey: true }), { ret: false, prevented: true });
+    term.triggerCsi('>', 'm', [4, 0]);
+    assert.deepEqual(sendKey({ key: 'Enter', shiftKey: true }), { ret: false, prevented: true });
+
+    assert.deepEqual(inputs, [`${ESC}\r`, `${ESC}[27;2;13~`, `${ESC}[13;2u`, `${ESC}[27;2;13~`, `${ESC}\r`]);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3754): touch devices cannot drag-select text, scroll cancels miss timer cleanup,
+// or dispose() leaks pending touch timers and DOM listeners.
+test('touch selection handles long-press, forward/backward drag with viewportY, scroll cancel, and dispose cleanup', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    term.buffer.active.viewportY = 5;
+
+    const touchEvent = (type, x, y, id = 1) => {
+      const ev = new env.window.Event(type, { cancelable: true });
+      ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
+      term.element.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Rect is left=10, top=20, cell=8x16 -> (26, 52) is col=2, screenRow=2, bufferRow=7.
+    touchEvent('touchstart', 26, 52);
+    assert.equal(env.timers.size, 1);
+    env.fireTimers();
+    assert.deepEqual(plain(term.selections.at(-1)), { col: 2, row: 7, length: 1 });
+
+    // Forward drag to col=5, screenRow=2 (bufferRow=7) -> length 4.
+    const fwd = touchEvent('touchmove', 50, 52);
+    assert.equal(fwd.defaultPrevented, true);
+    assert.deepEqual(plain(term.selections.at(-1)), { col: 2, row: 7, length: 4 });
+
+    // Backward drag to col=0, screenRow=2 (bufferRow=7) -> start col=0, length 3.
+    touchEvent('touchmove', 10, 52);
+    assert.deepEqual(plain(term.selections.at(-1)), { col: 0, row: 7, length: 3 });
+    touchEvent('touchend', 10, 52);
+
+    // Moving before long-press fires cancels the timer so normal touch scroll proceeds.
+    touchEvent('touchstart', 26, 52);
+    const scrollMove = touchEvent('touchmove', 26, 80);
+    assert.equal(scrollMove.defaultPrevented, false);
+    assert.equal(env.timers.size, 0);
+
+    // Pending timer and all DOM listeners are cleared on dispose().
+    touchEvent('touchstart', 26, 52);
+    assert.equal(env.timers.size, 1);
+    adapter.dispose();
+    assert.equal(env.timers.size, 0);
+    for (const [type, count] of term.listenerCounts.entries()) {
+      assert.equal(count, 0, `${type} listener leaked on dispose`);
+    }
+    assert.equal(term.dataSubDisposed, true);
+    assert.equal(term.titleSubDisposed, true);
+    assert.ok(term.csiHandlers.every((h) => h.disposed), 'all CSI handlers must dispose');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3754): onTitleChange events are dropped or continue firing after dispose().
+test('onTitleChange forwards terminal title updates and unsubscribes cleanly on dispose', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const titles = [];
+    const unsub = adapter.onTitleChange((t) => titles.push(t));
+    term.emitTitle('build — bash');
+    unsub();
+    term.emitTitle('ignored');
+    adapter.onTitleChange((t) => titles.push(t));
+    term.emitTitle('after-resub');
+    adapter.dispose();
+    term.emitTitle('after-dispose');
+    assert.deepEqual(titles, ['build — bash', 'after-resub']);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches: unclamped dimensions on mount(), resize(), or fit() trigger 0-size or huge PTY resizes.
 test('mount, resize, and fit clamp dimensions and ignore non-finite resize values', async () => {
   const env = makeEnv({ proposedDims: { cols: 900, rows: 0 } });
   try {
@@ -340,42 +450,6 @@ test('mount, resize, and fit clamp dimensions and ignore non-finite resize value
       { cols: 500, rows: 1 },
     ]);
     adapter.dispose();
-  } finally {
-    env.cleanup();
-  }
-});
-
-// Bug it catches: ghostty-vt.wasm has no WASM max_pages limit, so oversized memory or runtime growth must fail closed.
-test('enforces WASM memory max bound on mount and trips before flushing oversized runtime memory', async () => {
-  const env = makeEnv({ memBytes: 2048 });
-  try {
-    const tooBig = env.makeAdapter();
-    await assert.rejects(() => tooBig.mount(env.host, { maxMemoryBytes: 1024 }), /memory exceeded limit/i);
-
-    const badCap = env.makeAdapter();
-    await assert.rejects(() => badCap.mount(env.host, { maxMemoryBytes: 0 }), { name: 'TypeError', message: /positive finite/i });
-
-    const errors = [];
-    const bp = [];
-    const adapter = env.makeAdapter({ onError: (e) => errors.push(e), onBackpressure: (b) => bp.push(b) });
-    await adapter.mount(env.host, { maxMemoryBytes: 4096 });
-    const unguarded = env.makeAdapter();
-    await unguarded.mount(env.host, { maxMemoryBytes: 4096 });
-
-    env.ghostty.memory = { buffer: new ArrayBuffer(8192) };
-    const ok = adapter.write(new Uint8Array(256 * 1024));
-    assert.equal(ok, false, 'failed chunk trip stops the caller from sending more');
-    assert.deepEqual(bp, [true, false], 'failed chunk trip clears backpressure');
-    assert.equal(errors.length, 1);
-    assert.match(errors[0].message, /memory exceeded limit/i);
-    assert.equal(env.terms[0].writes.length, 0);
-    assert.equal(adapter.write(new Uint8Array(64)), false);
-
-    assert.throws(() => unguarded.write(new Uint8Array(64)), /memory exceeded limit/i);
-    assert.throws(() => unguarded.write(new Uint8Array(64)), /memory exceeded limit/i);
-    assert.equal(env.terms[1].writes.length, 0);
-    adapter.dispose();
-    unguarded.dispose();
   } finally {
     env.cleanup();
   }
@@ -480,34 +554,49 @@ test('write drains synchronous callbacks cleanly and normalizes empty, string, a
   }
 });
 
-// Bug it catches: hidden tabs keep spinning Ghostty rAF and accumulate stalled write callbacks.
-test('hidden visibility pauses rAF and queues writes until visible; manual pause stays paused', async () => {
+// Bug it catches (#3750, D5): hiding the Terminal tab paused write draining and left callbacks
+// in flight, piling up incoming PTY bytes behind a false 256 KiB backpressure stall when switching tabs.
+test('hidden visibility settles in-flight writes without stalling or tripping false backpressure; manual pause stays paused', async () => {
   const env = makeEnv();
   try {
-    const adapter = env.makeAdapter();
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
     await adapter.mount(env.host);
     const term = env.terms[0];
-    const startFrame = term.animationFrameId;
-    term.scrollAnimationFrame = 999;
+
+    // Start an async chunk while visible, then hide before its rAF callback runs.
+    let inFlightDone = 0;
+    assert.equal(adapter.write(new Uint8Array(16 * 1024), () => { inFlightDone += 1; }), true);
+    assert.equal(term.writeCallbacks.length, 1);
+    const staleCb = term.writeCallbacks.shift();
 
     env.setVisibility('hidden');
-    assert.deepEqual(env.canceledFrames, [startFrame, 999]);
-    assert.equal(term.animationFrameId, undefined);
-    assert.equal(term.scrollAnimationFrame, undefined);
+    assert.equal(inFlightDone, 1, 'in-flight chunk settles when tab hides so draining never blocks on throttled callbacks');
 
-    adapter.write(new Uint8Array(32 * 1024));
-    assert.equal(term.writes.length, 0, 'no write chunks dispatched while hidden');
+    // Stream 320 KiB (above 256 KiB high-water) across 20 chunks while hidden; no stall and no false backpressure.
+    let hiddenDone = 0;
+    for (let i = 0; i < 20; i += 1) {
+      assert.equal(adapter.write(new Uint8Array(16 * 1024), () => { hiddenDone += 1; }), true);
+    }
+    assert.equal(term.writes.length, 21, 'all hidden-tab chunks drain immediately');
+    assert.equal(term.writeCallbacks.length, 0, 'hidden-tab writes must not register throttled callbacks');
+    assert.equal(hiddenDone, 20);
+    assert.deepEqual(bp, [], 'hidden-tab streaming must not trip a false 256 KiB backpressure pause');
 
-    // Manual pause prevents automatic resume when visibility returns.
+    // Late rAF callback from before hiding is ignored (no double-ack or error).
+    staleCb();
+    assert.equal(inFlightDone, 1);
+
+    // Manual pause still pauses both rAF and write draining even after visibility returns.
     adapter.pause();
+    adapter.write(new Uint8Array(32 * 1024));
+    assert.equal(term.writes.length, 21, 'manual pause queues writes');
     env.setVisibility('visible');
-    assert.equal(term.writes.length, 0);
-    assert.equal(term.renderStarts, 1);
+    assert.equal(term.writes.length, 21);
 
     adapter.resume();
-    assert.equal(term.renderStarts, 2);
-    assert.equal(term.writes.length, 1);
-    assert.equal(term.writes[0].byteLength, 16384);
+    assert.equal(term.writes.length, 22);
+    assert.equal(term.writes[21].byteLength, 16384);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -526,47 +615,30 @@ test('routes terminal replies to onTermReply and keeps keyboard and paste input 
     adapter.onUserInput((d) => inputs.push(d));
     adapter.onTermReply((d) => replies.push(d));
 
-    // 1. Wrapped processTerminalResponses() reads wasmTerm.readResponse() and emits only onTermReply.
-    term.queuedResponse = `${ESC}[12;34R`;
-    adapter.write(`${ESC}[6n`);
-    term.writeCallbacks.shift()();
-    assert.deepEqual(replies, [`${ESC}[12;34R`]);
-    assert.deepEqual(inputs, []);
-
-    // 2. Synchronous onData fired during term.write() goes to onTermReply even for non-CSI text.
+    // 1. Synchronous onData fired during term.write() goes to onTermReply even for non-CSI text.
     term.writeReply = `${ESC}[?62;1;2;6;22c`;
     adapter.write(`${ESC}[c`);
     term.writeReply = null;
     term.writeCallbacks.shift()();
-    assert.deepEqual(replies, [`${ESC}[12;34R`, `${ESC}[?62;1;2;6;22c`]);
+    assert.deepEqual(replies, [`${ESC}[?62;1;2;6;22c`]);
     assert.deepEqual(inputs, []);
 
-    // 3. Direct onData DA1/DA2/CPR/DSR replies go to onTermReply only.
+    // 2. Direct onData DA1/DA2/CPR/DSR replies go to onTermReply only.
     for (const seq of [`${ESC}[?1;2c`, `${ESC}[>0;0;0c`, `${ESC}[1;1R`, `${ESC}[0n`, `${ESC}[3n`, `${ESC}[1;1R${ESC}[?1;2c`]) {
       term.emitData(seq);
     }
-    assert.equal(replies.length, 8);
+    assert.equal(replies.length, 7);
     assert.deepEqual(inputs, []);
 
-    // 4. Genuine keyboard input, bracketed paste, and unbracketed paste stay on onUserInput.
+    // 3. Genuine keyboard input, bracketed paste, and unbracketed paste stay on onUserInput.
     term.emitData('a');
     term.emitData('\r');
     term.emitData(`${ESC}[A`);
     term.emitData(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
     term.paste(`${ESC}[1;1R`);
     assert.equal(adapter.paste(`${ESC}[1;1R`), true);
-    term.bracketedPaste = true;
-    assert.equal(adapter.paste('line1\nline2'), true);
-    assert.deepEqual(inputs, [
-      'a',
-      '\r',
-      `${ESC}[A`,
-      `${ESC}[200~${ESC}[1;1R${ESC}[201~`,
-      `${ESC}[1;1R`,
-      `${ESC}[1;1R`,
-      `${ESC}[200~line1\nline2${ESC}[201~`,
-    ]);
-    assert.equal(replies.length, 8);
+    assert.deepEqual(inputs, ['a', '\r', `${ESC}[A`, `${ESC}[200~${ESC}[1;1R${ESC}[201~`, `${ESC}[1;1R`, `${ESC}[1;1R`]);
+    assert.equal(replies.length, 7);
     adapter.dispose();
     assert.equal(adapter.paste('after dispose'), false);
   } finally {
@@ -574,14 +646,13 @@ test('routes terminal replies to onTermReply and keeps keyboard and paste input 
   }
 });
 
-// Bug it catches: bare focus() scrolls mobile viewports or dispose() leaks listeners, rAFs, and stale callbacks.
-test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames, and queued writes idempotently', async () => {
+// Bug it catches: bare focus() scrolls mobile viewports or dispose() leaves stale listeners and queued writes.
+test('focus uses DASH_FOCUS.focusQuiet and dispose tears down idempotently', async () => {
   const env = makeEnv({ visibility: 'hidden' });
   try {
     const adapter = env.makeAdapter();
     await adapter.mount(env.host);
     const term = env.terms[0];
-    assert.equal(term.animationFrameId, undefined, 'mounting while hidden pauses immediately');
 
     adapter.focus();
     adapter.focusQuiet();
@@ -593,14 +664,19 @@ test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames,
     assert.equal(env.focusCalls[1].el, term.textarea);
 
     let staleDone = 0;
+    adapter.pause();
     adapter.write(new Uint8Array(16 * 1024), () => { staleDone += 1; });
     adapter.dispose();
     adapter.dispose(); // idempotent
 
     env.setVisibility('visible');
+    env.host.dispatchEvent(new env.window.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 0, clientY: 0 }));
+    env.doc.dispatchEvent(new env.window.MouseEvent('mousemove', { bubbles: true, clientX: 20, clientY: 0 }));
+    env.doc.dispatchEvent(new env.window.MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 20, clientY: 0 }));
     assert.equal(term.disposed, true);
     assert.equal(term.dataSubDisposed, true);
     assert.equal(env.fits[0].disposed, true);
+    assert.equal(env.webLinks[0].disposed, true);
     assert.equal(staleDone, 0);
     assert.equal(adapter.write(new Uint8Array(8)), false);
   } finally {
@@ -608,10 +684,9 @@ test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames,
   }
 });
 
-// Bug it catches (#3732, D3): OSC 52 copy sequences fail to write clipboard text (including tmux empty selection,
-// ST terminators, UTF-8 text, and sequences split across 16 KiB chunks or writes), leak browser clipboard via '?' read queries,
-// accept oversized/non-clipboard/invalid payloads, or crash when navigator.clipboard is missing or denies writes.
-test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read queries and invalid sequences', async () => {
+// Bug it catches (#3754): OSC 52 drops wrapped base64 (\r/\n) or empty clipboard clears, leaks clipboard
+// via '?' read queries, accepts oversized/non-clipboard/invalid payloads, or crashes when clipboard is denied.
+test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries and invalid payloads', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
@@ -624,9 +699,13 @@ test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read querie
     adapter.onTermReply((d) => replies.push(d));
     const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 
-    // Valid BEL, ST with empty selection (tmux set-buffer -w), pc selection, and UTF-8 containing 0x9c/0x9d bytes.
+    // Valid BEL, wrapped base64, empty clear, ST with empty selection (tmux set-buffer -w), pc selection,
+    // and UTF-8 containing 0x9c/0x9d bytes.
     const utf8Text = 'café “quote”';
+    const wrapped = b64('hello wrapped world').match(/.{1,8}/g).join('\r\n');
     adapter.write(`${ESC}]52;c;${b64('hello')}\x07`);
+    adapter.write(`${ESC}]52;c;${wrapped}\x07`);
+    adapter.write(`${ESC}]52;c;\x07`);
     adapter.write(`${ESC}]52;;${b64('from-tmux')}${ESC}\\`);
     adapter.write(`${ESC}]52;pc;${b64('both')}\x07`);
     adapter.write(`prefix “x” ${ESC}]52;c;${b64(utf8Text)}\x07 suffix`);
@@ -638,12 +717,11 @@ test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read querie
     adapter.write('\\');
     adapter.write(`${ESC}]52;c;${b64(big)}\x07`);
 
-    // Ignored: '?' read queries, empty payload, non-c selections, invalid base64/UTF-8, oversized, and CAN-aborted.
+    // Ignored: '?' read queries, non-c selections, invalid base64/UTF-8, oversized, and CAN-aborted.
     const overBig = 'B'.repeat(env.CT.MAX_OSC52_BYTES + 1);
     const badUtf8 = Buffer.from([0xff, 0xfe]).toString('base64');
     adapter.write(`${ESC}]52;c;?\x07`);
     adapter.write(`${ESC}]52;;?${ESC}\\`);
-    adapter.write(`${ESC}]52;c;\x07`);
     adapter.write(`${ESC}]52;p;${b64('primary')}\x07`);
     adapter.write(`${ESC}]52;s;${b64('select')}\x07`);
     adapter.write(`${ESC}]52;0;${b64('cut0')}\x07`);
@@ -653,7 +731,10 @@ test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read querie
     adapter.write(`${ESC}]52;c;${b64(overBig)}\x07`);
     adapter.write(`${ESC}]52;c;${b64('aborted')}\x18${ESC}]52;c;${b64('after-abort')}\x07`);
 
-    assert.deepEqual(env.clipboardWrites, ['hello', 'from-tmux', 'both', utf8Text, 'split-start', big, 'after-abort']);
+    assert.deepEqual(
+      env.clipboardWrites,
+      ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, 'split-start', big, 'after-abort'],
+    );
     assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
     assert.deepEqual(inputs, [], 'OSC 52 must never emit user input');
     assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
@@ -670,37 +751,19 @@ test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read querie
   }
 });
 
-// Bug it catches (#3744 slice 1): adapter dropped terminalOptions.theme/fontSize on mount, mutated
-// options.theme directly (which ghostty-web ignores with console.warn), or skipped renderer.setTheme/render.
-test('mount forwards theme/fontSize while enforcing scrollback; setTheme redraws renderer and setFontSize updates changed valid sizes', async () => {
+// Bug it catches (#3754): setTheme/setFontSize/remeasureFont fail to update xterm.options or clamp cols
+// to .gcanvas inner content width on mobile viewports.
+test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cleanly', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
     const dark = { background: '#0b0e14', foreground: '#e6ebf4' };
     const light = { background: '#fbfcfe', foreground: '#171c26' };
-    await adapter.mount(env.host, { terminalOptions: { theme: dark, fontSize: 12, scrollback: 99999 } });
+    await adapter.mount(env.host, { terminalOptions: { theme: dark, fontSize: 12 } });
     const term = env.terms[0];
-    assert.deepEqual(plain(term.opts.theme), dark);
-    assert.equal(term.opts.fontSize, 12);
-    assert.equal(term.opts.scrollback, 2000);
-
-    const themeUpdates = [];
-    const renderCalls = [];
-    let optThemeWrites = 0;
-    term.options = {
-      fontSize: 12,
-      get theme() { return dark; },
-      set theme(_v) { optThemeWrites += 1; },
-    };
-    term.viewportY = 3;
-    term.scrollbarOpacity = 0.5;
-    term.renderer.setTheme = (t) => themeUpdates.push(plain(t));
-    term.renderer.render = (wt, force, vy, t, op) => renderCalls.push({ wt, force, vy, t, op });
 
     assert.equal(adapter.setTheme(light), true);
-    assert.equal(optThemeWrites, 0, 'must not write term.options.theme (ghostty-web warns instead of repainting)');
-    assert.deepEqual(themeUpdates, [light]);
-    assert.deepEqual(renderCalls, [{ wt: term.wasmTerm, force: true, vy: 3, t: term, op: 0.5 }]);
+    assert.deepEqual(plain(term.options.theme), light);
     assert.equal(adapter.setTheme(null), false);
 
     assert.equal(adapter.setFontSize(12), false, 'unchanged fontSize must be a no-op');
@@ -708,94 +771,10 @@ test('mount forwards theme/fontSize while enforcing scrollback; setTheme redraws
     assert.equal(adapter.setFontSize(NaN), false, 'non-finite fontSize must be rejected');
     assert.equal(adapter.setFontSize(15), true);
     assert.equal(term.options.fontSize, 15);
-    adapter.dispose();
-    assert.equal(adapter.setTheme(dark), false);
-    assert.equal(adapter.setFontSize(12), false);
-  } finally {
-    env.cleanup();
-  }
-});
 
-// Bug it catches (#3744 E1): removing installThemeRemap or breaking remapCell leaves Ghostty's
-// baked default cell fg/bg un-remapped on theme switch, making terminal text unreadable on light mode.
-test('theme remap rewrites default cell fg/bg on dark-to-light switch and leaves explicit colors untouched', async () => {
-  const env = makeEnv();
-  try {
-    const adapter = env.makeAdapter();
-    const dark = { background: '#0b0e14', foreground: '#e6ebf4' };
-    const light = { background: '#fbfcfe', foreground: '#171c26' };
-    await adapter.mount(env.host, { terminalOptions: { theme: dark } });
-    const term = env.terms[0];
-    const defaultCell = { fg_r: 230, fg_g: 235, fg_b: 244, bg_r: 11, bg_g: 14, bg_b: 20 };
-    const explicitCell = { fg_r: 255, fg_g: 85, fg_b: 85, bg_r: 17, bg_g: 34, bg_b: 51 };
-    const cells = [defaultCell, explicitCell];
-    term.renderer.render = () => {
-      term.renderer.renderedBg.length = 0;
-      term.renderer.renderedText.length = 0;
-      for (let col = 0; col < cells.length; col++) term.renderer.renderCellBackground(cells[col], col, 0);
-      for (let col = 0; col < cells.length; col++) term.renderer.renderCellText(cells[col], col, 0);
-    };
-
-    assert.equal(adapter.setTheme(light), true);
-    const expectedLight = [
-      { cell: { fg_r: 23, fg_g: 28, fg_b: 38, bg_r: 251, bg_g: 252, bg_b: 254 }, col: 0, row: 0 },
-      { cell: explicitCell, col: 1, row: 0 },
-    ];
-    assert.deepEqual(term.renderer.renderedBg, expectedLight);
-    assert.deepEqual(term.renderer.renderedText, expectedLight);
-    assert.deepEqual(defaultCell, { fg_r: 230, fg_g: 235, fg_b: 244, bg_r: 11, bg_g: 14, bg_b: 20 }, 'source cell must not be mutated');
-
-    // Short hex and rgb() formats must remap identically to 6-digit hex.
-    assert.equal(adapter.setTheme({ background: '#fff', foreground: 'rgb(1, 2, 3)' }), true);
-    assert.deepEqual(term.renderer.renderedText[0].cell, { fg_r: 1, fg_g: 2, fg_b: 3, bg_r: 255, bg_g: 255, bg_b: 255 });
-
-    // Switching back to the mount theme restores the original baked colors.
-    assert.equal(adapter.setTheme(dark), true);
-    assert.deepEqual(term.renderer.renderedBg[0].cell, defaultCell);
-    assert.deepEqual(term.renderer.renderedText[0].cell, defaultCell);
-    adapter.dispose();
-  } finally {
-    env.cleanup();
-  }
-});
-
-// Bug it catches (#3744 E1): when mount theme omits background or sets foreground #000000,
-// ghostty-vt.wasm bakes 204,204,204 / 0,0,0 into cells; failing to fall back leaves them un-remapped.
-test('theme remap uses WASM default fg/bg when mount theme omits background or sets #000000 foreground', async () => {
-  const env = makeEnv();
-  try {
-    const adapter = env.makeAdapter();
-    await adapter.mount(env.host, { terminalOptions: { theme: { foreground: '#000000' } } });
-    const term = env.terms[0];
-    const wasmDefaultCell = { fg_r: 204, fg_g: 204, fg_b: 204, bg_r: 0, bg_g: 0, bg_b: 0 };
-    term.renderer.render = () => {
-      term.renderer.renderedBg.length = 0;
-      term.renderer.renderedText.length = 0;
-      term.renderer.renderCellBackground(wasmDefaultCell, 0, 2);
-      term.renderer.renderCellText(wasmDefaultCell, 0, 2);
-    };
-
-    assert.equal(adapter.setTheme({ background: '#fbfcfe', foreground: '#171c26' }), true);
-    const expected = [{ cell: { fg_r: 23, fg_g: 28, fg_b: 38, bg_r: 251, bg_g: 252, bg_b: 254 }, col: 0, row: 2 }];
-    assert.deepEqual(term.renderer.renderedBg, expected);
-    assert.deepEqual(term.renderer.renderedText, expected);
-    adapter.dispose();
-  } finally {
-    env.cleanup();
-  }
-});
-
-// Bug it catches (#3748): mount dropped terminalOptions.fontFamily, fitAdapter forwarded over-proposed cols
-// past .gcanvas inner content width (clipping rightmost 1-2 columns on mobile/high-DPR), and setFontSize/
-// remeasureFont did not refresh renderer font metrics before refitting.
-test('mount forwards fontFamily, fitAdapter clamps cols to inner content width, and setFontSize/remeasureFont refresh metrics', async () => {
-  const env = makeEnv();
-  try {
-    const adapter = env.makeAdapter();
-    const stack = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    await adapter.mount(env.host, { terminalOptions: { fontSize: 12, fontFamily: stack } });
-    const term = env.terms[0];
-    assert.equal(term.opts.fontFamily, stack);
+    assert.equal(adapter.remeasureFont(), true);
+    assert.equal(term._core._charSizeService.measureCalls, 1);
+    assert.equal(term._core._renderService.handleCharSizeChangedCalls, 1);
 
     let clientW = 0;
     let padLeft = '12px';
@@ -808,17 +787,6 @@ test('mount forwards fontFamily, fitAdapter clamps cols to inner content width, 
         return '';
       },
     });
-    const events = [];
-    term.options = { fontSize: 12 };
-    term.viewportY = 1;
-    term.scrollbarOpacity = 0.25;
-    term.renderer.fontSize = 12;
-    term.renderer.getMetrics = () => ({ width: 8, height: 16 });
-    term.renderer.setFontSize = (s) => { term.renderer.fontSize = s; events.push(`setFontSize:${s}`); };
-    term.renderer.remeasureFont = () => { events.push('remeasureFont'); };
-    term.renderer.resize = (c, r) => { events.push(`resize:${c}x${r}`); };
-    term.renderer.render = (_wt, force, vy, _t, op) => { events.push(`render:${force}:${vy}:${op}`); };
-
     // Hidden / unlaid-out container (clientWidth === 0) leaves proposed cols unchanged.
     env.fits[0].proposeDimensions = () => ({ cols: 48, rows: 24 });
     assert.deepEqual(plain(adapter.fit()), { cols: 48, rows: 24 });
@@ -842,26 +810,247 @@ test('mount forwards fontFamily, fitAdapter clamps cols to inner content width, 
     env.fits[0].proposeDimensions = () => ({ cols: 20, rows: 24 });
     assert.deepEqual(plain(adapter.fit()), { cols: 2, rows: 24 });
 
-    // setFontSize calls renderer.setFontSize + remeasureFont even without Ghostty's options Proxy.
-    events.length = 0;
-    assert.equal(adapter.setFontSize(15), true);
-    assert.deepEqual(events, ['setFontSize:15', 'remeasureFont']);
-
-    // remeasureFont uses handleFontChange when present, or falls back to renderer.resize + render.
-    events.length = 0;
-    assert.equal(adapter.remeasureFont(), true);
-    assert.deepEqual(events, ['remeasureFont', 'resize:2x24', 'render:true:1:0.25']);
-
-    events.length = 0;
-    term.handleFontChange = () => { events.push('handleFontChange'); };
-    assert.equal(adapter.remeasureFont(), true);
-    assert.deepEqual(events, ['remeasureFont', 'handleFontChange']);
-
-    delete term.renderer.remeasureFont;
-    assert.equal(adapter.remeasureFont(), false);
     adapter.dispose();
+    assert.equal(adapter.setTheme(dark), false);
+    assert.equal(adapter.setFontSize(12), false);
     assert.equal(adapter.remeasureFont(), false);
   } finally {
     env.cleanup();
+  }
+});
+
+// Bug it catches (#3754, E1, E3; #3753): vendored xterm.js UMD scripts fail to mount through CT_TERM,
+// drop onTitleChange on Uint8Array writes, misroute async DECRQM/OSC 11 replies to onUserInput instead of
+// onTermReply, break bracketed paste encoding and input routing, default cursorBlink off, or rewrite
+// explicit truecolor cell RGB values on setTheme() like the removed remapCell() helper.
+test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate async replies from input, and bracket pastes', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const rafs = new Map();
+  let nextRaf = 1;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = (cb) => { const id = nextRaf++; rafs.set(id, cb); return id; };
+  window.cancelAnimationFrame = (id) => { rafs.delete(id); };
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(SRC);
+    let mountedTerm = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(options) {
+        super(options);
+        mountedTerm = this;
+      }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, Terminal: SpyTerminal });
+    const titles = [];
+    const inputs = [];
+    const replies = [];
+    adapter.onTitleChange((t) => titles.push(t));
+    adapter.onUserInput((d) => inputs.push(d));
+    adapter.onTermReply((d) => replies.push(d));
+    const dims = await adapter.mount(window.document.getElementById('host'), {
+      cols: 80,
+      rows: 24,
+      terminalOptions: { theme: { background: '#0b0e14', foreground: '#e6ebf4' } },
+    });
+    assert.deepEqual(plain(dims), { cols: 80, rows: 24 });
+    assert.ok(window.document.querySelector('#host .xterm'), 'xterm root element must mount');
+    assert.equal(mountedTerm.options.cursorBlink, true, 'real xterm.js must mount with cursorBlink enabled by default');
+
+    const enc = new TextEncoder();
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]2;xterm-title-ok\x07`), resolve);
+    });
+    assert.deepEqual(titles, ['xterm-title-ok']);
+
+    // DECRQM and OSC 11 queries run inside xterm's async setTimeout write buffer, so inWrite is false
+    // when xterm emits the replies; they must still route to onTermReply and never onUserInput.
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}[?2004$p${ESC}]11;?\x07`), resolve);
+    });
+    assert.equal(replies.length, 2, 'DECRQM and OSC 11 replies must both route to onTermReply');
+    assert.match(replies[0], /^\u001b\[\?2004;[0-4]\$y$/);
+    assert.match(replies[1], /^\u001b\]11;rgb:[0-9a-f]+\/[0-9a-f]+\/[0-9a-f]+\u001b\\$/i);
+    assert.deepEqual(inputs, [], 'async terminal replies must never leak into onUserInput');
+
+    // Enable bracketed paste mode and verify paste wraps text, normalizes LF to CR, and stays on onUserInput.
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}[?2004h`), resolve);
+    });
+    assert.equal(adapter.paste('line1\nline2'), true);
+    assert.equal(adapter.paste(`${ESC}[?1;2c`), true);
+    assert.deepEqual(inputs, [
+      `${ESC}[200~line1\rline2${ESC}[201~`,
+      `${ESC}[200~${ESC}[?1;2c${ESC}[201~`,
+    ]);
+    assert.equal(replies.length, 2, 'pasted text (including reply-like sequences) must never route to onTermReply');
+
+    // Explicit 24-bit RGB cells matching the initial theme's fg/bg must not be rewritten on setTheme().
+    await new Promise((resolve) => {
+      adapter.write(
+        enc.encode(`${ESC}[H${ESC}[38;2;230;235;244;48;2;11;14;20mX${ESC}[38;2;11;14;20;48;2;230;235;244mY${ESC}[0m`),
+        resolve,
+      );
+    });
+    const light = { background: '#fbfcfe', foreground: '#171c26' };
+    assert.equal(adapter.setTheme(light), true);
+    assert.deepEqual(plain(mountedTerm.options.theme), light);
+    const line = mountedTerm.buffer.active.getLine(0);
+    const cellX = line.getCell(0);
+    const cellY = line.getCell(1);
+    assert.equal(cellX.getChars(), 'X');
+    assert.equal(cellX.isFgRGB(), true);
+    assert.equal(cellX.getFgColor(), 0xe6ebf4);
+    assert.equal(cellX.isBgRGB(), true);
+    assert.equal(cellX.getBgColor(), 0x0b0e14);
+    assert.equal(cellY.getChars(), 'Y');
+    assert.equal(cellY.isFgRGB(), true);
+    assert.equal(cellY.getFgColor(), 0x0b0e14);
+    assert.equal(cellY.isBgRGB(), true);
+    assert.equal(cellY.getBgColor(), 0xe6ebf4);
+
+    adapter.dispose();
+    assert.equal(rafs.size, 0, 'dispose must leave no pending requestAnimationFrame callbacks');
+  } finally {
+    window.close();
+  }
+});
+
+// Bug it catches (follow-up to #3754): real vendored FitAddon reads .gcanvas border-box height and
+// subtracts only .xterm's zero padding, so fitAdapter proposed 35 rows for a 600px container with 8px
+// desktop padding (10px on phones) and 17px cells, clipping the bottom row past the clip edge.
+test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on desktop and phone viewports', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host" class="gcanvas"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(SRC);
+
+    const host = window.document.getElementById('host');
+    let clientW = 800;
+    let clientH = 600;
+    let padTop = 8;
+    let padBottom = 8;
+    let padLeft = 10;
+    let padRight = 10;
+    Object.defineProperty(host, 'clientWidth', { configurable: true, get: () => clientW });
+    Object.defineProperty(host, 'clientHeight', { configurable: true, get: () => clientH });
+    window.getComputedStyle = (el) => ({
+      getPropertyValue(name) {
+        if (el === host) {
+          if (name === 'width') return `${clientW}px`;
+          if (name === 'height') return `${clientH}px`;
+          if (name === 'padding-top') return `${padTop}px`;
+          if (name === 'padding-bottom') return `${padBottom}px`;
+          if (name === 'padding-left') return `${padLeft}px`;
+          if (name === 'padding-right') return `${padRight}px`;
+          return '';
+        }
+        if (name.startsWith('padding-')) return '0px';
+        return '';
+      },
+    });
+
+    const RealFitAddon = window.FitAddon.FitAddon;
+    let mountedTerm = null;
+    let lastProposed = null;
+    class SpyFitAddon extends RealFitAddon {
+      activate(term) {
+        mountedTerm = term;
+        super.activate(term);
+      }
+      proposeDimensions() {
+        lastProposed = super.proposeDimensions();
+        return lastProposed;
+      }
+    }
+
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, FitAddon: SpyFitAddon });
+    await adapter.mount(host, {
+      cols: 80,
+      rows: 24,
+      terminalOptions: { theme: { background: '#fbfcfe', foreground: '#171c26' } },
+    });
+    const dimsObj = mountedTerm._core._renderService.dimensions;
+    const origCss = dimsObj.css;
+    Object.defineProperty(dimsObj, 'css', {
+      configurable: true,
+      get: () => ({ ...origCss, cell: { width: 8, height: 17 } }),
+      set() {},
+    });
+
+    // Issue proof input: desktop .gcanvas border-box height 600px, padding 8px 10px, cell 8x17.
+    const desktopDims = plain(adapter.fit());
+    assert.equal(lastProposed.rows, 35, 'vendored FitAddon proposes floor(600/17)=35 from border-box height');
+    assert.equal(desktopDims.rows, 34);
+    assert.ok(padTop + desktopDims.rows * 17 <= clientH - padBottom, 'desktop rows must stay inside padding');
+
+    // Phone padding (10px 12px) at 597px height: addon proposes 35, desktop fits 34, phone fits 33.
+    clientH = 597;
+    assert.equal(plain(adapter.fit()).rows, 34);
+    padTop = 10;
+    padBottom = 10;
+    padLeft = 12;
+    padRight = 12;
+    const phoneDims = plain(adapter.fit());
+    assert.equal(lastProposed.rows, 35);
+    assert.equal(phoneDims.rows, 33);
+    assert.ok(padTop + phoneDims.rows * 17 <= clientH - padBottom, 'phone rows must stay inside padding');
+
+    // Unlaid-out container (clientHeight === 0) leaves proposed rows unchanged.
+    const origPropose = SpyFitAddon.prototype.proposeDimensions;
+    clientH = 0;
+    SpyFitAddon.prototype.proposeDimensions = function () { return { cols: 40, rows: 24 }; };
+    try {
+      assert.deepEqual(plain(adapter.fit()), { cols: 40, rows: 24 });
+    } finally {
+      SpyFitAddon.prototype.proposeDimensions = origPropose;
+    }
+
+    // Tiny laid-out container (34px tall with 10px top/bottom padding -> 14px inner < 17px cell)
+    // causes FitAddon to propose 2 rows, which clamps to MIN_ROWS (1).
+    clientH = 34;
+    const tinyDims = plain(adapter.fit());
+    assert.equal(lastProposed.rows, 2);
+    assert.equal(tinyDims.rows, 1);
+
+    // Negative inner height (clientHeight smaller than vertical padding) also clamps to MIN_ROWS (1).
+    clientH = 10;
+    SpyFitAddon.prototype.proposeDimensions = function () { return { cols: 40, rows: 5 }; };
+    try {
+      assert.equal(plain(adapter.fit()).rows, 1);
+    } finally {
+      SpyFitAddon.prototype.proposeDimensions = origPropose;
+    }
+
+    // Already-fitting proposed rows are not shrunk further.
+    clientH = 600;
+    padTop = 8;
+    padBottom = 8;
+    padLeft = 10;
+    padRight = 10;
+    SpyFitAddon.prototype.proposeDimensions = function () { return { cols: 40, rows: 20 }; };
+    try {
+      assert.deepEqual(plain(adapter.fit()), { cols: 40, rows: 20 });
+    } finally {
+      SpyFitAddon.prototype.proposeDimensions = origPropose;
+    }
+
+    adapter.dispose();
+  } finally {
+    window.close();
   }
 });

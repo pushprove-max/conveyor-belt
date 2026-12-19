@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { cssAt, full, next, tick, cases, panel, iso, settle, deliver, TA } from './dashboard-view.helpers.mjs';
-import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, two, showAt, coreOf, key, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -64,18 +64,28 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
   $(wOn, '#nav-terminal').click();
   assert.equal($(wOn, '#term-view').hidden, false);
   assert.equal($(wOn, '#term-frame'), frame, 'returning to Terminal reuses the same iframe');
+  assert.equal(wOn.document.activeElement, frame, 'user tab switch to Terminal focuses #term-frame');
+
+  // Focus escape postMessage from the embedded iframe returns focus to #nav-terminal.
+  wOn.dispatchEvent(new wOn.MessageEvent('message', {
+    origin: wOn.location.origin,
+    source: frame.contentWindow,
+    data: { type: 'conveyor-term-focus-escape' },
+  }));
+  assert.equal(wOn.document.activeElement, $(wOn, '#nav-terminal'), 'focus-escape message focuses #nav-terminal');
 
   // Bug it catches (E5): returning to the Board tab never re-read /api/terms, so the badge stayed at 2.
+  assert.equal($(wOn, '#btn-mobile-menu').hidden, false);
   $(wOn, '#btn-mobile-menu').click();
-  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').hidden, false);
-  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (2)');
+  assert.equal($(wOn, '#menu-pop [data-act="menu-terminal"]').hidden, false);
+  assert.equal($(wOn, '#menu-pop [data-act="menu-terminal"]').textContent, 'Terminal (2)');
   wOn.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: true, sessions: [{ id: 'ct-1' }] }) };
   wOn.dispatchEvent(new wOn.Event('focus'));
   await settle();
   await settle();
   assert.equal($(wOn, '#nav-terminal .nav-badge').textContent, '1');
   assert.equal($(wOn, '#nav-terminal').getAttribute('aria-label'), 'Terminal: 1 running');
-  assert.equal($(wOn, '#menu-pop a[href="/terminal"]').textContent, 'Terminal (1)');
+  assert.equal($(wOn, '#menu-pop [data-act="menu-terminal"]').textContent, 'Terminal (1)');
 });
 
 // Bug it catches (#3735): explicit mode=off failed to hide Terminal or left ?tab=terminal active instead of Live Floor,
@@ -101,25 +111,32 @@ test('Terminal hides and falls back to Live Floor when mode is off, and explicit
   assert.ok($(wExplicit, '#term-frame'), 'iframe created on first click');
 });
 
-// Bug it catches (E6): Menu lacked a Terminal entry or showed it while mode was off.
-test('Terminal link appears in narrow Menu when enabled and stays hidden when mode is off', async () => {
+// Bug it catches (#3766): narrow Menu linked target="_blank" to /terminal instead of switching to the in-Board
+// Terminal tab via go('terminal'), or showed the entry when mode was off.
+test('Terminal button in narrow Menu switches to in-Board Terminal tab and hides when mode is off', async () => {
   const wOff = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
   await settle();
   await settle();
   $(wOff, '#btn-mobile-menu').click();
-  assert.equal($(wOff, '#menu-pop a[href="/terminal"]').hidden, true);
+  assert.equal($(wOff, '#menu-pop [data-act="menu-terminal"]').hidden, true);
 
-  const wOn = v2({ width: 1380, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  const wOn = v2({ width: 1380, query: '?tab=overview', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
   wOn.document.head.appendChild(wOn.document.createElement('style')).textContent = cssAt(1380);
   await settle();
   await settle();
   assert.equal($(wOn, '#nav-terminal').hidden, false);
+  assert.equal(wOn.document.documentElement.dataset.ctDest, 'live');
   $(wOn, '#btn-mobile-menu').click();
-  const link = $(wOn, '#menu-pop a[href="/terminal"]');
-  assert.equal(link.hidden, false);
-  assert.equal(link.textContent, 'Terminal (2)');
-  assert.equal(link.target, '_blank');
-  assert.equal(link.rel, 'noopener');
+  const btn = $(wOn, '#menu-pop [data-act="menu-terminal"]');
+  assert.equal(btn.tagName, 'BUTTON');
+  assert.equal(btn.hidden, false);
+  assert.equal(btn.textContent, 'Terminal (2)');
+  assert.equal($(wOn, '#menu-pop a[href="/terminal"]'), null);
+  btn.click();
+  assert.equal($(wOn, '#menu-pop').hidden, true);
+  assert.equal(wOn.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal($(wOn, '#term-view').hidden, false);
+  assert.ok($(wOn, '#term-frame'));
 });
 
 // Bug it catches (#3711, #3712): Lanes panel showed Open in Terminal while terminals were off, on absent Fast or
@@ -308,4 +325,255 @@ test('returning from Diff Scan to File Explorer after a Date preference change h
   assert.equal(p.querySelector('.tests-patterns'), null, 'File Explorer shows Commit patterns after Date change on Diff Scan');
   assert.equal(p.querySelector('.tests-suite'), null, 'File Explorer shows Suite speed after Date change on Diff Scan');
   assert.ok(p.querySelector('.tests-table'), 'File Explorer still shows the table');
+});
+
+// Bug it catches (#3766): ?tab=terminal mounted #term-frame when /api/terms failed, and go('terminal') did not guard termState.on.
+test('?tab=terminal and go(terminal) do not mount #term-frame when /api/terms fails', async () => {
+  const w = v2({ width: 1381, query: '?tab=terminal', before: 'window.termsReply = { ok: false, status: 500, json: async () => null };' });
+  assert.equal($(w, '#term-frame'), null, 'iframe not mounted while /api/terms is pending');
+  assert.equal($(w, '#kpi-strip').hidden, true, 'no Live Floor flash while waiting for /api/terms');
+  assert.equal($(w, '#workspace').hidden, true);
+  await settle();
+  await settle();
+  assert.equal($(w, '#term-frame'), null, 'iframe not mounted after /api/terms fails');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live', 'falls back to Live Floor on failure');
+  assert.equal($(w, '#workspace').hidden, false);
+  assert.equal($(w, '#nav-terminal').hidden, true);
+  $(w, '#nav-terminal').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live', 'clicking disabled Terminal stays on Live Floor');
+  assert.equal($(w, '#term-frame'), null);
+});
+
+// Bug it catches (#3766): ?rule=, ?group=, and ?list= URLs jumped to Terminal when /api/terms resolved.
+// dashboard-logic.ct2-shell.test.mjs tests all excluded queries; this case checks the shell wiring once.
+const ON_REPLY = 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };';
+test('?rule=dayusd stays on Live Floor without mounting Terminal', async () => {
+  const w = v2({ width: 1381, query: '?rule=dayusd', before: ON_REPLY });
+  await settle();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live', '?rule=dayusd stays on Live Floor');
+  assert.equal($(w, '#term-frame'), null, '?rule=dayusd does not mount Terminal iframe');
+});
+
+// Bug it catches (#3766): bare URL flashed Live Floor or let /api/terms hijack navigation done via setTab/params before resolve.
+for (const [label, move] of [['setTab', (c) => c.setTab('rules')], ['params', (c) => c.params({ view: 'push' })]]) {
+  test(`${label} before /api/terms resolves clears autoOpenTerm without a Live Floor flash`, async () => {
+    const w = v2({ width: 1381, before: 'window.termsReply = new Promise((r) => { window.resolveTerms = r; });' });
+    assert.equal($(w, '#kpi-strip').hidden, true, 'bare URL hides #kpi-strip before /api/terms resolves');
+    assert.equal($(w, '#workspace').hidden, true, 'bare URL hides #workspace before /api/terms resolves');
+    move(coreOf(w));
+    assert.equal($(w, '#workspace').hidden, false, 'navigation reveals chosen view immediately');
+    const expectedDest = w.document.documentElement.dataset.ctDest;
+    w.resolveTerms({ ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: false }) });
+    await settle();
+    await settle();
+    assert.equal(w.document.documentElement.dataset.ctDest, expectedDest, 'late /api/terms does not hijack navigation');
+    assert.equal($(w, '#term-frame'), null);
+  });
+}
+
+// Bug it catches (#3766): command palette listed Terminal when termState.on was false.
+test('command palette hides Terminal when terminals are off', async () => {
+  const wOff = v2({ width: 1381, query: '?tab=overview', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };' });
+  await settle();
+  await settle();
+  key(wOff, 'k', wOff.document.body, { ctrlKey: true });
+  const inOff = $(wOff, '#cmdk-in');
+  inOff.value = 'Terminal';
+  inOff.dispatchEvent(new wOff.Event('input', { bubbles: true }));
+  assert.equal(wOff.document.querySelectorAll('#cmdk-list .cmdk-item').length, 0, 'Terminal hidden in palette when off');
+});
+
+// Bug it catches (#3766): hiding Terminal in the palette when off must still show it when terminals are enabled.
+test('command palette shows Terminal when terminals are enabled', async () => {
+  const wOn = v2({ width: 1381, query: '?tab=overview', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };' });
+  await settle();
+  await settle();
+  key(wOn, 'k', wOn.document.body, { ctrlKey: true });
+  const inOn = $(wOn, '#cmdk-in');
+  inOn.value = 'Terminal';
+  inOn.dispatchEvent(new wOn.Event('input', { bubbles: true }));
+  const labels = Array.from(wOn.document.querySelectorAll('#cmdk-list .cmdk-item'), (b) => b.textContent);
+  assert.ok(labels.some((t) => t.startsWith('Terminal')), `Terminal shown in palette when on: ${labels}`);
+});
+
+// Bug it catches (#3766): capture-phase onKey intercepted 1-9 and n while #term-frame held focus.
+test('onKey ignores shortcuts while #term-frame holds focus on Terminal and works after focus escapes', async () => {
+  const w = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };' });
+  await settle();
+  await settle();
+  const frame = $(w, '#term-frame');
+  assert.ok(frame);
+  frame.focus();
+  assert.equal(w.document.activeElement, frame);
+  key(w, '2', frame);
+  key(w, 'n', w.document.body);
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal', '1-9 ignored while iframe focused');
+  assert.equal($(w, '#action-dock').hidden, false, 'n ignored while iframe focused');
+
+  w.dispatchEvent(new w.MessageEvent('message', {
+    origin: w.location.origin,
+    source: frame.contentWindow,
+    data: { type: 'conveyor-term-focus-escape' },
+  }));
+  assert.equal(w.document.activeElement, $(w, '#nav-terminal'));
+  key(w, '2', $(w, '#nav-terminal'));
+  assert.equal(w.document.documentElement.dataset.ctDest, 'queue', 'shortcuts work after focus leaves iframe');
+});
+
+// Bug it catches (#3766): drawTerminal(null) left stale badge and termState.on on /api/terms failure, and
+// badge count never refreshed periodically while visible on the Board (or spammed before 30 s / while hidden).
+test('drawTerminal(null) clears stale badge and periodic /api/terms refresh runs at most every 30 s while visible', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  await settle();
+  await settle();
+  let calls = 0;
+  const realFetch = w.fetch;
+  w.fetch = (url, opt) => { if (url === '/api/terms') calls += 1; return realFetch(url, opt); };
+  assert.equal($(w, '#nav-terminal .nav-badge').textContent, '2');
+
+  tick(w, 29000);
+  await settle();
+  assert.equal(calls, 0, 'no refresh before 30 s');
+
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => true });
+  tick(w, 1000);
+  await settle();
+  assert.equal(calls, 0, 'no refresh while document is hidden');
+
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: true, sessions: [{ id: 'ct-1' }] }) };
+  tick(w, 1000);
+  await settle();
+  await settle();
+  assert.equal(calls, 1, 'refreshes once at >= 30 s while visible');
+  assert.equal($(w, '#nav-terminal .nav-badge').textContent, '1');
+
+  tick(w, 1000);
+  assert.equal(calls, 1, 'does not refresh again within 30 s');
+
+  w.termsReply = { ok: false, status: 500, json: async () => null };
+  tick(w, 29000);
+  await settle();
+  await settle();
+  assert.equal(calls, 2);
+  assert.equal($(w, '#nav-terminal .nav-badge').hidden, true, 'stale badge cleared on /api/terms failure');
+  assert.equal($(w, '#nav-terminal').hidden, true, 'Terminal tab hidden when /api/terms fails');
+});
+
+// Bug it catches (#3766 E1/E5): a single failed /api/terms refresh (e.g. 502 tmux-failed) after opening Terminal
+// moved the user off Terminal or hid the tab after switching to another tab with #term-frame still mounted.
+test('failed /api/terms refresh after opening Terminal clears the stale badge and keeps Terminal accessible', async () => {
+  const w = v2({ width: 1381, before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
+  await settle();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  const frame = $(w, '#term-frame');
+  assert.ok(frame);
+  assert.equal($(w, '#nav-terminal .nav-badge').textContent, '2');
+
+  w.termsReply = { ok: false, status: 502, json: async () => null };
+  tick(w, 30000);
+  await settle();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal', 'stays in Terminal on transient failure');
+  assert.equal($(w, '#term-view').hidden, false, 'Terminal view stays visible');
+  assert.equal($(w, '#term-frame'), frame, 'existing Terminal iframe stays mounted');
+  assert.equal($(w, '#nav-terminal').hidden, false, 'Terminal tab stays visible while working in it');
+  assert.equal($(w, '#nav-terminal .nav-badge').hidden, true, 'stale badge cleared on failed refresh');
+
+  $(w, '#nav-queue').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'queue');
+  tick(w, 30000);
+  await settle();
+  await settle();
+  assert.equal($(w, '#nav-terminal').hidden, false, 'Terminal tab stays visible on another tab while frame is mounted');
+  assert.equal($(w, '#term-frame'), frame, 'existing Terminal iframe stays mounted on transient failure');
+  assert.equal($(w, '#nav-terminal .nav-badge').hidden, true, 'stale badge stays cleared');
+  $(w, '#nav-terminal').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal', 'user can return to mounted Terminal after transient failure');
+  assert.equal($(w, '#term-frame'), frame);
+
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'off', enrolled: false, unlocked: false }) };
+  tick(w, 30000);
+  await settle();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live', 'explicit mode=off still moves to Live Floor');
+  assert.equal($(w, '#term-frame'), null, 'explicit mode=off removes Terminal iframe');
+  assert.equal($(w, '#nav-terminal').hidden, true, 'explicit mode=off hides Terminal tab');
+});
+
+// Bug it catches (#3766): ensureTermFrame hardcoded /terminal without forwarding allowlisted queries, and Open in
+// Terminal always opened a new browser tab instead of routing plain clicks into #term-frame via src/postMessage.
+test('ensureTermFrame forwards allowlisted queries and Open in Terminal routes plain clicks in-Board', async () => {
+  const wUrl = v2({
+    width: 1381,
+    query: '?tab=terminal&open=foreman&repo=api&session=s-2&extra=drop',
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [] }) };',
+  });
+  await settle();
+  await settle();
+  const initialFrame = $(wUrl, '#term-frame');
+  assert.ok(initialFrame);
+  assert.equal(initialFrame.getAttribute('src'), '/terminal?open=foreman&repo=api&session=s-2');
+
+  const data = full();
+  data.panels.lanes = {
+    rev: 'l1',
+    data: {
+      records: [{
+        repo: 'api',
+        fast: { present: true, branch: 'fast-lane', ahead: 1, dirty: 0, landing: { state: 'none' } },
+        research: { present: true, branch: 'research', ahead: 0, dirty: 0, run: null },
+      }],
+    },
+  };
+  const w = v2({
+    query: '?tab=overview&view=lanes',
+    open: ['lanes'],
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [] }) };',
+  });
+  deliver(w, data);
+  await settle();
+  await settle();
+  const fastLink = panel(w, 'lanes').querySelector('a[data-act="open-fast-lane"]');
+  const researchLink = panel(w, 'lanes').querySelector('a[data-act="open-research-lane"]');
+  assert.ok(fastLink && researchLink);
+
+  const shiftEv = new w.MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true });
+  fastLink.dispatchEvent(shiftEv);
+  assert.equal(shiftEv.defaultPrevented, false, 'Shift-click keeps native new-tab navigation');
+  assert.equal($(w, '#term-frame'), null);
+
+  const midEv = new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 1 });
+  fastLink.dispatchEvent(midEv);
+  assert.equal(midEv.defaultPrevented, false, 'middle-click keeps native new-tab navigation');
+  assert.equal($(w, '#term-frame'), null);
+
+  // First plain click mounts #term-frame with allowlisted src.
+  const firstClick = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+  fastLink.dispatchEvent(firstClick);
+  assert.equal(firstClick.defaultPrevented, true);
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  const frame = $(w, '#term-frame');
+  assert.ok(frame);
+  assert.equal(frame.getAttribute('src'), '/terminal?open=lane-fast&repo=api');
+
+  // Second plain click reuses #term-frame and posts conveyor-term-open without reloading src.
+  const posted = [];
+  Object.defineProperty(frame, 'contentWindow', {
+    configurable: true,
+    value: { postMessage: (msg, origin) => posted.push({ msg, origin }) },
+  });
+  $(w, '#nav-live').click();
+  const secondClick = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+  researchLink.dispatchEvent(secondClick);
+  assert.equal(secondClick.defaultPrevented, true);
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal($(w, '#term-frame'), frame, 'reuses mounted iframe without replacing it');
+  assert.equal(frame.getAttribute('src'), '/terminal?open=lane-fast&repo=api', 'does not reload iframe src');
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{
+    msg: { type: 'conveyor-term-open', open: 'lane-research', repo: 'api' },
+    origin: w.location.origin,
+  }]);
 });

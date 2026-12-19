@@ -627,9 +627,12 @@ UNIT
   return $ck
 }
 # Validates each package in BOARD_PKGS imports cleanly from the Board's virtualenv after filling from <req>.
+# Skips wsproto and h11 when terminal mode is off (matching doctor()).
 boardpkgs_ok() { # [requirements.txt]
-  local req=${1:-$BOARD_REQ} p
+  local req=${1:-$BOARD_REQ} p tmode='' tf=''
+  { declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && tf=$(termpolicy 2>/dev/null) && tmode=$(termmode "$tf" 2>/dev/null) || tmode=''
   for p in $BOARD_PKGS; do
+    if [ "$tmode" = off ] && { [ "$p" = wsproto ] || [ "$p" = h11 ]; }; then continue; fi
     "$BOARD_VENV/bin/python3" -c "import $p" 2>/dev/null \
       || { echo "conveyor: the Board's virtualenv $BOARD_VENV lacks $p after filling from $req" >&2; return 1; }
   done
@@ -649,23 +652,37 @@ boardvenv_sync() { # <requirements.txt> [force]
   boardpkgs_ok "$req" || return 1
 }
 # Ensures the conveyor-term user service is installed and up to date when terminal mode is not off and tmux passes
-# probe. Warns without failing when tmux 3.2+ is missing or service install fails, so Board restarts and setup finish.
+# probe and -D checks. Warns without failing on malformed policy, missing jq, incompatible tmux, or install failure,
+# so Board restarts and setup finish.
 termservice_ensure() { # <scripts-dir>
-  local scripts=${1:-} svc mode rc=0 f out
+  local scripts=${1:-} svc mode rc=0 f out bin='' line qsvc
   [ -n "$scripts" ] && svc=$scripts/dashboard_term_service.sh
   [ -n "${svc:-}" ] && [ -f "$svc" ] || return 0
   declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh" || return 0
   f=$(termpolicy) || return 0
   mode=$(termmode "$f") || rc=$?
-  if [ "$rc" != 0 ] || [ "$mode" = off ]; then
+  if [ "$rc" = 2 ]; then
+    echo "warning: conveyor-term was not installed because terminal policy file $f could not be checked without jq; fix: install jq and run /conveyor-belt:setup" >&2
+    return 0
+  elif [ "$rc" != 0 ]; then
+    echo "warning: conveyor-term was not installed because terminal policy file $f is invalid${mode:+ ($mode)}; fix: run conveyor.sh doctor to see the rewrite command" >&2
     return 0
   fi
+  [ "$mode" != off ] || return 0
   if ! out=$(bash "$svc" probe 2>&1); then
     echo "warning: conveyor-term was not installed because tmux 3.2 or newer is missing or incompatible${out:+ (${out//$'\n'/; })}; fix: run /conveyor-belt:setup, or install tmux (brew install tmux, or sudo apt install tmux)" >&2
     return 0
   fi
+  while IFS= read -r line; do
+    case $line in tmux=?*) bin=${line#tmux=}; break ;; esac
+  done <<<"$out"
+  if ! out=$(termfgprobe "$bin" 2>&1); then
+    echo "warning: conveyor-term was not installed because tmux does not support -D${out:+ (${out//$'\n'/; })}; fix: install tmux 3.2 or newer (brew install tmux, or sudo apt install tmux)" >&2
+    return 0
+  fi
   if ! out=$(bash "$svc" install </dev/null 2>&1); then
-    echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $svc install" >&2
+    printf -v qsvc '%q' "$svc"
+    echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $qsvc install" >&2
     return 0
   fi
   echo "conveyor: ensured the conveyor-term service from $svc"
@@ -837,6 +854,7 @@ boardold() {
 # its service; it says what to run once the run ends.
 boardrenew() {
   local old pid c p r
+  BOARD_RENEWED=0
   old=$(boardold) && [ -n "$old" ] || return 0
   IFS=$'\t' read -r _ c p <<<"$old"
   if r=$(relanywhere); then
@@ -845,6 +863,8 @@ boardrenew() {
   elif [ $? = 2 ]; then echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a restart could end a release run of a project of $HOST, whose records do not read: correct them, then run conveyor.sh board in $MAIN to start it on $p" >&2; return 0; fi
   echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
   CALLED=$MAIN board </dev/null || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
+  # shellcheck disable=SC2034 # BOARD_RENEWED is read by setup() in lib/setup.sh
+  BOARD_RENEWED=1
   while IFS=$'\t' read -r pid c _; do
     kill "$pid" 2>/dev/null && echo "conveyor: stopped the Board loop on Conveyor commit $c (pid $pid), which no service runs"
   done < <(boardold)

@@ -913,7 +913,7 @@ def _pipe_text(chunk):
 def run_script(args, timeout, env=None, stdin=None):
     """subprocess.run for this server's scripts, in a process group of their own: a timeout kills the whole group, so
     no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none."""
-    with (sp := globals()['subprocess']).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, start_new_session=True, env=env) as p:
+    with (sp := globals()['subprocess']).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding='utf-8', errors='replace', start_new_session=True, env=env) as p:
         try:
             out, err = p.communicate(stdin, timeout=timeout)
         except sp.TimeoutExpired as e:

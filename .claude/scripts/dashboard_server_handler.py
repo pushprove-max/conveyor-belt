@@ -28,6 +28,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
     extensions_map: ClassVar[dict[str, str]] = {
         **globals()['http'].server.SimpleHTTPRequestHandler.extensions_map,
         '.js': 'text/javascript',
+        '.mjs': 'text/javascript',
         '.wasm': 'application/wasm',
     }
     # A browser keeps its connection for the page's next file, so the first load is not a TLS handshake a file. Every
@@ -286,7 +287,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
         for name, device in dropped:
             g['audit'](name, 'logout', name, device=device)
-        self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
+        self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0), g['cookie']('pp_term', '', 0)])
 
     def json_reply(self, code, data, headers=None):
         Handler.send_json(self, code, globals()['json'].dumps(data, separators=(',', ':')).encode(), headers)
@@ -333,13 +334,17 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                                         'current': name == user and i == here}
                                        for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
         if path == '/me':
+            g = globals()
+            headers = {'Cache-Control': 'no-store'}
             try:  # the host main /control steers, so a test can see the running server's is its own before a POST
-                headers = {'X-Conveyor-Main': conveyor_host()[2]}
+                headers['X-Conveyor-Main'] = g['conveyor_host']()[2]
             except ValueError:
-                headers = {}
+                pass
             me = {'user': LOCAL, 'role': 'admin', 'local': True} if user == LOCAL else shown(user, users[user])
             return self.json_reply(200, me, headers)
-        self.json_reply(200, {'me': user, 'users': [shown(n, users[n]) for n in sorted(users)], NO_LOGIN_HERE: no_login_here(store)})
+        g = globals()
+        self.json_reply(200, {'me': user, 'users': [shown(n, users[n]) for n in sorted(users)], g['NO_LOGIN_HERE']: g['no_login_here'](store)},
+                        {'Cache-Control': 'no-store'})
 
     def users_post(self, path):
         """POST /me {action: password, old, new | mfa-setup | mfa-on, code | mfa-off | revoke, device}: a user's own
@@ -814,30 +819,31 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             self.close_connection = True
 
     def do_POST(self):
-        if self.path == '/login':
+        path = globals()['urllib'].parse.urlsplit(self.path).path
+        if path == '/login':
             return self.login()
-        if self.path == '/logout':
+        if path == '/logout':
             return self.logout()
-        if self.path == '/setup':
+        if path == '/setup':
             return self.setup_password()
-        if self.path == '/restart':
+        if path == '/restart':
             return self.restart_collector()
-        if self.path == '/control':
+        if path == '/control':
             return self.control()
-        if self.path == '/machine':
+        if path == '/machine':
             return self.control(machine=True)
-        if self.path in ('/me', '/users'):
-            return self.users_post(self.path)
-        if self.path == '/time':
+        if path in ('/me', '/users'):
+            return self.users_post(path)
+        if path == '/time':
             return self.set_time()
-        if self.path == '/open-at-start':
+        if path == '/open-at-start':
             return self.set_open_at_start()
-        if self.path == '/release-notes':
+        if path == '/release-notes':
             return self.save_release_notes()
-        if self.path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
-            return self.plugin_note(self.path[len('/plugin-'):])
-        if self.path != '/answer' or not self.own_page():
-            return self.send_error(403) if self.path == '/answer' else super().do_POST()  # Terms', then Plans' routes, else 403
+        if path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
+            return self.plugin_note(path[len('/plugin-'):])
+        if path != '/answer' or not self.own_page():
+            return self.send_error(403) if path == '/answer' else super().do_POST()  # Terms', then Plans' routes, else 403
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to answer')

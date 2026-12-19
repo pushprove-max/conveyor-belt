@@ -10,8 +10,8 @@
 // popovers, Preferences and Keys take the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS).
 (() => {
   'use strict';
-  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP;  // TOP: parts/ct-top.js, the top row's figures
-  if (!CT || !OV || !TOP || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
+  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM;  // TOP: parts/ct-top.js, the top row's figures
+  if (!CT || !OV || !TOP || !CT_TERM || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawTabs and tick, which the shell's wrap.
   let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null,
@@ -58,24 +58,9 @@
     document.documentElement.dataset.ctSub = cur.sub || '';
     return { tab, ids, on };
   }
-  function ensureTermFrame() {
-    const host = byId('term-view');
-    if (!host || byId('term-frame')) return;
-    const frame = document.createElement('iframe');
-    frame.id = 'term-frame'; frame.className = 'term-frame'; frame.title = 'Conveyor Terminal';
-    frame.src = '/terminal';
-    host.append(frame);
-  }
-  function syncTermView() {
-    const isTerm = cur.dest === 'terminal';
-    if (isTerm) ensureTermFrame();
-    app.setHidden(byId('term-view'), !isTerm);
-    app.setHidden(byId('kpi-strip'), isTerm);
-    app.setHidden(byId('workspace'), isTerm);
-  }
-  function apply() {
+  function apply(openParams) {
     const { tab, ids, on } = markView();
-    syncTermView();
+    term.syncTermView(openParams);
     app.pruneStale(null);
     if (cur.sub) last[cur.dest] = cur.sub;
     Object.assign(dock, CT.dockMove(dock, cur.dest));  // the Action Dock folds on Plan, and comes back as it was after it
@@ -166,9 +151,9 @@
   // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
   // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
   function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
-  function go(dest, sub, push = true, auto = false) {
+  function go(dest, sub, push = true, auto = false, openParams = null) {
     const d = destOf(dest), was = app.tab;
-    if (!d) return;
+    if (!d || (dest === 'terminal' && !term.isOn())) return;
     if (!auto) { userMoved = true; autoOpenTerm = false; }
     cur = { dest, sub: subOf(dest, sub) ? sub : firstSub(dest) };
     write(push);
@@ -176,9 +161,10 @@
     jumping = true;
     try { base.setTab(d[2], false); } finally { jumping = false; }
     viewChanged(was);
-    apply();
+    apply(openParams);
     const v = openOne();
     draw();
+    if (!auto && cur.dest === 'terminal') term.focusTermFrame();
     app.say(v ? `${d[1]}: ${v[1]}` : d[1]);
   }
   // A view of one panel opens it when it is collapsed (Projects & Foremen starts so), once each time it is picked or
@@ -211,14 +197,16 @@
     app = given;
     base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, tick: app.tick, params: app.params, panelHref: app.panelHref };
     return {
-      setTab(t, push, set) { base.setTab(t, push, set); if (started && !jumping) sync(); },
+      setTab(t, push, set) { if (started && !jumping) { userMoved = true; autoOpenTerm = false; } base.setTab(t, push, set); if (started && !jumping) sync(); },
       // A view of the destination in view set in the address by a panel (Rules' own bar, its summary tiles and its
       // search) shows that view's panels. A view set before a panel's jump to another tab is left to that jump.
       params(set) {
         base.params(set);
         if (!started || jumping || !set || !Object.prototype.hasOwnProperty.call(set, 'view')) return;
+        if (set.view) { userMoved = true; autoOpenTerm = false; }
         const at = fromAddress();
-        if (at.dest !== cur.dest || at.sub === cur.sub) return;
+        if (at.dest !== cur.dest || at.sub === cur.sub) { if (set.view && at.dest === cur.dest) term.syncTermView(); return; }
+        userMoved = true; autoOpenTerm = false;
         cur = at;
         apply();
         draw();
@@ -240,11 +228,11 @@
       },
       // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
-      terminalsOn: () => termState.on === true,
+      terminalsOn: () => term.isOn(),
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
-      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
+      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); term.refreshIfDue(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -323,13 +311,13 @@
   }
   function drawNav() {
     const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
-    const got = CT.badges({ terms: termState.count, projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
+    const got = CT.badges({ terms: term.count(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
       files: t && t.tests && t.tests.files, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
     const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
-    if (!keyed(nav, [cur.dest, got, termState.on, termState.count, density, isNarrow, window.innerWidth])) return;
+    if (!keyed(nav, [cur.dest, got, term.isOn(), term.count(), density, isNarrow, window.innerWidth])) return;
     DESTS.forEach(([k, name, tab]) => {
       const b = byId(`nav-${k}`), badge = b.querySelector('.nav-badge'), [n, tone] = got[k] || [0, 'warn'];
-      if (k === 'terminal') app.setHidden(b, !termState.on);
+      if (k === 'terminal') app.setHidden(b, !term.isOn());
       b.classList.toggle('active', k === cur.dest);
       app.setAttr(b, 'aria-current', k === cur.dest ? 'page' : null);
       app.setAttr(badge, 'class', `nav-badge ${tone}`);
@@ -638,8 +626,8 @@
     // No project picker here: it is in view in a row at every width (#pill-scope, parts/ct-top.js).
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     body.append(link('Open Pulse', '/pulse', true));
-    const term = link('Terminal', '/terminal', true); term.dataset.act = 'menu-terminal';
-    body.append(term);
+    const termItem = item('Terminal', () => { OV.close(false); go('terminal', last.terminal || null); }); termItem.dataset.act = 'menu-terminal';
+    body.append(termItem);
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
     const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart';
@@ -647,7 +635,7 @@
     body.append(r, item('Preferences', () => prefs(menu)), item('Keyboard Shortcuts', () => OV.keys()), link('User Guide', 'guide.html', true));
     byId('menu-pop').replaceChildren(popHead('Menu'), body);
     menuRestart();
-    menuTerminal();
+    term.menuTerminal();
   }
   // Menu's Restart feed shows while the feed has a fault (#restart shows, app-feed.js status()), set in place as Menu is
   // drawn and each time #restart shows or hides (watchRestart): an open Menu follows a fault that starts or clears at
@@ -655,14 +643,6 @@
   function menuRestart() {
     const r = byId('menu-pop').querySelector('[data-act="menu-restart"]');
     if (r) app.setHidden(r, byId('restart').hidden);
-  }
-  let termState = { on: false, count: 0 };
-  let termLoading = false;
-  function menuTerminal() {
-    const t = byId('menu-pop').querySelector('[data-act="menu-terminal"]');
-    if (!t) return;
-    app.setHidden(t, !termState.on);
-    app.setText(t, termState.count > 0 ? `Terminal (${termState.count})` : 'Terminal');
   }
   function watchRestart() {
     const rs = byId('restart');
@@ -827,6 +807,18 @@
   }
   // ---- the page's clicks and keys ----
   const plain = (e) => !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+  const term = CT_TERM.create({
+    app: () => app,
+    CT,
+    byId,
+    plain,
+    getCur: () => cur,
+    getUserMoved: () => userMoved,
+    getAutoOpenTerm: () => autoOpenTerm,
+    setAutoOpenTerm: (v) => { autoOpenTerm = v; },
+    go,
+    drawNav,
+  });
   function onNav(e) {
     const b = e.target.closest('[data-nav]');
     if (!b || !plain(e)) return;
@@ -851,6 +843,8 @@
   // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).
   function onKey(e) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    const frame = byId('term-frame');
+    if (cur.dest === 'terminal' && frame && (e.target === frame || document.activeElement === frame)) { e.stopPropagation(); return; }
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     // n hides or shows the Action Dock; app.js's own n (a jump to the panel) then does nothing.
     if (e.key === 'n') { e.preventDefault(); showDock(!dock.open); return; }
@@ -891,8 +885,16 @@
     byId('customize-open').addEventListener('click', () => OV.follow(byId('customize'), byId('customize-open'), byId('customize-open')));
     // After app.js's Close, which gives the focus to Preferences' button (hidden on a phone): to the slot's opener (Menu).
     byId('customize-close').addEventListener('click', () => OV.back(byId('customize')));
+    byId('workspace').addEventListener('click', term.onDeepLink);
     document.addEventListener('keydown', onKey, true);
-    window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); apply(); draw(); });
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const frame = byId('term-frame');
+      if (!frame || ev.source !== frame.contentWindow) return;
+      if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'conveyor-term-focus-escape') return;
+      DASH_FOCUS.focusQuiet(byId('nav-terminal') || byId('top-nav'));
+    });
+    window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); if (cur.dest === 'terminal' && term.isKnown() && !term.isOn()) cur = { dest: 'live', sub: firstSub('live') }; apply(); draw(); });
   }
   const start0 = DA.start;
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)
@@ -911,47 +913,11 @@
     // A link with a destination's key for its tab (?tab=benchmarks) is put in that destination's own address first,
     // which app.js's start reads (CT.destAddress).
     try {
-      const u = new URL(window.location.href), q = u.searchParams;
-      autoOpenTerm = !(q.has('tab') || q.has('view') || q.has('notesOf') || q.has('notes') || q.has('declined') || q.get('list') === 'docs' || (u.hash && u.hash !== '#'));
+      autoOpenTerm = CT.shouldAutoOpenTerm(window.location.href);
       const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to);
     } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
-  // Terminal tab capability: hidden only when mode is explicitly off; opens by default without explicit ?tab=.
-  function drawTerminal(data) {
-    if (!data || !data.mode) return;
-    const explicitOff = data.mode === 'off', on = !explicitOff;
-    const n = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
-    const wasOn = termState.on;
-    termState = { on, count: n };
-    menuTerminal();
-    drawNav();
-    if (wasOn !== on && app.panels && app.panels.has('lanes')) app.panels.get('lanes').ctx.redraw();
-    if (on && autoOpenTerm && !userMoved && cur.dest !== 'terminal') {
-      autoOpenTerm = false;
-      go('terminal', null, false, true);
-    } else if (explicitOff) {
-      autoOpenTerm = false;
-      const f = byId('term-frame');
-      if (f) f.remove();
-      if (cur.dest === 'terminal') go('live', null, false, true);
-    }
-  }
-  function loadTerminalCapability() {
-    if (!byId('top-nav') || typeof window.fetch !== 'function' || termLoading) return;
-    termLoading = true;
-    window.fetch('/api/terms')
-      .then((res) => (res && res.ok ? res.json() : null))
-      .then((data) => drawTerminal(data))
-      .catch(() => drawTerminal(null))
-      .finally(() => { termLoading = false; });
-  }
-  function watchTerminal() {
-    window.addEventListener('focus', () => loadTerminalCapability());
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') loadTerminalCapability();
-    });
-  }
   function shell() {
     fixLayout();
     mountDock();
@@ -965,8 +931,8 @@
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();
-    watchTerminal();
-    loadTerminalCapability();
+    term.watchTerminal();
+    term.loadTerminalCapability();
     started = true;
     draw();
   }

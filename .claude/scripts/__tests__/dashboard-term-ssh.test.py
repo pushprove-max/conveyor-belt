@@ -113,6 +113,9 @@ while i < len(argv):
     elif a == '-O' and i + 1 < len(argv):
         ctrl_op = argv[i + 1]
         i += 2
+    elif a == '--':
+        i += 1
+        break
     else:
         break
 rest = argv[i:]
@@ -167,9 +170,10 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
                 self.assertIn(want, opts, f'{label} argv missing {want}: {argv!r}')
             for bad in FORBIDDEN_SSH_OPTS:
                 self.assertNotIn(bad, opts, f'{label} argv must not force {bad}: {argv!r}')
+            self.assertEqual(argv[-3], '--')
             self.assertEqual(argv[-2], 'ops@buildbox.example.com')
-        self.assertEqual(att_argv[-1], f'tmux -N -S {sock} attach-session -t =ct-1')
-        self.assertEqual(ctl_argv[-1], f'tmux -N -S {sock} list-sessions')
+        self.assertTrue(att_argv[-1].endswith(f'exec "$t" -N -S {sock} attach-session -t =ct-1'))
+        self.assertTrue(ctl_argv[-1].endswith(f'exec "$t" -N -S {sock} list-sessions'))
 
         for bad_target in ('', '-oProxyCommand=id', 'user@host;id', 'user host', '../bad'):
             with self.assertRaises(ValueError, msg=f'should reject target {bad_target!r}'):
@@ -322,7 +326,12 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(attach_argv[:2], ['ssh', '-tt'])
         for want in REQUIRED_SSH_OPTS:
             self.assertIn(want, _opt_pairs(attach_argv))
-        self.assertEqual(attach_argv[-1], shlex.join(['tmux', '-N', '-S', remote_sock, 'attach-session', '-t', f'={raw_sid}']))
+        self.assertEqual(attach_argv[-3], '--')
+        self.assertTrue(
+            attach_argv[-1].endswith(
+                f'exec "$t" {shlex.join(["-N", "-S", remote_sock, "attach-session", "-t", f"={raw_sid}"])}'
+            )
+        )
 
         master_fd, proc = ds._term_spawn_attach(s1['id'], attach_argv=attach_argv)
         try:
@@ -423,6 +432,494 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             ('text', '{"type":"exited","exitStatus":3}'),
             ('close', 1000, 'session exited'),
         ])
+
+    def test_remote_pane_dead_caches_socket_single_call_and_timeout(self):
+        # Bug (#3756): term_host_pane_dead_status ran two SSH handshakes (socket probe + display-message)
+        # on every 5s check with timeout=2 < ConnectTimeout=5 and never cached remote_sock per target.
+        _, remote_sock, env = self._start_remote_tmux()
+        base = self._short_dir('dhp.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        remote_cwd = os.path.join(base, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock=remote_sock)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+
+        s1 = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).json()
+        raw_sid = s1['id'][len(ds.TERM_HOST_SESSION_PREFIX):]
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'set-option', '-t', f'={raw_sid}:',
+                        'remain-on-exit', 'on'], env=env, capture_output=True, check=True)
+        dh.write(log_path, '')
+
+        timeouts = []
+        real_run_script = ds.run_script
+
+        def spy_run_script(argv, timeout):
+            timeouts.append(timeout)
+            return real_run_script(argv, timeout)
+
+        # Cold probe: 1 combined SSH call with timeout >= ConnectTimeout (5s), returns alive (False, None).
+        with mock.patch.object(ds, 'run_script', side_effect=spy_run_script):
+            self.assertEqual(ds.term_host_pane_dead_status(s1['id']), (False, None))
+        rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(rows), 1, f'cold probe should make 1 SSH call, got {rows!r}')
+        self.assertEqual(len(timeouts), 1)
+        self.assertGreaterEqual(timeouts[0], 5, f'probe timeout {timeouts[0]} < ConnectTimeout=5')
+
+        # Warm probe: 1 SSH call reusing cached remote_sock without re-running the socket probe script.
+        dh.write(log_path, '')
+        timeouts.clear()
+        with mock.patch.object(ds, 'run_script', side_effect=spy_run_script):
+            self.assertEqual(ds.term_host_pane_dead_status(s1['id']), (False, None))
+        rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(rows), 1, f'warm probe should make 1 SSH call, got {rows!r}')
+        self.assertEqual(len(timeouts), 1)
+        self.assertGreaterEqual(timeouts[0], 5, f'warm probe timeout {timeouts[0]} < ConnectTimeout=5')
+        self.assertNotIn('CONVEYOR_TERM_SOCKET', rows[0]['cmd'], 'warm probe should skip socket discovery script')
+        self.assertIn(remote_sock, rows[0]['cmd'])
+
+        # Wait briefly via tmux command for pane exit, then confirm warm probe reports (True, 7) in 1 call.
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'respawn-pane', '-k', '-t', f'={raw_sid}:',
+                        'sh -c "exit 7"'], env=env, capture_output=True, check=True)
+        deadline = time.monotonic() + 5.0
+        dead_res = None
+        while time.monotonic() < deadline:
+            dead_res = ds.term_host_pane_dead_status(s1['id'])
+            if dead_res == (True, 7):
+                break
+            time.sleep(0.05)  # real tmux child exit transition
+        self.assertEqual(dead_res, (True, 7))
+        self._assert_all_ssh_isolated(log_path)
+
+    def test_remote_pane_dead_keeps_cache_and_backs_off_on_non_absent_errors(self):
+        # Bug (#3756): transient SSH/timeout/session/tmux errors invalidated cached remote_sock or retried
+        # every 5s with no exponential backoff.
+        remote_sid = 'host-ct-0123456789ab'
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        now = [100.0]
+
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{sock}\n0\t\t1\t1\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
+            self.assertEqual(run_ssh.call_count, 1)
+            self.assertGreaterEqual(run_ssh.call_args.args[1], 5)
+            self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+
+            non_absent = (
+                (subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed'), 5.0),
+                (ds._term_refuse('timed out', 504, 'service-unavailable'), 10.0),
+                (subprocess.CompletedProcess([], 1, '', "can't find session: ct-0123456789ab"), 20.0),
+                (subprocess.CompletedProcess([], 127, '', 'bash: line 1: tmux: command not found'), 40.0),
+            )
+            for outcome, wait_s in non_absent:
+                run_ssh.reset_mock()
+                run_ssh.side_effect = outcome if isinstance(outcome, Exception) else None
+                run_ssh.return_value = None if isinstance(outcome, Exception) else outcome
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1)
+                self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1],
+                                 f'non-absent error invalidated cached socket: {outcome!r}')
+                now[0] += wait_s - 0.5
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1, f'expected backoff for {wait_s}s after {outcome!r}')
+                now[0] += 0.6
+
+            # Recovery clears backoff (next failure waits base 5s, not 80s) while keeping cached sock.
+            run_ssh.reset_mock()
+            run_ssh.side_effect = None
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, '0\t\t1\t1\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
+            self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed')
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            now[0] += 4.5
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 1)
+            now[0] += 0.6
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 2, 'recovery should have reset backoff to base 5s')
+
+    def test_remote_pane_dead_invalidates_cache_on_socket_absent_error(self):
+        # Bug (#3756): socket-absent errors left a stale remote_sock cached forever instead of re-probing.
+        remote_sid = 'host-ct-0123456789ab'
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        old_sock = '/run/user/1000/conveyor-term/tmux.sock'
+        new_sock = '/run/user/1000/conveyor-term-new/tmux.sock'
+        now = [100.0]
+
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{old_sock}\n0\t\t1\t1\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
+
+            # Socket-absent error invalidates cached sock and applies base backoff (5s).
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess(
+                [], 1, '', f'error connecting to {old_sock} (No such file or directory)'
+            )
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 1)
+            now[0] += 4.5
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 1)
+
+            # After 5s backoff, cold combined probe re-discovers and caches the new socket path.
+            now[0] += 0.6
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{new_sock}\n1\t9\t1\t1\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 9))
+            self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1],
+                          'socket-absent error should have invalidated cached socket')
+
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, '1\t9\t1\t1\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 9))
+            self.assertIn(new_sock, run_ssh.call_args.args[0][-1])
+            self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+
+    def test_remote_socket_probe_macos_long_home_fallback(self):
+        # Bug (#3761, E2): remote socket probe omitted the macOS >= 104-byte sun_path fallback to /tmp/ct-<uid>.
+        stub_bin = self._short_dir('drp.')
+        fake_uid = 998000 + (os.getpid() % 900)
+        fb_dir = f'/tmp/ct-{fake_uid}'
+        self.assertFalse(os.path.lexists(fb_dir), f'fallback test path already exists: {fb_dir}')
+        os.makedirs(fb_dir, mode=0o700)
+        self.addCleanup(shutil.rmtree, fb_dir, True)
+        sock_path = os.path.join(fb_dir, 'tmux.sock')
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            srv.bind(sock_path)
+            dh.write(os.path.join(stub_bin, 'uname'), '#!/bin/sh\nprintf "Darwin\\n"\n', mode=0o755)
+            dh.write(os.path.join(stub_bin, 'id'), f'#!/bin/sh\nprintf "{fake_uid}\\n"\n', mode=0o755)
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ('CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_SOCKET_DIR', 'XDG_RUNTIME_DIR', 'RUNTIME_DIRECTORY')
+            }
+            base_env['PATH'] = f"{stub_bin}:{base_env.get('PATH', '')}"
+
+            def run_probe(home):
+                env = dict(base_env, HOME=home)
+                return subprocess.run(['sh', '-c', ds._TERM_REMOTE_SOCK_PROBE_SCRIPT],
+                                      env=env, capture_output=True, text=True, check=False)
+
+            # 64-byte HOME (and trailing slash) -> 103 bytes, stays at default path (fails missing default dir).
+            home64 = '/' + 'a' * 63
+            for h in (home64, home64 + '/'):
+                res = run_probe(h)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(f'{home64}/Library/Caches/conveyor-term', res.stderr)
+                self.assertNotIn(fb_dir, res.stderr)
+
+            # 65-byte HOME and multibyte UTF-8 HOME (>= 104 bytes) -> /tmp/ct-<uid>/tmux.sock.
+            home65 = '/' + 'a' * 64
+            home_utf8 = '/' + 'a' * 61 + 'éé'
+            for h in (home65, home_utf8):
+                res = run_probe(h)
+                self.assertEqual(res.returncode, 0, f'probe failed for {h!r}: {res.stderr!r}')
+                self.assertEqual(res.stdout.strip(), sock_path)
+        finally:
+            srv.close()
+
+    def test_remote_missing_tmux_command_not_found(self):
+        # Bug (#3756): _TERM_TMUX_ABSENT matched 'tmux not found' (local wrapper) but missed remote shell
+        # 'command not found', turning missing remote tmux into 502 tmux-failed instead of 503 service-unavailable.
+        missing = subprocess.CompletedProcess([], 127, '', 'bash: line 1: tmux: command not found\n')
+        with self.assertRaises(ds.Refused) as ctx:
+            ds._term_host_check_rc(missing, None, 'ops@buildbox.example.com', 'fallback')
+        self.assertEqual(ctx.exception.code, 503)
+        self.assertEqual(ctx.exception.reason, 'service-unavailable')
+
+        with mock.patch.object(ds, 'term_tmux_host_run', return_value=missing):
+            self.assertEqual(
+                ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
+                                           remote_sock='/run/user/1000/conveyor-term/tmux.sock',
+                                           require_service=False),
+                [],
+            )
+            with self.assertRaises(ds.Refused) as ctx2:
+                ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
+                                           remote_sock='/run/user/1000/conveyor-term/tmux.sock',
+                                           require_service=True)
+            self.assertEqual(ctx2.exception.code, 503)
+            self.assertEqual(ctx2.exception.reason, 'service-unavailable')
+
+    def test_remote_history_single_ssh_call_caches_socket_and_joins_wraps(self):
+        # Bug (#3760): term_host_capture_history made 3 separate SSH handshakes (socket probe, display-message,
+        # capture-pane), never used _TERM_HOST_SOCK_CACHE, and omitted -J so wrapped lines split.
+        _, remote_sock, env = self._start_remote_tmux()
+        base = self._short_dir('dhh.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        remote_cwd = os.path.join(base, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock=remote_sock)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+
+        raw_sid = 'ct-0123456789ab'
+        remote_sid = f'{ds.TERM_HOST_SESSION_PREFIX}{raw_sid}'
+        wrapped = 'R' * 40
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'new-session', '-d', '-x', '20', '-y', '5',
+                        '-s', raw_sid, '-c', remote_cwd], env=env, capture_output=True, check=True)
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'wait-for', '-L', 'rwrap-done'],
+                       env=env, capture_output=True, check=True)
+        cmd = (f'printf "{wrapped}\\n\\n\\n\\n\\n\\n\\n"; '
+               f'{shlex.quote(REAL_TMUX)} -N -S {shlex.quote(remote_sock)} wait-for -U rwrap-done')
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'send-keys', '-t', f'={raw_sid}:', cmd, 'Enter'],
+                       env=env, capture_output=True, check=True)
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'wait-for', '-L', 'rwrap-done'],
+                       env=env, capture_output=True, check=True, timeout=5)
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'wait-for', '-U', 'rwrap-done'],
+                       env=env, capture_output=True, check=True)
+
+        # Cold cache: 1 combined SSH call probes socket, reads metadata, joins wrapped line with -J, and caches sock.
+        dh.write(log_path, '')
+        r_cold = dh.get(f'/api/terms/{remote_sid}/history', jar)
+        self.assertEqual(r_cold.status, 200)
+        cold_data = r_cold.json()
+        self.assertIn(wrapped, cold_data['lines'])
+        self.assertGreater(cold_data['historySize'], 0)
+        self.assertFalse(cold_data['alternateOn'])
+        cold_rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(cold_rows), 1, f'cold remote history should use 1 SSH call, got {cold_rows!r}')
+        self.assertIn('CONVEYOR_TERM_SOCKET', cold_rows[0]['cmd'])
+        self.assertIn('-J', cold_rows[0]['cmd'])
+        self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get('ops@buildbox.example.com'), remote_sock)
+
+        # Warm cache: 1 SSH call reusing cached remote_sock without running the socket probe script.
+        dh.write(log_path, '')
+        r_warm = dh.get(f'/api/terms/{remote_sid}/history', jar)
+        self.assertEqual(r_warm.status, 200)
+        self.assertIn(wrapped, r_warm.json()['lines'])
+        warm_rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(warm_rows), 1, f'warm remote history should use 1 SSH call, got {warm_rows!r}')
+        self.assertNotIn('CONVEYOR_TERM_SOCKET', warm_rows[0]['cmd'])
+        self.assertIn(remote_sock, warm_rows[0]['cmd'])
+        self._assert_all_ssh_isolated(log_path)
+
+    def test_remote_history_cache_invalidation_cap_and_decode_error(self):
+        # Bug (#3760): remote history did not invalidate cached remote_sock on socket-absent errors,
+        # placed no 4 MiB byte cap on output, or let UnicodeDecodeError escape _term_run_isolated_ssh.
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+        target = 'ops@buildbox.example.com'
+        remote_sock = '/run/user/1000/conveyor-term/tmux.sock'
+        remote_sid = f'{ds.TERM_HOST_SESSION_PREFIX}ct-0123456789ab'
+        ds._TERM_HOST_SOCK_CACHE[target] = remote_sock
+
+        with mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed')
+            r_ssh_err = dh.get(f'/api/terms/{remote_sid}/history', jar)
+            self.assertEqual(r_ssh_err.status, 502)
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(target), remote_sock)
+
+            run_ssh.return_value = subprocess.CompletedProcess(
+                [], 1, '', f'error connecting to {remote_sock} (No such file or directory)'
+            )
+            r_absent = dh.get(f'/api/terms/{remote_sid}/history', jar)
+            self.assertEqual(r_absent.status, 503)
+            self.assertNotIn(target, ds._TERM_HOST_SOCK_CACHE)
+
+            big = ''.join(f'r-{i:04d}-' + ('z' * 5000) + '\n' for i in range(950))
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{remote_sock}\n950\t0\t0\n{big}', '')
+            r_cap = dh.get(f'/api/terms/{remote_sid}/history', jar)
+            self.assertEqual(r_cap.status, 200)
+            cap_data = r_cap.json()
+            self.assertTrue(cap_data.get('truncated'))
+            self.assertEqual((cap_data['historySize'], cap_data['alternateOn']), (950, False))
+            self.assertNotIn('r-0000-', cap_data['lines'][0])
+            self.assertTrue(cap_data['lines'][-1].startswith('r-0949-'))
+            self.assertLessEqual(len(r_cap.text.encode('utf-8')), 4 * 1024 * 1024)
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(target), remote_sock)
+
+        # Defensive UnicodeDecodeError handling in _term_run_isolated_ssh maps to 502 tmux-failed.
+        with (mock.patch.object(ds, 'run_script', side_effect=UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'bad')),
+              self.assertRaises(ds.Refused) as ctx):
+            ds._term_run_isolated_ssh(['ssh', target, 'true'], 5, 'remote conveyor-term history')
+        self.assertEqual((ctx.exception.code, ctx.exception.reason), (502, 'tmux-failed'))
+
+    def test_remote_ssh_argv_double_dash_and_attach_command_flags(self):
+        # Bug (#3767): term_ssh_argv omitted `--` before target, and user-facing attachCommand baked
+        # BatchMode=yes and EscapeChar=none into the interactive SSH command.
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        target = 'ops@buildbox.example.com'
+        ctl_argv = ds.term_ssh_argv(target, 'true', tty=False)
+        self.assertEqual(ctl_argv[-3:], ['--', target, 'true'])
+        att_argv = ds.term_ssh_tmux_argv(target, sock, ['attach-session', '-t', '=ct-1'], tty=True)
+        self.assertEqual(att_argv[-3], '--')
+        self.assertEqual(att_argv[-2], target)
+
+        remote_cmd = ds.term_host_attach_command(target, sock, 'ct-0123456789ab')
+        self.assertIsNotNone(remote_cmd)
+        tokens = shlex.split(remote_cmd)
+        self.assertEqual(tokens[:2], ['ssh', '-tt'])
+        self.assertEqual(tokens[-3], '--')
+        self.assertEqual(tokens[-2], target)
+        opts = _opt_pairs(tokens)
+        self.assertIn('ControlMaster=no', opts)
+        self.assertIn('ControlPath=none', opts)
+        self.assertNotIn('BatchMode=yes', opts)
+        self.assertNotIn('EscapeChar=none', opts)
+        for bad in FORBIDDEN_SSH_OPTS:
+            self.assertNotIn(bad, opts)
+
+    def test_remote_tmux_resolve_env_and_homebrew_fallbacks(self):
+        # Bug (#3767): remote SSH tmux commands called bare `tmux` with no CONVEYOR_TERM_TMUX_BIN,
+        # /opt/homebrew/bin/tmux, or /usr/local/bin/tmux fallback when Homebrew is off non-interactive PATH.
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        argv = ds.term_ssh_tmux_argv('ops@buildbox.example.com', sock, ['list-sessions'])
+        script = argv[-1]
+        self.assertIn('CONVEYOR_TERM_TMUX_BIN', script)
+        self.assertIn('/opt/homebrew/bin/tmux', script)
+        self.assertIn('/usr/local/bin/tmux', script)
+        self.assertLess(script.index('/opt/homebrew/bin/tmux'), script.index('/usr/local/bin/tmux'))
+
+        d = self._short_dir('dtm.')
+        env_bin = os.path.join(d, 'env-tmux')
+        path_dir = os.path.join(d, 'pathbin')
+        os.makedirs(path_dir)
+        path_bin = os.path.join(path_dir, 'tmux')
+        brew_bin = os.path.join(d, 'brew-tmux')
+        local_bin = os.path.join(d, 'local-tmux')
+        no_exec = os.path.join(d, 'noexec-tmux')
+        for label, p, mode in (
+            ('env', env_bin, 0o755),
+            ('path', path_bin, 0o755),
+            ('brew', brew_bin, 0o755),
+            ('local', local_bin, 0o755),
+            ('noexec', no_exec, 0o644),
+        ):
+            dh.write(p, f'#!/bin/sh\nprintf "{label}:%s\\n" "$*"\n', mode=mode)
+
+        sys_path = os.environ.get('PATH', '')
+        minimal_env = {'HOME': d, 'PATH': '/nonexistent'}
+        # CONVEYOR_TERM_TMUX_BIN overrides PATH and Homebrew fallbacks.
+        res = subprocess.run(['/bin/sh', '-c', script], env={**minimal_env, 'PATH': f'{path_dir}:{sys_path}',
+                                                             'CONVEYOR_TERM_TMUX_BIN': env_bin},
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), f'env:-N -S {sock} list-sessions')
+
+        # Invalid or non-executable CONVEYOR_TERM_TMUX_BIN fails closed without falling back to PATH.
+        for bad_bin, want_err in (
+            ('relative/tmux', 'unsafe path'),
+            ('/tmp/../tmux', 'unsafe path'),
+            (no_exec, 'not executable'),
+        ):
+            res_bad = subprocess.run(['/bin/sh', '-c', script],
+                                     env={**minimal_env, 'PATH': f'{path_dir}:{sys_path}',
+                                          'CONVEYOR_TERM_TMUX_BIN': bad_bin},
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(res_bad.returncode, 1, f'expected rc=1 for {bad_bin!r}: {res_bad.stderr!r}')
+            self.assertIn(want_err, res_bad.stderr)
+
+        # PATH lookup runs when CONVEYOR_TERM_TMUX_BIN is unset.
+        res_path = subprocess.run(['/bin/sh', '-c', script],
+                                  env={**minimal_env, 'PATH': path_dir, 'CONVEYOR_TERM_TMUX_BIN': ''},
+                                  capture_output=True, text=True, check=False)
+        self.assertEqual(res_path.returncode, 0, res_path.stderr)
+        self.assertEqual(res_path.stdout.strip(), f'path:-N -S {sock} list-sessions')
+
+        # Execute the Homebrew/usr-local fallback loop using writable temp stand-ins for the two system paths.
+        fb_script = (script
+                     .replace('/opt/homebrew/bin/tmux', brew_bin)
+                     .replace('/usr/local/bin/tmux', local_bin))
+        res_brew = subprocess.run(['/bin/sh', '-c', fb_script], env=minimal_env,
+                                  capture_output=True, text=True, check=False)
+        self.assertEqual(res_brew.returncode, 0, res_brew.stderr)
+        self.assertEqual(res_brew.stdout.strip(), f'brew:-N -S {sock} list-sessions')
+
+        os.chmod(brew_bin, 0o644)
+        res_local = subprocess.run(['/bin/sh', '-c', fb_script], env=minimal_env,
+                                   capture_output=True, text=True, check=False)
+        self.assertEqual(res_local.returncode, 0, res_local.stderr)
+        self.assertEqual(res_local.stdout.strip(), f'local:-N -S {sock} list-sessions')
+
+        # When nothing is found, exits 127 with a message mapped to 503 service-unavailable.
+        os.chmod(local_bin, 0o644)
+        res_miss = subprocess.run(['/bin/sh', '-c', fb_script], env=minimal_env,
+                                  capture_output=True, text=True, check=False)
+        self.assertEqual(res_miss.returncode, 127)
+        with self.assertRaises(ds.Refused) as ctx:
+            ds._term_host_check_rc(res_miss, None, 'ops@buildbox.example.com', 'fallback')
+        self.assertEqual((ctx.exception.code, ctx.exception.reason), (503, 'service-unavailable'))
+
+        # Cold socket+tmux helper also resolves tmux via the fallback snippet.
+        cold_script = ds._term_host_sock_tmux_script(['list-sessions'])
+        self.assertIn('CONVEYOR_TERM_TMUX_BIN', cold_script)
+        self.assertIn('/opt/homebrew/bin/tmux', cold_script)
+        self.assertIn('/usr/local/bin/tmux', cold_script)
+
+    def test_remote_socket_probe_socket_dir_runtime_dir_and_safety(self):
+        # Bug (#3767): remote socket probe ignored CONVEYOR_TERM_SOCKET_DIR and RUNTIME_DIRECTORY
+        # and did not strip trailing slashes on XDG_RUNTIME_DIR or reject unsafe relative/.. paths.
+        base = self._short_dir('dsd.')
+        stub_bin = os.path.join(base, 'bin')
+        sock_dir = os.path.join(base, 'sdir')
+        rt_dir = os.path.join(base, 'rdir')
+        rt_second = os.path.join(base, 'rdir2')
+        xdg_base = os.path.join(base, 'xdg')
+        xdg_ct = os.path.join(xdg_base, 'conveyor-term')
+        for p in (stub_bin, sock_dir, rt_dir, rt_second, xdg_ct):
+            os.makedirs(p, mode=0o700)
+        dh.write(os.path.join(stub_bin, 'uname'), '#!/bin/sh\nprintf "Linux\\n"\n', mode=0o755)
+
+        socks = {}
+        servers = []
+        for name, d in (('sdir', sock_dir), ('rdir', rt_dir), ('xdg', xdg_ct)):
+            sp = os.path.join(d, 'tmux.sock')
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(sp)
+            servers.append(srv)
+            socks[name] = sp
+        self.addCleanup(lambda: [s.close() for s in servers])
+
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ('CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_SOCKET_DIR', 'XDG_RUNTIME_DIR', 'RUNTIME_DIRECTORY')
+        }
+        clean_env['PATH'] = f"{stub_bin}:{clean_env.get('PATH', '')}"
+
+        def probe(**extra):
+            return subprocess.run(['sh', '-c', ds._TERM_REMOTE_SOCK_PROBE_SCRIPT],
+                                  env={**clean_env, **extra}, capture_output=True, text=True, check=False)
+
+        # CONVEYOR_TERM_SOCKET_DIR strips trailing slashes and beats XDG_RUNTIME_DIR and RUNTIME_DIRECTORY.
+        r1 = probe(CONVEYOR_TERM_SOCKET_DIR=f'{sock_dir}///', XDG_RUNTIME_DIR=xdg_base, RUNTIME_DIRECTORY=rt_dir)
+        self.assertEqual((r1.returncode, r1.stdout.strip()), (0, socks['sdir']), r1.stderr)
+
+        # CONVEYOR_TERM_SOCKET still beats CONVEYOR_TERM_SOCKET_DIR.
+        r2 = probe(CONVEYOR_TERM_SOCKET=socks['rdir'], CONVEYOR_TERM_SOCKET_DIR=sock_dir)
+        self.assertEqual((r2.returncode, r2.stdout.strip()), (0, socks['rdir']), r2.stderr)
+
+        # RUNTIME_DIRECTORY uses first colon segment and strips trailing slashes when XDG_RUNTIME_DIR is unset.
+        r3 = probe(RUNTIME_DIRECTORY=f'{rt_dir}//:{rt_second}')
+        self.assertEqual((r3.returncode, r3.stdout.strip()), (0, socks['rdir']), r3.stderr)
+
+        # XDG_RUNTIME_DIR strips trailing slashes and beats RUNTIME_DIRECTORY.
+        r4 = probe(XDG_RUNTIME_DIR=f'{xdg_base}//', RUNTIME_DIRECTORY=rt_dir)
+        self.assertEqual((r4.returncode, r4.stdout.strip()), (0, socks['xdg']), r4.stderr)
+
+        # Unsafe relative or traversal paths are rejected.
+        for bad_var, bad_val in (
+            ('CONVEYOR_TERM_SOCKET_DIR', 'relative/dir'),
+            ('CONVEYOR_TERM_SOCKET_DIR', '/tmp/../etc'),
+            ('RUNTIME_DIRECTORY', 'relative/dir'),
+            ('RUNTIME_DIRECTORY', '/tmp/../etc:/ok'),
+            ('CONVEYOR_TERM_SOCKET', 'relative/tmux.sock'),
+        ):
+            r_bad = probe(**{bad_var: bad_val})
+            self.assertEqual(r_bad.returncode, 1, f'expected rc=1 for {bad_var}={bad_val!r}: {r_bad.stdout!r}')
+            self.assertIn('unsafe path', r_bad.stderr)
 
 
 if __name__ == '__main__':

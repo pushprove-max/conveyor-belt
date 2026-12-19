@@ -1117,8 +1117,9 @@ When setup first writes `lanes.research` in the pack, it takes the model and eff
 `defaults.research` in `control-defaults.json`. If the project's Claude list lacks that model,
 setup names the first model on the list and writes it in the pack. Setup keeps a model you already set.
 
-`conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
-file's `lanes.research.worktree` (default: `<main checkout>-research`). If `lanes.research.model` is outside the
+`conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the
+matching record's `lanes.research.worktree` in the host file, else the top-level `lanes.research.worktree`
+(default: `<main checkout>-research`). If `lanes.research.model` is outside the
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
 prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,

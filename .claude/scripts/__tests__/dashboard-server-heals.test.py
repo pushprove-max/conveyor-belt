@@ -393,11 +393,11 @@ class BoardServer(unittest.TestCase):
         self.assertEqual((work.status, work.headers.get_all('Cache-Control'), work.headers.get('Vary')),
                          (200, ['no-store'], 'Accept-Encoding'), f'GET /work answered {work!r}')
 
-        for path, jar, want in (('/open.json', self.jar, 200), ('/me', self.jar, 200), ('/', None, 302)):
+        for path, jar, want, cc in (('/open.json', self.jar, 200, 'no-cache'), ('/me', self.jar, 200, 'no-store'), ('/', None, 302, 'no-cache')):
             with self.subTest(path=path):
                 r = dh.get(path, jar)
                 self.assertEqual((r.status, r.headers.get_all('Cache-Control'), r.headers.get('Vary')),
-                                 (want, ['no-cache'], 'Accept-Encoding'), f'GET {path} answered {r!r}')
+                                 (want, [cc], 'Accept-Encoding'), f'GET {path} answered {r!r}')
 
         # Persistent HTTP/1.1 connection: an explicit Cache-Control on one reply must not suppress no-cache on the next.
         dh.write(os.path.join(dh.OUT, 'keep.txt'), 'ok')
@@ -704,7 +704,7 @@ class BoardServer(unittest.TestCase):
                          (200, 200, 'gzip', idx.headers.get('ETag')))
         html_text = gzip.decompress(root.body).decode('utf-8')
         self.assertIn('<link rel="stylesheet" href="bundle/styles.css" data-fallback="ct-base.css,ct-panels.css,ct-board.css,ct-views.css,ct-floor.css,ct-shell.css">', html_text)
-        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,head.js,panels/index.js,parts/ct-shell-rules.js,parts/ct-overlays.js,parts/ct-account.js,parts/ct-top.js,parts/ct-shell.js"></script>', html_text)
+        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,head.js,panels/index.js,parts/ct-shell-rules.js,parts/ct-overlays.js,parts/ct-account.js,parts/ct-top.js,parts/ct-shell-term.js,parts/ct-shell.js"></script>', html_text)
         self.assertNotIn('<link rel="stylesheet" href="ct-base.css">', html_text)
         self.assertNotIn('<script src="app.js"></script>', html_text)
         self.assertEqual(dh.get('/', self.jar, headers=accept + [('If-None-Match', root.headers['ETag'])]).status, 304)
@@ -737,9 +737,9 @@ class BoardServer(unittest.TestCase):
             'ct-base.css', 'ct-panels.css', 'ct-board.css', 'ct-views.css', 'ct-floor.css', 'ct-shell.css')) + '\n')
         core_body = dh.get('/bundle/core.js', self.jar).text
         core_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', core_body, dh.ds.re.MULTILINE)]
-        self.assertEqual(core_order[:9], ['focus.js', 'app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js',
-                                          'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js', 'parts/ct-shell.js'])
-        self.assertEqual(core_order[9:], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
+        self.assertEqual(core_order[:10], ['focus.js', 'app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js',
+                                           'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js', 'parts/ct-shell-term.js', 'parts/ct-shell.js'])
+        self.assertEqual(core_order[10:], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
         self.assertIn('window.__DASH_CORE_OK = true;', core_body)
         panels_body = dh.get('/bundle/panels.js', self.jar).text
         panels_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', panels_body, dh.ds.re.MULTILINE)]

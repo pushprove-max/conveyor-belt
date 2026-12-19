@@ -5,7 +5,7 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
-## The Dashboard side pane
+## Pulse
 
 Pulse shows the belt in a narrow pane you can put beside your CLI.
 On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** in the top strip.
@@ -51,21 +51,28 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 ## Standalone terminals
 
-`/terminal` opens interactive shells, Foremen and lane sessions in a page powered by Ghostty in WebAssembly
-(`ghostty-web` 0.4.0). When terminals are enabled (the default `local` mode), **Terminal** appears as the first tab in
-the Board's top strip, before **Live Floor**, and opens by default when you visit the Board without a `?tab=`
-parameter. Switching to **Live Floor**, **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
+`/terminal` opens interactive shells, Foremen and lane sessions in a page powered by `xterm.js`
+(`@xterm/xterm` 6.0.0). When terminals are enabled (the default `local` mode), **Terminal** appears as the first tab in
+the Board's top strip, before **Live Floor**, and opens by default on a bare Board address (without `?tab=`, `?view=`,
+`?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
+**Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
-hidden, and **Pop out ↗** opens the standalone page in a new tab. You can also open it from **Menu → Terminal** at
+hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
-- **Open Foreman** opens `/terminal?open=foreman&repo=<project>`.
-- **Open in Terminal** on a Fast lane or Research lane card opens `/terminal?open=lane-fast&repo=<repo>` or
-  `/terminal?open=lane-research&repo=<repo>`.
+- **Open Foreman** switches to the in-Board **Terminal** tab with `open=foreman&repo=<project>` preselected (Shift-click
+  or middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab).
+- **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
+  `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
+  tab).
+- `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
+  host configured.
+- `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
 
-**Terminal** stays hidden only when terminal mode is explicitly `off`, and **Live Floor** then opens by default
-([Standalone terminals](configuration.md#standalone-terminals)).
+**Terminal** stays hidden when terminal mode is `off` or when `/api/terms` fails before you open it, and **Live Floor**
+then opens by default ([Standalone terminals](configuration.md#standalone-terminals)). A failed status refresh after
+you open **Terminal** clears the running count and keeps the tab visible without moving you off it.
 
 ### Terminal policy
 
@@ -73,8 +80,8 @@ Admins can change terminal mode from `/terminal`. Select **Terminal policy** whe
 in the top bar when terminals are enabled.
 
 - **Off** disables browser terminals, revokes active unlock grants and hides the **Terminal** link on the Board.
-- **Local** allows loopback connections on this machine. When you are not signed in and more than one admin account
-  exists, pick an owner admin before saving.
+- **Local** reuses your normal Board login on this machine and for signed-in Board admins connecting remotely. When
+  you are not signed in and more than one admin account exists, pick an owner admin before saving.
 - **Remote** (`admin-mfa`) allows remote HTTPS access on an exact origin URL. It requires a signed-in named admin
   session and a fresh authenticator code before saving.
 
@@ -87,19 +94,31 @@ and cannot edit the policy. You can also set the policy from the command line wi
 In `local` mode (the default), `/terminal` reuses your normal Board session with no separate terminal password prompt
 and no 15-minute or 8-hour timeout. On this machine, requests that pass normal Board login (or **No login on this
 device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
-Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock.
+Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock. Non-admin members receive
+`403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
+shows that notice. The **Unlock** and **Lock** button in the top bar stays hidden in `local` mode and appears only in
+`admin-mfa` mode.
+
+HTTPS origin and `Host` checks for the Board and `/terminal` accept an IP literal, `localhost`, `*.local`, `*.ts.net`,
+`*.lan`, `*.home.arpa`, or `*.internal` on the Board server's port, or the active enrolled HTTPS origin (including
+another port, such as port 443 behind a proxy). Unknown cross-origin `Origin` headers and other hostnames return `403`.
 
 In `admin-mfa` mode, select **Unlock** to open the **Unlock terminals** modal. Sign in as the enrolled admin and enter
-an authenticator code on the enrolled HTTPS origin. The unlock grant (`pp_term`) stays active for that Board session.
-Select **Lock** to revoke the grant and close this window's tabs right away. Other windows using the same `pp_term`
-cookie disconnect on their next recheck (up to 5 seconds later).
+an authenticator code on the enrolled HTTPS origin. Repeated wrong codes trigger only a per-user cooldown capped at 60
+seconds and do not lock out Board sign-in. If your Board session ended on a trusted device, open `/login?next=/terminal`
+to start a new session without revoking that device, even if you leave **Trust this device** unchecked. The unlock
+grant (`pp_term`) stays active for that Board session and survives a Board restart on a trusted device. **Log out**
+clears your session, trusted device and `pp_term` cookies. Select **Lock** to revoke the grant and close this window's
+tabs right away. Other windows using the same `pp_term` cookie disconnect on their next recheck (up to 5 seconds later).
 
 Each WebSocket connection uses a 15-second single-use ticket.
 
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. When a Foreman
+terminal** to start a local shell, a build-host shell over non-multiplexed SSH (`ControlMaster=no`,
+`ControlPath=none`), a Foreman or a lane session. At 820 pixels
+wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
 transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
@@ -107,48 +126,67 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 `conveyor-term`. The external row disappears once the managed session is active.
 
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
-  terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
-  to use that program's own history controls.
+  terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
+  If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
+  server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
+  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
 - Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
-- `Ctrl`-click (or `Cmd`-click on macOS) opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Links
-  with `javascript:`, `data:` or other schemes are ignored.
+- In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
+  sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
+  arrow keys.
+- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Dragging to select text does
+  not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
+- `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
+  based on the mode the active program enables.
+- On touch screens, press and hold on the terminal to start a text selection, then drag to extend it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
-  ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
-  tmux answers `?` locally from its own top paste buffer.
+  ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
+  `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
-  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. When embedded in the Board, the terminal bars are more compact.
+  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
+  a second row. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
-- **Copy attach command** in the status bar copies a shell-safe `tmux -S '<socket>' attach-session -t '=<session>'`
+- **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
   notice bar displays the command.
-- **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
-  process and deletes the tmux session.
-- If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
+- Each terminal tab and rail row has a **×** button that opens **Disconnect** and **End session** for that single
+  session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
+  stops the process and deletes the tmux session.
+- If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
+  banner with **Reconnect** (or **Unlock to reconnect** if locked). If a
+  connection fails, the **Error.** banner shows the error message and offers **Retry** (or **Unlock to reconnect** if
+  locked).
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
   **Session exited** banner. In the left rail, exited sessions show an **exited** badge. When the session limit is
   reached, `conveyor-term` reclaims exited sessions first. If a session is no longer in `conveyor-term`, the banner reads
   **Session ended.** and offers **Close**.
+- Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
+  showing the **Session ended.** banner.
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
-  [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
+  [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
   and writable.
-- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas.
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas. When embedded in the Board, it
+  moves focus back to the Board shell.
+- Keyboard focus on the first control in the top bar shows a **Skip to terminal** link that moves focus to the
+  terminal workspace.
 
 ### Embedded Pulse side pane
 
 Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
 terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
-and saved-log evidence). `/terminal` does not open a second live event feed of its own.
+and saved-log evidence). `/terminal` does not open a second live event feed of its own. When `/terminal` is embedded
+inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state does not auto-open.
 
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
   the viewport width).
 - In **Split** mode, Pulse docks beside the panes when at least 1,100 pixels remain and overlays them otherwise.
-- On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal and disables input to the
-  terminal panes and touch bar until closed.
+- On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal, moves focus inside the
+  sheet, and disables input outside the sheet until closed.
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
@@ -562,11 +600,13 @@ the note under **Pause all projects** say what the button does, at each width.
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
-  (pause a project in Pause and stop). **Open Foreman** opens `/terminal?open=foreman&repo=<project>` in a new tab
-  with that project picked in the **New terminal** dialog without starting a session. Below the projects are the Foremen. A Foreman whose note on a
+  (pause a project in Pause and stop). When terminals are enabled, **Open Foreman** switches to the in-Board
+  **Terminal** tab with that project picked in the **New terminal** dialog without starting a session (Shift-click or
+  middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab); when terminal mode is `off`, the button is
+  hidden. Below the projects are the Foremen. A Foreman whose note on a
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
   waiting on it. Its row shows the time of its last note, also after the note ends, lists each item waiting on it,
-  and includes **Open Foreman** for the Foreman's first project.
+  and, when terminals are enabled, includes **Open Foreman** (one link per project for a group Foreman).
   In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -797,7 +837,7 @@ The top strip shows **Terminal** first (when terminals are enabled), followed by
 Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
 Board shortcuts. A badge on a destination counts what to look at there:
 
-- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window.
+- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window and at most every 30 seconds while visible.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
@@ -852,7 +892,7 @@ On the right of the strip:
 
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
-**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**, along with a **Terminal** pop-out link when terminals are enabled.
+**⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**, along with a **Terminal** button that switches to the in-Board **Terminal** tab when terminals are enabled.
 On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
@@ -1631,7 +1671,7 @@ The Board records each successful action in the ruling log.
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
   `land` or `reset` command: commit the change first. A new file alone does not stop `land`, and stops `reset` only when `main` tracks that path. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
-  When terminals are enabled, a Fast lane or Research lane card with a worktree also shows **Open in Terminal**, which opens `/terminal?open=lane-fast&repo=<repo>` or `/terminal?open=lane-research&repo=<repo>` in a new tab.
+  When terminals are enabled, a Fast lane or Research lane card with a worktree also shows **Open in Terminal**, which switches to the in-Board **Terminal** tab with `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new tab).
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.

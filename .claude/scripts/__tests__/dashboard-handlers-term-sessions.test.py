@@ -1,18 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Lazy wsproto loading (503 only on WS upgrades), preexec-free PTY launcher helper (conveyor_pty_exec.py),
-and local tmux session management (POST /api/terms, GET /api/terms, POST /api/terms/kill) via term_tmux()
+"""Lazy wsproto loading (503 only on WS upgrades) and local tmux session management
+(POST /api/terms, GET /api/terms, POST /api/terms/kill) via term_tmux()
 tested through dashboard_server.py's Handler in-process."""
-import errno
 import json
 import os
 import re
-import select
+import shlex
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -21,7 +20,6 @@ from unittest import mock
 import dashboard_handlers as dh
 from dashboard_handlers import AU, PORT, PW, H, U, ds
 
-PTY_EXEC = os.path.join(dh.SCRIPTS, 'conveyor_pty_exec.py')
 REQ_FILE = os.path.join(dh.SCRIPTS, 'requirements.txt')
 TERM_SVC = os.path.join(dh.SCRIPTS, 'dashboard_term_service.sh')
 REAL_TMUX = shutil.which('tmux')
@@ -33,31 +31,6 @@ def audit_rows():
 
 def unlock_local(jar):
     return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
-
-
-def read_pty_all(master_fd, proc, timeout=10.0):
-    """Drain master_fd until EOF or process exit without busy-sleeping."""
-    chunks = []
-    deadline = time.monotonic() + timeout
-    while True:
-        left = max(0.0, deadline - time.monotonic())
-        if left == 0.0:
-            break
-        rlist, _, _ = select.select([master_fd], [], [], min(0.2, left))
-        if rlist:
-            try:
-                data = os.read(master_fd, 4096)
-            except OSError as e:
-                if e.errno == errno.EIO:
-                    break
-                raise
-            if not data:
-                break
-            chunks.append(data)
-        elif proc.poll() is not None:
-            break
-    rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
-    return rc, b''.join(chunks).decode('utf-8', 'replace')
 
 
 class TerminalWsprotoAndSessions(unittest.TestCase):
@@ -172,32 +145,8 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         tracked = set(res.stdout.splitlines())
         self.assertIn('.claude/scripts/dashboard_server_term_grants.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term.py', tracked)
+        self.assertIn('.claude/scripts/dashboard_server_term_ws_proto.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term_ws.py', tracked)
-
-    def _run_pty(self, cmd, *, use_slave_fd=True):
-        """Run conveyor_pty_exec.py against a real PTY without preexec_fn; return (rc, output, slave_name)."""
-        master_fd, slave_fd = os.openpty()
-        slave_name = os.ttyname(slave_fd)
-        try:
-            if use_slave_fd:
-                proc = subprocess.Popen(
-                    [sys.executable, PTY_EXEC, '--slave-fd', str(slave_fd), '--', *cmd],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    pass_fds=(slave_fd,), close_fds=True,
-                )
-            else:
-                proc = subprocess.Popen(
-                    [sys.executable, PTY_EXEC, '--', *cmd],
-                    stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True,
-                )
-            os.close(slave_fd)
-            slave_fd = -1
-            rc, out = read_pty_all(master_fd, proc)
-        finally:
-            os.close(master_fd)
-            if slave_fd >= 0:
-                os.close(slave_fd)
-        return rc, out, slave_name
 
     def _setup_default_host(self):
         """Write a default single-machine host.json ({host, main}) resolving to record 'project'."""
@@ -308,7 +257,43 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(dh.get('/api/terms', jar).json()['sessions'], [])
         r_down_kill = dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar)
         self.assertEqual(r_down_kill.status, 503)
-        self.assertIn('/conveyor-belt:setup', r_down_kill.text)
+        self.assertNotIn('/conveyor-belt:setup', r_down_kill.text)
+        self.assertIn('dashboard_term_service.sh ensure', r_down_kill.text)
+
+    def test_absent_service_messages_omit_stale_setup_hint(self):
+        # Bug: POST /api/terms returning the stale '/conveyor-belt:setup' 503 message from term_list_sessions
+        # (after ensure exits 0 but the socket stays absent) or _term_create_session (when new-session reports absent).
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        absent = subprocess.CompletedProcess(['tmux'], 1, '', 'conveyor-term: tmux socket absent\n')
+        ok_empty = subprocess.CompletedProcess(['tmux'], 0, '', '')
+
+        # Proof input: list-sessions absent -> ensure exits 0 -> retry list-sessions still absent (term_list_sessions).
+        calls = []
+
+        def fake_absent_after_ensure(*args, **kw):
+            calls.append((kw.get('action', 'tmux'), args))
+            return ok_empty if kw.get('action') == 'ensure' else absent
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_absent_after_ensure):
+            r_retry = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_retry.status, 503)
+        self.assertNotIn('/conveyor-belt:setup', r_retry.text)
+        self.assertIn('dashboard_term_service.sh ensure', r_retry.text)
+        self.assertEqual([c[0] for c in calls], ['tmux', 'ensure', 'tmux'])
+
+        # Same stale-message path on new-session reporting absent (_term_create_session).
+        def fake_new_session_absent(*args, **kw):
+            return absent if args[:1] == ('new-session',) else ok_empty
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_new_session_absent):
+            r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_new.status, 503)
+        self.assertNotIn('/conveyor-belt:setup', r_new.text)
+        self.assertIn('dashboard_term_service.sh ensure', r_new.text)
 
     def test_create_local_shell_auto_starts_tmux_on_private_socket(self):
         # Bug: POST /api/terms failing with 503 when conveyor-term has not been manually installed or started,
@@ -560,6 +545,115 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIn('second-err', lines)
         self.assertTrue(any('Pane is dead (status 7' in ln for ln in lines), lines)
 
+    def test_history_invalid_utf8_returns_replacement_chars_not_500(self):
+        # Bug (#3760): run_script() used Popen(..., text=True) without encoding='utf-8', errors='replace',
+        # so invalid UTF-8 bytes in tmux history output raised an uncaught UnicodeDecodeError (HTTP 500).
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        real_run_script = ds.run_script
+        raw_payload = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"1\\t0\\t0\\nbad:\\xff\\xfe:ok\\n")']
+        calls = []
+
+        def fake_term_tmux(*args, timeout=ds.TERM_TMUX_TIMEOUT, action='tmux'):
+            calls.append(args)
+            return real_run_script(raw_payload, timeout)
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_term_tmux):
+            r = dh.get('/api/terms/ct-utf8/history', jar)
+        self.assertEqual(r.status, 200, f'expected 200 with replacement chars, got {r!r}')
+        data = r.json()
+        self.assertEqual(data['lines'], ['bad:\ufffd\ufffd:ok'])
+        self.assertEqual((data['historySize'], data['alternateOn']), (1, False))
+        self.assertNotIn('truncated', data)
+        self.assertEqual(len(calls), 1, f'history should issue 1 tmux call, got {calls!r}')
+        self.assertTrue(any('-J' in a for a in calls[0]), f'expected -J in capture-pane args: {calls[0]!r}')
+
+        # Defensive UnicodeDecodeError handling in term_tmux_run maps to 502 tmux-failed.
+        with (mock.patch.object(ds, 'run_script', side_effect=UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'bad')),
+              self.assertRaises(ds.Refused) as ctx):
+            ds.term_tmux_run('has-session', '-t', '=ct-utf8')
+        self.assertEqual((ctx.exception.code, ctx.exception.reason), (502, 'tmux-failed'))
+
+    def test_history_single_call_joins_wrapped_lines_validates_metadata_and_caps_4mib(self):
+        # Bug (#3760): _term_capture_history_with split metadata and capture into 2 tmux calls (race),
+        # omitted -J (splitting wrapped lines), used .strip() on metadata, and had no 4 MiB output cap.
+        _, sock, log, _ = self._start_tmux_fixture()
+        sample_dir = os.path.join(dh.M, 'sample-repo')
+        os.makedirs(sample_dir, exist_ok=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': sample_dir,
+            'records': [{'repo': 'sample', 'main': sample_dir}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        wrapped = 'W' * 40
+
+        def tmux_ok(*args, timeout=None):
+            res = subprocess.run([REAL_TMUX, '-N', '-S', sock, *args], env=env, capture_output=True, text=True,
+                                 check=False, timeout=timeout)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res
+
+        # Run printf directly (no interactive shell prompt/readline race with send-keys).
+        tmux_ok('wait-for', '-L', 'wrap-done')
+        cmd = (f'printf "{wrapped}\\n\\n\\n\\n\\n\\n\\n"; '
+               f'{shlex.quote(REAL_TMUX)} -N -S {shlex.quote(sock)} wait-for -U wrap-done; '
+               'exec sleep 60')
+        tmux_ok('new-session', '-d', '-x', '20', '-y', '5', '-s', 'wrap-test', '-c', sample_dir,
+                'sh', '-c', cmd)
+        tmux_ok('wait-for', '-L', 'wrap-done', timeout=5)
+        tmux_ok('wait-for', '-U', 'wrap-done')
+
+        dh.write(log, '')
+        r_wrap = dh.get('/api/terms/wrap-test/history', jar)
+        self.assertEqual(r_wrap.status, 200)
+        wrap_data = r_wrap.json()
+        self.assertIn(wrapped, wrap_data['lines'], f'expected joined wrapped line in {wrap_data["lines"]!r}')
+        self.assertGreater(wrap_data['historySize'], 0)
+        self.assertFalse(wrap_data['alternateOn'])
+        self.assertNotIn('truncated', wrap_data)
+        tmux_calls = [ln for ln in dh.lines(log) if 'wrap-test' in ln]
+        self.assertEqual(len(tmux_calls), 1, f'expected 1 tmux call for history, got {tmux_calls!r}')
+
+        # Strict single-line metadata validation rejects malformed outputs.
+        for bad_meta in ('', '1\t0\t0', '\n1\t0\t0\n', '1\t0\t0 \n', '\u0662\t0\t0\n',
+                         '1\t2\t0\n', '1\t0\t2\n', '0\t0\t0\nextra\n'):
+            with mock.patch.object(ds, 'term_tmux_run',
+                                   return_value=subprocess.CompletedProcess(['tmux'], 0, bad_meta, '')):
+                r_bad = dh.get('/api/terms/wrap-test/history', jar)
+            self.assertEqual(r_bad.status, 502, f'expected 502 for bad metadata {bad_meta!r}, got {r_bad!r}')
+
+        # Multi-line output over 4 MiB drops oldest lines, sets truncated: True, and caps JSON <= 4 MiB.
+        big_lines = ''.join(f'line-{i:04d}-' + ('x' * 5000) + '\n' for i in range(950))
+        with mock.patch.object(ds, 'term_tmux_run',
+                               return_value=subprocess.CompletedProcess(['tmux'], 0, f'950\t1\t0\n{big_lines}', '')):
+            r_big = dh.get('/api/terms/wrap-test/history', jar)
+        self.assertEqual(r_big.status, 200)
+        big_data = r_big.json()
+        self.assertTrue(big_data.get('truncated'), 'expected truncated: True above 4 MiB')
+        self.assertEqual((big_data['historySize'], big_data['alternateOn']), (950, True))
+        self.assertNotIn('line-0000-', big_data['lines'][0])
+        self.assertTrue(big_data['lines'][-1].startswith('line-0949-'))
+        self.assertLessEqual(len(r_big.text.encode('utf-8')), 4 * 1024 * 1024)
+
+        # Single oversized multi-byte line trims from the front cleanly as valid UTF-8 <= 4 MiB JSON.
+        huge_mb = '1\t0\t0\n' + ('\u00e9' * 800000) + 'TAIL\n'
+        with mock.patch.object(ds, 'term_tmux_run',
+                               return_value=subprocess.CompletedProcess(['tmux'], 0, huge_mb, '')):
+            r_mb = dh.get('/api/terms/wrap-test/history', jar)
+        self.assertEqual(r_mb.status, 200)
+        mb_data = r_mb.json()
+        self.assertTrue(mb_data.get('truncated'))
+        self.assertEqual(len(mb_data['lines']), 1)
+        self.assertTrue(mb_data['lines'][0].endswith('TAIL'))
+        self.assertLessEqual(len(r_mb.text.encode('utf-8')), 4 * 1024 * 1024)
+
     def test_session_cap_evicts_oldest_idle_and_refuses_when_all_attached(self):
         # Bug: evicting a newer active unattached session over the oldest idle one, keeping tickets for an evicted
         # session, or failing to return a 409 error naming active sessions when all 8 are live and attached.
@@ -607,67 +701,234 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         for sid in ids_after_evict:
             self.assertIn(sid, r_full.text)
 
-    def test_conveyor_pty_exec_acquires_ctty_without_preexec_fn(self):
-        # Bug: conveyor_pty_exec.py failing to acquire a controlling terminal via setsid()+TIOCSCTTY without
-        # preexec_fn, failing to bind stdio, or leaving SIGPIPE ignored for exec'd programs.
-        probe = (
-            'import json, os\n'
-            'ctty_ok = False\n'
-            'try:\n'
-            '    fd = os.open("/dev/tty", os.O_RDWR)\n'
-            '    os.close(fd)\n'
-            '    ctty_ok = True\n'
-            'except OSError:\n'
-            '    pass\n'
-            'print(json.dumps({\n'
-            '    "ctty_ok": ctty_ok,\n'
-            '    "sid_eq_pid": os.getsid(0) == os.getpid(),\n'
-            '    "fg_pgrp_ok": os.tcgetpgrp(0) == os.getpgrp(),\n'
-            '    "stdio": [os.ttyname(0), os.ttyname(1), os.ttyname(2)],\n'
-            '}))\n'
+    @staticmethod
+    def _run_in_thread(fn, timeout=2.0):
+        box = []
+        t = threading.Thread(target=lambda: box.append(fn()), daemon=True)
+        t.start()
+        t.join(timeout=timeout)
+        return t, box
+
+    def _assert_local_create_kill_while_remote_blocks(self, jar, remote_op, orig_run_script):
+        entered = threading.Event()
+        release = threading.Event()
+        block_cmd = 'list-sessions' if remote_op == 'create' else 'kill-session'
+
+        def fake_run_script(argv, timeout):
+            if argv and argv[0] == 'ssh':
+                cmd = argv[-1]
+                if block_cmd in cmd:
+                    entered.set()
+                    release.wait(timeout=5.0)
+                    out = (1, '', 'no sessions\n') if block_cmd == 'list-sessions' else (0, '', '')
+                    return subprocess.CompletedProcess(argv, *out)
+                if 'new-session' in cmd:
+                    return subprocess.CompletedProcess(argv, 0, '1700000000\n', '')
+                return subprocess.CompletedProcess(argv, 0, '/run/user/1000/conveyor-term/tmux.sock\n', '')
+            return orig_run_script(argv, timeout)
+
+        remote_box = []
+        local_threads = []
+        remote_thread = None
+        try:
+            with mock.patch.object(ds, 'run_script', side_effect=fake_run_script):
+                if remote_op == 'create':
+                    body, path, want = {'kind': 'shell-host', 'repo': 'project'}, '/api/terms', 201
+                else:
+                    body, path, want = {'sessionId': 'host-ct-0123456789ab'}, '/api/terms/kill', 200
+                remote_thread = threading.Thread(
+                    target=lambda: remote_box.append(dh.post(path, body, jar)),
+                    daemon=True,
+                )
+                remote_thread.start()
+                self.assertTrue(entered.wait(timeout=5.0), f'remote {remote_op} SSH call did not block')
+
+                t_create, create_box = self._run_in_thread(
+                    lambda: dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+                )
+                local_threads.append(t_create)
+                self.assertFalse(t_create.is_alive(), f'local create blocked while remote {remote_op} SSH call held lock')
+                self.assertEqual(len(create_box), 1, 'local create raised an exception')
+                self.assertEqual(create_box[0].status, 201, f'local create returned {create_box[0]!r}')
+                sid = create_box[0].json()['id']
+
+                t_kill, kill_box = self._run_in_thread(
+                    lambda: dh.post('/api/terms/kill', {'sessionId': sid}, jar)
+                )
+                local_threads.append(t_kill)
+                self.assertFalse(t_kill.is_alive(), f'local kill blocked while remote {remote_op} SSH call held lock')
+                self.assertEqual(len(kill_box), 1, 'local kill raised an exception')
+                self.assertEqual(kill_box[0].status, 200, f'local kill returned {kill_box[0]!r}')
+                self.assertEqual(kill_box[0].json(), {'killed': True, 'sessionId': sid})
+
+                release.set()
+                remote_thread.join(timeout=5.0)
+                self.assertFalse(remote_thread.is_alive(), f'remote {remote_op} thread did not exit')
+                self.assertEqual(len(remote_box), 1, f'remote {remote_op} raised an exception')
+                self.assertEqual(remote_box[0].status, want, f'remote {remote_op} returned {remote_box[0]!r}')
+        finally:
+            release.set()
+            if remote_thread is not None:
+                remote_thread.join(timeout=5.0)
+            for t in local_threads:
+                t.join(timeout=5.0)
+
+    def test_local_create_and_kill_succeed_while_remote_ssh_blocks(self):
+        # Bug (#3756 D2): shared TERM_SESSIONS_LOCK held across blocking remote SSH calls freezes local
+        # terminal create and kill.
+        self._start_tmux_fixture()
+        local_repo = os.path.join(dh.M, 'project-repo')
+        os.makedirs(local_repo, exist_ok=True)
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': 'buildbox',
+            'ssh': 'ops@buildbox.example.com',
+            'main': local_repo,
+            'records': [{'repo': 'project', 'main': local_repo}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        orig_run_script = ds.run_script
+        for remote_op in ('create', 'kill'):
+            with self.subTest(remote_op=remote_op):
+                self._assert_local_create_kill_while_remote_blocks(jar, remote_op, orig_run_script)
+
+    def test_attach_command_defaults_to_env_unset_tmux_and_no_start(self):
+        # Bug (#3755 D2): term_attach_command() omitted env -u TMUX and defaulted no_start=False, so pasting
+        # attachCommand when conveyor-term is down spawned a bare server and pasting inside tmux failed nesting.
+        _, sock, _, _ = self._start_tmux_fixture()
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        self.assertEqual(
+            ds.term_attach_command('/tmp/a/tmux.sock', 'ct-0123456789ab'),
+            "env -u TMUX tmux -N -S '/tmp/a/tmux.sock' attach-session -t '=ct-0123456789ab'",
         )
-        # Mode 1: explicit --slave-fd passed via pass_fds (no preexec_fn).
-        rc, out, slave_name = self._run_pty([sys.executable, '-c', probe], use_slave_fd=True)
-        self.assertEqual(rc, 0, f'pty_exec --slave-fd failed: {out!r}')
-        info = json.loads(out.strip().splitlines()[-1])
-        self.assertTrue(info['ctty_ok'], f'failed to acquire /dev/tty: {info!r}')
-        self.assertTrue(info['sid_eq_pid'], f'setsid did not create new session: {info!r}')
-        self.assertTrue(info['fg_pgrp_ok'], f'TIOCSCTTY did not bind fg pgrp: {info!r}')
-        self.assertEqual(info['stdio'], [slave_name, slave_name, slave_name])
+        self.assertEqual(
+            ds.term_attach_command('/tmp/a/tmux.sock', 'ct-0123456789ab', no_start=False),
+            "env -u TMUX tmux -S '/tmp/a/tmux.sock' attach-session -t '=ct-0123456789ab'",
+        )
+        remote_cmd = ds.term_host_attach_command('ops@buildbox.example.com', '/run/user/1000/conveyor-term/tmux.sock',
+                                                 'ct-0123456789ab')
+        remote_script = shlex.split(remote_cmd)[-1]
+        self.assertIn(ds._TERM_REMOTE_TMUX_RESOLVE, remote_script)
+        self.assertIn('exec env -u TMUX "$t" -N -S \'/run/user/1000/conveyor-term/tmux.sock\'', remote_script)
+        # Bug (E1): copied remote attachCommand ran bare `tmux`, failing when Homebrew is off non-interactive PATH.
+        with tempfile.TemporaryDirectory(prefix='attfb.') as tmpd:
+            env_only = os.path.join(tmpd, 'bin')
+            os.makedirs(env_only)
+            os.symlink(shutil.which('env'), os.path.join(env_only, 'env'))
+            brew_bin = os.path.join(tmpd, 'brew-tmux')
+            local_bin = os.path.join(tmpd, 'local-tmux')
+            dh.write(brew_bin, '#!/bin/sh\nprintf "brew:%s:TMUX=%s\\n" "$*" "${TMUX-UNSET}"\n', mode=0o755)
+            dh.write(local_bin, '#!/bin/sh\nprintf "local:%s:TMUX=%s\\n" "$*" "${TMUX-UNSET}"\n', mode=0o755)
+            fb_script = (remote_script
+                         .replace('/opt/homebrew/bin/tmux', brew_bin)
+                         .replace('/usr/local/bin/tmux', local_bin))
+            res_fb = subprocess.run(['/bin/sh', '-c', fb_script],
+                                    env={'HOME': tmpd, 'PATH': env_only, 'TMUX': 'nested'},
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(res_fb.returncode, 0, res_fb.stderr)
+            self.assertEqual(
+                res_fb.stdout.strip(),
+                'brew:-N -S /run/user/1000/conveyor-term/tmux.sock attach-session -t =ct-0123456789ab:TMUX=UNSET',
+            )
+            os.chmod(brew_bin, 0o644)
+            res_local = subprocess.run(['/bin/sh', '-c', fb_script],
+                                       env={'HOME': tmpd, 'PATH': env_only, 'TMUX': 'nested'},
+                                       capture_output=True, text=True, check=False)
+            self.assertEqual(res_local.returncode, 0, res_local.stderr)
+            self.assertEqual(
+                res_local.stdout.strip(),
+                'local:-N -S /run/user/1000/conveyor-term/tmux.sock attach-session -t =ct-0123456789ab:TMUX=UNSET',
+            )
 
-        # Mode 2: default fd 0 (stdin/stdout/stderr bound to slave_fd, no preexec_fn).
-        rc2, out2, slave_name2 = self._run_pty([sys.executable, '-c', probe], use_slave_fd=False)
-        self.assertEqual(rc2, 0, f'pty_exec default fd 0 failed: {out2!r}')
-        info2 = json.loads(out2.strip().splitlines()[-1])
-        self.assertTrue(info2['ctty_ok'] and info2['sid_eq_pid'] and info2['fg_pgrp_ok'])
-        self.assertEqual(info2['stdio'], [slave_name2, slave_name2, slave_name2])
+        r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_new.status, 201)
+        sess = r_new.json()
+        want = f"env -u TMUX tmux -N -S '{sock}' attach-session -t '={sess['id']}'"
+        self.assertEqual(sess['attachCommand'], want)
+        listed = dh.get('/api/terms', jar).json()['sessions']
+        self.assertEqual([s['attachCommand'] for s in listed if s['id'] == sess['id']], [want])
 
-        # Verify SIGPIPE is restored to SIG_DFL for exec'd non-Python programs.
-        rc_pipe, _, _ = self._run_pty(['/bin/sh', '-c', 'kill -PIPE $$'], use_slave_fd=True)
-        self.assertEqual(rc_pipe, -signal.SIGPIPE, f'expected SIGPIPE (-{signal.SIGPIPE}), got {rc_pipe}')
+    def test_ws_ticket_preserved_on_transient_502_503_504(self):
+        # Bug (#3756): single-use WS ticket was consumed before transient 502/503/504 session and slot checks,
+        # burning tickets when a transient failure occurred before HTTP 101.
+        self._start_tmux_fixture()
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        created = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(created.status, 201)
+        sid = created.json()['id']
+        tk = dh.post('/api/terms/ticket', {'sessionId': sid}, jar)
+        self.assertEqual(tk.status, 200)
+        tok = tk.json()['ticket']
+        ws_hdrs = [
+            ('Origin', U),
+            ('Upgrade', 'websocket'),
+            ('Connection', 'Upgrade'),
+            ('Sec-WebSocket-Version', '13'),
+            ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ=='),
+            ('Sec-WebSocket-Protocol', f'conveyor-term-v1, conveyor-ticket-{tok}'),
+        ]
+        # 502, 503, 504 from session check must leave ticket unconsumed and absent from responses/audit.
+        for code, reason in ((502, 'tmux-failed'), (503, 'service-unavailable'), (504, 'service-unavailable')):
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=ds._term_refuse(f'err-{code}', code, reason)):
+                r = dh.get(f'/ws/term/{sid}', jar, headers=ws_hdrs)
+            self.assertEqual(r.status, code)
+            self.assertNotIn(tok, r.text)
+            self.assertNotIn(tok, dh.read(AU))
 
-    def test_conveyor_pty_exec_exits_cleanly_on_exec_and_usage_failures(self):
-        # Bug: conveyor_pty_exec.py crashing with a Python traceback or wrong exit code on exec or arg failures.
-        rc_missing, out_missing, _ = self._run_pty(['/nonexistent/conveyor-no-such-bin'], use_slave_fd=True)
-        self.assertEqual(rc_missing, 127, f'expected exit 127 for ENOENT, got {rc_missing}: {out_missing!r}')
-        self.assertIn('cannot exec', out_missing)
-        self.assertNotIn('Traceback', out_missing)
+        # 503 attachment-limit from slot acquisition must also preserve the ticket.
+        with mock.patch.object(ds, '_term_ws_acquire_slot', side_effect=lambda h, u, t, s: (
+            h.reply(503, 'maximum of 4 terminal attachments reached', {'Cache-Control': 'no-store'}), None
+        )[1]):
+            r_cap = dh.get(f'/ws/term/{sid}', jar, headers=ws_hdrs)
+        self.assertEqual(r_cap.status, 503)
+        self.assertNotIn(tok, r_cap.text)
+        self.assertNotIn(tok, dh.read(AU))
 
-        noexec = os.path.join(dh.M, 'not-exec')
-        dh.write(noexec, '#!/bin/sh\necho hi\n', mode=0o600)
-        rc_perm, out_perm, _ = self._run_pty([noexec], use_slave_fd=True)
-        self.assertEqual(rc_perm, 126, f'expected exit 126 for EACCES, got {rc_perm}: {out_perm!r}')
-        self.assertIn('cannot exec', out_perm)
-        self.assertNotIn('Traceback', out_perm)
+        # Same ticket must still be valid for exactly one consumption, then replay fails.
+        self.assertIsNotNone(ds.term_consume_ticket(
+            tok, session_id=sid, origin=U, peer_ip='127.0.0.1',
+            host=H, server_port=PORT, cookies=jar.header(),
+        ))
+        self.assertIsNone(ds.term_consume_ticket(
+            tok, session_id=sid, origin=U, peer_ip='127.0.0.1',
+            host=H, server_port=PORT, cookies=jar.header(),
+        ))
 
-        bad_empty = subprocess.run([sys.executable, PTY_EXEC], capture_output=True, text=True, check=False)
-        self.assertEqual(bad_empty.returncode, 2)
-        self.assertNotIn('Traceback', bad_empty.stderr)
-        bad_notty = subprocess.run([sys.executable, PTY_EXEC, '--', '/bin/true'],
-                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-        self.assertEqual(bad_notty.returncode, 2)
-        self.assertIn('not a TTY', bad_notty.stderr)
-        self.assertNotIn('Traceback', bad_notty.stderr)
+    def test_foreman_external_refusal_runs_before_reclaim(self):
+        # Bug (E1, #3758): _term_create_session() called _term_reclaim_sessions() before before_create(), so a 409
+        # non-takeover Foreman refusal evicted an idle terminal session when MAX_TERM_SESSIONS were open.
+        fake_sessions = [
+            {'id': f'ct-{i:012x}', 'kind': 'shell-local', 'repo': 'project', 'dead': False}
+            for i in range(ds.MAX_TERM_SESSIONS)
+        ]
+        checkout = {
+            'primaryRepo': 'project',
+            'projects': ['project'],
+            'group': False,
+            'cwd': dh.M,
+            'foremanDir': dh.M,
+        }
+        with mock.patch.object(ds, '_term_resolve_foreman_checkout', return_value=checkout), \
+                mock.patch.object(ds, '_term_foreman_script', return_value=os.path.join(dh.M, 'conveyor.sh')), \
+                mock.patch.object(ds, 'term_foreman_external', return_value=True), \
+                mock.patch.object(ds, 'term_list_sessions', return_value=fake_sessions), \
+                mock.patch.object(ds, '_term_reclaim_sessions') as reclaim_mock, \
+                mock.patch.object(ds, 'term_tmux_run') as tmux_mock, \
+                self.assertRaises(ds.Refused) as ctx:
+            ds.term_create_foreman('project', 'claude', 'max')
+        self.assertEqual(ctx.exception.code, 409)
+        self.assertEqual(ctx.exception.reason, 'foreman-external')
+        self.assertIn('Take over in the session rail', str(ctx.exception))
+        reclaim_mock.assert_not_called()
+        tmux_mock.assert_not_called()
 
 
 if __name__ == '__main__':

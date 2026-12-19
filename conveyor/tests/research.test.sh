@@ -146,7 +146,7 @@ EOF
 
   # Custom lanes.research.worktree in host.json must also work through the linked conveyor/ config under ochome.
   w=$T/$CASE/custom-res
-  jq --arg w "$w" '.lanes.research.worktree = $w' "$XDG_CONFIG_HOME/conveyor/host.json" > "$XDG_CONFIG_HOME/conveyor/host.new" \
+  jq --arg w "$w" 'del(.records[0].lanes.research) | .lanes.research.worktree = $w' "$XDG_CONFIG_HOME/conveyor/host.json" > "$XDG_CONFIG_HOME/conveyor/host.new" \
     && mv "$XDG_CONFIG_HOME/conveyor/host.new" "$XDG_CONFIG_HOME/conveyor/host.json"
   out=$(loop lane research create 2>&1) || fail "custom create failed: $out"
   cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
@@ -528,4 +528,72 @@ t_lanenote() {
     || fail "wrong write-failure message for research lane: $out"
   compgen -G "$host.lane.*" >/dev/null && fail "left behind temp file after write failure: $(ls "$host.lane."*)"
   return 0
+}
+
+# Bug caught (#3758): conveyor/lanes/research.sh read only top-level .lanes.research.worktree, ignoring the matching
+# project record's records[].lanes.research.worktree on multi-project hosts.
+t_researchrecordwt() {
+  local pin=6234567890123456789012345678901234567890 engine host other link other_wt rec_wt top_wt out
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
+  # The probe needs a working shell even on hosts without a sandbox.
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
+
+  other=$T/$CASE/other; mkdir -p "$other"
+  link=$T/$CASE/main-link; ln -s "$R" "$link"
+  other_wt=$T/$CASE/other-wt; rec_wt=$T/$CASE/rec-wt; top_wt=$T/$CASE/top-wt
+  jq -cn --arg om "$other" --arg ow "$other_wt" --arg m "$link/." --arg rw "$rec_wt" --arg tw "$top_wt" \
+    '{records:[{repo:"other",main:$om,lanes:{research:{worktree:$ow}}},{repo:"alpha",main:$m,lanes:{research:{worktree:$rw}}}],lanes:{research:{worktree:$tw}}}' > "$host"
+
+  # 1. Matching record's worktree (matched via symlink + trailing /.) beats top-level and sibling record.
+  out=$(loop lane research create 2>&1) || fail "record create failed: $out"
+  [ -d "$rec_wt" ] && [ ! -e "$top_wt" ] && [ ! -e "$other_wt" ] && [ ! -e "$R-research" ] \
+    || fail "expected record worktree $rec_wt (not $top_wt, $other_wt, or $R-research): $out"
+  jq -e --arg ow "$other_wt" --arg rw "$rec_wt" \
+    '.records[0].lanes.research.worktree == $ow and .records[1].lanes.research.worktree == $rw' "$host" >/dev/null \
+    || fail "record worktrees changed unexpectedly: $(cat "$host")"
+
+  # 2. Empty per-record worktree falls back to top-level .lanes.research.worktree without touching sibling record.
+  jq '.records[1].lanes.research.worktree = ""' "$host" > "$host.new" && mv "$host.new" "$host"
+  out=$(loop lane research create 2>&1) || fail "top-level fallback create failed: $out"
+  [ -d "$top_wt" ] && [ ! -e "$other_wt" ] && [ ! -e "$R-research" ] \
+    || fail "expected top-level fallback worktree $top_wt: $out"
+  jq -e --arg ow "$other_wt" --arg tw "$top_wt" \
+    '.records[0].lanes.research.worktree == $ow and .records[1].lanes.research.worktree == $tw' "$host" >/dev/null \
+    || fail "top-level fallback did not preserve sibling or record lane: $(cat "$host")"
+
+  # 3. Absent record and top-level worktrees fall back to $R-research.
+  jq 'del(.records[1].lanes.research, .lanes)' "$host" > "$host.new" && mv "$host.new" "$host"
+  out=$(loop lane research create 2>&1) || fail "default fallback create failed: $out"
+  [ -d "$R-research" ] && [ ! -e "$other_wt" ] \
+    || fail "expected default fallback worktree $R-research: $out"
+  return 0
+}
+
+# Bug caught (#3767): start() read only CONVEYOR_INTERACTIVE_CLI (matching agy) while guard() read only
+# CONVEYOR_RESEARCH_CLI (matching antigravity), so either env var alone or both together gave mismatched modes.
+t_researchclienv() {
+  local row r i exp s_out g_out s_mode g_mode d=$T/$CASE rdir=$T/$CASE/r ldir=$T/$CASE/ld ev
+  mkdir -p "$rdir" "$ldir"
+  for row in "antigravity|-|nonclaude" "codex|-|nonclaude" "opencode|-|nonclaude" "agy|-|nonclaude" \
+    "-|agy|nonclaude" "-|codex|nonclaude" "-|opencode|nonclaude" "=|agy|nonclaude" "=|codex|nonclaude" \
+    "claude|codex|claude" "unknown|codex|claude" "opencode|agy|nonclaude" "agy|claude|nonclaude" "-|-|claude" "=|=|claude"; do
+    IFS='|' read -r r i exp <<<"$row"
+    ev=(env -u CONVEYOR_RESEARCH_CLI -u CONVEYOR_INTERACTIVE_CLI -u CONVEYOR_LANE "CLAUDE_CODE_SHELL=/bin/bash" "CONVEYOR_RESEARCH_REPORTS=$rdir" "CONVEYOR_RESEARCH_DIR=$ldir")
+    [ "$r" = - ] || ev+=("CONVEYOR_RESEARCH_CLI=${r#=}")
+    [ "$i" = - ] || ev+=("CONVEYOR_INTERACTIVE_CLI=${i#=}")
+    s_out=$("${ev[@]}" bash "$SRC/lanes/research.sh" start <<<"$(jq -cn --arg d "$d" '{source:"compact",cwd:$d}')")
+    g_out=$("${ev[@]}" bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$d" '{cwd:$d,tool_name:"Bash",tool_input:{command:"git status"}}')")
+    s_mode=bad
+    [[ $s_out == *"Tracked files in this worktree are read-only"* && $s_out != *"Bash runs in a sandbox"* && $s_out != *"Bash has no network"* ]] && s_mode=nonclaude
+    [[ $s_out == *"Bash runs in a sandbox"* && $s_out == *"Bash has no network"* ]] && s_mode=claude
+    g_mode=bad
+    jq -e '.hookSpecificOutput.updatedInput.command | strings | contains("research-bash")' <<<"$g_out" >/dev/null 2>&1 && g_mode=nonclaude
+    jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("is not the one Claude Code runs here"))' <<<"$g_out" >/dev/null 2>&1 && g_mode=claude
+    [ "$s_mode" = "$exp" ] && [ "$g_mode" = "$exp" ] || fail "CLI env ($r, $i): want $exp, got start=$s_mode guard=$g_mode (start=$s_out guard=$g_out)"
+  done
 }

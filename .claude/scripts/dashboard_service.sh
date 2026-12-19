@@ -74,15 +74,25 @@ scrub_install() {
 # The job runs BOARD's copy (the primary checkout's, or the release install's). Every file it points at is checked
 # before anything changes: the page's files are the ones the Control Tower v2 page keeps after it takes index.html's place.
 install() {
-  local script=$BOARD/scripts/$NAME.sh f
-  for f in "$script" "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js"; do
+  local script=$BOARD/scripts/$NAME.sh lib=${BOARD%/*}/conveyor/lib f
+  for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
+    "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" \
+    "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
+    "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
   done
   bash -n "$script" || { echo "dashboard: $script does not parse" >&2; return 1; }
   mkdir -p "$OUT" || return 1
   copy_view || return 1
-  # The server needs the Board's own packages; without them the restarted job would serve nothing.
-  "$BOARD_PY" -c 'import pyotp, segno, cryptography' 2>/dev/null \
+  # The server needs the Board's own packages; wsproto and h11 are skipped when terminal mode is off
+  # (matching doctor() and boardpkgs_ok()). Run in a subshell so lib/install.sh's install() does not replace this one.
+  local pkgs='pyotp, segno, cryptography, wsproto, h11' tmode=''
+  tmode=$(
+    # shellcheck disable=SC1091 # resolved relative to $BOARD at runtime
+    . "$lib/portable.sh" && . "$lib/install.sh" && . "$lib/doctor.sh" && tf=$(termpolicy) && termmode "$tf"
+  ) 2>/dev/null || tmode=''
+  if [ "$tmode" = off ]; then pkgs='pyotp, segno, cryptography'; fi
+  "$BOARD_PY" -c "import $pkgs" 2>/dev/null \
     || { echo "dashboard: the Board's Python ($BOARD_PY) or its packages are missing: run /conveyor-belt:setup (conveyor.sh doctor names what is missing)" >&2; return 1; }
   # The page is served over HTTPS only; this makes the self-signed certificate once and keeps it after that.
   "$BOARD_PY" "${script%/*}/dashboard_server.py" make-cert >/dev/null || { echo "dashboard: could not make the HTTPS certificate" >&2; return 1; }
@@ -93,7 +103,9 @@ install() {
   scrub_install || return 1
   # Every override set at install time goes into the job; with only PATH and HOME it reads the default folders.
   local k mac="" sysd=""
-  for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES CONVEYOR_SCRATCH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME; do
+  for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES \
+    CONVEYOR_SCRATCH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME \
+    CONVEYOR_TERM_SOCKET_DIR CONVEYOR_TERM_SOCKET CONVEYOR_TERM_TMUX_BIN; do
     [ -n "${!k:-}" ] || continue
     mac+="<key>$k</key><string>$(xml "${!k}")</string>"; sysd+="Environment=\"$k=${!k}\""$'\n'
   done
@@ -130,7 +142,7 @@ Environment="PATH=$PATH"
 Environment="HOME=$HOME"
 ${sysd}Restart=always
 RestartSec=10
-MemoryMax=256M
+MemoryMax=512M
 
 [Install]
 WantedBy=default.target
@@ -163,7 +175,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py conveyor/host.json)
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py conveyor/host.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service
 # when one of RESTART_FILES changed. A checkout on another branch, with a merge in progress or with commits

@@ -1,0 +1,396 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for _TermWsPump in dashboard_server_term_ws.py (split from dashboard-term-ws.test.py):
+- Backpressure stall_since reset and zero-progress ACK handling.
+- Off-pump local pane-dead probe execution and cross-reconnect probe deduplication.
+- WebSocket initial winsize parsing and optional TIOCSWINSZ in _term_spawn_attach.
+- Binary BytesMessage / JSON ping grant checks, ping flood cap, closing ignore, and 30s keepalive.
+- Close code 1007, _handle_close_event PTY close, double-close guard, and eviction flush grace."""
+import json
+import threading
+import time
+import unittest
+from unittest import mock
+
+import term_ws_helpers as twh
+from dashboard_handlers import ds
+
+try:
+    import wsproto
+    import wsproto.events as ws_events
+    import wsproto.utilities as ws_utils
+except ImportError:
+    raise SystemExit("FAIL: the Board's virtualenv lacks wsproto or h11: run /conveyor-belt:setup") from None
+
+WS_PROTO = 'conveyor-term-v1'
+TICKET_PREFIX = 'conveyor-ticket-'
+KIB = 1024
+
+
+class TermWsPumpUnitTests(unittest.TestCase):
+    def _new_pump(self, sid, sock=None):
+        return twh.make_pump(self, sid, ws_proto=WS_PROTO, ticket_prefix=TICKET_PREFIX,
+                             wsproto_mod=wsproto, ws_events=ws_events, ws_utils=ws_utils, sock=sock)
+
+    def test_backpressure_stall_since_resets_on_progress_and_detaches_when_stalled(self):
+        # Bug: stall_since was never reset on ACK lowering unacked_bytes or sock.send succeeding while paused,
+        # detaching slow-but-draining clients at 30s; no-op ACKs when unacked_bytes == 0 must not extend the timer.
+        sid = 'ct-0123456789ab'
+        clock = [0.0]
+        sent_once = [False]
+
+        class _SlowSendSock:
+            def send(self, buf):
+                if sent_once[0]:
+                    raise BlockingIOError()
+                sent_once[0] = True
+                return min(len(buf), 16 * KIB)
+
+        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
+            pump, slot, cli_ws, _ = self._new_pump(sid, sock=_SlowSendSock())
+            pump.next_dead_check = None
+            pump.next_recheck = 999.0
+            pump.unacked_bytes = 256 * KIB
+            pump._update_backpressure()
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual((pump.stall_since, slot.stall_since), (0.0, 0.0))
+
+            # Partial ACK lowering unacked_bytes (still > 64 KiB) keeps paused and resets stall_since.
+            clock[0] = 20.0
+            pump._handle_control(json.dumps({'type': 'ack', 'bytes': 64 * KIB}))
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual(pump.unacked_bytes, 192 * KIB)
+            self.assertEqual((pump.stall_since, slot.stall_since), (20.0, 20.0))
+
+            # Past 30s from initial pause: must still be open because ACK made forward progress at 20s.
+            clock[0] = 35.0
+            pump._check_timers(35.0)
+            self.assertFalse(pump.closing)
+
+            # Successful partial sock.send while paused above low water resets stall_since again.
+            pump.ws_out.extend(b'A' * (32 * KIB))
+            clock[0] = 45.0
+            pump._flush_ws()
+            self.assertEqual(len(pump.ws_inflight), 16 * KIB)
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual((pump.stall_since, slot.stall_since), (45.0, 45.0))
+            pump.ws_out.clear()
+            pump.ws_inflight = b''
+
+            clock[0] = 60.0
+            pump._check_timers(60.0)
+            self.assertFalse(pump.closing)
+
+            # No progress for 30s after last send: must detach with 1013 / backpressure-stall.
+            clock[0] = 75.0
+            pump._check_timers(75.0)
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'backpressure-stall')
+            cli_ws.receive_data(bytes(pump.ws_out))
+            evs = list(cli_ws.events())
+            self.assertEqual(len(evs), 1)
+            self.assertEqual((type(evs[0]), evs[0].code), (ws_events.CloseConnection, 1013))
+
+    def test_zero_progress_ack_does_not_reset_stall_since(self):
+        # Bug: an ACK frame arriving while unacked_bytes == 0 (paused by queued >= max_ws_out) could reset
+        # stall_since without actually draining bytes, keeping a wedged client attached indefinitely.
+        sid = 'ct-0123456789ab'
+        clock = [100.0]
+        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
+            pump, slot, _, _ = self._new_pump(sid)
+            pump.next_dead_check = None
+            pump.next_recheck = 999.0
+            pump.ws_out.extend(b'Z' * pump.max_ws_out)
+            pump._update_backpressure()
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual((pump.stall_since, slot.stall_since), (100.0, 100.0))
+            clock[0] = 120.0
+            pump._handle_control(json.dumps({'type': 'ack', 'bytes': 1024}))
+            self.assertEqual((pump.stall_since, slot.stall_since), (100.0, 100.0))
+            clock[0] = 130.0
+            pump._check_timers(130.0)
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'backpressure-stall')
+
+    def test_local_pane_dead_probe_runs_off_pump_thread(self):
+        # Bug: local _check_pane_dead ran synchronously on the PTY pump thread, blocking I/O and pushing
+        # eviction teardown past TERM_WS_EVICT_WAIT (5s).
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        started = threading.Event()
+        release = threading.Event()
+        calls = 0
+
+        def slow_probe(target):
+            nonlocal calls
+            calls += 1
+            self.assertEqual(target, sid)
+            started.set()
+            release.wait(timeout=5)
+            return (True, 5)
+
+        self.addCleanup(release.set)
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
+            # Must return before release is set (non-blocking) and must not start a second concurrent probe.
+            pump._check_timers(pump.next_dead_check)
+            self.assertTrue(started.wait(timeout=5), 'background local probe did not start')
+            self.assertFalse(pump.closing)
+            pump._check_timers(pump.next_dead_check)
+            self.assertEqual(calls, 1)
+
+            release.set()
+            self.assertIsNotNone(pump._dead_probe_thread)
+            pump._dead_probe_thread.join(timeout=5)
+            self.assertFalse(pump._dead_probe_thread.is_alive())
+            pump._check_timers(time.monotonic())
+
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'pane-dead')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual(len(evs), 2)
+        self.assertEqual((type(evs[0]), json.loads(evs[0].data)), (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 5}))
+        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
+
+    def test_parse_ws_size_and_spawn_attach_optional_dims(self):
+        # Bug: invalid query shapes (unicode digits, huge digit strings, missing pair) must be refused,
+        # boundary values 1..500 and 1..200 must pass, and omitting dims must skip TIOCSWINSZ.
+        self.assertEqual(ds._term_parse_ws_size(''), (None, None))
+        self.assertEqual(ds._term_parse_ws_size('cols=1&rows=1'), (1, 1))
+        self.assertEqual(ds._term_parse_ws_size('cols=500&rows=200'), (500, 200))
+        for bad in (
+            'cols=0&rows=1', 'cols=501&rows=1', 'cols=1&rows=0', 'cols=1&rows=201',
+            'cols=80', 'rows=24', 'cols=80&rows=24&x=1', 'cols=80&rows=24&rows=25',
+            'cols=80&rows=24&', 'cols=%D9%A8%D9%A0&rows=24', f'cols={"9" * 5000}&rows=24',
+        ):
+            self.assertIsNone(ds._term_parse_ws_size(bad), f'expected None for {bad[:40]!r}')
+
+        fake_proc = mock.Mock(pid=12345)
+        fake_proc.poll.return_value = 0
+        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
+                mock.patch.object(ds.os, 'close'), \
+                mock.patch.object(ds.os, 'set_blocking'), \
+                mock.patch.object(ds, '_term_set_winsize') as m_ws, \
+                mock.patch.object(ds.subprocess, 'Popen', return_value=fake_proc) as m_popen:
+            master_fd, proc = ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'])
+        self.assertEqual((master_fd, proc), (10, fake_proc))
+        m_ws.assert_not_called()
+        m_popen.assert_called_once()
+
+        order = []
+        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
+                mock.patch.object(ds.os, 'close'), \
+                mock.patch.object(ds.os, 'set_blocking'), \
+                mock.patch.object(ds, '_term_set_winsize', side_effect=lambda *a: order.append(('ws', a))), \
+                mock.patch.object(ds.subprocess, 'Popen', side_effect=lambda *a, **kw: (order.append(('popen',)), fake_proc)[1]):
+            ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'], cols=90, rows=30)
+        self.assertEqual(order, [('ws', (10, 90, 30)), ('popen',)])
+
+    def test_bytes_message_and_json_ping_enforce_grant(self):
+        # Bug (#3762): binary BytesMessage frames and JSON ping bypassed _grant_ok(), letting revoked grants
+        # inject PTY bytes or request pong replies.
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=False):
+            pump._feed_ws_bytes(cli_ws.send(ws_events.BytesMessage(data=b'secret')))
+        self.assertEqual(bytes(pump.pty_in), b'')
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'grant-revoked')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual((type(evs[-1]), evs[-1].code), (ws_events.CloseConnection, 1008))
+
+        pump2, _, cli_ws2, _ = self._new_pump(sid)
+        with mock.patch.object(pump2, '_grant_ok', return_value=False):
+            pump2._handle_control('{"type":"ping"}')
+        self.assertTrue(pump2.closing)
+        self.assertEqual(pump2.close_reason, 'grant-revoked')
+        cli_ws2.receive_data(bytes(pump2.ws_out))
+        evs2 = list(cli_ws2.events())
+        self.assertEqual([(type(e), getattr(e, 'code', None)) for e in evs2], [(ws_events.CloseConnection, 1008)])
+
+    def test_ping_flood_cap_closing_ignore_and_keepalive(self):
+        # Bug (#3762): ping/pong replies ignored max_ws_out, WS Ping ran while closing, and no 30s keepalive fired.
+        sid = 'ct-0123456789ab'
+        clock = [0.0]
+        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            pump.max_ws_out = 64
+            pump.ws_out.extend(b'x' * 55)
+            with mock.patch.object(pump, '_grant_ok', return_value=True):
+                for _ in range(10):
+                    pump._handle_control('{"type":"ping"}')
+                    pump._feed_ws_bytes(cli_ws.send(ws_events.Ping(payload=b'0123456789')))
+            self.assertLessEqual(len(pump.ws_out), pump.max_ws_out)
+
+            # WS Ping received after closing must be ignored without appending a Pong.
+            pump.closing = True
+            before = len(pump.ws_out)
+            pump._feed_ws_bytes(cli_ws.send(ws_events.Ping(payload=b'late')))
+            self.assertEqual(len(pump.ws_out), before)
+
+            # Server keepalive sends a WS Ping every 30 s when idle and open.
+            pump2, _, cli_ws2, _ = self._new_pump(sid)
+            pump2.next_dead_check = None
+            pump2.next_recheck = 999.0
+            self.assertEqual(pump2._select_timeout(), 30.0)
+            clock[0] = 29.9
+            pump2._check_timers(29.9)
+            self.assertEqual(bytes(pump2.ws_out), b'')
+            clock[0] = 30.0
+            pump2._check_timers(30.0)
+            cli_ws2.receive_data(bytes(pump2.ws_out))
+            self.assertTrue(any(isinstance(e, ws_events.Ping) for e in cli_ws2.events()))
+
+    def test_close_code_1007_close_pty_double_close_and_evict_grace(self):
+        # Bug (#3762): _handle_control sent 1003 instead of 1007, _handle_close_event skipped _close_pty(),
+        # _feed_ws_bytes double-closed on CloseConnection event_hint, and stalled eviction dropped the close frame.
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        pump._handle_control('{bad-json')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual((type(evs[0]), evs[0].code), (ws_events.CloseConnection, 1007))
+
+        pump2, _, cli_ws2, _ = self._new_pump(sid)
+        self.assertTrue(pump2.pty_open)
+        pump2._feed_ws_bytes(cli_ws2.send(ws_events.CloseConnection(code=1000)))
+        self.assertTrue(pump2.closing)
+        self.assertFalse(pump2.pty_open)
+        self.assertEqual(pump2.close_reason, 'client-closed')
+
+        pump3, _, _, _ = self._new_pump(sid)
+        hint = ws_events.CloseConnection(code=1002, reason='hint')
+        sent_events = []
+
+        def record_send(ev):
+            sent_events.append(ev)
+            if sum(isinstance(x, ws_events.CloseConnection) for x in sent_events) > 1:
+                raise ws_utils.LocalProtocolError('double close')
+            return b'c'
+
+        with mock.patch.object(pump3.ws, 'receive_data',
+                               side_effect=ws_utils.RemoteProtocolError('bad', event_hint=hint)), \
+                mock.patch.object(pump3.ws, 'send', side_effect=record_send):
+            pump3._feed_ws_bytes(b'\x00')
+        self.assertEqual(sent_events, [hint])
+        self.assertTrue(pump3.closing)
+        self.assertFalse(pump3.pty_open)
+        self.assertEqual(pump3.close_reason, 'ws-protocol-error')
+
+        clock = [10.0]
+        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
+            pump4, slot4, _, _ = self._new_pump(sid)
+            pump4.stall_since = 5.0
+            slot4.evicted.set()
+            pump4._begin_evict_close()
+            self.assertAlmostEqual(pump4.close_deadline, 10.25)
+            self.assertFalse(pump4._should_stop(10.1))
+            clock[0] = 10.2
+            pump4._begin_evict_close()
+            self.assertAlmostEqual(pump4.close_deadline, 10.25)
+            self.assertTrue(pump4._should_stop(10.25))
+
+    def test_dead_probe_deduplicated_across_reconnects(self):
+        # Bug (#3762): per-pump _dead_probe_inflight allowed hung SSH probes to spawn unbounded daemon threads
+        # across disconnects/reconnects to the same session_id.
+        sid = 'host-ct-deadprobe01'
+        pump1, _, _, _ = self._new_pump(sid)
+        pump2, _, _, _ = self._new_pump(sid)
+        started = threading.Event()
+        release = threading.Event()
+        calls = 0
+
+        def slow_probe(target):
+            nonlocal calls
+            calls += 1
+            started.set()
+            release.wait(timeout=5)
+            return (False, None)
+
+        self.addCleanup(release.set)
+        with mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
+            pump1._check_pane_dead(pump1.next_dead_check)
+            self.assertTrue(started.wait(timeout=5))
+            prev_next = pump2.next_dead_check
+            pump2._check_pane_dead(prev_next)
+            self.assertEqual(calls, 1)
+            self.assertIsNone(pump2._dead_probe_thread)
+            self.assertGreater(pump2.next_dead_check, prev_next)
+            release.set()
+            pump1._dead_probe_thread.join(timeout=5)
+            pump2._check_pane_dead(pump2.next_dead_check)
+            self.assertIsNotNone(pump2._dead_probe_thread)
+            pump2._dead_probe_thread.join(timeout=5)
+            self.assertEqual(calls, 2)
+
+    def test_shutdown_triggers_1012_clamps_deadline_refuses_new_slots_and_bounds_stalled(self):
+        # Bug (#3764 slice 2): _TermAttachment/_TermWsPump lacked a server-restart shutdown signal (1012),
+        # so SIGTERM could not wake active pumps to send 1012, clamp already-closing deadlines, refuse new
+        # slots during shutdown, or bound stalled clients within the 2s exit budget.
+        self.addCleanup(setattr, ds, 'TERM_WS_SHUTTING_DOWN', False)
+        self.addCleanup(lambda: ds.TERM_ATTACHMENTS.clear())
+
+        sid = 'ct-0123456789ab'
+        pump, slot, cli_ws, _ = self._new_pump(sid)
+        with ds.TERM_ATTACH_LOCK:
+            ds.TERM_ATTACHMENTS.add(slot)
+        deadline = time.monotonic() + 1.0
+        slots = ds.term_ws_begin_shutdown(deadline)
+        self.assertIn(slot, slots)
+        self.assertTrue(ds.TERM_WS_SHUTTING_DOWN)
+        self.assertTrue(slot.evicting)
+        self.assertTrue(slot.shutdown.is_set())
+        self.assertEqual(slot.shutdown_deadline, deadline)
+
+        pump._begin_evict_close()
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'server-restart')
+        self.assertLessEqual(pump.close_deadline, deadline)
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual(len(evs), 1)
+        self.assertEqual((type(evs[0]), evs[0].code, evs[0].reason),
+                         (ws_events.CloseConnection, 1012, 'service restart'))
+
+        # A pump that is already closing with a longer deadline must be clamped to shutdown_deadline.
+        pump2, slot2, _, _ = self._new_pump('ct-abcdef012345')
+        pump2.closing = True
+        pump2.close_deadline = time.monotonic() + 30.0
+        slot2.trigger_shutdown(time.monotonic() + 0.2)
+        pump2._begin_evict_close()
+        self.assertAlmostEqual(pump2.close_deadline, slot2.shutdown_deadline)
+
+        # A new upgrade arriving during shutdown must be refused with 503 before HTTP 101.
+        handler = mock.Mock()
+        self.assertIsNone(ds._term_ws_acquire_slot(handler, 'max', 'max', 'ct-newslot00001'))
+        handler.reply.assert_called_once()
+        self.assertEqual(handler.reply.call_args[0][0], 503)
+
+        # A stalled client waiting on TLS write must exit at shutdown_deadline without blocking past it.
+        class _WantReadSock:
+            def fileno(self):
+                return sock_fd
+
+            def send(self, _buf):
+                raise ds.ssl.SSLWantReadError('stalled tls write')
+
+            def recv(self, _n):
+                raise BlockingIOError()
+
+        pump3, slot3, _, raw_sock = self._new_pump('ct-stalled00001')
+        sock_fd = raw_sock.fileno()
+        pump3.sock = _WantReadSock()
+        pump3.sock_write_want_read = True
+        pump3.next_dead_check = None
+        pump3.next_recheck = time.monotonic() + 999.0
+        slot3.trigger_shutdown(time.monotonic() + 0.15)
+        t0 = time.monotonic()
+        reason = pump3.run(b'')
+        elapsed = time.monotonic() - t0
+        self.assertEqual(reason, 'server-restart')
+        self.assertLess(elapsed, 0.8)
+
+
+if __name__ == '__main__':
+    unittest.main()

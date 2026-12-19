@@ -2,7 +2,7 @@
 // Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: index.html's body, its scripts
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files index.html loads
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
-// ct-account.js, ct-top.js and ct-shell.js. jsdom here runs no canvas.
+// ct-account.js, ct-top.js, ct-shell-term.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
 import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, pending, refresh, iso, T0 } from './dashboard-view.helpers.mjs';
 
@@ -12,6 +12,7 @@ export const RULES = read('parts/ct-shell-rules.js');
 const OVERLAYS = read('parts/ct-overlays.js');
 const ACCOUNT = read('parts/ct-account.js');
 const TOP = read('parts/ct-top.js');
+const SHELL_TERM = read('parts/ct-shell-term.js');
 const SHELL = read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
 // panels/index.js first, as the page loads it: the Benchmarks views are its list.
@@ -23,6 +24,7 @@ ${RULES}
 ${OVERLAYS}
 ${ACCOUNT}
 ${TOP}
+${SHELL_TERM}
 ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is index.html's.
 export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });

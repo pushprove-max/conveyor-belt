@@ -11,12 +11,19 @@
     return 'dot dot-muted';
   }
 
-  function statusLabel(status, session) {
+  function exitStatusOf(session, entry) {
+    if (session && Number.isInteger(session.exitStatus)) return session.exitStatus;
+    if (entry && Number.isInteger(entry.exitStatus)) return entry.exitStatus;
+    return null;
+  }
+
+  function statusLabel(status, session, entry) {
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
     if (status === 'disconnected') return 'Disconnected';
     if (status === 'exited') {
-      return session && Number.isInteger(session.exitStatus) ? `Exited (${session.exitStatus})` : 'Exited';
+      const code = exitStatusOf(session, entry);
+      return code !== null ? `Exited (${code})` : 'Exited';
     }
     if (status === 'ended') return 'Ended';
     if (status === 'error') return 'Error';
@@ -29,14 +36,15 @@
     return entry ? entry.status : 'idle';
   }
 
-  function exitedChipClass(session) {
-    return session && Number.isInteger(session.exitStatus) && session.exitStatus !== 0 ? 'chip-bad' : 'chip-muted';
+  function exitedChipClass(session, entry) {
+    const code = exitStatusOf(session, entry);
+    return code !== null && code !== 0 ? 'chip-bad' : 'chip-muted';
   }
 
-  function statusChipClass(effStatus, session) {
+  function statusChipClass(effStatus, session, entry) {
     if (effStatus === 'connected') return 'chip-ok';
     if (effStatus === 'error') return 'chip-bad';
-    if (effStatus === 'exited') return exitedChipClass(session);
+    if (effStatus === 'exited') return exitedChipClass(session, entry);
     if (effStatus === 'ended') return 'chip-muted';
     return 'chip-warn';
   }
@@ -46,22 +54,44 @@
     return session.repo ? `LOCAL · ${session.repo}` : (session.label || session.id);
   }
 
+  function buildCloseButton(className, sessionId, sessionLabel, actions) {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = className;
+    close.textContent = '×';
+    close.setAttribute('aria-label', `Close ${sessionLabel}`);
+    close.title = `Close ${sessionLabel}`;
+    close.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      actions.openEndModal(sessionId);
+    });
+    return close;
+  }
+
   function renderTabs(ctx) {
     const { els, state, actions } = ctx;
     els.tabList.textContent = '';
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'gtab' + (session.id === state.activeId ? ' active' : '');
-      btn.dataset.sessionId = session.id;
+      const name = session.label || session.id;
+      const isActive = session.id === state.activeId;
+      const tab = document.createElement('div');
+      tab.className = 'gtab' + (isActive ? ' active' : '');
+      tab.dataset.sessionId = session.id;
+      tab.setAttribute('role', 'presentation');
+      const sel = document.createElement('button');
+      sel.type = 'button';
+      sel.className = 'gtab-sel';
+      sel.setAttribute('role', 'tab');
+      sel.setAttribute('aria-selected', String(isActive));
       const dot = document.createElement('span');
       dot.className = dotClassForStatus(effectiveStatus(session, entry));
       const label = document.createElement('span');
-      label.textContent = session.label || session.id;
-      btn.append(dot, label);
-      btn.addEventListener('click', () => { actions.activateSession(session.id); });
-      els.tabList.appendChild(btn);
+      label.textContent = name;
+      sel.append(dot, label);
+      tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
+      tab.addEventListener('click', () => { actions.activateSession(session.id); });
+      els.tabList.appendChild(tab);
     }
   }
 
@@ -129,29 +159,33 @@
   function buildRailItem(ctx, session) {
     const { state, actions } = ctx;
     const entry = state.tabs.get(session.id);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'sitem' + (session.id === state.activeId ? ' active' : '') + (session.dead ? ' sitem-dead' : '');
-    btn.dataset.sessionId = session.id;
+    const name = session.label || session.id;
+    const item = document.createElement('div');
+    item.className = 'sitem' + (session.id === state.activeId ? ' active' : '') + (session.dead ? ' sitem-dead' : '');
+    item.dataset.sessionId = session.id;
+    const sel = document.createElement('button');
+    sel.type = 'button';
+    sel.className = 'sitem-sel';
     const top = document.createElement('span');
     top.className = 'sitem-top';
     const dot = document.createElement('span');
     dot.className = dotClassForStatus(effectiveStatus(session, entry));
     const lbl = document.createElement('span');
-    lbl.textContent = session.label || session.id;
+    lbl.textContent = name;
     top.append(dot, lbl);
     if (session.dead) {
       const badge = document.createElement('span');
-      badge.className = 'chip ' + exitedChipClass(session);
+      badge.className = 'chip ' + exitedChipClass(session, entry);
       badge.textContent = 'exited';
       top.appendChild(badge);
     }
     const sub = document.createElement('span');
     sub.className = 'sitem-sub';
     sub.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
-    btn.append(top, sub);
-    btn.addEventListener('click', () => { actions.activateSession(session.id); });
-    return btn;
+    sel.append(top, sub);
+    item.append(sel, buildCloseButton('sitem-close', session.id, name, actions));
+    item.addEventListener('click', () => { actions.activateSession(session.id); });
+    return item;
   }
 
   function renderEmptyState(ctx) {
@@ -202,9 +236,13 @@
     actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
     els.btnLock.disabled = state.unauth || !isMfa;
     els.btnPolicy.disabled = state.unauth;
+    const canNew = !state.unauth && state.enrolled && state.mode !== 'off';
+    els.btnNew.disabled = !canNew;
+    els.btnRailNew.disabled = !canNew;
+    syncPopoutHref(ctx);
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-    if ((!session && !(entry && entry.status === 'ended')) || !entry) {
+    if ((!session && !(entry && (entry.status === 'ended' || entry.status === 'exited'))) || !entry) {
       els.sbarDot.className = 'dot dot-muted';
       actions.setText(els.sbarSession, 'No active session');
       els.sbarState.hidden = true;
@@ -215,9 +253,154 @@
     els.sbarDot.className = dotClassForStatus(effStatus);
     actions.setText(els.sbarSession, statusBarSessionLabel(session, entry));
     els.sbarState.hidden = false;
-    els.sbarState.className = 'chip ' + statusChipClass(effStatus, session);
-    actions.setText(els.sbarState, statusLabel(effStatus, session));
+    els.sbarState.className = 'chip ' + statusChipClass(effStatus, session, entry);
+    actions.setText(els.sbarState, statusLabel(effStatus, session, entry));
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
+  }
+
+  function parseOpenParam(search) {
+    const params = new URLSearchParams(search);
+    const raw = (params.get('open') || '').trim();
+    const repoParam = (params.get('repo') || '').trim();
+    if (!raw) return null;
+    const idx = raw.indexOf(':');
+    if (idx === -1) {
+      if (repoParam) return { kind: raw.toLowerCase(), repo: repoParam };
+      return { kind: null, repo: raw };
+    }
+    const kind = raw.slice(0, idx).trim().toLowerCase();
+    const repo = raw.slice(idx + 1).trim();
+    return repo ? { kind: kind || null, repo } : null;
+  }
+
+  function parseSessionParam(search) {
+    const raw = (new URLSearchParams(search || '').get('session') || '').trim();
+    return raw || null;
+  }
+
+  function parseOpenMessage(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.type !== 'conveyor-term-open') return null;
+    const sp = new URLSearchParams();
+    for (const k of ['open', 'repo', 'session']) {
+      if (!Object.prototype.hasOwnProperty.call(data, k)) continue;
+      const v = data[k];
+      if (typeof v === 'string' && v.trim()) sp.set(k, v.trim());
+    }
+    const qs = sp.toString();
+    if (!qs) return null;
+    const open = parseOpenParam(qs);
+    const session = parseSessionParam(qs);
+    return (open || session) ? { open, session } : null;
+  }
+
+  function handleParentMessage(ctx, ev) {
+    if (!ev || ev.origin !== window.location.origin) return;
+    if (!window.parent || window.parent === window || ev.source !== window.parent) return;
+    const spec = parseOpenMessage(ev.data);
+    if (!spec) return;
+    const { els, state, actions } = ctx;
+    if (spec.session) {
+      state.pendingSession = spec.session;
+      state.pendingOpen = spec.open;
+    } else if (spec.open) {
+      state.pendingSession = null;
+      state.pendingOpen = spec.open;
+    }
+    if (!state.unlocked) {
+      if (state.enrolled && state.mode !== 'off' && !state.openModal) actions.openUnlockModal();
+      return;
+    }
+    if (spec.open && !spec.session && state.openModal === els.modalNew) {
+      state.pendingOpen = null;
+      actions.openNewModal(spec.open);
+      return;
+    }
+    actions.applyPendingOpen();
+  }
+
+  function populateCliOptions(els) {
+    const hostOpt = els.newCliHost;
+    let placedHost = false;
+    els.newCli.textContent = '';
+    for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      els.newCli.appendChild(opt);
+      if (item.value === 'shell-local') {
+        els.newCli.appendChild(hostOpt);
+        placedHost = true;
+      }
+    }
+    if (!placedHost) els.newCli.appendChild(hostOpt);
+  }
+
+  function popoutHref(state) {
+    const params = new URLSearchParams(window.location.search);
+    if (state && state.activeId) params.set('session', state.activeId);
+    else params.delete('session');
+    const qs = params.toString();
+    return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  }
+
+  function syncPopoutHref(ctx) {
+    if (!isEmbedded()) return;
+    const popout = document.getElementById('btn-popout');
+    if (popout) popout.href = popoutHref(ctx.state);
+  }
+
+  function focusEscapeKey(ev) {
+    if (ev.altKey || ev.metaKey) return '';
+    if (ev.key === 'F6' && !ev.ctrlKey) return 'f6';
+    if (ev.key === 'Escape' && ev.ctrlKey && ev.shiftKey) return 'esc';
+    return '';
+  }
+
+  function requestParentFocus() {
+    if (!isEmbedded() || !window.parent || window.parent === window) return false;
+    try {
+      window.parent.postMessage({ type: 'conveyor-term-focus-escape' }, window.location.origin);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function updatePaneHead(state, entry) {
+    if (!entry) return;
+    const session = state.sessions.find((s) => s.id === entry.id);
+    if (!session) return;
+    entry.headLeft.textContent = '';
+    const strong = document.createElement('strong');
+    strong.textContent = session.label || session.id;
+    entry.headLeft.appendChild(strong);
+    if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
+    const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
+    entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
+  }
+
+  function fillBannerDiscText(el, info) {
+    el.textContent = '';
+    const strong = document.createElement('strong');
+    if (info.kind === 'exited') {
+      strong.textContent = window.DASH_TERM_UI.exitedBannerText(info.exitStatus);
+      el.append(strong, document.createTextNode(' Output is shown below.'));
+      return;
+    }
+    if (info.kind === 'error') {
+      strong.textContent = 'Error.';
+      el.append(strong, document.createTextNode(` ${info.message}`));
+      return;
+    }
+    const code = document.createElement('code');
+    code.textContent = 'conveyor-term';
+    if (info.kind === 'ended') {
+      strong.textContent = 'Session ended.';
+      el.append(strong, document.createTextNode(' This session is no longer in '), code, document.createTextNode('.'));
+      return;
+    }
+    strong.textContent = 'Disconnected.';
+    el.append(strong, document.createTextNode(' Connection closed. Reconnect to check the session in '), code, document.createTextNode('.'));
   }
 
   function isEmbedded() {
@@ -229,7 +412,7 @@
     document.getElementById('term-shell').classList.toggle('embedded', embedded);
     document.getElementById('btn-popout').hidden = !embedded;
     if (!embedded) return;
-    document.getElementById('btn-popout').href = `${window.location.pathname}${window.location.search}`;
+    document.getElementById('btn-popout').href = popoutHref(null);
     for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link, #btn-pulse')) {
       el.hidden = true;
     }
@@ -298,13 +481,227 @@
     }
   }
 
+  const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
+
+  function hasLastingError(state) {
+    return Boolean(state.loadError || state.foremenError || state.hostError);
+  }
+
+  function restoreLastingError(ctx) {
+    if (!ctx.state.noticeText || ctx.state.noticeText === EXTERNAL_NOTICE || !hasLastingError(ctx.state)) return false;
+    showNotice(ctx, '');
+    return true;
+  }
+
+  function syncNotice(ctx) {
+    const { els, state, actions } = ctx;
+    const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
+    const wasHidden = els.notice.hidden;
+    actions.setText(els.notice, msg);
+    els.notice.hidden = !msg;
+    if (wasHidden !== els.notice.hidden) actions.fitVisibleEntries();
+  }
+
+  function showNotice(ctx, text, sessionId, sticky) {
+    ctx.state.noticeText = text || '';
+    ctx.state.noticeSessionId = ctx.state.noticeText ? (sessionId || null) : null;
+    ctx.state.noticeSticky = Boolean(ctx.state.noticeText && sticky);
+    syncNotice(ctx);
+  }
+
+  function clearNotice(ctx) {
+    if (ctx.state.noticeText && (!ctx.state.noticeSticky || hasLastingError(ctx.state))) showNotice(ctx, '');
+  }
+
+  function clearExternalNotice(ctx, sessionId) {
+    if (ctx.state.noticeText === EXTERNAL_NOTICE && (!sessionId || ctx.state.noticeSessionId === sessionId)) {
+      showNotice(ctx, '');
+    } else {
+      restoreLastingError(ctx);
+    }
+  }
+
+  function setElInert(el, on) {
+    if (!el) return;
+    el.inert = on;
+    if (on) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }
+
+  function syncPanesInert(ctx) {
+    const { els, state, actions } = ctx;
+    const pulseSheet = Boolean(actions.isPulseSheetOpen());
+    const on = Boolean(state.openModal) || pulseSheet;
+    const historyOpen = actions.isHistoryOpen();
+    setElInert(els.panes, on);
+    setElInert(els.paneHost, historyOpen);
+    setElInert(els.touchBar, on);
+    setElInert(els.tbar, pulseSheet);
+    setElInert(els.srail, pulseSheet);
+    setElInert(els.sbar, pulseSheet);
+    actions.syncTouchBar();
+  }
+
+  function setBackgroundInert(ctx, on) {
+    setElInert(ctx.els.shell, on);
+    syncPanesInert(ctx);
+  }
+
+  function focusEntry(entry) {
+    if (!entry || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
+    entry.adapter.focusQuiet();
+  }
+
+  function isVisible(el) {
+    return Boolean(el && !el.hidden && !el.disabled && el.closest && !el.closest('[hidden]'));
+  }
+
+  function restoreTermFocus(ctx, fallbackEl) {
+    const entry = ctx.state.activeId ? ctx.state.tabs.get(ctx.state.activeId) : null;
+    if (entry && entry.adapter) {
+      focusEntry(entry);
+      return;
+    }
+    ctx.actions.focusQuiet(fallbackEl);
+  }
+
+  function restoreFocusAfterModal(ctx, opener) {
+    if (opener && opener !== document.body && document.documentElement.contains(opener) && isVisible(opener)) {
+      ctx.actions.focusQuiet(opener);
+      return;
+    }
+    restoreTermFocus(ctx, isVisible(ctx.els.emptyNew) ? ctx.els.emptyNew : ctx.els.btnNew);
+  }
+
+  function clearModalSecrets(ctx, modalEl) {
+    const { els, state, actions } = ctx;
+    if (modalEl === els.modalUnlock) {
+      els.unlockCode.value = '';
+      actions.setErr(els.unlockError, '');
+    } else if (modalEl === els.modalNew) {
+      state.newKind = null;
+      actions.syncCliOptions();
+      actions.setErr(els.newError, '');
+    } else if (modalEl === els.modalPolicy) {
+      els.policyCode.value = '';
+      els.policyOrigin.value = '';
+      actions.setErr(els.policyError, '');
+      els.policySubmit.disabled = false;
+    } else if (modalEl === els.modalTakeover) {
+      state.takeoverRepo = null;
+      actions.setErr(els.takeoverError, '');
+      els.takeoverSubmit.disabled = false;
+    } else {
+      actions.clearUiModalState(modalEl);
+    }
+  }
+
+  function setModalState(ctx, modalEl, open, focusTarget, openerEl) {
+    const { state, actions } = ctx;
+    if (open) {
+      if (!state.openModal) state.modalOpener = openerEl !== undefined ? openerEl : document.activeElement;
+      if (state.openModal && state.openModal !== modalEl) state.openModal.hidden = true;
+      state.openModal = modalEl;
+      modalEl.hidden = false;
+      setBackgroundInert(ctx, true);
+      actions.focusQuiet(focusTarget);
+      return;
+    }
+    if (state.openModal !== modalEl) return;
+    modalEl.hidden = true;
+    state.openModal = null;
+    setBackgroundInert(ctx, false);
+    const opener = state.modalOpener;
+    state.modalOpener = null;
+    clearModalSecrets(ctx, modalEl);
+    restoreFocusAfterModal(ctx, opener);
+  }
+
   function watchFonts(ctx, onRefit) {
     if (!document.fonts || !document.fonts.ready || typeof document.fonts.ready.then !== 'function') return;
     document.fonts.ready.then(() => {
       if (ctx.state.unloading) return;
       remeasureAdaptersFont(ctx);
       onRefit();
-    });
+    }).catch(() => { /* font load failure must not surface as unhandled rejection */ });
+  }
+
+  function collectNewModalEls(byId) {
+    return {
+      modalNew: byId('modal-new'),
+      formNew: byId('form-new'),
+      newClose: byId('new-close'),
+      newCancel: byId('new-cancel'),
+      newSubmit: byId('new-submit'),
+      newProject: byId('new-project'),
+      newCli: byId('new-cli'),
+      newCliHost: byId('new-cli-host'),
+      newChoiceTitle: byId('new-choice-title'),
+      newChoiceDesc: byId('new-choice-desc'),
+      newCliNote: byId('new-cli-note'),
+      newError: byId('new-error'),
+    };
+  }
+
+  function collectChromeEls(byId) {
+    return {
+      shell: byId('term-shell'),
+      tbar: document.querySelector('.tbar'),
+      btnRail: byId('btn-rail'),
+      btnRailNew: byId('btn-rail-new'),
+      btnRailHide: byId('btn-rail-hide'),
+      btnNew: byId('btn-new'),
+      btnLock: byId('btn-lock-toggle'),
+      tabList: byId('tab-list'),
+      srail: byId('srail'),
+      srailList: byId('srail-list'),
+      panes: byId('panes'),
+      notice: byId('term-notice'),
+      empty: byId('term-empty'),
+      emptyTitle: byId('empty-title'),
+      emptyText: byId('empty-text'),
+      emptyUnlock: byId('btn-empty-unlock'),
+      emptyNew: byId('btn-empty-new'),
+      emptyLogin: byId('btn-empty-login'),
+      paneHost: byId('pane-host'),
+      sbar: byId('sbar'),
+      sbarDot: byId('sbar-dot'),
+      sbarSession: byId('sbar-session'),
+      sbarState: byId('sbar-state'),
+      sbarDims: byId('sbar-dims'),
+      sbarLock: byId('sbar-lock'),
+      modalUnlock: byId('modal-unlock'),
+      formUnlock: byId('form-unlock'),
+      unlockClose: byId('unlock-close'),
+      unlockCancel: byId('unlock-cancel'),
+      unlockSubmit: byId('unlock-submit'),
+      unlockModeRow: byId('unlock-mode-row'),
+      unlockMode: byId('unlock-mode'),
+      unlockCodeRow: byId('unlock-code-row'),
+      unlockCode: byId('unlock-code'),
+      unlockError: byId('unlock-error'),
+      ...collectNewModalEls(byId),
+    };
+  }
+
+  function handleFocusEscape(ctx, ev) {
+    const { els, state, actions } = ctx;
+    const kind = focusEscapeKey(ev);
+    if (!kind || state.openModal) return false;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const inPanes = els.panes.contains(document.activeElement);
+    const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+    const preferred = state.splitIds ? els.btnSplit : (state.railCollapsed ? els.btnNew : els.btnRail);
+    const target = isVisible(preferred) ? preferred : els.btnNew;
+    if (!inPanes) {
+      const leaveChrome = kind === 'esc' || ev.shiftKey || document.activeElement === target;
+      if (leaveChrome && requestParentFocus()) return true;
+      if (kind === 'f6' && entry && entry.adapter) { focusEntry(entry); return true; }
+      if (requestParentFocus()) return true;
+    }
+    actions.focusQuiet(target);
+    return true;
   }
 
   function createTermChrome(deps) {
@@ -319,13 +716,43 @@
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),
       renderStatusBar: () => renderStatusBar(ctx),
+      updatePaneHead: (entry) => updatePaneHead(ctx.state, entry),
+      populateCliOptions: () => populateCliOptions(ctx.els),
       mountOptions,
       syncAdapterTheme,
       syncAdaptersFontSize: () => syncAdaptersFontSize(ctx),
       watchTheme: () => watchTheme(ctx),
       watchFonts: (onRefit) => watchFonts(ctx, onRefit),
+      restoreLastingError: () => restoreLastingError(ctx),
+      syncNotice: () => syncNotice(ctx),
+      showNotice: (text, sessionId, sticky) => showNotice(ctx, text, sessionId, sticky),
+      clearNotice: () => clearNotice(ctx),
+      clearExternalNotice: (sessionId) => clearExternalNotice(ctx, sessionId),
+      EXTERNAL_NOTICE,
+      syncPanesInert: () => syncPanesInert(ctx),
+      setModalState: (modalEl, open, focusTarget, opener) => setModalState(ctx, modalEl, open, focusTarget, opener),
+      focusEntry,
+      isVisible,
+      restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),
+      handleParentMessage: (ev) => handleParentMessage(ctx, ev),
+      handleFocusEscape: (ev) => handleFocusEscape(ctx, ev),
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, createTermChrome });
+  function parseCapability(data) {
+    const rawClis = data.researchClis;
+    return {
+      mode: data.mode || 'off',
+      enrolled: Boolean(data.enrolled),
+      unlocked: Boolean(data.unlocked),
+      sessions: Array.isArray(data.sessions) ? data.sessions : [],
+      targets: Array.isArray(data.targets) ? data.targets : [],
+      foremen: Array.isArray(data.foremen) ? data.foremen : [],
+      foremenError: typeof data.foremenError === 'string' ? data.foremenError : '',
+      hostError: typeof data.hostError === 'string' ? data.hostError : '',
+      researchClis: (rawClis && typeof rawClis === 'object' && !Array.isArray(rawClis)) ? rawClis : {},
+    };
+  }
+
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, fillBannerDiscText, collectChromeEls, createTermChrome });
 })();

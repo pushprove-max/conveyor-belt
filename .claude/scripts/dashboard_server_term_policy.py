@@ -5,14 +5,12 @@
 # malformed files), origin/loopback validation, MFA-aware owner pinning, and CLI/HTTP admin enrollment. Never reads
 # terminal enablement from host config.
 import errno
-import fcntl
 import hashlib
 import hmac
 import ipaddress
 import json
 import os
 import re
-import secrets
 import stat
 import sys
 import threading
@@ -38,21 +36,8 @@ TERM_POLICY_LOCK = threading.Lock()
 def _load_term_policy_strict():
     """Read dashboard-term.json with O_NOFOLLOW; raise OSError if unreadable or absent, return {'mode': 'off'} if
     non-regular or malformed JSON."""
-    path = globals()['TERM_POLICY']
-    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return {'mode': 'off'}
-        with os.fdopen(fd, 'r', encoding='utf-8') as f:
-            fd = -1
-            data = json.load(f)
-    except ValueError:
-        return {'mode': 'off'}
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    return data if isinstance(data, dict) else {'mode': 'off'}
+    g = globals()
+    return g['_term_read_json_strict'](g['TERM_POLICY'], {'mode': 'off'})
 
 
 def read_term_policy():
@@ -83,29 +68,8 @@ def read_term_policy():
 
 def write_term_policy(policy):
     """Write dashboard-term.json atomically (temp + os.replace) with mode 0600 under an exclusive flock."""
-    path = globals()['TERM_POLICY']
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    nofollow = getattr(os, 'O_NOFOLLOW', 0)
-    lock_fd = os.open(path + '.lock', os.O_CREAT | os.O_RDWR | nofollow, 0o600)
-    with os.fdopen(lock_fd, 'r+') as lock:
-        os.fchmod(lock.fileno(), 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        tmp = f'{path}.{os.getpid()}.{secrets.token_hex(6)}.tmp'
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                fd = -1
-                json.dump(policy, f, separators=(',', ':'), sort_keys=True)
-            os.replace(tmp, path)
-        except BaseException:
-            if fd >= 0:
-                os.close(fd)
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+    g = globals()
+    g['_term_write_json_atomic'](g['TERM_POLICY'], policy)
     with TERM_POLICY_LOCK:
         TERM_POLICY_CACHE[:] = [None, None]
 
@@ -228,7 +192,7 @@ def term_user_has_mfa(user):
 
 def term_mfa_digest(user):
     """SHA-256 hex digest pinning a user's MFA state and encrypted TOTP secret (excluding volatile totpStep/recovery),
-    so any MFA addition, removal, or replacement invalidates enrollment even without an epoch bump."""
+    so any MFA addition, removal, or replacement invalidates admin-mfa enrollment even without an epoch bump."""
     mfa_on = bool(user.get('mfa')) if isinstance(user, dict) else False
     totp_val = user.get('totp') if isinstance(user, dict) and isinstance(user.get('totp'), str) else ''
     payload = json.dumps({'mfa': mfa_on, 'totp': totp_val}, sort_keys=True, separators=(',', ':'))
@@ -261,19 +225,21 @@ def _term_validate_mode_origin(mode, raw_origin, require_exact=False):
 
 
 def _term_owner_mismatch(u, mode, epoch, digest):
-    """Return the invalidation reason string if user u fails any pinned invariant, else None."""
+    """Return the invalidation reason string if user u fails any pinned invariant, else None.
+    epoch/mfaDigest changes invalidate admin-mfa only so explicit local mode stays active on password or MFA changes."""
     if u is None:
         return 'owner-missing'
     if u.get('role') != 'admin':
         return 'owner-not-admin'
     if not globals()['user_has_password'](u):
         return 'owner-no-password'
-    if u.get('epoch') != epoch:
-        return 'epoch-changed'
-    if not hmac.compare_digest(term_mfa_digest(u), digest):
-        return 'mfa-changed'
-    if mode == 'admin-mfa' and not term_user_has_mfa(u):
-        return 'mfa-required'
+    if mode == 'admin-mfa':
+        if u.get('epoch') != epoch:
+            return 'epoch-changed'
+        if not hmac.compare_digest(term_mfa_digest(u), digest):
+            return 'mfa-changed'
+        if not term_user_has_mfa(u):
+            return 'mfa-required'
     return None
 
 
@@ -311,8 +277,8 @@ def _term_default_local_state(store):
 def term_policy_state(store=None, policy=None):
     """Evaluate effective terminal policy against the live auth store. Uses the local default when
     dashboard-term.json is absent (TERM_DEFAULT_POLICY), and fails closed to mode='off' whenever the policy is off,
-    malformed, or any pinned owner invariant (admin role, password, epoch, mfaDigest, MFA requirement, origin) no
-    longer matches."""
+    malformed, or any checked invariant (origin, owner admin role, password, and in admin-mfa mode also epoch,
+    mfaDigest, and MFA requirement) no longer matches."""
     g = globals()
     pol = read_term_policy() if policy is None else policy
     if pol is TERM_DEFAULT_POLICY:
@@ -491,11 +457,10 @@ def term_set_policy(mode, *, cookies='', peer_ip=None, host=None, server_port=No
             if target_owner != sess_user:
                 raise refuse('owner must match the signed-in admin for admin-mfa', 403, 'owner-mismatch')
             u, epoch = _term_check_enroll_owner('admin-mfa', target_owner)
-            if t < g['LOCKED'][0]:
-                raise refuse('too many failed logins: try again in 15 minutes', 429, 'rate-limited')
+            g['_term_check_mfa_cooldown'](target_owner, t)
             pin_state = {'owner': target_owner, 'epoch': epoch, 'mfaDigest': term_mfa_digest(u)}
             g['_term_require_mfa_code'](pin_state, code, t)
-            g['FAILS'].clear()
+            g['_term_clear_mfa_failures'](target_owner)
         else:
             target_owner = _term_policy_local_owner(owner, sess_user, st, cur_pol)
             u, epoch = _term_check_enroll_owner('local', target_owner)

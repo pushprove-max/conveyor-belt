@@ -126,8 +126,8 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
             self.assertEqual(page.wait(), 0)
 
     def test_framing_headers_for_pulse_login_and_board(self):
-        # Bug it catches (#3717): /pulse lacked frame-ancestors 'self' for /terminal embedding, /login lacked
-        # frame-ancestors 'none', or CSP leaked onto /index.html or weakened /terminal or /pulse script-src.
+        # Bug it catches (#3717): /pulse lacked frame-ancestors 'self' for /terminal embedding, /login or /index.html
+        # lacked frame-ancestors 'none', or CSP weakened /terminal or /pulse script-src.
         import gzip
 
         pulse_page = (Path(h.VIEW) / 'pulse.html').read_bytes()
@@ -164,20 +164,110 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
         self.assertIn(b"script-src 'self'", pulse_page)
         self.assertNotIn(b'wasm-unsafe-eval', pulse_page)
 
-        # /login serves unauthenticated and redirects when signed in; /login.html does the inverse.
-        check_page('/login', login_page, "frame-ancestors 'none'")
-        login_redir = h.get('/login', jar)
-        self.assertEqual(login_redir.status, 302)
-        self.assertEqual(login_redir.headers.get('Location'), '/')
-        self.assertEqual(login_redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
-
-        lh_redir = h.get('/login.html')
-        self.assertEqual(lh_redir.status, 302)
-        self.assertEqual(lh_redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
-        check_page('/login.html', login_page, "frame-ancestors 'none'", jar)
+        # /login and /login.html both serve unauthenticated and redirect when signed in.
+        for route in ('/login', '/login.html'):
+            check_page(route, login_page, "frame-ancestors 'none'")
+            login_redir = h.get(route, jar)
+            self.assertEqual(login_redir.status, 302)
+            self.assertEqual(login_redir.headers.get('Location'), '/')
+            self.assertEqual(login_redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
 
         self.assertEqual(h.get('/terminal', jar).headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
-        self.assertIsNone(h.get('/index.html', jar).headers.get('Content-Security-Policy'))
+        self.assertEqual(h.get('/index.html', jar).headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+
+    def _bare_handler(self, path='/', method='GET'):
+        import io
+
+        req = h.ds.Handler.__new__(h.ds.Handler)
+        req.path, req.command, req.headers, req.close_connection = path, method, {}, True
+        req.request_version, req.requestline, req.wfile = 'HTTP/1.1', f'{method} {path} HTTP/1.1', io.BytesIO()
+        req.send_response_only = lambda code, msg=None: None
+        return req
+
+    def test_csp_normalization_and_no_store_headers(self):
+        # Bug it catches (#3763): encoded/mixed-case/double-slash/dot paths bypassed CSP selection, Board/API/error
+        # replies lacked frame-ancestors 'none', mockup replies risked duplicate CSP headers, and /me and /users
+        # lacked Cache-Control: no-store.
+        _, jar = h.login()
+        shutil.copy(Path(h.VIEW) / 'terminal.html', Path(h.OUT))
+
+        for path in ('/%74erminal', '/terminal//', '/./pulse.html', '/Terminal.html'):
+            with self.subTest(path=path):
+                self.assertEqual(h.get(path, jar).headers.get_all('Content-Security-Policy'), ["frame-ancestors 'self'"])
+        for path in ('/LOGIN.HTML', '/%6cogin.html'):
+            with self.subTest(path=path):
+                res = h.get(path, jar)
+                self.assertEqual((res.status, res.headers.get('Location')), (302, '/'))
+                self.assertEqual(res.headers.get_all('Content-Security-Policy'), ["frame-ancestors 'none'"])
+
+        for res in (
+            h.get('/', jar),
+            h.get('/index.html', jar),
+            h.get('/setup'),
+            h.get('/me', jar),
+            h.get('/users', jar),
+            h.get('/does-not-exist', jar),
+            h.get('/me'),
+        ):
+            self.assertEqual(res.headers.get_all('Content-Security-Policy'), ["frame-ancestors 'none'"])
+
+        mk_req = self._bare_handler('/plan/mockup')
+        mk_req.mockup_reply('<p>hi</p>', source=True)
+        mk_raw = mk_req.wfile.getvalue().decode()
+        self.assertEqual(mk_raw.count('Content-Security-Policy:'), 1)
+        self.assertIn(h.ds.PLAN_MOCKUP_CSP, mk_raw)
+
+        for path in ('/me', '/users'):
+            res = h.get(path, jar)
+            self.assertEqual((res.status, res.headers.get('Cache-Control')), (200, 'no-store'))
+
+    def test_static_headers_post_query_and_resolve_dir(self):
+        # Bug it catches (#3763): send_static lacked nosniff, gzip check was case-sensitive, .mjs lacked a JS MIME
+        # type, note_act preview returned text/plain, POST with query strings missed routes, and resolve_dir emitted
+        # protocol-relative // Locations.
+        import gzip
+
+        _, jar = h.login()
+        out = Path(h.OUT)
+        (out / 'sub').mkdir(exist_ok=True)
+        (out / 'UPPER.JS').write_text('console.log(1);\n')
+        (out / 'mod.mjs').write_text('export const x = 1;\n')
+
+        plain_mjs = h.get('/mod.mjs', jar)
+        self.assertEqual(plain_mjs.status, 200)
+        self.assertEqual(plain_mjs.headers.get('X-Content-Type-Options'), 'nosniff')
+        self.assertEqual(plain_mjs.headers.get('Content-Type'), 'text/javascript')
+        gz_upper = h.get('/UPPER.JS', jar, headers=[('Accept-Encoding', 'gzip')])
+        self.assertEqual(gz_upper.status, 200)
+        self.assertEqual(gz_upper.headers.get('X-Content-Type-Options'), 'nosniff')
+        self.assertEqual(gz_upper.headers.get('Content-Encoding'), 'gzip')
+        self.assertEqual(gzip.decompress(gz_upper.body), b'console.log(1);\n')
+
+        notes = out / 'plugin-bugs.md'
+        line = '- 2026-12-19 a sample bug'
+        notes.write_text(f'# Plugin problems\n{line}\n')
+        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': str(notes), 'repo': 'sample'}]}}}}
+        (out / 'data.js').write_text(f'window.DATA = {json.dumps(bugs)};\n')
+        with patch.object(h.ds, 'plugin_repo', return_value='example/conveyor-belt'):
+            prev = h.post('/plugin-preview?x=1', {'file': str(notes), 'line': line}, jar)
+        self.assertEqual((prev.status, prev.headers.get('Content-Type')), (200, 'application/json'), prev)
+        self.assertEqual(prev.json()['repo'], 'example/conveyor-belt')
+
+        self.assertEqual(h.post('/login?x=1', {'user': 'max', 'password': 'wrong', 'trust': False}).status, 401)
+        self.assertEqual(h.ctl(h.act('record'), jar, path='/control?x=1').status, 200)
+        self.assertEqual(h.post('/answer?x=1', {}, jar).status, 400)
+
+        for raw_path, want in (('/sub', '/sub/'), ('/sub?a=1', '/sub/?a=1')):
+            with self.subTest(raw_path=raw_path):
+                reply = h.get(raw_path, jar)
+                self.assertEqual((reply.status, reply.headers.get('Location')), (301, want))
+        for raw_path, want in (('//evil.com', '/'), ('//evil.com/sub', '/sub/'), ('///evil.com', '/evil.com/')):
+            with self.subTest(raw_path=raw_path):
+                req = self._bare_handler(raw_path)
+                req.resolve_dir(str(out))
+                loc = next(ln.split(': ', 1)[1].strip() for ln in req.wfile.getvalue().decode().splitlines() if ln.startswith('Location: '))
+                self.assertFalse(loc.startswith('//'), f'protocol-relative Location for {raw_path}: {loc}')
+                self.assertEqual(loc, want)
 
 
 if __name__ == '__main__':

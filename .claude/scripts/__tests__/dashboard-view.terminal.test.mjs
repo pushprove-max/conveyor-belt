@@ -3,7 +3,7 @@
 // and WS stream rendering at end of ws open, rail toggle (Full Width), ?open= preselection without
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
-import { cases, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -361,14 +361,17 @@ test('adapter mount failure shows notice, sets Error status, disposes failed ada
     await settle();
     await settle();
 
-    assert.equal(doc.getElementById('term-notice').hidden, false);
-    assert.equal(doc.getElementById('term-notice').textContent, 'WASM failed to load');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /WASM failed to load/);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').textContent, 'Retry');
+    assert.equal(doc.getElementById('term-notice').hidden, true);
     assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
     assert.deepEqual(disposed, [1]);
     assert.equal(sockets.length, 0);
 
-    // Clicking the tab retries mounting and succeeds.
-    doc.querySelector('#tab-list .gtab').click();
+    // Clicking Retry remounts the adapter and succeeds.
+    doc.getElementById('btn-reconnect').click();
     await settle();
     await settle();
     assert.equal(attempt, 2);
@@ -447,28 +450,40 @@ test('History loads and filters scrollback while WS stays open, alternate_on not
     assert.match(body.textContent, /<img src=x onerror=alert\(1\)>/);
     assert.doesNotMatch(body.textContent, /Card #179 blocked/);
 
-    // Toggle alternate-screen notice when alternateOn is false.
+    // Alternate-screen notice stays hidden with plain copy when alternateOn is false; #pane-host is inert and touch bar disabled.
     const note = doc.getElementById('history-note');
     const summary = doc.getElementById('history-note-summary');
+    assert.equal(note.hidden, true);
     assert.equal(note.open, false);
-    assert.match(summary.textContent, /Preview alternate-screen notice \(when #\{alternate_on\} is active\)/);
-    summary.click();
-    assert.equal(note.open, true);
-    summary.click();
-    assert.equal(note.open, false);
+    assert.equal(summary.textContent.trim(), 'Alternate screen active');
+    assert.doesNotMatch(summary.textContent, /Preview|alternate_on/);
+    assert.equal(doc.getElementById('pane-host').hasAttribute('inert'), true);
+    assert.equal(doc.getElementById('panes').hasAttribute('inert'), false);
+    for (const btn of doc.querySelectorAll('#touch-bar .touch-key')) {
+      assert.equal(btn.disabled, true, `touch key ${btn.dataset.touchKey} must be disabled while History is open`);
+    }
 
-    // Expand to 10,000 lines with alternateOn: true -> auto-opens notice and keeps search filter.
+    // Expand to 10,000 lines with alternateOn: true -> shows and auto-opens notice and keeps search filter.
     doc.getElementById('btn-history-more').click();
     await settle();
     assert.equal(doc.getElementById('history-title').textContent, 'History · Last 10,000 lines');
+    assert.equal(note.hidden, false);
+    assert.equal(note.open, true);
+    summary.click();
+    assert.equal(note.open, false);
+    summary.click();
     assert.equal(note.open, true);
     assert.match(body.textContent, /earlier retry\.test\.sh line/);
     assert.equal(calls.filter((c) => c.url.includes('/history')).length, 2);
 
-    // Back to live closes overlay and focuses adapter.
+    // Back to live closes overlay, clears inert, hides note, re-enables touch bar, and focuses adapter.
     const focusesBefore = adapters[0].focusCalls;
     findButton(doc, 'Back to live').click();
     assert.equal(doc.getElementById('history-ov').hidden, true);
+    assert.equal(note.hidden, true);
+    assert.equal(note.open, false);
+    assert.equal(doc.getElementById('pane-host').hasAttribute('inert'), false);
+    assert.equal(doc.querySelector('#touch-bar .touch-key[data-touch-key="Esc"]').disabled, false);
     assert.equal(adapters[0].focusCalls, focusesBefore + 1);
 
     // Click Send key ▾ summary and click chords -> emits control bytes as userInput and closes menu.
@@ -774,6 +789,9 @@ test('?open=foreman&repo= preselects without spawning, shows external Foreman no
     assert.equal(doc.getElementById('new-cli').value, 'claude');
     assert.equal(doc.getElementById('new-cli-note').hidden, false);
     assert.match(doc.getElementById('new-cli-note').textContent, /Running in another terminal/);
+    // Bug (E2, #3758): + New terminal promised an interactive takeover prompt even though non-takeover starts return 409.
+    assert.match(doc.getElementById('new-cli-note').textContent, /Take over in the session rail/);
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /takeover prompt/i);
     assert.match(doc.getElementById('srail-list').textContent, /Running in another terminal/);
 
     // Switching to web clears the external-terminal warning; switching back restores it.
@@ -1217,9 +1235,10 @@ test('admin transitions disabled -> local -> unlocked -> off via policy modal wi
   }
 });
 
-// Bug it catches (#3728): admin-mfa form skipped origin/code validation, dropped 400/401/403 server errors,
-// persisted MFA codes in web storage, or failed to warn LOCAL/no-MFA admins and clear code on close/save.
-test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns local/no-MFA, and never stores codes', async () => {
+// Bug it catches (#3728, #3765 slice 2): admin-mfa form allowed submitting with mfa:false or local:true,
+// skipped origin/code validation, dropped 400/401/403 server errors, persisted MFA codes in web storage,
+// or failed to clear code/origin on close/save.
+test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, disables local/no-MFA saves, and never stores codes', async () => {
   let me = { user: 'max', role: 'admin', mfa: false };
   let mode = 'local';
   const posted = [];
@@ -1249,7 +1268,9 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     const codeEl = doc.getElementById('policy-code');
     const warnEl = doc.getElementById('policy-mfa-warn');
     const errEl = doc.getElementById('policy-error');
+    const submitBtn = doc.getElementById('policy-submit');
 
+    // Named admin without MFA sees the warning and cannot submit admin-mfa.
     modeSel.value = 'admin-mfa';
     modeSel.dispatchEvent(new w.Event('change'));
     assert.equal(doc.getElementById('policy-origin-row').hidden, false);
@@ -1257,48 +1278,18 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     assert.equal(originEl.value, 'https://localhost:8443');
     assert.equal(warnEl.hidden, false);
     assert.match(warnEl.textContent, /MFA/i);
-
-    // Missing origin / missing code are rejected before calling the server.
-    originEl.value = '';
-    doc.getElementById('policy-submit').click();
+    assert.equal(submitBtn.disabled, true);
+    doc.getElementById('form-policy').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     assert.equal(posted.length, 0);
     assert.equal(errEl.hidden, false);
-    assert.match(errEl.textContent, /origin/i);
+    assert.match(errEl.textContent, /MFA/i);
+    modeSel.value = 'local';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, false);
 
-    originEl.value = 'http://insecure.example.com';
-    codeEl.value = '';
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.equal(posted.length, 0);
-    assert.match(errEl.textContent, /authenticator code/i);
-
-    // Server 400, 401, and 403 responses surface cleanly without closing the modal.
-    codeEl.value = ' 123456 ';
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.deepEqual(posted[0], { mode: 'admin-mfa', origin: 'http://insecure.example.com', code: '123456' });
-    assert.equal(doc.getElementById('modal-policy').hidden, false);
-    assert.match(errEl.textContent, /invalid https origin/i);
-
-    originEl.value = 'https://board.example.com:8443';
-    nextResp = () => jsonResp('wrong code', 401);
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.match(errEl.textContent, /wrong code/i);
-
-    nextResp = () => jsonResp('admin access is required to change terminal policy', 403);
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.match(errEl.textContent, /admin access is required/i);
-
-    // Escape clears the authenticator code and error message.
-    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(doc.getElementById('modal-policy').hidden, true);
-    assert.equal(codeEl.value, '');
-    assert.equal(errEl.hidden, true);
-
-    // LOCAL admin sees the named-session warning; valid admin-mfa save succeeds and refreshes mode.
+    // LOCAL admin sees the named-session warning and cannot submit admin-mfa.
+    doc.getElementById('policy-close').click();
     me = { user: 'local', role: 'admin', local: true };
     doc.getElementById('btn-policy').click();
     await settle();
@@ -1307,13 +1298,81 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     modeSel.dispatchEvent(new w.Event('change'));
     assert.equal(warnEl.hidden, false);
     assert.match(warnEl.textContent, /named admin login session/i);
+    assert.equal(submitBtn.disabled, true);
+    doc.getElementById('form-policy').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.match(errEl.textContent, /named admin login session/i);
+    modeSel.value = 'local';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, false);
+    doc.getElementById('policy-close').click();
 
+    // Named admin with MFA enabled can validate origin/code, surface 400/401/403, and save admin-mfa.
+    me = { user: 'max', role: 'admin', mfa: true };
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, false);
+    assert.equal(warnEl.hidden, true);
+
+    // Missing origin / missing code are rejected before calling the server.
+    originEl.value = '';
+    submitBtn.click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.equal(errEl.hidden, false);
+    assert.match(errEl.textContent, /origin/i);
+
+    originEl.value = 'http://insecure.example.com';
+    codeEl.value = '';
+    submitBtn.click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.match(errEl.textContent, /authenticator code/i);
+
+    // Server 400, 401, and 403 responses surface cleanly without closing the modal.
+    codeEl.value = ' 123456 ';
+    submitBtn.click();
+    await settle();
+    assert.deepEqual(posted[0], { mode: 'admin-mfa', origin: 'http://insecure.example.com', code: '123456' });
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+    assert.match(errEl.textContent, /invalid https origin/i);
+
+    originEl.value = 'https://board.example.com:8443';
+    nextResp = () => jsonResp('wrong code', 401);
+    submitBtn.click();
+    await settle();
+    assert.match(errEl.textContent, /wrong code/i);
+
+    nextResp = () => jsonResp('admin access is required to change terminal policy', 403);
+    submitBtn.click();
+    await settle();
+    assert.match(errEl.textContent, /admin access is required/i);
+
+    // Escape clears the authenticator code, unsaved origin, and error message.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(codeEl.value, '');
+    assert.equal(originEl.value, '');
+    assert.equal(errEl.hidden, true);
+
+    // Reopening defaults origin back to window.location.origin; valid save succeeds and refreshes mode.
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(originEl.value, 'https://localhost:8443');
+    originEl.value = 'https://board.example.com:8443';
     codeEl.value = '654321';
     nextResp = () => {
       mode = 'admin-mfa';
       return jsonResp({ mode: 'admin-mfa', enrolled: true, owner: 'max', origin: 'https://board.example.com:8443', revoked: true });
     };
-    doc.getElementById('policy-submit').click();
+    submitBtn.click();
     await settle();
     await settle();
     await settle();
@@ -1321,6 +1380,7 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     assert.deepEqual(posted[3], { mode: 'admin-mfa', origin: 'https://board.example.com:8443', code: '654321' });
     assert.equal(doc.getElementById('modal-policy').hidden, true);
     assert.equal(codeEl.value, '');
+    assert.equal(originEl.value, '');
     assert.equal(w.localStorage.length, 0);
     assert.equal(w.sessionStorage.length, 0);
     doc.getElementById('btn-empty-unlock').click();
@@ -1788,7 +1848,8 @@ test('live WS exited control frame flips tab dot, status bar to Exited (<status>
       }
       if (url.includes('/history') && method === 'GET') {
         historyCalls += 1;
-        return jsonResp({ lines: ['should not fetch'], historySize: 1, alternateOn: false });
+        // Real capture-pane output includes live lines already written over the WebSocket.
+        return jsonResp({ lines: ['boom', 'Pane is dead (status 1)'], historySize: 1, alternateOn: false });
       }
       throw new Error(`unexpected fetch: ${method} ${url}`);
     },
@@ -1831,14 +1892,1485 @@ test('live WS exited control frame flips tab dot, status bar to Exited (<status>
     assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 1\)\./);
     assert.equal(doc.getElementById('btn-banner-end').hidden, false);
     assert.equal(doc.getElementById('btn-reconnect').hidden, true);
-    assert.deepEqual(adapters[0].writes, ['boom\r\n']);
-    assert.equal(historyCalls, 0);
+    assert.deepEqual(adapters[0].writes, ['boom\r\n', '\x1bcboom\r\nPane is dead (status 1)']);
+    assert.equal(historyCalls, 1);
 
     // Subsequent close frame from the server must not re-fetch /api/terms or flicker back to Disconnected.
     sockets[0].close(1000, 'session exited');
     await settle();
     assert.equal(termsCalls, termsBefore);
     assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (1)');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757): + and + New terminal stayed enabled when logged out, opening an Unlock modal that cannot succeed.
+test('+ and + New terminal are disabled when unauthenticated', async () => {
+  const page = await bootPage('https://localhost:8443/terminal', () => jsonResp('log in', 401));
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('btn-new').disabled, true);
+    assert.equal(doc.getElementById('btn-rail-new').disabled, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757): + and + New terminal stayed enabled when mode is off, opening an Unlock modal that cannot succeed.
+test('+ and + New terminal are disabled when mode is off', async () => {
+  const page = await bootPage('https://localhost:8443/terminal', (url) => (
+    url === '/me'
+      ? jsonResp({ user: 'ana', role: 'member', mfa: false })
+      : jsonResp({ mode: 'off', enrolled: false, unlocked: false })
+  ));
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('btn-new').disabled, true);
+    assert.equal(doc.getElementById('btn-rail-new').disabled, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757): + and + New terminal stayed enabled when unenrolled, opening an Unlock modal that cannot succeed.
+test('+ and + New terminal are disabled when unenrolled', async () => {
+  const page = await bootPage('https://localhost:8443/terminal', (url) => (
+    url === '/me'
+      ? jsonResp({ user: 'ana', role: 'member', mfa: false })
+      : jsonResp({ mode: 'local', enrolled: false, unlocked: false })
+  ));
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('btn-new').disabled, true);
+    assert.equal(doc.getElementById('btn-rail-new').disabled, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757): ticket and WebSocket error states showed no #banner-disc message or Retry action,
+// and Retry could not reconnect after a WebSocket error while entry.ws was still non-null.
+test('error state from ticket failure and WS error shows persisted message and Retry banner', async () => {
+  let ticketCalls = 0;
+  const sessions = [{ id: 's-err', kind: 'shell-local', repo: 'api', label: 'err shell' }];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      ticketCalls += 1;
+      if (ticketCalls === 1) return jsonResp('ticket boom', 500);
+      return jsonResp({ ticket: `tok-${ticketCalls}` });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-err"]').click();
+    await settle();
+    await settle();
+
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.ok(doc.getElementById('banner-disc').classList.contains('bad'));
+    assert.match(doc.getElementById('banner-disc-text').textContent, /ticket boom/);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').textContent, 'Retry');
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+
+    // Retry fetches a new ticket and opens the WebSocket.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    sockets[0].dispatchEvent(new Event('error'));
+    sockets[0].close(1006, 'connection failed');
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /WebSocket connection failed/i);
+
+    // Retry after error + close(1006) keeps the Error banner and opens a new socket.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757): embedded #btn-popout dropped state.activeId and F6/Ctrl+Shift+Escape could not escape
+// focus back to the Board parent or fall back to #btn-new.
+test('embedded pop-out preserves active session and focus escape notifies parent or falls back to #btn-new', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const posted = [];
+  const embedded = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api',
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-emb' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', {
+        configurable: true,
+        value: { postMessage: (msg, origin) => posted.push({ msg, origin }) },
+      });
+    },
+  });
+  try {
+    const { w, doc, focusLog } = embedded;
+    const popout = doc.getElementById('btn-popout');
+    assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api');
+    doc.getElementById('new-cancel').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api&session=s-2');
+
+    // Focus escape from topbar (Ctrl+Shift+Escape) notifies parent with origin check.
+    doc.getElementById('btn-rail').focus();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ msg: { type: 'conveyor-term-focus-escape' }, origin: 'https://localhost:8443' }]);
+
+    // When preferred #btn-rail is hidden (rail not collapsed), F6 from panes falls back to #btn-new.
+    const btnRail = doc.getElementById('btn-rail');
+    btnRail.hidden = true;
+    doc.getElementById('pane-host').tabIndex = -1;
+    doc.getElementById('pane-host').focus();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F6', bubbles: true, cancelable: true }));
+    assert.equal(focusLog.at(-1), doc.getElementById('btn-new'));
+  } finally {
+    embedded.close();
+  }
+});
+
+// Bug it catches (#3757): /terminal?session=<id> ignored the popped-out session and opened the New modal instead.
+test('?session= activates the named session without opening the New modal', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const popped = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api&session=s-2',
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-pop' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = popped;
+    assert.equal(doc.getElementById('modal-new').hidden, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').classList.contains('active'));
+    assert.equal(sockets.length, 1);
+  } finally {
+    popped.close();
+  }
+});
+
+// Bug it catches (#3757 E1): Copy attach command notice stayed visible after switching tabs and hid a later
+// /api/terms load error because syncNotice ranked noticeText before loadError.
+test('transient copy notice clears on tab switch and does not hide a later /api/terms load error', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: "tmux -S '/tmp/s' attach-session -t '=s-1'" },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux -S '/tmp/s' attach-session -t '=s-2'" },
+  ];
+  let failTerms = false;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        if (failTerms) return jsonResp('terms unavailable', 500);
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (target === '/me' && method === 'GET') return jsonResp({ user: 'admin', role: 'admin', mfa: true });
+      if (target === '/api/terms/policy' && method === 'POST') return jsonResp({ mode: 'local', enrolled: true, revoked: false });
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w.navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async () => {} },
+      });
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const notice = doc.getElementById('term-notice');
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-sbar-attach').click();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.match(notice.textContent, /Copied attach command/);
+
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(notice.textContent, '');
+
+    sockets[1].open();
+    doc.getElementById('btn-sbar-attach').click();
+    await settle();
+    assert.match(notice.textContent, /Copied attach command/);
+
+    failTerms = true;
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.match(notice.textContent, /terms unavailable/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757 follow-up F1): sticky clipboard errors stayed ahead of hostError/foremenError forever
+// because clearNotice skipped sticky notices and WS events, reconnect, and successful loadTerms never restored them.
+test('clipboard error shows over hostError, then tab switch, WS close, reconnect, and loadTerms restore hostError', async () => {
+  const hostErr = 'build host unreachable';
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-2'" },
+  ];
+  let failTicket = false;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], hostError: hostErr });
+      }
+      if (target === '/me' && method === 'GET') return jsonResp({ user: 'admin', role: 'admin', mfa: true });
+      if (target === '/api/terms/policy' && method === 'POST') return jsonResp({ mode: 'local', enrolled: true, revoked: false });
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        if (failTicket) return jsonResp('ticket unavailable', 500);
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w.navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          readText: async () => { throw new Error('denied'); },
+          writeText: async () => { throw new Error('denied'); },
+        },
+      });
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const notice = doc.getElementById('term-notice');
+    const pasteBtn = () => doc.querySelector('.touch-key[data-touch-key="Paste"]');
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(notice.textContent, hostErr);
+
+    // Tab switch restores hostError after a clipboard read error.
+    pasteBtn().click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+
+    // WebSocket close restores hostError after a clipboard read error.
+    pasteBtn().click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    sockets[1].close(1006, 'lost');
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+
+    // Reconnect attempt restores hostError even if ticket creation fails.
+    doc.getElementById('btn-sbar-attach').click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
+    failTicket = true;
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+    failTicket = false;
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    assert.equal(notice.textContent, hostErr);
+
+    // Successful loadTerms() (via Policy save) restores hostError after a clipboard read error.
+    pasteBtn().click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): focusing or showing /terminal did not refresh /api/terms, and deleted sessions stayed open as stale tabs.
+test('window focus and visibilitychange refresh loadTerms and applyCapability disposes tabs missing from data.sessions', async () => {
+  let sessions = [
+    { id: 's-keep', kind: 'shell-local', repo: 'api', label: 'keep shell' },
+    { id: 's-gone', kind: 'shell-local', repo: 'web', label: 'gone shell' },
+  ];
+  let termsCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: `tok-${JSON.parse(opts.body).sessionId}` });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-gone"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(doc.querySelectorAll('#tab-list .gtab').length, 2);
+    assert.equal(doc.querySelectorAll('#pane-host .pane').length, 1);
+
+    // Hidden visibilitychange must not refresh.
+    const beforeHidden = termsCalls;
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => true });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(termsCalls, beforeHidden);
+
+    // Session removed externally -> window focus refreshes and disposes the dead/deleted tab and pane.
+    sessions = [sessions[0]];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(termsCalls, beforeHidden + 1);
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(adapters[0].disposed, true);
+    assert.equal(doc.querySelectorAll('#pane-host .pane').length, 0);
+    assert.deepEqual([...doc.querySelectorAll('#tab-list .gtab')].map((b) => b.dataset.sessionId), ['s-keep']);
+
+    // Visible visibilitychange refreshes /api/terms as well.
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(termsCalls, beforeHidden + 2);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): rapid A->B tab switch left A's in-flight ticket fetch opening a hidden WebSocket after B was active.
+test('rapid A-to-B tab switch cancels stale A connect before opening a WebSocket', async () => {
+  const sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'A' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'B' },
+  ];
+  let resolveTicketA = null;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        if (sessionId === 's-a') return new Promise((resolve) => { resolveTicketA = () => resolve(jsonResp({ ticket: 'tok-a' })); });
+        return jsonResp({ ticket: 'tok-b' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    // Switch to B while A's ticket request is still in flight.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.match(sockets[0].url, /\/s-b$/);
+
+    // Resolving stale A's ticket must not open a hidden WebSocket for A.
+    resolveTicketA();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.match(sockets[0].url, /\/s-b$/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): replacing an active pane in split mode leaked the replaced pane WebSocket.
+test('split-mode switch closes the replaced pane WebSocket', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'three' },
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: `tok-${JSON.parse(opts.body).sessionId}` });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+
+    // Replace active split pane s-1 with s-3 -> s-1's socket closes while s-2 stays open.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-3"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(sockets[1].readyState, 1);
+    assert.equal(sockets.length, 3);
+    assert.match(sockets[2].url, /\/s-3$/);
+
+    // Switching back to s-1 must reconnect automatically instead of sticking on Disconnected.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets[2].readyState, 3);
+    assert.equal(sockets.length, 4);
+    assert.match(sockets[3].url, /\/s-1$/);
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): unexpected WS close skipped capped exponential backoff (1s, 2s, 4s, 8s, 8s; max 5)
+// or showed the manual Reconnect banner before exhausting auto-reconnect attempts; Disconnect left History open.
+test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner and Disconnect closes History', async () => {
+  const sessions = [{ id: 's-r', kind: 'shell-local', repo: 'api', label: 'retry shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-r' });
+      if (url === '/api/terms/s-r/history?lines=2000' && method === 'GET') {
+        return jsonResp({ lines: ['hi'], historySize: 1, alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-r"]').click();
+    await settle();
+    await settle();
+    // Disconnect button stays hidden while WebSocket is still CONNECTING (readyState === 0).
+    assert.equal(sockets[0].readyState, 0);
+    assert.equal(doc.getElementById('btn-sbar-disconnect').hidden, true);
+    sockets[0].open();
+    assert.equal(doc.getElementById('btn-sbar-disconnect').hidden, false);
+
+    // Trigger 5 unexpected closes and confirm delays are 1000, 2000, 4000, 8000, 8000 before manual Reconnect banner.
+    const expectedDelays = [1000, 2000, 4000, 8000, 8000];
+    for (let i = 0; i < expectedDelays.length; i += 1) {
+      sockets[i].close(1006, 'drop');
+      await settle();
+      await settle();
+      assert.equal(doc.getElementById('banner-disc').hidden, true, `banner hidden during attempt ${i + 1}`);
+      const timer = timers.at(-1);
+      assert.equal(timer.ms, expectedDelays[i]);
+      assert.equal(timer.cleared, false);
+      timer.fn();
+      await settle();
+      await settle();
+      assert.equal(sockets.length, i + 2);
+    }
+
+    // 6th close exhausts max 5 attempts and shows manual Reconnect banner without claiming "still running".
+    const timerCount = timers.length;
+    sockets[5].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, timerCount);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.doesNotMatch(doc.getElementById('banner-disc-text').textContent, /still running/i);
+
+    // Open History then click Disconnect -> History overlay closes and Disconnected banner shows.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[6].open();
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.equal(doc.getElementById('history-ov').hidden, false);
+    doc.getElementById('btn-sbar-disconnect').click();
+    await settle();
+    assert.equal(doc.getElementById('history-ov').hidden, true);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+
+    // Trigger a pending reconnect timer, then Disconnect via End modal -> pending timer is cleared.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[7].open();
+    const beforeDropCount = timers.length;
+    sockets[7].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, beforeDropCount + 1);
+    const pendingTimer = timers.at(-1);
+    assert.equal(pendingTimer.cleared, false);
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-disconnect').click();
+    await settle();
+    assert.equal(pendingTimer.cleared, true);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): handleEndConfirm did not treat 404 as ended, and stale kill completions
+// overwrote another session's End modal or closed another session's History overlay.
+test('handleEndConfirm treats 404 as ended and kill completions ignore stale modal and tab switches', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one', dead: true, exitStatus: 1 },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two', dead: true, exitStatus: 0 },
+  ];
+  let rejectKill1 = null;
+  let resolveKill2 = null;
+  let killCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url.includes('/history') && method === 'GET') {
+        return jsonResp({ lines: ['exit line'], historySize: 1, alternateOn: false });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        killCalls += 1;
+        const { sessionId } = JSON.parse(opts.body);
+        if (sessionId === 's-1' && killCalls === 1) return jsonResp('not found', 404);
+        if (sessionId === 's-1') return new Promise((_, reject) => { rejectKill1 = () => reject(Object.assign(new Error('late error'), { status: 500 })); });
+        return new Promise((resolve) => { resolveKill2 = () => resolve(jsonResp({ killed: true })); });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+
+    // 404 in End modal marks the session ended and closes the modal cleanly.
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, true);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session ended\./);
+
+    // Re-open End modal for s-1, fire kill, close modal, open End modal for s-2 -> late s-1 error must not hit s-2.
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    doc.getElementById('end-cancel').click();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    doc.getElementById('btn-sbar-end').click();
+    rejectKill1();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-error').hidden, true);
+    assert.equal(doc.getElementById('end-error').textContent, '');
+    doc.getElementById('end-cancel').click();
+
+    // Re-opening End modal for the same session while its kill is in flight must receive the error and re-enable End.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    doc.getElementById('end-cancel').click();
+    doc.getElementById('btn-sbar-end').click();
+    assert.equal(doc.getElementById('end-confirm').disabled, true);
+    rejectKill1();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-error').hidden, false);
+    assert.match(doc.getElementById('end-error').textContent, /late error/);
+    assert.equal(doc.getElementById('end-confirm').disabled, false);
+    doc.getElementById('end-cancel').click();
+
+    // Banner End on s-2, switch to s-1 and open s-1 History -> resolving s-2 kill must not close s-1 History.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
+    await settle();
+    doc.getElementById('btn-banner-end').click();
+    await settle();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.equal(doc.getElementById('history-ov').hidden, false);
+    resolveKill2();
+    await settle();
+    assert.equal(doc.getElementById('history-ov').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): reopening End modal for the same session while its kill succeeds left the modal open
+// after removeSession deleted the tab (because endSeq invalidated the in-flight request).
+test('reopened End modal closes when its in-flight kill succeeds', async () => {
+  const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'one', dead: true, exitStatus: 1 }];
+  let resolveKill = null;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url.includes('/history') && method === 'GET') {
+        return jsonResp({ lines: ['exit line'], historySize: 1, alternateOn: false });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        return new Promise((resolve) => { resolveKill = () => resolve(jsonResp({ killed: true })); });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    doc.getElementById('end-cancel').click();
+    doc.getElementById('btn-sbar-end').click();
+    assert.equal(doc.getElementById('end-confirm').disabled, true);
+    resolveKill();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, true);
+    assert.equal(doc.getElementById('end-confirm').disabled, false);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 1): entry.exitStatus was dropped when a later /api/terms refresh lacked exitStatus,
+// and rejected document.fonts.ready threw an unhandled rejection.
+test('chrome guards preserve entry.exitStatus on refresh and catch fonts.ready rejection', async () => {
+  let sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+  ];
+  let rejectFonts = null;
+  let unhandled = null;
+  const onUnhandled = (err) => { unhandled = err; };
+  process.on('unhandledRejection', onUnhandled);
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: `tok-${JSON.parse(opts.body).sessionId}` });
+      if (url === '/api/terms/s-2/history?lines=2000' && method === 'GET') {
+        return jsonResp({ lines: ['Pane is dead (status 7)'], historySize: 1, alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      const ready = new Promise((_, reject) => { rejectFonts = reject; });
+      Object.defineProperty(w.document, 'fonts', { configurable: true, value: { ready } });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    // Rejected document.fonts.ready is caught instead of triggering unhandledRejection.
+    rejectFonts(new Error('font failed'));
+    await settle();
+    assert.equal(unhandled, null);
+
+    // Deliver exited frame on s-2 with exitStatus 7, then refresh with exitStatus: null -> entry.exitStatus is preserved.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    sockets[0].receive(JSON.stringify({ type: 'exited', exitStatus: 7 }));
+    await settle();
+    sessions = [
+      sessions[0],
+      { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two', dead: true, exitStatus: null },
+    ];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (7)');
+    assert.ok(doc.getElementById('sbar-state').classList.contains('chip-bad'));
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-2"] .chip').classList.contains('chip-bad'));
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 7\)\./);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    page.close();
+  }
+});
+
+// Bug it catches (#3769): tabs lacked individual × close buttons or routed close through activeId, switching or killing
+// the wrong session instead of only the clicked tab.
+test('tab close buttons target only the clicked session without disturbing the active tab', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops' },
+  ];
+  const ticketCalls = [];
+  const killCalls = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        ticketCalls.push(sessionId);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        killCalls.push(body);
+        return jsonResp({ killed: true, sessionId: body.sessionId });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    // Open s-1 and s-2, then keep s-1 active.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-sel').click();
+    await settle();
+
+    // Every tab and rail row has its own non-nested × close button with aria-label="Close <label>" (id fallback).
+    for (const [id, name] of [['s-1', 'one'], ['s-2', 'two'], ['s-3', 's-3']]) {
+      const tabClose = doc.querySelector(`#tab-list .gtab[data-session-id="${id}"] .gtab-close`);
+      const railClose = doc.querySelector(`#srail-list .sitem[data-session-id="${id}"] .sitem-close`);
+      assert.equal(tabClose.textContent, '×');
+      assert.equal(tabClose.getAttribute('aria-label'), `Close ${name}`);
+      assert.equal(tabClose.parentElement.closest('button'), null);
+      assert.equal(railClose.textContent, '×');
+      assert.equal(railClose.getAttribute('aria-label'), `Close ${name}`);
+      assert.equal(railClose.parentElement.closest('button'), null);
+    }
+
+    // Inactive tab × opens End modal for s-2 without switching activeId or opening a new ticket.
+    const ticketsBefore = ticketCalls.length;
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-close').click();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-title').textContent, 'End two?');
+    assert.equal(doc.getElementById('end-disconnect').disabled, false);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(ticketCalls.length, ticketsBefore);
+
+    // Disconnect in the modal disconnects only s-2; s-1 stays active and connected.
+    doc.getElementById('end-disconnect').click();
+    assert.deepEqual(killCalls, []);
+    assert.equal(sockets[1].readyState, 3);
+    assert.equal(adapters[1].disposed, false);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .dot').classList.contains('dot-muted'));
+    assert.equal(sockets[0].readyState, 1);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+
+    // Confirming End on inactive s-2 tab removes only s-2; s-1 stays connected and s-3 stays open.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }]);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'), null);
+    assert.equal(adapters[1].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'));
+
+    // Active tab × closes only s-1 and leaves s-3 untouched.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-close').click();
+    assert.equal(doc.getElementById('end-title').textContent, 'End one?');
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }, { sessionId: 's-1' }]);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]'), null);
+    assert.equal(adapters[0].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'));
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3769): rail row × buttons switched activeId, left Disconnect enabled for an unopened session, or
+// closed the wrong session instead of only the targeted rail row.
+test('rail row close buttons target only the clicked session and disable Disconnect for unopened sessions', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'three' },
+  ];
+  const ticketCalls = [];
+  const killCalls = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        ticketCalls.push(sessionId);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        killCalls.push(body);
+        return jsonResp({ killed: true, sessionId: body.sessionId });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Inactive unopened rail row × disables Disconnect, keeps s-1 active, and sends no ticket request.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"] .sitem-close').click();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-title').textContent, 'End two?');
+    assert.equal(doc.getElementById('end-disconnect').disabled, true);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').classList.contains('active'));
+    assert.deepEqual(ticketCalls, ['s-1']);
+
+    // Confirming End closes only s-2; s-1 stays connected and s-3 stays open.
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }]);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'), null);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]'), null);
+    assert.equal(sockets[0].readyState, 1);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+
+    // Active rail row × re-enables Disconnect for the open tab and confirming ends only s-1.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-close').click();
+    assert.equal(doc.getElementById('end-title').textContent, 'End one?');
+    assert.equal(doc.getElementById('end-disconnect').disabled, false);
+    assert.deepEqual(ticketCalls, ['s-1']);
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }, { sessionId: 's-1' }]);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-1"]'), null);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]'), null);
+    assert.equal(adapters[0].disposed, true);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 2): invalid researchClis[repo] values left submit enabled with cli:'',
+// unconfigured research repos focused #new-cancel instead of #new-project, empty cli stayed submittable,
+// and .choice.picked showed static "Local shell · Local" copy for every selection.
+test('invalid researchClis and empty cli disable submit, unconfigured repo focuses project select, and .choice.picked updates', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'bad', label: 'bad shell' },
+    { kind: 'shell-local', repo: 'sh', label: 'sh shell' },
+    { kind: 'shell-local', repo: 'host', label: 'host shell' },
+    { kind: 'shell-local', repo: 'ok', label: 'ok shell' },
+    { kind: 'shell-host', repo: 'ok', label: 'ok buildbox' },
+  ];
+  const page = await bootPage('https://localhost:8443/terminal?open=lane-research&repo=bad', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [{ repo: 'ok', external: true }],
+        researchClis: { bad: 'bogus', sh: 'shell-local', host: 'shell-host', ok: 'codex' },
+      });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { w, doc, focusLog } = page;
+    const projSel = doc.getElementById('new-project');
+    const cliSel = doc.getElementById('new-cli');
+    const submitBtn = doc.getElementById('new-submit');
+    const noteEl = doc.getElementById('new-cli-note');
+    const pickedEl = doc.querySelector('#modal-new .choice.picked');
+
+    // Invalid researchCli ('bogus') disables cli and submit, warns as unconfigured, and focuses #new-project.
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(projSel.value, 'bad');
+    assert.equal(cliSel.disabled, true);
+    assert.equal(submitBtn.disabled, true);
+    assert.equal(focusLog.at(-1), projSel);
+    assert.match(noteEl.textContent, /not configured/i);
+    assert.match(pickedEl.textContent, /Research lane · Not configured/);
+    assert.match(pickedEl.textContent, /bad/);
+
+    for (const invalidRepo of ['sh', 'host']) {
+      projSel.value = invalidRepo;
+      projSel.dispatchEvent(new w.Event('change'));
+      assert.equal(cliSel.disabled, true, `expected cli disabled for ${invalidRepo}`);
+      assert.equal(submitBtn.disabled, true, `expected submit disabled for ${invalidRepo}`);
+      assert.match(pickedEl.textContent, /Research lane · Not configured/);
+    }
+
+    // Valid configured repo enables submit and updates .choice.picked to the configured CLI.
+    projSel.value = 'ok';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(cliSel.disabled, false);
+    assert.equal(cliSel.value, 'codex');
+    assert.equal(submitBtn.disabled, false);
+    assert.match(pickedEl.textContent, /Research lane · Codex/);
+    assert.match(pickedEl.textContent, /ok/);
+
+    // Normal New terminal mode updates .choice.picked for shell-local, Foreman CLI, shell-host, and empty cli.
+    doc.getElementById('new-close').click();
+    doc.getElementById('btn-new').click();
+    projSel.value = 'ok';
+    projSel.dispatchEvent(new w.Event('change'));
+    cliSel.value = 'shell-local';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Local shell · Local/);
+    assert.match(pickedEl.textContent, /ok/);
+    cliSel.value = 'claude';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Foreman · Claude Code/);
+    assert.match(pickedEl.textContent, /another terminal/i);
+    cliSel.value = 'shell-host';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Build-host shell · Remote SSH/);
+    cliSel.value = '';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, true);
+    assert.match(pickedEl.textContent, /CLI required/);
+  } finally {
+    page.close();
+  }
+
+  // With no local checkouts at all, #modal-new focuses #new-cancel and updates .choice.picked.
+  const emptyPage = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [], foremen: [] });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, focusLog } = emptyPage;
+    doc.getElementById('btn-new').click();
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    assert.equal(focusLog.at(-1), doc.getElementById('new-cancel'));
+    assert.match(doc.querySelector('#modal-new .choice.picked').textContent, /No project available/);
+  } finally {
+    emptyPage.close();
+  }
+});
+
+// Bug it catches (#3765 slice 2): async openPolicy captured modalOpener after awaiting /me (restoring focus
+// to the wrong element if focus moved during the fetch) and left unsaved policyOrigin across reopens.
+test('async openPolicy captures modalOpener before await and clears unsaved policyOrigin on close', async () => {
+  let resolveMe = null;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') {
+      return new Promise((resolve) => { resolveMe = () => resolve(jsonResp({ user: 'max', role: 'admin', mfa: true })); });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc, focusLog } = page;
+    const btnPolicy = doc.getElementById('btn-policy');
+    const btnOther = doc.getElementById('btn-new');
+    const modeSel = doc.getElementById('policy-mode');
+    const originEl = doc.getElementById('policy-origin');
+
+    btnPolicy.focus();
+    btnPolicy.click();
+    // Move focus away while /me is still in flight.
+    btnOther.focus();
+    assert.equal(doc.activeElement, btnOther);
+    resolveMe();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+
+    // Edit origin without saving, then Cancel -> origin clears and focus returns to #btn-policy.
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    originEl.value = 'https://unsaved.example.com';
+    doc.getElementById('policy-cancel').click();
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(originEl.value, '');
+    assert.equal(focusLog.at(-1), btnPolicy);
+
+    // Reopening defaults origin back to window.location.origin, and Close also clears unsaved origin.
+    btnPolicy.focus();
+    btnPolicy.click();
+    resolveMe();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(originEl.value, 'https://localhost:8443');
+    originEl.value = 'https://other-unsaved.example.com';
+    doc.getElementById('policy-close').click();
+    assert.equal(originEl.value, '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 2): tall modals lacked max-height: 90dvh and scrollable .mbody, clipping
+// modal header and footer on short/phone/keyboard viewports.
+// Stylesheet rule test: jsdom has no layout engine, so check terminal.css rules directly via cssAt().
+test('terminal modal CSS constrains height to 90dvh and scrolls .mbody without clipping header or footer', () => {
+  const sheet = read('terminal.css');
+  const phone = cssAt(390, sheet);
+  assert.match(phone, /\.modal\s*\{[^}]*max-height:\s*90dvh;/);
+  assert.match(phone, /\.modal\s*\{[^}]*display:\s*flex;/);
+  assert.match(phone, /\.modal\s*\{[^}]*flex-direction:\s*column;/);
+  assert.match(phone, /\.mhead\s*\{[^}]*flex-shrink:\s*0;/);
+  assert.match(phone, /\.mbody\s*\{[^}]*flex:\s*1\s+1\s+auto;/);
+  assert.match(phone, /\.mbody\s*\{[^}]*min-height:\s*0;/);
+  assert.match(phone, /\.mbody\s*\{[^}]*overflow-y:\s*auto;/);
+  assert.match(phone, /\.mfoot\s*\{[^}]*flex-shrink:\s*0;/);
+});
+
+// Bug it catches (#3766): already-mounted /terminal iframe ignored conveyor-term-open messages from its Board parent
+// or accepted untrusted origin/source/non-allowlisted payloads.
+test('embedded /terminal handles allowlisted conveyor-term-open messages and rejects untrusted ones', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const targets = [
+    { kind: 'foreman', repo: 'api', label: 'api' },
+    { kind: 'foreman', repo: 'web', label: 'web' },
+  ];
+  const parentWin = { postMessage() {} };
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-msg' });
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc } = page;
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+
+    // Wrong origin, wrong source, wrong type, and non-allowlisted-only payloads are ignored.
+    const send = (data, origin = 'https://localhost:8443', source = parentWin) => {
+      w.dispatchEvent(new w.MessageEvent('message', { data, origin, source }));
+    };
+    send({ type: 'conveyor-term-open', open: 'foreman', repo: 'web' }, 'https://evil.example', parentWin);
+    send({ type: 'conveyor-term-open', open: 'foreman', repo: 'web' }, 'https://localhost:8443', {});
+    send({ type: 'other-type', open: 'foreman', repo: 'web' });
+    send({ type: 'conveyor-term-open', extra: 'only' });
+    assert.equal(doc.getElementById('new-project').value, 'api', 'rejected messages leave modal unchanged');
+
+    // Valid open message updates the already-open New modal and drops extra fields.
+    send({ type: 'conveyor-term-open', open: 'foreman', repo: 'web', extra: 'drop' });
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'web');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+
+    // Close modal, then send a valid session message to activate s-2 without reopening the modal.
+    doc.getElementById('new-cancel').click();
+    send({ type: 'conveyor-term-open', session: 's-2', extra: 'drop' });
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-new').hidden, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').classList.contains('active'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F1, #3765 follow-up): close handler auto-reconnected after server eviction (1000, 'attachment evicted'),
+// resetting reconnectAttempts on open and causing windows over the attachment limit to evict each other forever.
+test('server attachment eviction stops on Disconnected banner without auto-reconnect', async () => {
+  const sessions = [{ id: 's-ev', kind: 'shell-local', repo: 'api', label: 'evict shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  let termsCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-ev' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-ev"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termsBefore = termsCalls;
+    const timersBefore = timers.length;
+
+    sockets[0].close(1000, 'attachment evicted');
+    await settle();
+    await settle();
+    assert.equal(termsCalls, termsBefore, 'eviction must not reconcile /api/terms to auto-reconnect');
+    assert.equal(timers.length, timersBefore, 'eviction must not schedule a reconnect timer');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+
+    // Manual Reconnect still re-attaches cleanly.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F2, #3765 follow-up): after a 1006 drop, reconcileClosedSession returned early on the locked
+// /api/terms payload (no sessions array), leaving the tab stuck on Connecting… with no banner or unlock button.
+test('reconcileClosedSession locks cleanly when /api/terms returns locked payload after 1006 drop', async () => {
+  const sessions = [{ id: 's-lk', kind: 'shell-local', repo: 'api', label: 'lock shell' }];
+  let locked = false;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        if (locked) return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-lk' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-lk"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    locked = true;
+
+    sockets[0].close(1006, '');
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
+    assert.equal(doc.getElementById('term-empty').hidden, false);
+    assert.equal(doc.getElementById('btn-empty-unlock').hidden, false);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
+    assert.equal(doc.getElementById('sbar-state').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F2, #3765 follow-up): malformed /api/terms response without sessions array left tab stuck on Connecting….
+test('reconcileClosedSession falls back to Disconnected banner when /api/terms omits sessions array', async () => {
+  const sessions = [{ id: 's-mal', kind: 'shell-local', repo: 'api', label: 'mal shell' }];
+  let omitSessions = false;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        if (omitSessions) return jsonResp({ mode: 'local', enrolled: true, unlocked: true });
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-mal' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-mal"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    omitSessions = true;
+
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F3, #3765 follow-up): switching away from tab A during reconnect backoff set A to idle,
+// and ending tab B via removeSession promoted A without reconnecting it.
+test('ending active tab B reconnects idle tab A promoted by removeSession', async () => {
+  let sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'tab a' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'tab b' },
+  ];
+  const timers = [];
+  let nextTimerId = 1;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}` });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        sessions = sessions.filter((s) => s.id !== sessionId);
+        return jsonResp({ killed: true });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    // Drop A so it waits in reconnect backoff, then switch to B (cancelling A to idle).
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, 1);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(timers[0].cleared, true);
+    sockets[1].open();
+
+    // End B -> A becomes active and must automatically reconnect instead of staying idle (Ready).
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
+    assert.equal(sockets.length, 3);
+    assert.match(sockets[2].url, /\/s-a$/);
+    sockets[2].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F3, #3765 follow-up): switching away from tab A during reconnect backoff set A to idle,
+// and pruning deleted tab B in applyCapability on focus promoted A without reconnecting it.
+test('pruning active tab B on focus reconnects idle tab A promoted by applyCapability', async () => {
+  let sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'tab a' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'tab b' },
+  ];
+  const timers = [];
+  let nextTimerId = 1;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    // Drop A so it waits in reconnect backoff, then switch to B (cancelling A to idle).
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, 1);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(timers[0].cleared, true);
+    sockets[1].open();
+
+    // B is removed elsewhere; refocus triggers loadTerms -> applyCapability -> A becomes active and reconnects.
+    sessions = [sessions[0]];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
+    assert.equal(sockets.length, 3);
+    assert.match(sockets[2].url, /\/s-a$/);
+    sockets[2].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
     page.close();
   }

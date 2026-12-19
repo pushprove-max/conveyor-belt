@@ -59,9 +59,10 @@ test('Find a preset: a key typed clips the Presets panel alone', () => {
   assert.deepEqual([...clipped], ['panel-rules-presets-body']);
 });
 
-// Bug it catches (#3710): Projects and Foremen offered no deep link to /terminal?open=foreman&repo=<repo>, or linked
-// a grouped Foreman to a secondary project instead of its first project.
-test('Projects and Foremen link Open Foreman to /terminal?open=foreman&repo=<repo>', () => {
+// Bug it catches (#3766): Projects and Foremen showed Open Foreman links when mode === 'off', did not redraw when
+// terminal mode flipped, dropped non-first projects on group Foremen, and opened a new tab instead of switching to the
+// in-Board Terminal tab on plain click.
+test('Projects and Foremen gate Open Foreman on terminals mode, keep group links, and route plain clicks in-Board', async () => {
   const d = full();
   d.panels.machine.data.repos = ['api', 'web'];
   d.panels.machine.data.projects = [
@@ -71,19 +72,62 @@ test('Projects and Foremen link Open Foreman to /terminal?open=foreman&repo=<rep
   d.panels.machine.data.foremen = [
     { projects: ['api', 'web'], group: true, held: false, waiting: [] },
   ];
-  const w = v2({ query: '?tab=overview&view=projects' });
+  const w = v2({
+    query: '?tab=overview&view=projects',
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "off", enrolled: false, unlocked: false }) };',
+  });
   deliver(w, d);
-  const p = panel(w, 'machine');
-  const apiLink = p.querySelector('.project[data-project="api"] a[data-act="open-foreman"]');
-  const webLink = p.querySelector('.project[data-project="web"] a[data-act="open-foreman"]');
-  const fmLink = p.querySelector('.foremen > li[data-projects="api web"] a[data-act="open-foreman"]');
-  assert.ok(apiLink && webLink && fmLink, 'expected Open Foreman links on both projects and the Foreman row');
+  await settle();
+  await settle();
+  const p = () => panel(w, 'machine');
+  assert.equal(p().querySelectorAll('a[data-act="open-foreman"]').length, 0, 'links hidden while terminals are off');
+
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'local', enrolled: true, unlocked: false }) };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  await settle();
+  const apiLink = p().querySelector('.project[data-project="api"] a[data-act="open-foreman"]');
+  const webLink = p().querySelector('.project[data-project="web"] a[data-act="open-foreman"]');
+  const fmLinks = p().querySelectorAll('.foremen > li[data-projects="api web"] a[data-act="open-foreman"]');
+  assert.ok(apiLink && webLink, 'expected Open Foreman links on both projects when terminals are enabled');
   assert.equal(apiLink.textContent, 'Open Foreman');
   assert.equal(apiLink.getAttribute('href'), '/terminal?open=foreman&repo=api');
   assert.equal(webLink.getAttribute('href'), '/terminal?open=foreman&repo=web');
-  assert.equal(fmLink.getAttribute('href'), '/terminal?open=foreman&repo=api');
   assert.equal(apiLink.target, '_blank');
   assert.equal(apiLink.rel, 'noopener');
+  assert.equal(fmLinks.length, 2, 'group Foreman preserves a link for every project in the group');
+  assert.equal(fmLinks[0].getAttribute('href'), '/terminal?open=foreman&repo=api');
+  assert.equal(fmLinks[0].textContent, 'Open Foreman (api)');
+  assert.equal(fmLinks[0].dataset.projects, 'api web');
+  assert.equal(fmLinks[1].getAttribute('href'), '/terminal?open=foreman&repo=web');
+  assert.equal(fmLinks[1].textContent, 'Open Foreman (web)');
+  assert.equal(fmLinks[1].dataset.projects, 'api web');
+
+  // Shift-click and middle-click keep native new-tab behavior.
+  const shiftEv = new w.MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true });
+  apiLink.dispatchEvent(shiftEv);
+  assert.equal(shiftEv.defaultPrevented, false, 'Shift-click keeps native new-tab navigation');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'telemetry');
+  const midEv = new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 1 });
+  apiLink.dispatchEvent(midEv);
+  assert.equal(midEv.defaultPrevented, false, 'middle-click keeps native new-tab navigation');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'telemetry');
+
+  // Plain click switches to the in-Board Terminal tab and forwards allowlisted params into #term-frame.
+  const plainEv = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+  fmLinks[1].dispatchEvent(plainEv);
+  assert.equal(plainEv.defaultPrevented, true, 'plain click opens in-Board Terminal tab');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  const frame = w.document.getElementById('term-frame');
+  assert.ok(frame, 'mounts #term-frame');
+  assert.equal(frame.getAttribute('src'), '/terminal?open=foreman&repo=web');
+
+  // Flipping back to mode=off redraws machine and hides Foreman links again.
+  w.termsReply = { ok: true, status: 200, json: async () => ({ mode: 'off', enrolled: false, unlocked: false }) };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  await settle();
+  assert.equal(p().querySelectorAll('a[data-act="open-foreman"]').length, 0, 'links hide again when mode flips to off');
 });
 
 // Self-heals entry h71d21e472ce6. Bug it catches: apSpend() (panels/machine.js) passed d.todayUsd instead of

@@ -40,7 +40,14 @@
   // figure (an older snapshot), the snapshot's state.
   const meterOver = (state, sent, exact, set) => state === LIMIT
     && (!sent || !num(exact) || !num(set) || exact * 100 >= set * (PAUSE_AT * 100) - 1e-6);
-  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, PAUSE_AT };
+  // Which Foreman terminal links show for a row: none while terminals are off or there are no projects;
+  // one per project for a group of two or more; otherwise only the first project.
+  const foremanLinks = (names, isGroup, terminalsOn) => {
+    if (terminalsOn !== true || !Array.isArray(names) || !names.length) return [];
+    const list = names.map(String);
+    return isGroup && list.length > 1 ? list : [list[0]];
+  };
+  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
   // follow-ups on or off as a chip.
@@ -65,10 +72,15 @@
   }
 
   const foremanHref = (repo) => `/terminal?open=foreman&repo=${encodeURIComponent(String(repo))}`;
-  function openForemanLink(ctx, repo) {
-    const a = ctx.h('a', 'btn btn-quiet', 'Open Foreman');
+  function openForemanLink(ctx, repo, groupNames) {
+    const a = ctx.h('a', 'btn btn-quiet', groupNames ? `Open Foreman (${repo})` : 'Open Foreman');
     a.href = foremanHref(repo);
     a.dataset.act = 'open-foreman';
+    a.dataset.repo = String(repo);
+    if (groupNames) {
+      a.dataset.projects = groupNames.join(' ');
+      a.title = `Open group Foreman (${groupNames.join(', ')})`;
+    }
     a.target = '_blank';
     a.rel = 'noopener';
     return a;
@@ -104,9 +116,19 @@
       b.addEventListener('click', () => { ctx.pickRepo(p.repo); ctx.setTab(tab, true, tab === 'rules' ? { view: 'rules' } : undefined); });
       return b;
     };
-    acts.append(open('Open its Board', 'open-board', 'overview'), open('Open its rules', 'open-rules', 'rules'), openForemanLink(ctx, p.repo));
+    const fmLinks = foremanLinks([p.repo], false, ctx.terminalsOn()).map((r) => openForemanLink(ctx, r));
+    acts.append(open('Open its Board', 'open-board', 'overview'), open('Open its rules', 'open-rules', 'rules'), ...fmLinks);
     li.append(acts);
     return li;
+  }
+
+  function foremanActs(names, isGroup, ctx) {
+    const targets = foremanLinks(names, isGroup, ctx.terminalsOn());
+    if (!targets.length) return null;
+    const acts = ctx.h('div', 'row-acts');
+    const groupNames = targets.length > 1 ? targets : null;
+    targets.forEach((r) => acts.append(openForemanLink(ctx, r, groupNames)));
+    return acts;
   }
 
   function foreman(f, ctx, limited) {
@@ -136,11 +158,8 @@
     meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
     if (waiting.length) li.append(ctx.text.wakeList(waiting));
-    if (names.length) {
-      const acts = h('div', 'row-acts');
-      acts.append(openForemanLink(ctx, names[0]));
-      li.append(acts);
-    }
+    const acts = foremanActs(names, f.group, ctx);
+    if (acts) li.append(acts);
     return li;
   }
 

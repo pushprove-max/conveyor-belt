@@ -6,7 +6,8 @@
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
 #   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
-#   it is not there (detached at the pack's defaultBranch), at the host file's lanes.research.worktree (~/ is the
+#   it is not there (detached at the pack's defaultBranch), at the matching record's lanes.research.worktree in the host
+#   file, else top-level lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
 #   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only reports/,
@@ -31,8 +32,8 @@
 #   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
 #   program whose commands cannot be read: a program the session could have written (a file git does not track, run by
 #   its path or given to a shell or an interpreter; this engine's research-file is allowed), any interpreter run for
-#   more than its version or help (code inline, python -c, or on its input); for Claude (CONVEYOR_RESEARCH_CLI unset or
-#   claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
+#   more than its version or help (code inline, python -c, or on its input); for Claude (CONVEYOR_RESEARCH_CLI and
+#   CONVEYOR_INTERACTIVE_CLI unset or empty, or claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
 #   CLAUDE_CODE_SHELL names no program); for Antigravity, Codex and OpenCode, any allowed Bash call is rewritten via
 #   updatedInput to run inside research-bash (refused if research-bash or its writable folders are missing); and an
 #   edit or write by the Edit tools anywhere but the folders the lane's shell may write (excluding lanes/research-config),
@@ -75,7 +76,13 @@ prepare() { # <create|exec> <models in force> [want_cli]
     echo "conveyor: made no research lane: its commands run in an operating-system sandbox (bubblewrap on Linux, sandbox-exec on macOS), which does not run here: ${err%%$'\n'*}" >&2; return 1; }
   rm -rf "$pd"
   b=$("$HERE/../lib/pack.sh" get defaultBranch "$pack") || return 1
-  w=$(jq -r '.lanes.research.worktree // empty | strings' "$HOSTF" 2>/dev/null)
+  w=$(python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.snapshot.facts import research_worktree
+print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
+' "${HERE%/lanes}" "$HOSTF" "$main" "${HOME:-}") || return 1
+  [ -n "$w" ] || w=$(jq -r '.lanes.research.worktree // empty | strings' "$HOSTF" 2>/dev/null)
   [[ $w != "~/"* ]] || w=$HOME/${w#"~/"}
   w=${w:-$main-research}
   if [ ! -e "$w" ]; then
@@ -250,23 +257,34 @@ follow() { # <the session's folder>
   lanemoved "$w"
 }
 
+# Resolve the CLI for start() and guard(): CONVEYOR_RESEARCH_CLI, else CONVEYOR_INTERACTIVE_CLI, else claude.
+# Maps agy (CONVEYOR_INTERACTIVE_CLI from hooks/agy-hook.sh) to antigravity.
+research_cli() {
+  local cli=${CONVEYOR_RESEARCH_CLI:-${CONVEYOR_INTERACTIVE_CLI:-claude}}
+  case $cli in
+    agy) printf '%s\n' antigravity ;;
+    *) printf '%s\n' "$cli" ;;
+  esac
+}
+
 start() {
-  local in src at=''
+  local in src at='' cli f
   in=$(cat)
+  cli=$(research_cli)
   src=$(jq -r '.source // empty | strings' <<<"$in" 2>/dev/null)
   [ "$src" = compact ] || at=$(follow "$(jq -r '.cwd // empty | strings' <<<"$in" 2>/dev/null || :)")
   echo "# Research lane: you research and report; you change nothing git tracks. A commit, a push and an edit to a tracked file are refused here."
-  case ${CONVEYOR_INTERACTIVE_CLI:-} in
-    agy | codex | opencode)
+  case $cli in
+    antigravity | codex | opencode)
       echo "# Tracked files in this worktree are read-only; write only under reports/." ;;
     *)
       echo "# Bash runs in a sandbox: it can write only reports/, the lane's folder and the temp folder; anything else is read-only." ;;
   esac
   echo '# Reports: write each to reports/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to reports/INDEX.md: "<date> <path> <what it found, in one line>".'
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
-  local f; f=$(printf %q "$HERE/research-file")
-  case ${CONVEYOR_INTERACTIVE_CLI:-} in
-    agy | codex | opencode)
+  f=$(printf %q "$HERE/research-file")
+  case $cli in
+    antigravity | codex | opencode)
       echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes." ;;
     *)
       echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes." ;;
@@ -374,11 +392,12 @@ wrapbash() { # <hook input json>
 }
 
 guard() {
-  local in d c w t cmds words dirs
+  local in d c w t cmds words dirs cli
   in=$(cat)
   d=$(jq -r '.cwd // empty' <<<"$in"); d=${d:-$PWD}
   if [ "$(jq -r '.tool_name // empty' <<<"$in")" = Bash ]; then
-    case ${CONVEYOR_RESEARCH_CLI:-claude} in
+    cli=$(research_cli)
+    case $cli in
       antigravity | codex | opencode)
         [ -x "$HERE/research-bash" ] && [ -n "${CONVEYOR_RESEARCH_REPORTS:-}" ] && [ -n "${CONVEYOR_RESEARCH_DIR:-}" ] \
           || { deny "a Bash call, as the lane's sandboxed shell ($HERE/research-bash) or its writable folders are not configured; run \`conveyor.sh lane research create\` again and restart the session"; return 0; } ;;
@@ -449,7 +468,7 @@ guard() {
         ! writable "$t" "${dirs[@]}" || { deny "a shell or interpreter given $t, which git does not track"; return 0; }
       done <<<"$words"
     fi
-    case ${CONVEYOR_RESEARCH_CLI:-claude} in
+    case $cli in
       antigravity | codex | opencode)
         wrapbash "$in" || deny "a Bash call, as it could not be wrapped in the lane's sandboxed shell ($HERE/research-bash)" ;;
     esac

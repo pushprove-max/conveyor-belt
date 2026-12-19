@@ -96,3 +96,27 @@ test('the User field takes no more characters than a user name can have', () => 
   const most = Number(/^USER = re\.compile\(r'\^\[[^\]]+\]\{1,(\d+)\}\$'\)/m.exec(server)[1]);
   assert.equal(byId('login-user').maxLength, most);
 });
+
+// Bug it catches: when /login?next=/terminal loaded for a pp_device-only or loopback browser, login.js fetched /me
+// (which returned 200) and immediately redirected back to /terminal instead of letting the user obtain a pp_session.
+test('login page for /terminal does not auto-redirect when /me succeeds', async () => {
+  for (const url of [
+    'https://studio.example.com/login?next=%2Fterminal',
+    'https://studio.example.com/login?next=%2Fterminal%3Fpulse%3D1',
+  ]) {
+    const dom = new JSDOM(read('login.html'), { url, runScripts: 'outside-only' }).window;
+    const moved = [];
+    let meCalls = 0;
+    dom.fetch = (reqUrl) => {
+      if (reqUrl === '/me') meCalls += 1;
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ user: 'max' }) });
+    };
+    dom.DASH_FOCUS = { focusInto() {}, focusQuiet() {} };
+    const u = new URL(url);
+    const loc = { origin: u.origin, hostname: u.hostname, search: u.search, hash: u.hash, assign: (p) => moved.push(p), replace: (p) => moved.push(p) };
+    dom.loginWindow = new Proxy(dom, { get: (t, k) => (k === 'location' ? loc : Reflect.get(t, k)) });
+    dom.eval(`(function (window) {\n${read('login.js')}\n}(loginWindow));`);
+    await settle();
+    assert.deepEqual([meCalls, moved], [0, []], url);
+  }
+});

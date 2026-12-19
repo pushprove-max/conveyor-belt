@@ -27,10 +27,13 @@ mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/da
   "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
   "$SW/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SW/versions/$INST_V/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SW/versions/$INST_V/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$SW/versions/$INST_V/conveyor/lib/"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
+printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/terminal.html"
+printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/terminal.css"
+printf '#!/usr/bin/env bash\n' > "$SW/versions/$INST_V/.claude/scripts/dashboard_term_service.sh"
 cat > "$SW/bin/systemctl" <<EOF
 #!/usr/bin/env bash
 if [ "\${2:-}" = restart ]; then
@@ -210,5 +213,201 @@ rm -f "$WV/src/vendor/ghostty/ghostty-vt.wasm" "$WV/src/vendor/ghostty/ghostty-w
 wv_call 'copy_view' || fail "copy_view failed after removing .wasm from source"
 [ ! -e "$WV/out/vendor/ghostty/ghostty-vt.wasm" ] && [ ! -e "$WV/out/vendor/ghostty/ghostty-web.js" ] || fail "prune_view did not remove dropped vendor/ghostty .wasm/.js"
 [ -f "$WV/out/index.html" ] && [ -f "$WV/out/data.js" ] && [ -f "$WV/out/alive.js" ] && [ -f "$WV/out/cache/keep.wasm" ] || fail "prune_view dropped kept files after vendor removal"
+
+# Bug it catches (#3764 slice 1): dashboard_service.sh install() omitted wsproto/h11 from the $BOARD_PY import check,
+# skipped checking terminal.html/terminal.css/dashboard_term_service.sh, capped systemd at MemoryMax=256M, and dropped
+# CONVEYOR_TERM_* overrides from generated launchd/systemd units.
+IH=$T/install-hardening
+IH_INST=$IH/inst/.claude
+mkdir -p "$IH_INST/scripts" "$IH_INST/dashboard/parts" "$IH/inst/conveyor/lib" \
+  "$IH/proj" "$IH/out" "$IH/home" "$IH/bin" "$IH/data/conveyor/board-venv/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$IH_INST/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$IH/inst/conveyor/lib/"
+printf '<html></html>\n' > "$IH_INST/dashboard/index.html"
+printf 'body{}\n' > "$IH_INST/dashboard/ct-shell.css"
+printf '/* shell */\n' > "$IH_INST/dashboard/parts/ct-shell.js"
+printf '<html></html>\n' > "$IH_INST/dashboard/terminal.html"
+printf 'body{}\n' > "$IH_INST/dashboard/terminal.css"
+printf '#!/usr/bin/env bash\n' > "$IH_INST/scripts/dashboard_term_service.sh"
+cat > "$IH/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+if [ "\${2:-}" = restart ]; then : > "$IH/restarted"; fi
+exit 0
+EOF
+cat > "$IH/bin/launchctl" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = print ] && exit 1
+exit 0
+EOF
+cat > "$IH/data/conveyor/board-venv/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+case "${2:-}" in
+  make-cert) echo "certificate kept: stub"; exit 0 ;;
+  can-open) exit 0 ;;
+esac
+if [ "${1:-}" = -c ]; then
+  if [ -n "${FAKE_MISSING_PKG:-}" ]; then
+    case ",${2#import }," in
+      *" $FAKE_MISSING_PKG,"*|*",$FAKE_MISSING_PKG,"*|*" $FAKE_MISSING_PKG "*) exit 1 ;;
+    esac
+  fi
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$IH/bin/systemctl" "$IH/bin/launchctl" "$IH/data/conveyor/board-venv/bin/python3"
+IH_SVC=$IH/home/.config/systemd/user/dashboard.service
+IH_PLIST=$IH/home/Library/LaunchAgents/com.conveyor.dashboard.plist
+ih_install() {
+  rm -f "$IH_SVC" "$IH_PLIST" "$IH/restarted" "$IH/install.err"
+  env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_TMUX_BIN \
+    -u CONVEYOR_DASHBOARD_AUTH -u CONVEYOR_RULING_LOG \
+    HOME="$IH/home" XDG_DATA_HOME="$IH/data" PATH="$IH/bin:$PATH" \
+    CONVEYOR_MAIN="$IH/proj" CONVEYOR_DASHBOARD_DIR="$IH/out" \
+    "$@" bash "$IH_INST/scripts/dashboard.sh" --install >/dev/null 2>"$IH/install.err"
+}
+
+for asset in "$IH_INST/dashboard/terminal.html" "$IH_INST/dashboard/terminal.css" "$IH_INST/scripts/dashboard_term_service.sh"; do
+  saved=$(cat "$asset")
+  rm -f "$asset"
+  ! ih_install CONVEYOR_HOST_OS=Linux || fail "install() succeeded with missing asset: $asset"
+  grep -qF "$asset" "$IH/install.err" || fail "install() error did not name missing asset $asset: $(cat "$IH/install.err")"
+  [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted with missing asset: $asset"
+  : > "$asset"
+  ! ih_install CONVEYOR_HOST_OS=Linux || fail "install() succeeded with empty asset: $asset"
+  grep -qF "$asset" "$IH/install.err" || fail "install() error did not name empty asset $asset: $(cat "$IH/install.err")"
+  [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted with empty asset: $asset"
+  printf '%s\n' "$saved" > "$asset"
+done
+
+for pkg in wsproto h11; do
+  ! ih_install CONVEYOR_HOST_OS=Linux FAKE_MISSING_PKG="$pkg" || fail "install() succeeded without $pkg importable by BOARD_PY"
+  grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing $pkg: $(cat "$IH/install.err")"
+  [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted without $pkg"
+done
+
+# Bug it catches (#3767 E3): dashboard_service.sh install() refused an older venv lacking wsproto/h11 when terminal
+# mode is off, disagreeing with boardpkgs_ok() and doctor(). Malformed policy must fail closed and still require them.
+mkdir -p "$IH/auth"
+printf '{"mode":"off"}\n' > "$IH/auth/dashboard-term.json"
+for pkg in wsproto h11; do
+  ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG="$pkg" \
+    || fail "install() failed without $pkg when terminal mode is off: $(cat "$IH/install.err")"
+done
+! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG=pyotp \
+  || fail "install() succeeded without pyotp when terminal mode is off"
+grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing pyotp in off mode: $(cat "$IH/install.err")"
+printf '{bad json\n' > "$IH/auth/dashboard-term.json"
+! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG=wsproto \
+  || fail "install() succeeded without wsproto when dashboard-term.json is malformed"
+grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing wsproto on malformed policy: $(cat "$IH/install.err")"
+# Symlinked policy pointing to mode off must fail closed and still require wsproto and h11.
+printf '{"mode":"off"}\n' > "$IH/auth/off-target.json"
+ln -sf "$IH/auth/off-target.json" "$IH/auth/dashboard-term.json"
+for pkg in wsproto h11; do
+  ! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG="$pkg" \
+    || fail "install() succeeded without $pkg when dashboard-term.json is a symlink"
+  grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing $pkg on symlinked policy: $(cat "$IH/install.err")"
+  [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted without $pkg on symlinked policy"
+done
+rm -f "$IH/auth/dashboard-term.json" "$IH/auth/off-target.json"
+
+# Linux systemd unit: MemoryMax=512M and CONVEYOR_TERM_* omitted when unset.
+ih_install CONVEYOR_HOST_OS=Linux || fail "Linux install() failed with all assets and packages: $(cat "$IH/install.err")"
+grep -qxF 'MemoryMax=512M' "$IH_SVC" || fail "systemd unit did not set MemoryMax=512M: $(cat "$IH_SVC")"
+! grep -qF 'MemoryMax=256M' "$IH_SVC" || fail "systemd unit still contains MemoryMax=256M"
+! grep -qE '^Environment="CONVEYOR_TERM_(SOCKET_DIR|SOCKET|TMUX_BIN)=' "$IH_SVC" \
+  || fail "systemd unit included unset CONVEYOR_TERM_* env var: $(cat "$IH_SVC")"
+
+# Linux systemd unit: set CONVEYOR_TERM_* vars are forwarded.
+TERM_DIR="$IH/term dir"
+TERM_SOCK="$IH/term dir/tmux.sock"
+TERM_TMUX="$IH/bin/tmux"
+ih_install CONVEYOR_HOST_OS=Linux \
+  CONVEYOR_TERM_SOCKET_DIR="$TERM_DIR" CONVEYOR_TERM_SOCKET="$TERM_SOCK" CONVEYOR_TERM_TMUX_BIN="$TERM_TMUX" \
+  || fail "Linux install() with CONVEYOR_TERM_* failed: $(cat "$IH/install.err")"
+grep -qxF "Environment=\"CONVEYOR_TERM_SOCKET_DIR=$TERM_DIR\"" "$IH_SVC" || fail "systemd unit dropped CONVEYOR_TERM_SOCKET_DIR: $(cat "$IH_SVC")"
+grep -qxF "Environment=\"CONVEYOR_TERM_SOCKET=$TERM_SOCK\"" "$IH_SVC" || fail "systemd unit dropped CONVEYOR_TERM_SOCKET: $(cat "$IH_SVC")"
+grep -qxF "Environment=\"CONVEYOR_TERM_TMUX_BIN=$TERM_TMUX\"" "$IH_SVC" || fail "systemd unit dropped CONVEYOR_TERM_TMUX_BIN: $(cat "$IH_SVC")"
+
+# macOS launchd plist: CONVEYOR_TERM_* omitted when unset and XML-escaped when set.
+ih_install CONVEYOR_HOST_OS=Darwin || fail "Darwin install() failed with CONVEYOR_TERM_* unset: $(cat "$IH/install.err")"
+! grep -qE '<key>CONVEYOR_TERM_(SOCKET_DIR|SOCKET|TMUX_BIN)</key>' "$IH_PLIST" \
+  || fail "launchd plist included unset CONVEYOR_TERM_* env var: $(cat "$IH_PLIST")"
+
+TERM_DIR_XML="$IH/term&dir"
+ih_install CONVEYOR_HOST_OS=Darwin \
+  CONVEYOR_TERM_SOCKET_DIR="$TERM_DIR_XML" CONVEYOR_TERM_SOCKET="$TERM_SOCK" CONVEYOR_TERM_TMUX_BIN="$TERM_TMUX" \
+  || fail "Darwin install() with CONVEYOR_TERM_* failed: $(cat "$IH/install.err")"
+grep -qF "<key>CONVEYOR_TERM_SOCKET_DIR</key><string>$IH/term&amp;dir</string>" "$IH_PLIST" \
+  || fail "launchd plist dropped or mis-escaped CONVEYOR_TERM_SOCKET_DIR: $(cat "$IH_PLIST")"
+grep -qF "<key>CONVEYOR_TERM_SOCKET</key><string>$TERM_SOCK</string>" "$IH_PLIST" \
+  || fail "launchd plist dropped CONVEYOR_TERM_SOCKET: $(cat "$IH_PLIST")"
+grep -qF "<key>CONVEYOR_TERM_TMUX_BIN</key><string>$TERM_TMUX</string>" "$IH_PLIST" \
+  || fail "launchd plist dropped CONVEYOR_TERM_TMUX_BIN: $(cat "$IH_PLIST")"
+
+# Bug it catches (#3764 slice 2): dashboard.sh --loop cleanup() sent SIGTERM to dashboard_server.py and exited
+# immediately without waiting for the 2 s graceful WS close (1012) drain, letting systemd/launchd SIGKILL it mid-drain.
+SD=$T/sigterm-drain
+mkdir -p "$SD/.claude/scripts" "$SD/conveyor/lib" "$SD/proj" "$SD/out" "$SD/home" "$SD/bin" "$SD/data/conveyor/board-venv/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SD/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SD/conveyor/lib/"
+mkfifo "$SD/srv.fifo"
+cat > "$SD/data/conveyor/board-venv/bin/python3" <<EOF
+#!/usr/bin/env bash
+case "\${2:-}" in
+  make-cert) echo "certificate kept: stub"; exit 0 ;;
+esac
+if [ "\${FAKE_SRV_MODE:-}" = drain ]; then
+  trap 'sleep 0.3; printf "drained\n" > "$SD/drained"; exit 0' TERM # sleep: simulate 0.3 s WS drain before exit
+  printf 'ready\n' > "$SD/srv.fifo"
+  while :; do sleep 1 & wait \$!; done # sleep: hold stub server alive until SIGTERM arrives
+else
+  trap '' TERM
+  printf '%s\n' "\$\$" > "$SD/hang.pid"
+  printf 'ready\n' > "$SD/srv.fifo"
+  while :; do sleep 1 & wait \$!; done # sleep: simulate hung server ignoring SIGTERM past 2 s
+fi
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SD/bin/timeout"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SD/bin/python3"
+chmod +x "$SD/data/conveyor/board-venv/bin/python3" "$SD/bin/timeout" "$SD/bin/python3"
+
+# 1. Server drains cleanly in 0.3 s: --loop must wait until the server finishes draining before exiting.
+rm -f "$SD/drained"
+FAKE_SRV_MODE=drain env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SD/home" XDG_DATA_HOME="$SD/data" PATH="$SD/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SD/proj" CONVEYOR_DASHBOARD_DIR="$SD/out" \
+  bash "$SD/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$SD/drain.err" &
+LOOP_PID=$!
+[ "$(timeout "$(loadlimit 15)" head -n 1 "$SD/srv.fifo")" = ready ] || fail "drain stub server did not start (err: $(cat "$SD/drain.err"))"
+kill -TERM "$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+LOOP_PID=''
+[ "$(cat "$SD/drained" 2>/dev/null)" = drained ] \
+  || fail "dashboard.sh --loop exited before dashboard_server.py finished its SIGTERM drain"
+
+# 2. Server ignores SIGTERM (hung past 2 s): --loop must force-stop it and exit promptly rather than hanging.
+rm -f "$SD/srv.fifo" && mkfifo "$SD/srv.fifo"
+t0=$SECONDS
+python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  env -u CONVEYOR_HOOK_FIRE_LOG FAKE_SRV_MODE=hang HOME="$SD/home" XDG_DATA_HOME="$SD/data" PATH="$SD/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SD/proj" CONVEYOR_DASHBOARD_DIR="$SD/out" \
+  bash "$SD/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$SD/hang.err" &
+LOOP_PID=$!
+[ "$(timeout "$(loadlimit 15)" head -n 1 "$SD/srv.fifo")" = ready ] || fail "hang stub server did not start (err: $(cat "$SD/hang.err"))"
+kill -TERM "$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+hang_pid=$(cat "$SD/hang.pid" 2>/dev/null || true)
+[ -z "$hang_pid" ] || ! kill -0 "$hang_pid" 2>/dev/null || fail "dashboard.sh --loop left hung server PID $hang_pid alive after 2 s timeout"
+kill -KILL -- -"$LOOP_PID" 2>/dev/null || true
+LOOP_PID=''
+elapsed=$((SECONDS - t0))
+[ "$elapsed" -le 5 ] || fail "dashboard.sh --loop waited too long for hung server: ${elapsed}s"
+
+# 3. RESTART_FILES tracks all WS shutdown files so auto --update triggers the graceful drain restart.
+rf_list=$(bash -c 'source "$1" && printf "%s\n" "${RESTART_FILES[@]}"' _ "$HERE/dashboard_service.sh")
+for f in .claude/scripts/dashboard.sh .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws.py; do
+  grep -qxF "$f" <<<"$rf_list" || fail "RESTART_FILES missing $f"
+done
 
 echo "dashboard-service: ok"
