@@ -49,9 +49,28 @@
     return 'chip-warn';
   }
 
+  function sessionHostLabel(session) {
+    if (!session || session.kind !== 'shell-host') return '';
+    return typeof session.host === 'string' ? session.host.trim() : '';
+  }
+
+  function sessionScopeLabel(session) {
+    const host = sessionHostLabel(session);
+    if (host) return host;
+    return session && session.kind === 'shell-host' ? 'REMOTE' : 'LOCAL';
+  }
+
+  function railSectionTag(list) {
+    const tags = new Set();
+    for (const session of (Array.isArray(list) ? list : [])) {
+      tags.add(sessionHostLabel(session) || (session && session.kind === 'shell-host' ? 'remote' : 'local'));
+    }
+    return tags.size ? [...tags].join(', ') : 'local';
+  }
+
   function statusBarSessionLabel(session, entry) {
     if (!session) return entry.id;
-    return session.repo ? `LOCAL · ${session.repo}` : (session.label || session.id);
+    return session.repo ? `${sessionScopeLabel(session)} · ${session.repo}` : (session.label || session.id);
   }
 
   function buildCloseButton(className, sessionId, sessionLabel, actions) {
@@ -149,7 +168,7 @@
     const name = document.createElement('span');
     name.textContent = repo;
     const tag = document.createElement('span');
-    tag.textContent = 'local';
+    tag.textContent = railSectionTag(list);
     head.append(name, tag);
     sec.appendChild(head);
     for (const session of list) sec.appendChild(buildRailItem(ctx, session));
@@ -374,7 +393,9 @@
     const strong = document.createElement('strong');
     strong.textContent = session.label || session.id;
     entry.headLeft.appendChild(strong);
-    if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
+    if (session.repo) {
+      entry.headLeft.appendChild(document.createTextNode(` · ${sessionScopeLabel(session)} · ${session.repo}`));
+    }
     const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
     entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
   }
@@ -754,5 +775,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, fillBannerDiscText, collectChromeEls, createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, sessionScopeLabel, statusBarSessionLabel, railSectionTag, fillBannerDiscText, collectChromeEls, createTermChrome });
 })();

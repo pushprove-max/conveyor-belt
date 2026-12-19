@@ -8,12 +8,20 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
+const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
 
 function loadUi() {
   const window = {};
   new Function('window', SRC)(window);
   return window.DASH_TERM_UI;
+}
+
+function loadChrome() {
+  const window = {};
+  new Function('window', SRC)(window);
+  new Function('window', CHROME_SRC)(window);
+  return window.DASH_TERM_CHROME;
 }
 
 function loadModals() {
@@ -406,4 +414,69 @@ test('canStartFreshForeman allows only unlocked foreman sessions with a valid ag
   assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'shell-local' }), false);
   assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'bash' }), false);
   assert.equal(modals.canStartFreshForeman(unlocked, null), false);
+});
+
+// Bug it catches (#3780 slice 2): remote-only repos left shell-local enabled/selected and offered
+// shell-host for repos that only had a local target.
+test('shellTargetPolicy scopes shell-local and shell-host availability to the selected repo', () => {
+  const modals = loadModals();
+  const targets = [
+    null,
+    { kind: 'shell-host', repo: 'remote', label: 'remote (buildbox shell)' },
+    { kind: 'shell-local', repo: 'both', label: 'both shell' },
+    { kind: 'shell-host', repo: 'both', label: 'both (buildbox shell)' },
+    { kind: 'shell-local', repo: 'local', label: 'local shell' },
+  ];
+  assert.deepEqual(modals.shellTargetPolicy({ targets, newKind: null }, 'remote'), {
+    hasLocal: false, hasHost: true, allowHost: true, allowLocal: false, remoteOnly: true,
+  });
+  assert.deepEqual(modals.shellTargetPolicy({ targets, newKind: null }, 'both'), {
+    hasLocal: true, hasHost: true, allowHost: true, allowLocal: true, remoteOnly: false,
+  });
+  assert.deepEqual(modals.shellTargetPolicy({ targets, newKind: null }, 'local'), {
+    hasLocal: true, hasHost: false, allowHost: false, allowLocal: true, remoteOnly: false,
+  });
+  assert.deepEqual(modals.shellTargetPolicy({ targets, newKind: null }, 'missing'), {
+    hasLocal: false, hasHost: false, allowHost: false, allowLocal: true, remoteOnly: false,
+  });
+  assert.deepEqual(modals.shellTargetPolicy({ targets, newKind: 'lane-fast' }, 'remote'), {
+    hasLocal: false, hasHost: true, allowHost: false, allowLocal: true, remoteOnly: false,
+  });
+  assert.deepEqual(modals.shellTargetPolicy({ targets, newKind: 'lane-research' }, 'remote'), {
+    hasLocal: false, hasHost: true, allowHost: false, allowLocal: true, remoteOnly: false,
+  });
+  assert.deepEqual(modals.shellTargetPolicy({ targets: [], newKind: null }, ''), {
+    hasLocal: false, hasHost: false, allowHost: false, allowLocal: true, remoteOnly: false,
+  });
+});
+
+// Bug it catches (#3780 slice 2): shell-host sessions showed hardcoded LOCAL / local instead of session.host
+// in status bar, pane head, and rail header labels.
+test('sessionScopeLabel, statusBarSessionLabel, and railSectionTag display session.host for shell-host sessions', () => {
+  const chrome = loadChrome();
+  const host = { id: 'host-ct-1', kind: 'shell-host', repo: 'api', host: 'buildbox', label: 'api (buildbox shell)' };
+  const hostPadded = { id: 'host-ct-2', kind: 'shell-host', repo: 'api', host: '  build-02  ' };
+  const hostMissing = { id: 'host-ct-3', kind: 'shell-host', repo: 'api' };
+  const hostNoRepo = { id: 'host-ct-4', kind: 'shell-host', host: 'buildbox', label: 'buildbox shell' };
+  const local = { id: 'ct-1', kind: 'shell-local', repo: 'api', label: 'api shell' };
+  const foreman = { id: 'ct-2', kind: 'foreman', repo: 'api', cli: 'claude' };
+
+  assert.equal(chrome.sessionScopeLabel(host), 'buildbox');
+  assert.equal(chrome.sessionScopeLabel(hostPadded), 'build-02');
+  assert.equal(chrome.sessionScopeLabel(hostMissing), 'REMOTE');
+  assert.equal(chrome.sessionScopeLabel(local), 'LOCAL');
+  assert.equal(chrome.sessionScopeLabel(foreman), 'LOCAL');
+
+  assert.equal(chrome.statusBarSessionLabel(host, { id: host.id }), 'buildbox · api');
+  assert.equal(chrome.statusBarSessionLabel(hostMissing, { id: hostMissing.id }), 'REMOTE · api');
+  assert.equal(chrome.statusBarSessionLabel(hostNoRepo, { id: hostNoRepo.id }), 'buildbox shell');
+  assert.equal(chrome.statusBarSessionLabel(local, { id: local.id }), 'LOCAL · api');
+  assert.equal(chrome.statusBarSessionLabel(null, { id: 'gone' }), 'gone');
+
+  assert.equal(chrome.railSectionTag([host]), 'buildbox');
+  assert.equal(chrome.railSectionTag([host, { ...host, id: 'host-ct-5' }]), 'buildbox');
+  assert.equal(chrome.railSectionTag([local, host]), 'local, buildbox');
+  assert.equal(chrome.railSectionTag([hostMissing]), 'remote');
+  assert.equal(chrome.railSectionTag([local]), 'local');
+  assert.equal(chrome.railSectionTag([]), 'local');
 });

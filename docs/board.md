@@ -127,6 +127,13 @@ transfers the Foreman claim and waiter to the new managed session, and leaves th
 ordinary terminal or chat. Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in
 `conveyor-term`. The external row disappears once the managed session is active.
 
+For a project with only a remote build-host target, **+ New terminal** hides **Login shell** and selects
+**Build-host shell (SSH)** by default, except in Fast and Research lanes. In Fast and Research lanes, or for a project
+without a remote build-host target, **Build-host shell (SSH)** stays hidden. Active build-host shell sessions show the
+build host's name in place of `LOCAL` in the status bar and pane header, and in place of `local` in the left rail
+header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
+local and remote sessions, the rail header shows each label separated by a comma.
+
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the

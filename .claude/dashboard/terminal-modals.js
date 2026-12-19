@@ -141,28 +141,43 @@
     return state.foremen.find((f) => f && (f.repo === repo || (Array.isArray(f.projects) && f.projects.includes(repo)))) || null;
   }
 
+  function shellTargetPolicy(state, repo) {
+    const targets = state && Array.isArray(state.targets) ? state.targets : [];
+    const hasLocal = Boolean(repo) && targets.some((t) => t && t.repo === repo && t.kind === 'shell-local');
+    const hasHost = Boolean(repo) && targets.some((t) => t && t.repo === repo && t.kind === 'shell-host');
+    const isLane = Boolean(state && (state.newKind === 'lane-fast' || state.newKind === 'lane-research'));
+    const allowHost = hasHost && !isLane;
+    const remoteOnly = allowHost && !hasLocal;
+    return { hasLocal, hasHost, allowHost, allowLocal: !remoteOnly, remoteOnly };
+  }
+
+  function resolveCliValue(current, isResearch, configured, policy) {
+    if (isResearch) {
+      if (configured) return configured;
+      return (current === 'shell-local' || current === 'shell-host') ? 'claude' : current;
+    }
+    if (!policy.allowHost && current === 'shell-host') return 'shell-local';
+    if (policy.remoteOnly && (!current || current === 'shell-local')) return 'shell-host';
+    return current;
+  }
+
   function syncCliOptions(ctx) {
     const { els, state } = ctx;
     const isResearch = state.newKind === 'lane-research';
     const repo = els.newProject.value;
     const configured = isResearch ? researchCliForRepo(state, repo) : null;
+    const policy = shellTargetPolicy(state, repo);
     for (const opt of els.newCli.querySelectorAll('option')) {
       if (opt === els.newCliHost) continue;
-      const keep = !isResearch || (configured ? opt.value === configured : opt.value !== 'shell-local');
+      const keep = isResearch
+        ? (configured ? opt.value === configured : opt.value !== 'shell-local')
+        : (opt.value !== 'shell-local' || policy.allowLocal);
       opt.disabled = !keep;
       opt.hidden = !keep;
     }
-    const hasHostTarget = state.targets.some((t) => t && t.kind === 'shell-host');
-    const allowHost = hasHostTarget && state.newKind !== 'lane-fast' && !isResearch;
-    els.newCliHost.hidden = !allowHost;
-    els.newCliHost.disabled = !allowHost;
-    if (isResearch && configured) {
-      els.newCli.value = configured;
-    } else if (isResearch && (els.newCli.value === 'shell-local' || els.newCli.value === 'shell-host')) {
-      els.newCli.value = 'claude';
-    } else if (!isResearch && !allowHost && els.newCli.value === 'shell-host') {
-      els.newCli.value = 'shell-local';
-    }
+    els.newCliHost.hidden = !policy.allowHost;
+    els.newCliHost.disabled = !policy.allowHost;
+    els.newCli.value = resolveCliValue(els.newCli.value, isResearch, configured, policy);
     els.newCli.disabled = isResearch && !configured;
     els.newSubmit.disabled = !repo || !els.newCli.value || (isResearch && !configured);
   }
@@ -286,9 +301,14 @@
     fillNewProjectSelect(ctx, openSpec);
     syncCliOptions(ctx);
     const mapped = mappedOpenCli(rawKind);
-    const allowHost = !els.newCliHost.disabled;
-    if (mapped && state.newKind !== 'lane-research' && (mapped !== 'shell-host' || allowHost)) {
+    const policy = shellTargetPolicy(state, els.newProject.value);
+    const canUseMapped = mapped && state.newKind !== 'lane-research'
+      && (mapped !== 'shell-host' || policy.allowHost)
+      && (mapped !== 'shell-local' || policy.allowLocal);
+    if (canUseMapped) {
       els.newCli.value = mapped;
+    } else if (policy.remoteOnly) {
+      els.newCli.value = 'shell-host';
     }
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
@@ -664,5 +684,6 @@
     canStartFreshForeman,
     choiceSummaryFor,
     policyMfaBlockReason,
+    shellTargetPolicy,
   });
 })();

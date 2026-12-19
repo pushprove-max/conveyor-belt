@@ -3439,3 +3439,85 @@ test('exited Foreman banner shows Start fresh and posts new:true while keeping s
     page.close();
   }
 });
+
+// Bug it catches (#3780 slice 2): remote-only repos left shell-local enabled/selected in New terminal
+// (including ?open=shell-local&repo=remote) and active shell-host sessions rendered LOCAL/local in chrome.
+test('remote-only repos disable shell-local, default to shell-host, and render session.host in chrome', async () => {
+  const targets = [
+    { kind: 'shell-host', repo: 'remote', label: 'remote (buildbox shell)' },
+    { kind: 'shell-local', repo: 'local', label: 'local shell' },
+  ];
+  const sessions = [
+    { id: 'host-ct-1', kind: 'shell-host', repo: 'remote', host: 'buildbox', label: 'remote (buildbox shell)' },
+    { id: 'ct-local-1', kind: 'shell-local', repo: 'local', label: 'local shell' },
+  ];
+  const page = await bootPage('https://localhost:8443/terminal?open=shell-local&repo=remote', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets, foremen: [] });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-host', expiresIn: 15 });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const projSel = doc.getElementById('new-project');
+    const cliSel = doc.getElementById('new-cli');
+    const localOpt = [...cliSel.options].find((o) => o.value === 'shell-local');
+    const hostOpt = doc.getElementById('new-cli-host');
+
+    // Opening ?open=shell-local&repo=remote on a remote-only repo disables shell-local and defaults to shell-host.
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(projSel.value, 'remote');
+    assert.equal(localOpt.disabled, true);
+    assert.equal(localOpt.hidden, true);
+    assert.equal(hostOpt.disabled, false);
+    assert.equal(hostOpt.hidden, false);
+    assert.equal(cliSel.value, 'shell-host');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Switching to local-only repo re-enables shell-local and hides/disables shell-host.
+    projSel.value = 'local';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(localOpt.disabled, false);
+    assert.equal(localOpt.hidden, false);
+    assert.equal(hostOpt.disabled, true);
+    assert.equal(hostOpt.hidden, true);
+    assert.equal(cliSel.value, 'shell-local');
+
+    // Switching back to remote-only repo defaults back to shell-host and disables shell-local.
+    projSel.value = 'remote';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(localOpt.disabled, true);
+    assert.equal(cliSel.value, 'shell-host');
+
+    // Reopening with no openSpec after selecting claude still defaults remote-only repo to shell-host.
+    cliSel.value = 'claude';
+    doc.getElementById('new-close').click();
+    doc.getElementById('btn-new').click();
+    assert.equal(projSel.value, 'remote');
+    assert.equal(localOpt.disabled, true);
+    assert.equal(cliSel.value, 'shell-host');
+    doc.getElementById('new-close').click();
+
+    // Rail headers render buildbox for remote repo and local for local repo.
+    const heads = [...doc.querySelectorAll('.srail-head')].map((h) => [...h.children].map((c) => c.textContent));
+    assert.deepEqual(heads, [['remote', 'buildbox'], ['local', 'local']]);
+
+    // Activating the shell-host session renders buildbox in status bar and pane head.
+    doc.querySelector('#srail-list .sitem[data-session-id="host-ct-1"]').click();
+    await settle();
+    assert.equal(doc.getElementById('sbar-session').textContent, 'buildbox · remote');
+    assert.match(doc.querySelector('.pane[data-session-id="host-ct-1"] .pane-head').textContent, / · buildbox · remote/);
+
+    // Activating the local session still renders LOCAL in status bar and pane head.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-local-1"]').click();
+    await settle();
+    assert.equal(doc.getElementById('sbar-session').textContent, 'LOCAL · local');
+    assert.match(doc.querySelector('.pane[data-session-id="ct-local-1"] .pane-head').textContent, / · LOCAL · local/);
+  } finally {
+    page.close();
+  }
+});
