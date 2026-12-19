@@ -543,8 +543,8 @@ def _term_parse_ws_size(query):
 
 
 def _term_ws_validate_upgrade(handler, path, user, store):
-    """Validate path, upgrade headers, optional size query, grant, subprotocol, and single-use ticket.
-    Returns (session_id, ticket_rec, ctx, (cols, rows)) or None after sending an error reply."""
+    """Validate path, upgrade headers, optional size query, grant, subprotocol, and reserve the ticket.
+    Returns (session_id, ticket, ticket_rec, ctx, (cols, rows), hold) or None after sending an error reply."""
     g = globals()
     prefix = '/ws/term/'
     session_id = path[len(prefix):] if path.startswith(prefix) else ''
@@ -585,15 +585,16 @@ def _term_ws_validate_upgrade(handler, path, user, store):
         handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-subprotocol', sessionId=session_id)
         handler.reply(403, 'invalid terminal WebSocket subprotocol', {'Cache-Control': 'no-store'})
         return None
-    ticket_rec = g['term_consume_ticket'](
+    reserved = g['term_reserve_ticket'](
         ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
         host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], store=store,
     )
-    if ticket_rec is None:
+    if reserved is None:
         handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-ticket', sessionId=session_id)
         handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
         return None
-    return session_id, ticket_rec, ctx, size
+    ticket_rec, hold = reserved
+    return session_id, ticket, ticket_rec, ctx, size, hold
 
 
 def _term_refusal_reason(err):

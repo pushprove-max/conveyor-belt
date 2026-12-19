@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term.py and before
+# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_ws_proto.py and before
 # dashboard_server_handler.py, not a module of its own: wsproto WebSocket PTY bridge (GET /ws/term/<id>) over a
 # single-thread nonblocking SSLSocket + selectors loop with subprotocol ticket auth, 16 KiB binary PTY chunks,
 # 256 KiB / 64 KiB backpressure with 30 s stall detach, 5 s live session/grant rechecks, and attach-only child
 # reaping (leaving the conveyor-term tmux server and session alive).
 #
-# Text JSON control frames (strict allowlist per type, <= 8 KiB):
+# Text JSON control frames (strict allowlist per type, <= 8 KiB except userInput up to TERM_WS_MAX_PTY_IN bytes):
 #   {"type": "resize", "cols": <1..500>, "rows": <1..200>}  -> TIOCSWINSZ ioctl
 #   {"type": "ack", "bytes": <int > 0>}                     -> release backpressure credit
 #   {"type": "ping"}                                        -> reply {"type": "pong"}
@@ -15,25 +15,17 @@
 #   {"type": "exited", "exitStatus": <int|null>}            -> pane exited under remain-on-exit before WS close
 # Binary client frames carry raw PTY bytes (e.g. terminal replies).
 import errno
-import fcntl
-import importlib
 import json
 import os
-import re
 import selectors
 import signal
 import ssl
-import struct
 import subprocess
 import sys
-import termios
 import threading
 import time
 import urllib.parse
 
-TERM_WS_PROTO = 'conveyor-term-v1'
-TERM_WS_TICKET_PREFIX = 'conveyor-ticket-'
-TERM_WS_TICKET_TOK = re.compile(r'^[A-Za-z0-9_-]+$')
 MAX_TERM_ATTACHMENTS = 4          # hard cap on concurrent WebSocket PTY attachments
 TERM_WS_CHUNK_SIZE = 16 * 1024    # 16 KiB binary WS frame chunks for PTY output
 TERM_WS_HIGH_WATER = 256 * 1024   # pause PTY reads when unacked output reaches 256 KiB
@@ -48,153 +40,13 @@ TERM_WS_EVICT_CLOSE_GRACE = 0.25  # brief close-frame flush grace on stalled/EOF
 TERM_WS_EVICT_WAIT = TERM_WS_CLOSE_TIMEOUT + 3.0  # wait budget for an evicted attachment to release its slot
 TERM_WS_MAX_WS_OUT = 512 * 1024   # cap queued outgoing WS bytes even before client stops ACKing
 TERM_WS_MAX_PTY_IN = 256 * 1024   # cap queued incoming PTY bytes
-TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming text JSON control message bytes
+TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming non-userInput text JSON control message bytes
+TERM_WS_MAX_INPUT_MSG = TERM_WS_MAX_PTY_IN * 6 + 64  # cap JSON-escaped userInput frame bytes (worst-case \u00XX)
 TERM_WS_DRAIN_MAX = 16            # cap TLS pending() and pre-close PTY drain reads per turn so timers/writes stay fair
-TERM_WS_MIN_COLS, TERM_WS_MAX_COLS = 1, 500
-TERM_WS_MIN_ROWS, TERM_WS_MAX_ROWS = 1, 200
 TERM_PTY_EXEC = os.path.join(globals()['HERE'], 'conveyor_pty_exec.py')
 
 _TERM_DEAD_PROBES_LOCK = threading.Lock()
 _TERM_DEAD_PROBES = {}  # session_id -> active pane_dead probe Thread
-
-
-def _term_ws_subprotocols(headers):
-    """Strict allowlist parser for Sec-WebSocket-Protocol headers.
-    Requires exactly two distinct tokens: TERM_WS_PROTO and one conveyor-ticket-<tok>."""
-    tokens = []
-    for raw in headers.get_all('Sec-WebSocket-Protocol') or []:
-        for part in raw.split(','):
-            tok = part.strip(' \t')
-            if not tok:
-                return None
-            tokens.append(tok)
-    if len(tokens) != 2 or len(set(tokens)) != 2 or TERM_WS_PROTO not in tokens:
-        return None
-    other = next(t for t in tokens if t != TERM_WS_PROTO)
-    if not other.startswith(TERM_WS_TICKET_PREFIX):
-        return None
-    ticket = other[len(TERM_WS_TICKET_PREFIX):]
-    return ticket if TERM_WS_TICKET_TOK.fullmatch(ticket) else None
-
-
-def _term_ws_upgrade_ok(headers):
-    """Verify RFC 6455 HTTP/1.1 WebSocket upgrade headers before ticket consumption."""
-    upgrade = {t.strip(' \t').lower() for raw in (headers.get_all('Upgrade') or []) for t in raw.split(',')}
-    conn = {t.strip(' \t').lower() for raw in (headers.get_all('Connection') or []) for t in raw.split(',')}
-    ver = (headers.get('Sec-WebSocket-Version') or '').strip()
-    key = (headers.get('Sec-WebSocket-Key') or '').strip()
-    return 'websocket' in upgrade and 'upgrade' in conn and ver == '13' and bool(key)
-
-
-def _term_ws_accept(wsproto_mod, path, headers):
-    """Run wsproto's server handshake accepting ONLY TERM_WS_PROTO (no extensions, never echoing the ticket)."""
-    ws_events = importlib.import_module('wsproto.events')
-    ws_utils = importlib.import_module('wsproto.utilities')
-    ws = wsproto_mod.WSConnection(wsproto_mod.ConnectionType.SERVER)
-    lines = [f'GET {path} HTTP/1.1']
-    for name in ('Host', 'Upgrade', 'Connection', 'Sec-WebSocket-Key',
-                 'Sec-WebSocket-Version', 'Sec-WebSocket-Protocol'):
-        for val in headers.get_all(name) or []:
-            lines.append(f'{name}: {val}')
-    try:
-        ws.receive_data(('\r\n'.join(lines) + '\r\n\r\n').encode('latin-1'))
-        if not any(isinstance(ev, ws_events.Request) for ev in ws.events()):
-            return None, None, None, None
-        resp = ws.send(ws_events.AcceptConnection(
-            subprotocol=TERM_WS_PROTO,
-            extensions=[],
-            extra_headers=[(b'Cache-Control', b'no-store')],
-        ))
-    except (ws_utils.ProtocolError, ValueError, UnicodeEncodeError):
-        return None, None, None, None
-    return ws, ws_events, ws_utils, resp
-
-
-def _term_drain_rfile(rfile):
-    """Drain buffered bytes left in BaseHTTPRequestHandler.rfile after switching the socket nonblocking.
-    Uses read1() so buffered bytes are returned before touching the raw socket and never dropped on WantRead."""
-    chunks = []
-    chunk_size = globals()['TERM_WS_CHUNK_SIZE']
-    while True:
-        try:
-            chunk = rfile.read1(chunk_size)
-        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
-            break
-        if not chunk:
-            break
-        chunks.append(chunk)
-    return b''.join(chunks)
-
-
-def _term_ssl_pending(sock):
-    """Return buffered decrypted TLS bytes waiting inside OpenSSL, or 0 for plain sockets."""
-    pending = getattr(sock, 'pending', None)
-    if not callable(pending):
-        return 0
-    try:
-        n = pending()
-    except (OSError, ssl.SSLError):
-        return 0
-    return n if isinstance(n, int) and n > 0 else 0
-
-
-def _term_set_winsize(master_fd, cols, rows):
-    """Apply terminal dimensions to the PTY master via TIOCSWINSZ."""
-    fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
-
-
-def _term_is_int(val):
-    return isinstance(val, int) and not isinstance(val, bool)
-
-
-def _term_parse_resize(msg):
-    if set(msg) != {'type', 'cols', 'rows'}:
-        return None, 'invalid-resize'
-    cols, rows = msg['cols'], msg['rows']
-    if not (_term_is_int(cols) and _term_is_int(rows)
-            and TERM_WS_MIN_COLS <= cols <= TERM_WS_MAX_COLS
-            and TERM_WS_MIN_ROWS <= rows <= TERM_WS_MAX_ROWS):
-        return None, 'invalid-resize'
-    return 'resize', (cols, rows)
-
-
-def _term_parse_ack(msg):
-    if set(msg) != {'type', 'bytes'} or not (_term_is_int(msg['bytes']) and msg['bytes'] > 0):
-        return None, 'invalid-ack'
-    return 'ack', msg['bytes']
-
-
-def _term_parse_ping(msg):
-    return ('ping', None) if set(msg) == {'type'} else (None, 'invalid-ping')
-
-
-def _term_parse_user_input(msg):
-    if set(msg) != {'type', 'data'} or not isinstance(msg['data'], str) or not msg['data']:
-        return None, 'invalid-input'
-    try:
-        return 'userInput', msg['data'].encode('utf-8')
-    except UnicodeEncodeError:
-        return None, 'invalid-input'
-
-
-_TERM_CTRL_PARSERS = {
-    'resize': _term_parse_resize,
-    'ack': _term_parse_ack,
-    'ping': _term_parse_ping,
-    'userInput': _term_parse_user_input,
-}
-
-
-def _term_parse_control_msg(text):
-    """Strict allowlist parser for text JSON control frames. Returns (kind, value) or (None, error_reason)."""
-    try:
-        msg = json.loads(text)
-    except ValueError:
-        return None, 'invalid-json'
-    if not isinstance(msg, dict):
-        return None, 'invalid-message'
-    parser = _TERM_CTRL_PARSERS.get(msg.get('type'))
-    return parser(msg) if parser is not None else (None, 'unknown-type')
 
 
 def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None):
@@ -212,7 +64,7 @@ def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None):
     ]
     try:
         if cols is not None and rows is not None:
-            _term_set_winsize(master_fd, cols, rows)
+            g['_term_set_winsize'](master_fd, cols, rows)
         proc = subprocess.Popen(
             [sys.executable, g['TERM_PTY_EXEC'], '--slave-fd', str(slave_fd), '--', *cmd],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -293,6 +145,7 @@ class _TermWsPump:
         self.max_ws_out = g['TERM_WS_MAX_WS_OUT']
         self.max_pty_in = g['TERM_WS_MAX_PTY_IN']
         self.max_ctrl = g['TERM_WS_MAX_CONTROL_MSG']
+        self.max_input_msg = g['TERM_WS_MAX_INPUT_MSG']
 
         self.sel = selectors.DefaultSelector()
         self.ws_out = bytearray()
@@ -410,42 +263,41 @@ class _TermWsPump:
         if not self.pty_open:
             return
         try:
-            _term_set_winsize(self.master_fd, val[0], val[1])
+            globals()['_term_set_winsize'](self.master_fd, val[0], val[1])
         except OSError:
             self._close_pty()
             self._begin_close(1000, 'session detached', 'pty-error')
 
-    def _handle_control(self, text):
+    def _handle_control(self, text, byte_len=None):
         if self.closing:
             return
-        kind, val = _term_parse_control_msg(text)
+        if byte_len is None:
+            byte_len = len(text.encode('utf-8', 'surrogatepass'))
+        kind, val = globals()['_term_parse_control_msg'](text)
+        if kind != 'userInput' and byte_len > self.max_ctrl:
+            self._begin_close(1009, 'control frame too large', 'control-too-large')
+            return
         if kind is None:
             self._begin_close(1007, val, val)
             return
         if kind == 'resize':
             self._touch_slot()
             self._handle_resize(val)
-            return
-        if kind == 'ack':
+        elif kind == 'ack':
             self._touch_slot()
             prev = self.unacked_bytes
             self.unacked_bytes = max(0, prev - val)
             self._update_backpressure(progress=self.unacked_bytes < prev)
-            return
-        if kind == 'ping':
-            if not self._require_grant():
-                return
+        elif self._require_grant():
             self._touch_slot()
-            self._queue_event(self.ws_events.TextMessage(data='{"type":"pong"}'), capped=True)
-            return
-        if not self._require_grant():
-            return
-        self._touch_slot()
-        self._queue_pty_input(val)
+            if kind == 'ping':
+                self._queue_event(self.ws_events.TextMessage(data='{"type":"pong"}'), capped=True)
+            else:
+                self._queue_pty_input(val)
 
     def _handle_text_event(self, ev):
         self.text_len += len(ev.data.encode('utf-8', 'surrogatepass'))
-        if self.text_len > self.max_ctrl:
+        if self.text_len > self.max_input_msg:
             self._begin_close(1009, 'control frame too large', 'control-too-large')
             self.text_frags.clear()
             self.text_len = 0
@@ -453,9 +305,10 @@ class _TermWsPump:
         self.text_frags.append(ev.data)
         if ev.message_finished:
             full = ''.join(self.text_frags)
+            byte_len = self.text_len
             self.text_frags.clear()
             self.text_len = 0
-            self._handle_control(full)
+            self._handle_control(full, byte_len)
 
     def _handle_close_event(self, ev):
         if self.closing:
@@ -559,7 +412,7 @@ class _TermWsPump:
             if data is None:
                 return
             self._feed_ws_bytes(data)
-            if self.closing or _term_ssl_pending(self.sock) <= 0:
+            if self.closing or globals()['_term_ssl_pending'](self.sock) <= 0:
                 return
 
     def _flush_pty(self, *, close_on_err=True):
@@ -634,7 +487,7 @@ class _TermWsPump:
 
     def _pending_ready(self):
         return (not self.sock_read_want_write and not self.sock_eof
-                and not self.closing and _term_ssl_pending(self.sock) > 0)
+                and not self.closing and globals()['_term_ssl_pending'](self.sock) > 0)
 
     def _drain_pty_before_close(self):
         if not self.pty_open:
@@ -895,17 +748,18 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     validated = globals()['_term_ws_validate_upgrade'](handler, path, user, store)
     if validated is None:
         return None
-    session_id, ticket_rec, ctx, (cols, rows) = validated
+    session_id, ticket, ticket_rec, ctx, (cols, rows), hold = validated
 
     master_fd = -1
     proc = None
     slot = None
     reason = 'error'
+    consumed = False
     try:
         ok, attach_argv = globals()['_term_ws_check_session'](handler, user, ticket_rec['user'], session_id)
         if not ok:
             return None
-        ws, ws_events, ws_utils, resp = _term_ws_accept(
+        ws, ws_events, ws_utils, resp = globals()['_term_ws_accept'](
             wsproto_mod, urllib.parse.urlsplit(path).path, handler.headers
         )
         if ws is None:
@@ -915,6 +769,17 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         slot = _term_ws_acquire_slot(handler, user, ticket_rec['user'], session_id)
         if slot is None:
             return None
+        # Consume the reserved ticket only after transient 502/503/504 session and slot checks pass.
+        consumed_rec = globals()['term_consume_ticket'](
+            ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
+            host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], hold=hold,
+        )
+        if consumed_rec is None:
+            handler._term_audit('term-ws', user, result='refused', status=403,
+                                reason='bad-ticket', sessionId=session_id)
+            return handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
+        ticket_rec = consumed_rec
+        consumed = True
 
         handler.close_connection = True
         conn = handler.connection
@@ -922,7 +787,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
             conn.settimeout(TERM_WS_HANDSHAKE_TIMEOUT)
             conn.sendall(resp)
             conn.setblocking(False)
-            initial_bytes = _term_drain_rfile(handler.rfile)
+            initial_bytes = globals()['_term_drain_rfile'](handler.rfile)
         except (OSError, ssl.SSLError, TimeoutError):
             handler._term_audit('term-ws', user, ticket_rec['user'], result='error',
                                 mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
@@ -938,4 +803,6 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, slot=slot, **ctx)
         return None
     finally:
+        if not consumed:
+            globals()['term_release_ticket'](ticket, hold)
         _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason)

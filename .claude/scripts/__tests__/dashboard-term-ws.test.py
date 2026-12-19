@@ -701,5 +701,72 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         c.close()
 
 
+class TermWsPumpUnitTests(unittest.TestCase):
+    def _new_pump(self, sid, sock=None):
+        s_srv, s_cli = socket.socketpair()
+        s_srv.setblocking(False)
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        self.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
+        cli_ws = _synthetic_client_ws('127.0.0.1', f'/ws/term/{sid}', WS_PROTO)
+        srv_ws = _make_server_ws(sid)
+        slot = ds._TermAttachment(sid, 'max', 1)
+        pump = ds._TermWsPump(sock if sock is not None else s_srv, r_fd, srv_ws, ws_events, ws_utils,
+                              cookies='', peer_ip='127.0.0.1',
+                              host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',
+                              slot=slot, session_id=sid)
+        self.addCleanup(pump.sel.close)
+        return pump, slot, cli_ws, s_srv
+
+    def test_large_user_input_paste_and_8kib_control_caps(self):
+        # Bug (#3756 D5): 8 KiB text cap closed large userInput pastes with 1009; resize/ack/ping stay capped at 8 KiB.
+        sid = 'ct-0123456789ab'
+        for payload, want_len in (('a' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN),
+                                  ('\x1b' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN)):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            with mock.patch.object(pump, '_grant_ok', return_value=True):
+                pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
+                    data=json.dumps({'type': 'userInput', 'data': payload}))))
+            self.assertFalse(pump.closing)
+            self.assertEqual(len(pump.pty_in), want_len)
+
+        # Decoded userInput over TERM_WS_MAX_PTY_IN closes 1013 (overflow), not 1009.
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=True):
+            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
+                data=json.dumps({'type': 'userInput', 'data': 'b' * (ds.TERM_WS_MAX_PTY_IN + 1)}))))
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'input-overflow')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        self.assertEqual(next(iter(cli_ws.events())).code, 1013)
+
+        pad = ' ' * (ds.TERM_WS_MAX_CONTROL_MSG + 1)
+        for bad in (json.dumps({'type': 'resize', 'cols': 80, 'rows': 24}) + pad,
+                    json.dumps({'type': 'ack', 'bytes': 16}) + pad,
+                    json.dumps({'type': 'ping'}) + pad,
+                    'x' * (ds.TERM_WS_MAX_CONTROL_MSG + 1),
+                    json.dumps({'type': 'userInput', 'data': 'z' * (ds.TERM_WS_MAX_PTY_IN * 6 + 100)})):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(data=bad)))
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'control-too-large')
+            cli_ws.receive_data(bytes(pump.ws_out))
+            self.assertEqual(next(iter(cli_ws.events())).code, 1009)
+
+    def test_binary_frame_runs_immediate_grant_check(self):
+        # Bug (#3756): BytesMessage skipped immediate _grant_ok(), queueing PTY input after grant revocation.
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=False) as m_grant:
+            pump._feed_ws_bytes(cli_ws.send(ws_events.BytesMessage(data=b'secret-input')))
+        m_grant.assert_called_once()
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'grant-revoked')
+        self.assertEqual(bytes(pump.pty_in), b'')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        self.assertEqual(next(iter(cli_ws.events())).code, 1008)
+
+
 if __name__ == '__main__':
     unittest.main()

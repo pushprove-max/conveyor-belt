@@ -623,7 +623,7 @@ def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin
         pol = g['read_term_policy']() if policy is None else policy
         _, grant_key, grant = _term_require_grant_locked(jar, peer_ip=peer_ip, host=host, server_port=server_port,
                                                          origin=origin, t=t, st=st, pol=pol)
-        for k in [k for k, v in TERM_TICKETS.items() if t >= v['exp']]:
+        for k in [k for k, v in TERM_TICKETS.items() if t >= v['exp'] and 'hold' not in v]:
             del TERM_TICKETS[k]
         ticket = secrets.token_urlsafe(32)
         ticket_key = g['sha'](ticket)
@@ -688,32 +688,97 @@ def _term_ticket_matches_caller(rec, grant, state, cookies, st, t, *, session_id
                                        server_port=server_port, origin=origin, require_origin=True)
 
 
-def term_consume_ticket(ticket, *, session_id, origin, peer_ip, host=None, server_port=None, cookies=None,
+def _term_ticket_check_locked(ticket, *, session_id, origin, peer_ip, norm_ip, host, server_port, cookies, now, store,
+                              policy, hold=None):
+    """Under LOGIN: validate a ticket (unclaimed when hold is None, or held by hold) against expiry, live grant,
+    and caller bindings. Returns (key, rec, t) on match, else None; never touches another holder's ticket."""
+    g = globals()
+    key = g['sha'](ticket)
+    rec = TERM_TICKETS.get(key)
+    if rec is None or rec.get('hold') is not hold:
+        return None
+    if hold is None:
+        t = time.time() if now is None else now
+        if t >= rec['exp']:
+            TERM_TICKETS.pop(key, None)
+            return None
+    else:
+        t = rec['claimedAt']
+    st = g['read_store']() if store is None else store
+    state = g['term_policy_state'](st, g['read_term_policy']() if policy is None else policy)
+    grant = _term_ticket_live_grant(rec, state)
+    if grant is None:
+        TERM_TICKETS.pop(key, None)
+        return None
+    if not _term_ticket_matches_caller(rec, grant, state, cookies, st, t, session_id=session_id, origin=origin,
+                                       norm_ip=norm_ip, peer_ip=peer_ip, host=host, server_port=server_port):
+        return None
+    return key, rec, t
+
+
+def term_reserve_ticket(ticket, *, session_id, origin, peer_ip, host=None, server_port=None, cookies=None,
                         now=None, store=None, policy=None):
-    """Atomically validate and consume a 15-second single-use ticket bound to auth/grant, session_id, origin, and
-    peer_ip. Returns the ticket metadata dict on its one valid consumption, else None."""
+    """Atomically validate and exclusively reserve a 15-second ticket while an upgrade runs session/slot checks.
+    Returns (ticket_metadata_dict, hold) on match, else None. The caller must consume or release the hold."""
     if not (isinstance(ticket, str) and ticket and isinstance(session_id, str) and isinstance(origin, str)):
         return None
     g = globals()
     norm_ip = g['_term_norm_ip'](peer_ip)
     if norm_ip is None:
         return None
+    with g['LOGIN']:
+        found = _term_ticket_check_locked(
+            ticket, session_id=session_id, origin=origin, peer_ip=peer_ip, norm_ip=norm_ip,
+            host=host, server_port=server_port, cookies=cookies, now=now, store=store, policy=policy,
+        )
+        if found is None:
+            return None
+        _, rec, t = found
+        meta = dict(rec)
+        hold = object()
+        rec['hold'] = hold
+        rec['claimedAt'] = t
+        return meta, hold
+
+
+def term_release_ticket(ticket, hold, *, now=None):
+    """Release an unconsumed in-flight ticket reservation, or drop it if it has expired."""
+    if not (isinstance(ticket, str) and ticket and hold is not None):
+        return
+    g = globals()
     key = g['sha'](ticket)
     with g['LOGIN']:
-        t = time.time() if now is None else now
         rec = TERM_TICKETS.get(key)
-        if rec is None:
-            return None
+        if rec is None or rec.get('hold') is not hold:
+            return
+        t = time.time() if now is None else now
         if t >= rec['exp']:
             TERM_TICKETS.pop(key, None)
+        else:
+            rec.pop('hold', None)
+            rec.pop('claimedAt', None)
+
+
+def term_consume_ticket(ticket, *, session_id, origin, peer_ip, host=None, server_port=None, cookies=None,
+                        now=None, store=None, policy=None, hold=None):
+    """Atomically validate and consume a 15-second single-use ticket bound to auth/grant, session_id, origin, and
+    peer_ip. When hold is given, only that reservation may consume it (at its claim timestamp, with fresh store/policy).
+    Returns the ticket metadata dict on its one valid consumption, else None."""
+    if not (isinstance(ticket, str) and ticket and isinstance(session_id, str) and isinstance(origin, str)):
+        return None
+    g = globals()
+    norm_ip = g['_term_norm_ip'](peer_ip)
+    if norm_ip is None:
+        return None
+    with g['LOGIN']:
+        found = _term_ticket_check_locked(
+            ticket, session_id=session_id, origin=origin, peer_ip=peer_ip, norm_ip=norm_ip,
+            host=host, server_port=server_port, cookies=cookies, now=now, store=store, policy=policy, hold=hold,
+        )
+        if found is None:
             return None
-        st = g['read_store']() if store is None else store
-        state = g['term_policy_state'](st, g['read_term_policy']() if policy is None else policy)
-        grant = _term_ticket_live_grant(rec, state)
-        if grant is None:
-            TERM_TICKETS.pop(key, None)
-            return None
-        if not _term_ticket_matches_caller(rec, grant, state, cookies, st, t, session_id=session_id, origin=origin,
-                                           norm_ip=norm_ip, peer_ip=peer_ip, host=host, server_port=server_port):
-            return None
-        return TERM_TICKETS.pop(key)
+        key, _, _ = found
+        rec = TERM_TICKETS.pop(key)
+        rec.pop('hold', None)
+        rec.pop('claimedAt', None)
+        return rec

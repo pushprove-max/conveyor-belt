@@ -2,6 +2,7 @@
 """Terminal HTTP routes (/api/terms, /api/terms/unlock, /api/terms/lock, /api/terms/ticket, /api/terms/policy),
 shared own_origin(), single-use 15 s tickets, Terms-before-Plans MRO, RESTART_FILES tracking, and secret-free audit
 logging tested through dashboard_server.py's Handler in-process."""
+import email.message
 import json
 import os
 import stat
@@ -710,6 +711,81 @@ class TerminalHttpRoutes(unittest.TestCase):
         raw = dh.read(AU) + dh.LOG.getvalue()
         for val in (PW, secret, code1, code2, local_ticket, mfa_ticket, jar['pp_session']):
             self.assertNotIn(val, raw, 'secret leaked into audit log or stderr')
+
+    def test_ws_ticket_expiry_judged_at_validation_time(self):
+        # Bug (E1, E2): deferred consume re-checked expiry after slow session/slot checks, and
+        # term_issue_ticket's sweep (or a concurrent replay after exp) deleted the waiting ticket.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        sid = 'ct-0123456789ab'
+        tk = dh.post('/api/terms/ticket', {'sessionId': sid}, jar)
+        self.assertEqual(tk.status, 200)
+        tok = tk.json()['ticket']
+
+        base_t = time.time()
+        clock = [base_t]
+        sent = []
+        replies = []
+
+        class _FakeConn:
+            def settimeout(self, _timeout):
+                pass
+
+            def sendall(self, data):
+                sent.append(bytes(data))
+
+            def setblocking(self, _flag):
+                pass
+
+        def _slow_check(*_args, **_kwargs):
+            clock[0] = base_t + ds.TERM_TICKET_TTL + 1
+            # Trigger term_issue_ticket's expiry sweep while this upgrade is still in flight.
+            other_tk = dh.post('/api/terms/ticket', {'sessionId': 'ct-abcdef012345'}, jar)
+            self.assertEqual(other_tk.status, 200)
+            # Neither an unexpired nor an expired replay may claim or delete the held ticket.
+            for replay_t in (base_t, clock[0]):
+                self.assertIsNone(ds.term_consume_ticket(
+                    tok, session_id=sid, origin=U, peer_ip='127.0.0.1',
+                    host=H, server_port=PORT, cookies=jar.header(), now=replay_t,
+                ))
+            return True, ['true']
+
+        hdrs = email.message.Message()
+        for k, v in (
+            ('Host', H),
+            ('Origin', U),
+            ('Cookie', jar.header()),
+            ('Upgrade', 'websocket'),
+            ('Connection', 'Upgrade'),
+            ('Sec-WebSocket-Version', '13'),
+            ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ=='),
+            ('Sec-WebSocket-Protocol', f'conveyor-term-v1, conveyor-ticket-{tok}'),
+        ):
+            hdrs[k] = v
+        h = ds.Handler.__new__(ds.Handler)
+        h.server = dh.SERVER
+        h.client_address = ('127.0.0.1', 50000)
+        h.path = f'/ws/term/{sid}'
+        h.headers = hdrs
+        h.connection = _FakeConn()
+        h.rfile = mock.Mock(read1=mock.Mock(return_value=b''))
+        h.reply = lambda status, body, _hdrs=None: replies.append((status, body))
+        h._term_audit = lambda *_args, **_kwargs: None
+
+        with mock.patch.object(ds.time, 'time', side_effect=lambda: clock[0]), \
+                mock.patch.object(ds, '_term_ws_check_session', side_effect=_slow_check), \
+                mock.patch.object(ds, '_term_spawn_attach', return_value=(-1, None)), \
+                mock.patch.object(ds, '_term_ws_pump', return_value='client-close'):
+            ds.term_ws_serve(h, f'/ws/term/{sid}', 'max', ds.read_store(), ds.term_wsproto())
+
+        self.assertEqual(replies, [], f'unexpected error reply after valid ticket: {replies}')
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith(b'HTTP/1.1 101 '), sent[0][:80])
+        self.assertIsNone(ds.term_consume_ticket(
+            tok, session_id=sid, origin=U, peer_ip='127.0.0.1',
+            host=H, server_port=PORT, cookies=jar.header(), now=base_t,
+        ))
 
 
 if __name__ == '__main__':
