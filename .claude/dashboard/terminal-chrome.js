@@ -115,7 +115,7 @@
     top.append(dot, lbl);
     const sub = document.createElement('span');
     sub.className = 'sitem-sub';
-    sub.textContent = session.kind || 'shell-local';
+    sub.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
     btn.append(top, sub);
     btn.addEventListener('click', () => { actions.activateSession(session.id); });
     return btn;

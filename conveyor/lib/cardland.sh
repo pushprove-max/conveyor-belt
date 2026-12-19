@@ -103,6 +103,13 @@ cardready() {
     '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)}' > "$wt.ready"
   go=''
 }
+# Reads $wt.claim safely (claimread(), lib/claim.sh) for boolean field $2. Returns 0 when true, 1 when missing/false,
+# and 2 after blocking the card when the claim is unsafe or corrupt.
+claimflag() { # <step> <field>
+  local cl
+  cl=$(claimread "$wt.claim") || { block "$c" "$n" "$wt" "$1: the engine could not read the claim on the files of the card"; return 2; }
+  [ -n "$cl" ] && jq -e --arg f "$2" '.[$f] == true' <<<"$cl" >/dev/null 2>&1
+}
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
@@ -111,7 +118,7 @@ cardlanding() {
   # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
   # in doubt (docsdoubt()) does not: tested() writes no pass on it.
   [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt"; docpass=''; }
-  away=''; jq -e '.away == true' "$wt.claim" >/dev/null 2>&1 && away=1
+  away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
   if [ -z "$away" ]; then
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
@@ -287,7 +294,9 @@ holdwaited() { # <worktree> [lane]
 mainredhold() {
   local mwon rc hw
   mapfile -t mwon < <(redhere "$c") && [ ${#mwon[@]} -gt 1 ] || return 9
-  locked giveway "$c" "$wt" red || ! jq -e '.held == true' "$wt.claim" >/dev/null 2>&1 || return 9
+  if ! locked giveway "$c" "$wt" red; then
+    claimflag test held; rc=$?; [ $rc != 2 ] || return 1; [ $rc != 0 ] || return 9
+  fi
   echo "conveyor: card $c: main is red at ${mwon[0]:0:12} (${mwon[*]:1}): its tests do not start; it waits for main to change"
   hw=$SECONDS; redholdwait "$wt" "$c"; mainsec=$((mainsec + SECONDS - hw))
   [ $((SECONDS - hw)) = 0 ] || waitnote "$c" main "$((SECONDS - hw))" || :
@@ -503,7 +512,7 @@ cardfailed() {
     [ $rc != 1 ] || return
     [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
     # Away now, it claims its files again (settle()) once that run passes, before it lands, main moved or not.
-    locked giveway "$c" "$wt" fixing; ! jq -e '.away == true' "$wt.claim" >/dev/null 2>&1 || away=1; go=again; return
+    locked giveway "$c" "$wt" fixing; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1; go=again; return
   fi
   if [ "$route" = block ] || [ "$route" = repeat ] || [ "$route" = fix ]; then # repeat: the run repeats one before an earlier fix round (testroute(), attempts.sh testsigseen()), and blocks with its own reason
     tmain=''
@@ -621,7 +630,8 @@ cardland() {
     # left it. Gone past by an ordered card, it is reviewed again when main moved meanwhile; gone past only by ready
     # cards (claim(): fit), only when the fit changed its change, and its tests run again only then (testedhere()).
     # land() reads the same mark under the lock, so a card passed after this reading does not land: it comes back here.
-    if jq -e '.passed == true' "$wt.claim" >/dev/null 2>&1; then
+    claimflag land passed; rc=$?; [ $rc != 2 ] || return
+    if [ $rc = 0 ]; then
       # It is fitted again or runs its checks below: after a landing that did not land, it waits for room first.
       [ -z "$capdue" ] || caphold "$c" "$n" "$wt" land; capdue=''
       old=$(git -C "$wt" rev-parse HEAD 2>/dev/null)

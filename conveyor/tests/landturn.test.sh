@@ -442,3 +442,58 @@ t_claimunsafe() {
     || fail "unexpected output: $(cat "$T/$CASE/run.out")"
   [ "$(git -C "$R" rev-parse main)" = "$before" ] || fail "main moved despite unsafe ownership records"
 }
+
+# Bug it catches: cardland.sh read $wt.claim with plain jq at :114, :290, :506 and :624 before calling land(), so a
+# FIFO claim blocked forever and a symlink or corrupt claim fell through instead of failing closed.
+t_claimunsafeland() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_wt 'echo seven >> a.txt' a.txt $'one\ntwo\nthree'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    c=c7 n=7 wt=$FXWT br=main sprompt=p issue="{}" docpass="" last="" fileup="" dec="" tskip="" yesfrom="" ro="[]" cwaived="" merged=""
+    block() { echo "BLOCKED:$4"; }
+    releasewait() { :; }; landwait() { :; }; redbrief() { :; }
+    landturn() { echo "FAIL reached landturn"; return 1; }
+    settle() { echo "FAIL reached settle"; return 1; }
+    run_bounded() {
+      local label=$1 df; shift
+      mkfifo "$FXWT.done" || exit 3
+      exec {df}<>"$FXWT.done"
+      ( "$@" >"$FXWT.case.out" 2>&1; rc=$?; printf "%s\n" "$rc" >&"$df" ) &
+      local pid=$!
+      local res=""
+      if read -r -t 5 res <&"$df"; then
+        wait "$pid" 2>/dev/null
+        echo "$label(rc=$res): $(tr "\n" " " <"$FXWT.case.out")"
+      else
+        python3 -c "import os,sys; fd=os.open(sys.argv[1], os.O_WRONLY|os.O_NONBLOCK); os.close(fd)" "$FXWT.claim" 2>/dev/null || :
+        kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        echo "FAIL $label: blocked on claim: $(tr "\n" " " <"$FXWT.case.out")"
+      fi
+      exec {df}>&-
+      rm -f "$FXWT.done" "$FXWT.case.out"
+    }
+    mkfifo "$FXWT.claim" || exit 3
+    run_bounded cardland-fifo cardland
+    run_bounded cardlanding-fifo cardlanding
+    redhere() { printf "deadbeef\na.test: one\n"; }
+    locked() { return 1; }
+    run_bounded mainredhold-fifo mainredhold
+    depsblame() { :; }; voidrun() { return 1; }; testfails() { echo "{}"; }; verdicts() { echo "{\"verdicts\":[]}" ; }
+    testroute() { echo moved; }; locked() { return 0; }; settle() { return 0; }; out="{}" rc=1 own="" voids=0 MUTWHY="" tmain=""
+    run_bounded cardfailed-fifo cardfailed
+    settle() { echo "FAIL reached settle"; return 1; }
+    rm -f "$FXWT.claim"; printf "{bad\n" > "$FXWT.claim"
+    run_bounded cardland-corrupt cardland
+    rm -f "$FXWT.claim"; ln -s "$R/a.txt" "$FXWT.claim"
+    run_bounded cardland-symlink cardland'
+  [ "$RC" = 0 ] || fail "cardland unsafe claim check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  ! grep -q '^FAIL ' "$T/$CASE/run.out" || fail "cardland did not fail closed on unsafe claim: $(cat "$T/$CASE/run.out")"
+  grep -q 'cardland-fifo.*BLOCKED:land: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
+    && grep -q 'cardlanding-fifo.*BLOCKED:land: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
+    && grep -q 'mainredhold-fifo(rc=1): .*BLOCKED:test: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
+    && grep -q 'cardfailed-fifo.*BLOCKED:test: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
+    && grep -q 'cardland-corrupt.*BLOCKED:land: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
+    && grep -q 'cardland-symlink.*BLOCKED:land: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
+    || fail "unexpected cardland output: $(cat "$T/$CASE/run.out")"
+}
