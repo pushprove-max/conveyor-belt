@@ -287,7 +287,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
         for name, device in dropped:
             g['audit'](name, 'logout', name, device=device)
-        self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
+        self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0), g['cookie']('pp_term', '', 0)])
 
     def json_reply(self, code, data, headers=None):
         Handler.send_json(self, code, globals()['json'].dumps(data, separators=(',', ':')).encode(), headers)

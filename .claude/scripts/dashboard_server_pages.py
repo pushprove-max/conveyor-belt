@@ -226,6 +226,18 @@ LOGIN_PATHS = frozenset({'/login', '/login.html'})
 PULSE_PATHS = frozenset({'/pulse', '/pulse/', '/pulse.html'})
 
 
+def _login_for_terminal(query):
+    """Whether ?next= in /login's query targets a terminal page on this server."""
+    parse = globals()['urllib'].parse
+    nxt = parse.parse_qs(query).get('next', [''])[0]
+    if not nxt or not nxt.startswith('/') or nxt.startswith('//') or '\\' in nxt:
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in nxt):
+        return False
+    target = parse.urlsplit(nxt)
+    return not target.scheme and not target.netloc and target.path in TERMINAL_PATHS
+
+
 class Pages:
     """Handler's methods that serve the page's files and the login, and take POST /time, POST /open-at-start, the
     plugin notes, GET and POST /release-notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
@@ -415,18 +427,11 @@ class Pages:
         (DNS rebinding) never gets its page in through the owner's browser."""
         if not no_login_here(store):
             return False
-        try:
-            peer = ipaddress.ip_address(self.client_address[0])
-        except ValueError:
-            return False
-        peer = getattr(peer, 'ipv4_mapped', None) or peer
-        name, _, port = self.headers.get('Host', '').rpartition(':')
-        name = name[1:-1] if name.startswith('[') and name.endswith(']') else name
-        try:
-            loopback_host = name == 'localhost' or ipaddress.ip_address(name).is_loopback
-        except ValueError:
-            loopback_host = False
-        return peer.is_loopback and loopback_host and port == str(self.server.server_address[1])
+        return globals()['term_is_loopback'](
+            self.client_address[0],
+            self.headers.get('Host', ''),
+            self.server.server_address[1],
+        )
 
     def send_head(self):
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
@@ -439,12 +444,16 @@ class Pages:
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
         if path in LOGIN_PATHS and self.authed() not in (None, globals()['LOCAL']):
-            # A trusted device or a live session needs no login: the login page sends it on to the Board.
-            self.send_response(302)
-            self.send_header('Location', '/')
-            self.send_header('Content-Length', '0')
-            self.end_headers()
-            return None
+            # A live session (or a trusted device not re-authenticating for /terminal) needs no login.
+            g = globals()
+            jar = g['own_cookies'](self.headers.get('Cookie', ''))
+            live = g['_term_live_caller_session'](jar, g['read_store'](), g['time'].time())[0] is not None
+            if live or not _login_for_terminal(asked.query):
+                self.send_response(302)
+                self.send_header('Location', '/')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return None
         if self.public():
             self.path = '/login.html'
             return self.file_head()

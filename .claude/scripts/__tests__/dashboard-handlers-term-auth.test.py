@@ -485,6 +485,90 @@ class TerminalUnlockAndGrants(unittest.TestCase):
                                   server_port=PORT, origin=f'https://192.0.2.5:{PORT}')
         self.assertEqual(ctx.exception.code, 403)
 
+    def test_pp_device_only_login_for_terminal_renders_signin_and_keeps_device(self):
+        # Bug: when pp_session expires while pp_device is valid, /login?next=/terminal redirected to / instead of
+        # rendering a fresh session sign-in, trapping the user into logging out and revoking pp_device.
+        secret, _, _ = enable_mfa('max')
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+        r, jar = dh.login(trust=True, label='laptop', password=PW, user='max')
+        self.assertEqual(r.status, 202)
+        c_login, _ = next_totp('max', secret)
+        self.assertEqual(dh.code_with(jar, c_login).status, 200)
+        dev_id = dh.device_id('laptop')
+        self.assertTrue(dev_id)
+
+        # Expire pp_session (simulate restart dropping in-memory SESSIONS) while keeping valid pp_device.
+        ds.SESSIONS.clear()
+        dev_only = jar.only('pp_device')
+        expired_both = dh.Jar({'pp_session': jar['pp_session'], 'pp_device': jar['pp_device']})
+        for path in ('/login?next=%2Fterminal', '/login?next=%2Fterminal%3Fpulse%3D1',
+                     '/login?next=%2Fterminal%2F', '/login?next=%2Fterminal.html'):
+            for j, label in ((dev_only, 'pp_device only'), (expired_both, 'expired pp_session + pp_device')):
+                res = dh.get(path, j)
+                self.assertEqual(res.status, 200, f'{path} with {label} must render login page')
+                self.assertIn(b'login-password', res.body)
+
+        # Non-terminal /login and off-origin next values still redirect to / when pp_device is valid.
+        for path in ('/login', '/login?next=%2F', '/login?next=%2F%2Fevil.example.com%2Fterminal',
+                     '/login?next=https%3A%2F%2Fevil.example.com%2Fterminal', '/login?next=%2F%5Cterminal'):
+            res = dh.get(path, dev_only)
+            self.assertEqual((res.status, res.headers.get('Location')), (302, '/'), path)
+
+        # Fresh sign-in with trust=False (the default login form) starts a new pp_session and keeps the user's valid
+        # pp_device cookie instead of clearing it (catches reverting elif trust: in start_session()).
+        r2, fresh_jar = dh.login(trust=False, label='laptop', password=PW, user='max', send=dev_only)
+        self.assertEqual(r2.status, 202)
+        fresh_jar['pp_device'] = dev_only['pp_device']  # browser sends existing pp_device with pp_mfa
+        c_reauth, t_reauth = next_totp('max', secret)
+        with mock.patch.object(ds.time, 'time', return_value=t_reauth):
+            self.assertEqual(dh.code_with(fresh_jar, c_reauth).status, 200)
+        self.assertEqual(dh.device_id('laptop'), dev_id, 're-auth must keep existing pp_device without revoking it')
+        self.assertEqual(fresh_jar.get('pp_device'), dev_only['pp_device'],
+                         'untrusted re-auth must keep the browser pp_device cookie')
+        # With a live pp_session, /login?next=/terminal still redirects to /.
+        with mock.patch.object(ds.time, 'time', return_value=t_reauth + 1):
+            res_live = dh.get('/login?next=%2Fterminal', fresh_jar)
+        self.assertEqual((res_live.status, res_live.headers.get('Location')), (302, '/'))
+        # Fresh session can unlock admin-mfa terminals.
+        c_term, t_term = next_totp('max', secret, now=t_reauth + 60)
+        unlocked = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=fresh_jar.header(),
+                                  code=c_term, now=t_term)
+        self.assertIn('pp_term', unlocked['cookie'])
+
+    def test_logout_clears_pp_term_cookie(self):
+        # Bug: logout() only emitted clearing Set-Cookie headers for pp_session and pp_device, leaving a stale
+        # pp_term cookie in the browser.
+        _, jar = dh.login(trust=True, label='laptop', password=PW, user='max')
+        res = dh.post('/logout', {}, dh.Jar({**jar, 'pp_term': 'stale-term-token'}))
+        self.assertEqual(res.status, 200)
+        cookies = res.headers.get_all('Set-Cookie') or []
+        by_name = {c.split('=', 1)[0]: c for c in cookies}
+        for name in ('pp_session', 'pp_device', 'pp_term'):
+            self.assertIn(name, by_name, f'logout must emit Set-Cookie for {name}: {cookies!r}')
+            hdr = by_name[name].lower()
+            self.assertTrue(hdr.startswith(f'{name}=;'), by_name[name])
+            for attr in ('max-age=0', 'path=/', 'httponly', 'secure', 'samesite=strict' if name != 'pp_device' else 'samesite=lax'):
+                self.assertIn(attr, hdr, f'{name}: {by_name[name]!r}')
+
+    def test_this_device_accepts_portless_localhost(self):
+        # Bug: this_device() used rpartition(':'), rejecting portless Host: localhost (and mis-splitting [::1]) on
+        # port 443 even though own_origin_ok() accepts portless hosts on default port 443.
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
+        st = ds.read_store()
+
+        def check(peer, host, port):
+            h = type('H', (), {'client_address': (peer, 50000), 'headers': {'Host': host},
+                               'server': type('S', (), {'server_address': ('127.0.0.1', port)})()})()
+            return ds.Handler.this_device(h, st)
+
+        for host in ('localhost', '127.0.0.1', '[::1]'):
+            self.assertTrue(check('127.0.0.1', host, 443), f'portless {host} on 443')
+            self.assertEqual(check('127.0.0.1', host, 443), ds.own_origin_ok(f'https://{host}', host, 443), host)
+            self.assertFalse(check('127.0.0.1', host, PORT), f'portless {host} must not match non-443 port {PORT}')
+            self.assertFalse(check('192.0.2.10', host, 443), f'non-loopback peer for {host}')
+        self.assertTrue(check('127.0.0.1', f'localhost:{PORT}', PORT))
+        self.assertFalse(check('127.0.0.1', 'evil.example.com', 443))
+
 
 if __name__ == '__main__':
     unittest.main()

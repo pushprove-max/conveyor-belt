@@ -624,8 +624,8 @@ def session_ok(sess, users, now):
 def start_session(name, epoch, trust, label, now, coded, kept=None):
     """A session for name (under LOGIN), and a trusted device when trust: the Set-Cookie values, or None when the
     user's epoch moved since their login was checked, or MFA is on for them and this login gave no code (coded).
-    kept is the browser's pp_device cookie: when it is still a good device of name's, a trusted login keeps that
-    device rather than adding another one."""
+    kept is the browser's pp_device cookie: when it is still a good device of name's, this login keeps that device
+    rather than clearing it (even when trust is False) or adding another one."""
     token, device = None, None
 
     def done(s):
@@ -637,20 +637,20 @@ def start_session(name, epoch, trust, label, now, coded, kept=None):
         if u is None or u.get('epoch') != epoch or (u.get('mfa') and not coded):
             return None
         u['lastLogin'] = stamp(now)
-        if trust:
-            have = [i for i, d in devices_of(u).items()
-                    if kept and isinstance(d, dict) and d.get('sha') == sha(kept) and device_ok(d, now)]
-            if have:
-                token, device = kept, have[0]
-                u['devices'][device]['used'] = stamp(now)
-            else:
-                token, device = secrets.token_urlsafe(32), secrets.token_hex(6)
-                u.setdefault('devices', {})[device] = {'sha': sha(token), 'label': label or 'device', 'created': stamp(now), 'used': stamp(now)}
+        have = [i for i, d in devices_of(u).items()
+                if kept and isinstance(d, dict) and d.get('sha') == sha(kept) and device_ok(d, now)]
+        if have:
+            token, device = kept, have[0]
+            u['devices'][device]['used'] = stamp(now)
+        elif trust:
+            sec = globals()['secrets']
+            token, device = sec.token_urlsafe(32), sec.token_hex(6)
+            u.setdefault('devices', {})[device] = {'sha': sha(token), 'label': label or 'device', 'created': stamp(now), 'used': stamp(now)}
         return epoch
     if change_store(done) is None:
         return None
-    # A login without trust clears the browser's device cookie: one kept from another user's trusted login
-    # would let that user back in once this session ends.
+    # A login without trust clears any device cookie that is not a valid device of name's: one kept from another
+    # user's trusted login would let that user back in once this session ends.
     cookies = [cookie('pp_device', token, DEVICE_TTL) if device else cookie('pp_device', '', 0)]
     session = secrets.token_urlsafe(32)
     for k in [k for k, v in SESSIONS.items() if v['exp'] <= now]:
