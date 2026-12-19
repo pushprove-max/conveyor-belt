@@ -599,6 +599,102 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             self.assertEqual(ctx2.exception.code, 503)
             self.assertEqual(ctx2.exception.reason, 'service-unavailable')
 
+    def test_remote_history_single_ssh_call_caches_socket_and_joins_wraps(self):
+        # Bug (#3760): term_host_capture_history made 3 separate SSH handshakes (socket probe, display-message,
+        # capture-pane), never used _TERM_HOST_SOCK_CACHE, and omitted -J so wrapped lines split.
+        _, remote_sock, env = self._start_remote_tmux()
+        base = self._short_dir('dhh.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        remote_cwd = os.path.join(base, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock=remote_sock)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+
+        raw_sid = 'ct-0123456789ab'
+        remote_sid = f'{ds.TERM_HOST_SESSION_PREFIX}{raw_sid}'
+        wrapped = 'R' * 40
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'new-session', '-d', '-x', '20', '-y', '5',
+                        '-s', raw_sid, '-c', remote_cwd], env=env, capture_output=True, check=True)
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'wait-for', '-L', 'rwrap-done'],
+                       env=env, capture_output=True, check=True)
+        cmd = (f'printf "{wrapped}\\n\\n\\n\\n\\n\\n\\n"; '
+               f'{shlex.quote(REAL_TMUX)} -N -S {shlex.quote(remote_sock)} wait-for -U rwrap-done')
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'send-keys', '-t', f'={raw_sid}:', cmd, 'Enter'],
+                       env=env, capture_output=True, check=True)
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'wait-for', '-L', 'rwrap-done'],
+                       env=env, capture_output=True, check=True, timeout=5)
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'wait-for', '-U', 'rwrap-done'],
+                       env=env, capture_output=True, check=True)
+
+        # Cold cache: 1 combined SSH call probes socket, reads metadata, joins wrapped line with -J, and caches sock.
+        dh.write(log_path, '')
+        r_cold = dh.get(f'/api/terms/{remote_sid}/history', jar)
+        self.assertEqual(r_cold.status, 200)
+        cold_data = r_cold.json()
+        self.assertIn(wrapped, cold_data['lines'])
+        self.assertGreater(cold_data['historySize'], 0)
+        self.assertFalse(cold_data['alternateOn'])
+        cold_rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(cold_rows), 1, f'cold remote history should use 1 SSH call, got {cold_rows!r}')
+        self.assertIn('CONVEYOR_TERM_SOCKET', cold_rows[0]['cmd'])
+        self.assertIn('-J', cold_rows[0]['cmd'])
+        self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get('ops@buildbox.example.com'), remote_sock)
+
+        # Warm cache: 1 SSH call reusing cached remote_sock without running the socket probe script.
+        dh.write(log_path, '')
+        r_warm = dh.get(f'/api/terms/{remote_sid}/history', jar)
+        self.assertEqual(r_warm.status, 200)
+        self.assertIn(wrapped, r_warm.json()['lines'])
+        warm_rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(warm_rows), 1, f'warm remote history should use 1 SSH call, got {warm_rows!r}')
+        self.assertNotIn('CONVEYOR_TERM_SOCKET', warm_rows[0]['cmd'])
+        self.assertIn(remote_sock, warm_rows[0]['cmd'])
+        self._assert_all_ssh_isolated(log_path)
+
+    def test_remote_history_cache_invalidation_cap_and_decode_error(self):
+        # Bug (#3760): remote history did not invalidate cached remote_sock on socket-absent errors,
+        # placed no 4 MiB byte cap on output, or let UnicodeDecodeError escape _term_run_isolated_ssh.
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+        target = 'ops@buildbox.example.com'
+        remote_sock = '/run/user/1000/conveyor-term/tmux.sock'
+        remote_sid = f'{ds.TERM_HOST_SESSION_PREFIX}ct-0123456789ab'
+        ds._TERM_HOST_SOCK_CACHE[target] = remote_sock
+
+        with mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed')
+            r_ssh_err = dh.get(f'/api/terms/{remote_sid}/history', jar)
+            self.assertEqual(r_ssh_err.status, 502)
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(target), remote_sock)
+
+            run_ssh.return_value = subprocess.CompletedProcess(
+                [], 1, '', f'error connecting to {remote_sock} (No such file or directory)'
+            )
+            r_absent = dh.get(f'/api/terms/{remote_sid}/history', jar)
+            self.assertEqual(r_absent.status, 503)
+            self.assertNotIn(target, ds._TERM_HOST_SOCK_CACHE)
+
+            big = ''.join(f'r-{i:04d}-' + ('z' * 5000) + '\n' for i in range(950))
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{remote_sock}\n950\t0\t0\n{big}', '')
+            r_cap = dh.get(f'/api/terms/{remote_sid}/history', jar)
+            self.assertEqual(r_cap.status, 200)
+            cap_data = r_cap.json()
+            self.assertTrue(cap_data.get('truncated'))
+            self.assertEqual((cap_data['historySize'], cap_data['alternateOn']), (950, False))
+            self.assertNotIn('r-0000-', cap_data['lines'][0])
+            self.assertTrue(cap_data['lines'][-1].startswith('r-0949-'))
+            self.assertLessEqual(len(r_cap.text.encode('utf-8')), 4 * 1024 * 1024)
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(target), remote_sock)
+
+        # Defensive UnicodeDecodeError handling in _term_run_isolated_ssh maps to 502 tmux-failed.
+        with (mock.patch.object(ds, 'run_script', side_effect=UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'bad')),
+              self.assertRaises(ds.Refused) as ctx):
+            ds._term_run_isolated_ssh(['ssh', target, 'true'], 5, 'remote conveyor-term history')
+        self.assertEqual((ctx.exception.code, ctx.exception.reason), (502, 'tmux-failed'))
+
 
 if __name__ == '__main__':
     unittest.main()

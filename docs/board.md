@@ -113,8 +113,10 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 `conveyor-term`. The external row disappears once the managed session is active.
 
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
-  terminal stays attached. When the active program uses the alternate screen (`#{alternate_on}`), a notice tells you
-  to use that program's own history controls.
+  terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
+  If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
+  server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
+  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
 - Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel

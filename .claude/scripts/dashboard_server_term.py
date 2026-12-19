@@ -81,6 +81,8 @@ def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT, action='tmux'):
         raise refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
         raise refuse(f'could not run conveyor-term tmux helper: {e}', 503, 'service-unavailable') from None
+    except UnicodeDecodeError:
+        raise refuse('could not decode conveyor-term tmux output', 502, 'tmux-failed') from None
 
 
 def term_ensure_service():

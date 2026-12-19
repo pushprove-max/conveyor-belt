@@ -7,6 +7,7 @@ import json
 import os
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -596,6 +597,115 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIn('first-out', lines)
         self.assertIn('second-err', lines)
         self.assertTrue(any('Pane is dead (status 7' in ln for ln in lines), lines)
+
+    def test_history_invalid_utf8_returns_replacement_chars_not_500(self):
+        # Bug (#3760): run_script() used Popen(..., text=True) without encoding='utf-8', errors='replace',
+        # so invalid UTF-8 bytes in tmux history output raised an uncaught UnicodeDecodeError (HTTP 500).
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        real_run_script = ds.run_script
+        raw_payload = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"1\\t0\\t0\\nbad:\\xff\\xfe:ok\\n")']
+        calls = []
+
+        def fake_term_tmux(*args, timeout=ds.TERM_TMUX_TIMEOUT, action='tmux'):
+            calls.append(args)
+            return real_run_script(raw_payload, timeout)
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_term_tmux):
+            r = dh.get('/api/terms/ct-utf8/history', jar)
+        self.assertEqual(r.status, 200, f'expected 200 with replacement chars, got {r!r}')
+        data = r.json()
+        self.assertEqual(data['lines'], ['bad:\ufffd\ufffd:ok'])
+        self.assertEqual((data['historySize'], data['alternateOn']), (1, False))
+        self.assertNotIn('truncated', data)
+        self.assertEqual(len(calls), 1, f'history should issue 1 tmux call, got {calls!r}')
+        self.assertTrue(any('-J' in a for a in calls[0]), f'expected -J in capture-pane args: {calls[0]!r}')
+
+        # Defensive UnicodeDecodeError handling in term_tmux_run maps to 502 tmux-failed.
+        with (mock.patch.object(ds, 'run_script', side_effect=UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'bad')),
+              self.assertRaises(ds.Refused) as ctx):
+            ds.term_tmux_run('has-session', '-t', '=ct-utf8')
+        self.assertEqual((ctx.exception.code, ctx.exception.reason), (502, 'tmux-failed'))
+
+    def test_history_single_call_joins_wrapped_lines_validates_metadata_and_caps_4mib(self):
+        # Bug (#3760): _term_capture_history_with split metadata and capture into 2 tmux calls (race),
+        # omitted -J (splitting wrapped lines), used .strip() on metadata, and had no 4 MiB output cap.
+        _, sock, log, _ = self._start_tmux_fixture()
+        sample_dir = os.path.join(dh.M, 'sample-repo')
+        os.makedirs(sample_dir, exist_ok=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': sample_dir,
+            'records': [{'repo': 'sample', 'main': sample_dir}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        wrapped = 'W' * 40
+
+        def tmux_ok(*args, timeout=None):
+            res = subprocess.run([REAL_TMUX, '-N', '-S', sock, *args], env=env, capture_output=True, text=True,
+                                 check=False, timeout=timeout)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res
+
+        # Run printf directly (no interactive shell prompt/readline race with send-keys).
+        tmux_ok('wait-for', '-L', 'wrap-done')
+        cmd = (f'printf "{wrapped}\\n\\n\\n\\n\\n\\n\\n"; '
+               f'{shlex.quote(REAL_TMUX)} -N -S {shlex.quote(sock)} wait-for -U wrap-done; '
+               'exec sleep 60')
+        tmux_ok('new-session', '-d', '-x', '20', '-y', '5', '-s', 'wrap-test', '-c', sample_dir,
+                'sh', '-c', cmd)
+        tmux_ok('wait-for', '-L', 'wrap-done', timeout=5)
+        tmux_ok('wait-for', '-U', 'wrap-done')
+
+        dh.write(log, '')
+        r_wrap = dh.get('/api/terms/wrap-test/history', jar)
+        self.assertEqual(r_wrap.status, 200)
+        wrap_data = r_wrap.json()
+        self.assertIn(wrapped, wrap_data['lines'], f'expected joined wrapped line in {wrap_data["lines"]!r}')
+        self.assertGreater(wrap_data['historySize'], 0)
+        self.assertFalse(wrap_data['alternateOn'])
+        self.assertNotIn('truncated', wrap_data)
+        tmux_calls = [ln for ln in dh.lines(log) if 'wrap-test' in ln]
+        self.assertEqual(len(tmux_calls), 1, f'expected 1 tmux call for history, got {tmux_calls!r}')
+
+        # Strict single-line metadata validation rejects malformed outputs.
+        for bad_meta in ('', '1\t0\t0', '\n1\t0\t0\n', '1\t0\t0 \n', '\u0662\t0\t0\n',
+                         '1\t2\t0\n', '1\t0\t2\n', '0\t0\t0\nextra\n'):
+            with mock.patch.object(ds, 'term_tmux_run',
+                                   return_value=subprocess.CompletedProcess(['tmux'], 0, bad_meta, '')):
+                r_bad = dh.get('/api/terms/wrap-test/history', jar)
+            self.assertEqual(r_bad.status, 502, f'expected 502 for bad metadata {bad_meta!r}, got {r_bad!r}')
+
+        # Multi-line output over 4 MiB drops oldest lines, sets truncated: True, and caps JSON <= 4 MiB.
+        big_lines = ''.join(f'line-{i:04d}-' + ('x' * 5000) + '\n' for i in range(950))
+        with mock.patch.object(ds, 'term_tmux_run',
+                               return_value=subprocess.CompletedProcess(['tmux'], 0, f'950\t1\t0\n{big_lines}', '')):
+            r_big = dh.get('/api/terms/wrap-test/history', jar)
+        self.assertEqual(r_big.status, 200)
+        big_data = r_big.json()
+        self.assertTrue(big_data.get('truncated'), 'expected truncated: True above 4 MiB')
+        self.assertEqual((big_data['historySize'], big_data['alternateOn']), (950, True))
+        self.assertNotIn('line-0000-', big_data['lines'][0])
+        self.assertTrue(big_data['lines'][-1].startswith('line-0949-'))
+        self.assertLessEqual(len(r_big.text.encode('utf-8')), 4 * 1024 * 1024)
+
+        # Single oversized multi-byte line trims from the front cleanly as valid UTF-8 <= 4 MiB JSON.
+        huge_mb = '1\t0\t0\n' + ('\u00e9' * 800000) + 'TAIL\n'
+        with mock.patch.object(ds, 'term_tmux_run',
+                               return_value=subprocess.CompletedProcess(['tmux'], 0, huge_mb, '')):
+            r_mb = dh.get('/api/terms/wrap-test/history', jar)
+        self.assertEqual(r_mb.status, 200)
+        mb_data = r_mb.json()
+        self.assertTrue(mb_data.get('truncated'))
+        self.assertEqual(len(mb_data['lines']), 1)
+        self.assertTrue(mb_data['lines'][0].endswith('TAIL'))
+        self.assertLessEqual(len(r_mb.text.encode('utf-8')), 4 * 1024 * 1024)
 
     def test_session_cap_evicts_oldest_idle_and_refuses_when_all_attached(self):
         # Bug: evicting a newer active unattached session over the oldest idle one, keeping tickets for an evicted

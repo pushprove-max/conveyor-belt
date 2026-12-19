@@ -16,6 +16,7 @@ TERM_HOST_SESSION_PREFIX = 'host-'
 TERM_SSH_TARGET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._@-]*$')
 TERM_REMOTE_SOCK_RE = re.compile(r'^/[A-Za-z0-9/._-]+$')
 TERM_SSH_TIMEOUT = 10
+TERM_HISTORY_MAX_BYTES = 4 * 1024 * 1024
 TERM_HOST_PROBE_BACKOFF_BASE = 5.0
 TERM_HOST_PROBE_BACKOFF_MAX = 60.0
 # Subset of _TERM_TMUX_ABSENT that specifically indicates the remote socket itself is gone/unreachable.
@@ -128,28 +129,82 @@ def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, ext
     return args
 
 
-def _term_capture_history_with(run_fn, tmux_sid, line_count, check_rc_fn):
-    """Shared #{history_size}/#{alternate_on}/#{pane_dead} metadata check and plain-text capture-pane (omitting -e)."""
-    refuse = globals()['_term_refuse']
+def _term_history_tmux_args(tmux_sid, line_count):
+    """Build one tmux command sequence checking session existence, printing metadata, and capturing with -J."""
     target = f'={tmux_sid}:'
-    meta = run_fn(
+    dead_cap = shlex.join(['capture-pane', '-p', '-J', '-S', f'-{line_count}', '-t', target])
+    live_cap = shlex.join(['capture-pane', '-p', '-J', '-S', f'-{line_count}', '-E', '-1', '-t', target])
+    live_if = shlex.join(['if-shell', '-F', '-t', target, '#{!=:#{history_size},0}', live_cap])
+    return [
         'has-session', '-t', f'={tmux_sid}', ';',
-        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}\t#{pane_dead}',
-    )
-    check_rc_fn(meta, 'could not read terminal history metadata')
-    parts = meta.stdout.strip().split('\t')
-    if len(parts) != 3 or not parts[0].isdigit() or parts[1] not in ('0', '1') or parts[2] not in ('0', '1'):
+        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}\t#{pane_dead}', ';',
+        'if-shell', '-F', '-t', target, '#{pane_dead}', dead_cap, live_if,
+    ]
+
+
+def _term_json_str_tail(text, max_json_bytes, dumps):
+    """Return the longest suffix of text whose JSON-encoded representation (including quotes) fits max_json_bytes."""
+    if max_json_bytes < 2:
+        return ''
+    if len(dumps(text)) <= max_json_bytes:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if len(dumps(text[mid:])) <= max_json_bytes:
+            hi = mid
+        else:
+            lo = mid + 1
+    return text[lo:]
+
+
+def _term_cap_history_lines(lines, history_size, alternate_on, max_bytes=TERM_HISTORY_MAX_BYTES):
+    """Drop oldest history lines so the serialized JSON response fits within max_bytes.
+    Returns (kept_lines, truncated)."""
+    if not lines:
+        return lines, False
+    dumps = globals()['json'].dumps
+    overhead = len(dumps(
+        {'lines': [], 'historySize': history_size, 'alternateOn': alternate_on, 'truncated': True},
+        separators=(',', ':'),
+    ))
+    budget = max(0, max_bytes - overhead)
+    total = 0
+    kept_rev = []
+    truncated = False
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        cost = len(dumps(line)) + (1 if kept_rev else 0)
+        if total + cost > budget:
+            truncated = True
+            if not kept_rev:
+                kept_rev.append(_term_json_str_tail(line, budget, dumps))
+            break
+        kept_rev.append(line)
+        total += cost
+    if not truncated:
+        return lines, False
+    kept_rev.reverse()
+    return kept_rev, True
+
+
+def _term_parse_history_output(stdout, max_bytes=TERM_HISTORY_MAX_BYTES):
+    """Strictly parse combined metadata + capture-pane stdout and enforce the bounded JSON byte cap."""
+    refuse = globals()['_term_refuse']
+    if '\n' not in stdout:
+        raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
+    meta_line, cap_out = stdout.split('\n', 1)
+    meta_line = meta_line.removesuffix('\r')
+    parts = meta_line.split('\t')
+    if (len(parts) != 3 or not (parts[0].isascii() and parts[0].isdigit())
+            or parts[1] not in ('0', '1') or parts[2] not in ('0', '1')):
         raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
     history_size, alternate_on, pane_dead = int(parts[0]), parts[1] == '1', parts[2] == '1'
     if not pane_dead and history_size == 0:
+        if cap_out:
+            raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
         return {'lines': [], 'historySize': 0, 'alternateOn': alternate_on}
-    cap_args = ['capture-pane', '-p', '-S', f'-{line_count}']
-    if not pane_dead:
-        cap_args.extend(['-E', '-1'])
-    cap_args.extend(['-t', target])
-    cap = run_fn(*cap_args)
-    check_rc_fn(cap, 'could not capture terminal history')
-    lines = cap.stdout.removesuffix('\n').split('\n') if cap.stdout else []
+    lines = cap_out.removesuffix('\n').split('\n') if cap_out else []
     if pane_dead:
         if lines and lines[-1].startswith('Pane is dead ('):
             status_line = lines.pop()
@@ -159,7 +214,18 @@ def _term_capture_history_with(run_fn, tmux_sid, line_count, check_rc_fn):
         else:
             while lines and lines[-1] == '':
                 lines.pop()
-    return {'lines': lines, 'historySize': history_size, 'alternateOn': alternate_on}
+    lines, truncated = _term_cap_history_lines(lines, history_size, alternate_on, max_bytes=max_bytes)
+    res = {'lines': lines, 'historySize': history_size, 'alternateOn': alternate_on}
+    if truncated:
+        res['truncated'] = True
+    return res
+
+
+def _term_capture_history_with(run_fn, tmux_sid, line_count, check_rc_fn):
+    """Single-call #{history_size}/#{alternate_on}/#{pane_dead} metadata check and plain-text capture-pane -J."""
+    run = run_fn(*_term_history_tmux_args(tmux_sid, line_count))
+    check_rc_fn(run, 'could not read terminal history')
+    return _term_parse_history_output(run.stdout)
 
 
 def _term_require_remote_host():
@@ -190,6 +256,8 @@ def _term_run_isolated_ssh(argv, timeout, label):
         raise refuse(f'{label} did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
         raise refuse(f'could not run ssh for {label}: {e}', 503, 'service-unavailable') from None
+    except UnicodeDecodeError:
+        raise refuse(f'could not decode {label} output', 502, 'tmux-failed') from None
 
 
 def _term_host_sock_absent(stderr):
@@ -396,18 +464,36 @@ def term_host_kill_session(session_id):
 
 
 def term_host_capture_history(session_id, line_count):
-    """Read plain-text scrollback from a remote conveyor-term tmux session over isolated SSH."""
+    """Read plain-text scrollback from a remote conveyor-term tmux session in one isolated SSH call.
+    Reuses cached remote_sock per target and invalidates it only on socket-absent errors."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
         raise globals()['_term_refuse']('invalid terminal session id', 400, 'bad-body')
     _, target, _, _ = _term_require_remote_host()
-    remote_sock = term_host_socket_path(target)
-    return _term_capture_history_with(
-        lambda *args: term_tmux_host_run(target, remote_sock, list(args)),
-        raw_sid,
-        line_count,
-        lambda run, msg: _term_host_check_rc(run, session_id, target, msg),
-    )
+    with _TERM_HOST_PROBE_LOCK:
+        cached_sock = _TERM_HOST_SOCK_CACHE.get(target)
+    tmux_args = _term_history_tmux_args(raw_sid, line_count)
+    if cached_sock is not None:
+        run = term_tmux_host_run(target, cached_sock, tmux_args)
+    else:
+        argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), tty=False)
+        run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term history')
+    if run.returncode != 0:
+        if cached_sock is not None and _term_host_sock_absent(run.stderr):
+            with _TERM_HOST_PROBE_LOCK:
+                if _TERM_HOST_SOCK_CACHE.get(target) == cached_sock:
+                    _TERM_HOST_SOCK_CACHE.pop(target, None)
+        _term_host_check_rc(run, session_id, target, 'could not read terminal history')
+    if cached_sock is not None:
+        return _term_parse_history_output(run.stdout)
+    new_sock, out = _term_host_split_probe_stdout(run.stdout)
+    if new_sock is None:
+        raise globals()['_term_refuse'](f'remote conveyor-term socket path on {target} is invalid',
+                                        502, 'tmux-failed')
+    result = _term_parse_history_output(out)
+    with _TERM_HOST_PROBE_LOCK:
+        _TERM_HOST_SOCK_CACHE[target] = new_sock
+    return result
 
 
 def term_host_check_session(session_id):
@@ -422,10 +508,25 @@ def term_host_check_session(session_id):
     return term_ssh_tmux_argv(target, remote_sock, ['attach-session', '-t', f'={raw_sid}'], tty=True)
 
 
+def _term_host_sock_tmux_script(tmux_args):
+    """Single POSIX script verifying the remote socket and running `tmux -N -S "$s" <tmux_args...>`."""
+    return f'{_TERM_REMOTE_SOCK_PROBE_SCRIPT} && tmux -N -S "$s" {shlex.join(tmux_args)}'
+
+
+def _term_host_split_probe_stdout(stdout):
+    """Split a cold probe script's leading socket line from tmux stdout; (None, None) if invalid."""
+    if '\n' not in stdout:
+        return None, None
+    sock_line, rest = stdout.split('\n', 1)
+    sock_line = sock_line.removesuffix('\r')
+    if not _term_valid_remote_sock(sock_line):
+        return None, None
+    return sock_line, rest
+
+
 def _term_host_pane_dead_probe_script(raw_sid, fmt):
     """Single POSIX script verifying the remote socket and running tmux display-message for pane_dead."""
-    tmux_cmd = shlex.join(['display-message', '-p', '-t', f'={raw_sid}:', fmt])
-    return f'{_TERM_REMOTE_SOCK_PROBE_SCRIPT} && tmux -N -S "$s" {tmux_cmd}'
+    return _term_host_sock_tmux_script(['display-message', '-p', '-t', f'={raw_sid}:', fmt])
 
 
 def _term_host_probe_fail(target, *, invalidate_sock=None):
@@ -444,12 +545,11 @@ def _term_host_parse_probe_output(stdout, cached_sock):
     parse_dead = globals()['_term_parse_pane_dead']
     if cached_sock is not None:
         return parse_dead(stdout), None
-    if '\n' not in stdout:
+    sock_line, dead_out = _term_host_split_probe_stdout(stdout)
+    if sock_line is None:
         return None, None
-    sock_line, dead_out = stdout.split('\n', 1)
-    sock_line = sock_line.rstrip('\r')
     parsed = parse_dead(dead_out)
-    if not _term_valid_remote_sock(sock_line) or parsed is None:
+    if parsed is None:
         return None, None
     return parsed, sock_line
 
