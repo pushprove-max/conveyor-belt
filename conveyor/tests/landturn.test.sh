@@ -497,3 +497,46 @@ t_claimunsafeland() {
     && grep -q 'cardland-symlink.*BLOCKED:land: the engine could not read the claim on the files of the card' "$T/$CASE/run.out" \
     || fail "unexpected cardland output: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: when CONVEYOR_PUSH_GATE is active in main's pre-push hook, landone() granted REFIT and turnchecks()
+# skipped pushgate(), letting a refitted or 3-way-merged commit land onto main even though the hook rejects it.
+t_landturnpushgate() {
+  local h
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
+  fx_wt 'sed -i "1s/one/ONE/" a.txt' a.txt $'one\ntwo\nthree\nfour'
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" main \
+    && sed -i '4s/four/FOUR/' "$T/$CASE/cards/c8/a.txt" \
+    && git -C "$T/$CASE/cards/c8" add -A || fail "A's change could not be staged"
+  h=$(cd "$R" && git rev-parse --path-format=absolute --git-path hooks/pre-push) || fail "the pre-push hook's path"
+  mkdir -p "${h%/*}" && printf '%s\n' '#!/usr/bin/env bash' '# CONVEYOR_PUSH_GATE' \
+    'while read -r _ ls _ _; do' \
+    '  [ "$ls" = 0000000000000000000000000000000000000000 ] && continue' \
+    "  git show \"\$ls:a.txt\" > \"$STUB/hook-a.txt\"" \
+    '  if grep -qx ONE "$STUB/hook-a.txt" && grep -qx FOUR "$STUB/hook-a.txt"; then echo "FAILED merge-gate" >&2; exit 1; fi' \
+    'done; exit 0' > "$h" && chmod +x "$h" || fail "the pre-push hook"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    releasewait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    lintgate() { :; }; contractgate() { :; }; checks() { :; }; treecheck() { :; }; parses() { return 0; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
+    orderfix() { :; }; testrulespass() { :; }; stepwait() { :; }; slowtests() { :; }; tests() { :; }
+    block() { printf "%s" "$4" > "$T/$CASE/block"; go=end; }
+    landwait() { [ "$c" = c7 ] && [ ! -e "$STUB/a-landed" ] || return 0; : > "$STUB/a-landed"
+      ( c=c8 n=8 wt=${FXWT%/*}/c8 cmsg=$'"'"'title 8 (#8)\n\nCloses #8'"'"'; cardland; echo "c8 $go" ); }
+    go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
+    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
+    echo "{\"pid\":$me,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && tested "$FXWT" && readyput "$FXWT" . || exit 3
+    c=c7 n=7 wt=$FXWT cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"'; cardlanding; echo "c7 $go"
+    ! turnon > /dev/null || echo "turn held"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'c8 landed\nc7 end' ] \
+    || fail "A did not land and B did not block at pushgate() on the 3-way-merged commit: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
+  [ ! -e "$T/$CASE/cards/land.turn" ] || fail "the landing turn was not given back: $(cat "$T/$CASE/cards/land.turn")"
+  [ "$(landfits c7)" = "land refused stale,fit ok threeway," ] \
+    || fail "B did not get a STALE refusal before its 3-way merge onto A: $(landfits c7)"
+  [ -f "$STUB/hook-a.txt" ] && grep -qx ONE "$STUB/hook-a.txt" && grep -qx FOUR "$STUB/hook-a.txt" \
+    || fail "pushgate() did not inspect the 3-way-merged commit containing both edits: $(cat "$STUB/hook-a.txt" 2>&1)"
+  grep -q '^push check: merge-gate failed on the card'\''s change' "$T/$CASE/block" \
+    || fail "B was not blocked with the pre-push hook's reason: $(cat "$T/$CASE/block" 2>&1)"
+  [ "$(git -C "$R" show main:a.txt)" = $'one\ntwo\nthree\nFOUR' ] \
+    || fail "B landed despite failing CONVEYOR_PUSH_GATE on the 3-way-merged commit: $(git -C "$R" show main:a.txt)"
+}

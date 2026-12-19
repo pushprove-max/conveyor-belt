@@ -1897,7 +1897,8 @@ Same-file cards).
 A ready card lands first. A card is ready when its review gave a GO and its tests passed. It does not wait for a card
 that changes the same files and is still in its tests or its fix, even when that card was picked first. When two cards
 are ready, the card that became ready first lands first. The other card is then put on main with the change that
-landed. When its change applies there, it is not reviewed again, and its tests do not run again: its pass stands, even
+landed. When its change applies there, it is not reviewed again, and its tests do not run again (except for the
+landing-turn exceptions below): its pass stands, even
 when the landed change uses the same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 When its change clashes, one session fits it onto main, and it is reviewed and tested again before it
@@ -1916,14 +1917,17 @@ landing) or `contract` (the persisted-contract check refused the commit). Its `s
 seconds from the start of the land step. A card that lands on its
 first try has no `refused` line.
 
-When main moved after a card's tests passed, and the change that passed still applies to main, the card lands in one
-landing turn. It takes the landing turn, and its change goes onto main (a `fit` line). Its lint, its product checks and
+When main moved after a card's tests passed, and the change that passed still applies to main, the card usually lands in
+one landing turn. It takes the landing turn, and its change goes onto main (a `fit` line). Its lint, its product checks and
 the project's checks (`test.checkCommand`) run there while it holds the turn. Then it lands in that turn, with no
 `refused` line and no second test run. Other cards wait for the turn. While those checks run, the card counts against
 the card cap. When the cap is full, the checks start only when there is room. Waiting for room and running the checks
 share one 120-second timer. When both together run past 120 seconds, the card gives the turn back. It gets a `refused`
 line with the reason `stale` and runs its checks again outside the turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
-line. A card whose change is not the one that passed its tests gets the `stale` line, and its tests run again. When its
+line. A card whose change is not the one that passed its tests gets the `stale` line, and its tests run again. A split
+part whose parent issue has `hidden.json`, and any card in a project whose pre-push hook names the push-gate
+variable, also get the `stale` line and skip the landing turn. Each moves onto main and runs its Test step again there,
+so hidden tests and push checks run on the moved commit. When its
 change on main would be another change (main holds some of its lines already), the card goes to the path for a
 conflict, and its tests run again.
 

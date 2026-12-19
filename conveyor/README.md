@@ -3738,7 +3738,10 @@ A pass stands when main moves. A card's tests are not run again only because mai
 checks and tests ran (while it was away, during its tests or before its landing), its change is put on main as it is
 then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
 only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
-also true when the cards that landed since use a test file that its change also uses. A change a session had to rework
+also true when the cards that landed since use a test file that its change also uses. A split part whose parent issue
+has `hidden.json`, and any card whose pre-push hook names `CONVEYOR_PUSH_GATE`, do not take the landing turn: each gets
+a `land` line refused as `stale`, moves onto main, and runs its Test step again there so hidden tests and push checks
+run on the moved commit. A change a session had to rework
 to fit is reviewed and tested again. A change confined to the Markdown files that conflicted can keep its test pass. A card
 whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows

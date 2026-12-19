@@ -197,6 +197,14 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   return 2
 }
 
+# Prints main's executable pre-push hook when it names CONVEYOR_PUSH_GATE (pushgaterun(), landone() in lib/claim.sh).
+pushgatehook() {
+  local p
+  p=$(cd "$MAIN" && git rev-parse --git-path hooks/pre-push 2>/dev/null) || return 1
+  [[ $p == /* ]] || p=$MAIN/$p
+  [ -x "$p" ] && grep -qF CONVEYOR_PUSH_GATE "$p" 2>/dev/null || return 1
+  printf '%s\n' "$p"
+}
 # The push checks before a card lands: main's pre-push hook (`git rev-parse --git-path hooks/pre-push` in main, never
 # the card's own copy), when it names CONVEYOR_PUSH_GATE, runs in the card's worktree as git runs it for a push of the
 # card's change alone: its stdin line gives the card's change (a commit of its index) as the local commit and the
@@ -212,9 +220,7 @@ PUSHLATE='its checks not finished'
 pushgaterun() { # <card> <worktree>
   local c=$1 wt=$2 p base head e=() u pf lim out rc k
   PUSH_WHY=''
-  p=$(cd "$MAIN" && git rev-parse --git-path hooks/pre-push 2>/dev/null) || return 0
-  [[ $p == /* ]] || p=$MAIN/$p
-  [ -x "$p" ] && grep -qF CONVEYOR_PUSH_GATE "$p" 2>/dev/null || return 0
+  p=$(pushgatehook) || return 0
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && head=$(cd "$wt" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor push checks" 2>&1) \
     || { PUSH_WHY="push check: the engine could not make the card's change a commit, so its push checks did not run and nothing landed: ${head:-}"; return 1; }
   pushenv e || { PUSH_WHY="push check: the pack's push.env could not be read, so the push checks did not run and nothing landed"; return 1; }

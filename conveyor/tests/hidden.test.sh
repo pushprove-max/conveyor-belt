@@ -468,3 +468,46 @@ t_hiddenfiledshut() {
   [ "$(tail -n 2 "$T/$CASE/run.out")" = $'last=0\nlast=1' ] \
     || fail "with #11 shut, hiddenlast 7 c12 12 did not read #12 as the last part (want last=0), or hiddenlast 7 c11 11 read #11 as the last part with #12 open (want last=1): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: two concurrent split parts of #7 (with hidden.json) both enter cardtest() while the other is open
+# (HIDDENAT=1), so both skip hiddentest(). When c1 lands onto main (M0 -> M1), landone() granted REFIT to c2 and
+# turnchecks() skipped hiddenbegin()/hiddentest(), letting c2 land and close #7 with zero hidden tests run.
+t_hiddensplitrefit() {
+  local l cm
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test.fileCommand = "bash"'
+  fx_wt 'echo eight > s.txt' s.txt six
+  hiddenparts
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'cd "$R" || exit 9
+    releasewait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
+    orderfix() { :; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
+    session() { printf "%s" "$5" > "$T/$CASE/delta"; echo "{}"; }
+    block() { printf "%s" "$4" > "$T/$CASE/block"; go=end; }; keepbody() { :; }
+    landwait() { [ "$c" = c2 ] && [ ! -e "$T/$CASE/landed1" ] || return 0; : > "$T/$CASE/landed1"
+      git -C "$T/$CASE/wt1" commit -qm "part 1" && git -C "$R" merge -q --ff-only "$(git -C "$T/$CASE/wt1" rev-parse HEAD)" \
+        && record c1 0 landed ok "{\"sha\": \"$(git -C "$R" rev-parse HEAD)\"}"; }
+    c=c2 n=0 wt=$FXWT issue=$(cat "$T/$CASE/part2.json") sprompt="Build the issue." br="" parsecheck="" tmain="" away="" docpass="" mk=""
+    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" fileup="" cwaived="" me=$BASHPID
+    cmsg=$'"'"'part 2\n\nSplit part of #7'"'"'
+    echo "{\"pid\":$me,\"paths\":[\"s.txt\"]}" > "$FXWT.claim" && tested "$FXWT" && readyput "$FXWT" . || exit 3
+    go=end; cardlanding; echo "go=$go tfix=$tfix"
+    ! turnon > /dev/null || echo "turn held"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'go=next tfix=1' ] \
+    || fail "c2 did not refuse REFIT, settle onto c1, and fail hidden tests into a fix round: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
+  [ ! -e "$ST/cards/land.turn" ] || fail "the landing turn was left held: $(cat "$ST/cards/land.turn")"
+  [ "$(git -C "$R" show main:p1.txt 2>&1)" = one ] && [ "$(git -C "$R" show main:s.txt 2>&1)" = six ] \
+    || fail "c2 landed without passing #7's hidden tests, or c1 did not land: $(git -C "$R" log --oneline)"
+  [ "$(jq -sc 'map(select(.card == "c2" and ((.step == "land" and .result == "refused") or .step == "fit")) | "\(.step) \(.result) \(if .step == "fit" then .fitKind else .reason end)")' "$ST/cards.jsonl")" = '["land refused stale","fit ok clean"]' ] \
+    || fail "c2 did not get a STALE refusal before settling onto c1: $(jq -c 'select(.card == "c2")' "$ST/cards.jsonl")"
+  l=$(jq -sc 'map(select(.card == "c2" and .step == "test"))' "$ST/cards.jsonl") cm=$(jq -r 'last | .hidden.commit // ""' <<<"$l" 2>/dev/null)
+  jq -e 'length >= 2 and .[0].result == "pass" and (.[0] | has("hidden")) == false and last.result == "fail" and last.hidden.pass == false' <<<"$l" > /dev/null \
+    && [ -s "$ST/hidden/7/runs/c2.log" ] \
+    && [ "$(git -C "$R" rev-parse "$cm^" 2>&1)" = "$(jq -r 'select(.card == "c1" and .step == "landed") | .sha' "$ST/cards.jsonl")" ] \
+    && [ "$(git -C "$R" show "$cm:p1.txt" 2>&1)" = one ] && [ "$(git -C "$R" show "$cm:s.txt" 2>&1)" = eight ] \
+    || fail "c2's hidden tests did not run and fail on c2 fitted onto c1's commit: $l"
+  [ "$(cat "$T/$CASE/delta")" = 'A hidden test failed. It checks: s.txt holds seven.' ] \
+    || fail "c2's fixer was not told the says line: $(cat "$T/$CASE/delta" 2>&1)"
+}

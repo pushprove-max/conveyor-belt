@@ -778,7 +778,8 @@ landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s
   done
 }
 # One landing turn (issue 2747; cardland(), lib/cardland.sh): a card alone that land() refused as main moved, its tests
-# passed on the change it holds and that change fitting main's tip (REFIT: it has the landing turn, so no other card
+# passed on the change it holds, that change fitting main's tip, and neither a split part whose parent has hidden.json
+# nor a card under a CONVEYOR_PUSH_GATE pre-push hook (REFIT: it has the landing turn, so no other card
 # lands meanwhile), lands in that turn. Its change goes onto main as settle() moves it (pylib/claim/settle.py move: as
 # it is, or a clean three-way merge that leaves the same change), with its fit line (fitrec()). Its lint (lintstands(),
 # else a run with its lint line, gate land), the parse check after a three-way merge (parses()), its product checks
@@ -940,9 +941,11 @@ landone() { # <the arguments of land()>
     || { echo "rebase onto main conflicts: ${want:0:600}"; return 1; }
   want=${want##*$'\n'} # the tree id alone: what git apply printed on success (a new blank line at EOF, a clean three-way merge) comes first
   # Main moved since its checks and tests ran. A card that landturn() lands (refitpid), its tests passed on the change
-  # it holds (testedhere()), which fits main's tip (want, above): it takes the landing turn here, under the same lock,
-  # so main stays where that fit was made (REFIT). Any other: STALE.
-  [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$base" ] || { if [ -n "${refitpid:-}" ] && testedhere "$3" && turntake "$1" "$refitpid"; then echo "$REFIT"; else echo "$STALE"; fi; return 1; }
+  # it holds (testedhere()), which fits main's tip (want, above), takes the landing turn here, under the same lock,
+  # so main stays where that fit was made (REFIT). A split part whose parent has hidden.json (hiddenpart(), lib/hidden.sh)
+  # or a card under a CONVEYOR_PUSH_GATE pre-push hook (pushgatehook(), lib/contract.sh) is refused as STALE so
+  # cardlanding() settles onto main and runs those checks there. Any other: STALE.
+  [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$base" ] || { if [ -n "${refitpid:-}" ] && ! hiddenpart "${issue:-}" > /dev/null && ! pushgatehook > /dev/null && testedhere "$3" && turntake "$1" "$refitpid"; then echo "$REFIT"; else echo "$STALE"; fi; return 1; }
   # Exit 1 with nothing on stderr is a change; any other failure is git's own error, never read as a change.
   err=$(git diff --quiet "$base" -- "${paths[@]}" 2>&1); h=$?
   [ $h = 0 ] || { if [ $h = 1 ] && [ -z "$err" ]; then echo "main checkout has changes of its own to the card's files"

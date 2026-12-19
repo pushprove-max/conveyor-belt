@@ -76,6 +76,12 @@ hiddenlast() { # <parent> <card> <part>
   o=$(umbrellas "[{\"number\": $1}]" "$(jq -cn --arg c "$2" --argjson n "$3" '{step: "landed", card: $c, issue: $n}')" 2>/dev/null) || return 2
   grep -qxF $'split\t'"$1" <<<"$o"
 }
+# Whether <issue json> is a split part whose parent has hidden.json (hiddenbegin(), landone() in lib/claim.sh).
+# Prints the parent issue number when it is; fails otherwise.
+hiddenpart() { # <issue json>
+  local sp
+  sp=$(sliceparent "$1"); [ -n "$sp" ] && [ -e "$HIDDEN/$sp/hidden.json" ] && printf '%s\n' "$sp"
+}
 # The start of the Test step (cardtest(), lib/cardland.sh, at its began line): whether a split part is the last part
 # then (hiddenlast()), kept in HIDDENAT for hiddentest(), so a part whose step started while another part was open runs
 # no hidden file, even when that part lands during its tests. HIDDENAT is hiddenlast()'s exit, or '' for a card that is
@@ -83,7 +89,7 @@ hiddenlast() { # <parent> <card> <part>
 hiddenbegin() { # <card> <issue number> <issue json>
   local sp
   HIDDENAT=''
-  sp=$(sliceparent "$3"); [ -n "$sp" ] && [ -e "$HIDDEN/$sp/hidden.json" ] || return 0
+  sp=$(hiddenpart "$3") || return 0
   hiddenlast "$sp" "$1" "$2"; HIDDENAT=$?
 }
 # The Test step's run of the hidden test files of the card's issue (cardlanding(), lib/cardland.sh), once its own tests
