@@ -171,17 +171,17 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 
    When the suite fails, this step runs each failed case again one time on the same commit, as **Run full test
-   suite** does. The reruns start at once, also on a busy machine. In parallel mode, the reruns of different cases go
+   suite** does. A suite that stops at its time limit does not run any case again: it ends as cut, posts a failing
+   status, and stops the release. The reruns start at once, also on a busy machine. In parallel mode, the reruns of different cases go
    side by side, each on its own test slot. In serial mode, they go one after another. Each rerun starts from the files of the commit: Conveyor undoes the
    changes that the suite or an earlier run made to tracked files, such as a quarantine row that your test runner
    added to a tracked list (the rows of the commit stay), and removes the untracked files that they added. Ignored files, such as linked dependencies, stay. Only an engine case or a case of a node test file runs by itself: a Python or other shell test file
-   runs whole, and after a suite that timed out the whole suite runs. A case that passes its rerun is flaky. It
-   goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. A
-   file that the suite stopped at its time limit and that then passes does not stop the release either, and it does
-   not go on the flaky-test record: it hung only because the machine was busy. When
+   runs whole. A case that passes its rerun is flaky. It
+   goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. When
    the flaky-test record has this case from enough runs, Conveyor files an issue to make it stable, as it does after a
-   full test run. When each failed case is flaky, the suite passes. The status then names the flaky cases, and the
-   Release panel lists them in its step 2. A case that fails its rerun too stops the release, and the output gives the
+   full test run. When each failed case is flaky and every selected file ran and ended, the suite passes. The status then names the flaky cases, and the
+   Release panel lists them in its step 2. A run that ends fewer files than it selected fails, even when it exits 0 or
+   every failed case passes its rerun. A case that fails its rerun too stops the release, and the output gives the
    result of its rerun.
 
    When the suite has passed and the pack sets `coverageMap`, this step then runs its `command` on the machine that ran

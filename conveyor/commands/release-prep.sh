@@ -528,6 +528,44 @@ relatonce() { # <command name>
   at=$(ctl | jq -e '.suiteAtOnce | floor') || { echo "conveyor: $1: the control record's suiteAtOnce cannot be read; nothing run" >&2; return 1; }
   { [ -n "$SH_SLOTS" ] || { slot_pool >/dev/null && SH_SLOTS=$SLOT_N; }; } && echo $((at < SH_SLOTS ? at : SH_SLOTS)) || { echo "conveyor: $1: the test slots cannot be read; nothing run" >&2; return 1; }
 }
+# Judge a non-zero release-prep suite run in relsuite(): cut a timeout (124) with fullcut() and no reruns; else run
+# fulljudge() and promote to green only when every failed case is flaky and every file ran (no notRun, and
+# files.done >= files.of when files.of is known). Reads/sets wt, sha, cmd, f, l, p, n, sr, rc, al and fl in relsuite().
+reljudge() {
+  local cut='' why=''
+  if [ "$sr" = 124 ]; then
+    cut=$(fullcut "$wt" "$cmd" "$f" "${TEST_TIMEOUT:-3600}") || cut='{}'
+    al=$(jq -ce '.cases | arrays' <<<"$cut" 2>/dev/null) || al='[]'
+    echo "conveyor: $n: $(jq -r '.reason // "stopped at its time limit"' <<<"$cut" 2>/dev/null); no case was rerun" >&2
+    return
+  fi
+  # A file kept from the reused run passed: each case run alone is told so, as of a file that passed in this run.
+  [ -z "$l" ] || f=$(jq -c --slurpfile l <(printf '%s' "$l") --rawfile run "$wt.files" '$l[0] as $l | .passed = ((.passed // []) + ([$l.files | to_entries[] | select(.value == "ok") | .key] - ($run | split("\n"))))' <<<"$f")
+  # Each run alone below runs in this worktree, so it clears the suite's log folder and output: the record keeps the
+  # suite's counts while they run (the Release panel's progress: lib/snapshot.sh suites()), and the suite's log
+  # folder and output are put aside and back, so a failed release points to the suite's output, not a run alone's.
+  relrec --slurpfile p <(printf '%s' "$p") '.counts = $p[0]'
+  rm -rf "$wt.suitelog" "$wt.suitetest"; mv "$wt.testlog" "$wt.suitelog" 2>/dev/null; mv "$wt.test" "$wt.suitetest" 2>/dev/null
+  al=$(fulljudge "$wt" "$sha" "$cmd" "$f" "release $(jq -r .version "$RELRUN")") && jq -e 'type == "array"' <<<"$al" > /dev/null || al='[]'
+  rm -rf "$wt.testlog" "$wt.test"; mv "$wt.suitelog" "$wt.testlog" 2>/dev/null; mv "$wt.suitetest" "$wt.test" 2>/dev/null
+  # Every failed case flaky passes the suite: only when the cases judged are at least those its runner named as failed,
+  # so a failure the output names no case of is never passed over; and only when each file ran (no notRun of
+  # testfails(), and files.done >= files.of when files.of is known).
+  if jq -e --slurpfile p <(printf '%s' "$p") --slurpfile f <(printf '%s' "$f") \
+    'length > 0 and length >= $p[0].failed and all(.verdict == "flaky") and ($f[0].notRun // []) == [] and ($p[0].files.of == null or ($p[0].files.done // 0) >= $p[0].files.of)' <<<"$al" > /dev/null; then
+    rc=0; fl=$(jq -r 'map(.case) | join(", ")' <<<"$al")
+    p=$(jq -c '.failed = 0 | .cases = [] | .timedout = [] | .files.failed = []' <<<"$p")
+    echo "conveyor: $n: every failed case passed when run again on ${sha:0:12}, so the suite passes; judged flaky: $fl"
+  else
+    jq -r '.[] | "conveyor: '"$n"': \(.case): \(.verdict)\(if .line then " (\(.line))" else "" end): rerun \(.runs | join(", "))\(if .why then "; " + .why else "" end)"' <<<"$al" >&2
+    if jq -e --slurpfile p <(printf '%s' "$p") 'length > 0 and length >= $p[0].failed and all(.verdict == "flaky")' <<<"$al" > /dev/null; then
+      why=$(jq -rn --slurpfile p <(printf '%s' "$p") --slurpfile f <(printf '%s' "$f") \
+        '[if ($f[0].notRun // []) != [] then "notRun: \($f[0].notRun | join(", "))" else empty end,
+          if $p[0].files.of != null and ($p[0].files.done // 0) < $p[0].files.of then "files ended: \($p[0].files.done // 0) of \($p[0].files.of)" else empty end] | join("; ")')
+      [ -z "$why" ] || echo "conveyor: $n: the suite was not promoted to green: $why" >&2
+    fi
+  fi
+}
 # 0: passed and posted; 1: failed (failure posted), or a step could not be done; 2: the pack names no test.full.
 relsuite() { # <command name> <commit>
   local n=$1 sha=$2 cmd wt=$CARDS/release/wt rc sr sp state desc m0 m1 p l='' u=null f al='[]' fl='' at t0 wall='' st0=''
@@ -568,6 +606,9 @@ relsuite() { # <command name> <commit>
   # The cases its runner named as ended; a red run whose runner named none has those its output names (testfails()), as
   # fulljudge() names them. p and al go to jq as files: many failed cases pass Linux's 128 KiB limit of one argument.
   p=$(suiteprog "$wt")
+  # A run (not a whole pass reused, suitereuse() 3) that exited 0 without finishing every file it selected is incomplete: not a pass.
+  [ -z "$st0" ] || [ $rc != 0 ] || ! jq -e '.files.of != null and (.files.done // 0) < .files.of' <<<"$p" > /dev/null 2>&1 \
+    || { rc=1; echo "conveyor: $n: the suite exited 0 after only $(jq -r '.files.done // 0' <<<"$p") of $(jq -r '.files.of' <<<"$p") files; it is not a pass" >&2; }
   [ $rc = 0 ] || [ "$(jq .failed <<<"$p")" != 0 ] || p=$(testfails "$wt.test" "$rc" test.full | jq -c --slurpfile p <(printf '%s' "$p") --arg cmd "$cmd" \
     '$p[0] + {cases: [.files[]? | .file as $f | if (.cases // []) == [] then $f else .cases[] | if $f == $cmd or $f == "" then .name else "\($f): \(.name)" end end] | unique}
       | .failed = (.cases | length)' 2>/dev/null) || p=$(suiteprog "$wt")
@@ -579,31 +620,10 @@ relsuite() { # <command name> <commit>
     | (if $f == $cmd or $f == "" then "" else "\($f): " end) as $p
     | if (.cases // []) == [] then "conveyor: \($n): failed: \($f)" + (if .at then " (at \(.at))" else "" end)
       else .cases[] | "conveyor: \($n): failed: \($p)\(.line)" end' <<<"$f" >&2
-  if [ $rc != 0 ] && [ "$n" = release-prep ]; then
-    # A file kept from the reused run passed: each case run alone is told so, as of a file that passed in this run.
-    [ -z "$l" ] || f=$(jq -c --slurpfile l <(printf '%s' "$l") --rawfile run "$wt.files" '$l[0] as $l | .passed = ((.passed // []) + ([$l.files | to_entries[] | select(.value == "ok") | .key] - ($run | split("\n"))))' <<<"$f")
-    # Each run alone below runs in this worktree, so it clears the suite's log folder and output: the record keeps the
-    # suite's counts while they run (the Release panel's progress: lib/snapshot.sh suites()), and the suite's log
-    # folder and output are put aside and back, so a failed release points to the suite's output, not a run alone's.
-    relrec --slurpfile p <(printf '%s' "$p") '.counts = $p[0]'
-    rm -rf "$wt.suitelog" "$wt.suitetest"; mv "$wt.testlog" "$wt.suitelog" 2>/dev/null; mv "$wt.test" "$wt.suitetest" 2>/dev/null
-    al=$(fulljudge "$wt" "$sha" "$cmd" "$f" "release $(jq -r .version "$RELRUN")") && jq -e 'type == "array"' <<<"$al" > /dev/null || al='[]'
-    rm -rf "$wt.testlog" "$wt.test"; mv "$wt.suitelog" "$wt.testlog" 2>/dev/null; mv "$wt.suitetest" "$wt.test" 2>/dev/null
-    # Every failed case flaky passes the suite: only when the cases judged are at least those its runner named as failed,
-    # so a failure the output names no case of is never passed over; and only when each file ran (no notRun of
-    # testfails(): bug, a file that could not start for want of temp space passed the suite unrun).
-    if jq -e --slurpfile p <(printf '%s' "$p") --slurpfile f <(printf '%s' "$f") \
-      'length > 0 and length >= $p[0].failed and all(.verdict == "flaky") and ($f[0].notRun // []) == []' <<<"$al" > /dev/null; then
-      rc=0; fl=$(jq -r 'map(.case) | join(", ")' <<<"$al")
-      p=$(jq -c '.failed = 0 | .cases = [] | .timedout = [] | .files.failed = []' <<<"$p")
-      echo "conveyor: $n: every failed case passed when run again on ${sha:0:12}, so the suite passes; judged flaky: $fl"
-    else
-      jq -r '.[] | "conveyor: '"$n"': \(.case): \(.verdict)\(if .line then " (\(.line))" else "" end): rerun \(.runs | join(", "))\(if .why then "; " + .why else "" end)"' <<<"$al" >&2
-    fi
-  fi
+  [ $rc = 0 ] || [ "$n" != release-prep ] || reljudge
   m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr); the record's suiteResult, as the run's end after the map (relrun()) makes the state refused when that fails
   relrec --slurpfile p <(printf '%s' "$p") --argjson mv "$([ "$m0" = "$m1" ] && echo false || echo true)" --arg st "$([ $rc = 0 ] && echo passed || echo failed)" --slurpfile al <(printf '%s' "$al") \
-    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'; [ -z "$st0" ] || wholerun release "$(jq -r '.version // ""' "$RELRUN" 2>/dev/null)" "$sha" "$([ $sp = 0 ] && echo passed || echo failed)" "$st0" "$p" "$al" "$RELMODE" "$at" || echo "conveyor: $n: its line of $WHOLERUNS could not be written" >&2 # its line of the whole-suite runs (lib/fulltest.sh), when its tests ran: a pass reused whole ran none
+    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'; [ -z "$st0" ] || wholerun release "$(jq -r '.version // ""' "$RELRUN" 2>/dev/null)" "$sha" "$(if [ $sp = 0 ]; then echo passed; elif [ $sr = 124 ]; then echo stopped; else echo failed; fi)" "$st0" "$p" "$al" "$RELMODE" "$at" || echo "conveyor: $n: its line of $WHOLERUNS could not be written" >&2 # its line of the whole-suite runs (lib/fulltest.sh), when its tests ran: a pass reused whole ran none
   [ "$m0" = "$m1" ] || echo "conveyor: $n: $BRANCH moved while the suite ran, from ${m0:0:12} to ${m1:0:12}: a card landed; the suite tested ${sha:0:12}"
   # The test map is of the suite run alone here: a red one, though its failed cases then passed alone, refreshes none.
   if [ "$SH_KIND" != local ]; then :; elif [ $sr = 0 ]; then maprefresh "$wt" || :; else mapstop "$wt" "the release's whole run failed"; fi

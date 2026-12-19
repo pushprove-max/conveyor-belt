@@ -3040,8 +3040,7 @@ test suite and Push landed, adds one line to `suite-runs.jsonl` in the cards fol
 the next `release-prep` or `release`): its end (for a run found gone, the last time it wrote its record, not when it
 was found), its start, its kind (`release` or
 `full test`), the release's version (null for a full test), the commit, its state (`passed`, `failed`, or `stopped` for
-a run stopped, lost, or a full test run cut at its time limit; a release suite cut at its time limit is recorded as
-`failed`), the cases done and failed, the failed cases
+a run stopped, lost, or cut at its time limit), the cases done and failed, the failed cases
 judged flaky, the files that failed, its seconds, its mode, the files it ran at once and the machine it ran on. A run of Run
 full test suite also names its start in its own record, so the Board shows its failed cases under its line and not
 under another run's. A run that runs no test adds none: a
