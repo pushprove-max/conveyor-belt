@@ -270,7 +270,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .dot-bad { background: var(--bad); }
 .dot-muted { background: var(--chrome-muted); }
 
-/* Main body: collapsible 206px rail + edge-to-edge Ghostty canvas */
+/* Main body: collapsible 206px rail + edge-to-edge xterm.js viewport */
 .tbody {
   flex: 1;
   min-height: 0;
@@ -548,6 +548,8 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   font: 13px/1.45 var(--mono);
 }
 .gcanvas > canvas { display: block; max-width: 100%; }
+.gcanvas > .xterm { width: 100%; height: 100%; }
+.gcanvas > .xterm .xterm-viewport { background-color: var(--term-bg); }
 
 /* Touch accessory bar (phone viewports <= 700px) */
 .touch-bar {

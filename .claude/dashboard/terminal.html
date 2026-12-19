@@ -4,12 +4,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Terminals · Conveyor</title>
+<link rel="stylesheet" href="/vendor/xterm/xterm.css">
 <link rel="stylesheet" href="/terminal.css">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <script defer src="/focus.js"></script>
+<script defer src="/vendor/xterm/xterm.js"></script>
+<script defer src="/vendor/xterm/addon-fit.js"></script>
+<script defer src="/vendor/xterm/addon-web-links.js"></script>
 <script defer src="/parts/ct-term.js"></script>
 <script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal-chrome.js"></script>
@@ -157,7 +161,7 @@
     </div>
     <div class="sbar-group">
       <span class="hide-phone" id="sbar-dims">—</span>
-      <span class="hide-phone">ghostty-vt WASM</span>
+      <span class="hide-phone">xterm.js</span>
       <span id="sbar-lock">Locked</span>
       <button type="button" class="sbar-act hide-phone" id="btn-sbar-attach" hidden>Copy attach command</button>
       <button type="button" class="sbar-act hide-phone" id="btn-sbar-disconnect" hidden>Disconnect</button>

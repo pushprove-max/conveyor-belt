@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Dedicated standalone /terminal page controller (#3708): capability load, unlock/lock,
 // session rail, Full Width toggle, New terminal modal with ?open= preselection, local shell
-// tabs, Ghostty adapter wiring over GET /ws/term/<id>, F6/Ctrl+Shift+Escape focus escape,
+// tabs, xterm.js adapter wiring over GET /ws/term/<id>, F6/Ctrl+Shift+Escape focus escape,
 // and modal inert + DASH_FOCUS restore.
 (() => {
   'use strict';
@@ -212,7 +212,7 @@
     return Boolean(el && !el.hidden && !el.disabled && el.closest && !el.closest('[hidden]'));
   }
 
-  function restoreGhosttyFocus(fallbackEl) {
+  function restoreTermFocus(fallbackEl) {
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
     if (entry && entry.adapter) {
       focusEntry(entry);
@@ -226,7 +226,7 @@
       focusQuiet(opener);
       return;
     }
-    restoreGhosttyFocus(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
+    restoreTermFocus(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
   }
 
   function renderChrome() {
@@ -445,7 +445,7 @@
   function startMount(entry) {
     if (!window.CT_TERM || typeof window.CT_TERM.createTermAdapter !== 'function') {
       entry.status = 'error';
-      showNotice('Ghostty terminal adapter failed to load.');
+      showNotice('Terminal adapter failed to load.');
       return Promise.resolve(false);
     }
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document });
@@ -459,7 +459,7 @@
         safeDisposeAdapter(adapter);
         if (entry.disposed) return false;
         entry.status = 'error';
-        showNotice(err && err.message ? err.message : 'Could not start Ghostty renderer.');
+        showNotice(err && err.message ? err.message : 'Could not start terminal renderer.');
         return false;
       } finally {
         if (entry.mountPromise === promise) entry.mountPromise = null;
@@ -972,7 +972,7 @@
       setText,
       syncPanesInert,
       fitVisibleEntries,
-      restoreFocus: restoreGhosttyFocus,
+      restoreFocus: restoreTermFocus,
     },
   });
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });

@@ -51,8 +51,8 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 ## Standalone terminals
 
-`/terminal` opens interactive shells, Foremen and lane sessions in a page powered by Ghostty in WebAssembly
-(`ghostty-web` 0.4.0). When terminals are enabled (the default `local` mode), **Terminal** appears as the first tab in
+`/terminal` opens interactive shells, Foremen and lane sessions in a page powered by `xterm.js`
+(`@xterm/xterm` 6.0.0). When terminals are enabled (the default `local` mode), **Terminal** appears as the first tab in
 the Board's top strip, before **Live Floor**, and opens by default when you visit the Board without a `?tab=`
 parameter. Switching to **Live Floor**, **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
@@ -114,8 +114,11 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
-- Left-clicking an `http:` or `https:` link opens it in a new tab with `noopener noreferrer`. Drag-selecting text does
-  not open a link. Links with `javascript:`, `data:` or other schemes are ignored.
+- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Dragging to select text does
+  not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
+- `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
+  based on the mode the active program enables.
+- On touch screens, press and hold on the terminal to start a text selection, then drag to extend it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
   tmux answers `?` locally from its own top paste buffer.

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Async Ghostty terminal adapter for the standalone /terminal page (#3707).
-// Isolates ghostty-web WASM loading, mount-time memory checks, safe http(s) link providers, bounded write-only OSC 52 copy,
-// hidden-tab rAF pause without write-drain stall, 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
+// xterm.js terminal adapter for the standalone /terminal page (#3754).
+// Isolates vendored @xterm/xterm setup, safe single-click http(s) links with drag-select suppression,
+// Shift+Enter (legacy/modifyOtherKeys/Kitty) handling, long-press touch selection, title forwarding,
+// bounded write-only OSC 52 copy (wrapped base64 + clipboard clear), hidden-tab write draining without stall,
+// 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
 // DASH_FOCUS focusing, and user-input vs terminal-reply separation behind one testable seam.
-// Lazy-loaded by /terminal only; stays out of index.html and the main Board bundle.
+// Loaded on /terminal only; stays out of index.html and the main Board bundle.
 (() => {
   'use strict';
 
-  const MODULE_URL = '/vendor/ghostty/ghostty-web.js';
-  const WASM_URL = '/vendor/ghostty/ghostty-vt.wasm';
   const SCROLLBACK_LINES = 10000;
   const CHUNK_BYTES = 16 * 1024;
   const HIGH_WATER_BYTES = 256 * 1024;
@@ -19,15 +19,13 @@
   const MAX_ROWS = 200;
   const DEFAULT_COLS = 80;
   const DEFAULT_ROWS = 24;
-  // ghostty-vt.wasm substitutes these defaults when fgColor / bgColor are omitted or 0.
-  const DEFAULT_WASM_FG = Object.freeze({ r: 204, g: 204, b: 204 });
-  const DEFAULT_WASM_BG = Object.freeze({ r: 0, g: 0, b: 0 });
-  // ghostty-vt.wasm ships with min=19 pages and no WASM max_pages limit; check on mount only (runtime growth is non-fatal).
-  const MAX_WASM_MEMORY_BYTES = 64 * 1024 * 1024;
   const ESC = '\u001b';
   const REPLY_BODY_RE = /^(?:\?[\d;]*c|>[\d;]*c|\d+;\d+R|[03]n)$/;
   const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
   const DRAG_THRESHOLD_PX = 4;
+  const TOUCH_HOLD_MS = 350;
+  const TOUCH_MOVE_CANCEL_PX = 8;
+  const MAX_KITTY_STACK = 16;
   const MAX_OSC52_BYTES = 64 * 1024;
   const MAX_OSC52_B64_LEN = Math.ceil(MAX_OSC52_BYTES / 3) * 4;
   const MAX_OSC52_CODE_LEN = 4;
@@ -71,26 +69,6 @@
     return true;
   }
 
-  function resolveMaxMemory(opts) {
-    const raw = opts && opts.maxMemoryBytes;
-    if (raw === undefined) return MAX_WASM_MEMORY_BYTES;
-    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
-      throw new TypeError('maxMemoryBytes must be a positive finite number');
-    }
-    return Math.floor(raw);
-  }
-
-  function checkMemory(ghostty, maxBytes) {
-    const bytes = ghostty && ghostty.memory && ghostty.memory.buffer && ghostty.memory.buffer.byteLength;
-    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {
-      throw new Error('Ghostty WASM memory is missing or unreadable');
-    }
-    if (bytes > maxBytes) {
-      throw new Error(`Ghostty WASM memory exceeded limit: ${bytes} > ${maxBytes} bytes`);
-    }
-    return bytes;
-  }
-
   function hasControlChar(text) {
     for (let i = 0; i < text.length; i += 1) {
       const code = text.charCodeAt(i);
@@ -114,107 +92,12 @@
     return parsed.href;
   }
 
-  function hasUnsafeOsc8Target(term, link) {
-    const buffer = term.buffer && term.buffer.active;
-    const wasmTerm = term.wasmTerm;
-    const range = link && link.range;
-    if (!buffer || !wasmTerm || range.start.y !== range.end.y) return false;
-    const line = buffer.getLine(range.start.y);
-    if (!line) return false;
-    for (let col = range.start.x; col <= range.end.x; col += 1) {
-      const cell = line.getCell(col);
-      if (!cell) continue;
-      const id = cell.getHyperlinkId();
-      if (id > 0 && !safeHttpUrl(wasmTerm.getHyperlinkUri(id))) return true;
-    }
-    return false;
-  }
-
-  function attachLinkDragGuard(state, term, el) {
-    const target = (term && term.element) || el;
-    if (!target || typeof target.addEventListener !== 'function') return;
-    state.linkTarget = target;
-    state.onLinkMouseDown = (ev) => {
-      if (!ev || ev.button !== 0) return;
-      state.drag.active = true;
-      state.drag.moved = false;
-      state.drag.x = ev.clientX;
-      state.drag.y = ev.clientY;
-    };
-    state.onLinkMouseMove = (ev) => {
-      if (!state.drag.active || state.drag.moved || !ev) return;
-      if (Math.hypot(ev.clientX - state.drag.x, ev.clientY - state.drag.y) > DRAG_THRESHOLD_PX) {
-        state.drag.moved = true;
-      }
-    };
-    state.onLinkMouseUp = () => {
-      state.drag.active = false;
-    };
-    target.addEventListener('mousedown', state.onLinkMouseDown);
-    if (state.doc && typeof state.doc.addEventListener === 'function') {
-      state.doc.addEventListener('mousemove', state.onLinkMouseMove);
-      state.doc.addEventListener('mouseup', state.onLinkMouseUp);
-    }
-  }
-
-  function wrapLinkProvider(state, term, provider, win) {
-    const origProvide = provider.provideLinks;
-    provider.provideLinks = function provideLinks(row, callback) {
-      origProvide.call(provider, row, (links) => {
-        if (!Array.isArray(links) || links.length === 0) {
-          callback(undefined);
-          return;
-        }
-        const safe = [];
-        for (const link of links) {
-          const safeHref = safeHttpUrl(link && link.text);
-          if (!safeHref || hasUnsafeOsc8Target(term, link)) continue;
-          safe.push({
-            text: safeHref,
-            range: link.range,
-            activate(ev) {
-              if (!ev || (typeof ev.button === 'number' && ev.button !== 0)) return;
-              if (state.drag.moved || (typeof term.hasSelection === 'function' && term.hasSelection())) return;
-              if (typeof ev.preventDefault === 'function') ev.preventDefault();
-              win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
-            },
-          });
-        }
-        callback(safe.length > 0 ? safe : undefined);
-      });
-    };
-  }
-
-  function installSafeLinks(state, term, win, el) {
-    const ld = term && term.linkDetector;
-    if (!ld) return;
-    attachLinkDragGuard(state, term, el);
-    for (const provider of ld.providers) {
-      wrapLinkProvider(state, term, provider, win);
-    }
-    const origSetHover = term.renderer.setHoveredHyperlinkId;
-    term.renderer.setHoveredHyperlinkId = function setHoveredHyperlinkId(id) {
-      const next = id > 0 && safeHttpUrl(term.wasmTerm.getHyperlinkUri(id)) ? id : 0;
-      return origSetHover.call(this, next);
-    };
-  }
-
-  function cancelFrames(term, caf) {
-    if (!term || typeof caf !== 'function') return;
-    if (term.animationFrameId) {
-      caf(term.animationFrameId);
-      term.animationFrameId = undefined;
-    }
-    if (term.scrollAnimationFrame) {
-      caf(term.scrollAnimationFrame);
-      term.scrollAnimationFrame = undefined;
-    }
-  }
-
-  function resolveCaf(deps, win) {
-    if (deps && typeof deps.caf === 'function') return deps.caf;
-    if (win && typeof win.cancelAnimationFrame === 'function') return (id) => win.cancelAnimationFrame(id);
-    return null;
+  function openSafeLink(state, ev, rawUri) {
+    if (state.disposed || state.linkDragged) return;
+    if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
+    const safeHref = safeHttpUrl(rawUri);
+    if (!safeHref) return;
+    state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
 
   function resolveFocus(deps, win) {
@@ -223,24 +106,18 @@
     return typeof DASH_FOCUS !== 'undefined' ? DASH_FOCUS : null;
   }
 
-  async function loadRuntime(deps) {
-    const hasCustomLoad = deps && typeof deps.load === 'function';
-    const hasCustomCtors = deps && deps.Terminal && (hasCustomLoad || deps.Ghostty);
-    if (hasCustomCtors) {
-      return {
-        load: hasCustomLoad ? deps.load : (path) => deps.Ghostty.load(path),
-        Terminal: deps.Terminal,
-        FitAddon: deps.FitAddon || null,
-      };
+  function loadRuntime(deps, win) {
+    const Terminal = (deps && deps.Terminal) || (win && win.Terminal);
+    if (typeof Terminal !== 'function') {
+      throw new Error('xterm.js failed to load');
     }
-    const loader = deps && typeof deps.importModule === 'function' ? deps.importModule : () => import(MODULE_URL);
-    const mod = await loader(MODULE_URL);
-    const loadFn = hasCustomLoad ? deps.load : (path) => mod.Ghostty.load(path);
-    return {
-      load: loadFn,
-      Terminal: (deps && deps.Terminal) || mod.Terminal,
-      FitAddon: (deps && deps.FitAddon) || mod.FitAddon || null,
-    };
+    const FitAddon = deps && deps.FitAddon !== undefined
+      ? deps.FitAddon
+      : (win && win.FitAddon && win.FitAddon.FitAddon) || null;
+    const WebLinksAddon = deps && deps.WebLinksAddon !== undefined
+      ? deps.WebLinksAddon
+      : (win && win.WebLinksAddon && win.WebLinksAddon.WebLinksAddon) || null;
+    return { Terminal, FitAddon, WebLinksAddon };
   }
 
   function notifySet(listeners, payload) {
@@ -296,6 +173,7 @@
   }
 
   function decodeOsc52Base64(b64, win) {
+    if (b64 === '') return '';
     if (!b64 || b64.length > MAX_OSC52_B64_LEN || !BASE64_RE.test(b64)) return null;
     if (!win || typeof win.atob !== 'function' || typeof win.TextDecoder !== 'function') return null;
     let bin;
@@ -379,6 +257,8 @@
       writeOsc52Clipboard(win, payload);
     } else if (b === 0x1b) {
       osc.mode = 'pd_esc';
+    } else if (b === 0x0d || b === 0x0a) {
+      // Allow line-wrapped base64 payloads emitted by multiplexers and CLI tools.
     } else if (isBase64Byte(b) && osc.pd.length < MAX_OSC52_B64_LEN) {
       osc.pd += String.fromCharCode(b);
     } else {
@@ -424,8 +304,7 @@
     const entry = state.queue.shift();
     if (!entry) return false;
     scanOsc52Chunk(state, entry.chunk);
-    // ghostty-web writes to WASM synchronously and defers only its callback to requestAnimationFrame,
-    // which browsers throttle in hidden tabs; omit the callback while hidden so draining never stalls.
+    // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
     if (state.hiddenPaused) {
       state.inWrite = true;
       try {
@@ -490,21 +369,23 @@
   function syncPause(state) {
     if (state.disposed || !state.term) return;
     if (isRenderPaused(state)) {
-      cancelFrames(state.term, state.caf);
       if (state.hiddenPaused && state.inFlightEntry) {
         settleChunk(state, state.inFlightEntry);
       }
       if (!state.manualPaused) flushQueue(state);
       return;
     }
-    if (!state.term.animationFrameId && typeof state.term.startRenderLoop === 'function') {
-      state.term.startRenderLoop();
-    }
     flushQueue(state);
   }
 
   function handleIncomingData(state, data) {
     if (state.disposed) return;
+    if (state.hasCoreUserInput) {
+      const isUser = state.pendingUserInput || state.inPaste;
+      state.pendingUserInput = false;
+      notifySet(isUser ? state.inputListeners : state.replyListeners, data);
+      return;
+    }
     if (state.inWrite || (!state.inPaste && isTermReplyData(data))) {
       notifySet(state.replyListeners, data);
       return;
@@ -512,12 +393,188 @@
     notifySet(state.inputListeners, data);
   }
 
-  function wireTerminal(state, term) {
-    term.processTerminalResponses = function processTerminalResponses() {
-      if (state.disposed || !this.wasmTerm || typeof this.wasmTerm.readResponse !== 'function') return;
-      const resp = this.wasmTerm.readResponse();
-      if (resp) notifySet(state.replyListeners, resp);
+  function shiftEnterSequence(state) {
+    const kittyFlags = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
+    if (kittyFlags > 0) return `${ESC}[13;2u`;
+    if (state.modifyOtherKeys >= 1) return `${ESC}[27;2;13~`;
+    return `${ESC}\r`;
+  }
+
+  function trackKeyboardModes(state, term) {
+    const parser = term && term.parser;
+    if (!parser || typeof parser.registerCsiHandler !== 'function') return;
+    const add = (sub) => { if (sub && typeof sub.dispose === 'function') state.disposables.push(sub); };
+    add(parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
+      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
+      if (state.kittyStack.length >= MAX_KITTY_STACK) state.kittyStack.shift();
+      state.kittyStack.push(flags);
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
+      const count = typeof params[0] === 'number' && params[0] > 0 ? Math.floor(params[0]) : 1;
+      for (let i = 0; i < count && state.kittyStack.length > 0; i += 1) state.kittyStack.pop();
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
+      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
+      const mode = typeof params[1] === 'number' ? Math.floor(params[1]) : 1;
+      const cur = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
+      const next = mode === 2 ? (cur | flags) : (mode === 3 ? (cur & ~flags) : flags);
+      if (state.kittyStack.length === 0) state.kittyStack.push(next);
+      else state.kittyStack[state.kittyStack.length - 1] = next;
+      return true;
+    }));
+    add(parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
+      if (params[0] !== 4) return false;
+      const level = typeof params[1] === 'number' && params[1] >= 0 ? Math.min(2, Math.floor(params[1])) : 0;
+      state.modifyOtherKeys = level;
+      return true;
+    }));
+  }
+
+  function installCustomKeys(state, term) {
+    if (typeof term.attachCustomKeyEventHandler !== 'function') return;
+    term.attachCustomKeyEventHandler((ev) => {
+      if (!ev || ev.type !== 'keydown') return true;
+      if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        notifySet(state.inputListeners, shiftEnterSequence(state));
+        return false;
+      }
+      return true;
+    });
+  }
+
+  function trackDomListener(state, target, type, fn, opts) {
+    if (!target || typeof target.addEventListener !== 'function') return;
+    target.addEventListener(type, fn, opts);
+    state.domListeners.push({ target, type, fn, opts });
+  }
+
+  function installLinkDragGuard(state, term, el) {
+    const target = (term && term.element) || el;
+    const onDown = (ev) => {
+      if (ev && typeof ev.button === 'number' && ev.button !== 0) {
+        state.linkDragged = true;
+        state.linkDragStart = null;
+        return;
+      }
+      state.linkDragged = false;
+      state.linkDragStart = ev ? { x: ev.clientX || 0, y: ev.clientY || 0 } : null;
     };
+    const onMove = (ev) => {
+      const start = state.linkDragStart;
+      if (!start || state.linkDragged || !ev) return;
+      const dx = (ev.clientX || 0) - start.x;
+      const dy = (ev.clientY || 0) - start.y;
+      if (Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) state.linkDragged = true;
+    };
+    trackDomListener(state, target, 'mousedown', onDown, true);
+    trackDomListener(state, target, 'mousemove', onMove, true);
+  }
+
+  function readCellSize(term) {
+    const core = term && term._core;
+    const dims = core && core._renderService && core._renderService.dimensions;
+    const cell = dims && dims.css && dims.css.cell;
+    if (cell && typeof cell.width === 'number' && cell.width > 0
+      && typeof cell.height === 'number' && cell.height > 0) {
+      return { width: cell.width, height: cell.height };
+    }
+    return null;
+  }
+
+  function clearTouchTimer(state) {
+    if (state.touch.timer !== null) {
+      state.win.clearTimeout(state.touch.timer);
+      state.touch.timer = null;
+    }
+  }
+
+  function touchCellAt(state, touch) {
+    const term = state.term;
+    const root = (term && term.element) || state.container;
+    if (!root || typeof root.querySelector !== 'function') return null;
+    const screen = root.querySelector('.xterm-screen') || root;
+    if (typeof screen.getBoundingClientRect !== 'function') return null;
+    const rect = screen.getBoundingClientRect();
+    const cell = readCellSize(term) || (rect.width > 0 && rect.height > 0
+      ? { width: rect.width / state.cols, height: rect.height / state.rows }
+      : null);
+    if (!cell || cell.width <= 0 || cell.height <= 0) return null;
+    const col = clampInt((touch.clientX - rect.left) / cell.width, 0, Math.max(0, state.cols - 1), 0);
+    const screenRow = clampInt((touch.clientY - rect.top) / cell.height, 0, Math.max(0, state.rows - 1), 0);
+    const viewportY = (term.buffer && term.buffer.active && typeof term.buffer.active.viewportY === 'number')
+      ? term.buffer.active.viewportY : 0;
+    return { col, row: viewportY + screenRow };
+  }
+
+  function selectCellRange(term, cols, start, cur) {
+    if (!term || typeof term.select !== 'function') return;
+    const startIdx = start.row * cols + start.col;
+    const curIdx = cur.row * cols + cur.col;
+    if (curIdx >= startIdx) term.select(start.col, start.row, curIdx - startIdx + 1);
+    else term.select(cur.col, cur.row, startIdx - curIdx + 1);
+  }
+
+  function findTouchById(list, id) {
+    if (!list) return null;
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].identifier === id) return list[i];
+    }
+    return null;
+  }
+
+  function installTouchSelection(state, term, el) {
+    const target = (term && term.element) || el;
+    const endTouch = () => {
+      clearTouchTimer(state);
+      state.touch.id = null;
+      state.touch.active = false;
+      state.touch.startCell = null;
+    };
+    const onStart = (ev) => {
+      endTouch();
+      if (!ev || !ev.touches || ev.touches.length !== 1) return;
+      const t = ev.touches[0];
+      const startX = t.clientX;
+      const startY = t.clientY;
+      state.touch.id = t.identifier;
+      state.touch.startX = startX;
+      state.touch.startY = startY;
+      state.touch.timer = state.win.setTimeout(() => {
+        state.touch.timer = null;
+        if (state.disposed || state.touch.id !== t.identifier) return;
+        const cell = touchCellAt(state, { clientX: startX, clientY: startY });
+        if (!cell) return;
+        state.touch.active = true;
+        state.touch.startCell = cell;
+        selectCellRange(state.term, state.cols, cell, cell);
+      }, TOUCH_HOLD_MS);
+    };
+    const onMove = (ev) => {
+      if (state.touch.id === null || !ev) return;
+      const t = findTouchById(ev.touches, state.touch.id);
+      if (!t) { endTouch(); return; }
+      if (!state.touch.active) {
+        if (Math.hypot(t.clientX - state.touch.startX, t.clientY - state.touch.startY) > TOUCH_MOVE_CANCEL_PX) {
+          endTouch();
+        }
+        return;
+      }
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      const cur = touchCellAt(state, t);
+      if (cur && state.touch.startCell) selectCellRange(state.term, state.cols, state.touch.startCell, cur);
+    };
+    trackDomListener(state, target, 'touchstart', onStart, { passive: true });
+    trackDomListener(state, target, 'touchmove', onMove, { passive: false });
+    trackDomListener(state, target, 'touchend', endTouch, { passive: true });
+    trackDomListener(state, target, 'touchcancel', endTouch, { passive: true });
+  }
+
+  function wireTerminal(state, term) {
+    trackKeyboardModes(state, term);
+    installCustomKeys(state, term);
     if (typeof term.paste === 'function') {
       const origPaste = term.paste;
       term.paste = function paste(text) {
@@ -525,164 +582,116 @@
         try { return origPaste.call(this, text); } finally { state.inPaste = false; }
       };
     }
+    const coreService = term && term._core && term._core.coreService;
+    if (coreService && typeof coreService.onUserInput === 'function') {
+      state.hasCoreUserInput = true;
+      const sub = coreService.onUserInput(() => { state.pendingUserInput = true; });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
     if (typeof term.onData === 'function') {
-      state.dataSub = term.onData((data) => handleIncomingData(state, data));
+      const sub = term.onData((data) => handleIncomingData(state, data));
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
+    if (typeof term.onTitleChange === 'function') {
+      const sub = term.onTitleChange((title) => {
+        if (!state.disposed) notifySet(state.titleListeners, title);
+      });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
     }
   }
 
-  function buildTermOptions(ghostty, dims, opts) {
+  function buildTermOptions(state, dims, opts) {
     const allowed = opts && opts.terminalOptions;
     const base = allowed && typeof allowed === 'object' ? Object.assign({}, allowed) : {};
-    // Force explicit ghostty instance, bounded scrollback, and clamped dimensions.
-    base.ghostty = ghostty;
+    base.cursorBlink = typeof base.cursorBlink === 'boolean' ? base.cursorBlink : true;
     base.scrollback = SCROLLBACK_LINES;
     base.cols = dims.cols;
     base.rows = dims.rows;
+    base.linkHandler = {
+      allowNonHttpProtocols: false,
+      activate: (ev, uri) => openSafeLink(state, ev, uri),
+    };
     return base;
   }
 
   function attachVisibility(state) {
     if (!state.doc || typeof state.doc.addEventListener !== 'function') return;
     state.hiddenPaused = state.doc.visibilityState === 'hidden';
-    state.onVisibility = () => {
+    const onVisibility = () => {
       state.hiddenPaused = state.doc.visibilityState === 'hidden';
       syncPause(state);
     };
-    state.doc.addEventListener('visibilitychange', state.onVisibility);
+    trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
   }
 
-  function parseCssRgb(value) {
-    if (typeof value !== 'string') return null;
-    const s = value.trim();
-    if (!s) return null;
-    if (s.startsWith('#')) {
-      let hex = s.slice(1);
-      if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-      if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
-      const n = Number.parseInt(hex, 16);
-      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  function cleanupMount(state, term, fitAddon, webLinksAddon) {
+    clearTouchTimer(state);
+    for (const item of state.domListeners.splice(0)) {
+      if (item.target && typeof item.target.removeEventListener === 'function') {
+        item.target.removeEventListener(item.type, item.fn, item.opts);
+      }
     }
-    const m = s.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
-    if (!m) return null;
-    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
-    if (r > 255 || g > 255 || b > 255) return null;
-    return { r, g, b };
-  }
-
-  function sameRgb(r, g, b, target) {
-    return Boolean(target) && r === target.r && g === target.g && b === target.b;
-  }
-
-  function remapCell(remap, cell) {
-    if (!remap || !cell) return cell;
-    const swapFg = remap.activeFg && remap.baseFg
-      && !sameRgb(remap.activeFg.r, remap.activeFg.g, remap.activeFg.b, remap.baseFg)
-      && sameRgb(cell.fg_r, cell.fg_g, cell.fg_b, remap.baseFg);
-    const swapBg = remap.activeBg && remap.baseBg
-      && !sameRgb(remap.activeBg.r, remap.activeBg.g, remap.activeBg.b, remap.baseBg)
-      && sameRgb(cell.bg_r, cell.bg_g, cell.bg_b, remap.baseBg);
-    if (!swapFg && !swapBg) return cell;
-    return Object.assign({}, cell, {
-      fg_r: swapFg ? remap.activeFg.r : cell.fg_r,
-      fg_g: swapFg ? remap.activeFg.g : cell.fg_g,
-      fg_b: swapFg ? remap.activeFg.b : cell.fg_b,
-      bg_r: swapBg ? remap.activeBg.r : cell.bg_r,
-      bg_g: swapBg ? remap.activeBg.g : cell.bg_g,
-      bg_b: swapBg ? remap.activeBg.b : cell.bg_b,
-    });
-  }
-
-  // Ghostty bakes mount fg/bg RGB directly into WASM cells and has no post-open setter or OSC 10/11
-  // allocator, so remap default cell colors in the renderer to keep text and bg readable on toggle.
-  function installThemeRemap(state, term, mountTheme) {
-    const parsedFg = mountTheme && parseCssRgb(mountTheme.foreground);
-    const parsedBg = mountTheme && parseCssRgb(mountTheme.background);
-    const isZero = (c) => c && c.r === 0 && c.g === 0 && c.b === 0;
-    const baseFg = (parsedFg && !isZero(parsedFg)) ? parsedFg : DEFAULT_WASM_FG;
-    const baseBg = parsedBg || DEFAULT_WASM_BG;
-    const remap = { baseFg, baseBg, activeFg: baseFg, activeBg: baseBg };
-    state.themeRemap = remap;
-    const renderer = term.renderer;
-    if (!renderer) return;
-    if (typeof renderer.renderCellBackground === 'function') {
-      const origBg = renderer.renderCellBackground;
-      renderer.renderCellBackground = function renderCellBackground(cell, col, row) {
-        return origBg.call(this, remapCell(remap, cell), col, row);
-      };
+    for (const sub of state.disposables.splice(0)) {
+      if (sub && typeof sub.dispose === 'function') sub.dispose();
     }
-    if (typeof renderer.renderCellText === 'function') {
-      const origText = renderer.renderCellText;
-      renderer.renderCellText = function renderCellText(cell, col, row) {
-        return origText.call(this, remapCell(remap, cell), col, row);
-      };
-    }
-  }
-
-  function cleanupMount(state, term, fitAddon) {
-    if (state.dataSub && typeof state.dataSub.dispose === 'function') state.dataSub.dispose();
-    state.dataSub = null;
+    if (webLinksAddon && typeof webLinksAddon.dispose === 'function') webLinksAddon.dispose();
     if (fitAddon && typeof fitAddon.dispose === 'function') fitAddon.dispose();
     if (term && typeof term.dispose === 'function') term.dispose();
-    if (state.onVisibility && state.doc && typeof state.doc.removeEventListener === 'function') {
-      state.doc.removeEventListener('visibilitychange', state.onVisibility);
-    }
-    state.onVisibility = null;
-    if (state.linkTarget && state.onLinkMouseDown && typeof state.linkTarget.removeEventListener === 'function') {
-      state.linkTarget.removeEventListener('mousedown', state.onLinkMouseDown);
-    }
-    if (state.doc && typeof state.doc.removeEventListener === 'function') {
-      if (state.onLinkMouseMove) state.doc.removeEventListener('mousemove', state.onLinkMouseMove);
-      if (state.onLinkMouseUp) state.doc.removeEventListener('mouseup', state.onLinkMouseUp);
-    }
-    state.linkTarget = null;
-    state.onLinkMouseDown = null;
-    state.onLinkMouseMove = null;
-    state.onLinkMouseUp = null;
-    state.drag = { active: false, moved: false, x: 0, y: 0 };
-    state.themeRemap = null;
     state.term = null;
     state.fitAddon = null;
-    state.ghostty = null;
+    state.webLinksAddon = null;
     state.container = null;
+    state.linkDragStart = null;
+    state.linkDragged = false;
+    state.kittyStack.length = 0;
+    state.modifyOtherKeys = 0;
+    state.hasCoreUserInput = false;
+    state.pendingUserInput = false;
+    state.touch.id = null;
+    state.touch.active = false;
+    state.touch.startCell = null;
+  }
+
+  function loadAddon(term, addon) {
+    if (typeof term.loadAddon === 'function') term.loadAddon(addon);
+    else if (typeof addon.activate === 'function') addon.activate(term);
   }
 
   async function mountAdapter(state, el, opts) {
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
     if (state.mounted) throw new Error('Terminal adapter is already mounted');
     if (!el) throw new TypeError('mount() requires a container element');
-    state.maxMemoryBytes = resolveMaxMemory(opts);
     if (opts && typeof opts.onBackpressure === 'function') state.onBackpressure = opts.onBackpressure;
-    const runtime = await loadRuntime(state.deps);
-    if (state.disposed) throw new Error('Terminal adapter has been disposed');
-    const ghostty = await runtime.load(WASM_URL);
-    if (state.disposed) throw new Error('Terminal adapter has been disposed');
-    checkMemory(ghostty, state.maxMemoryBytes);
+    const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
-    const termOpts = buildTermOptions(ghostty, dims, opts);
+    const termOpts = buildTermOptions(state, dims, opts);
     const term = new runtime.Terminal(termOpts);
     let fitAddon = null;
+    let webLinksAddon = null;
     try {
       term.open(el);
-      installSafeLinks(state, term, state.win, el);
       wireTerminal(state, term);
-      installThemeRemap(state, term, termOpts.theme);
+      installLinkDragGuard(state, term, el);
+      installTouchSelection(state, term, el);
+      if (runtime.WebLinksAddon) {
+        webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
+        loadAddon(term, webLinksAddon);
+      }
       if (runtime.FitAddon) {
         fitAddon = new runtime.FitAddon();
-        if (typeof term.loadAddon === 'function') term.loadAddon(fitAddon);
-        else if (typeof fitAddon.activate === 'function') fitAddon.activate(term);
+        loadAddon(term, fitAddon);
       }
-      state.ghostty = ghostty;
       state.term = term;
       state.fitAddon = fitAddon;
+      state.webLinksAddon = webLinksAddon;
       state.container = el;
       state.cols = dims.cols;
       state.rows = dims.rows;
       state.mounted = true;
       attachVisibility(state);
-      if (isRenderPaused(state)) cancelFrames(term, state.caf);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, fitAddon);
+      cleanupMount(state, term, fitAddon, webLinksAddon);
       throw err;
     }
   }
@@ -717,18 +726,13 @@
   }
 
   function clampColsToContainer(state, cols) {
-    const renderer = state.term && state.term.renderer;
-    const metrics = renderer && typeof renderer.getMetrics === 'function' ? renderer.getMetrics() : null;
-    const cellWidth = metrics && typeof metrics.width === 'number' && Number.isFinite(metrics.width) && metrics.width > 0
-      ? metrics.width
-      : 0;
-    if (!cellWidth) return cols;
-    const el = (state.term && state.term.element) || state.container;
-    const innerWidth = readInnerWidth(el, state.win);
+    const cell = readCellSize(state.term);
+    if (!cell) return cols;
+    const innerWidth = readInnerWidth(state.container, state.win);
     if (innerWidth === null) return cols;
-    // Leave a 1px subpixel/DPR safety margin so canvas CSS width stays inside the content box.
+    // Leave a 1px subpixel/DPR safety margin so content stays inside box-sizing: border-box padding.
     const safeWidth = Math.max(0, innerWidth - 1);
-    const maxCols = Math.max(MIN_COLS, Math.floor(safeWidth / cellWidth));
+    const maxCols = Math.max(MIN_COLS, Math.floor(safeWidth / cell.width));
     return Math.min(cols, maxCols);
   }
 
@@ -757,22 +761,8 @@
   }
 
   function setThemeAdapter(state, theme) {
-    if (state.disposed || !state.term || !theme || typeof theme !== 'object') return false;
-    const renderer = state.term.renderer;
-    if (!renderer || typeof renderer.setTheme !== 'function') return false;
-    // Ghostty logs a warning instead of updating the renderer on options.theme writes after open().
-    renderer.setTheme(Object.assign({}, theme));
-    if (state.themeRemap) {
-      const bgSrc = theme.background !== undefined ? theme.background : (renderer.theme && renderer.theme.background);
-      const fgSrc = theme.foreground !== undefined ? theme.foreground : (renderer.theme && renderer.theme.foreground);
-      const nextBg = parseCssRgb(bgSrc);
-      const nextFg = parseCssRgb(fgSrc);
-      if (nextBg) state.themeRemap.activeBg = nextBg;
-      if (nextFg) state.themeRemap.activeFg = nextFg;
-    }
-    if (state.term.wasmTerm && typeof renderer.render === 'function') {
-      renderer.render(state.term.wasmTerm, true, state.term.viewportY || 0, state.term, state.term.scrollbarOpacity);
-    }
+    if (state.disposed || !state.term || !state.term.options || !theme || typeof theme !== 'object') return false;
+    state.term.options.theme = Object.assign({}, theme);
     return true;
   }
 
@@ -781,30 +771,23 @@
     if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return false;
     if (state.term.options.fontSize === size) return false;
     state.term.options.fontSize = size;
-    const renderer = state.term.renderer;
-    if (renderer) {
-      if (typeof renderer.setFontSize === 'function' && renderer.fontSize !== size) {
-        renderer.setFontSize(size);
-      }
-      if (typeof renderer.remeasureFont === 'function') renderer.remeasureFont();
-    }
     return true;
   }
 
   function remeasureFontAdapter(state) {
     if (state.disposed || !state.term) return false;
-    const renderer = state.term.renderer;
-    if (!renderer || typeof renderer.remeasureFont !== 'function') return false;
-    renderer.remeasureFont();
-    if (typeof state.term.handleFontChange === 'function') {
-      state.term.handleFontChange();
-    } else if (typeof renderer.resize === 'function') {
-      renderer.resize(state.cols, state.rows);
-      if (state.term.wasmTerm && typeof renderer.render === 'function') {
-        renderer.render(state.term.wasmTerm, true, state.term.viewportY || 0, state.term, state.term.scrollbarOpacity);
-      }
+    const core = state.term._core;
+    if (!core) return false;
+    let didWork = false;
+    if (core._charSizeService && typeof core._charSizeService.measure === 'function') {
+      core._charSizeService.measure();
+      didWork = true;
     }
-    return true;
+    if (core._renderService && typeof core._renderService.handleCharSizeChanged === 'function') {
+      core._renderService.handleCharSizeChanged();
+      didWork = true;
+    }
+    return didWork;
   }
 
   function disposeAdapter(state) {
@@ -816,9 +799,9 @@
     state.inFlightEntry = null;
     state.inputListeners.clear();
     state.replyListeners.clear();
+    state.titleListeners.clear();
     resetOsc52(state.osc52);
-    cancelFrames(state.term, state.caf);
-    cleanupMount(state, state.term, state.fitAddon);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon);
   }
 
   function addListener(state, set, cb) {
@@ -833,18 +816,19 @@
       deps: deps || {},
       win,
       doc: (deps && deps.doc) || win.document || document,
-      caf: resolveCaf(deps, win),
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      maxMemoryBytes: MAX_WASM_MEMORY_BYTES,
-      ghostty: null, term: null, fitAddon: null, container: null, dataSub: null, onVisibility: null, themeRemap: null,
-      linkTarget: null, onLinkMouseDown: null, onLinkMouseMove: null, onLinkMouseUp: null,
-      drag: { active: false, moved: false, x: 0, y: 0 },
+      term: null, fitAddon: null, webLinksAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
+      hasCoreUserInput: false, pendingUserInput: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
+      linkDragStart: null, linkDragged: false,
+      kittyStack: [], modifyOtherKeys: 0,
+      touch: { timer: null, id: null, active: false, startX: 0, startY: 0, startCell: null },
       osc52: createOsc52State(),
-      queue: [], inputListeners: new Set(), replyListeners: new Set(),
+      queue: [], disposables: [], domListeners: [],
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(),
     };
   }
 
@@ -861,6 +845,7 @@
       },
       onUserInput: (cb) => addListener(state, state.inputListeners, cb),
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),
+      onTitleChange: (cb) => addListener(state, state.titleListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),
@@ -877,8 +862,6 @@
 
   window.CT_TERM = Object.freeze({
     createTermAdapter,
-    MODULE_URL,
-    WASM_URL,
     SCROLLBACK_LINES,
     CHUNK_BYTES,
     HIGH_WATER_BYTES,
@@ -887,7 +870,6 @@
     MAX_COLS,
     MIN_ROWS,
     MAX_ROWS,
-    MAX_WASM_MEMORY_BYTES,
     MAX_OSC52_BYTES,
   });
 })();

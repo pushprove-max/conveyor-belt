@@ -3,7 +3,7 @@
 // lazy unsandboxed iframe lifecycle, persisted open state and width, ?pulse=1 deep link,
 // /me auth check with 401 recovery (never treating non-401/SSE errors as logout),
 // All projects vs This repo scope switch (remount on click only), Split overlay vs dock,
-// phone full-height sheet with Ghostty inert, and conveyor-board-layout-2 theme sync.
+// phone full-height sheet with the terminal inert, and conveyor-board-layout-2 theme sync.
 (() => {
   'use strict';
 

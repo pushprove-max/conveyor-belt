@@ -124,12 +124,15 @@ function makeBridgeWsClass(sockets, wsFactoryLog) {
   };
 }
 
-function makeGhosttyCoreFake(doc, adapters, loadCalls) {
-  const ghostty = { memory: { buffer: new ArrayBuffer(19 * 64 * 1024) } };
-
+function makeXtermCoreFake(doc, adapters) {
   class FakeFitAddon {
     activate() {}
     proposeDimensions() { return { cols: 100, rows: 30 }; }
+    dispose() {}
+  }
+
+  class FakeWebLinksAddon {
+    activate() {}
     dispose() {}
   }
 
@@ -138,6 +141,7 @@ function makeGhosttyCoreFake(doc, adapters, loadCalls) {
       this.opts = opts;
       this.decoder = new TextDecoder('utf-8', { fatal: false });
       this.dataListeners = new Set();
+      this.titleListeners = new Set();
       this.waiters = [];
       this.rec = {
         textarea: null,
@@ -173,6 +177,10 @@ function makeGhosttyCoreFake(doc, adapters, loadCalls) {
       this.dataListeners.add(cb);
       return { dispose: () => this.dataListeners.delete(cb) };
     }
+    onTitleChange(cb) {
+      this.titleListeners.add(cb);
+      return { dispose: () => this.titleListeners.delete(cb) };
+    }
     write(chunk, cb) {
       const text = this.decoder.decode(chunk, { stream: true });
       this.rec.writes.push(text);
@@ -198,11 +206,7 @@ function makeGhosttyCoreFake(doc, adapters, loadCalls) {
     }
   }
 
-  return async () => ({
-    Ghostty: { load: async (wasmUrl) => { loadCalls.push(wasmUrl); return ghostty; } },
-    Terminal: FakeTerminal,
-    FitAddon: FakeFitAddon,
-  });
+  return { Terminal: FakeTerminal, FitAddon: FakeFitAddon, WebLinksAddon: FakeWebLinksAddon };
 }
 
 function waitForCondition(checkFn, label, timeoutMs = 6000) {
@@ -236,7 +240,8 @@ async function bootRealTerminal(origin, width = 1280) {
   const pageResp = await rpc('http', { method: 'GET', url: '/terminal' });
   assert.equal(pageResp.status, 200, 'GET /terminal must return 200 for signed-in user');
   assert.equal(pageResp.headers['content-security-policy'], "frame-ancestors 'self'");
-  assert.match(pageResp.body, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.match(pageResp.body, /script-src 'self';/);
+  assert.doesNotMatch(pageResp.body, /wasm-unsafe-eval/);
 
   const dom = new JSDOM(pageResp.body, { url: `${origin}/terminal`, runScripts: 'outside-only' });
   const w = dom.window;
@@ -245,7 +250,6 @@ async function bootRealTerminal(origin, width = 1280) {
   const sockets = [];
   const wsFactoryLog = [];
   const adapters = [];
-  const loadCalls = [];
   const focusLog = [];
   const eventSources = [];
 
@@ -276,13 +280,13 @@ async function bootRealTerminal(origin, width = 1280) {
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
-  // Load the real parts/ct-term.js adapter and fake only the ghostty-web module core.
+  // Load the real parts/ct-term.js adapter and fake only the xterm.js core constructors.
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
-  const importModule = makeGhosttyCoreFake(w.document, adapters, loadCalls);
+  const fakeCore = makeXtermCoreFake(w.document, adapters);
   w.CT_TERM = Object.freeze({
     ...realCT,
-    createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, importModule }),
+    createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, ...fakeCore }),
   });
   for (const name of ['terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
     w.eval(read(name));
@@ -293,7 +297,7 @@ async function bootRealTerminal(origin, width = 1280) {
     'initial /api/terms load',
   );
   await settle();
-  return { w, doc: w.document, calls, sockets, wsFactoryLog, adapters, loadCalls, focusLog, eventSources, close: () => w.close() };
+  return { w, doc: w.document, calls, sockets, wsFactoryLog, adapters, focusLog, eventSources, close: () => w.close() };
 }
 
 async function openFirstTab(page, sessionId) {
@@ -318,7 +322,7 @@ async function run() {
   const { origin, password, sessionId } = init;
   const page = await bootRealTerminal(origin);
   try {
-    const { doc, calls, sockets, wsFactoryLog, adapters, loadCalls, focusLog, eventSources } = page;
+    const { doc, calls, sockets, wsFactoryLog, adapters, focusLog, eventSources } = page;
 
     if (scenario === 'capability_unlock_and_sessions') {
       // Local mode reuses the Board session directly: no unlock prompt, live tmux session shown immediately.
@@ -336,14 +340,13 @@ async function run() {
       return;
     }
 
-    if (scenario === 'websocket_stream_into_ghostty') {
+    if (scenario === 'websocket_stream_into_xterm') {
       const { ws, adapter } = await openFirstTab(page, sessionId);
       assert.equal(wsFactoryLog.length, 1);
       assert.equal(wsFactoryLog[0].protocols[0], 'conveyor-term-v1');
       assert.match(wsFactoryLog[0].protocols[1], /^conveyor-ticket-[A-Za-z0-9_-]+$/);
       assert.equal(ws.protocol, 'conveyor-term-v1', 'server must echo only conveyor-term-v1, never the ticket');
 
-      assert.deepEqual(loadCalls, ['/vendor/ghostty/ghostty-vt.wasm']);
       // Use a split expression so the PTY input echo never contains the expected token.
       adapter.emitInput('echo "CHAIN_"$(echo "OK_42")\r');
       await adapter.waitForOutput('CHAIN_OK_42');
@@ -447,7 +450,7 @@ async function run() {
       adapter.emitInput('echo "PULSE_SCOPE_"$(echo "OK_88")\r');
       await adapter.waitForOutput('PULSE_SCOPE_OK_88');
 
-      // Closing Pulse unmounts the iframe and restores Ghostty focus.
+      // Closing Pulse unmounts the iframe and restores terminal focus.
       const focusBefore = focusLog.length;
       doc.getElementById('btn-pulse-close').click();
       await settle();

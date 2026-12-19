@@ -61,8 +61,8 @@ function resizeWindow(w, width) {
 }
 
 // Bug it catches (#3718, D1): Pulse mounted an iframe or hit /me while closed, sandboxed the iframe, opened a
-// duplicate parent /events EventSource, failed to remove the iframe on close, or lost Ghostty focus on close.
-test('Pulse starts closed without an iframe, toggles via /me to mount unsandboxed /pulse, and close removes it and restores Ghostty focus', async () => {
+// duplicate parent /events EventSource, failed to remove the iframe on close, or lost terminal focus on close.
+test('Pulse starts closed without an iframe, toggles via /me to mount unsandboxed /pulse, and close removes it and restores terminal focus', async () => {
   const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
   const page = await bootPulsePage({ width: 1280, sessions });
   try {
@@ -76,7 +76,7 @@ test('Pulse starts closed without an iframe, toggles via /me to mount unsandboxe
     assert.equal(calls.filter((c) => c.url === '/me').length, 0);
     assert.equal(eventSources.length, 0);
 
-    // Activate a terminal session so Ghostty focus restoration can be verified.
+    // Activate a terminal session so terminal focus restoration can be verified.
     doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
     await settle();
     await settle();
@@ -97,7 +97,7 @@ test('Pulse starts closed without an iframe, toggles via /me to mount unsandboxe
     assert.equal(iframe.getAttribute('title'), 'Conveyor Pulse');
     assert.equal(iframe.hasAttribute('sandbox'), false);
 
-    // Close button removes iframe, hides dock, persists open:false, and restores Ghostty focus.
+    // Close button removes iframe, hides dock, persists open:false, and restores terminal focus.
     doc.getElementById('btn-pulse-close').click();
     await settle();
     assert.equal(btnPulse.getAttribute('aria-expanded'), 'false');
@@ -332,8 +332,8 @@ test('scope switches between /pulse and /pulse?project=<encoded repo> on click o
 });
 
 // Bug it catches (#3718, D2): resize separator failed to clamp to [280, min(560, 45vw)], failed to persist width,
-// or failed to refit Ghostty during drag, keyboard resize, and ResizeObserver callbacks.
-test('resize separator clamps width via pointer drag and keyboard, persists width, and refits Ghostty', async () => {
+// or failed to refit the terminal during drag, keyboard resize, and ResizeObserver callbacks.
+test('resize separator clamps width via pointer drag and keyboard, persists width, and refits the terminal', async () => {
   const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
   const page = await bootPulsePage({ width: 1400, sessions });
   try {
@@ -374,7 +374,7 @@ test('resize separator clamps width via pointer drag and keyboard, persists widt
     resizer.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
     assert.equal(pane.style.width, '450px');
 
-    // ResizeObserver watching pane-host also refits Ghostty.
+    // ResizeObserver watching pane-host also refits the terminal.
     const paneHost = doc.getElementById('pane-host');
     const obs = observers.find((o) => o.targets.includes(paneHost));
     assert.ok(obs, 'expected ResizeObserver on #pane-host');
@@ -458,9 +458,9 @@ test('Split uses pulse-overlay when remaining width < 1100px and docks at >= 110
   }
 });
 
-// Bug it catches (#3718, D3): phone Pulse sheet left Ghostty interactive, dropped WS/backpressure while open,
+// Bug it catches (#3718, D3): phone Pulse sheet left the terminal interactive, dropped WS/backpressure while open,
 // or let closing a modal clear inert from #panes while the sheet remained open.
-test('phone viewport renders Pulse sheet with Ghostty inert while WS writes and acks stay live', async () => {
+test('phone viewport renders Pulse sheet with terminal inert while WS writes and acks stay live', async () => {
   const sessions = [{ id: 's-p', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
   const page = await bootPulsePage({ width: 390, sessions });
   try {
@@ -595,11 +595,13 @@ test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste 
 });
 
 // CSP/stylesheet check: jsdom enforces neither <meta> CSP nor CSS layout rules, so check text directly.
-// Bug it catches (#3718): terminal.html omitted frame-src 'self' or dropped wasm-unsafe-eval, or terminal.css
-// missed pulse-overlay, pulse-sheet, or data-theme rules.
-test('terminal.html CSP allows same-origin frames with wasm-unsafe-eval and terminal.css defines dock/theme rules', () => {
+// Bug it catches (#3718, #3754): terminal.html omitted frame-src 'self', re-added wasm-unsafe-eval, or dropped
+// style-src 'unsafe-inline' for xterm.js, or terminal.css missed pulse-overlay, pulse-sheet, or data-theme rules.
+test('terminal.html CSP allows same-origin frames without wasm-unsafe-eval and terminal.css defines dock/theme rules', () => {
   const html = read('terminal.html');
-  assert.match(html, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.match(html, /script-src 'self';/);
+  assert.doesNotMatch(html, /wasm-unsafe-eval/);
+  assert.match(html, /style-src 'self' 'unsafe-inline'/);
   assert.match(html, /frame-src 'self'/);
 
   const sheet = read('terminal.css');

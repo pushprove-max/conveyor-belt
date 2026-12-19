@@ -297,10 +297,10 @@ class TerminalChainTests(unittest.TestCase):
         # Real TLS/tmux: a direct unit test cannot verify pp_term cookie issuance, live tmux listing, and /terminal DOM together.
         self._run_chain('capability_unlock_and_sessions', unlock=False)
 
-    def test_chain_websocket_stream_into_ghostty(self):
-        # Bug: subprotocol ticket handoff, wsproto PTY bridge, or ct-term.js write queue dropping tmux bytes before Ghostty.
+    def test_chain_websocket_stream_into_xterm(self):
+        # Bug: subprotocol ticket handoff, wsproto PTY bridge, or ct-term.js write queue dropping tmux bytes before xterm.js.
         # Real TLS/tmux: a direct check cannot show real wsproto upgrade headers, tmux PTY output, and ct-term.js framing together.
-        self._run_chain('websocket_stream_into_ghostty')
+        self._run_chain('websocket_stream_into_xterm')
 
     def test_chain_history_snapshot_and_alternate_on(self):
         # Bug: GET /api/terms/<id>/history dropping plain-text scrollback or failing to surface alternate_on notice in UI.

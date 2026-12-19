@@ -1809,11 +1809,12 @@ The build-host shell target (`shell-host`) connects with non-multiplexed SSH (`s
 `~/.ssh/config`. Polling errors and multiplexed socket resets leave active terminal sessions running. The remote build
 host must run its own `conveyor-term` service.
 
-### Ghostty WASM isolation
+### xterm.js isolation
 
-`ghostty-web` 0.4.0 and `ghostty-vt.wasm` are vendored under `.claude/dashboard/vendor/ghostty/` and loaded only on
-`/terminal`. The Board keeps `'wasm-unsafe-eval'` isolated to `/terminal`'s Content-Security-Policy and sends
-`frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it. Ordinary Board pages do not allow WebAssembly eval.
+`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `@xterm/addon-web-links` 0.12.0 are vendored under
+`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page keeps `script-src 'self'` with no
+`'wasm-unsafe-eval'`, allows `'unsafe-inline'` in `style-src` on `/terminal` only for xterm.js styles, and sends
+`frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it.
 
 ## Cores kept for you
 
