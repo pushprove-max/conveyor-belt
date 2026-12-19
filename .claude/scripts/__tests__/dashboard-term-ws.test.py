@@ -538,8 +538,15 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
 
         self.assertEqual((len(d2k['lines']), len(ddef['lines']), d2k['alternateOn']), (2000, 2000, False))
         self.assertTrue('HL_2099' in d2k['lines'] and 'HL_0001' not in d2k['lines'])
-        self.assertEqual((len(d10k['lines']), d10k['alternateOn']), (d10k['historySize'], False))
-        self.assertTrue(len(d10k['lines']) > 2000 and 'HL_0001' in d10k['lines'] and 'HL_2099' in d10k['lines'])
+        # capture-pane -J joins wrapped prompt/command rows, so logical lines can be fewer than #{history_size}.
+        self.assertFalse(d10k['alternateOn'])
+        self.assertLessEqual(len(d10k['lines']), d10k['historySize'])
+        self.assertGreater(len(d10k['lines']), 2000)
+        self.assertIn('HL_0000', d10k['lines'])
+        self.assertIn('HL_2099', d10k['lines'])
+        idx_0 = d10k['lines'].index('HL_0000')
+        idx_2099 = d10k['lines'].index('HL_2099')
+        self.assertEqual(d10k['lines'][idx_0:idx_2099 + 1], [f'HL_{i:04d}' for i in range(2100)])
         self.assertFalse(any('\x1b[' in ln for ln in d2k['lines'] + d10k['lines']))
 
         subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'send-keys', '-t', f'={sid}:',
