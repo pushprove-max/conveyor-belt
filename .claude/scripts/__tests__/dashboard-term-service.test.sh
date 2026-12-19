@@ -52,7 +52,7 @@ check_lacks() {
 }
 
 # Case 1 (D1, D3): Linux systemd unit generation & install.
-# Bug it catches: conveyor-term systemd unit inheriting Board's 256M MemoryMax cap, bypassing term_run's
+# Bug it catches: conveyor-term systemd unit inheriting Board's 512M MemoryMax cap, bypassing term_run's
 # active-socket guard in ExecStart, dropping UTF-8 locale/SHELL env vars, allowing CR/LF injection,
 # deleting the active socket dir on clean exit, or restarting an active unit on reinstall.
 case_systemd_unit_and_install() {
@@ -656,7 +656,7 @@ case_term_ensure_server() {
 
 # Case 8 (D1, D3): Linux ensure starts conveyor-term outside dashboard.service (via unit or systemd-run --user --scope).
 # Bug it catches: term_ensure_server spawning tmux directly inside dashboard.service where restart kills all shells and
-# MemoryMax=256M caps terminals, ignoring an installed conveyor-term.service, or silently falling back inside the unit.
+# MemoryMax=512M caps terminals, ignoring an installed conveyor-term.service, or silently falling back inside the unit.
 case_term_ensure_server_systemd() {
   local d=$T/ensure-sd err='' rc=0 sd_log sc_log
   make_systemd_ensure_stubs "$d"

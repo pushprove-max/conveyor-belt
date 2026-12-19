@@ -75,14 +75,16 @@ scrub_install() {
 # before anything changes: the page's files are the ones the Control Tower v2 page keeps after it takes index.html's place.
 install() {
   local script=$BOARD/scripts/$NAME.sh f
-  for f in "$script" "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js"; do
+  for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
+    "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
+    "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
   done
   bash -n "$script" || { echo "dashboard: $script does not parse" >&2; return 1; }
   mkdir -p "$OUT" || return 1
   copy_view || return 1
   # The server needs the Board's own packages; without them the restarted job would serve nothing.
-  "$BOARD_PY" -c 'import pyotp, segno, cryptography' 2>/dev/null \
+  "$BOARD_PY" -c 'import pyotp, segno, cryptography, wsproto, h11' 2>/dev/null \
     || { echo "dashboard: the Board's Python ($BOARD_PY) or its packages are missing: run /conveyor-belt:setup (conveyor.sh doctor names what is missing)" >&2; return 1; }
   # The page is served over HTTPS only; this makes the self-signed certificate once and keeps it after that.
   "$BOARD_PY" "${script%/*}/dashboard_server.py" make-cert >/dev/null || { echo "dashboard: could not make the HTTPS certificate" >&2; return 1; }
@@ -93,7 +95,9 @@ install() {
   scrub_install || return 1
   # Every override set at install time goes into the job; with only PATH and HOME it reads the default folders.
   local k mac="" sysd=""
-  for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES CONVEYOR_SCRATCH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME; do
+  for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES \
+    CONVEYOR_SCRATCH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME \
+    CONVEYOR_TERM_SOCKET_DIR CONVEYOR_TERM_SOCKET CONVEYOR_TERM_TMUX_BIN; do
     [ -n "${!k:-}" ] || continue
     mac+="<key>$k</key><string>$(xml "${!k}")</string>"; sysd+="Environment=\"$k=${!k}\""$'\n'
   done
@@ -130,7 +134,7 @@ Environment="PATH=$PATH"
 Environment="HOME=$HOME"
 ${sysd}Restart=always
 RestartSec=10
-MemoryMax=256M
+MemoryMax=512M
 
 [Install]
 WantedBy=default.target
