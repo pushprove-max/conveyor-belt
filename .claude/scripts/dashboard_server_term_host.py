@@ -46,10 +46,14 @@ TERM_SSH_ISOLATED_OPTS = (
 )
 
 # Read-only POSIX script run over non-interactive isolated SSH to locate and verify the remote conveyor-term socket
-# using the same ownership, non-symlink, and 0700 directory rules as dashboard_term_service.sh.
+# using the same macOS 103-byte sun_path fallback, ownership, non-symlink, and 0700 rules as dashboard_term_service.sh.
 _TERM_REMOTE_SOCK_PROBE_SCRIPT = (
     'if [ -n "${CONVEYOR_TERM_SOCKET:-}" ]; then s=$CONVEYOR_TERM_SOCKET; '
-    'elif [ "$(uname -s)" = Darwin ]; then s=$HOME/Library/Caches/conveyor-term/tmux.sock; '
+    'elif [ "$(uname -s)" = Darwin ]; then '
+    'h=${HOME:-}; while [ "$h" != "${h%/}" ]; do h=${h%/}; done; '
+    's=$h/Library/Caches/conveyor-term/tmux.sock; '
+    'n=$(( $(LC_ALL=C printf "%s" "$s" | wc -c) )); '
+    'if [ "$n" -gt 103 ]; then s=/tmp/ct-$(id -u)/tmux.sock; fi; '
     'elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then s=$XDG_RUNTIME_DIR/conveyor-term/tmux.sock; '
     'else s=/run/user/$(id -u)/conveyor-term/tmux.sock; fi; '
     'd=${s%/*}; '

@@ -576,6 +576,46 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             self.assertIn(new_sock, run_ssh.call_args.args[0][-1])
             self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
 
+    def test_remote_socket_probe_macos_long_home_fallback(self):
+        # Bug (#3761, E2): remote socket probe omitted the macOS >= 104-byte sun_path fallback to /tmp/ct-<uid>.
+        stub_bin = self._short_dir('drp.')
+        fake_uid = 998000 + (os.getpid() % 900)
+        fb_dir = f'/tmp/ct-{fake_uid}'
+        self.assertFalse(os.path.lexists(fb_dir), f'fallback test path already exists: {fb_dir}')
+        os.makedirs(fb_dir, mode=0o700)
+        self.addCleanup(shutil.rmtree, fb_dir, True)
+        sock_path = os.path.join(fb_dir, 'tmux.sock')
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            srv.bind(sock_path)
+            dh.write(os.path.join(stub_bin, 'uname'), '#!/bin/sh\nprintf "Darwin\\n"\n', mode=0o755)
+            dh.write(os.path.join(stub_bin, 'id'), f'#!/bin/sh\nprintf "{fake_uid}\\n"\n', mode=0o755)
+            base_env = {k: v for k, v in os.environ.items() if k not in ('CONVEYOR_TERM_SOCKET', 'XDG_RUNTIME_DIR')}
+            base_env['PATH'] = f"{stub_bin}:{base_env.get('PATH', '')}"
+
+            def run_probe(home):
+                env = dict(base_env, HOME=home)
+                return subprocess.run(['sh', '-c', ds._TERM_REMOTE_SOCK_PROBE_SCRIPT],
+                                      env=env, capture_output=True, text=True, check=False)
+
+            # 64-byte HOME (and trailing slash) -> 103 bytes, stays at default path (fails missing default dir).
+            home64 = '/' + 'a' * 63
+            for h in (home64, home64 + '/'):
+                res = run_probe(h)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(f'{home64}/Library/Caches/conveyor-term', res.stderr)
+                self.assertNotIn(fb_dir, res.stderr)
+
+            # 65-byte HOME and multibyte UTF-8 HOME (>= 104 bytes) -> /tmp/ct-<uid>/tmux.sock.
+            home65 = '/' + 'a' * 64
+            home_utf8 = '/' + 'a' * 61 + 'éé'
+            for h in (home65, home_utf8):
+                res = run_probe(h)
+                self.assertEqual(res.returncode, 0, f'probe failed for {h!r}: {res.stderr!r}')
+                self.assertEqual(res.stdout.strip(), sock_path)
+        finally:
+            srv.close()
+
     def test_remote_missing_tmux_command_not_found(self):
         # Bug (#3756): _TERM_TMUX_ABSENT matched 'tmux not found' (local wrapper) but missed remote shell
         # 'command not found', turning missing remote tmux into 502 tmux-failed instead of 503 service-unavailable.

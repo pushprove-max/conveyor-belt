@@ -1797,7 +1797,8 @@ sessions survive Board restarts.
   when installed or a transient `systemd-run --user --scope` unit outside `dashboard.service`); use `install` for boot
   persistence.
 - The socket lives in a private `0700` directory owned by your user: `$XDG_RUNTIME_DIR/conveyor-term/tmux.sock` on
-  Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS.
+  Linux, or `~/Library/Caches/conveyor-term/tmux.sock` on macOS. On macOS, when that default path is 104 bytes or
+  longer, Conveyor falls back to `/tmp/ct-<uid>/tmux.sock`.
 - The service requires `tmux` 3.2 or newer (with `-D` and `-N` support) and `wsproto` and `h11` in the Board's
   virtualenv.
 - The generated tmux config keeps the default prefix (`C-b`), shows the status bar (`status on`), and turns on

@@ -10,10 +10,15 @@ SCRIPT=$HERE/../dashboard_term_service.sh
 . "$HERE/../../../conveyor/tests/wait.sh"
 # shellcheck source=.claude/scripts/dashboard_term_service.sh
 . "$SCRIPT"
+# shellcheck source=.claude/scripts/__tests__/dashboard-term-service.helpers.sh
+. "$HERE/dashboard-term-service.helpers.sh"
+# shellcheck source=.claude/scripts/__tests__/dashboard-term-service.guards.sh
+. "$HERE/dashboard-term-service.guards.sh"
 
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/cts.XXXXXX)" && pwd -P)
 REAL_TMUX_PID=''
 ENSURE_TMUX_SOCK=''
+FAKE_CT_DIRS=()
 cleanup() {
   if [ -n "$ENSURE_TMUX_SOCK" ]; then
     env -u TMUX tmux -N -S "$ENSURE_TMUX_SOCK" kill-server >/dev/null 2>&1 || true
@@ -22,6 +27,10 @@ cleanup() {
     kill -TERM "$REAL_TMUX_PID" 2>/dev/null || true
     wait "$REAL_TMUX_PID" 2>/dev/null || true
   fi
+  local p
+  for p in "${FAKE_CT_DIRS[@]+"${FAKE_CT_DIRS[@]}"}"; do
+    rm -rf "$p"
+  done
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -40,68 +49,6 @@ check_has() {
 check_lacks() {
   checks=$((checks + 1))
   ! grep -qE -- "$2" <<<"$1" || fail "$3: unexpected match '$2'"
-}
-
-# Helper: writes a stub tmux binary supporting -N, -V, and configurable option-probe/no-start behaviour.
-make_tmux_stub() {
-  local dest=$1 mode=${2:-ok} log=${3:-}
-  cat > "$dest" <<EOF
-#!/usr/bin/env bash
-if [ -n "$log" ]; then
-  { printf 'TMUX=%s\n' "\${TMUX-<unset>}"; printf '%s\n' "\$@"; } > "$log"
-fi
-if [ "\${1:-}" = -V ]; then
-  case "$mode" in
-    tmux32) printf 'tmux 3.2a\n' ;;
-    *) printf 'tmux 3.6\n' ;;
-  esac
-  exit 0
-fi
-case "$mode" in
-  no-n)
-    printf 'tmux: unknown option -- N\nusage: tmux [-2CDlVv]\n' >&2
-    exit 1 ;;
-  bad-n)
-    printf 'unexpected launcher error\n' >&2
-    exit 1 ;;
-  no-ws)
-    for a in "\$@"; do
-      if [ "\$a" = "window-size" ]; then
-        printf 'unknown option: window-size\n' >&2
-        exit 1
-      fi
-    done ;;
-  tmux32)
-    for a in "\$@"; do
-      if [ "\$a" = "allow-passthrough" ]; then
-        printf 'invalid option: allow-passthrough\n' >&2
-        exit 1
-      fi
-    done ;;
-  no-extkeys)
-    for a in "\$@"; do
-      if [ "\$a" = "extended-keys" ]; then
-        printf 'invalid option: extended-keys\n' >&2
-        exit 1
-      fi
-    done ;;
-esac
-if [ "\${1:-}" = -N ] && [ "\${2:-}" = -S ] && [ "\${3:-}" = /dev/null/conveyor-term-probe ]; then
-  printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2
-  exit 1
-fi
-exit 0
-EOF
-  chmod +x "$dest"
-}
-
-make_infocmp_stub() {
-  local dest=$1 rc=$2
-  cat > "$dest" <<EOF
-#!/usr/bin/env bash
-exit $rc
-EOF
-  chmod +x "$dest"
 }
 
 # Case 1 (D1, D3): Linux systemd unit generation & install.
@@ -170,8 +117,23 @@ EOF
   check_has "$custom_unit" "Environment=\"CONVEYOR_TERM_SOCKET_DIR=$d/custom-sock\"" "systemd forwards stripped CONVEYOR_TERM_SOCKET_DIR"
 
   local st
+  st=$(term_stat_uid_mode "$unit_file") || st=''
+  check_eq "${st##* }" "600" "systemd unit file mode is 0600 (umask 077)"
   st=$(term_stat_uid_mode "$d/run/conveyor-term") || st=''
   check_eq "${st##* }" "700" "linux socket dir mode is 0700"
+
+  # Custom socket paths must omit RuntimeDirectory / RuntimeDirectoryMode.
+  local custom_sock_unit custom_dir_unit
+  custom_sock_unit=$(CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_SOCKET="$d/custom/t.sock" CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash "$SCRIPT" render-unit)
+  check_lacks "$custom_sock_unit" 'RuntimeDirectory' "systemd omits RuntimeDirectory for CONVEYOR_TERM_SOCKET"
+  check_has "$custom_sock_unit" "Environment=\"CONVEYOR_TERM_SOCKET=$d/custom/t.sock\"" "systemd forwards custom CONVEYOR_TERM_SOCKET"
+  custom_dir_unit=$(CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_SOCKET_DIR="$d/customdir" CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash "$SCRIPT" render-unit)
+  check_lacks "$custom_dir_unit" 'RuntimeDirectory' "systemd omits RuntimeDirectory for CONVEYOR_TERM_SOCKET_DIR"
+  check_has "$custom_dir_unit" "Environment=\"CONVEYOR_TERM_SOCKET_DIR=$d/customdir\"" "systemd forwards custom CONVEYOR_TERM_SOCKET_DIR"
 
   local sc_log
   sc_log=$(<"$d/systemctl.log")
@@ -250,18 +212,21 @@ EOF
   check_has "$err" 'refusing LC_CTYPE containing newline' "launchd LC_CTYPE CR error"
 
   local st lc_log
+  st=$(term_stat_uid_mode "$plist") || st=''
+  check_eq "${st##* }" "600" "launchd plist mode is 0600 (umask 077)"
   st=$(term_stat_uid_mode "$d/home&mac/Library/Caches/conveyor-term") || st=''
   check_eq "${st##* }" "700" "macos socket dir tightened and verified to 0700"
 
   lc_log=$(<"$d/launchctl.log")
   check_has "$lc_log" 'bootstrap ' "macos install bootstraps unloaded agent"
 
-  # Reinstall while already loaded must NOT bootout or re-bootstrap (preserves live shells).
+  # Reinstall with unchanged plist while already loaded must NOT bootout or re-bootstrap (preserves live shells).
   : > "$d/loaded"
   : > "$d/launchctl.log"
   env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
     CONVEYOR_HOST_OS=Darwin HOME="$d/home&mac" XDG_CONFIG_HOME="$d/config" \
     CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LC_ALL=C.UTF-8 SHELL=/bin/zsh \
     bash "$SCRIPT" install || { fail "macos reinstall while loaded failed"; return; }
   lc_log=$(<"$d/launchctl.log")
   check_lacks "$lc_log" 'bootout|bootstrap' "macos reinstall must not bootout/bootstrap loaded agent"
@@ -689,64 +654,6 @@ case_term_ensure_server() {
   [ ! -e "$d/target/tmux.sock" ] || fail "ensure created socket inside symlink target"
 }
 
-# Helper: writes stub tmux, infocmp, systemctl, and systemd-run binaries for case_term_ensure_server_systemd.
-make_systemd_ensure_stubs() {
-  local d=$1
-  mkdir -p "$d/home" "$d/config/systemd/user" "$d/run" "$d/bin"
-  make_infocmp_stub "$d/bin/infocmp" 0
-
-  # Stub tmux binds the Unix socket on real start-server calls (ignoring window-size probe calls using /dev/null).
-  cat > "$d/bin/tmux" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = -N ] && [ "\${2:-}" = -S ] && [ "\${3:-}" = /dev/null/conveyor-term-probe ]; then
-  printf 'error connecting to /dev/null/conveyor-term-probe (Not a directory)\n' >&2
-  exit 1
-fi
-sock=''
-args=("\$@")
-for ((i = 0; i < \${#args[@]}; i++)); do
-  if [ "\${args[i]}" = -S ] && [ \$((i + 1)) -lt \${#args[@]} ]; then
-    sock=\${args[i + 1]}
-  fi
-done
-case " \$* " in
-  *" -f /dev/null "*) exit 0 ;;
-  *" start-server "*)
-    printf '%s\n' "\$*" >> "$d/tmux-start.log"
-    python3 -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "\$sock"
-    exit 0 ;;
-  *" display-message "*)
-    [ -S "\$sock" ] && { printf '4242\n'; exit 0; } || exit 1 ;;
-esac
-exit 0
-EOF
-  chmod +x "$d/bin/tmux"
-
-  cat > "$d/bin/systemctl" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$d/systemctl.log"
-if [ "\${2:-}" = start ] && [ "\${3:-}" = conveyor-term.service ]; then
-  mkdir -p -m 700 "$d/run/conveyor-term"
-  python3 -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "$d/run/conveyor-term/tmux.sock"
-  exit 0
-fi
-exit 0
-EOF
-  chmod +x "$d/bin/systemctl"
-
-  cat > "$d/bin/systemd-run" <<EOF
-#!/usr/bin/env bash
-printf 'TMUX=%s\nLANG=%s\nLC_CTYPE=%s\nLC_ALL=%s\nSHELL=%s\n%s\n' "\${TMUX-<unset>}" "\${LANG-<unset>}" "\${LC_CTYPE-<unset>}" "\${LC_ALL-<unset>}" "\${SHELL-<unset>}" "\$*" >> "$d/systemd-run.log"
-[ -e "$d/sdrun-fail" ] && { echo "Failed to connect to bus" >&2; exit 1; }
-while [ "\$#" -gt 0 ]; do
-  if [ "\$1" = "--" ]; then shift; exec "\$@"; fi
-  shift
-done
-exit 2
-EOF
-  chmod +x "$d/bin/systemd-run"
-}
-
 # Case 8 (D1, D3): Linux ensure starts conveyor-term outside dashboard.service (via unit or systemd-run --user --scope).
 # Bug it catches: term_ensure_server spawning tmux directly inside dashboard.service where restart kills all shells and
 # MemoryMax=256M caps terminals, ignoring an installed conveyor-term.service, or silently falling back inside the unit.
@@ -823,6 +730,10 @@ case_term_tmux_args_and_absent
 case_real_tmux_lifecycle
 case_term_ensure_server
 case_term_ensure_server_systemd
+case_macos_long_home_and_socket_limit
+case_launchd_env_reload_and_headless
+case_probe_cleanup_trap
+case_service_lock
 
 [ "$fails" -eq 0 ] || exit 1
 # Emit `ok <case>` so testfails() pairs passes with `FAIL [dashboard-term-service]:` in bug-proof checks.

@@ -10,6 +10,8 @@ TERM_SYSTEMD_UNIT=conveyor-term.service
 TERM_LAUNCHD_LABEL=com.conveyor.term
 # Optional environment variables forwarded into generated systemd and launchd units.
 TERM_FORWARD_ENV=(XDG_CONFIG_HOME TERMINFO TERMINFO_DIRS LANG LC_CTYPE LC_ALL SHELL)
+# macOS sockaddr_un.sun_path is 104 bytes including the trailing NUL terminator.
+TERM_SOCKET_MAX_BYTES=103
 
 # CONVEYOR_HOST_OS drives either OS branch in tests (twin of host_os in dashboard.sh: a change to one is made to both).
 term_host_os() { printf '%s' "${CONVEYOR_HOST_OS:-$(uname -s)}"; }
@@ -86,9 +88,48 @@ term_strip_slashes() {
   printf '%s' "$p"
 }
 
+# term_byte_len <str> -- prints byte length under LC_ALL=C (for Unix sun_path limits).
+term_byte_len() {
+  local LC_ALL=C
+  printf '%s' "${#1}"
+}
+
+# term_verify_socket_len <socket-path> -- rejects Unix socket paths >= 104 bytes (macOS sun_path limit).
+term_verify_socket_len() {
+  local sock=${1:-} len
+  len=$(term_byte_len "$sock")
+  if [ "$len" -gt "$TERM_SOCKET_MAX_BYTES" ]; then
+    echo "conveyor-term: socket path is $len bytes (max $TERM_SOCKET_MAX_BYTES for Unix sun_path): $sock; set a shorter CONVEYOR_TERM_SOCKET/CONVEYOR_TERM_SOCKET_DIR or unset it" >&2
+    return 1
+  fi
+  return 0
+}
+
+# term_check_fallback_dir <dir> -- refuses symlinks, non-dirs, or wrong-owner fallback socket directories.
+term_check_fallback_dir() {
+  local dir=${1:-} st uid me
+  if [ -L "$dir" ]; then
+    echo "conveyor-term: refusing symlink fallback socket directory: $dir" >&2
+    return 1
+  fi
+  if [ -e "$dir" ]; then
+    if [ ! -d "$dir" ]; then
+      echo "conveyor-term: fallback socket directory path exists and is not a directory: $dir" >&2
+      return 1
+    fi
+    st=$(term_stat_uid_mode "$dir") || { echo "conveyor-term: cannot stat fallback socket directory: $dir" >&2; return 1; }
+    uid=${st%% *}; me=$(id -u)
+    if [ ! -O "$dir" ] || [ "$uid" != "$me" ]; then
+      echo "conveyor-term: refusing fallback socket directory not owned by uid $me: $dir (owner uid $uid)" >&2
+      return 1
+    fi
+  fi
+  return 0
+}
+
 # term_socket_dir -- resolves the per-user private socket directory for conveyor-term.
 term_socket_dir() {
-  local dir=''
+  local dir='' uid
   if [ -n "${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then
     dir=$(term_strip_slashes "$CONVEYOR_TERM_SOCKET_DIR")
   elif [ -n "${CONVEYOR_TERM_SOCKET:-}" ]; then
@@ -97,13 +138,17 @@ term_socket_dir() {
   elif [ "$(term_host_os)" = Darwin ]; then
     term_verify_path_safe "${HOME:-}" || return 1
     dir=$(term_strip_slashes "$HOME")/Library/Caches/$TERM_SERVICE_NAME
+    if [ "$(term_byte_len "$dir/tmux.sock")" -gt "$TERM_SOCKET_MAX_BYTES" ]; then
+      uid=$(id -u)
+      dir=/tmp/ct-$uid
+      term_check_fallback_dir "$dir" || return 1
+    fi
   elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then
     term_verify_path_safe "$XDG_RUNTIME_DIR" || return 1
     dir=$(term_strip_slashes "$XDG_RUNTIME_DIR")/$TERM_SERVICE_NAME
   elif [ -n "${RUNTIME_DIRECTORY:-}" ]; then
     dir=$(term_strip_slashes "${RUNTIME_DIRECTORY%%:*}")
   else
-    local uid
     uid=$(id -u)
     if [ -d "/run/user/$uid" ]; then
       dir=/run/user/$uid/$TERM_SERVICE_NAME
@@ -123,11 +168,14 @@ term_socket_path() {
     term_verify_path_safe "$sock" || return 1
     case $sock in */) echo "conveyor-term: socket path must name a file: $sock" >&2; return 1 ;; esac
     term_verify_path_safe "$(term_strip_slashes "${sock%/*}")" || return 1
+    term_verify_socket_len "$sock" || return 1
     printf '%s\n' "$sock"
     return 0
   fi
   dir=$(term_socket_dir) || return 1
-  printf '%s/tmux.sock\n' "$dir"
+  sock=$dir/tmux.sock
+  term_verify_socket_len "$sock" || return 1
+  printf '%s\n' "$sock"
 }
 
 # term_config_path -- resolves the managed tmux config path (persists across reboots).
@@ -282,17 +330,108 @@ term_tmux_version_at_least() {
   (( 10#$got_maj > 10#$req_maj || (10#$got_maj == 10#$req_maj && 10#$got_min >= 10#$req_min) ))
 }
 
+# term_lock_acquire <dir> -- portable mkdir-based lock ($dir/.lock) with stale-PID recovery (bounded wait).
+term_lock_acquire() {
+  local dir=${1:-} lock pid_file holder tries=0 me=$BASHPID
+  term_verify_path_safe "$dir" || return 1
+  lock=$dir/.lock
+  pid_file=$lock/pid
+  if [ -L "$lock" ]; then
+    echo "conveyor-term: refusing symlink lock path: $lock" >&2
+    return 1
+  fi
+  while [ "$tries" -lt 100 ]; do
+    if mkdir -- "$lock" 2>/dev/null; then
+      printf '%s\n' "$me" > "$pid_file" || { rmdir -- "$lock" 2>/dev/null || true; return 1; }
+      return 0
+    fi
+    if [ -L "$lock" ]; then
+      echo "conveyor-term: refusing symlink lock path: $lock" >&2
+      return 1
+    fi
+    holder=''
+    if [ -f "$pid_file" ] && [ ! -L "$pid_file" ]; then
+      IFS= read -r holder < "$pid_file" 2>/dev/null || holder=''
+    fi
+    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+      rm -f -- "$pid_file"
+      rmdir -- "$lock" 2>/dev/null || true
+      tries=$((tries + 1))
+      continue
+    fi
+    if [[ ! $holder =~ ^[0-9]+$ ]] && [ "$tries" -ge 10 ] && [ -d "$lock" ]; then
+      rm -f -- "$pid_file"
+      rmdir -- "$lock" 2>/dev/null || true
+      tries=$((tries + 1))
+      continue
+    fi
+    tries=$((tries + 1))
+    sleep 0.05
+  done
+  echo "conveyor-term: timed out waiting for lock $lock${holder:+ (held by pid $holder)}" >&2
+  return 1
+}
+
+# term_lock_release <dir> -- releases $dir/.lock if held by the current shell process.
+term_lock_release() {
+  local dir=${1:-} lock pid_file holder me=$BASHPID
+  [ -n "$dir" ] || return 0
+  lock=$dir/.lock
+  pid_file=$lock/pid
+  if [ -L "$lock" ] || [ ! -d "$lock" ]; then return 0; fi
+  holder=''
+  if [ -f "$pid_file" ] && [ ! -L "$pid_file" ]; then
+    IFS= read -r holder < "$pid_file" 2>/dev/null || holder=''
+  fi
+  if [ "$holder" = "$me" ]; then
+    rm -f -- "$pid_file"
+    rmdir -- "$lock" 2>/dev/null || true
+  fi
+}
+
+# _term_probe_cleanup -- kills any active probe command/tmux server and removes the temporary probe directory.
+_term_probe_cleanup() {
+  if [ -n "${_TERM_PROBE_PID:-}" ]; then
+    kill -TERM "$_TERM_PROBE_PID" 2>/dev/null || true
+    wait "$_TERM_PROBE_PID" 2>/dev/null || true
+    _TERM_PROBE_PID=''
+  fi
+  if [ -n "${_TERM_PROBE_DIR:-}" ]; then
+    if [ -n "${_TERM_PROBE_BIN:-}" ] && [ -n "${_TERM_PROBE_SOCK:-}" ]; then
+      LC_ALL=C env -u TMUX "$_TERM_PROBE_BIN" -N -S "$_TERM_PROBE_SOCK" kill-server >/dev/null 2>&1 || true
+    fi
+    rm -rf "$_TERM_PROBE_DIR"
+    _TERM_PROBE_DIR='' _TERM_PROBE_SOCK='' _TERM_PROBE_BIN=''
+  fi
+}
+
 # term_probe_option <tmux_bin> <scope> <option> <value> -- returns 0 iff tmux accepts the set-option directive.
 term_probe_option() {
   local bin=${1:-} scope=${2:-} opt=${3:-} val=${4:-} base probe_dir sock rc=0
+  local prev_exit prev_int prev_term
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   base=$(term_strip_slashes "${TMPDIR:-/tmp}")
-  if [ -z "$base" ] || [ ! -d "$base" ] || [ "${#base}" -gt 85 ]; then base=/tmp; fi
+  if [ -z "$base" ] || [ ! -d "$base" ] || [ "$(term_byte_len "$base")" -gt 85 ]; then base=/tmp; fi
   probe_dir=$(umask 077 && mktemp -d "$base/ct-p.XXXXXX") || return 1
   sock=$probe_dir/s
-  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f /dev/null start-server \; set-option "$scope" "$opt" "$val" >/dev/null 2>&1 || rc=$?
-  LC_ALL=C env -u TMUX "$bin" -N -S "$sock" kill-server >/dev/null 2>&1 || true
-  rm -rf "$probe_dir"
+  _TERM_PROBE_DIR=$probe_dir
+  _TERM_PROBE_SOCK=$sock
+  _TERM_PROBE_BIN=$bin
+  _TERM_PROBE_PID=''
+  prev_exit=$(trap -p EXIT)
+  prev_int=$(trap -p INT)
+  prev_term=$(trap -p TERM)
+  trap '_term_probe_cleanup' EXIT
+  trap '_term_probe_cleanup; exit 130' INT
+  trap '_term_probe_cleanup; exit 143' TERM
+  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f /dev/null start-server \; set-option "$scope" "$opt" "$val" >/dev/null 2>&1 &
+  _TERM_PROBE_PID=$!
+  wait "$_TERM_PROBE_PID" 2>/dev/null || rc=$?
+  _TERM_PROBE_PID=''
+  _term_probe_cleanup
+  if [ -n "$prev_exit" ]; then eval "$prev_exit"; else trap - EXIT; fi
+  if [ -n "$prev_int" ]; then eval "$prev_int"; else trap - INT; fi
+  if [ -n "$prev_term" ]; then eval "$prev_term"; else trap - TERM; fi
   return "$rc"
 }
 
@@ -395,7 +534,7 @@ term_script_path() {
 
 # term_render_systemd [tmux_bin] [config_path] -- prints the Linux systemd user unit (no MemoryMax cap).
 term_render_systemd() {
-  local bin=${1:-} cfg=${2:-} bash_bin script k extra=''
+  local bin=${1:-} cfg=${2:-} bash_bin script k extra='' rt_dir=''
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
   bash_bin=$(term_bash_bin) || return 1
@@ -408,12 +547,18 @@ term_render_systemd() {
   extra+="Environment=\"CONVEYOR_TERM_CONFIG=$(term_sd_quote "$cfg")\""$'\n'
   if [ -n "${CONVEYOR_TERM_SOCKET:-}" ]; then
     term_verify_path_safe "$CONVEYOR_TERM_SOCKET" || return 1
+    case $CONVEYOR_TERM_SOCKET in */) echo "conveyor-term: socket path must name a file: $CONVEYOR_TERM_SOCKET" >&2; return 1 ;; esac
+    term_verify_path_safe "$(term_strip_slashes "${CONVEYOR_TERM_SOCKET%/*}")" || return 1
+    term_verify_socket_len "$CONVEYOR_TERM_SOCKET" || return 1
     extra+="Environment=\"CONVEYOR_TERM_SOCKET=$(term_sd_quote "$CONVEYOR_TERM_SOCKET")\""$'\n'
   elif [ -n "${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then
     local sdir
     sdir=$(term_strip_slashes "$CONVEYOR_TERM_SOCKET_DIR")
     term_verify_path_safe "$sdir" || return 1
+    term_verify_socket_len "$sdir/tmux.sock" || return 1
     extra+="Environment=\"CONVEYOR_TERM_SOCKET_DIR=$(term_sd_quote "$sdir")\""$'\n'
+  else
+    rt_dir=$'RuntimeDirectory='"$TERM_SERVICE_NAME"$'\nRuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n'
   fi
   for k in "${TERM_FORWARD_ENV[@]}"; do
     [ -n "${!k:-}" ] || continue
@@ -426,10 +571,7 @@ Description=Conveyor standalone terminal tmux server
 
 [Service]
 Type=simple
-RuntimeDirectory=$TERM_SERVICE_NAME
-RuntimeDirectoryMode=0700
-RuntimeDirectoryPreserve=yes
-ExecStart="$(term_sd_exec "$bash_bin")" "$(term_sd_exec "$script")" run --service
+${rt_dir}ExecStart="$(term_sd_exec "$bash_bin")" "$(term_sd_exec "$script")" run --service
 Environment="PATH=$(term_sd_quote "$PATH")"
 Environment="HOME=$(term_sd_quote "$HOME")"
 ${extra}Restart=on-failure
@@ -443,6 +585,7 @@ EOF
 # term_render_launchd [tmux_bin] [socket_path] [config_path] -- prints the macOS launchd agent plist.
 term_render_launchd() {
   local bin=${1:-} sock=${2:-} cfg=${3:-} bash_bin script home log k extra=''
+  term_verify_env_val PATH "${PATH:-}" || return 1
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   [ -n "$sock" ] || sock=$(CONVEYOR_HOST_OS=Darwin term_socket_path) || return 1
   [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
@@ -451,9 +594,9 @@ term_render_launchd() {
   home=$(term_strip_slashes "${HOME:-}")
   term_verify_path_safe "$bin" || return 1
   term_verify_path_safe "$sock" || return 1
+  term_verify_socket_len "$sock" || return 1
   term_verify_path_safe "$cfg" || return 1
   term_verify_path_safe "$home" || return 1
-  term_verify_env_val PATH "${PATH:-}" || return 1
   log=$home/Library/Logs/$TERM_SERVICE_NAME.log
   extra+="<key>CONVEYOR_TERM_TMUX_BIN</key><string>$(term_xml "$bin")</string>"
   extra+="<key>CONVEYOR_TERM_SOCKET</key><string>$(term_xml "$sock")</string>"
@@ -479,10 +622,46 @@ term_render_launchd() {
 EOF
 }
 
-# term_run [--service] -- prepares verified 0700 socket dir and config, then execs tmux in foreground (-D).
+# term_launchd_apply <unit> <uid> <sock> <bin> <plist_changed> -- loads or reloads launchd plist safely.
+term_launchd_apply() {
+  local unit=$1 uid=$2 sock=$3 bin=$4 plist_changed=$5 loaded=0 boot_out='' dom_out='' dom_rc=0
+  if launchctl print "gui/$uid/$TERM_LAUNCHD_LABEL" >/dev/null 2>&1; then
+    loaded=1
+  fi
+  if [ "$loaded" -eq 1 ]; then
+    if [ "$plist_changed" -eq 0 ]; then
+      return 0
+    fi
+    if term_socket_active "$sock" "$bin"; then
+      echo "conveyor-term: updated $unit while server is active; run launchctl bootout gui/$uid/$TERM_LAUNCHD_LABEL && launchctl bootstrap gui/$uid $unit after ending sessions" >&2
+      return 0
+    fi
+    launchctl bootout "gui/$uid/$TERM_LAUNCHD_LABEL" 2>/dev/null || true
+    # bootout returns before the job is gone; bootstrapping in that window fails (error 5).
+    for _ in $(seq 50); do
+      launchctl print "gui/$uid/$TERM_LAUNCHD_LABEL" >/dev/null 2>&1 || break
+      sleep 0.1
+    done
+  fi
+  boot_out=$(launchctl bootstrap "gui/$uid" "$unit" 2>&1) && return 0
+  dom_out=$(launchctl print "gui/$uid" 2>&1) || dom_rc=$?
+  if [ "$dom_rc" -ne 0 ]; then
+    case "$dom_out"$'\n'"$boot_out" in
+      *'Domain does not support'*|*'Could not find domain'*)
+        echo "conveyor-term: wrote $unit; launchd gui/$uid domain is unavailable (headless session); run dashboard_term_service.sh ensure to start now or re-run install in a GUI session" >&2
+        return 0 ;;
+    esac
+  fi
+  echo "conveyor-term: launchctl refused $unit${boot_out:+: $boot_out}" >&2
+  return 1
+}
+
+# term_run [--service] -- prepares verified 0700 socket dir and config under lock, runs tmux in foreground (-D)
+# while holding the lock until the socket answers (so ensure/install cannot race startup), then releases it.
 # With --service (used by systemd/launchd), exits 0 if a server is already active so service managers do not loop.
 term_run() {
-  local service_mode=0 bin sock sock_dir cfg
+  local service_mode=0 bin sock sock_dir cfg tmux_pid='' locked=0 rc=0 tries=0
+  local prev_exit prev_int prev_term prev_hup
   if [ "$#" -gt 0 ]; then
     if [ "$#" -eq 1 ] && [ "$1" = --service ]; then
       service_mode=1
@@ -497,56 +676,119 @@ term_run() {
   sock_dir=${sock%/*}
   cfg=$(term_config_path) || return 1
   term_ensure_socket_dir "$sock_dir" || return 1
-  term_verify_socket_file "$sock" || return 1
-  if term_socket_active "$sock" "$bin"; then
+  prev_exit=$(trap -p EXIT)
+  prev_int=$(trap -p INT)
+  prev_term=$(trap -p TERM)
+  prev_hup=$(trap -p HUP)
+  trap '[ -n "${tmux_pid:-}" ] && { kill -TERM "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; [ "${locked:-0}" -eq 1 ] && { term_lock_release "$sock_dir"; locked=0; }' EXIT
+  trap '[ -n "${tmux_pid:-}" ] && { kill -INT "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 130' INT
+  trap '[ -n "${tmux_pid:-}" ] && { kill -TERM "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 143' TERM
+  trap '[ -n "${tmux_pid:-}" ] && { kill -HUP "$tmux_pid" 2>/dev/null || true; wait "$tmux_pid" 2>/dev/null || true; tmux_pid=""; }; exit 129' HUP
+  term_lock_acquire "$sock_dir" || rc=1
+  if [ "$rc" -eq 0 ]; then
+    locked=1
+    term_verify_socket_file "$sock" || rc=1
+  fi
+  if [ "$rc" -eq 0 ] && term_socket_active "$sock" "$bin"; then
     if [ "$service_mode" -eq 1 ]; then
       echo "conveyor-term: tmux server is already active on $sock; leaving existing server running" >&2
+      term_lock_release "$sock_dir"
+      locked=0
+      eval "${prev_exit:-trap - EXIT}"
+      eval "${prev_int:-trap - INT}"
+      eval "${prev_term:-trap - TERM}"
+      eval "${prev_hup:-trap - HUP}"
       return 0
     fi
     echo "conveyor-term: tmux server is already active on $sock; refusing to replace or unlink active socket" >&2
-    return 1
+    rc=1
   fi
-  term_write_config "$cfg" "$bin" || return 1
-  exec env -u TMUX "$bin" -S "$sock" -f "$cfg" -D
+  if [ "$rc" -eq 0 ]; then
+    term_write_config "$cfg" "$bin" || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    env -u TMUX "$bin" -S "$sock" -f "$cfg" -D &
+    tmux_pid=$!
+    while kill -0 "$tmux_pid" 2>/dev/null && ! term_socket_active "$sock" "$bin"; do
+      tries=$((tries + 1))
+      if [ "$tries" -ge 200 ]; then
+        echo "conveyor-term: timed out waiting for tmux socket $sock to become active" >&2
+        kill -TERM "$tmux_pid" 2>/dev/null || true
+        wait "$tmux_pid" 2>/dev/null || true
+        tmux_pid=''
+        rc=1
+        break
+      fi
+      sleep 0.05
+    done
+    term_lock_release "$sock_dir"
+    locked=0
+    if [ -n "$tmux_pid" ]; then
+      wait "$tmux_pid" || rc=$?
+      tmux_pid=''
+    fi
+  fi
+  if [ "$locked" -eq 1 ]; then
+    term_lock_release "$sock_dir"
+    locked=0
+  fi
+  if [ -n "$prev_exit" ]; then eval "$prev_exit"; else trap - EXIT; fi
+  if [ -n "$prev_int" ]; then eval "$prev_int"; else trap - INT; fi
+  if [ -n "$prev_term" ]; then eval "$prev_term"; else trap - TERM; fi
+  if [ -n "$prev_hup" ]; then eval "$prev_hup"; else trap - HUP; fi
+  return "$rc"
 }
 
 # term_install -- installs the per-user conveyor-term service without restarting an already-running server.
 term_install() {
-  local bin sock sock_dir cfg unit tmp uid
-  bin=$(term_tmux_bin) || return 1
-  term_probe_no_start "$bin" || return 1
-  sock=$(term_socket_path) || return 1
-  sock_dir=${sock%/*}
-  cfg=$(term_config_path) || return 1
-  term_ensure_socket_dir "$sock_dir" || return 1
-  term_verify_socket_file "$sock" || return 1
-  term_write_config "$cfg" "$bin" || return 1
-  unit=$(term_unit_path) || return 1
-  if [ -L "$unit" ] || [ -d "$unit" ]; then
-    echo "conveyor-term: refusing symlink or directory unit path: $unit" >&2
-    return 1
-  fi
-  mkdir -p -- "${unit%/*}" || return 1
-  tmp=$(mktemp "${unit}.new.XXXXXX") || return 1
-  if [ "$(term_host_os)" = Darwin ]; then
-    mkdir -p -- "$(term_strip_slashes "${HOME:-}")/Library/Logs" || { rm -f "$tmp"; return 1; }
-    if ! term_render_launchd "$bin" "$sock" "$cfg" > "$tmp" || ! mv -f "$tmp" "$unit"; then
-      rm -f "$tmp"; return 1
+  (
+    umask 077
+    local bin sock sock_dir cfg unit tmp='' uid locked=0 plist_changed=1
+    bin=$(term_tmux_bin) || exit 1
+    term_probe_no_start "$bin" || exit 1
+    sock=$(term_socket_path) || exit 1
+    sock_dir=${sock%/*}
+    cfg=$(term_config_path) || exit 1
+    term_ensure_socket_dir "$sock_dir" || exit 1
+    trap '[ "$locked" -eq 1 ] && term_lock_release "$sock_dir"; [ -n "$tmp" ] && rm -f "$tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    term_lock_acquire "$sock_dir" || exit 1
+    locked=1
+    term_verify_socket_file "$sock" || exit 1
+    term_write_config "$cfg" "$bin" || exit 1
+    unit=$(term_unit_path) || exit 1
+    if [ -L "$unit" ] || [ -d "$unit" ]; then
+      echo "conveyor-term: refusing symlink or directory unit path: $unit" >&2
+      exit 1
     fi
-    uid=$(id -u)
-    if ! launchctl print "gui/$uid/$TERM_LAUNCHD_LABEL" >/dev/null 2>&1; then
-      launchctl bootstrap "gui/$uid" "$unit" || { echo "conveyor-term: launchctl refused $unit" >&2; return 1; }
+    mkdir -p -- "${unit%/*}" || exit 1
+    tmp=$(mktemp "${unit}.new.XXXXXX") || exit 1
+    if [ "$(term_host_os)" = Darwin ]; then
+      mkdir -p -- "$(term_strip_slashes "${HOME:-}")/Library/Logs" || exit 1
+      term_render_launchd "$bin" "$sock" "$cfg" > "$tmp" || exit 1
+      if [ -f "$unit" ] && cmp -s "$tmp" "$unit"; then plist_changed=0; fi
+      mv -f "$tmp" "$unit" || exit 1
+      tmp=''
+      uid=$(id -u)
+      # Release .lock before launchctl bootstrap: RunAtLoad runs `run --service`, which acquires it.
+      term_lock_release "$sock_dir"
+      locked=0
+      term_launchd_apply "$unit" "$uid" "$sock" "$bin" "$plist_changed" || exit 1
+    else
+      term_render_systemd "$bin" "$cfg" > "$tmp" || exit 1
+      mv -f "$tmp" "$unit" || exit 1
+      tmp=''
+      systemctl --user daemon-reload || exit 1
+      systemctl --user enable "$TERM_SYSTEMD_UNIT" || exit 1
+      if ! systemctl --user is-active --quiet "$TERM_SYSTEMD_UNIT"; then
+        # Release .lock before systemctl start: conveyor-term.service runs `run --service`, which acquires it.
+        term_lock_release "$sock_dir"
+        locked=0
+        systemctl --user start "$TERM_SYSTEMD_UNIT" || exit 1
+      fi
     fi
-  else
-    if ! term_render_systemd "$bin" "$cfg" > "$tmp" || ! mv -f "$tmp" "$unit"; then
-      rm -f "$tmp"; return 1
-    fi
-    systemctl --user daemon-reload || return 1
-    systemctl --user enable "$TERM_SYSTEMD_UNIT" || return 1
-    if ! systemctl --user is-active --quiet "$TERM_SYSTEMD_UNIT"; then
-      systemctl --user start "$TERM_SYSTEMD_UNIT" || return 1
-    fi
-  fi
+  )
 }
 
 # term_uninstall -- stops and removes the per-user conveyor-term unit without unlinking any socket directly.
@@ -569,25 +811,36 @@ term_in_systemd_unit() {
   grep -qE ':([^:]*)/dashboard\.service$' /proc/self/cgroup 2>/dev/null
 }
 
-# term_start_server <bin> <sock> <cfg> -- starts conveyor-term outside dashboard.service on Linux so sessions survive
-# Board restarts and stay outside dashboard.service's MemoryMax cap.
+# term_has_systemd_unit -- returns 0 when Linux default env has an installed conveyor-term.service; 2 on path error.
+term_has_systemd_unit() {
+  local unit=''
+  [ "$(term_host_os)" = Linux ] || return 1
+  [ -z "${CONVEYOR_TERM_SOCKET:-}${CONVEYOR_TERM_SOCKET_DIR:-}${CONVEYOR_TERM_CONFIG:-}" ] || return 1
+  unit=$(term_unit_path) || return 2
+  [ -f "$unit" ]
+}
+
+# term_start_server <bin> <sock> <cfg> [unit_rc] -- starts conveyor-term outside dashboard.service on Linux so
+# sessions survive Board restarts and stay outside dashboard.service's MemoryMax cap.
 term_start_server() {
-  local bin=$1 sock=$2 cfg=$3 unit=''
+  local bin=$1 sock=$2 cfg=$3 unit_rc=${4:-}
   if [ "$(term_host_os)" = Linux ]; then
-    if [ -z "${CONVEYOR_TERM_SOCKET:-}${CONVEYOR_TERM_SOCKET_DIR:-}${CONVEYOR_TERM_CONFIG:-}" ]; then
-      unit=$(term_unit_path) || return 1
-      if [ -f "$unit" ]; then
-        if ! command -v systemctl >/dev/null 2>&1; then
-          echo "conveyor-term: $TERM_SYSTEMD_UNIT is installed but systemctl was not found" >&2
-          return 1
-        fi
-        systemctl --user start "$TERM_SYSTEMD_UNIT" || return 1
-        for _ in $(seq 50); do
-          term_socket_active "$sock" "$bin" && return 0
-          sleep 0.1
-        done
-        return 0
+    if [ -z "$unit_rc" ]; then
+      unit_rc=0
+      term_has_systemd_unit || unit_rc=$?
+    fi
+    [ "$unit_rc" -eq 2 ] && return 1
+    if [ "$unit_rc" -eq 0 ]; then
+      if ! command -v systemctl >/dev/null 2>&1; then
+        echo "conveyor-term: $TERM_SYSTEMD_UNIT is installed but systemctl was not found" >&2
+        return 1
       fi
+      systemctl --user start "$TERM_SYSTEMD_UNIT" || return 1
+      for _ in $(seq 50); do
+        term_socket_active "$sock" "$bin" && return 0
+        sleep 0.1
+      done
+      return 0
     fi
     if term_in_systemd_unit || {
       command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 \
@@ -608,24 +861,38 @@ term_start_server() {
 
 # term_ensure_server -- ensures a detached conveyor-term tmux server is running on the private 0700 socket.
 term_ensure_server() {
-  local bin sock sock_dir cfg
+  local bin sock sock_dir cfg unit_rc=0 locked=0
   bin=$(term_tmux_bin) || return 1
   term_probe_no_start "$bin" || return 1
   sock=$(term_socket_path) || return 1
   sock_dir=${sock%/*}
   term_ensure_socket_dir "$sock_dir" || return 1
-  term_verify_socket_file "$sock" || return 1
-  if term_socket_active "$sock" "$bin"; then
-    return 0
-  fi
-  cfg=$(term_config_path) || return 1
-  term_write_config "$cfg" "$bin" || return 1
-  term_start_server "$bin" "$sock" "$cfg" || return 1
-  term_verify_socket_file "$sock" || return 1
-  term_socket_active "$sock" "$bin" || {
-    echo "conveyor-term: tmux server did not stay active on $sock" >&2
-    return 1
-  }
+  (
+    trap '[ "$locked" -eq 1 ] && term_lock_release "$sock_dir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    term_lock_acquire "$sock_dir" || exit 1
+    locked=1
+    term_verify_socket_file "$sock" || exit 1
+    if term_socket_active "$sock" "$bin"; then
+      exit 0
+    fi
+    cfg=$(term_config_path) || exit 1
+    term_write_config "$cfg" "$bin" || exit 1
+    term_has_systemd_unit || unit_rc=$?
+    [ "$unit_rc" -eq 2 ] && exit 1
+    if [ "$unit_rc" -eq 0 ]; then
+      # Release .lock before systemctl start: conveyor-term.service runs `run --service`, which acquires it.
+      term_lock_release "$sock_dir"
+      locked=0
+    fi
+    term_start_server "$bin" "$sock" "$cfg" "$unit_rc" || exit 1
+    term_verify_socket_file "$sock" || exit 1
+    term_socket_active "$sock" "$bin" || {
+      echo "conveyor-term: tmux server did not stay active on $sock" >&2
+      exit 1
+    }
+  )
 }
 
 # term_tmux <args...> -- runs tmux against the verified conveyor-term socket with -N so clients never auto-spawn.
