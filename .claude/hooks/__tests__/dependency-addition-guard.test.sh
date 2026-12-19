@@ -76,4 +76,46 @@ pip install flask
 EOF
 bash d/s.sh")"
 
+# Bug (#3787): MultiEdit per-edit edits[].file_path bypassed the guard when top-level file_path was benign,
+# a clean first manifest exited before screening later manifests, and unrelated edits polluted manifest checks.
+run_json() { printf '%s' "$1" | bash "$HOOK" >/dev/null 2>&1; echo "rc=$?"; }
+mkdir -p "$T/sub" "$T/src"
+printf '{\n  "name": "app",\n  "version": "1.0.0",\n  "dependencies": {\n    "existing": "1.0.0",\n    "old": "1.0.0"\n  }\n}\n' > "$T/package.json"
+printf 'requests==2.31.0\n' > "$T/requirements.txt"
+printf '[project]\nname = "app"\ndependencies = ["requests>=2"]\n' > "$T/pyproject.toml"
+check "MultiEdit per-edit package.json adding unapproved dep is refused" rc=2 \
+  "$(run_json "$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:$p,old_string:"\"existing\": \"1.0.0\",",new_string:"\"existing\": \"1.0.0\",\n    \"evilpkg\": \"1.0.0\","}]}}')")"
+check "MultiEdit per-edit sub/../package.json adding unapproved dep is refused" rc=2 \
+  "$(run_json "$(jq -cn --arg p "$T/sub/../package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:$p,old_string:"\"existing\": \"1.0.0\",",new_string:"\"existing\": \"1.0.0\",\n    \"evilpkg\": \"1.0.0\","}]}}')")"
+check "MultiEdit per-edit requirements.txt adding unapproved dep is refused" rc=2 \
+  "$(run_json "$(jq -cn --arg p "$T/requirements.txt" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.py",edits:[{file_path:$p,old_string:"requests==2.31.0",new_string:"requests==2.31.0\nevilpy==1.0.0"}]}}')")"
+check "MultiEdit per-edit pyproject.toml adding unapproved dep is refused" rc=2 \
+  "$(run_json "$(jq -cn --arg p "$T/pyproject.toml" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.py",edits:[{file_path:$p,old_string:"\"requests>=2\"",new_string:"\"requests>=2\", \"eviltoml>=1\""}]}}')")"
+check "MultiEdit with clean requirements.txt before unapproved package.json is refused" rc=2 \
+  "$(run_json "$(jq -cn --arg r "$T/requirements.txt" --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:$r,old_string:"requests==2.31.0",new_string:"requests==2.32.0"},{file_path:$p,old_string:"\"existing\": \"1.0.0\",",new_string:"\"existing\": \"1.0.0\",\n    \"evilpkg\": \"1.0.0\","}]}}')")"
+check "MultiEdit valid multi-hunk package.json with benign top-level and unrelated edit passes" rc=0 \
+  "$(run_json "$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:"src/a.js",old_string:"foo",new_string:"bar"},{file_path:$p,old_string:"    \"existing\": \"1.0.0\",",new_string:"    \"existing\": \"1.0.0\""},{file_path:$p,old_string:"    \"old\": \"1.0.0\"\n",new_string:""}]}}')")"
+check "MultiEdit fallback ignores dep-shaped text from unrelated file edit" rc=0 \
+  "$(run_json "$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:"src/a.js",old_string:"foo",new_string:"\"sneaky\": \"1.0.0\""},{file_path:$p,old_string:"missing-anchor",new_string:"// note"}]}}')")"
+check "MultiEdit with package.json top-level and only unrelated per-edit path passes" rc=0 \
+  "$(run_json "$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:$p,edits:[{file_path:"src/a.js",old_string:"foo",new_string:"\"sneaky\": \"1.0.0\""}]}}')")"
+check "MultiEdit with empty per-edit file_path is refused" rc=2 \
+  "$(run_json '{"tool_name":"MultiEdit","tool_input":{"file_path":"src/a.js","edits":[{"file_path":"","old_string":"a","new_string":"b"}]}}')"
+check "MultiEdit with missing top-level file_path is refused" rc=2 \
+  "$(run_json "$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{edits:[{file_path:$p,old_string:"a",new_string:"b"}]}}')")"
+check "MultiEdit with non-array edits is refused" rc=2 \
+  "$(run_json '{"tool_name":"MultiEdit","tool_input":{"file_path":"src/a.js","edits":"bad"}}')"
+
+# Bug (#3787): guard-dispatch.sh disables fast() when edits[] carries file_path; verifies the real dispatcher runs
+# dependency-addition-guard.sh and blocks a per-edit package.json addition behind a benign top-level path.
+printf -v dispatch_cmd "'%s'/conveyor/guards/dependency-addition-guard.sh" "${SRC//\'/\'\\\'\'}"
+dispatch_out=$(jq -cn --arg p "$T/package.json" '{tool_name:"MultiEdit",tool_input:{file_path:"src/a.js",edits:[{file_path:$p,old_string:"\"existing\": \"1.0.0\",",new_string:"\"existing\": \"1.0.0\",\n    \"evilpkg\": \"1.0.0\","}]}}' \
+  | bash "$SRC/conveyor/guard-dispatch.sh" 30 "$dispatch_cmd" 2>&1)
+dispatch_rc=$?
+dispatch_match=0
+[[ $dispatch_out == *"BLOCKED: adding a new dependency ('evilpkg' in $T/package.json)"* ]] && dispatch_match=1
+dispatch_first=${dispatch_out%%$'\n'*}
+check "guard-dispatch.sh blocks MultiEdit per-edit package.json dep addition ($dispatch_first)" \
+  "rc=2 match=1" "rc=$dispatch_rc match=$dispatch_match"
+
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

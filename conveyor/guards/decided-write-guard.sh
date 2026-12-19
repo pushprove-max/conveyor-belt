@@ -6,18 +6,34 @@
 # closed its issue on an answer no one gave. It refuses a <card>.answered mark too, which decide writes beside it: health
 # and the snapshot leave a card with that mark out of the questions to the owner (answeredmarks(), conveyor/lib/paths.sh).
 # The name is matched with no regard to case (a macOS disk), on the path as
-# given: a link to such a file, or a shell write, needs the shell, which this hook does not read. A call that is not one
-# JSON object with a file_path string is refused.
+# given: a link to such a file, or a shell write, needs the shell, which this hook does not read. Every path of the call
+# (tool_input.file_path and any per-edit edits[].file_path) is read via hook_edit_paths (lib/edit-payload.sh); a call it
+# does not read is refused.
 set -uo pipefail
 
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
-P=$(jq -er '.tool_input.file_path | strings' <<<"$INPUT" 2>/dev/null) || {
-  echo "BLOCKED: ${BASH_SOURCE[0]##*/} read no tool_input.file_path string in this call, so it cannot tell whether the call writes a card's answer file." >&2
+. "${BASH_SOURCE[0]%/*}/lib/edit-payload.sh" 2>/dev/null
+hook_payload_loaded 2>/dev/null || {
+  echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/edit-payload.sh, so it cannot screen this write. Restore it (git checkout conveyor/guards/lib/edit-payload.sh) and retry." >&2
+  exit 2
+}
+P64=$(hook_edit_paths "$INPUT") || {
+  echo "BLOCKED: ${BASH_SOURCE[0]##*/} read no JSON object with a tool_input.file_path string (and an edits[] of objects, each with no file_path or a non-empty string one) in this call, so it cannot tell whether the call writes a card's answer file." >&2
   exit 2
 }
 shopt -s nocasematch
-[[ $P != *.decided && $P != *.answered ]] && exit 0
-printf '%s\n' "BLOCKED: $P is a card's answer to its decision (<card>.decided), or its answered mark (<card>.answered). Only the owner's answer, through conveyor.sh decide, writes it." \
-  "Do not answer a card's decision: go on with your own card." >&2
-exit 2
+while IFS= read -r p64; do
+  [ -n "$p64" ] || continue
+  # The `x` keeps a path's own trailing newlines, which $() would strip.
+  P=$(printf '%s' "$p64" | base64 -d 2>/dev/null && printf x) || {
+    echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not decode a path of this call." >&2
+    exit 2
+  }
+  P=${P%x}
+  [[ $P != *.decided && $P != *.answered ]] && continue
+  printf '%s\n' "BLOCKED: $P is a card's answer to its decision (<card>.decided), or its answered mark (<card>.answered). Only the owner's answer, through conveyor.sh decide, writes it." \
+    "Do not answer a card's decision: go on with your own card." >&2
+  exit 2
+done <<<"$P64"
+exit 0

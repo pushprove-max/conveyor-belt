@@ -297,14 +297,59 @@ if [ "$TOOL" = "Bash" ]; then
   exit 0
 fi
 
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')
+# MultiEdit carries an edits[] array, and an edit may name its own file_path
+# that differs from tool_input.file_path. One strict path reader and one text
+# reader across every content-screening hook: lib/edit-payload.sh.
+#
+# SOURCED HERE, BELOW THE BASH BRANCH, deliberately. This hook is registered on
+# Bash as well as on the file tools. A load failure must block the write it
+# cannot screen -- but blocking every Bash command too would leave no way to run
+# the `git checkout` that restores the helper. The Bash branch has already
+# returned by this point, so it never depends on the helper.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/edit-payload.sh" 2>/dev/null
+hook_payload_loaded 2>/dev/null || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/edit-payload.sh, so it cannot screen this write. Restore it (git checkout conveyor/guards/lib/edit-payload.sh) and retry." >&2; exit 2; }
 type fast_dep >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/fast-screen.sh, so it cannot screen this write. Restore it (git checkout conveyor/guards/lib/fast-screen.sh) and retry." >&2; exit 2; }
-fast_dep "$TOOL" "" "$FILE_PATH"; RC=$?
-case "$RC" in
-  1) PY_MANIFEST=0 ;;
-  2) PY_MANIFEST=1 ;;
-  *) exit 0 ;;
-esac
+
+PATHS64=$(hook_edit_paths "$INPUT") || {
+  echo "BLOCKED: ${BASH_SOURCE[0]##*/} read no JSON object with a tool_input.file_path string (and an edits[] of objects, each with no file_path or a non-empty string one) in this call, so it cannot tell whether the call writes a dependency manifest." >&2
+  exit 2
+}
+
+MANIFEST_PATHS=()
+MANIFEST_PY=()
+declare -A SEEN_PATHS=()
+while IFS= read -r P64; do
+  [ -n "$P64" ] || continue
+  # The `x` keeps a path's own trailing newlines, which $() would strip.
+  P=$(printf '%s' "$P64" | base64 -d 2>/dev/null && printf x) || {
+    echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not decode a path of this call." >&2
+    exit 2
+  }
+  P=${P%x}
+  [ -z "${SEEN_PATHS[$P]+x}" ] || continue
+  SEEN_PATHS[$P]=1
+  fast_dep "$TOOL" "" "$P"; RC=$?
+  case "$RC" in
+    1) MANIFEST_PATHS+=("$P"); MANIFEST_PY+=(0) ;;
+    2) MANIFEST_PATHS+=("$P"); MANIFEST_PY+=(1) ;;
+  esac
+done <<<"$PATHS64"
+[ ${#MANIFEST_PATHS[@]} -gt 0 ] || exit 0
+
+path_new_text() { # <target path> -- newline-joined new text targeting that path, from hook_edit_pairs
+  local target=$1 pairs p64 c64 p c out=''
+  pairs=$(hook_edit_pairs "$INPUT")
+  while IFS=$'\t' read -r p64 c64; do
+    [ -n "$p64" ] || continue
+    p=$(printf '%s' "$p64" | base64 -d 2>/dev/null && printf x) || continue
+    p=${p%x}
+    [ "$p" = "$target" ] || continue
+    c=$(printf '%s' "$c64" | base64 -d 2>/dev/null && printf x) || continue
+    c=${c%x}
+    [ -z "$out" ] && out=$c || out+=$'\n'$c
+  done <<<"$pairs"
+  printf '%s' "$out"
+}
 
 block_manifest() {
   owner_approved "$1" && return 0
@@ -321,19 +366,6 @@ unreadable_manifest() {
   exit 2
 }
 
-# MultiEdit carries an edits[] array; every new_string is concatenated so a
-# dependency added through any hunk is still seen. One definition of that
-# across every content-screening hook: lib/edit-payload.sh.
-#
-# SOURCED HERE, BELOW THE BASH BRANCH, deliberately. This hook is registered on
-# Bash as well as on the file tools. A load failure must block the write it
-# cannot screen -- but blocking every Bash command too would leave no way to run
-# the `git checkout` that restores the helper. The Bash branch has already
-# returned by this point, so it never depends on the helper.
-source "$(dirname "${BASH_SOURCE[0]}")/lib/edit-payload.sh" 2>/dev/null
-hook_payload_loaded 2>/dev/null || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/edit-payload.sh, so it cannot screen this write. Restore it (git checkout conveyor/guards/lib/edit-payload.sh) and retry." >&2; exit 2; }
-CONTENT=$(hook_new_text "$INPUT")
-[ -z "$CONTENT" ] && exit 0
 # A card session (CONVEYOR_CARD) reads no approval from the environment: only the owner's picker approves its package.
 APPROVED=,
 [ -n "${CONVEYOR_CARD:-}" ] || APPROVED=",${CONVEYOR_DEP_APPROVED:-},"
@@ -344,6 +376,10 @@ ambiguous() {
   echo "BLOCKED: this edit's old text is in $FILE_PATH more than once, so where it lands cannot be told and it cannot be screened for a new dependency. Give the edit enough of its surrounding lines to match once." >&2
   exit 2
 }
+
+for ((MI = 0; MI < ${#MANIFEST_PATHS[@]}; MI++)); do
+FILE_PATH=${MANIFEST_PATHS[MI]}
+PY_MANIFEST=${MANIFEST_PY[MI]}
 
 # Python manifests: the edit is applied to the file on disk and the
 # names the result declares are compared with the names it declares now; a
@@ -359,20 +395,25 @@ import json, os, re, sys
 payload = json.load(sys.stdin)
 ti = payload.get("tool_input") or {}
 path = sys.argv[1]
+top = ti.get("file_path")
+is_write = payload.get("tool_name") == "Write" and top == path
+edits = []
+if not is_write and top == path and (ti.get("old_string") is not None or ti.get("new_string") is not None):
+    edits.append(ti)
+edits.extend(e for e in (ti.get("edits") or []) if (e.get("file_path") if "file_path" in e else top) == path)
+if (not is_write and not edits) or (is_write and not (ti.get("content") or "") and not edits):
+    raise SystemExit(6)
 before = open(path).read() if os.path.exists(path) else ""
-if payload.get("tool_name") == "Write":
-    after = ti.get("content") or ""
-else:
-    after = before
-    for e in (ti.get("edits") or [ti]):
-        old, new = e.get("old_string"), e.get("new_string")
-        if old is None or new is None:
-            continue
-        if old and old not in after:
-            raise SystemExit(1)
-        if old and not e.get("replace_all") and after.count(old) > 1:
-            raise SystemExit(3)
-        after = after.replace(old, new, -1 if e.get("replace_all") else 1) if old else after + new
+after = (ti.get("content") or "") if is_write else before
+for e in edits:
+    old, new = e.get("old_string"), e.get("new_string")
+    if old is None or new is None:
+        continue
+    if old and old not in after:
+        raise SystemExit(1)
+    if old and not e.get("replace_all") and after.count(old) > 1:
+        raise SystemExit(3)
+    after = after.replace(old, new, -1 if e.get("replace_all") else 1) if old else after + new
 def names(text):
     if path.endswith(".toml"):
         import tomllib
@@ -403,7 +444,9 @@ spelt = names(after)
 for n in sorted(spelt.keys() - names(before).keys()):
     print(json.dumps([n] + sorted(spelt[n])))
 ' "$FILE_PATH" 2>/dev/null) || {
-    [ $? != 3 ] || ambiguous
+    RC=$?
+    [ "$RC" != 6 ] || continue
+    [ "$RC" != 3 ] || ambiguous
     echo "BLOCKED: could not read the dependencies $FILE_PATH would declare after this edit, so it cannot be screened for a new one." >&2
     exit 2
   }
@@ -416,7 +459,7 @@ for n in sorted(spelt.keys() - names(before).keys()):
     done
     block_manifest "${SPELLINGS[1]}"
   done <<<"$NEW"
-  exit 0
+  continue
 fi
 
 # What the manifest will SAY once this edit lands is the question, so the edit
@@ -431,6 +474,14 @@ import json, os, sys
 payload = json.load(sys.stdin)
 ti = payload.get("tool_input") or {}
 path = sys.argv[1]
+top = ti.get("file_path")
+is_write = payload.get("tool_name") == "Write" and top == path
+edits = []
+if not is_write and top == path and (ti.get("old_string") is not None or ti.get("new_string") is not None):
+    edits.append(ti)
+edits.extend(e for e in (ti.get("edits") or []) if (e.get("file_path") if "file_path" in e else top) == path)
+if (not is_write and not edits) or (is_write and not (ti.get("content") or "") and not edits):
+    raise SystemExit(6)
 # Exit 4: the file on disk is not JSON; exit 5: the result would not be. Either
 # way the dependency maps cannot be read, and guessing from line shapes named
 # the wrong package.
@@ -439,19 +490,16 @@ if os.path.exists(path):
         json.loads(open(path).read())
     except ValueError:
         raise SystemExit(4)
-if payload.get("tool_name") == "Write":
-    text = ti.get("content") or ""
-else:
-    text = open(path).read()
-    for e in (ti.get("edits") or [ti]):
-        old, new = e.get("old_string"), e.get("new_string")
-        if old is None or new is None:
-            continue
-        if old and old not in text:
-            raise SystemExit(1)
-        if old and not e.get("replace_all") and text.count(old) > 1:
-            raise SystemExit(3)
-        text = text.replace(old, new, -1 if e.get("replace_all") else 1) if old else text + new
+text = (ti.get("content") or "") if is_write else (open(path).read() if os.path.exists(path) else "")
+for e in edits:
+    old, new = e.get("old_string"), e.get("new_string")
+    if old is None or new is None:
+        continue
+    if old and old not in text:
+        raise SystemExit(1)
+    if old and not e.get("replace_all") and text.count(old) > 1:
+        raise SystemExit(3)
+    text = text.replace(old, new, -1 if e.get("replace_all") else 1) if old else text + new
 try:
     m = json.loads(text)
 except ValueError:
@@ -464,6 +512,7 @@ for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDepend
 print("\n".join(sorted(keys)))
 ' "$FILE_PATH" 2>/dev/null) || {
   RC=$?
+  [ "$RC" != 6 ] || continue
   [ "$RC" != 3 ] || ambiguous
   [ "$RC" != 4 ] || unreadable_manifest "$FILE_PATH is not valid JSON as it stands, so an edit to it cannot be screened for a new dependency. Restore the last committed copy with a Bash command (git show HEAD:<repo-relative path> > $FILE_PATH), then redo the edit."
   [ "$RC" != 5 ] || unreadable_manifest "this edit would leave $FILE_PATH as invalid JSON, so it cannot be screened for a new dependency. Redo the edit so the result is valid JSON."
@@ -479,7 +528,7 @@ if [ "$PY_OK" = 0 ]; then
   # only same-shaped top-level key -- excluded by name. A false block on a
   # metadata fragment is fail-closed and loud; rewriting the full file via
   # Write takes the structural path above.
-  CANDIDATES=$(echo "$CONTENT" \
+  CANDIDATES=$(path_new_text "$FILE_PATH" \
     | grep -oE '"[@a-zA-Z0-9][@a-zA-Z0-9._/-]*"[[:space:]]*:[[:space:]]*"(workspace:|file:|npm:|link:|github:|git\+|https?:|\*|(>=|<=|[~^><])?[0-9]|[A-Za-z][A-Za-z0-9._-]*")[^"]*"?' \
     | sed -E 's/^"([^"]+)".*/\1/' \
     | grep -vxE 'version')
@@ -493,7 +542,7 @@ if [ ! -f "$FILE_PATH" ]; then
     owner_approved "$NAME" && continue
     block "'$NAME' in NEW file $FILE_PATH"
   done
-  exit 0
+  continue
 fi
 
 # "Existing" means present in a DEPENDENCY MAP of the on-disk manifest --
@@ -507,6 +556,7 @@ for NAME in $CANDIDATES; do
        "$FILE_PATH" >/dev/null 2>&1; then
     block_manifest "$NAME"
   fi
+done
 done
 
 exit 0
