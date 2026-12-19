@@ -241,6 +241,8 @@
 
   function mountOptions(entry) {
     const opts = { fontSize: window.DASH_TERM_UI.termFontSizeForWidth(window.innerWidth) };
+    const fontFamily = window.DASH_TERM_UI.readTermFontFamily(document, window, entry && entry.canvas);
+    if (fontFamily) opts.fontFamily = fontFamily;
     const theme = window.DASH_TERM_UI.readTermTheme(document, window);
     if (theme) opts.theme = theme;
     if (entry) entry.themeKey = themeKeyOf(theme);
@@ -290,6 +292,21 @@
     return cleanup;
   }
 
+  function remeasureAdaptersFont(ctx) {
+    for (const entry of ctx.state.tabs.values()) {
+      if (entry.adapter && typeof entry.adapter.remeasureFont === 'function') entry.adapter.remeasureFont();
+    }
+  }
+
+  function watchFonts(ctx, onRefit) {
+    if (!document.fonts || !document.fonts.ready || typeof document.fonts.ready.then !== 'function') return;
+    document.fonts.ready.then(() => {
+      if (ctx.state.unloading) return;
+      remeasureAdaptersFont(ctx);
+      onRefit();
+    });
+  }
+
   function createTermChrome(deps) {
     applyEmbeddedChrome();
     const ctx = {
@@ -306,6 +323,7 @@
       syncAdapterTheme,
       syncAdaptersFontSize: () => syncAdaptersFontSize(ctx),
       watchTheme: () => watchTheme(ctx),
+      watchFonts: (onRefit) => watchFonts(ctx, onRefit),
     };
   }
 

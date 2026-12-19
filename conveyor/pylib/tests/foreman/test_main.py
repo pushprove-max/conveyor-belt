@@ -361,7 +361,7 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
                 os.symlink(base, os.path.join(fd, "clients/opencode"))
                 with self.assertRaisesRegex(ValueError, r"cannot open private directory .*clients/opencode"):
                     main.client.run_login("opencode", str(outside_bin))
-                # Antigravity isolation: symlinked config or personal hooks/mcp/plugins must stop login.
+                # Antigravity isolation: symlinked config, personal hooks/plugins, or non-empty/invalid/linked mcp_config.json must stop login.
                 agy_gemini = Path(fd, "clients/antigravity/.gemini")
                 agy_gemini.mkdir(parents=True, mode=0o700)
                 os.chmod(os.path.join(fd, "clients/antigravity"), 0o700)
@@ -370,13 +370,36 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
                     main.client.run_login("antigravity", str(outside_bin))
                 (agy_gemini / "config").unlink()
                 (agy_gemini / "config").mkdir(mode=0o700)
-                for item in ("hooks.json", "mcp_config.json", "plugins"):
+                for item in ("hooks.json", "plugins"):
                     target = agy_gemini / "config" / item
                     target.touch()
                     with self.assertRaises(step.Pause):
                         main.client.run_login("antigravity", str(outside_bin))
                     target.unlink()
-                self.assertFalse(marker.exists())
+                self._assert_antigravity_login_mcp(base, agy_gemini, outside_bin, marker)
+
+    def _assert_antigravity_login_mcp(self, base, agy_gemini, outside_bin, marker):
+        # Bug caught: non-empty, malformed, or symlinked mcp_config.json must still block login.
+        mcp = agy_gemini / "config/mcp_config.json"
+        for bad in ('{"mcpServers":{"srv":{"command":"x"}}}', "{bad"):
+            mcp.write_text(bad, encoding="utf-8")
+            with self.assertRaises(step.Pause, msg=bad):
+                main.client.run_login("antigravity", str(outside_bin))
+            mcp.unlink()
+        empty_outside = Path(base, "empty.json")
+        empty_outside.write_bytes(b"")
+        mcp.symlink_to(empty_outside)
+        with self.assertRaises(step.Pause):
+            main.client.run_login("antigravity", str(outside_bin))
+        mcp.unlink()
+        self.assertFalse(marker.exists())
+        # Bug caught: agy 1.6.x creates a 0-byte mcp_config.json, which must not block login.
+        for allowed in (b"", b'{"mcpServers":{}}'):
+            mcp.write_bytes(allowed)
+            self.assertEqual(main.client.run_login("antigravity", str(outside_bin)), 0, allowed)
+            self.assertTrue(marker.exists(), allowed)
+            marker.unlink()
+            mcp.unlink()
 
     def _check_profile_and_state(self, fd, cli, message):
         self.assertIn(f"{cli} cannot start", message)

@@ -45,6 +45,8 @@ export function makeFakeTermAdapter(adapters) {
         mountOpts: null,
         themeCalls: [],
         fontSizeCalls: [],
+        remeasureFontCalls: 0,
+        fontCalls: [],
         writes: [],
         pasteCalls: [],
         bracketedPaste: true,
@@ -66,6 +68,12 @@ export function makeFakeTermAdapter(adapters) {
         },
         setFontSize(size) {
           rec.fontSizeCalls.push(size);
+          rec.fontCalls.push('setFontSize');
+        },
+        remeasureFont() {
+          rec.remeasureFontCalls += 1;
+          rec.fontCalls.push('remeasureFont');
+          return true;
         },
         write(bytes, onDone) {
           rec.writes.push(new TextDecoder().decode(bytes));
@@ -75,7 +83,7 @@ export function makeFakeTermAdapter(adapters) {
         onUserInput(cb) { inputCbs.add(cb); return () => inputCbs.delete(cb); },
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
         resize(cols, rows) { rec.dims = { cols, rows }; return { cols, rows }; },
-        fit() { rec.fitCalls += 1; return { cols: 120, rows: 36 }; },
+        fit() { rec.fitCalls += 1; rec.fontCalls.push('fit'); return { cols: 120, rows: 36 }; },
         paste(text) {
           rec.pasteCalls.push(text);
           rec.emitInput(rec.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);

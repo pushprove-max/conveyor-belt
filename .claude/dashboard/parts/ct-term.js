@@ -663,12 +663,48 @@
     return dims;
   }
 
+  function readInnerWidth(el, win) {
+    if (!el || typeof el.clientWidth !== 'number' || !Number.isFinite(el.clientWidth) || el.clientWidth <= 0) {
+      return null;
+    }
+    let padLeft = 0;
+    let padRight = 0;
+    if (win && typeof win.getComputedStyle === 'function') {
+      const cs = win.getComputedStyle(el);
+      if (cs && typeof cs.getPropertyValue === 'function') {
+        padLeft = Number.parseFloat(cs.getPropertyValue('padding-left')) || 0;
+        padRight = Number.parseFloat(cs.getPropertyValue('padding-right')) || 0;
+      }
+    }
+    const inner = el.clientWidth - padLeft - padRight;
+    return Number.isFinite(inner) ? Math.max(0, inner) : null;
+  }
+
+  function clampColsToContainer(state, cols) {
+    const renderer = state.term && state.term.renderer;
+    const metrics = renderer && typeof renderer.getMetrics === 'function' ? renderer.getMetrics() : null;
+    const cellWidth = metrics && typeof metrics.width === 'number' && Number.isFinite(metrics.width) && metrics.width > 0
+      ? metrics.width
+      : 0;
+    if (!cellWidth) return cols;
+    const el = (state.term && state.term.element) || state.container;
+    const innerWidth = readInnerWidth(el, state.win);
+    if (innerWidth === null) return cols;
+    // Leave a 1px subpixel/DPR safety margin so canvas CSS width stays inside the content box.
+    const safeWidth = Math.max(0, innerWidth - 1);
+    const maxCols = Math.max(MIN_COLS, Math.floor(safeWidth / cellWidth));
+    return Math.min(cols, maxCols);
+  }
+
   function fitAdapter(state) {
     if (state.disposed || !state.term || !state.fitAddon) return null;
     if (typeof state.fitAddon.proposeDimensions !== 'function') return null;
     const proposed = state.fitAddon.proposeDimensions();
     if (!proposed) return null;
-    return resizeAdapter(state, proposed.cols, proposed.rows);
+    const cols = typeof proposed.cols === 'number' && Number.isFinite(proposed.cols)
+      ? clampColsToContainer(state, proposed.cols)
+      : proposed.cols;
+    return resizeAdapter(state, cols, proposed.rows);
   }
 
   function pasteAdapter(state, text) {
@@ -709,6 +745,29 @@
     if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return false;
     if (state.term.options.fontSize === size) return false;
     state.term.options.fontSize = size;
+    const renderer = state.term.renderer;
+    if (renderer) {
+      if (typeof renderer.setFontSize === 'function' && renderer.fontSize !== size) {
+        renderer.setFontSize(size);
+      }
+      if (typeof renderer.remeasureFont === 'function') renderer.remeasureFont();
+    }
+    return true;
+  }
+
+  function remeasureFontAdapter(state) {
+    if (state.disposed || !state.term) return false;
+    const renderer = state.term.renderer;
+    if (!renderer || typeof renderer.remeasureFont !== 'function') return false;
+    renderer.remeasureFont();
+    if (typeof state.term.handleFontChange === 'function') {
+      state.term.handleFontChange();
+    } else if (typeof renderer.resize === 'function') {
+      renderer.resize(state.cols, state.rows);
+      if (state.term.wasmTerm && typeof renderer.render === 'function') {
+        renderer.render(state.term.wasmTerm, true, state.term.viewportY || 0, state.term, state.term.scrollbarOpacity);
+      }
+    }
     return true;
   }
 
@@ -773,6 +832,7 @@
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),
       setFontSize: (size) => setFontSizeAdapter(state, size),
+      remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),

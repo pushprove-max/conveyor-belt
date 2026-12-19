@@ -132,8 +132,10 @@
 
   function showNotice(text) {
     const msg = text || state.foremenError || state.hostError || '';
+    const wasHidden = els.notice.hidden;
     setText(els.notice, msg);
     els.notice.hidden = !msg;
+    if (wasHidden !== els.notice.hidden) fitVisibleEntries();
   }
 
   function setErr(el, text) {
@@ -908,6 +910,7 @@
       fitVisibleEntries();
     });
     termChrome.watchTheme();
+    termChrome.watchFonts(() => fitVisibleEntries());
     window.addEventListener('pagehide', () => {
       state.unloading = true;
       closeAllTabs();
@@ -962,6 +965,8 @@
       removeSession,
       applyCapability,
       renderChrome,
+      fitAndResize,
+      fitVisibleEntries,
       openUnlockModal: () => termModals.openUnlockModal(),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
     },
