@@ -67,6 +67,7 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
       this.animationFrameId = undefined;
       this.scrollAnimationFrame = undefined;
       this.bracketedPaste = false;
+      this.selected = false;
       this.wasmTerm = {
         readResponse: () => { const r = this.queuedResponse; this.queuedResponse = null; return r; },
         hasBracketedPaste: () => this.bracketedPaste,
@@ -124,6 +125,9 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
     }
     paste(text) {
       this.emitData(this.wasmTerm.hasBracketedPaste() ? `${ESC}[200~${text}${ESC}[201~` : text);
+    }
+    hasSelection() {
+      return this.selected;
     }
     resize(cols, rows) {
       this.resizes.push({ cols, rows });
@@ -195,8 +199,8 @@ function queryProvider(provider, row) {
 }
 
 // Bug it catches: default ghostty-web init() fetches a data: URL blocked by connect-src 'self',
-// leaves unsafe auto-registered OSC 8/URL link providers unwrapped, or allows unbounded scrollback.
-test('mount loads explicit wasm URL, enforces 2000-line scrollback, and wraps vendored link providers in place', async () => {
+// leaves unsafe auto-registered OSC 8/URL link providers unwrapped, or caps scrollback below tmux's 10000 lines.
+test('mount loads explicit wasm URL, enforces 10000-line scrollback, and wraps vendored link providers in place', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
@@ -204,7 +208,8 @@ test('mount loads explicit wasm URL, enforces 2000-line scrollback, and wraps ve
     const term = env.terms[0];
     assert.deepEqual(env.loadCalls, ['/vendor/ghostty/ghostty-vt.wasm']);
     assert.equal(term.opts.ghostty, env.ghostty);
-    assert.equal(term.opts.scrollback, 2000);
+    assert.equal(term.opts.scrollback, 10000);
+    assert.equal(env.CT.SCROLLBACK_LINES, 10000);
     assert.equal(term.opts.cursorBlink, true);
     assert.ok(term.linkDetector, 'linkDetector stays attached for safe link providers');
     assert.equal(term.linkDetector.providers.length, 2, 'only vendored OSC 8 and URL providers remain registered');
@@ -217,15 +222,18 @@ test('mount loads explicit wasm URL, enforces 2000-line scrollback, and wraps ve
   }
 });
 
-// Bug it catches: plain-text URL provider accepts non-http(s) schemes from vendored URL_REGEX,
-// keeps trailing punctuation, or opens links without Ctrl/Cmd or noopener,noreferrer.
-test('safe URL provider allows only http(s) links and opens with noopener,noreferrer on Ctrl/Cmd click', async () => {
+// Bug it catches (#3750, D1): plain-text URL provider requires Ctrl/Cmd for normal left-click, opens on
+// non-primary buttons or drag-selection, accepts non-http(s) schemes, or drops noopener,noreferrer.
+test('safe URL provider allows only http(s) links, opens on left-click with noopener,noreferrer, and suppresses drag-select', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
     await adapter.mount(env.host);
     const term = env.terms[0];
     const urlProvider = term.linkDetector.providers[1];
+    const dispatchMouse = (target, type, init) => {
+      target.dispatchEvent(new env.window.MouseEvent(type, { bubbles: true, ...init }));
+    };
     setTermLines(term, [
       'see http://example.com/a, (https://example.org/b?x=1).',
       'bad javascript:alert(1) data:text/html,hi mailto:u@example.com ftp://example.com ssh://h git://h tel:123 magnet:?xt=urn:btih:1 gemini://h gopher://h news:g file:///etc/passwd https://...',
@@ -239,10 +247,33 @@ test('safe URL provider allows only http(s) links and opens with noopener,norefe
     assert.deepEqual(plain(safeLinks[1].range.end), { x: 51, y: 0 });
     assert.deepEqual(queryProvider(urlProvider, 1), []);
 
-    safeLinks[0].activate({ ctrlKey: false, metaKey: false });
-    assert.deepEqual(env.openCalls, [], 'plain click must not open a tab');
-    safeLinks[0].activate({ ctrlKey: true });
-    safeLinks[1].activate({ metaKey: true });
+    // Non-primary buttons must not open links.
+    safeLinks[0].activate({ button: 1 });
+    safeLinks[0].activate({ button: 2 });
+    assert.deepEqual(env.openCalls, [], 'middle/right clicks must not open a tab');
+
+    // Active terminal selection suppresses link open.
+    term.selected = true;
+    safeLinks[0].activate({ button: 0 });
+    assert.deepEqual(env.openCalls, [], 'active selection must suppress link open');
+    term.selected = false;
+
+    // Dragging past 4px (even returning to the starting point so hasSelection() is false) suppresses link open.
+    dispatchMouse(env.host, 'mousedown', { button: 0, clientX: 10, clientY: 10 });
+    dispatchMouse(env.doc, 'mousemove', { clientX: 30, clientY: 10 });
+    dispatchMouse(env.doc, 'mousemove', { clientX: 10, clientY: 10 });
+    dispatchMouse(env.doc, 'mouseup', { button: 0, clientX: 10, clientY: 10 });
+    safeLinks[0].activate({ button: 0 });
+    assert.deepEqual(env.openCalls, [], 'drag-select movement must suppress link open');
+
+    // Small <=4px jitter on a subsequent normal left-click opens the link and calls preventDefault.
+    let prevented = 0;
+    dispatchMouse(env.host, 'mousedown', { button: 0, clientX: 10, clientY: 10 });
+    dispatchMouse(env.doc, 'mousemove', { clientX: 12, clientY: 11 });
+    dispatchMouse(env.doc, 'mouseup', { button: 0, clientX: 12, clientY: 11 });
+    safeLinks[0].activate({ button: 0, ctrlKey: false, metaKey: false, preventDefault() { prevented += 1; } });
+    safeLinks[1].activate({ button: 0, metaKey: true });
+    assert.equal(prevented, 1);
     assert.deepEqual(env.openCalls, [
       { url: 'http://example.com/a', target: '_blank', features: 'noopener,noreferrer' },
       { url: 'https://example.org/b?x=1', target: '_blank', features: 'noopener,noreferrer' },
@@ -306,10 +337,15 @@ test('safe OSC 8 provider filters schemes, preserves wrapped ranges, masks unsaf
     term.renderer.setHoveredHyperlinkId(3);
     assert.equal(term.renderer.hoveredHyperlinkId, 0, 'moving from a safe link to an unsafe link clears the underline');
 
-    row0[0].activate({ ctrlKey: false, metaKey: false });
-    assert.deepEqual(env.openCalls, [], 'plain click must not open a tab');
-    row0[0].activate({ metaKey: true });
-    row2[0].activate({ ctrlKey: true });
+    // Normal left-click opens safe OSC 8 links; active selection and non-primary buttons do not.
+    term.selected = true;
+    row0[0].activate({ button: 0 });
+    assert.deepEqual(env.openCalls, [], 'active selection must suppress OSC 8 link open');
+    term.selected = false;
+    row0[0].activate({ button: 2 });
+    assert.deepEqual(env.openCalls, [], 'right-click must not open OSC 8 link');
+    row0[0].activate({ button: 0, ctrlKey: false, metaKey: false });
+    row2[0].activate({ button: 0, ctrlKey: true });
     assert.deepEqual(env.openCalls, [
       { url: 'https://example.com/docs', target: '_blank', features: 'noopener,noreferrer' },
       { url: 'http://127.0.0.1:8080/status', target: '_blank', features: 'noopener,noreferrer' },
@@ -345,8 +381,9 @@ test('mount, resize, and fit clamp dimensions and ignore non-finite resize value
   }
 });
 
-// Bug it catches: ghostty-vt.wasm has no WASM max_pages limit, so oversized memory or runtime growth must fail closed.
-test('enforces WASM memory max bound on mount and trips before flushing oversized runtime memory', async () => {
+// Bug it catches (#3750, D4): growing Ghostty WASM memory past 64 MiB (or maxMemoryBytes) during write() or resize()
+// called tripFailure(), wiped queued output, and permanently killed the live terminal session view.
+test('validates WASM memory on mount while allowing non-fatal runtime memory growth past 64 MiB', async () => {
   const env = makeEnv({ memBytes: 2048 });
   try {
     const tooBig = env.makeAdapter();
@@ -355,27 +392,30 @@ test('enforces WASM memory max bound on mount and trips before flushing oversize
     const badCap = env.makeAdapter();
     await assert.rejects(() => badCap.mount(env.host, { maxMemoryBytes: 0 }), { name: 'TypeError', message: /positive finite/i });
 
-    const errors = [];
     const bp = [];
-    const adapter = env.makeAdapter({ onError: (e) => errors.push(e), onBackpressure: (b) => bp.push(b) });
+    const adapter = env.makeAdapter({ onBackpressure: (b) => bp.push(b) });
     await adapter.mount(env.host, { maxMemoryBytes: 4096 });
-    const unguarded = env.makeAdapter();
-    await unguarded.mount(env.host, { maxMemoryBytes: 4096 });
+    const term = env.terms[0];
 
-    env.ghostty.memory = { buffer: new ArrayBuffer(8192) };
-    const ok = adapter.write(new Uint8Array(256 * 1024));
-    assert.equal(ok, false, 'failed chunk trip stops the caller from sending more');
-    assert.deepEqual(bp, [true, false], 'failed chunk trip clears backpressure');
-    assert.equal(errors.length, 1);
-    assert.match(errors[0].message, /memory exceeded limit/i);
-    assert.equal(env.terms[0].writes.length, 0);
-    assert.equal(adapter.write(new Uint8Array(64)), false);
+    // Simulate Ghostty WASM growing past both maxMemoryBytes and the default 64 MiB threshold.
+    env.ghostty.memory = { buffer: new ArrayBuffer(65 * 1024 * 1024) };
+    let doneCount = 0;
+    const ok = adapter.write(new Uint8Array(32 * 1024), () => { doneCount += 1; });
+    assert.equal(ok, true, 'runtime memory growth must not trip failure or stall writes');
+    assert.deepEqual(bp, [], 'normal write after memory growth must not trigger backpressure');
+    assert.equal(term.writes.length, 1);
+    term.writeCallbacks.shift()();
+    term.writeCallbacks.shift()();
+    assert.equal(term.writes.length, 2);
+    assert.equal(doneCount, 1);
 
-    assert.throws(() => unguarded.write(new Uint8Array(64)), /memory exceeded limit/i);
-    assert.throws(() => unguarded.write(new Uint8Array(64)), /memory exceeded limit/i);
-    assert.equal(env.terms[1].writes.length, 0);
+    // resize() after memory growth must also succeed without killing subsequent writes.
+    assert.deepEqual(plain(adapter.resize(100, 30)), { cols: 100, rows: 30 });
+    let afterResizeDone = 0;
+    assert.equal(adapter.write(new Uint8Array(64), () => { afterResizeDone += 1; }), true);
+    term.writeCallbacks.shift()();
+    assert.equal(afterResizeDone, 1);
     adapter.dispose();
-    unguarded.dispose();
   } finally {
     env.cleanup();
   }
@@ -480,34 +520,56 @@ test('write drains synchronous callbacks cleanly and normalizes empty, string, a
   }
 });
 
-// Bug it catches: hidden tabs keep spinning Ghostty rAF and accumulate stalled write callbacks.
-test('hidden visibility pauses rAF and queues writes until visible; manual pause stays paused', async () => {
+// Bug it catches (#3750, D5): hiding the Terminal tab paused write draining and left rAF-backed callbacks
+// in flight, piling up incoming PTY bytes behind a false 256 KiB backpressure stall when switching tabs.
+test('hidden visibility pauses rAF without stalling writes or tripping false backpressure; manual pause stays paused', async () => {
   const env = makeEnv();
   try {
-    const adapter = env.makeAdapter();
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
     await adapter.mount(env.host);
     const term = env.terms[0];
     const startFrame = term.animationFrameId;
     term.scrollAnimationFrame = 999;
 
+    // Start an async chunk while visible, then hide before its rAF callback runs.
+    let inFlightDone = 0;
+    assert.equal(adapter.write(new Uint8Array(16 * 1024), () => { inFlightDone += 1; }), true);
+    assert.equal(term.writeCallbacks.length, 1);
+    const staleCb = term.writeCallbacks.shift();
+
     env.setVisibility('hidden');
     assert.deepEqual(env.canceledFrames, [startFrame, 999]);
     assert.equal(term.animationFrameId, undefined);
     assert.equal(term.scrollAnimationFrame, undefined);
+    assert.equal(inFlightDone, 1, 'in-flight chunk settles when tab hides so draining never blocks on paused rAF');
 
-    adapter.write(new Uint8Array(32 * 1024));
-    assert.equal(term.writes.length, 0, 'no write chunks dispatched while hidden');
+    // Stream 320 KiB (above 256 KiB high-water) across 20 chunks while hidden; no stall and no false backpressure.
+    let hiddenDone = 0;
+    for (let i = 0; i < 20; i += 1) {
+      assert.equal(adapter.write(new Uint8Array(16 * 1024), () => { hiddenDone += 1; }), true);
+    }
+    assert.equal(term.writes.length, 21, 'all hidden-tab chunks drain immediately');
+    assert.equal(term.writeCallbacks.length, 0, 'hidden-tab writes must not register rAF callbacks');
+    assert.equal(hiddenDone, 20);
+    assert.deepEqual(bp, [], 'hidden-tab streaming must not trip a false 256 KiB backpressure pause');
 
-    // Manual pause prevents automatic resume when visibility returns.
+    // Late rAF callback from before hiding is ignored (no double-ack or error).
+    staleCb();
+    assert.equal(inFlightDone, 1);
+
+    // Manual pause still pauses both rAF and write draining even after visibility returns.
     adapter.pause();
+    adapter.write(new Uint8Array(32 * 1024));
+    assert.equal(term.writes.length, 21, 'manual pause queues writes');
     env.setVisibility('visible');
-    assert.equal(term.writes.length, 0);
+    assert.equal(term.writes.length, 21);
     assert.equal(term.renderStarts, 1);
 
     adapter.resume();
     assert.equal(term.renderStarts, 2);
-    assert.equal(term.writes.length, 1);
-    assert.equal(term.writes[0].byteLength, 16384);
+    assert.equal(term.writes.length, 22);
+    assert.equal(term.writes[21].byteLength, 16384);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -593,11 +655,15 @@ test('focus uses DASH_FOCUS.focusQuiet and dispose tears down listeners, frames,
     assert.equal(env.focusCalls[1].el, term.textarea);
 
     let staleDone = 0;
+    adapter.pause();
     adapter.write(new Uint8Array(16 * 1024), () => { staleDone += 1; });
     adapter.dispose();
     adapter.dispose(); // idempotent
 
     env.setVisibility('visible');
+    env.host.dispatchEvent(new env.window.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 0, clientY: 0 }));
+    env.doc.dispatchEvent(new env.window.MouseEvent('mousemove', { bubbles: true, clientX: 20, clientY: 0 }));
+    env.doc.dispatchEvent(new env.window.MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 20, clientY: 0 }));
     assert.equal(term.disposed, true);
     assert.equal(term.dataSubDisposed, true);
     assert.equal(env.fits[0].disposed, true);
@@ -682,7 +748,7 @@ test('mount forwards theme/fontSize while enforcing scrollback; setTheme redraws
     const term = env.terms[0];
     assert.deepEqual(plain(term.opts.theme), dark);
     assert.equal(term.opts.fontSize, 12);
-    assert.equal(term.opts.scrollback, 2000);
+    assert.equal(term.opts.scrollback, 10000);
 
     const themeUpdates = [];
     const renderCalls = [];

@@ -111,8 +111,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
 - Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
-- `Ctrl`-click (or `Cmd`-click on macOS) opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Links
-  with `javascript:`, `data:` or other schemes are ignored.
+- Left-clicking an `http:` or `https:` link opens it in a new tab with `noopener noreferrer`. Drag-selecting text does
+  not open a link. Links with `javascript:`, `data:` or other schemes are ignored.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores browser clipboard read queries (`?`). Because tmux uses `set-clipboard on` for plain program OSC 52 writes,
   tmux answers `?` locally from its own top paste buffer.

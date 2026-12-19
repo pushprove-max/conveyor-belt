@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Async Ghostty terminal adapter for the standalone /terminal page (#3707).
-// Isolates ghostty-web WASM loading, memory caps, safe http(s) link providers, bounded write-only OSC 52 copy,
-// hidden-tab rAF pause, 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
+// Isolates ghostty-web WASM loading, mount-time memory checks, safe http(s) link providers, bounded write-only OSC 52 copy,
+// hidden-tab rAF pause without write-drain stall, 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
 // DASH_FOCUS focusing, and user-input vs terminal-reply separation behind one testable seam.
 // Lazy-loaded by /terminal only; stays out of index.html and the main Board bundle.
 (() => {
@@ -9,7 +9,7 @@
 
   const MODULE_URL = '/vendor/ghostty/ghostty-web.js';
   const WASM_URL = '/vendor/ghostty/ghostty-vt.wasm';
-  const SCROLLBACK_LINES = 2000;
+  const SCROLLBACK_LINES = 10000;
   const CHUNK_BYTES = 16 * 1024;
   const HIGH_WATER_BYTES = 256 * 1024;
   const LOW_WATER_BYTES = 64 * 1024;
@@ -22,11 +22,12 @@
   // ghostty-vt.wasm substitutes these defaults when fgColor / bgColor are omitted or 0.
   const DEFAULT_WASM_FG = Object.freeze({ r: 204, g: 204, b: 204 });
   const DEFAULT_WASM_BG = Object.freeze({ r: 0, g: 0, b: 0 });
-  // ghostty-vt.wasm ships with min=19 pages and no WASM max_pages limit, so enforce a hard cap here.
+  // ghostty-vt.wasm ships with min=19 pages and no WASM max_pages limit; check on mount only (runtime growth is non-fatal).
   const MAX_WASM_MEMORY_BYTES = 64 * 1024 * 1024;
   const ESC = '\u001b';
   const REPLY_BODY_RE = /^(?:\?[\d;]*c|>[\d;]*c|\d+;\d+R|[03]n)$/;
   const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
+  const DRAG_THRESHOLD_PX = 4;
   const MAX_OSC52_BYTES = 64 * 1024;
   const MAX_OSC52_B64_LEN = Math.ceil(MAX_OSC52_BYTES / 3) * 4;
   const MAX_OSC52_CODE_LEN = 4;
@@ -129,7 +130,34 @@
     return false;
   }
 
-  function wrapLinkProvider(term, provider, win) {
+  function attachLinkDragGuard(state, term, el) {
+    const target = (term && term.element) || el;
+    if (!target || typeof target.addEventListener !== 'function') return;
+    state.linkTarget = target;
+    state.onLinkMouseDown = (ev) => {
+      if (!ev || ev.button !== 0) return;
+      state.drag.active = true;
+      state.drag.moved = false;
+      state.drag.x = ev.clientX;
+      state.drag.y = ev.clientY;
+    };
+    state.onLinkMouseMove = (ev) => {
+      if (!state.drag.active || state.drag.moved || !ev) return;
+      if (Math.hypot(ev.clientX - state.drag.x, ev.clientY - state.drag.y) > DRAG_THRESHOLD_PX) {
+        state.drag.moved = true;
+      }
+    };
+    state.onLinkMouseUp = () => {
+      state.drag.active = false;
+    };
+    target.addEventListener('mousedown', state.onLinkMouseDown);
+    if (state.doc && typeof state.doc.addEventListener === 'function') {
+      state.doc.addEventListener('mousemove', state.onLinkMouseMove);
+      state.doc.addEventListener('mouseup', state.onLinkMouseUp);
+    }
+  }
+
+  function wrapLinkProvider(state, term, provider, win) {
     const origProvide = provider.provideLinks;
     provider.provideLinks = function provideLinks(row, callback) {
       origProvide.call(provider, row, (links) => {
@@ -145,7 +173,9 @@
             text: safeHref,
             range: link.range,
             activate(ev) {
-              if (!ev || !(ev.ctrlKey || ev.metaKey)) return;
+              if (!ev || (typeof ev.button === 'number' && ev.button !== 0)) return;
+              if (state.drag.moved || (typeof term.hasSelection === 'function' && term.hasSelection())) return;
+              if (typeof ev.preventDefault === 'function') ev.preventDefault();
               win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
             },
           });
@@ -155,11 +185,12 @@
     };
   }
 
-  function installSafeLinks(term, win) {
+  function installSafeLinks(state, term, win, el) {
     const ld = term && term.linkDetector;
     if (!ld) return;
+    attachLinkDragGuard(state, term, el);
     for (const provider of ld.providers) {
-      wrapLinkProvider(term, provider, win);
+      wrapLinkProvider(state, term, provider, win);
     }
     const origSetHover = term.renderer.setHoveredHyperlinkId;
     term.renderer.setHoveredHyperlinkId = function setHoveredHyperlinkId(id) {
@@ -222,24 +253,14 @@
     if (typeof state.onBackpressure === 'function') state.onBackpressure(next);
   }
 
-  function isPaused(state) {
+  function isRenderPaused(state) {
     return state.manualPaused || state.hiddenPaused;
   }
 
-  function tripFailure(state, err) {
-    state.failed = err;
-    state.queue.length = 0;
-    state.pendingBytes = 0;
-    state.inFlight = false;
-    emitBackpressure(state, false);
-    if (typeof state.onError === 'function') state.onError(err);
-    else throw err;
-  }
-
   function settleChunk(state, entry) {
-    if (entry.settled || state.disposed) return;
+    if (!entry || entry.settled || state.disposed) return;
     entry.settled = true;
-    state.inFlight = false;
+    if (state.inFlightEntry === entry) state.inFlightEntry = null;
     state.pendingBytes = Math.max(0, state.pendingBytes - entry.chunk.byteLength);
     if (state.backpressured && state.pendingBytes <= LOW_WATER_BYTES) {
       emitBackpressure(state, false);
@@ -402,15 +423,21 @@
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    try {
-      checkMemory(state.ghostty, state.maxMemoryBytes);
-    } catch (err) {
-      tripFailure(state, err);
-      return false;
-    }
     scanOsc52Chunk(state, entry.chunk);
+    // ghostty-web writes to WASM synchronously and defers only its callback to requestAnimationFrame,
+    // which browsers throttle in hidden tabs; omit the callback while hidden so draining never stalls.
+    if (state.hiddenPaused) {
+      state.inWrite = true;
+      try {
+        state.term.write(entry.chunk);
+      } finally {
+        state.inWrite = false;
+      }
+      settleChunk(state, entry);
+      return true;
+    }
     let syncDone = false;
-    state.inFlight = true;
+    state.inFlightEntry = entry;
     state.inWrite = true;
     try {
       state.term.write(entry.chunk, () => {
@@ -422,7 +449,7 @@
         if (!state.flushing) flushQueue(state);
       });
     } catch (err) {
-      state.inFlight = false;
+      if (state.inFlightEntry === entry) state.inFlightEntry = null;
       throw err;
     } finally {
       state.inWrite = false;
@@ -432,10 +459,10 @@
   }
 
   function flushQueue(state) {
-    if (state.flushing || state.disposed || state.failed || !state.term) return;
+    if (state.flushing || state.disposed || !state.term) return;
     state.flushing = true;
     try {
-      while (!isPaused(state) && !state.inFlight && state.queue.length > 0 && !state.failed && !state.disposed) {
+      while (!state.manualPaused && !state.inFlightEntry && state.queue.length > 0 && !state.disposed) {
         if (!dispatchOneChunk(state)) break;
       }
     } finally {
@@ -462,8 +489,12 @@
 
   function syncPause(state) {
     if (state.disposed || !state.term) return;
-    if (isPaused(state)) {
+    if (isRenderPaused(state)) {
       cancelFrames(state.term, state.caf);
+      if (state.hiddenPaused && state.inFlightEntry) {
+        settleChunk(state, state.inFlightEntry);
+      }
+      if (!state.manualPaused) flushQueue(state);
       return;
     }
     if (!state.term.animationFrameId && typeof state.term.startRenderLoop === 'function') {
@@ -596,6 +627,18 @@
       state.doc.removeEventListener('visibilitychange', state.onVisibility);
     }
     state.onVisibility = null;
+    if (state.linkTarget && state.onLinkMouseDown && typeof state.linkTarget.removeEventListener === 'function') {
+      state.linkTarget.removeEventListener('mousedown', state.onLinkMouseDown);
+    }
+    if (state.doc && typeof state.doc.removeEventListener === 'function') {
+      if (state.onLinkMouseMove) state.doc.removeEventListener('mousemove', state.onLinkMouseMove);
+      if (state.onLinkMouseUp) state.doc.removeEventListener('mouseup', state.onLinkMouseUp);
+    }
+    state.linkTarget = null;
+    state.onLinkMouseDown = null;
+    state.onLinkMouseMove = null;
+    state.onLinkMouseUp = null;
+    state.drag = { active: false, moved: false, x: 0, y: 0 };
     state.themeRemap = null;
     state.term = null;
     state.fitAddon = null;
@@ -609,7 +652,6 @@
     if (!el) throw new TypeError('mount() requires a container element');
     state.maxMemoryBytes = resolveMaxMemory(opts);
     if (opts && typeof opts.onBackpressure === 'function') state.onBackpressure = opts.onBackpressure;
-    if (opts && typeof opts.onError === 'function') state.onError = opts.onError;
     const runtime = await loadRuntime(state.deps);
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
     const ghostty = await runtime.load(WASM_URL);
@@ -621,7 +663,7 @@
     let fitAddon = null;
     try {
       term.open(el);
-      installSafeLinks(term, state.win);
+      installSafeLinks(state, term, state.win, el);
       wireTerminal(state, term);
       installThemeRemap(state, term, termOpts.theme);
       if (runtime.FitAddon) {
@@ -637,7 +679,7 @@
       state.rows = dims.rows;
       state.mounted = true;
       attachVisibility(state);
-      if (isPaused(state)) cancelFrames(term, state.caf);
+      if (isRenderPaused(state)) cancelFrames(term, state.caf);
       return dims;
     } catch (err) {
       cleanupMount(state, term, fitAddon);
@@ -654,12 +696,6 @@
     state.cols = dims.cols;
     state.rows = dims.rows;
     state.term.resize(dims.cols, dims.rows);
-    try {
-      checkMemory(state.ghostty, state.maxMemoryBytes);
-    } catch (err) {
-      tripFailure(state, err);
-      throw err;
-    }
     return dims;
   }
 
@@ -777,7 +813,7 @@
     state.mounted = false;
     state.queue.length = 0;
     state.pendingBytes = 0;
-    state.inFlight = false;
+    state.inFlightEntry = null;
     state.inputListeners.clear();
     state.replyListeners.clear();
     resetOsc52(state.osc52);
@@ -800,11 +836,12 @@
       caf: resolveCaf(deps, win),
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      onError: deps && typeof deps.onError === 'function' ? deps.onError : null,
       maxMemoryBytes: MAX_WASM_MEMORY_BYTES,
       ghostty: null, term: null, fitAddon: null, container: null, dataSub: null, onVisibility: null, themeRemap: null,
-      mounted: false, disposed: false, failed: null, manualPaused: false, hiddenPaused: false,
-      backpressured: false, inFlight: false, flushing: false, inWrite: false, inPaste: false,
+      linkTarget: null, onLinkMouseDown: null, onLinkMouseMove: null, onLinkMouseUp: null,
+      drag: { active: false, moved: false, x: 0, y: 0 },
+      mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
+      backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       osc52: createOsc52State(),
       queue: [], inputListeners: new Set(), replyListeners: new Set(),
@@ -817,14 +854,10 @@
       mount: (el, opts) => mountAdapter(state, el, opts),
       write: (bytes, onDone) => {
         if (state.disposed) return false;
-        if (state.failed) {
-          if (typeof state.onError !== 'function') throw state.failed;
-          return false;
-        }
         if (!state.mounted || !state.term) throw new Error('Terminal adapter is not mounted');
         enqueueChunks(state, normalizeBytes(bytes, state.win, state.encode), onDone);
         flushQueue(state);
-        return !state.backpressured && !state.failed;
+        return !state.backpressured;
       },
       onUserInput: (cb) => addListener(state, state.inputListeners, cb),
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),

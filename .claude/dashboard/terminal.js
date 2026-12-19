@@ -454,12 +454,6 @@
       try {
         dims = await adapter.mount(entry.canvas, {
           terminalOptions: termChrome.mountOptions(entry),
-          onError: (err) => {
-            if (entry.disposed) return;
-            entry.status = 'error';
-            showNotice(err && err.message ? err.message : 'Terminal renderer error.');
-            renderChrome();
-          },
         });
       } catch (err) {
         safeDisposeAdapter(adapter);
