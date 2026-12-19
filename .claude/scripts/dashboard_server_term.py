@@ -33,8 +33,8 @@ TERM_TMUX_PANES_FMT = (
 )
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}'
 
-# Serializes session cap checks with session creation/kill against the conveyor-term tmux server.
-TERM_SESSIONS_LOCK = threading.Lock()
+# Serializes local session cap checks with session creation/kill against the conveyor-term tmux server.
+TERM_LOCAL_SESSIONS_LOCK = threading.Lock()
 
 
 def term_wsproto():
@@ -216,9 +216,9 @@ def _term_kill_for_reclaim(raw_sid, session_id, *, run_fn, check_rc_fn, drop_tic
 
 def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_tickets_fn, id_prefix='',
                            scope='terminal', owner='-'):
-    """Under TERM_SESSIONS_LOCK: reap dead/exited sessions first, then evict the oldest unattached idle session
-    until fewer than max_sessions remain. Raises Refused(409, 'session-limit') naming active sessions only when
-    all remaining sessions are live and currently attached."""
+    """Under TERM_LOCAL_SESSIONS_LOCK or TERM_HOST_SESSIONS_LOCK: reap dead/exited sessions first, then evict the
+    oldest unattached idle session until fewer than max_sessions remain. Raises Refused(409, 'session-limit') naming
+    active sessions only when all remaining sessions are live and currently attached."""
     g = globals()
     refuse = g['_term_refuse']
     panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
@@ -270,12 +270,12 @@ def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_
 
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
                          extra_fields=None):
-    """Under TERM_SESSIONS_LOCK: auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, optionally
-    inspect existing sessions via before_create(existing), spawn a detached tmux session with optional command and
-    @conveyor_* options, map tmux errors, and return the session dict."""
+    """Under TERM_LOCAL_SESSIONS_LOCK: auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id,
+    optionally inspect existing sessions via before_create(existing), spawn a detached tmux session with optional
+    command and @conveyor_* options, map tmux errors, and return the session dict."""
     g = globals()
     refuse = g['_term_refuse']
-    with TERM_SESSIONS_LOCK:
+    with TERM_LOCAL_SESSIONS_LOCK:
         existing = term_list_sessions(require_service=True, auto_start=True)
         if len(existing) >= MAX_TERM_SESSIONS:
             existing = _term_reclaim_sessions(
@@ -329,8 +329,8 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
 
 
 def term_create_local_shell(repo, owner):
-    """Validate repo from conveyor/host.json, enforce MAX_TERM_SESSIONS = 8 under TERM_SESSIONS_LOCK, and create a
-    detached shell-local tmux session via term_tmux() (`tmux -N -S`)."""
+    """Validate repo from conveyor/host.json, enforce MAX_TERM_SESSIONS = 8 under TERM_LOCAL_SESSIONS_LOCK, and create
+    a detached shell-local tmux session via term_tmux() (`tmux -N -S`)."""
     g = globals()
     refuse = g['_term_refuse']
     try:
@@ -353,7 +353,7 @@ def term_kill_session(session_id):
         raise refuse('invalid terminal session id', 400, 'bad-body')
     if g['term_is_remote_session_id'](session_id):
         return g['term_host_kill_session'](session_id)
-    with TERM_SESSIONS_LOCK:
+    with TERM_LOCAL_SESSIONS_LOCK:
         run = term_tmux_run('kill-session', '-t', f'={session_id}')
     _term_check_tmux_rc(run, session_id, 'could not end terminal session')
     g['_term_drop_tickets_for_session'](session_id)

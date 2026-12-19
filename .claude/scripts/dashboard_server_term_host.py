@@ -28,6 +28,8 @@ _TERM_HOST_SOCK_ABSENT = (
 _TERM_HOST_TMUX_MISSING = (
     'command not found',
 )
+# Serializes remote session cap checks with session creation/kill against the build host's conveyor-term tmux server.
+TERM_HOST_SESSIONS_LOCK = threading.Lock()
 _TERM_HOST_PROBE_LOCK = threading.Lock()
 _TERM_HOST_SOCK_CACHE = {}       # target -> validated remote_sock
 _TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic)
@@ -339,7 +341,7 @@ def term_create_host_shell(repo, owner):
         raise refuse(f'remote checkout path for {repo} in conveyor/host.json is invalid', 409, 'invalid-repo')
     remote_sock = term_host_socket_path(target)
     label = f'{repo} ({host} shell)'
-    with g['TERM_SESSIONS_LOCK']:
+    with TERM_HOST_SESSIONS_LOCK:
         existing = term_host_list_sessions(target=target, host=host, remote_sock=remote_sock, require_service=True)
         if len(existing) >= g['MAX_TERM_SESSIONS']:
             existing = g['_term_reclaim_sessions'](
@@ -386,7 +388,7 @@ def term_host_kill_session(session_id):
         raise refuse('invalid terminal session id', 400, 'bad-body')
     _, target, _, _ = _term_require_remote_host()
     remote_sock = term_host_socket_path(target)
-    with g['TERM_SESSIONS_LOCK']:
+    with TERM_HOST_SESSIONS_LOCK:
         run = term_tmux_host_run(target, remote_sock, ['kill-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}')
     g['_term_drop_tickets_for_session'](session_id)

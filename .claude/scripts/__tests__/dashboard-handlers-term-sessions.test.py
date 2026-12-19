@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -668,6 +669,98 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(bad_notty.returncode, 2)
         self.assertIn('not a TTY', bad_notty.stderr)
         self.assertNotIn('Traceback', bad_notty.stderr)
+
+    @staticmethod
+    def _run_in_thread(fn, timeout=2.0):
+        box = []
+        t = threading.Thread(target=lambda: box.append(fn()), daemon=True)
+        t.start()
+        t.join(timeout=timeout)
+        return t, box
+
+    def _assert_local_create_kill_while_remote_blocks(self, jar, remote_op, orig_run_script):
+        entered = threading.Event()
+        release = threading.Event()
+        block_cmd = 'list-sessions' if remote_op == 'create' else 'kill-session'
+
+        def fake_run_script(argv, timeout):
+            if argv and argv[0] == 'ssh':
+                cmd = argv[-1]
+                if block_cmd in cmd:
+                    entered.set()
+                    release.wait(timeout=5.0)
+                    out = (1, '', 'no sessions\n') if block_cmd == 'list-sessions' else (0, '', '')
+                    return subprocess.CompletedProcess(argv, *out)
+                if 'new-session' in cmd:
+                    return subprocess.CompletedProcess(argv, 0, '1700000000\n', '')
+                return subprocess.CompletedProcess(argv, 0, '/run/user/1000/conveyor-term/tmux.sock\n', '')
+            return orig_run_script(argv, timeout)
+
+        remote_box = []
+        local_threads = []
+        remote_thread = None
+        try:
+            with mock.patch.object(ds, 'run_script', side_effect=fake_run_script):
+                if remote_op == 'create':
+                    body, path, want = {'kind': 'shell-host', 'repo': 'project'}, '/api/terms', 201
+                else:
+                    body, path, want = {'sessionId': 'host-ct-0123456789ab'}, '/api/terms/kill', 200
+                remote_thread = threading.Thread(
+                    target=lambda: remote_box.append(dh.post(path, body, jar)),
+                    daemon=True,
+                )
+                remote_thread.start()
+                self.assertTrue(entered.wait(timeout=5.0), f'remote {remote_op} SSH call did not block')
+
+                t_create, create_box = self._run_in_thread(
+                    lambda: dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+                )
+                local_threads.append(t_create)
+                self.assertFalse(t_create.is_alive(), f'local create blocked while remote {remote_op} SSH call held lock')
+                self.assertEqual(len(create_box), 1, 'local create raised an exception')
+                self.assertEqual(create_box[0].status, 201, f'local create returned {create_box[0]!r}')
+                sid = create_box[0].json()['id']
+
+                t_kill, kill_box = self._run_in_thread(
+                    lambda: dh.post('/api/terms/kill', {'sessionId': sid}, jar)
+                )
+                local_threads.append(t_kill)
+                self.assertFalse(t_kill.is_alive(), f'local kill blocked while remote {remote_op} SSH call held lock')
+                self.assertEqual(len(kill_box), 1, 'local kill raised an exception')
+                self.assertEqual(kill_box[0].status, 200, f'local kill returned {kill_box[0]!r}')
+                self.assertEqual(kill_box[0].json(), {'killed': True, 'sessionId': sid})
+
+                release.set()
+                remote_thread.join(timeout=5.0)
+                self.assertFalse(remote_thread.is_alive(), f'remote {remote_op} thread did not exit')
+                self.assertEqual(len(remote_box), 1, f'remote {remote_op} raised an exception')
+                self.assertEqual(remote_box[0].status, want, f'remote {remote_op} returned {remote_box[0]!r}')
+        finally:
+            release.set()
+            if remote_thread is not None:
+                remote_thread.join(timeout=5.0)
+            for t in local_threads:
+                t.join(timeout=5.0)
+
+    def test_local_create_and_kill_succeed_while_remote_ssh_blocks(self):
+        # Bug (#3756 D2): shared TERM_SESSIONS_LOCK held across blocking remote SSH calls freezes local
+        # terminal create and kill.
+        self._start_tmux_fixture()
+        local_repo = os.path.join(dh.M, 'project-repo')
+        os.makedirs(local_repo, exist_ok=True)
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': 'buildbox',
+            'ssh': 'ops@buildbox.example.com',
+            'main': local_repo,
+            'records': [{'repo': 'project', 'main': local_repo}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        orig_run_script = ds.run_script
+        for remote_op in ('create', 'kill'):
+            with self.subTest(remote_op=remote_op):
+                self._assert_local_create_kill_while_remote_blocks(jar, remote_op, orig_run_script)
 
 
 if __name__ == '__main__':
