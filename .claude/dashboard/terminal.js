@@ -903,7 +903,7 @@
     if (typeof window.ResizeObserver === 'function') {
       state.resizeObs = new window.ResizeObserver((entries) => {
         if (Array.isArray(entries) && entries.length > 0 && entries.every((ev) => (
-          ev && ev.contentRect && (ev.contentRect.width <= 0 || ev.contentRect.height <= 0)
+          ev && ev.contentRect && window.DASH_TERM_UI.isHiddenViewport(ev.contentRect.width, ev.contentRect.height)
         ))) return;
         fitVisibleEntries();
       });
