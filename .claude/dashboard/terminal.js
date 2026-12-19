@@ -83,6 +83,16 @@
 
   const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
 
+  function hasLastingError() {
+    return Boolean(state.loadError || state.foremenError || state.hostError);
+  }
+
+  function restoreLastingError() {
+    if (!state.noticeText || state.noticeText === EXTERNAL_NOTICE || !hasLastingError()) return false;
+    showNotice('');
+    return true;
+  }
+
   function syncNotice() {
     const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
     const wasHidden = els.notice.hidden;
@@ -99,11 +109,12 @@
   }
 
   function clearNotice() {
-    if (state.noticeText && !state.noticeSticky) showNotice('');
+    if (state.noticeText && (!state.noticeSticky || hasLastingError())) showNotice('');
   }
 
   function clearExternalNotice(sessionId) {
     if (state.noticeText === EXTERNAL_NOTICE && (!sessionId || state.noticeSessionId === sessionId)) showNotice('');
+    else restoreLastingError();
   }
 
   function setEntryError(entry, msg) {
@@ -268,7 +279,7 @@
       applyCapability(data);
       loaded = true;
       state.loadError = '';
-      syncNotice();
+      if (!restoreLastingError()) syncNotice();
     } catch (err) {
       if (err && err.status === 401) {
         state.unauth = true;
@@ -488,6 +499,7 @@
   async function runConnectSession(entry) {
     entry.status = 'connecting';
     entry.errorMessage = '';
+    restoreLastingError();
     renderChrome();
     let ticketData;
     try {

@@ -2001,9 +2001,9 @@ test('embedded pop-out preserves active session and focus escape notifies parent
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ msg: { type: 'conveyor-term-focus-escape' }, origin: 'https://localhost:8443' }]);
 
-    // When rail is collapsed, F6 from panes falls back to #btn-new.
-    doc.getElementById('btn-rail').click();
-    doc.getElementById('btn-rail').focus();
+    // When preferred #btn-rail is hidden (rail not collapsed), F6 from panes falls back to #btn-new.
+    const btnRail = doc.getElementById('btn-rail');
+    btnRail.hidden = true;
     doc.getElementById('pane-host').tabIndex = -1;
     doc.getElementById('pane-host').focus();
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F6', bubbles: true, cancelable: true }));
@@ -2104,6 +2104,109 @@ test('transient copy notice clears on tab switch and does not hide a later /api/
     await settle();
     assert.equal(notice.hidden, false);
     assert.match(notice.textContent, /terms unavailable/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3757 follow-up F1): sticky clipboard errors stayed ahead of hostError/foremenError forever
+// because clearNotice skipped sticky notices and WS events, reconnect, and successful loadTerms never restored them.
+test('clipboard error shows over hostError, then tab switch, WS close, reconnect, and loadTerms restore hostError', async () => {
+  const hostErr = 'build host unreachable';
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-2'" },
+  ];
+  let failTicket = false;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], hostError: hostErr });
+      }
+      if (target === '/me' && method === 'GET') return jsonResp({ user: 'admin', role: 'admin', mfa: true });
+      if (target === '/api/terms/policy' && method === 'POST') return jsonResp({ mode: 'local', enrolled: true, revoked: false });
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        if (failTicket) return jsonResp('ticket unavailable', 500);
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w.navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          readText: async () => { throw new Error('denied'); },
+          writeText: async () => { throw new Error('denied'); },
+        },
+      });
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const notice = doc.getElementById('term-notice');
+    const pasteBtn = () => doc.querySelector('.touch-key[data-touch-key="Paste"]');
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(notice.textContent, hostErr);
+
+    // Tab switch restores hostError after a clipboard read error.
+    pasteBtn().click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+
+    // WebSocket close restores hostError after a clipboard read error.
+    pasteBtn().click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    sockets[1].close(1006, 'lost');
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+
+    // Reconnect attempt restores hostError even if ticket creation fails.
+    doc.getElementById('btn-sbar-attach').click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
+    failTicket = true;
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+    failTicket = false;
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    assert.equal(notice.textContent, hostErr);
+
+    // Successful loadTerms() (via Policy save) restores hostError after a clipboard read error.
+    pasteBtn().click();
+    await settle();
+    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    doc.getElementById('policy-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
   } finally {
     page.close();
   }
