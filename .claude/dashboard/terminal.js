@@ -44,6 +44,7 @@
       meError: '',
       meLoading: false,
       policyOpening: false,
+      policySaving: false,
       policyAdmins: [],
       policyAdminsError: '',
       sessions: [],
@@ -104,7 +105,7 @@
 
   function syncPanesInert() { termChrome.syncPanesInert(); }
 
-  function setModalState(modalEl, open, focusTarget) { termChrome.setModalState(modalEl, open, focusTarget); }
+  function setModalState(modalEl, open, focusTarget, opener) { termChrome.setModalState(modalEl, open, focusTarget, opener); }
 
   function focusEntry(entry) { termChrome.focusEntry(entry); }
 

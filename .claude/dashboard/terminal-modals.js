@@ -102,11 +102,16 @@
     return OPEN_CLI_MAP[rawKind];
   }
 
+  function isValidResearchCli(cli) {
+    if (typeof cli !== 'string' || !cli) return false;
+    return window.DASH_TERM_UI.CLI_OPTIONS.some((item) => item.value !== 'shell-local' && item.value === cli);
+  }
+
   function researchCliForRepo(state, repo) {
     const map = state && state.researchClis;
     if (!repo || !map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, repo)) return null;
     const cli = map[repo];
-    return typeof cli === 'string' && cli ? cli : null;
+    return isValidResearchCli(cli) ? cli : null;
   }
 
   function buildNewPayload(newKind, repo, cli) {
@@ -151,11 +156,48 @@
       els.newCli.value = 'shell-local';
     }
     els.newCli.disabled = isResearch && !configured;
-    els.newSubmit.disabled = !repo || (isResearch && !configured);
+    els.newSubmit.disabled = !repo || !els.newCli.value || (isResearch && !configured);
+  }
+
+  function choiceSummaryFor(state, repo, cli) {
+    if (!repo) return { title: 'No project available', desc: 'Add a local checkout to start a terminal.' };
+    if (state.newKind === 'lane-research') {
+      const configured = researchCliForRepo(state, repo);
+      if (!configured) {
+        return {
+          title: 'Research lane · Not configured',
+          desc: `Set lanes.research in .conveyor/project.json for ${repo}.`,
+        };
+      }
+      const label = window.DASH_TERM_UI.sessionCliLabel({ cli: configured });
+      return { title: `Research lane · ${label}`, desc: `Opens the guarded Research lane worktree for ${repo}.` };
+    }
+    if (!cli) return { title: 'CLI required', desc: 'Select a CLI to start a terminal.' };
+    if (state.newKind === 'lane-fast') {
+      const label = window.DASH_TERM_UI.sessionCliLabel({ cli });
+      return { title: `Fast lane · ${label}`, desc: `Opens the verified Fast lane worktree for ${repo}.` };
+    }
+    if (cli === 'shell-local') {
+      return { title: 'Local shell · Local', desc: `Interactive login shell in ${repo}.` };
+    }
+    if (cli === 'shell-host') {
+      return { title: 'Build-host shell · Remote SSH', desc: 'Isolated SSH shell on the remote build host.' };
+    }
+    const label = window.DASH_TERM_UI.sessionCliLabel({ cli });
+    const fm = foremanForRepo(state, repo);
+    return {
+      title: `Foreman · ${label}`,
+      desc: fm && fm.external
+        ? 'Running in another terminal. Take over from the session rail.'
+        : `Launches the Foreman in ${repo}.`,
+    };
   }
 
   function updateCliNote(ctx) {
     const { els, state, actions } = ctx;
+    const summary = choiceSummaryFor(state, els.newProject.value, els.newCli.value);
+    actions.setText(els.newChoiceTitle, summary.title);
+    actions.setText(els.newChoiceDesc, summary.desc);
     if (state.newKind === 'lane-fast') {
       actions.setText(els.newCliNote, 'Starting here opens the verified Fast lane worktree for the selected project.');
       els.newCliNote.hidden = false;
@@ -241,7 +283,7 @@
       els.newCli.value = mapped;
     }
     updateCliNote(ctx);
-    actions.setModalState(els.modalNew, true, els.newSubmit.disabled ? els.newCancel : els.newProject);
+    actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
   }
 
   function syncPolicyOwnerOptions(ctx) {
@@ -263,6 +305,16 @@
     if (prev && admins.includes(prev)) els.policyOwner.value = prev;
   }
 
+  function policyMfaBlockReason(state) {
+    if (state.me && state.me.local) {
+      return 'Remote mode requires a named admin login session, not local device access.';
+    }
+    if (state.me && state.me.mfa === false) {
+      return 'Enable authenticator MFA on your admin account before saving remote mode.';
+    }
+    return '';
+  }
+
   function syncPolicyFields(ctx) {
     const { els, state, actions } = ctx;
     const mode = els.policyMode.value;
@@ -278,11 +330,10 @@
       ? POLICY_MODE_NOTES[mode]
       : POLICY_MODE_NOTES.off;
     actions.setText(els.policyModeNote, note);
-    if (isMfa && isLocalUser) {
-      actions.setText(els.policyMfaWarn, 'Remote mode requires a named admin login session, not local device access.');
-      els.policyMfaWarn.hidden = false;
-    } else if (isMfa && state.me && state.me.mfa === false) {
-      actions.setText(els.policyMfaWarn, 'Enable authenticator MFA on your admin account before saving remote mode.');
+    const mfaBlock = isMfa ? policyMfaBlockReason(state) : '';
+    els.policySubmit.disabled = Boolean(state.policySaving || mfaBlock);
+    if (mfaBlock) {
+      actions.setText(els.policyMfaWarn, mfaBlock);
       els.policyMfaWarn.hidden = false;
     } else if (isLocalMode && isLocalUser && state.policyAdminsError) {
       actions.setText(els.policyMfaWarn, `Could not load admin accounts: ${state.policyAdminsError}`);
@@ -296,7 +347,7 @@
     }
   }
 
-  function openPolicyModal(ctx) {
+  function openPolicyModal(ctx, opener) {
     const { els, state, actions } = ctx;
     const isAdmin = Boolean(state.me && state.me.role === 'admin');
     els.policyCode.value = '';
@@ -312,7 +363,7 @@
       els.policySubmit.hidden = true;
       els.policyCancel.hidden = true;
       if (state.meError) actions.setErr(els.policyError, state.meError);
-      actions.setModalState(els.modalPolicy, true, els.policyClose);
+      actions.setModalState(els.modalPolicy, true, els.policyClose, opener);
       return;
     }
     els.policyReadonly.hidden = true;
@@ -326,7 +377,7 @@
     }
     syncPolicyOwnerOptions(ctx);
     syncPolicyFields(ctx);
-    actions.setModalState(els.modalPolicy, true, els.policyMode);
+    actions.setModalState(els.modalPolicy, true, els.policyMode, opener);
   }
 
   async function loadMe(ctx) {
@@ -385,6 +436,7 @@
   async function openPolicy(ctx) {
     const { state, actions } = ctx;
     if (state.unauth || state.policyOpening) return;
+    const opener = document.activeElement;
     state.policyOpening = true;
     try {
       await loadMe(ctx);
@@ -403,7 +455,7 @@
       return;
     }
     actions.renderChrome();
-    openPolicyModal(ctx);
+    openPolicyModal(ctx, opener);
   }
 
   function validatePolicyPayload(ctx, payload, isLocalUser) {
@@ -424,6 +476,11 @@
       }
     }
     if (payload.mode === 'admin-mfa') {
+      const mfaBlock = policyMfaBlockReason(state);
+      if (mfaBlock) {
+        actions.setErr(els.policyError, mfaBlock);
+        return false;
+      }
       if (!payload.origin) {
         actions.setErr(els.policyError, 'Enter an exact HTTPS origin URL.');
         actions.focusQuiet(els.policyOrigin);
@@ -441,7 +498,7 @@
   async function handlePolicySubmit(ctx, ev) {
     ev.preventDefault();
     const { els, state, actions } = ctx;
-    if (!state.me || state.me.role !== 'admin') return;
+    if (!state.me || state.me.role !== 'admin' || state.policySaving) return;
     actions.setErr(els.policyError, '');
     const isLocalUser = Boolean(state.me && state.me.local);
     const mode = els.policyMode.value;
@@ -450,20 +507,25 @@
       : '';
     const payload = buildPolicyPayload(mode, els.policyOrigin.value, els.policyCode.value, owner);
     if (!validatePolicyPayload(ctx, payload, isLocalUser)) return;
+    state.policySaving = true;
     els.policySubmit.disabled = true;
     let res;
     try {
-      res = await actions.postJson('/api/terms/policy', payload);
-    } catch (err) {
-      actions.setErr(els.policyError, err && err.message ? err.message : 'Could not update terminal policy.');
-      els.policySubmit.disabled = false;
-      return;
+      try {
+        res = await actions.postJson('/api/terms/policy', payload);
+      } catch (err) {
+        actions.setErr(els.policyError, err && err.message ? err.message : 'Could not update terminal policy.');
+        return;
+      }
+      els.policyCode.value = '';
+      if (res && res.revoked) actions.resetUnlockedState();
+      await actions.loadTerms();
+      actions.setModalState(els.modalPolicy, false);
+    } finally {
+      state.policySaving = false;
+      const mfaBlock = els.policyMode.value === 'admin-mfa' ? policyMfaBlockReason(state) : '';
+      els.policySubmit.disabled = Boolean(mfaBlock);
     }
-    els.policyCode.value = '';
-    if (res && res.revoked) actions.resetUnlockedState();
-    await actions.loadTerms();
-    actions.setModalState(els.modalPolicy, false);
-    els.policySubmit.disabled = false;
   }
 
   function populateTakeoverCliOptions(ctx) {
@@ -555,5 +617,7 @@
     buildPolicyPayload,
     createTermModals,
     buildNewPayload,
+    choiceSummaryFor,
+    policyMfaBlockReason,
   });
 })();

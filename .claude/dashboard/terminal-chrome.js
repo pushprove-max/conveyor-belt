@@ -516,6 +516,7 @@
       actions.setErr(els.newError, '');
     } else if (modalEl === els.modalPolicy) {
       els.policyCode.value = '';
+      els.policyOrigin.value = '';
       actions.setErr(els.policyError, '');
       els.policySubmit.disabled = false;
     } else if (modalEl === els.modalTakeover) {
@@ -527,10 +528,10 @@
     }
   }
 
-  function setModalState(ctx, modalEl, open, focusTarget) {
+  function setModalState(ctx, modalEl, open, focusTarget, openerEl) {
     const { state, actions } = ctx;
     if (open) {
-      if (!state.openModal) state.modalOpener = document.activeElement;
+      if (!state.openModal) state.modalOpener = openerEl !== undefined ? openerEl : document.activeElement;
       if (state.openModal && state.openModal !== modalEl) state.openModal.hidden = true;
       state.openModal = modalEl;
       modalEl.hidden = false;
@@ -555,6 +556,23 @@
       remeasureAdaptersFont(ctx);
       onRefit();
     }).catch(() => { /* font load failure must not surface as unhandled rejection */ });
+  }
+
+  function collectNewModalEls(byId) {
+    return {
+      modalNew: byId('modal-new'),
+      formNew: byId('form-new'),
+      newClose: byId('new-close'),
+      newCancel: byId('new-cancel'),
+      newSubmit: byId('new-submit'),
+      newProject: byId('new-project'),
+      newCli: byId('new-cli'),
+      newCliHost: byId('new-cli-host'),
+      newChoiceTitle: byId('new-choice-title'),
+      newChoiceDesc: byId('new-choice-desc'),
+      newCliNote: byId('new-cli-note'),
+      newError: byId('new-error'),
+    };
   }
 
   function collectChromeEls(byId) {
@@ -594,16 +612,7 @@
       unlockCodeRow: byId('unlock-code-row'),
       unlockCode: byId('unlock-code'),
       unlockError: byId('unlock-error'),
-      modalNew: byId('modal-new'),
-      formNew: byId('form-new'),
-      newClose: byId('new-close'),
-      newCancel: byId('new-cancel'),
-      newSubmit: byId('new-submit'),
-      newProject: byId('new-project'),
-      newCli: byId('new-cli'),
-      newCliHost: byId('new-cli-host'),
-      newCliNote: byId('new-cli-note'),
-      newError: byId('new-error'),
+      ...collectNewModalEls(byId),
     };
   }
 
@@ -633,7 +642,7 @@
       clearExternalNotice: (sessionId) => clearExternalNotice(ctx, sessionId),
       EXTERNAL_NOTICE,
       syncPanesInert: () => syncPanesInert(ctx),
-      setModalState: (modalEl, open, focusTarget) => setModalState(ctx, modalEl, open, focusTarget),
+      setModalState: (modalEl, open, focusTarget, opener) => setModalState(ctx, modalEl, open, focusTarget, opener),
       focusEntry,
       isVisible,
       restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),

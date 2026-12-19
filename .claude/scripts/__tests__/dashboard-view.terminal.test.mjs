@@ -3,7 +3,7 @@
 // and WS stream rendering at end of ws open, rail toggle (Full Width), ?open= preselection without
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
-import { cases, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1235,9 +1235,10 @@ test('admin transitions disabled -> local -> unlocked -> off via policy modal wi
   }
 });
 
-// Bug it catches (#3728): admin-mfa form skipped origin/code validation, dropped 400/401/403 server errors,
-// persisted MFA codes in web storage, or failed to warn LOCAL/no-MFA admins and clear code on close/save.
-test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns local/no-MFA, and never stores codes', async () => {
+// Bug it catches (#3728, #3765 slice 2): admin-mfa form allowed submitting with mfa:false or local:true,
+// skipped origin/code validation, dropped 400/401/403 server errors, persisted MFA codes in web storage,
+// or failed to clear code/origin on close/save.
+test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, disables local/no-MFA saves, and never stores codes', async () => {
   let me = { user: 'max', role: 'admin', mfa: false };
   let mode = 'local';
   const posted = [];
@@ -1267,7 +1268,9 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     const codeEl = doc.getElementById('policy-code');
     const warnEl = doc.getElementById('policy-mfa-warn');
     const errEl = doc.getElementById('policy-error');
+    const submitBtn = doc.getElementById('policy-submit');
 
+    // Named admin without MFA sees the warning and cannot submit admin-mfa.
     modeSel.value = 'admin-mfa';
     modeSel.dispatchEvent(new w.Event('change'));
     assert.equal(doc.getElementById('policy-origin-row').hidden, false);
@@ -1275,48 +1278,18 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     assert.equal(originEl.value, 'https://localhost:8443');
     assert.equal(warnEl.hidden, false);
     assert.match(warnEl.textContent, /MFA/i);
-
-    // Missing origin / missing code are rejected before calling the server.
-    originEl.value = '';
-    doc.getElementById('policy-submit').click();
+    assert.equal(submitBtn.disabled, true);
+    doc.getElementById('form-policy').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     assert.equal(posted.length, 0);
     assert.equal(errEl.hidden, false);
-    assert.match(errEl.textContent, /origin/i);
+    assert.match(errEl.textContent, /MFA/i);
+    modeSel.value = 'local';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, false);
 
-    originEl.value = 'http://insecure.example.com';
-    codeEl.value = '';
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.equal(posted.length, 0);
-    assert.match(errEl.textContent, /authenticator code/i);
-
-    // Server 400, 401, and 403 responses surface cleanly without closing the modal.
-    codeEl.value = ' 123456 ';
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.deepEqual(posted[0], { mode: 'admin-mfa', origin: 'http://insecure.example.com', code: '123456' });
-    assert.equal(doc.getElementById('modal-policy').hidden, false);
-    assert.match(errEl.textContent, /invalid https origin/i);
-
-    originEl.value = 'https://board.example.com:8443';
-    nextResp = () => jsonResp('wrong code', 401);
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.match(errEl.textContent, /wrong code/i);
-
-    nextResp = () => jsonResp('admin access is required to change terminal policy', 403);
-    doc.getElementById('policy-submit').click();
-    await settle();
-    assert.match(errEl.textContent, /admin access is required/i);
-
-    // Escape clears the authenticator code and error message.
-    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    assert.equal(doc.getElementById('modal-policy').hidden, true);
-    assert.equal(codeEl.value, '');
-    assert.equal(errEl.hidden, true);
-
-    // LOCAL admin sees the named-session warning; valid admin-mfa save succeeds and refreshes mode.
+    // LOCAL admin sees the named-session warning and cannot submit admin-mfa.
+    doc.getElementById('policy-close').click();
     me = { user: 'local', role: 'admin', local: true };
     doc.getElementById('btn-policy').click();
     await settle();
@@ -1325,13 +1298,81 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     modeSel.dispatchEvent(new w.Event('change'));
     assert.equal(warnEl.hidden, false);
     assert.match(warnEl.textContent, /named admin login session/i);
+    assert.equal(submitBtn.disabled, true);
+    doc.getElementById('form-policy').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.match(errEl.textContent, /named admin login session/i);
+    modeSel.value = 'local';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, false);
+    doc.getElementById('policy-close').click();
 
+    // Named admin with MFA enabled can validate origin/code, surface 400/401/403, and save admin-mfa.
+    me = { user: 'max', role: 'admin', mfa: true };
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, false);
+    assert.equal(warnEl.hidden, true);
+
+    // Missing origin / missing code are rejected before calling the server.
+    originEl.value = '';
+    submitBtn.click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.equal(errEl.hidden, false);
+    assert.match(errEl.textContent, /origin/i);
+
+    originEl.value = 'http://insecure.example.com';
+    codeEl.value = '';
+    submitBtn.click();
+    await settle();
+    assert.equal(posted.length, 0);
+    assert.match(errEl.textContent, /authenticator code/i);
+
+    // Server 400, 401, and 403 responses surface cleanly without closing the modal.
+    codeEl.value = ' 123456 ';
+    submitBtn.click();
+    await settle();
+    assert.deepEqual(posted[0], { mode: 'admin-mfa', origin: 'http://insecure.example.com', code: '123456' });
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+    assert.match(errEl.textContent, /invalid https origin/i);
+
+    originEl.value = 'https://board.example.com:8443';
+    nextResp = () => jsonResp('wrong code', 401);
+    submitBtn.click();
+    await settle();
+    assert.match(errEl.textContent, /wrong code/i);
+
+    nextResp = () => jsonResp('admin access is required to change terminal policy', 403);
+    submitBtn.click();
+    await settle();
+    assert.match(errEl.textContent, /admin access is required/i);
+
+    // Escape clears the authenticator code, unsaved origin, and error message.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(codeEl.value, '');
+    assert.equal(originEl.value, '');
+    assert.equal(errEl.hidden, true);
+
+    // Reopening defaults origin back to window.location.origin; valid save succeeds and refreshes mode.
+    doc.getElementById('btn-policy').click();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(originEl.value, 'https://localhost:8443');
+    originEl.value = 'https://board.example.com:8443';
     codeEl.value = '654321';
     nextResp = () => {
       mode = 'admin-mfa';
       return jsonResp({ mode: 'admin-mfa', enrolled: true, owner: 'max', origin: 'https://board.example.com:8443', revoked: true });
     };
-    doc.getElementById('policy-submit').click();
+    submitBtn.click();
     await settle();
     await settle();
     await settle();
@@ -1339,6 +1380,7 @@ test('admin-mfa policy checks origin/code, surfaces 400/401/403 errors, warns lo
     assert.deepEqual(posted[3], { mode: 'admin-mfa', origin: 'https://board.example.com:8443', code: '654321' });
     assert.equal(doc.getElementById('modal-policy').hidden, true);
     assert.equal(codeEl.value, '');
+    assert.equal(originEl.value, '');
     assert.equal(w.localStorage.length, 0);
     assert.equal(w.sessionStorage.length, 0);
     doc.getElementById('btn-empty-unlock').click();
@@ -2813,4 +2855,179 @@ test('rail row close buttons target only the clicked session and disable Disconn
   } finally {
     page.close();
   }
+});
+
+// Bug it catches (#3765 slice 2): invalid researchClis[repo] values left submit enabled with cli:'',
+// unconfigured research repos focused #new-cancel instead of #new-project, empty cli stayed submittable,
+// and .choice.picked showed static "Local shell · Local" copy for every selection.
+test('invalid researchClis and empty cli disable submit, unconfigured repo focuses project select, and .choice.picked updates', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'bad', label: 'bad shell' },
+    { kind: 'shell-local', repo: 'sh', label: 'sh shell' },
+    { kind: 'shell-local', repo: 'host', label: 'host shell' },
+    { kind: 'shell-local', repo: 'ok', label: 'ok shell' },
+    { kind: 'shell-host', repo: 'ok', label: 'ok buildbox' },
+  ];
+  const page = await bootPage('https://localhost:8443/terminal?open=lane-research&repo=bad', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [{ repo: 'ok', external: true }],
+        researchClis: { bad: 'bogus', sh: 'shell-local', host: 'shell-host', ok: 'codex' },
+      });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { w, doc, focusLog } = page;
+    const projSel = doc.getElementById('new-project');
+    const cliSel = doc.getElementById('new-cli');
+    const submitBtn = doc.getElementById('new-submit');
+    const noteEl = doc.getElementById('new-cli-note');
+    const pickedEl = doc.querySelector('#modal-new .choice.picked');
+
+    // Invalid researchCli ('bogus') disables cli and submit, warns as unconfigured, and focuses #new-project.
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(projSel.value, 'bad');
+    assert.equal(cliSel.disabled, true);
+    assert.equal(submitBtn.disabled, true);
+    assert.equal(focusLog.at(-1), projSel);
+    assert.match(noteEl.textContent, /not configured/i);
+    assert.match(pickedEl.textContent, /Research lane · Not configured/);
+    assert.match(pickedEl.textContent, /bad/);
+
+    for (const invalidRepo of ['sh', 'host']) {
+      projSel.value = invalidRepo;
+      projSel.dispatchEvent(new w.Event('change'));
+      assert.equal(cliSel.disabled, true, `expected cli disabled for ${invalidRepo}`);
+      assert.equal(submitBtn.disabled, true, `expected submit disabled for ${invalidRepo}`);
+      assert.match(pickedEl.textContent, /Research lane · Not configured/);
+    }
+
+    // Valid configured repo enables submit and updates .choice.picked to the configured CLI.
+    projSel.value = 'ok';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(cliSel.disabled, false);
+    assert.equal(cliSel.value, 'codex');
+    assert.equal(submitBtn.disabled, false);
+    assert.match(pickedEl.textContent, /Research lane · Codex/);
+    assert.match(pickedEl.textContent, /ok/);
+
+    // Normal New terminal mode updates .choice.picked for shell-local, Foreman CLI, shell-host, and empty cli.
+    doc.getElementById('new-close').click();
+    doc.getElementById('btn-new').click();
+    projSel.value = 'ok';
+    projSel.dispatchEvent(new w.Event('change'));
+    cliSel.value = 'shell-local';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Local shell · Local/);
+    assert.match(pickedEl.textContent, /ok/);
+    cliSel.value = 'claude';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Foreman · Claude Code/);
+    assert.match(pickedEl.textContent, /another terminal/i);
+    cliSel.value = 'shell-host';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.match(pickedEl.textContent, /Build-host shell · Remote SSH/);
+    cliSel.value = '';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(submitBtn.disabled, true);
+    assert.match(pickedEl.textContent, /CLI required/);
+  } finally {
+    page.close();
+  }
+
+  // With no local checkouts at all, #modal-new focuses #new-cancel and updates .choice.picked.
+  const emptyPage = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [], foremen: [] });
+    }
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc, focusLog } = emptyPage;
+    doc.getElementById('btn-new').click();
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    assert.equal(focusLog.at(-1), doc.getElementById('new-cancel'));
+    assert.match(doc.querySelector('#modal-new .choice.picked').textContent, /No project available/);
+  } finally {
+    emptyPage.close();
+  }
+});
+
+// Bug it catches (#3765 slice 2): async openPolicy captured modalOpener after awaiting /me (restoring focus
+// to the wrong element if focus moved during the fetch) and left unsaved policyOrigin across reopens.
+test('async openPolicy captures modalOpener before await and clears unsaved policyOrigin on close', async () => {
+  let resolveMe = null;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+    }
+    if (url === '/me' && method === 'GET') {
+      return new Promise((resolve) => { resolveMe = () => resolve(jsonResp({ user: 'max', role: 'admin', mfa: true })); });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc, focusLog } = page;
+    const btnPolicy = doc.getElementById('btn-policy');
+    const btnOther = doc.getElementById('btn-new');
+    const modeSel = doc.getElementById('policy-mode');
+    const originEl = doc.getElementById('policy-origin');
+
+    btnPolicy.focus();
+    btnPolicy.click();
+    // Move focus away while /me is still in flight.
+    btnOther.focus();
+    assert.equal(doc.activeElement, btnOther);
+    resolveMe();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-policy').hidden, false);
+
+    // Edit origin without saving, then Cancel -> origin clears and focus returns to #btn-policy.
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    originEl.value = 'https://unsaved.example.com';
+    doc.getElementById('policy-cancel').click();
+    assert.equal(doc.getElementById('modal-policy').hidden, true);
+    assert.equal(originEl.value, '');
+    assert.equal(focusLog.at(-1), btnPolicy);
+
+    // Reopening defaults origin back to window.location.origin, and Close also clears unsaved origin.
+    btnPolicy.focus();
+    btnPolicy.click();
+    resolveMe();
+    await settle();
+    await settle();
+    modeSel.value = 'admin-mfa';
+    modeSel.dispatchEvent(new w.Event('change'));
+    assert.equal(originEl.value, 'https://localhost:8443');
+    originEl.value = 'https://other-unsaved.example.com';
+    doc.getElementById('policy-close').click();
+    assert.equal(originEl.value, '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3765 slice 2): tall modals lacked max-height: 90dvh and scrollable .mbody, clipping
+// modal header and footer on short/phone/keyboard viewports.
+// Stylesheet rule test: jsdom has no layout engine, so check terminal.css rules directly via cssAt().
+test('terminal modal CSS constrains height to 90dvh and scrolls .mbody without clipping header or footer', () => {
+  const sheet = read('terminal.css');
+  const phone = cssAt(390, sheet);
+  assert.match(phone, /\.modal\s*\{[^}]*max-height:\s*90dvh;/);
+  assert.match(phone, /\.modal\s*\{[^}]*display:\s*flex;/);
+  assert.match(phone, /\.modal\s*\{[^}]*flex-direction:\s*column;/);
+  assert.match(phone, /\.mhead\s*\{[^}]*flex-shrink:\s*0;/);
+  assert.match(phone, /\.mbody\s*\{[^}]*flex:\s*1\s+1\s+auto;/);
+  assert.match(phone, /\.mbody\s*\{[^}]*min-height:\s*0;/);
+  assert.match(phone, /\.mbody\s*\{[^}]*overflow-y:\s*auto;/);
+  assert.match(phone, /\.mfoot\s*\{[^}]*flex-shrink:\s*0;/);
 });

@@ -8,11 +8,19 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
+const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
 
 function loadUi() {
   const window = {};
   new Function('window', SRC)(window);
   return window.DASH_TERM_UI;
+}
+
+function loadModals() {
+  const window = {};
+  new Function('window', SRC)(window);
+  new Function('window', MODALS_SRC)(window);
+  return window.DASH_TERM_MODALS;
 }
 
 // Bug it catches (#3709): Send key mapped a chord to wrong control bytes or accepted prototype properties.
@@ -243,4 +251,144 @@ test('reconnectDelayMs uses capped exponential backoff 1s, 2s, 4s, 8s, 8s with m
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => ui.reconnectDelayMs(n)), [1000, 2000, 4000, 8000, 8000, 8000]);
   assert.equal(ui.reconnectDelayMs(0), 1000);
   assert.equal(ui.reconnectDelayMs(NaN), 1000);
+});
+
+// Bug it catches (#3765 slice 2): choiceSummaryFor returned stale/wrong labels for missing repo,
+// unconfigured/invalid researchClis, missing cli, fast lane, shells, or external/managed foremen.
+test('choiceSummaryFor returns labels and descriptions for every New terminal selection state', () => {
+  const modals = loadModals();
+  const base = { newKind: null, researchClis: {}, foremen: [] };
+  assert.deepEqual(modals.choiceSummaryFor(base, '', 'claude'), {
+    title: 'No project available',
+    desc: 'Add a local checkout to start a terminal.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor(base, 'api', ''), {
+    title: 'CLI required',
+    desc: 'Select a CLI to start a terminal.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor(base, 'api', 'shell-local'), {
+    title: 'Local shell · Local',
+    desc: 'Interactive login shell in api.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor(base, 'api', 'shell-host'), {
+    title: 'Build-host shell · Remote SSH',
+    desc: 'Isolated SSH shell on the remote build host.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor(base, 'api', 'claude'), {
+    title: 'Foreman · Claude Code',
+    desc: 'Launches the Foreman in api.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor({ ...base, foremen: [{ repo: 'api', external: true }] }, 'api', 'claude'), {
+    title: 'Foreman · Claude Code',
+    desc: 'Running in another terminal. Take over from the session rail.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-fast' }, 'api', 'codex'), {
+    title: 'Fast lane · Codex',
+    desc: 'Opens the verified Fast lane worktree for api.',
+  });
+  for (const researchClis of [{}, { api: 'bogus' }, { api: 'shell-local' }, { api: 'shell-host' }, { api: '' }]) {
+    assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis }, 'api', 'claude'), {
+      title: 'Research lane · Not configured',
+      desc: 'Set lanes.research in .conveyor/project.json for api.',
+    });
+  }
+  assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis: { api: 'codex' } }, 'api', 'claude'), {
+    title: 'Research lane · Codex',
+    desc: 'Opens the guarded Research lane worktree for api.',
+  });
+});
+
+// Bug it catches (#3765 slice 2): policyMfaBlockReason failed to block local device access or mfa:false
+// accounts from saving admin-mfa, or blocked valid named admins with MFA enabled.
+test('policyMfaBlockReason blocks local and mfa:false admins and allows eligible named admins', () => {
+  const modals = loadModals();
+  assert.equal(
+    modals.policyMfaBlockReason({ me: { role: 'admin', local: true, mfa: true } }),
+    'Remote mode requires a named admin login session, not local device access.',
+  );
+  assert.equal(
+    modals.policyMfaBlockReason({ me: { role: 'admin', mfa: false } }),
+    'Enable authenticator MFA on your admin account before saving remote mode.',
+  );
+  assert.equal(modals.policyMfaBlockReason({ me: { role: 'admin', mfa: true } }), '');
+  assert.equal(modals.policyMfaBlockReason({ me: { role: 'admin' } }), '');
+  assert.equal(modals.policyMfaBlockReason({ me: null }), '');
+});
+
+// Bug it catches (#3765 slice 2, E1): changing mode while an admin-mfa save POST is in flight
+// let syncPolicyFields re-enable policySubmit and send a racing second POST /api/terms/policy.
+test('syncPolicyFields keeps policySubmit disabled and blocks second submit while a policy save is in flight', async () => {
+  const modals = loadModals();
+  const els = {
+    modalPolicy: {},
+    policyMode: { value: 'admin-mfa' },
+    policyModeNote: { textContent: '' },
+    policyOriginRow: { hidden: false },
+    policyOrigin: { value: 'https://board.example.com:8443' },
+    policyCodeRow: { hidden: false },
+    policyCode: { value: '123456' },
+    policyOwnerRow: { hidden: true },
+    policyOwner: { value: '' },
+    policyMfaWarn: { hidden: true, textContent: '' },
+    policyError: { hidden: true, textContent: '' },
+    policySubmit: { disabled: false },
+  };
+  const state = {
+    me: { user: 'max', role: 'admin', mfa: true },
+    policySaving: false,
+    policyAdmins: [],
+    policyAdminsError: '',
+  };
+  const posted = [];
+  let resolvePost = null;
+  let rejectPost = null;
+  let modalOpen = true;
+  const actions = {
+    setText: (el, text) => { el.textContent = text; },
+    setErr: (el, text) => { el.textContent = text || ''; el.hidden = !text; },
+    focusQuiet: () => {},
+    resetUnlockedState: () => {},
+    loadTerms: async () => {},
+    setModalState: (_el, open) => { modalOpen = open; },
+    postJson: (url, payload) => {
+      posted.push({ url, payload });
+      return new Promise((resolve, reject) => { resolvePost = resolve; rejectPost = reject; });
+    },
+  };
+  const ctrl = modals.createTermModals({ els, state, actions });
+  const ev = { preventDefault() {} };
+
+  const first = ctrl.handlePolicySubmit(ev);
+  assert.equal(state.policySaving, true);
+  assert.equal(els.policySubmit.disabled, true);
+  assert.equal(posted.length, 1);
+
+  els.policyMode.value = 'local';
+  ctrl.syncPolicyFields();
+  assert.equal(els.policySubmit.disabled, true);
+  await ctrl.handlePolicySubmit(ev);
+  assert.equal(posted.length, 1);
+
+  resolvePost({ mode: 'admin-mfa' });
+  await first;
+  assert.equal(state.policySaving, false);
+  assert.equal(modalOpen, false);
+  assert.equal(els.policySubmit.disabled, false);
+
+  // If the save fails after switching to a blocked mode, Save stays disabled.
+  els.policyMode.value = 'local';
+  els.policyCode.value = '654321';
+  const second = ctrl.handlePolicySubmit(ev);
+  assert.equal(state.policySaving, true);
+  assert.equal(els.policySubmit.disabled, true);
+  assert.equal(posted.length, 2);
+  state.me = { user: 'local', role: 'admin', local: true };
+  els.policyMode.value = 'admin-mfa';
+  ctrl.syncPolicyFields();
+  assert.equal(els.policySubmit.disabled, true);
+  rejectPost(new Error('save failed'));
+  await second;
+  assert.equal(state.policySaving, false);
+  assert.equal(els.policySubmit.disabled, true);
+  assert.equal(els.policyError.textContent, 'save failed');
 });
