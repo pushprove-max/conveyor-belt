@@ -29,7 +29,8 @@ installed() { # <commit> [ro] [folder]
     && [ ${#got[@]} = ${#hs[@]} ] && [ "${got[*]}" = "${hs[*]}" ]; } || return 1
   [ "${2:-}" != ro ] || { w=$(find "$d" ! -type l -perm /222 -print -quit) && [ -z "$w" ]; }
 }
-# Puts this repository (the origin of the checkout this script is in, or the repository given) at <commit> into
+# Puts this repository (the origin of the checkout this script is in, its manifest's repository when it is no clone of
+# its own, or the repository given) at <commit> into
 # VERSIONS/<commit> and marks it read-only. Only a full commit id names a version folder, and the folder is kept only
 # when it is that commit as installed() verifies it: a hook (a Git template's post-checkout) may change the files the
 # checkout wrote. A new commit put in place runs leansettings() and autoupdate().
@@ -37,7 +38,7 @@ install() { # <commit> [<repository>]
   local c=$1 d=$VERSIONS/$1 src=${2:-} m=$VERSIONS/mirror.git rc p
   [[ $c =~ ^[0-9a-f]{40}$ ]] || { echo "conveyor: $c is not a full commit id: an install cannot be verified against it" >&2; return 1; }
   if [ ! -e "$d" ]; then
-    [ -n "$src" ] || src=$(git -C "$HERE" remote get-url origin 2>/dev/null) || { echo "conveyor: $HERE is in no git checkout with an origin to clone" >&2; return 1; }
+    [ -n "$src" ] || { ownclone && src=$(git -C "$HERE" remote get-url origin 2>/dev/null); } || src=$(manifestrepo) || return 1
     mkdir -p "$VERSIONS" || return 1
     # The repository's branches and tags are fetched into one bare mirror kept in VERSIONS (mirror.git, never pruned),
     # so a new commit costs only the objects the mirror lacks, not a whole download; the version folder is then a local

@@ -364,3 +364,86 @@ t_hostputremote() {
     && ! grep -qF "\"main\": \"$R\"" "$d/baddoc.out" \
     || fail "unexpected hostput output: $(head -n 20 "$d"/*.out)"
 }
+
+# Issue #3783 (slice 1, D1). Bug caught: install() ran `git -C "$HERE" remote get-url origin` without ownclone or
+# manifestrepo() fallback, so marketplace installs (no .git) failed and installs nested inside an enclosing git repo
+# read the enclosing repo's origin instead of the plugin manifest repository.
+t_installmanifest() {
+  local d=$T/$CASE solo=$T/$CASE/solo encl=$T/$CASE/encl wrong=$T/$CASE/wrong proj=$T/$CASE/proj W out rc
+  coderepo
+  mkdir -p "$solo/.claude-plugin" "$encl/cache/plugin/.claude-plugin" "$wrong" "$proj"
+  copy_engine "$solo/conveyor" && copy_engine "$encl/cache/plugin/conveyor" || fail "copy_engine failed"
+  printf '{"name":"conveyor-belt","repository":"https://github.com/example-org/conveyor-belt"}\n' > "$solo/.claude-plugin/plugin.json"
+  cp "$solo/.claude-plugin/plugin.json" "$encl/cache/plugin/.claude-plugin/plugin.json"
+  git init -q -b main "$proj" \
+    && git init -q --bare -b main "$wrong.git" && git init -q -b main "$wrong" \
+    && git -C "$wrong" config user.email t@example.com && git -C "$wrong" config user.name T \
+    && echo x > "$wrong/f" && git -C "$wrong" add f && git -C "$wrong" commit -qm W \
+    && git -C "$wrong" remote add origin "$wrong.git" && git -C "$wrong" push -q origin main \
+    && W=$(git -C "$wrong" rev-parse HEAD) \
+    && git init -q -b main "$encl" && git -C "$encl" remote add origin "$wrong.git" \
+    || fail "enclosing repo setup failed"
+  # 1. Standalone non-git directory falls back to manifestrepo() (redirected to $D.git via insteadOf, no network).
+  out=$(CONVEYOR_MAIN=$proj GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$D.git.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/example-org/conveyor-belt" \
+    bash "$solo/conveyor/conveyor.sh" install "$B" 2>&1) \
+    || fail "install from standalone non-git directory failed: $out"
+  [ -d "$V/$B" ] || fail "install did not create $V/$B: $out"
+  # 2. Inside an enclosing git repo with a different origin, install uses manifestrepo() and ignores the enclosing origin.
+  chmod -R u+w "${V:?}/$B" && rm -rf "${V:?}/$B" "${V:?}/mirror.git"
+  out=$(CONVEYOR_MAIN=$proj GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$D.git.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/example-org/conveyor-belt" \
+    bash "$encl/cache/plugin/conveyor/conveyor.sh" install "$B" 2>&1) \
+    || fail "install from non-git dir inside enclosing repo failed: $out"
+  [ -d "$V/$B" ] || fail "install inside enclosing repo did not create $V/$B: $out"
+  out=$(CONVEYOR_MAIN=$proj GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$D.git.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/example-org/conveyor-belt" \
+    bash "$encl/cache/plugin/conveyor/conveyor.sh" install "$W" 2>&1); rc=$?
+  [ "$rc" != 0 ] && [ ! -e "$V/$W" ] \
+    || fail "install walked up to enclosing repo's origin and fetched $W (rc=$rc): $out"
+  # 3. Non-git directory with no manifest fails cleanly with manifestrepo()'s error; explicit source URL still works.
+  rm -f "$solo/.claude-plugin/plugin.json"
+  chmod -R u+w "${V:?}/$B" && rm -rf "${V:?}/$B" "${V:?}/mirror.git"
+  out=$(CONVEYOR_MAIN=$proj bash "$solo/conveyor/conveyor.sh" install "$B" 2>&1); rc=$?
+  [ "$rc" != 0 ] && grep -qF "plugin.json" <<<"$out" && grep -qF "marketplace.json" <<<"$out" \
+    || fail "install with no manifest did not report manifestrepo error (rc=$rc): $out"
+  # Explicit source URL passed to install() works from a non-git dir without a manifest (as taken() calls it).
+  out=$(CONVEYOR_MAIN=$proj bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/paths.sh"; . "$HERE/lib/install.sh"; install "$2" "$3"' \
+    _ "$solo/conveyor" "$B" "$D.git" 2>&1) \
+    || fail "install() with explicit source URL failed from non-git dir without manifest: $out"
+  [ -d "$V/$B" ] || fail "install() with explicit source URL did not create $V/$B: $out"
+}
+
+# Issue #3783 (slice 1, D1). Bug caught: setup --pin wrote an incomplete .conveyor/project.json before checking git
+# HEAD, and skipped ownclone so a marketplace copy inside an enclosing git repo pinned the enclosing repo's HEAD.
+t_setuppinown() {
+  local d=$T/$CASE solo=$T/$CASE/solo encl=$T/$CASE/encl proj=$T/$CASE/proj W out rc before
+  codeenv; export XDG_CONFIG_HOME=$T/$CASE/config
+  mkdir -p "$solo" "$encl/cache/plugin" "$proj"
+  copy_engine "$solo/conveyor" && copy_engine "$encl/cache/plugin/conveyor" || fail "copy_engine failed"
+  git init -q --bare -b main "$proj.git" && git init -q -b main "$proj" \
+    && git -C "$proj" config user.email t@example.com && git -C "$proj" config user.name T \
+    && echo x > "$proj/README.md" && git -C "$proj" add README.md && git -C "$proj" commit -qm init \
+    && git -C "$proj" remote add origin "$proj.git" && git -C "$proj" push -q origin main \
+    && git -C "$proj" fetch -q origin && git -C "$proj" remote set-head origin main \
+    && git init -q -b main "$encl" && git -C "$encl" config user.email t@example.com && git -C "$encl" config user.name T \
+    && echo y > "$encl/f" && git -C "$encl" add f && git -C "$encl" commit -qm W \
+    && W=$(git -C "$encl" rev-parse HEAD) \
+    || fail "fixtures failed"
+  local args=(setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --matt-skills no --claude-key none --codex-key none --spine no --survey no --pin)
+  # 1. No pack yet: standalone non-git dir fails without creating .conveyor/project.json.
+  out=$(cd "$proj" && bash "$solo/conveyor/conveyor.sh" "${args[@]}" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$proj/.conveyor/project.json" ] && grep -qF "remove --pin to follow releases" <<<"$out" \
+    || fail "setup --pin from standalone non-git dir wrote pack or gave wrong error (rc=$rc): $out"
+  # 2. No pack yet: non-git dir inside enclosing git repo fails without creating pack or pinning $W.
+  out=$(cd "$proj" && bash "$encl/cache/plugin/conveyor/conveyor.sh" "${args[@]}" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$proj/.conveyor/project.json" ] && grep -qF "in no git checkout of its own" <<<"$out" \
+    && ! grep -qF "$W" <<<"$out" \
+    || fail "setup --pin inside enclosing repo wrote pack or pinned $W (rc=$rc): $out"
+  # 3. Existing pack without .plugin: non-git dir inside enclosing repo fails and leaves the pack untouched.
+  setup '[]'
+  mkdir -p "$proj/.conveyor"
+  jq 'del(.plugin)' "$R/.conveyor/project.json" > "$proj/.conveyor/project.json" || fail "pack fixture failed"
+  before=$(cat "$proj/.conveyor/project.json")
+  out=$(cd "$proj" && bash "$encl/cache/plugin/conveyor/conveyor.sh" "${args[@]}" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(cat "$proj/.conveyor/project.json")" = "$before" ] \
+    && ! jq -e '.plugin' "$proj/.conveyor/project.json" >/dev/null 2>&1 \
+    || fail "setup --pin modified existing pack from non-git dir inside enclosing repo (rc=$rc): $out"
+}

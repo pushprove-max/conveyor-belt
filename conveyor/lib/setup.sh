@@ -260,12 +260,21 @@ setup() { # as SETUP_USAGE
   if [ -e "$PACK" ]; then
     [ -n "$sv" ] || { packget test.firstSurvey first || return 1; [ -n "$first" ] || sv=no; }
     [ ${#need[@]} = 0 ] || { printf 'conveyor: setup needs:%s\n' "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
+    packget plugin.commit p plugin.follow f || return 1
   else
     [ -n "$owner" ] || need+=("--owner <whose yes a visible change needs>")
     [ ${#prods[@]} -gt 0 ] || need+=("--product <a path prefix of product code> (one for each)")
     [ -n "$test" ] || need+=("--test <the command that runs a change's tests>")
     [ -n "$sv" ] || sv=no
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
+    p='' f=''
+  fi
+  if [ -z "$p$f" ] && [ -n "$pin" ]; then
+    ownclone || { echo "conveyor: the pin could not be written: $HERE is in no git checkout of its own; remove --pin to follow releases" >&2; return 1; }
+    pin=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) && [[ $pin =~ ^[0-9a-f]{40}$ ]] \
+      || { echo "conveyor: the pin could not be written: $HERE has no commit at HEAD; remove --pin to follow releases" >&2; return 1; }
+  fi
+  if [ ! -e "$PACK" ]; then
     b=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) && b=${b#origin/} \
       || b=$(timeout 60 git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
     [ -n "$b" ] || { echo "conveyor: origin's default branch could not be read; add the remote origin (git remote add origin <url>), then run setup again" >&2; return 1; }
@@ -275,9 +284,8 @@ setup() { # as SETUP_USAGE
       && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
     echo "conveyor: wrote the pack $PACK"
   fi
-  packget plugin.commit p plugin.follow f || return 1
   if [ -z "$p$f" ] && [ -n "$pin" ]; then
-    p=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) || { echo "conveyor: the pin could not be written: $HERE is in no git checkout, so its commit cannot be read" >&2; return 1; }
+    p=$pin
     jq --arg c "$p" '.plugin = {commit: $c}' "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" \
       || { rm -f "$PACK.new"; echo "conveyor: the pin could not be written" >&2; return 1; }
     echo "conveyor: pinned Conveyor commit $p"
