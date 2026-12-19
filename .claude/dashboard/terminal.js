@@ -135,11 +135,15 @@
   }
 
   function syncPanesInert() {
-    const on = Boolean(state.openModal) || Boolean(termPulse && termPulse.isSheetOpen());
+    const pulseSheet = Boolean(termPulse && termPulse.isSheetOpen());
+    const on = Boolean(state.openModal) || pulseSheet;
     const historyOpen = Boolean(termUi && termUi.isHistoryOpen());
     setElInert(els.panes, on);
     setElInert(els.paneHost, historyOpen);
     setElInert(els.touchBar, on);
+    setElInert(els.tbar, pulseSheet);
+    setElInert(els.srail, pulseSheet);
+    setElInert(els.sbar, pulseSheet);
     if (termUi) termUi.syncTouchBar();
   }
 
@@ -839,14 +843,14 @@
         setModalState(state.openModal, false);
         return;
       }
+      if (termPulse && termPulse.handleEscape()) {
+        ev.preventDefault();
+        return;
+      }
       if (state.railSheetOpen) {
         ev.preventDefault();
         setRailSheetOpen(false);
         focusQuiet(els.btnRail);
-        return;
-      }
-      if (termPulse && termPulse.handleEscape()) {
-        ev.preventDefault();
         return;
       }
       if (termUi && termUi.handleEscape()) ev.preventDefault();
@@ -959,9 +963,11 @@
     state,
     actions: {
       setText,
+      focusQuiet,
       syncPanesInert,
       fitVisibleEntries,
       restoreFocus: restoreTermFocus,
+      closeRailSheet: () => setRailSheetOpen(false),
     },
   });
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });

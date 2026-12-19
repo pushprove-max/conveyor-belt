@@ -168,8 +168,8 @@ and saved-log evidence). `/terminal` does not open a second live event feed of i
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
   the viewport width).
 - In **Split** mode, Pulse docks beside the panes when at least 1,100 pixels remain and overlays them otherwise.
-- On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal and disables input to the
-  terminal panes and touch bar until closed.
+- On a phone (700 pixels wide or less), Pulse opens as a full-height sheet over the terminal, moves focus inside the
+  sheet, and disables input outside the sheet until closed.
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus

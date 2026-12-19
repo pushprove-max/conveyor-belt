@@ -413,6 +413,7 @@
       emptyNew: byId('btn-empty-new'),
       emptyLogin: byId('btn-empty-login'),
       paneHost: byId('pane-host'),
+      sbar: byId('sbar'),
       sbarDot: byId('sbar-dot'),
       sbarSession: byId('sbar-session'),
       sbarState: byId('sbar-state'),
