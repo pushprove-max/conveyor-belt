@@ -453,6 +453,7 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
     assert.equal(adapters.length, 1);
     assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].mountOpts.terminalOptions)), {
       fontSize: 12,
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       theme: {
         background: '#0b0e14',
         foreground: '#e6ebf4',
@@ -498,8 +499,126 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
   const phone = cssAt(700, sheet);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*position:\s*relative;/);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*overflow:\s*clip;/);
-  assert.match(desktop, /\.gcanvas\s*>\s*canvas\s*\{\s*display:\s*block;\s*\}/);
+  assert.match(desktop, /\.gcanvas\s*>\s*canvas\s*\{\s*display:\s*block;\s*max-width:\s*100%;\s*\}/);
   assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*32px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.sbar\s*\{[^}]*height:\s*22px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.touch-bar\s*\{[^}]*padding:\s*4px\s+6px;/);
+});
+
+// Bug it catches (#3748): fonts loading after mount never triggered remeasureFont() before refitting,
+// and showing/hiding the disconnected/exited/ended banner or notice banner never refit visible entries.
+test('document.fonts.ready remeasures fonts before refitting and banner visibility changes trigger refit', async () => {
+  const sessions = [{
+    id: 's-b1',
+    kind: 'shell-local',
+    repo: 'api',
+    label: 'api shell',
+    attachCommand: 'tmux attach -t s-b1',
+  }];
+  let resolveFonts;
+  const fontsReady = new Promise((r) => { resolveFonts = r; });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-s-b1', sessionId: 's-b1', expiresIn: 15 });
+      }
+      if (target.startsWith('/api/terms/s-b1/history')) {
+        return jsonResp({ lines: ['done'] });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w.document, 'fonts', { configurable: true, value: { ready: fontsReady } });
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(adapters.length, 1);
+
+    // document.fonts.ready triggers remeasureFont() BEFORE fit().
+    adapters[0].fontCalls.length = 0;
+    const fitsBeforeFonts = adapters[0].fitCalls;
+    resolveFonts();
+    await settle();
+    assert.equal(adapters[0].remeasureFontCalls, 1);
+    assert.equal(adapters[0].fitCalls, fitsBeforeFonts + 1);
+    assert.deepEqual(adapters[0].fontCalls, ['remeasureFont', 'fit']);
+
+    // Disconnecting shows #banner-disc -> must refit.
+    const fitsBeforeDisc = adapters[0].fitCalls;
+    doc.getElementById('btn-sbar-disconnect').click();
+    await settle();
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.ok(adapters[0].fitCalls > fitsBeforeDisc, 'showing disconnected banner must refit');
+
+    // Reconnecting flips status to connecting and hides #banner-disc before socket open -> must refit.
+    const fitsBeforeHide = adapters[0].fitCalls;
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.ok(adapters[0].fitCalls > fitsBeforeHide, 'hiding disconnected banner must refit');
+    sockets[1].open();
+    await settle();
+
+    // WS exited control message calls openExitedSession and shows exited banner -> must refit.
+    const fitsBeforeWsExit = adapters[0].fitCalls;
+    sockets[1].receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.ok(adapters[0].fitCalls > fitsBeforeWsExit, 'openExitedSession showing exited banner must refit');
+
+    // Triggering #term-notice via unavailable clipboard on copy-attach must refit.
+    const fitsBeforeNotice = adapters[0].fitCalls;
+    doc.getElementById('btn-sbar-attach').click();
+    await settle();
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.ok(adapters[0].fitCalls > fitsBeforeNotice, 'showing notice banner must refit');
+  } finally {
+    page.close();
+  }
+
+  // Late document.fonts.ready resolution after pagehide must skip remeasureFont and fit.
+  let resolveLateFonts;
+  const lateFonts = new Promise((r) => { resolveLateFonts = r; });
+  const page2 = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-s-b1', sessionId: 's-b1', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w.document, 'fonts', { configurable: true, value: { ready: lateFonts } });
+    },
+  });
+  try {
+    const { w, doc, adapters } = page2;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b1"]').click();
+    await settle();
+    await settle();
+    const fitsBeforeHide = adapters[0].fitCalls;
+    w.dispatchEvent(new w.Event('pagehide'));
+    resolveLateFonts();
+    await settle();
+    assert.equal(adapters[0].remeasureFontCalls, 0);
+    assert.equal(adapters[0].fitCalls, fitsBeforeHide);
+  } finally {
+    page2.close();
+  }
 });

@@ -197,4 +197,24 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
     selectionForeground: '#0b0e14',
   });
   assert.equal(ui.readTermTheme(fakeDoc, { getComputedStyle: () => ({ getPropertyValue: () => '' }) }), null);
+
+  // readTermFontFamily prefers computed .gcanvas fontFamily, ignores unresolved var(), and falls back to --mono.
+  const canvasEl = { tag: 'div' };
+  const fontWin = {
+    getComputedStyle(el) {
+      if (el === canvasEl) return { fontFamily: ' Menlo, monospace ', getPropertyValue: () => '' };
+      if (el === fakeDoc.documentElement) return { fontFamily: '', getPropertyValue: (n) => (n === '--mono' ? ' ui-monospace, monospace ' : '') };
+      return { fontFamily: '', getPropertyValue: () => '' };
+    },
+  };
+  assert.equal(ui.readTermFontFamily(fakeDoc, fontWin, canvasEl), 'Menlo, monospace');
+  assert.equal(ui.readTermFontFamily(fakeDoc, fontWin, null), 'ui-monospace, monospace');
+  const varWin = {
+    getComputedStyle(el) {
+      if (el === canvasEl) return { fontFamily: 'var(--mono)', getPropertyValue: () => '' };
+      return { fontFamily: '', getPropertyValue: (n) => (n === '--mono' ? 'Consolas, monospace' : '') };
+    },
+  };
+  assert.equal(ui.readTermFontFamily(fakeDoc, varWin, canvasEl), 'Consolas, monospace');
+  assert.equal(ui.readTermFontFamily(fakeDoc, { getComputedStyle: () => ({ fontFamily: '', getPropertyValue: () => '' }) }, canvasEl), null);
 });

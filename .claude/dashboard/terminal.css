@@ -547,7 +547,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   color: var(--term-text);
   font: 13px/1.45 var(--mono);
 }
-.gcanvas > canvas { display: block; }
+.gcanvas > canvas { display: block; max-width: 100%; }
 
 /* Touch accessory bar (phone viewports <= 700px) */
 .touch-bar {

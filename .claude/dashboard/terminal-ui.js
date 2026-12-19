@@ -125,6 +125,23 @@
     return buildTermTheme(cs.getPropertyValue('--term-bg'), cs.getPropertyValue('--term-text'));
   }
 
+  function readTermFontFamily(doc, win, el) {
+    if (!win || typeof win.getComputedStyle !== 'function') return null;
+    if (el) {
+      const elCs = win.getComputedStyle(el);
+      const ff = elCs && typeof elCs.fontFamily === 'string' ? elCs.fontFamily.trim() : '';
+      if (ff && !ff.includes('var(')) return ff;
+    }
+    if (doc && doc.documentElement) {
+      const rootCs = win.getComputedStyle(doc.documentElement);
+      const mono = rootCs && typeof rootCs.getPropertyValue === 'function'
+        ? rootCs.getPropertyValue('--mono').trim()
+        : '';
+      if (mono) return mono;
+    }
+    return null;
+  }
+
   function pickSplitPair(sessions, activeId) {
     if (!Array.isArray(sessions) || sessions.length < 2) return null;
     const ids = new Set(sessions.map((s) => s.id));
@@ -318,14 +335,19 @@
     const entry = activeEntryOf(ctx.state);
     const session = activeSessionOf(ctx.state);
     const info = effectiveBannerInfo(ctx.state, session, entry);
+    const wasHidden = ctx.els.bannerDisc.hidden;
     ctx.els.bannerDisc.hidden = !info;
-    if (!info) return;
-    ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : 'tbanner warn';
-    fillBannerDiscText(ctx.els.bannerDiscText, info);
-    ctx.els.btnReconnect.hidden = !(info.kind === 'disconnected' && info.showReconnect);
-    ctx.els.btnUnlockReconnect.hidden = !(info.kind === 'disconnected' && info.showUnlock);
-    ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
-    ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
+    if (info) {
+      ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : 'tbanner warn';
+      fillBannerDiscText(ctx.els.bannerDiscText, info);
+      ctx.els.btnReconnect.hidden = !(info.kind === 'disconnected' && info.showReconnect);
+      ctx.els.btnUnlockReconnect.hidden = !(info.kind === 'disconnected' && info.showUnlock);
+      ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
+      ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
+    }
+    if (wasHidden !== ctx.els.bannerDisc.hidden) {
+      ctx.actions.fitVisibleEntries();
+    }
   }
 
   function setCtrlArmed(ctx, on) {
@@ -722,7 +744,11 @@
       try { ws.close(); } catch { /* closing */ }
     }
     entry.status = 'exited';
+    const bannerWasHidden = ctx.els.bannerDisc.hidden;
     ctx.actions.renderChrome();
+    if (bannerWasHidden === ctx.els.bannerDisc.hidden) {
+      ctx.actions.fitAndResize(entry);
+    }
     await loadExitOutput(ctx, entry);
   }
 
@@ -856,6 +882,7 @@
     termFontSizeForWidth,
     buildTermTheme,
     readTermTheme,
+    readTermFontFamily,
     pickSplitPair,
     collectUiEls,
     splitPasteLines,

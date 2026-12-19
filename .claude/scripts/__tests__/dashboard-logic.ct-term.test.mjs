@@ -784,3 +784,84 @@ test('theme remap uses WASM default fg/bg when mount theme omits background or s
     env.cleanup();
   }
 });
+
+// Bug it catches (#3748): mount dropped terminalOptions.fontFamily, fitAdapter forwarded over-proposed cols
+// past .gcanvas inner content width (clipping rightmost 1-2 columns on mobile/high-DPR), and setFontSize/
+// remeasureFont did not refresh renderer font metrics before refitting.
+test('mount forwards fontFamily, fitAdapter clamps cols to inner content width, and setFontSize/remeasureFont refresh metrics', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const stack = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    await adapter.mount(env.host, { terminalOptions: { fontSize: 12, fontFamily: stack } });
+    const term = env.terms[0];
+    assert.equal(term.opts.fontFamily, stack);
+
+    let clientW = 0;
+    let padLeft = '12px';
+    let padRight = '12px';
+    Object.defineProperty(env.host, 'clientWidth', { configurable: true, get: () => clientW });
+    env.window.getComputedStyle = () => ({
+      getPropertyValue(name) {
+        if (name === 'padding-left') return padLeft;
+        if (name === 'padding-right') return padRight;
+        return '';
+      },
+    });
+    const events = [];
+    term.options = { fontSize: 12 };
+    term.viewportY = 1;
+    term.scrollbarOpacity = 0.25;
+    term.renderer.fontSize = 12;
+    term.renderer.getMetrics = () => ({ width: 8, height: 16 });
+    term.renderer.setFontSize = (s) => { term.renderer.fontSize = s; events.push(`setFontSize:${s}`); };
+    term.renderer.remeasureFont = () => { events.push('remeasureFont'); };
+    term.renderer.resize = (c, r) => { events.push(`resize:${c}x${r}`); };
+    term.renderer.render = (_wt, force, vy, _t, op) => { events.push(`render:${force}:${vy}:${op}`); };
+
+    // Hidden / unlaid-out container (clientWidth === 0) leaves proposed cols unchanged.
+    env.fits[0].proposeDimensions = () => ({ cols: 48, rows: 24 });
+    assert.deepEqual(plain(adapter.fit()), { cols: 48, rows: 24 });
+
+    // Mobile container (390px wide, 12px padding each side -> inner 366px, safe 365px, cellWidth 8 -> max 45 cols).
+    clientW = 390;
+    assert.deepEqual(plain(adapter.fit()), { cols: 45, rows: 24 });
+    assert.ok(45 * 8 <= 366 - 1, 'clamped canvas CSS width must stay strictly inside inner content width');
+
+    // Fractional padding (12.5px each -> inner 365px, safe 364px, cellWidth 8 -> max 45 cols).
+    padLeft = '12.5px';
+    padRight = '12.5px';
+    assert.deepEqual(plain(adapter.fit()), { cols: 45, rows: 24 });
+
+    // Normal fit already inside safe margin (40 * 8 = 320 <= 364) is not shrunk further.
+    env.fits[0].proposeDimensions = () => ({ cols: 40, rows: 24 });
+    assert.deepEqual(plain(adapter.fit()), { cols: 40, rows: 24 });
+
+    // Tiny laid-out container where inner width <= 0 clamps to MIN_COLS (2).
+    clientW = 10;
+    env.fits[0].proposeDimensions = () => ({ cols: 20, rows: 24 });
+    assert.deepEqual(plain(adapter.fit()), { cols: 2, rows: 24 });
+
+    // setFontSize calls renderer.setFontSize + remeasureFont even without Ghostty's options Proxy.
+    events.length = 0;
+    assert.equal(adapter.setFontSize(15), true);
+    assert.deepEqual(events, ['setFontSize:15', 'remeasureFont']);
+
+    // remeasureFont uses handleFontChange when present, or falls back to renderer.resize + render.
+    events.length = 0;
+    assert.equal(adapter.remeasureFont(), true);
+    assert.deepEqual(events, ['remeasureFont', 'resize:2x24', 'render:true:1:0.25']);
+
+    events.length = 0;
+    term.handleFontChange = () => { events.push('handleFontChange'); };
+    assert.equal(adapter.remeasureFont(), true);
+    assert.deepEqual(events, ['remeasureFont', 'handleFontChange']);
+
+    delete term.renderer.remeasureFont;
+    assert.equal(adapter.remeasureFont(), false);
+    adapter.dispose();
+    assert.equal(adapter.remeasureFont(), false);
+  } finally {
+    env.cleanup();
+  }
+});
