@@ -15,7 +15,7 @@ from ..nofollow import (
 )
 from ..nofollow import directory as _directory
 from ..tables import flushed
-from . import client, common, picker, step
+from . import common, picker, step
 
 FOREMAN_SECRET_PARTS = SECRET_PARTS | {".conveyor"}
 
@@ -162,7 +162,6 @@ def _replace(fd, path, body):
 def edit(value):
     path, old, new = (value[k] for k in ("path", "old", "new"))
     try:
-        client._outside_checkout(common.FD)
         wait = path not in NOTES
         if wait and (not _wait(path) or old or not re.fullmatch(r"-?[1-9][0-9]*\n?", new)):
             return "Use a Foreman note or append one issue number to its project's wait file."

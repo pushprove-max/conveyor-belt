@@ -968,6 +968,9 @@
       fitVisibleEntries,
       syncPanesInert,
       openUnlockModal: () => termModals.openUnlockModal(),
+      canStartFreshForeman: (session) => termModals.canStartFreshForeman(session),
+      isStartingFresh: (session) => termModals.isStartingFresh(session),
+      startFreshForeman: (session) => termModals.startFreshForeman(session),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
     },
   });

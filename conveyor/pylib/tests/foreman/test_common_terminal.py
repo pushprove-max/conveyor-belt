@@ -15,6 +15,7 @@ from pylib.foreman import (
     common,
     common_claim,
     context,
+    files,
     live,
     main,
     picker,
@@ -425,8 +426,74 @@ class Terminal(Base):
         self.driver.argv.assert_not_called()
         self.assertEqual(self.launch("", "--new"), 0)
         self.assertIsNone(json.loads(common._read(self.path))["nativeId"])
-        self.assertEqual(self.launch("secret\n"), 1)
-        self.driver.argv.assert_not_called()
+        # After an early exit with nativeId: null, relaunching without --new starts a fresh conversation.
+        self.driver.events.return_value = [{"id": "fresh-1", "finished": True, "error": False, "text": '{"reply":"ok"}'}]
+        with mock.patch.object(step, "_run") as paid:
+            self.assertEqual(self.launch("hello\n"), 0, self.output.getvalue())
+        self.driver.argv.assert_called_once_with(None)
+        paid.assert_called_once()
+        self.assertEqual(json.loads(common._read(self.path))["nativeId"], "fresh-1")
+
+    def test_previous_null_and_invalid_native_id(self):
+        """Cleanly stored nativeId: null starts fresh without --new (early exit or /clear); bad values still pause."""
+        with common_claim.terminal_claim("codex", "") as sid:
+            good_null = {"mark": sid, "root": run.MAIN, "cli": "codex", "nativeId": None}
+            self.assertTrue(common_claim._rewrite(self.path, [json.dumps(good_null)]))
+        # Outside the claim lock, simulate relaunching after exit with nativeId: null or malformed client.json.
+        self.assertEqual(terminal._previous("codex", run.MAIN, False), (sid, False, None))
+        for bad_id in ("", 123, False, "bad id"):
+            bad = {"mark": sid, "root": run.MAIN, "cli": "codex", "nativeId": bad_id}
+            self.assertTrue(common_claim._rewrite(self.path, [json.dumps(bad)]))
+            with self.assertRaises(step.Pause):
+                terminal._previous("codex", run.MAIN, False)
+        self.assertTrue(common_claim._rewrite(self.path, ["{not-json"]))
+        with self.assertRaises(step.Pause):
+            terminal._previous("codex", run.MAIN, False)
+        # Simulate /clear followed by exit before another turn, then relaunch without --new.
+        self.assertTrue(common_claim._rewrite(self.path, [json.dumps(good_null)]))
+        self.driver.events.return_value = [{"id": "after-clear", "finished": True, "error": False, "text": '{"reply":"ok"}'}]
+        with mock.patch.object(step, "_run"):
+            self.assertEqual(self.launch("first\n/clear\n"), 0, self.output.getvalue())
+            self.assertIsNone(json.loads(common._read(self.path))["nativeId"])
+            self.assertEqual(self.launch("after\n"), 0, self.output.getvalue())
+        self.assertEqual(json.loads(common._read(self.path))["nativeId"], "after-clear")
+
+    def test_in_checkout_note_edits(self):
+        """Bug #3776: files.edit() rejected every note edit when common.FD was <MAIN>/conveyor/state/foreman."""
+        fd = os.path.join(common.CONVEYOR_MAIN, "conveyor", "state", "foreman")
+        os.makedirs(fd, exist_ok=True)
+        self.host({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN}]})
+        with mock.patch.multiple(common, FD=fd, MARK=fd + "/session", PENDING=fd + "/pending"):
+            oversize = "open line\n" * 900
+            self.assertGreater(len(oversize), run.CAP)
+            with open(fd + "/state.md", "w", encoding="utf-8") as f:
+                f.write(oversize)
+            with open(fd + "/rules.md", "w", encoding="utf-8") as f:
+                f.write("old rule")
+            with open(fd + "/owner-way.md", "w", encoding="utf-8") as f:
+                f.write("")
+            with open(fd + "/rulings.jsonl", "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "r1", "source": "prompt", "answer": "Ask first"}) + "\n")
+            self.assertEqual(files.edit({"path": "state.md", "old": oversize, "new": "trimmed\n"}),
+                             "Foreman file updated.")
+            self.assertEqual(files.edit({"path": "rules.md", "old": "old rule", "new": "Ask first ruling:r1"}),
+                             "Foreman file updated.")
+            self.assertEqual(files.edit({"path": "owner-way.md", "old": "", "new": "Ask first ruling:r1"}),
+                             "Foreman file updated.")
+            self.assertEqual(files.edit({"path": "await-alpha.txt", "old": "", "new": "3776"}),
+                             "Foreman file updated.")
+            self.assertEqual(common._read(fd + "/state.md", whole=True), "trimmed\n")
+            self.assertEqual(common._read(fd + "/rules.md", whole=True), "Ask first ruling:r1")
+            self.assertEqual(common._read(fd + "/owner-way.md", whole=True), "Ask first ruling:r1")
+            self.assertEqual(common._read(fd + "/await-alpha.txt", whole=True), "3776\n")
+            # Symlink guard remains enforced inside the checkout.
+            target = os.path.join(common.CONVEYOR_MAIN, "target.md")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("outside")
+            os.remove(fd + "/rules.md")
+            os.symlink(target, fd + "/rules.md")
+            self.assertIn("Cannot edit", files.edit({"path": "rules.md", "old": "outside", "new": "bad"}))
+            self.assertEqual(common._read(target), "outside")
 
     def test_takeover(self):
         """Leave a live holder alone by default. A displaced terminal cannot save a reply or turn off its successor."""

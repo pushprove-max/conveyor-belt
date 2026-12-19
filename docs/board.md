@@ -161,9 +161,10 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   locked).
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
-  **Session exited** banner. In the left rail, exited sessions show an **exited** badge. When the session limit is
-  reached, `conveyor-term` reclaims exited sessions first. If a session is no longer in `conveyor-term`, the banner reads
-  **Session ended.** and offers **Close**.
+  **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
+  **Start fresh** to start a new Foreman conversation (`--new`). In the left rail, exited sessions show an **exited**
+  badge. When the session limit is reached, `conveyor-term` reclaims exited sessions first. If a session is no longer
+  in `conveyor-term`, the banner reads **Session ended.** and offers **Close**.
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in

@@ -392,3 +392,18 @@ test('syncPolicyFields keeps policySubmit disabled and blocks second submit whil
   assert.equal(els.policySubmit.disabled, true);
   assert.equal(els.policyError.textContent, 'save failed');
 });
+
+// Bug it catches (#3776): /terminal offered no Start fresh eligibility rule for exited Foreman recovery.
+test('canStartFreshForeman allows only unlocked foreman sessions with a valid agent CLI and repo', () => {
+  const modals = loadModals();
+  const unlocked = { unlocked: true };
+  for (const cli of ['claude', 'codex', 'opencode', 'antigravity']) {
+    assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli }), true);
+  }
+  assert.equal(modals.canStartFreshForeman({ unlocked: false }, { kind: 'foreman', repo: 'api', cli: 'codex' }), false);
+  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'shell-local', repo: 'api', cli: 'codex' }), false);
+  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: '', cli: 'codex' }), false);
+  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'shell-local' }), false);
+  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'bash' }), false);
+  assert.equal(modals.canStartFreshForeman(unlocked, null), false);
+});

@@ -176,6 +176,7 @@
       bannerDiscText: byId('banner-disc-text'),
       btnReconnect: byId('btn-reconnect'),
       btnUnlockReconnect: byId('btn-unlock-reconnect'),
+      btnBannerNew: byId('btn-banner-new'),
       btnBannerEnd: byId('btn-banner-end'),
       btnBannerClose: byId('btn-banner-close'),
       historyOv: byId('history-ov'),
@@ -349,6 +350,9 @@
       const canRetry = info.kind === 'disconnected' || info.kind === 'error';
       ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
       ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
+      const canFresh = info.kind === 'exited' && ctx.actions.canStartFreshForeman(session);
+      ctx.els.btnBannerNew.hidden = !canFresh;
+      ctx.els.btnBannerNew.disabled = !canFresh || ctx.actions.isStartingFresh(session);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
       ctx.els.btnBannerEnd.disabled = ctx.ui.killingIds.has(entry.id);
       ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
@@ -904,6 +908,7 @@
       if (entry) actions.retryEntry(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
+    els.btnBannerNew.addEventListener('click', () => actions.startFreshForeman(activeSessionOf(state)));
     els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
     els.btnBannerClose.addEventListener('click', () => {
       const entry = activeEntryOf(state);

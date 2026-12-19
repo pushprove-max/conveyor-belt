@@ -513,11 +513,24 @@ def _term_foreman_script(cwd):
     return None
 
 
-def term_create_foreman(repo, cli, owner, *, takeover=False):
+def term_foreman_body_ok(body):
+    """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional boolean takeover/new."""
+    keys = set(body)
+    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new'}):
+        return False
+    if 'takeover' in body and not isinstance(body['takeover'], bool):
+        return False
+    if 'new' in body and not isinstance(body['new'], bool):
+        return False
+    cli = body.get('cli')
+    return isinstance(cli, str) and cli in TERM_FOREMAN_CLIS
+
+
+def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
     """Validate cli and repo, resolve verified local checkout (or group's first project), enforce MAX_TERM_SESSIONS,
     detect external Foremen (refusing with 409 when external and takeover is False), and start the official
-    `foreman --cli <cli>` inside conveyor-term tmux. When takeover is True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the
-    official launcher transfers the active claim under claim.lock."""
+    `foreman --cli <cli>` (with `--new` when new is True) inside conveyor-term tmux. When takeover is True, sets
+    CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
     g = globals()
     refuse = g['_term_refuse']
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
@@ -531,10 +544,15 @@ def term_create_foreman(repo, cli, owner, *, takeover=False):
     env_args = [f"CONVEYOR_MAIN={info['cwd']}"]
     if takeover:
         env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
-    cmd = shlex.join(['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli])
+    argv = ['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli]
+    if new:
+        argv.append('--new')
+    cmd = shlex.join(argv)
     extra_fields = {'cli': cli, 'group': info['group'], 'projects': info['projects']}
     if takeover:
         extra_fields['takeover'] = True
+    if new:
+        extra_fields['new'] = True
 
     def before_create(existing):
         external = term_foreman_external(info['foremanDir'], existing, info['projects'])

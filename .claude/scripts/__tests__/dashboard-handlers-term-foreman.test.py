@@ -692,6 +692,65 @@ class TerminalForemanLauncher(unittest.TestCase):
             os.path.join(os.path.realpath(same_https), 'conveyor', 'state', 'foreman'),
         )
 
+    def test_foreman_new_recovery_flag(self):
+        # Bug (#3776): /terminal had no --new recovery path on POST /api/terms to recover from a missing or
+        # unrecoverable prior Foreman conversation.
+        _, _, log = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'new-api'), 'git@github.com:org/new-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'new-api', 'main': api}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        for bad in (
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': 'yes'},
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': 1},
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': None},
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True, 'extra': 1},
+            {'kind': 'shell-local', 'repo': 'new-api', 'new': True},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+
+        r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True}, jar)
+        self.assertEqual(r.status, 201)
+        sess = r.json()
+        self.assertEqual(sess['new'], True)
+        launch_line = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
+        self.assertIn('foreman --cli codex --new', launch_line)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # External Foreman lock still refuses new: true without takeover: true; succeeds when both are true.
+        fd = os.path.join(api, 'conveyor', 'state', 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        sid = 'fm-codex-' + 'd' * 32
+        dh.write(os.path.join(fd, 'session'), f'{sid} 2026-12-18T12:00:00Z\n')
+        with open(os.path.join(fd, f'{sid}.lock'), 'wb') as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                self.assertEqual(
+                    dh.post('/api/terms', {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True}, jar).status,
+                    409,
+                )
+                r_both = dh.post(
+                    '/api/terms',
+                    {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True, 'takeover': True},
+                    jar,
+                )
+                self.assertEqual(r_both.status, 201)
+                both = r_both.json()
+                self.assertEqual((both['new'], both['takeover'], both['external']), (True, True, True))
+                both_line = next((ln for ln in dh.lines(log) if f'-s {both["id"]} ' in ln), '')
+                self.assertIn('CONVEYOR_FOREMAN_TAKEOVER=1', both_line)
+                self.assertIn('foreman --cli codex --new', both_line)
+                self.assertEqual(dh.post('/api/terms/kill', {'sessionId': both['id']}, jar).status, 200)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
 
 if __name__ == '__main__':
     unittest.main()

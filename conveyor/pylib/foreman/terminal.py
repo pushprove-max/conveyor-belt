@@ -44,7 +44,7 @@ def _previous(cli, root, new):
     if isinstance(record, dict) and record.keys() == {"mark", "cli", "nativeId", "root"}:
         if (record["mark"], record["cli"], record["root"]) != (mark, cli, root):
             return mark, False, None
-        if step.valid_id(record["nativeId"]) or (reload and record["nativeId"] is None):
+        if step.valid_id(record["nativeId"]) or record["nativeId"] is None:
             return mark, False, record["nativeId"]
     raise step.Pause("No verified conversation ID. Start again with --new.")
 

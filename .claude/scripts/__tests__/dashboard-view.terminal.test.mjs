@@ -3375,3 +3375,67 @@ test('pruning active tab B on focus reconnects idle tab A promoted by applyCapab
     page.close();
   }
 });
+
+// Bug it catches (#3776): an exited Foreman pane offered only End session with no way to relaunch with --new.
+test('exited Foreman banner shows Start fresh and posts new:true while keeping shell-local hidden', async () => {
+  const sessions = [
+    { id: 'fm-dead', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', dead: true, exitStatus: 1 },
+    { id: 'sh-dead', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 1 },
+  ];
+  const created = { id: 'fm-fresh', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', new: true };
+  const posts = [];
+  let resolvePost = null;
+  let failPost = false;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms' && method === 'POST') {
+        posts.push(JSON.parse(opts.body));
+        if (failPost) return jsonResp({ error: 'external running' }, 409);
+        return new Promise((resolve) => { resolvePost = () => resolve(jsonResp(created, 201)); });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-fresh' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    // Non-Foreman exited session hides Start fresh.
+    doc.querySelector('#srail-list .sitem[data-session-id="sh-dead"]').click();
+    await settle();
+    assert.equal(doc.getElementById('btn-banner-new').hidden, true);
+    assert.equal(doc.getElementById('btn-banner-end').hidden, false);
+
+    // Exited Foreman shows Start fresh; failure surfaces notice and keeps exited pane visible.
+    doc.querySelector('#srail-list .sitem[data-session-id="fm-dead"]').click();
+    await settle();
+    const btn = doc.getElementById('btn-banner-new');
+    assert.equal(btn.hidden, false);
+    assert.equal(btn.disabled, false);
+
+    failPost = true;
+    btn.click();
+    await settle();
+    assert.deepEqual(posts, [{ kind: 'foreman', repo: 'api', cli: 'codex', new: true }]);
+    assert.equal(btn.disabled, false);
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.match(doc.getElementById('term-notice').textContent, /external running/);
+
+    // Successful click disables while in flight, ignores double click, and activates the new session.
+    failPost = false;
+    btn.click();
+    btn.click();
+    assert.equal(btn.disabled, true);
+    assert.equal(posts.length, 2);
+    resolvePost();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.match(sockets[0].url, /\/fm-fresh$/);
+  } finally {
+    page.close();
+  }
+});
