@@ -202,6 +202,10 @@
     actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
     els.btnLock.disabled = state.unauth || !isMfa;
     els.btnPolicy.disabled = state.unauth;
+    const canNew = !state.unauth && state.enrolled && state.mode !== 'off';
+    els.btnNew.disabled = !canNew;
+    els.btnRailNew.disabled = !canNew;
+    syncPopoutHref(ctx);
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
     if ((!session && !(entry && entry.status === 'ended')) || !entry) {
@@ -220,6 +224,87 @@
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
   }
 
+  function parseOpenParam(search) {
+    const params = new URLSearchParams(search);
+    const raw = (params.get('open') || '').trim();
+    const repoParam = (params.get('repo') || '').trim();
+    if (!raw) return null;
+    const idx = raw.indexOf(':');
+    if (idx === -1) {
+      if (repoParam) return { kind: raw.toLowerCase(), repo: repoParam };
+      return { kind: null, repo: raw };
+    }
+    const kind = raw.slice(0, idx).trim().toLowerCase();
+    const repo = raw.slice(idx + 1).trim();
+    return repo ? { kind: kind || null, repo } : null;
+  }
+
+  function parseSessionParam(search) {
+    const raw = (new URLSearchParams(search || '').get('session') || '').trim();
+    return raw || null;
+  }
+
+  function populateCliOptions(els) {
+    const hostOpt = els.newCliHost;
+    let placedHost = false;
+    els.newCli.textContent = '';
+    for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      els.newCli.appendChild(opt);
+      if (item.value === 'shell-local') {
+        els.newCli.appendChild(hostOpt);
+        placedHost = true;
+      }
+    }
+    if (!placedHost) els.newCli.appendChild(hostOpt);
+  }
+
+  function popoutHref(state) {
+    const params = new URLSearchParams(window.location.search);
+    if (state && state.activeId) params.set('session', state.activeId);
+    else params.delete('session');
+    const qs = params.toString();
+    return qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  }
+
+  function syncPopoutHref(ctx) {
+    if (!isEmbedded()) return;
+    const popout = document.getElementById('btn-popout');
+    if (popout) popout.href = popoutHref(ctx.state);
+  }
+
+  function focusEscapeKey(ev) {
+    if (ev.altKey || ev.metaKey) return '';
+    if (ev.key === 'F6' && !ev.ctrlKey) return 'f6';
+    if (ev.key === 'Escape' && ev.ctrlKey && ev.shiftKey) return 'esc';
+    return '';
+  }
+
+  function requestParentFocus() {
+    if (!isEmbedded() || !window.parent || window.parent === window) return false;
+    try {
+      window.parent.postMessage({ type: 'conveyor-term-focus-escape' }, window.location.origin);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function updatePaneHead(state, entry) {
+    if (!entry) return;
+    const session = state.sessions.find((s) => s.id === entry.id);
+    if (!session) return;
+    entry.headLeft.textContent = '';
+    const strong = document.createElement('strong');
+    strong.textContent = session.label || session.id;
+    entry.headLeft.appendChild(strong);
+    if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
+    const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
+    entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
+  }
+
   function isEmbedded() {
     try { return window.self !== window.top; } catch { return true; }
   }
@@ -229,7 +314,7 @@
     document.getElementById('term-shell').classList.toggle('embedded', embedded);
     document.getElementById('btn-popout').hidden = !embedded;
     if (!embedded) return;
-    document.getElementById('btn-popout').href = `${window.location.pathname}${window.location.search}`;
+    document.getElementById('btn-popout').href = popoutHref(null);
     for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link, #btn-pulse')) {
       el.hidden = true;
     }
@@ -307,6 +392,55 @@
     });
   }
 
+  function collectChromeEls(byId) {
+    return {
+      shell: byId('term-shell'),
+      tbar: document.querySelector('.tbar'),
+      btnRail: byId('btn-rail'),
+      btnRailNew: byId('btn-rail-new'),
+      btnRailHide: byId('btn-rail-hide'),
+      btnNew: byId('btn-new'),
+      btnLock: byId('btn-lock-toggle'),
+      tabList: byId('tab-list'),
+      srail: byId('srail'),
+      srailList: byId('srail-list'),
+      panes: byId('panes'),
+      notice: byId('term-notice'),
+      empty: byId('term-empty'),
+      emptyTitle: byId('empty-title'),
+      emptyText: byId('empty-text'),
+      emptyUnlock: byId('btn-empty-unlock'),
+      emptyNew: byId('btn-empty-new'),
+      emptyLogin: byId('btn-empty-login'),
+      paneHost: byId('pane-host'),
+      sbarDot: byId('sbar-dot'),
+      sbarSession: byId('sbar-session'),
+      sbarState: byId('sbar-state'),
+      sbarDims: byId('sbar-dims'),
+      sbarLock: byId('sbar-lock'),
+      modalUnlock: byId('modal-unlock'),
+      formUnlock: byId('form-unlock'),
+      unlockClose: byId('unlock-close'),
+      unlockCancel: byId('unlock-cancel'),
+      unlockSubmit: byId('unlock-submit'),
+      unlockModeRow: byId('unlock-mode-row'),
+      unlockMode: byId('unlock-mode'),
+      unlockCodeRow: byId('unlock-code-row'),
+      unlockCode: byId('unlock-code'),
+      unlockError: byId('unlock-error'),
+      modalNew: byId('modal-new'),
+      formNew: byId('form-new'),
+      newClose: byId('new-close'),
+      newCancel: byId('new-cancel'),
+      newSubmit: byId('new-submit'),
+      newProject: byId('new-project'),
+      newCli: byId('new-cli'),
+      newCliHost: byId('new-cli-host'),
+      newCliNote: byId('new-cli-note'),
+      newError: byId('new-error'),
+    };
+  }
+
   function createTermChrome(deps) {
     applyEmbeddedChrome();
     const ctx = {
@@ -319,6 +453,8 @@
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),
       renderStatusBar: () => renderStatusBar(ctx),
+      updatePaneHead: (entry) => updatePaneHead(ctx.state, entry),
+      populateCliOptions: () => populateCliOptions(ctx.els),
       mountOptions,
       syncAdapterTheme,
       syncAdaptersFontSize: () => syncAdaptersFontSize(ctx),
@@ -327,5 +463,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, focusEscapeKey, requestParentFocus, collectChromeEls, createTermChrome });
 })();

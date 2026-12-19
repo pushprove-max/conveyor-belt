@@ -64,6 +64,15 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
   $(wOn, '#nav-terminal').click();
   assert.equal($(wOn, '#term-view').hidden, false);
   assert.equal($(wOn, '#term-frame'), frame, 'returning to Terminal reuses the same iframe');
+  assert.equal(wOn.document.activeElement, frame, 'user tab switch to Terminal focuses #term-frame');
+
+  // Focus escape postMessage from the embedded iframe returns focus to #nav-terminal.
+  wOn.dispatchEvent(new wOn.MessageEvent('message', {
+    origin: wOn.location.origin,
+    source: frame.contentWindow,
+    data: { type: 'conveyor-term-focus-escape' },
+  }));
+  assert.equal(wOn.document.activeElement, $(wOn, '#nav-terminal'), 'focus-escape message focuses #nav-terminal');
 
   // Bug it catches (E5): returning to the Board tab never re-read /api/terms, so the badge stayed at 2.
   $(wOn, '#btn-mobile-menu').click();

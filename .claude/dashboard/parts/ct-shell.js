@@ -73,6 +73,10 @@
     app.setHidden(byId('kpi-strip'), isTerm);
     app.setHidden(byId('workspace'), isTerm);
   }
+  function focusTermFrame() {
+    const frame = byId('term-frame');
+    if (frame) DASH_FOCUS.focusQuiet(frame);
+  }
   function apply() {
     const { tab, ids, on } = markView();
     syncTermView();
@@ -179,6 +183,7 @@
     apply();
     const v = openOne();
     draw();
+    if (!auto && cur.dest === 'terminal') focusTermFrame();
     app.say(v ? `${d[1]}: ${v[1]}` : d[1]);
   }
   // A view of one panel opens it when it is collapsed (Projects & Foremen starts so), once each time it is picked or
@@ -892,6 +897,13 @@
     // After app.js's Close, which gives the focus to Preferences' button (hidden on a phone): to the slot's opener (Menu).
     byId('customize-close').addEventListener('click', () => OV.back(byId('customize')));
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const frame = byId('term-frame');
+      if (!frame || ev.source !== frame.contentWindow) return;
+      if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'conveyor-term-focus-escape') return;
+      DASH_FOCUS.focusQuiet(byId('nav-terminal') || byId('top-nav'));
+    });
     window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); apply(); draw(); });
   }
   const start0 = DA.start;

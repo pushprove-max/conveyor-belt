@@ -91,6 +91,18 @@ test('bannerKindForStatus and formatHistoryTitle match lock state and line limit
     showUnlock: true,
   });
   assert.equal(ui.bannerKindForStatus('connected', true), null);
+  assert.deepEqual(ui.bannerKindForStatus('error', true, null, 'ticket boom'), {
+    kind: 'error',
+    showReconnect: true,
+    showUnlock: false,
+    message: 'ticket boom',
+  });
+  assert.deepEqual(ui.bannerKindForStatus('error', false, null, ''), {
+    kind: 'error',
+    showReconnect: false,
+    showUnlock: true,
+    message: 'Terminal connection error.',
+  });
   assert.deepEqual(ui.bannerKindForStatus('exited', true, 1), { kind: 'exited', exitStatus: 1 });
   assert.deepEqual(ui.bannerKindForStatus('exited', true, 0), { kind: 'exited', exitStatus: 0 });
   assert.deepEqual(ui.bannerKindForStatus('exited', true, null), { kind: 'exited', exitStatus: null });
@@ -108,10 +120,13 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   const ui = loadUi();
   assert.equal(ui.SPLIT_MIN_WIDTH, 1100);
   assert.equal(ui.PHONE_MAX_WIDTH, 700);
+  assert.equal(ui.RAIL_SHEET_MAX_WIDTH, 820);
   assert.equal(ui.isSplitViewport(1100), true);
   assert.equal(ui.isSplitViewport(1099), false);
   assert.equal(ui.isPhoneViewport(700), true);
   assert.equal(ui.isPhoneViewport(701), false);
+  assert.equal(ui.isRailSheetViewport(820), true);
+  assert.equal(ui.isRailSheetViewport(821), false);
   assert.equal(ui.touchBytesForKey('Esc'), '\x1b');
   assert.equal(ui.touchBytesForKey('Tab'), '\t');
   assert.equal(ui.touchBytesForKey('Up'), '\x1b[A');

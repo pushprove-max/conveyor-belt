@@ -9,20 +9,7 @@
   const WS_PROTO = 'conveyor-term-v1';
   const WS_TICKET_PREFIX = 'conveyor-ticket-';
 
-  function parseOpenParam(search) {
-    const params = new URLSearchParams(search);
-    const raw = (params.get('open') || '').trim();
-    const repoParam = (params.get('repo') || '').trim();
-    if (!raw) return null;
-    const idx = raw.indexOf(':');
-    if (idx === -1) {
-      if (repoParam) return { kind: raw.toLowerCase(), repo: repoParam };
-      return { kind: null, repo: raw };
-    }
-    const kind = raw.slice(0, idx).trim().toLowerCase();
-    const repo = raw.slice(idx + 1).trim();
-    return repo ? { kind: kind || null, repo } : null;
-  }
+  function parseOpenParam(search) { return window.DASH_TERM_CHROME.parseOpenParam(search); }
 
   function wsUrlForSession(sid, loc) {
     const proto = loc.protocol === 'http:' ? 'ws:' : 'wss:';
@@ -38,52 +25,13 @@
   }
 
   function collectEls() {
-    return Object.assign({
-      shell: byId('term-shell'),
-      tbar: document.querySelector('.tbar'),
-      btnRail: byId('btn-rail'),
-      btnRailNew: byId('btn-rail-new'),
-      btnRailHide: byId('btn-rail-hide'),
-      btnNew: byId('btn-new'),
-      btnLock: byId('btn-lock-toggle'),
-      tabList: byId('tab-list'),
-      srail: byId('srail'),
-      srailList: byId('srail-list'),
-      panes: byId('panes'),
-      notice: byId('term-notice'),
-      empty: byId('term-empty'),
-      emptyTitle: byId('empty-title'),
-      emptyText: byId('empty-text'),
-      emptyUnlock: byId('btn-empty-unlock'),
-      emptyNew: byId('btn-empty-new'),
-      emptyLogin: byId('btn-empty-login'),
-      paneHost: byId('pane-host'),
-      sbarDot: byId('sbar-dot'),
-      sbarSession: byId('sbar-session'),
-      sbarState: byId('sbar-state'),
-      sbarDims: byId('sbar-dims'),
-      sbarLock: byId('sbar-lock'),
-      modalUnlock: byId('modal-unlock'),
-      formUnlock: byId('form-unlock'),
-      unlockClose: byId('unlock-close'),
-      unlockCancel: byId('unlock-cancel'),
-      unlockSubmit: byId('unlock-submit'),
-      unlockModeRow: byId('unlock-mode-row'),
-      unlockMode: byId('unlock-mode'),
-      unlockCodeRow: byId('unlock-code-row'),
-      unlockCode: byId('unlock-code'),
-      unlockError: byId('unlock-error'),
-      modalNew: byId('modal-new'),
-      formNew: byId('form-new'),
-      newClose: byId('new-close'),
-      newCancel: byId('new-cancel'),
-      newSubmit: byId('new-submit'),
-      newProject: byId('new-project'),
-      newCli: byId('new-cli'),
-      newCliHost: byId('new-cli-host'),
-      newCliNote: byId('new-cli-note'),
-      newError: byId('new-error'),
-    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_MODALS.collectPolicyEls(byId), window.DASH_TERM_MODALS.collectTakeoverEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
+    return Object.assign(
+      window.DASH_TERM_CHROME.collectChromeEls(byId),
+      window.DASH_TERM_UI.collectUiEls(byId),
+      window.DASH_TERM_MODALS.collectPolicyEls(byId),
+      window.DASH_TERM_MODALS.collectTakeoverEls(byId),
+      window.DASH_TERM_PULSE.collectPulseEls(byId),
+    );
   }
 
   function createState() {
@@ -103,6 +51,10 @@
       foremen: [],
       foremenError: '',
       hostError: '',
+      loadError: '',
+      noticeText: '',
+      noticeSessionId: null,
+      noticeSticky: false,
       researchClis: {},
       activeId: null,
       splitIds: null,
@@ -114,6 +66,7 @@
       newKind: null,
       takeoverRepo: null,
       pendingOpen: parseOpenParam(window.location.search),
+      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search),
       unloading: false,
       resizeObs: null,
     };
@@ -130,12 +83,32 @@
 
   const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
 
-  function showNotice(text) {
-    const msg = text || state.foremenError || state.hostError || '';
+  function syncNotice() {
+    const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
     const wasHidden = els.notice.hidden;
     setText(els.notice, msg);
     els.notice.hidden = !msg;
     if (wasHidden !== els.notice.hidden) fitVisibleEntries();
+  }
+
+  function showNotice(text, sessionId, sticky) {
+    state.noticeText = text || '';
+    state.noticeSessionId = state.noticeText ? (sessionId || null) : null;
+    state.noticeSticky = Boolean(state.noticeText && sticky);
+    syncNotice();
+  }
+
+  function clearNotice() {
+    if (state.noticeText && !state.noticeSticky) showNotice('');
+  }
+
+  function clearExternalNotice(sessionId) {
+    if (state.noticeText === EXTERNAL_NOTICE && (!sessionId || state.noticeSessionId === sessionId)) showNotice('');
+  }
+
+  function setEntryError(entry, msg) {
+    entry.status = 'error';
+    entry.errorMessage = msg;
   }
 
   function setErr(el, text) {
@@ -152,7 +125,9 @@
 
   function syncPanesInert() {
     const on = Boolean(state.openModal) || Boolean(termPulse && termPulse.isSheetOpen());
+    const historyOpen = Boolean(termUi && termUi.isHistoryOpen());
     setElInert(els.panes, on);
+    setElInert(els.paneHost, historyOpen);
     setElInert(els.touchBar, on);
     if (termUi) termUi.syncTouchBar();
   }
@@ -292,7 +267,8 @@
       const data = await fetchJson('/api/terms');
       applyCapability(data);
       loaded = true;
-      showNotice('');
+      state.loadError = '';
+      syncNotice();
     } catch (err) {
       if (err && err.status === 401) {
         state.unauth = true;
@@ -301,7 +277,8 @@
         state.policyAdmins = [];
         state.policyAdminsError = '';
       }
-      showNotice(err && err.message ? err.message : 'Could not load terminal status.');
+      state.loadError = err && err.message ? err.message : 'Could not load terminal status.';
+      showNotice('');
     }
     if (loaded && (!state.enrolled || state.mode === 'off')) {
       const mePromise = termModals.loadMe();
@@ -313,7 +290,17 @@
   }
 
   function maybeApplyPendingOpen() {
-    if (!state.pendingOpen || !state.unlocked || state.openModal) return;
+    if (!state.unlocked || state.openModal) return;
+    if (state.pendingSession) {
+      const sid = state.pendingSession;
+      state.pendingSession = null;
+      if (state.sessions.some((s) => s.id === sid)) {
+        state.pendingOpen = null;
+        activateSession(sid);
+        return;
+      }
+    }
+    if (!state.pendingOpen) return;
     const spec = state.pendingOpen;
     state.pendingOpen = null;
     termModals.openNewModal(spec);
@@ -331,35 +318,9 @@
     ws.send(bytes);
   }
 
-  function populateCliOptions() {
-    const hostOpt = els.newCliHost;
-    let placedHost = false;
-    els.newCli.textContent = '';
-    for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
-      const opt = document.createElement('option');
-      opt.value = item.value;
-      opt.textContent = item.label;
-      els.newCli.appendChild(opt);
-      if (item.value === 'shell-local') {
-        els.newCli.appendChild(hostOpt);
-        placedHost = true;
-      }
-    }
-    if (!placedHost) els.newCli.appendChild(hostOpt);
-  }
+  function populateCliOptions() { termChrome.populateCliOptions(); }
 
-  function updatePaneHead(entry) {
-    if (!entry) return;
-    const session = state.sessions.find((s) => s.id === entry.id);
-    if (!session) return;
-    entry.headLeft.textContent = '';
-    const strong = document.createElement('strong');
-    strong.textContent = session.label || session.id;
-    entry.headLeft.appendChild(strong);
-    if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
-    const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
-    entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
-  }
+  function updatePaneHead(entry) { termChrome.updatePaneHead(entry); }
 
   function fitAndResize(entry) {
     if (!entry || !entry.adapter) return;
@@ -402,7 +363,7 @@
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
-      ws: null, status: 'idle', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
+      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
       exitOutputLoaded: false, hasOutput: false,
     };
     state.tabs.set(session.id, entry);
@@ -443,9 +404,9 @@
   }
 
   function startMount(entry) {
+    entry.errorMessage = '';
     if (!window.CT_TERM || typeof window.CT_TERM.createTermAdapter !== 'function') {
-      entry.status = 'error';
-      showNotice('Terminal adapter failed to load.');
+      setEntryError(entry, 'Terminal adapter failed to load.');
       return Promise.resolve(false);
     }
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document });
@@ -458,8 +419,7 @@
       } catch (err) {
         safeDisposeAdapter(adapter);
         if (entry.disposed) return false;
-        entry.status = 'error';
-        showNotice(err && err.message ? err.message : 'Could not start terminal renderer.');
+        setEntryError(entry, err && err.message ? err.message : 'Could not start terminal renderer.');
         return false;
       } finally {
         if (entry.mountPromise === promise) entry.mountPromise = null;
@@ -486,7 +446,8 @@
     ws.addEventListener('open', () => {
       if (entry.ws !== ws) return;
       entry.status = 'connected';
-      showNotice('');
+      entry.errorMessage = '';
+      clearExternalNotice(entry.id);
       renderChrome();
       fitAndResize(entry);
       if (!state.openModal && entry.id === state.activeId && entry.adapter) {
@@ -502,42 +463,44 @@
       entry.ws = null;
       if (state.unloading) return;
       if (ev && ev.code === 1008) {
+        entry.errorMessage = '';
         state.unlocked = false;
         entry.status = 'disconnected';
-        showNotice('');
+        clearExternalNotice(entry.id);
         renderChrome();
         return;
       }
-      entry.status = 'disconnected';
-      showNotice('');
+      if (entry.status !== 'error') {
+        entry.errorMessage = '';
+        entry.status = 'disconnected';
+      }
+      clearExternalNotice(entry.id);
       renderChrome();
       termUi.reconcileClosedSession(entry);
     });
     ws.addEventListener('error', () => {
       if (entry.ws !== ws || state.unloading) return;
-      entry.status = 'error';
+      setEntryError(entry, 'Terminal WebSocket connection failed.');
       renderChrome();
     });
   }
 
   async function runConnectSession(entry) {
     entry.status = 'connecting';
-    showNotice('');
+    entry.errorMessage = '';
     renderChrome();
     let ticketData;
     try {
       ticketData = await postJson('/api/terms/ticket', { sessionId: entry.id });
     } catch (err) {
       if (entry.disposed) return;
-      entry.status = 'error';
-      showNotice(err && err.message ? err.message : 'Could not open terminal ticket.');
+      setEntryError(entry, err && err.message ? err.message : 'Could not open terminal ticket.');
       renderChrome();
       return;
     }
     if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
     if (!ticketData || !ticketData.ticket) {
-      entry.status = 'error';
-      showNotice('Server returned no terminal ticket.');
+      setEntryError(entry, 'Server returned no terminal ticket.');
       renderChrome();
       return;
     }
@@ -564,15 +527,27 @@
     if (!entry) return;
     const ws = entry.ws;
     entry.status = 'disconnected';
+    entry.errorMessage = '';
     if (ws) {
       entry.ws = null;
       try { ws.close(); } catch { /* closing */ }
     }
-    showNotice('');
+    clearExternalNotice(entry.id);
     renderChrome();
   }
 
+  function retryEntry(entry) {
+    if (!entry || entry.disposed) return Promise.resolve();
+    if (entry.status === 'error' && entry.ws) {
+      const ws = entry.ws;
+      entry.ws = null;
+      try { ws.close(); } catch { /* closing failed socket before retry */ }
+    }
+    return entry.adapter ? connectSession(entry) : mountAndConnectEntry(entry);
+  }
+
   function removeSession(id) {
+    if (state.activeId === id) clearNotice();
     const entry = state.tabs.get(id);
     if (entry) {
       state.tabs.delete(id);
@@ -588,7 +563,6 @@
     }
     syncPaneVisibility();
     syncViewportLayout();
-    showNotice('');
     renderChrome();
     fitVisibleEntries();
     if (state.activeId) {
@@ -605,9 +579,9 @@
       termUi.resetCtrl();
       termUi.closeHistory(false);
     }
+    clearNotice();
     state.activeId = id;
     syncPaneVisibility();
-    showNotice('');
     renderChrome();
     const entry = state.tabs.get(id);
     if (entry && entry.adapter && !state.openModal) focusEntry(entry);
@@ -634,7 +608,7 @@
   async function activateSession(id) {
     const session = state.sessions.find((s) => s.id === id);
     if (!session) return;
-    if (window.DASH_TERM_UI.isPhoneViewport(window.innerWidth)) setRailSheetOpen(false);
+    if (window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth)) setRailSheetOpen(false);
     if (state.splitIds && state.splitIds.includes(id)) {
       focusSplitPane(id);
       return;
@@ -643,13 +617,13 @@
       termUi.resetCtrl();
       termUi.closeHistory(false);
     }
+    if (state.activeId !== id) clearNotice();
     const entry = ensurePaneEntry(session);
     if (state.splitIds) {
       state.splitIds = state.splitIds.map((sid) => (sid === state.activeId ? id : sid));
     }
     state.activeId = id;
     syncPaneVisibility();
-    showNotice('');
     renderChrome();
     await mountAndConnectEntry(entry);
   }
@@ -760,7 +734,7 @@
     await activateSession(session.id);
     if (session.external && state.activeId === session.id) {
       const entry = state.tabs.get(session.id);
-      if (entry && entry.status === 'connecting') showNotice(EXTERNAL_NOTICE);
+      if (entry && entry.status === 'connecting') showNotice(EXTERNAL_NOTICE, session.id);
     }
   }
 
@@ -770,17 +744,17 @@
   }
 
   function syncViewportLayout() {
-    const phone = window.DASH_TERM_UI.isPhoneViewport(window.innerWidth);
+    const railSheet = window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth);
     const wide = window.DASH_TERM_UI.isSplitViewport(window.innerWidth);
     if (state.splitIds && !wide) {
       state.splitIds = null;
       syncPaneVisibility();
     }
-    if (!phone) state.railSheetOpen = false;
-    els.shell.classList.toggle('rail-sheet-open', phone && state.railSheetOpen);
-    els.shell.classList.toggle('rail-collapsed', !phone && state.railCollapsed);
-    els.srailBackdrop.hidden = !(phone && state.railSheetOpen);
-    const expanded = phone ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
+    if (!railSheet) state.railSheetOpen = false;
+    els.shell.classList.toggle('rail-sheet-open', railSheet && state.railSheetOpen);
+    els.shell.classList.toggle('rail-collapsed', !railSheet && state.railCollapsed);
+    els.srailBackdrop.hidden = !(railSheet && state.railSheetOpen);
+    const expanded = railSheet ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
     els.btnRail.setAttribute('aria-expanded', String(expanded));
     els.btnRail.classList.toggle('on', expanded);
     if (termPulse) termPulse.syncLayout();
@@ -809,7 +783,7 @@
   }
 
   function toggleRail() {
-    if (window.DASH_TERM_UI.isPhoneViewport(window.innerWidth)) {
+    if (window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth)) {
       setRailSheetOpen(!state.railSheetOpen);
       return;
     }
@@ -826,19 +800,20 @@
   }
 
   function handleFocusEscape(ev) {
-    const isF6 = ev.key === 'F6' && !ev.ctrlKey && !ev.altKey && !ev.metaKey;
-    const isCtrlShiftEsc = ev.key === 'Escape' && ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey;
-    if (!isF6 && !isCtrlShiftEsc) return false;
-    if (state.openModal) return false;
+    const kind = window.DASH_TERM_CHROME.focusEscapeKey(ev);
+    if (!kind || state.openModal) return false;
     ev.preventDefault();
     ev.stopPropagation();
     const inPanes = els.panes.contains(document.activeElement);
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-    if (!inPanes && isF6 && entry && entry.adapter) {
-      focusEntry(entry);
-      return true;
+    const preferred = state.splitIds ? els.btnSplit : (state.railCollapsed ? els.btnNew : els.btnRail);
+    const target = isVisible(preferred) ? preferred : els.btnNew;
+    if (!inPanes) {
+      const leaveChrome = kind === 'esc' || ev.shiftKey || document.activeElement === target;
+      if (leaveChrome && window.DASH_TERM_CHROME.requestParentFocus()) return true;
+      if (kind === 'f6' && entry && entry.adapter) { focusEntry(entry); return true; }
+      if (window.DASH_TERM_CHROME.requestParentFocus()) return true;
     }
-    const target = state.splitIds ? els.btnSplit : (state.railCollapsed ? els.btnNew : els.btnRail);
     focusQuiet(target);
     return true;
   }
@@ -955,12 +930,14 @@
       postJson,
       sendWsJson,
       connectSession,
+      retryEntry,
       disconnectEntry,
       removeSession,
       applyCapability,
       renderChrome,
       fitAndResize,
       fitVisibleEntries,
+      syncPanesInert,
       openUnlockModal: () => termModals.openUnlockModal(),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
     },

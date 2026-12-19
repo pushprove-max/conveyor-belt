@@ -8,6 +8,7 @@
   const HISTORY_DEFAULT_LINES = 2000;
   const HISTORY_MAX_LINES = 10000;
   const SPLIT_MIN_WIDTH = 1100;
+  const RAIL_SHEET_MAX_WIDTH = 820;
   const PHONE_MAX_WIDTH = 700;
   const DESKTOP_FONT_SIZE = 15;
   const MOBILE_FONT_SIZE = 12;
@@ -94,6 +95,10 @@
 
   function isSplitViewport(width) {
     return Number(width) >= SPLIT_MIN_WIDTH;
+  }
+
+  function isRailSheetViewport(width) {
+    return Number(width) <= RAIL_SHEET_MAX_WIDTH;
   }
 
   function isPhoneViewport(width) {
@@ -234,9 +239,17 @@
     return Number.isInteger(exitStatus) ? `Session exited (exit ${exitStatus}).` : 'Session exited.';
   }
 
-  function bannerKindForStatus(status, unlocked, exitStatus) {
+  function bannerKindForStatus(status, unlocked, exitStatus, errorMessage) {
     if (status === 'disconnected') {
       return { kind: 'disconnected', showReconnect: Boolean(unlocked), showUnlock: !unlocked };
+    }
+    if (status === 'error') {
+      return {
+        kind: 'error',
+        showReconnect: Boolean(unlocked),
+        showUnlock: !unlocked,
+        message: typeof errorMessage === 'string' && errorMessage ? errorMessage : 'Terminal connection error.',
+      };
     }
     if (status === 'exited') {
       return { kind: 'exited', exitStatus: Number.isInteger(exitStatus) ? exitStatus : null };
@@ -309,7 +322,7 @@
     if (entry.status === 'exited' || (session && session.dead)) {
       return bannerKindForStatus('exited', state.unlocked, session ? session.exitStatus : null);
     }
-    return bannerKindForStatus(entry.status, state.unlocked);
+    return bannerKindForStatus(entry.status, state.unlocked, null, entry.errorMessage);
   }
 
   function fillBannerDiscText(el, info) {
@@ -318,6 +331,11 @@
     if (info.kind === 'exited') {
       strong.textContent = exitedBannerText(info.exitStatus);
       el.append(strong, document.createTextNode(' Output is shown below.'));
+      return;
+    }
+    if (info.kind === 'error') {
+      strong.textContent = 'Error.';
+      el.append(strong, document.createTextNode(` ${info.message}`));
       return;
     }
     const code = document.createElement('code');
@@ -338,10 +356,12 @@
     const wasHidden = ctx.els.bannerDisc.hidden;
     ctx.els.bannerDisc.hidden = !info;
     if (info) {
-      ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : 'tbanner warn';
+      ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : (info.kind === 'error' ? 'tbanner bad' : 'tbanner warn');
       fillBannerDiscText(ctx.els.bannerDiscText, info);
-      ctx.els.btnReconnect.hidden = !(info.kind === 'disconnected' && info.showReconnect);
-      ctx.els.btnUnlockReconnect.hidden = !(info.kind === 'disconnected' && info.showUnlock);
+      ctx.actions.setText(ctx.els.btnReconnect, info.kind === 'error' ? 'Retry' : 'Reconnect');
+      const canRetry = info.kind === 'disconnected' || info.kind === 'error';
+      ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
+      ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
       ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
     }
@@ -360,7 +380,7 @@
   function syncTouchBar(ctx) {
     const { els, state, ui } = ctx;
     const connected = isEntryConnected(activeEntryOf(state));
-    const enabled = connected && !state.openModal && !isPulseSheetOpen(ctx);
+    const enabled = connected && !isInputBlocked(ctx);
     if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
     for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
       btn.disabled = !enabled;
@@ -420,7 +440,10 @@
     ui.historyLoaded = false;
     ui.historySeq += 1;
     els.historyOv.hidden = true;
+    els.historyNote.hidden = true;
+    els.historyNote.open = false;
     actions.setErr(els.historyError, '');
+    actions.syncPanesInert();
     syncToolbar(ctx);
     if (!restoreFocus) return;
     const entry = activeEntryOf(state);
@@ -433,6 +456,8 @@
     const seq = (ui.historySeq += 1);
     ui.historySessionId = sessionId;
     ui.historyLoaded = false;
+    els.historyNote.hidden = true;
+    els.historyNote.open = false;
     actions.setErr(els.historyError, '');
     drawHistory(ctx);
     let data;
@@ -449,7 +474,9 @@
     ui.historyLineCount = lineCount;
     ui.historyLines = Array.isArray(data && data.lines) ? data.lines : [];
     ui.historyLoaded = true;
-    els.historyNote.open = Boolean(data && data.alternateOn);
+    const altOn = Boolean(data && data.alternateOn);
+    els.historyNote.hidden = !altOn;
+    els.historyNote.open = altOn;
     drawHistory(ctx);
   }
 
@@ -460,6 +487,7 @@
     if (els.sendkeyMenu.open) els.sendkeyMenu.open = false;
     ui.historyOpen = true;
     els.historyOv.hidden = false;
+    actions.syncPanesInert();
     syncToolbar(ctx);
     actions.focusQuiet(els.historySearch);
     fetchHistory(ctx, session.id, HISTORY_DEFAULT_LINES);
@@ -499,14 +527,14 @@
     const targetId = entry.id;
     const clip = window.navigator && window.navigator.clipboard;
     if (!clip || typeof clip.readText !== 'function') {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
       return;
     }
     let raw;
     try {
       raw = await clip.readText();
     } catch {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
       return;
     }
     if (isInputBlocked(ctx) || state.activeId !== targetId) return;
@@ -665,13 +693,13 @@
     if (!cmd) return;
     const clip = window.navigator && window.navigator.clipboard;
     if (!clip || typeof clip.writeText !== 'function') {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`);
+      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
     try {
       await clip.writeText(cmd);
     } catch {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`);
+      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
     actions.showNotice('Copied attach command. Run it in a native terminal to share this session.');
@@ -816,7 +844,7 @@
     els.endConfirm.addEventListener('click', () => handleEndConfirm(ctx));
     els.btnReconnect.addEventListener('click', () => {
       const entry = activeEntryOf(state);
-      if (entry) actions.connectSession(entry);
+      if (entry) actions.retryEntry(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
     els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
@@ -868,6 +896,7 @@
     TOUCH_KEYS,
     CLI_OPTIONS,
     SPLIT_MIN_WIDTH,
+    RAIL_SHEET_MAX_WIDTH,
     PHONE_MAX_WIDTH,
     DESKTOP_FONT_SIZE,
     MOBILE_FONT_SIZE,
@@ -878,6 +907,7 @@
     ctrlByteForChar,
     sessionCliLabel,
     isSplitViewport,
+    isRailSheetViewport,
     isPhoneViewport,
     termFontSizeForWidth,
     buildTermTheme,

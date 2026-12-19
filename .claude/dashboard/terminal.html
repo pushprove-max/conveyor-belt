@@ -36,7 +36,7 @@
       </a>
       <a class="nav-link hide-phone" href="/" title="Back to Board (/)">Board ↗</a>
       <a class="nav-link hide-phone" href="/pulse" title="Open Pulse (/pulse)">Pulse ↗</a>
-      <button type="button" class="tbtn on btn-rail hide-phone" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
+      <button type="button" class="tbtn on btn-rail" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
@@ -111,8 +111,8 @@
             <button type="button" class="btn btn-primary" id="btn-history-close">Back to live</button>
           </div>
         </div>
-        <details class="history-note" id="history-note">
-          <summary class="history-note-summary" id="history-note-summary">Preview alternate-screen notice (when <code>#{alternate_on}</code> is active)</summary>
+        <details class="history-note" id="history-note" hidden>
+          <summary class="history-note-summary" id="history-note-summary">Alternate screen active</summary>
           <div class="history-note-body" id="history-note-body">This CLI uses the alternate screen. Use its own history controls to see earlier messages.</div>
         </details>
         <p class="err-box history-err" id="history-error" role="alert" hidden></p>

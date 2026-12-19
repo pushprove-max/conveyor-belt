@@ -56,7 +56,7 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 the Board's top strip, before **Live Floor**, and opens by default when you visit the Board without a `?tab=`
 parameter. Switching to **Live Floor**, **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
-hidden, and **Pop out ↗** opens the standalone page in a new tab. You can also open it from **Menu → Terminal** at
+hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
@@ -105,7 +105,8 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. When a Foreman
+terminal** to start a local shell, a build-host shell over isolated SSH, a Foreman or a lane session. At 820 pixels
+wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
 transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
@@ -140,7 +141,9 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   notice bar displays the command.
 - **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
   process and deletes the tmux session.
-- If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked).
+- If a connection drops, the **Disconnected** banner offers **Reconnect** (or **Unlock to reconnect** if locked). If a
+  connection fails, the **Error.** banner shows the error message and offers **Retry** (or **Unlock to reconnect** if
+  locked).
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
   **Session exited** banner. In the left rail, exited sessions show an **exited** badge. When the session limit is
@@ -149,7 +152,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Unlock TTLs and limits](configuration.md#unlock-ttls-and-limits)). Closing one window leaves the other windows open
   and writable.
-- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas.
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas. When embedded in the Board, it
+  moves focus back to the Board shell.
 
 ### Embedded Pulse side pane
 
