@@ -2475,7 +2475,7 @@ test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner 
     assert.equal(doc.getElementById('btn-reconnect').hidden, false);
     assert.doesNotMatch(doc.getElementById('banner-disc-text').textContent, /still running/i);
 
-    // Open History then click Disconnect -> History overlay closes and pending reconnect is cancelled.
+    // Open History then click Disconnect -> History overlay closes and Disconnected banner shows.
     doc.getElementById('btn-reconnect').click();
     await settle();
     await settle();
@@ -2487,7 +2487,24 @@ test('auto-reconnect uses 1s/2s/4s/8s/8s backoff before manual Reconnect banner 
     await settle();
     assert.equal(doc.getElementById('history-ov').hidden, true);
     assert.equal(doc.getElementById('banner-disc').hidden, false);
-    assert.equal(timers.filter((t) => !t.cleared && t.id > timerCount).length, 0);
+
+    // Trigger a pending reconnect timer, then Disconnect via End modal -> pending timer is cleared.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[7].open();
+    const beforeDropCount = timers.length;
+    sockets[7].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, beforeDropCount + 1);
+    const pendingTimer = timers.at(-1);
+    assert.equal(pendingTimer.cleared, false);
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-disconnect').click();
+    await settle();
+    assert.equal(pendingTimer.cleared, true);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
   } finally {
     page.close();
   }
@@ -3087,6 +3104,273 @@ test('embedded /terminal handles allowlisted conveyor-term-open messages and rej
     await settle();
     assert.equal(doc.getElementById('modal-new').hidden, true);
     assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').classList.contains('active'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F1, #3765 follow-up): close handler auto-reconnected after server eviction (1000, 'attachment evicted'),
+// resetting reconnectAttempts on open and causing windows over the attachment limit to evict each other forever.
+test('server attachment eviction stops on Disconnected banner without auto-reconnect', async () => {
+  const sessions = [{ id: 's-ev', kind: 'shell-local', repo: 'api', label: 'evict shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  let termsCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-ev' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-ev"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termsBefore = termsCalls;
+    const timersBefore = timers.length;
+
+    sockets[0].close(1000, 'attachment evicted');
+    await settle();
+    await settle();
+    assert.equal(termsCalls, termsBefore, 'eviction must not reconcile /api/terms to auto-reconnect');
+    assert.equal(timers.length, timersBefore, 'eviction must not schedule a reconnect timer');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+
+    // Manual Reconnect still re-attaches cleanly.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F2, #3765 follow-up): after a 1006 drop, reconcileClosedSession returned early on the locked
+// /api/terms payload (no sessions array), leaving the tab stuck on Connecting… with no banner or unlock button.
+test('reconcileClosedSession locks cleanly when /api/terms returns locked payload after 1006 drop', async () => {
+  const sessions = [{ id: 's-lk', kind: 'shell-local', repo: 'api', label: 'lock shell' }];
+  let locked = false;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        if (locked) return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-lk' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-lk"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    locked = true;
+
+    sockets[0].close(1006, '');
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
+    assert.equal(doc.getElementById('term-empty').hidden, false);
+    assert.equal(doc.getElementById('btn-empty-unlock').hidden, false);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
+    assert.equal(doc.getElementById('sbar-state').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F2, #3765 follow-up): malformed /api/terms response without sessions array left tab stuck on Connecting….
+test('reconcileClosedSession falls back to Disconnected banner when /api/terms omits sessions array', async () => {
+  const sessions = [{ id: 's-mal', kind: 'shell-local', repo: 'api', label: 'mal shell' }];
+  let omitSessions = false;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        if (omitSessions) return jsonResp({ mode: 'local', enrolled: true, unlocked: true });
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-mal' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-mal"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    omitSessions = true;
+
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F3, #3765 follow-up): switching away from tab A during reconnect backoff set A to idle,
+// and ending tab B via removeSession promoted A without reconnecting it.
+test('ending active tab B reconnects idle tab A promoted by removeSession', async () => {
+  let sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'tab a' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'tab b' },
+  ];
+  const timers = [];
+  let nextTimerId = 1;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}` });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        sessions = sessions.filter((s) => s.id !== sessionId);
+        return jsonResp({ killed: true });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    // Drop A so it waits in reconnect backoff, then switch to B (cancelling A to idle).
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, 1);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(timers[0].cleared, true);
+    sockets[1].open();
+
+    // End B -> A becomes active and must automatically reconnect instead of staying idle (Ready).
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
+    assert.equal(sockets.length, 3);
+    assert.match(sockets[2].url, /\/s-a$/);
+    sockets[2].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (F3, #3765 follow-up): switching away from tab A during reconnect backoff set A to idle,
+// and pruning deleted tab B in applyCapability on focus promoted A without reconnecting it.
+test('pruning active tab B on focus reconnects idle tab A promoted by applyCapability', async () => {
+  let sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'tab a' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'tab b' },
+  ];
+  const timers = [];
+  let nextTimerId = 1;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    // Drop A so it waits in reconnect backoff, then switch to B (cancelling A to idle).
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    assert.equal(timers.length, 1);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(timers[0].cleared, true);
+    sockets[1].open();
+
+    // B is removed elsewhere; refocus triggers loadTerms -> applyCapability -> A becomes active and reconnects.
+    sessions = [sessions[0]];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
+    assert.equal(sockets.length, 3);
+    assert.match(sockets[2].url, /\/s-a$/);
+    sockets[2].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
     page.close();
   }

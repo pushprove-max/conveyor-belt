@@ -830,7 +830,16 @@
       return;
     }
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
-    if (!data || !Array.isArray(data.sessions)) return;
+    if (data && data.unlocked === false) {
+      actions.applyCapability(data, { keepId: entry.id });
+      actions.renderChrome();
+      return;
+    }
+    if (!data || !Array.isArray(data.sessions)) {
+      entry.status = 'disconnected';
+      actions.renderChrome();
+      return;
+    }
     actions.applyCapability(data, { keepId: entry.id });
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
     const session = state.sessions.find((s) => s.id === entry.id);

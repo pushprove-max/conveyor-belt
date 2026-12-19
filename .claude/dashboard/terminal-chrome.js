@@ -684,6 +684,26 @@
     };
   }
 
+  function handleFocusEscape(ctx, ev) {
+    const { els, state, actions } = ctx;
+    const kind = focusEscapeKey(ev);
+    if (!kind || state.openModal) return false;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const inPanes = els.panes.contains(document.activeElement);
+    const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+    const preferred = state.splitIds ? els.btnSplit : (state.railCollapsed ? els.btnNew : els.btnRail);
+    const target = isVisible(preferred) ? preferred : els.btnNew;
+    if (!inPanes) {
+      const leaveChrome = kind === 'esc' || ev.shiftKey || document.activeElement === target;
+      if (leaveChrome && requestParentFocus()) return true;
+      if (kind === 'f6' && entry && entry.adapter) { focusEntry(entry); return true; }
+      if (requestParentFocus()) return true;
+    }
+    actions.focusQuiet(target);
+    return true;
+  }
+
   function createTermChrome(deps) {
     applyEmbeddedChrome();
     const ctx = {
@@ -715,6 +735,7 @@
       isVisible,
       restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),
       handleParentMessage: (ev) => handleParentMessage(ctx, ev),
+      handleFocusEscape: (ev) => handleFocusEscape(ctx, ev),
     };
   }
 

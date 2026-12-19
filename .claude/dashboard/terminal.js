@@ -150,15 +150,7 @@
     });
   }
 
-  function applyCapability(data, opts) {
-    state.unauth = false;
-    Object.assign(state, window.DASH_TERM_CHROME.parseCapability(data));
-    if (!state.unlocked) {
-      closeAllTabs();
-      return;
-    }
-    const keepId = opts && opts.keepId ? opts.keepId : null;
-    const liveIds = new Set(state.sessions.map((s) => s.id));
+  function pruneDeadTabs(liveIds, keepId) {
     let changed = false;
     for (const [id, entry] of [...state.tabs.entries()]) {
       if (liveIds.has(id) || id === keepId) continue;
@@ -173,6 +165,20 @@
       disposeEntry(entry);
       changed = true;
     }
+    return changed;
+  }
+
+  function applyCapability(data, opts) {
+    state.unauth = false;
+    Object.assign(state, window.DASH_TERM_CHROME.parseCapability(data));
+    if (!state.unlocked) {
+      closeAllTabs();
+      return;
+    }
+    const keepId = opts && opts.keepId ? opts.keepId : null;
+    const prevActiveId = state.activeId;
+    const liveIds = new Set(state.sessions.map((s) => s.id));
+    let changed = pruneDeadTabs(liveIds, keepId);
     if (state.splitIds && !state.splitIds.every((id) => liveIds.has(id))) {
       const survivor = state.splitIds.find((id) => state.tabs.has(id)) || null;
       state.splitIds = null;
@@ -187,6 +193,9 @@
     if (changed) {
       syncPaneVisibility();
       syncViewportLayout();
+    }
+    if (state.activeId && state.activeId !== prevActiveId) {
+      reconnectIfIdle(state.tabs.get(state.activeId));
     }
   }
 
@@ -394,6 +403,12 @@
     if (!entry.ws && entry.status === 'connecting') entry.status = 'idle';
   }
 
+  function reconnectIfIdle(entry) {
+    if (!entry || entry.disposed || entry.ws || entry.connectPromise || entry.status !== 'idle') return;
+    if (!state.unlocked || state.unloading || !state.sessions.some((s) => s.id === entry.id)) return;
+    mountAndConnectEntry(entry);
+  }
+
   function scheduleReconnect(entry) {
     if (!entry || entry.disposed || state.unloading || !state.unlocked || entry.ws) return;
     if (state.tabs.get(entry.id) !== entry) return;
@@ -443,10 +458,10 @@
       entry.ws = null;
       clearReconnectTimer(entry);
       if (state.unloading) return;
-      if (ev && ev.code === 1008) {
+      if (ev && (ev.code === 1008 || (ev.code === 1000 && ev.reason === 'attachment evicted'))) {
         entry.reconnectAttempts = 0;
         entry.errorMessage = '';
-        state.unlocked = false;
+        if (ev.code === 1008) state.unlocked = false;
         entry.status = 'disconnected';
         clearExternalNotice(entry.id);
         renderChrome();
@@ -546,6 +561,7 @@
   }
 
   function removeSession(id) {
+    const prevActiveId = state.activeId;
     if (state.activeId === id) clearNotice();
     const entry = state.tabs.get(id);
     if (entry) {
@@ -566,6 +582,7 @@
     fitVisibleEntries();
     if (state.activeId) {
       const nextEntry = state.tabs.get(state.activeId);
+      if (state.activeId !== prevActiveId) reconnectIfIdle(nextEntry);
       if (nextEntry && nextEntry.adapter && !state.openModal) focusEntry(nextEntry);
     } else {
       focusQuiet(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
@@ -806,27 +823,8 @@
     fitVisibleEntries();
   }
 
-  function handleFocusEscape(ev) {
-    const kind = window.DASH_TERM_CHROME.focusEscapeKey(ev);
-    if (!kind || state.openModal) return false;
-    ev.preventDefault();
-    ev.stopPropagation();
-    const inPanes = els.panes.contains(document.activeElement);
-    const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-    const preferred = state.splitIds ? els.btnSplit : (state.railCollapsed ? els.btnNew : els.btnRail);
-    const target = isVisible(preferred) ? preferred : els.btnNew;
-    if (!inPanes) {
-      const leaveChrome = kind === 'esc' || ev.shiftKey || document.activeElement === target;
-      if (leaveChrome && window.DASH_TERM_CHROME.requestParentFocus()) return true;
-      if (kind === 'f6' && entry && entry.adapter) { focusEntry(entry); return true; }
-      if (window.DASH_TERM_CHROME.requestParentFocus()) return true;
-    }
-    focusQuiet(target);
-    return true;
-  }
-
   function handleKeydown(ev) {
-    if (handleFocusEscape(ev)) return;
+    if (termChrome.handleFocusEscape(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       if (state.openModal) {
