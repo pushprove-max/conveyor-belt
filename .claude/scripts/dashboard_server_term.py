@@ -31,7 +31,7 @@ TERM_TMUX_LIST_FMT = (
 TERM_TMUX_PANES_FMT = (
     '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
 )
-TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}'
+TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
 
 # Serializes local session cap checks with session creation/kill against the conveyor-term tmux server.
 TERM_LOCAL_SESSIONS_LOCK = threading.Lock()
@@ -445,22 +445,31 @@ def _term_parse_pane_dead(stdout):
 
 
 def _term_parse_session_panes_dead(stdout):
-    """Parse one or more `#{pane_dead}\\t#{pane_dead_status}` lines from `list-panes -s` strictly.
-    Returns (False, None) if any pane is alive, (True, exit_status_or_None) if all panes are dead,
-    or None if output is empty or any line fails _term_parse_pane_dead()."""
+    """Parse `#{pane_dead}\\t#{pane_dead_status}\\t#{window_active}\\t#{pane_active}` lines from `list-panes -s`.
+    Returns (False, None) if any pane is alive, (True, active_exit_status) if all panes are dead,
+    or None if output is empty, does not have exactly one active pane, or any line is malformed."""
     if not stdout or stdout.endswith('\r'):
         return None
-    rows = [_term_parse_pane_dead(line) for line in stdout.splitlines()]
-    if not rows or any(row is None for row in rows):
+    rows = []
+    for line in stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) != 4 or parts[2] not in ('0', '1') or parts[3] not in ('0', '1'):
+            return None
+        parsed = _term_parse_pane_dead(f'{parts[0]}\t{parts[1]}')
+        if parsed is None:
+            return None
+        rows.append((parsed[0], parsed[1], parts[2] == '1' and parts[3] == '1'))
+    active = [st for _, st, is_active in rows if is_active]
+    if not rows or len(active) != 1:
         return None
-    if any(not is_dead for is_dead, _ in rows):
+    if any(not is_dead for is_dead, _, _ in rows):
         return False, None
-    return True, next((st for _, st in rows if st is not None), None)
+    return True, active[0]
 
 
 def term_pane_dead_status(session_id):
     """Check #{pane_dead} and #{pane_dead_status} across all panes of a local or remote session.
-    Returns (True, exit_status_or_None) when all panes are dead, (False, None) when any pane is alive,
+    Returns (True, active_exit_status_or_None) when all panes are dead, (False, None) when any pane is alive,
     or None if unavailable/unprobed."""
     g = globals()
     if g['term_is_remote_session_id'](session_id):

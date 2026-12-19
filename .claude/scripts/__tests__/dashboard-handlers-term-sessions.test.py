@@ -822,10 +822,26 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual([s['attachCommand'] for s in listed if s['id'] == sess['id']], [want])
 
     def test_parse_session_panes_dead_is_strict(self):
-        # Bug (#3755 D4): multi-pane liveness parser must report alive if any pane is live and reject malformed lines.
-        self.assertEqual(ds._term_parse_session_panes_dead('1\t0\n0\t\n'), (False, None))
-        self.assertEqual(ds._term_parse_session_panes_dead('1\t\n1\t7\n'), (True, 7))
-        for bad in ('', '\n', '0\t\n\n', '0\t\ngarbage\n', '1\t0\nextra\n', '0\t\r'):
+        # Bug (#3755 D4, F2): multi-pane liveness parser must report alive if any pane is live, return the active
+        # pane's exit status (matching list-sessions) when all panes are dead, and reject malformed lines.
+        self.assertEqual(ds._term_parse_session_panes_dead('1\t0\t1\t1\n0\t\t1\t0\n'), (False, None))
+        self.assertEqual(ds._term_parse_session_panes_dead('1\t0\t1\t0\n1\t7\t1\t1\n'), (True, 7))
+        self.assertEqual(ds._term_parse_session_panes_dead('1\t7\t1\t0\n1\t\t1\t1\n'), (True, None))
+        self.assertEqual(ds._term_parse_session_panes_dead('1\t0\t1\t0\n1\t7\t1\t1\n1\t2\t0\t1\n'), (True, 7))
+        bad_outputs = (
+            '',
+            '\n',
+            '1\t0\n',
+            '0\t\t1\t1\n\n',
+            '0\t\t1\t1\ngarbage\n',
+            '1\t0\t1\t1\nextra\n',
+            '0\t\t1\t1\r',
+            '1\t0\t1\t0\n1\t7\t0\t1\n',
+            '1\t0\t1\t1\n1\t7\t1\t1\n',
+            '1\t0\t2\t1\n',
+            '1\t0\t1\t2\n',
+        )
+        for bad in bad_outputs:
             self.assertIsNone(ds._term_parse_session_panes_dead(bad), f'expected None for {bad!r}')
 
     def _with_temp_probe_cache(self, target, sock):
@@ -905,6 +921,42 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             live_rows = ds.term_list_sessions()
         self.assertEqual([(s['id'], s['dead']) for s in live_rows], [('all-live', False)])
         self.assertEqual(seen_cmds, ['list-sessions'])
+
+    def test_all_dead_panes_report_active_pane_exit_status(self):
+        # Bug (#3755 F2): when remain-on-exit leaves all panes dead with pane 0 exiting 0 and active pane 1
+        # exiting 7, term_pane_dead_status() returned the first pane's exit code (0) while GET /api/terms kept
+        # the active pane's exit code (7), so the WS exited banner and API row disagreed.
+        jar, sample_dir, tmux_ok = self._setup_cap_fixture()
+        tmux_ok('new-session', '-d', '-s', 'dead-active', '-c', sample_dir)
+        tmux_ok('set-option', '-t', '=dead-active:', 'remain-on-exit', 'on')
+        tmux_ok('wait-for', '-L', 'f2-dead-0')
+        tmux_ok('set-hook', '-t', '=dead-active:', 'pane-died', 'wait-for -U f2-dead-0')
+        tmux_ok('respawn-pane', '-k', '-t', '=dead-active:0.0', "sh -c 'exit 0'")
+        tmux_ok('wait-for', '-L', 'f2-dead-0', timeout=5)
+        tmux_ok('wait-for', '-U', 'f2-dead-0')
+        tmux_ok('wait-for', '-L', 'f2-dead-1')
+        tmux_ok('set-hook', '-t', '=dead-active:', 'pane-died', 'wait-for -U f2-dead-1')
+        tmux_ok('split-window', '-t', '=dead-active:0', "sh -c 'exit 7'")
+        tmux_ok('wait-for', '-L', 'f2-dead-1', timeout=5)
+        tmux_ok('wait-for', '-U', 'f2-dead-1')
+        tmux_ok('set-hook', '-u', '-t', '=dead-active:', 'pane-died')
+
+        row = next(s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == 'dead-active')
+        self.assertEqual((row['dead'], row['exitStatus']), (True, 7))
+        self.assertEqual(ds.term_pane_dead_status('dead-active'), (True, 7))
+
+        target = 'ops@buildbox.example.com'
+        self._with_temp_probe_cache(target, '/tmp/tmux.sock')
+
+        def fake_host_tmux(_t, _s, args, timeout=None):
+            return tmux_ok(*args, timeout=timeout)
+
+        with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+            host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
+        self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-dead-active', True, 7)])
+        with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
+                mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+            self.assertEqual(ds.term_host_pane_dead_status('host-dead-active'), (True, 7))
 
 
 if __name__ == '__main__':

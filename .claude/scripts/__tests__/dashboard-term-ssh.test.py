@@ -494,7 +494,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
 
         with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
                 mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
-            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{sock}\n0\t\n', '')
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{sock}\n0\t\t1\t1\n', '')
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
             self.assertEqual(run_ssh.call_count, 1)
             self.assertGreaterEqual(run_ssh.call_args.args[1], 5)
@@ -522,7 +522,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             # Recovery clears backoff (next failure waits base 5s, not 80s) while keeping cached sock.
             run_ssh.reset_mock()
             run_ssh.side_effect = None
-            run_ssh.return_value = subprocess.CompletedProcess([], 0, '0\t\n', '')
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, '0\t\t1\t1\n', '')
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
             self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
 
@@ -548,7 +548,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
 
         with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
                 mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
-            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{old_sock}\n0\t\n', '')
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{old_sock}\n0\t\t1\t1\n', '')
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
 
             # Socket-absent error invalidates cached sock and applies base backoff (5s).
@@ -565,13 +565,13 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             # After 5s backoff, cold combined probe re-discovers and caches the new socket path.
             now[0] += 0.6
             run_ssh.reset_mock()
-            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{new_sock}\n1\t9\n', '')
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{new_sock}\n1\t9\t1\t1\n', '')
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 9))
             self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1],
                           'socket-absent error should have invalidated cached socket')
 
             run_ssh.reset_mock()
-            run_ssh.return_value = subprocess.CompletedProcess([], 0, '1\t9\n', '')
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, '1\t9\t1\t1\n', '')
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 9))
             self.assertIn(new_sock, run_ssh.call_args.args[0][-1])
             self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])

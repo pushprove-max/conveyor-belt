@@ -611,7 +611,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         ds._TERM_HOST_PROBE_BACKOFF.clear()
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
                 mock.patch.object(ds, '_term_run_isolated_ssh',
-                                  return_value=subprocess.CompletedProcess([], 0, '/tmp/sock\n1\t3\n', '')):
+                                  return_value=subprocess.CompletedProcess([], 0, '/tmp/sock\n1\t3\t1\t1\n', '')):
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 3))
 
         s_srv, s_cli = socket.socketpair()
