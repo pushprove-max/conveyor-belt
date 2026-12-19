@@ -480,3 +480,16 @@ test('sessionScopeLabel, statusBarSessionLabel, and railSectionTag display sessi
   assert.equal(chrome.railSectionTag([local]), 'local');
   assert.equal(chrome.railSectionTag([]), 'local');
 });
+
+// Bug it catches (#3779 slice 1): hidden iframe viewports (0x0 or non-positive side) were treated as narrow mobile viewports.
+test('isHiddenViewport flags non-positive viewport dimensions and ignores positive or missing values', () => {
+  const ui = loadUi();
+  assert.equal(ui.isHiddenViewport(0, 0), true);
+  assert.equal(ui.isHiddenViewport(0, 800), true);
+  assert.equal(ui.isHiddenViewport(1280, 0), true);
+  assert.equal(ui.isHiddenViewport(-1, 800), true);
+  assert.equal(ui.isHiddenViewport(1280, 800), false);
+  assert.equal(ui.isHiddenViewport(390, 844), false);
+  assert.equal(ui.isHiddenViewport(undefined, undefined), false);
+  assert.equal(ui.isHiddenViewport(Number.NaN, 800), false);
+});

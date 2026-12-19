@@ -729,30 +729,47 @@
     return Math.min(count, maxCount);
   }
 
+  function hasPositiveSize(el) {
+    if (!el) return false;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    return (typeof w === 'number' && Number.isFinite(w) && w > 0)
+      || (typeof h === 'number' && Number.isFinite(h) && h > 0);
+  }
+
+  function readVisibleFit(win, el) {
+    if (!el) return null;
+    if (win && win.DASH_TERM_UI.isHiddenViewport(win.innerWidth, win.innerHeight)) return null;
+    if (el.hidden || (typeof el.closest === 'function' && el.closest('[hidden]'))) return null;
+    if (!hasPositiveSize(el)) return null;
+    const cs = win && typeof win.getComputedStyle === 'function'
+      ? win.getComputedStyle(el)
+      : null;
+    if (cs && typeof cs.getPropertyValue === 'function' && cs.getPropertyValue('display') === 'none') return null;
+    return { cs };
+  }
+
   function fitAdapter(state) {
     if (state.disposed || !state.term || !state.fitAddon) return null;
     if (typeof state.fitAddon.proposeDimensions !== 'function') return null;
+    const el = state.container;
+    const fit = readVisibleFit(state.win, el);
+    if (!fit) return null;
     const proposed = state.fitAddon.proposeDimensions();
     if (!proposed) return null;
     const cell = readCellSize(state.term);
     if (!cell) return resizeAdapter(state, proposed.cols, proposed.rows);
-    const el = state.container;
-    const hasSize = el && ((typeof el.clientWidth === 'number' && Number.isFinite(el.clientWidth) && el.clientWidth > 0)
-      || (typeof el.clientHeight === 'number' && Number.isFinite(el.clientHeight) && el.clientHeight > 0));
-    const cs = hasSize && state.win && typeof state.win.getComputedStyle === 'function'
-      ? state.win.getComputedStyle(el)
-      : null;
     const cols = clampCountToInner(
       proposed.cols,
       MIN_COLS,
       cell.width,
-      readInnerSize(el, cs, 'clientWidth', 'padding-left', 'padding-right'),
+      readInnerSize(el, fit.cs, 'clientWidth', 'padding-left', 'padding-right'),
     );
     const rows = clampCountToInner(
       proposed.rows,
       MIN_ROWS,
       cell.height,
-      readInnerSize(el, cs, 'clientHeight', 'padding-top', 'padding-bottom'),
+      readInnerSize(el, fit.cs, 'clientHeight', 'padding-top', 'padding-bottom'),
     );
     return resizeAdapter(state, cols, rows);
   }

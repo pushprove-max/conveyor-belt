@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
 
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
+const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
@@ -48,6 +49,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   };
   window.clearTimeout = (id) => { timers.delete(id); };
 
+  vm.runInNewContext(TERMINAL_UI_SRC, { window, document: doc, URL });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
@@ -434,6 +436,8 @@ test('onTitleChange forwards terminal title updates and unsubscribes cleanly on 
 test('mount, resize, and fit clamp dimensions and ignore non-finite resize values', async () => {
   const env = makeEnv({ proposedDims: { cols: 900, rows: 0 } });
   try {
+    Object.defineProperty(env.host, 'clientWidth', { configurable: true, get: () => 4200 });
+    Object.defineProperty(env.host, 'clientHeight', { configurable: true, get: () => 600 });
     const adapter = env.makeAdapter();
     const initial = await adapter.mount(env.host, { cols: 0, rows: 999 });
     assert.deepEqual(plain(initial), { cols: 2, rows: 200 });
@@ -777,22 +781,54 @@ test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cle
     assert.equal(term._core._renderService.handleCharSizeChangedCalls, 1);
 
     let clientW = 0;
+    let clientH = 0;
     let padLeft = '12px';
     let padRight = '12px';
+    let displayVal = 'block';
     Object.defineProperty(env.host, 'clientWidth', { configurable: true, get: () => clientW });
+    Object.defineProperty(env.host, 'clientHeight', { configurable: true, get: () => clientH });
     env.window.getComputedStyle = () => ({
       getPropertyValue(name) {
         if (name === 'padding-left') return padLeft;
         if (name === 'padding-right') return padRight;
+        if (name === 'display') return displayVal;
         return '';
       },
     });
-    // Hidden / unlaid-out container (clientWidth === 0) leaves proposed cols unchanged.
-    env.fits[0].proposeDimensions = () => ({ cols: 48, rows: 24 });
-    assert.deepEqual(plain(adapter.fit()), { cols: 48, rows: 24 });
+    // Bug it catches (#3779 slice 1): hidden or 0x0 containers fell through to FitAddon's 2x1 resize.
+    env.fits[0].proposeDimensions = () => ({ cols: 2, rows: 1 });
+    assert.equal(adapter.fit(), null, '0x0 container must no-op instead of resizing to 2x1');
+    assert.equal(term.resizes.length, 0);
+
+    // Hidden attribute, hidden ancestor, display:none, and 0x0 viewport also no-op even with positive size.
+    clientW = 390;
+    clientH = 240;
+    env.host.hidden = true;
+    assert.equal(adapter.fit(), null, 'hidden container must no-op');
+    env.host.hidden = false;
+    const wrap = env.window.document.createElement('div');
+    wrap.hidden = true;
+    env.host.parentNode.replaceChild(wrap, env.host);
+    wrap.appendChild(env.host);
+    assert.equal(adapter.fit(), null, 'container inside [hidden] ancestor must no-op');
+    wrap.hidden = false;
+    displayVal = 'none';
+    assert.equal(adapter.fit(), null, 'display:none container must no-op');
+    displayVal = 'block';
+    const origW = env.window.innerWidth;
+    const origH = env.window.innerHeight;
+    Object.defineProperty(env.window, 'innerWidth', { configurable: true, value: 0 });
+    assert.equal(adapter.fit(), null, 'zero-width viewport must no-op');
+    Object.defineProperty(env.window, 'innerWidth', { configurable: true, value: origW });
+    Object.defineProperty(env.window, 'innerHeight', { configurable: true, value: 0 });
+    assert.equal(adapter.fit(), null, 'zero-height viewport must no-op');
+    Object.defineProperty(env.window, 'innerHeight', { configurable: true, value: origH });
+    assert.equal(term.resizes.length, 0);
 
     // Mobile container (390px wide, 12px padding each side -> inner 366px, safe 365px, cellWidth 8 -> max 45 cols).
+    env.fits[0].proposeDimensions = () => ({ cols: 48, rows: 24 });
     clientW = 390;
+    clientH = 0;
     assert.deepEqual(plain(adapter.fit()), { cols: 45, rows: 24 });
     assert.ok(45 * 8 <= 366 - 1, 'clamped canvas CSS width must stay strictly inside inner content width');
 
@@ -937,6 +973,7 @@ test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on deskto
     window.eval(XTERM_JS);
     window.eval(FIT_JS);
     window.eval(WEBLINKS_JS);
+    window.eval(TERMINAL_UI_SRC);
     window.eval(SRC);
 
     const host = window.document.getElementById('host');
