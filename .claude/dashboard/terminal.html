@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Terminals · Conveyor</title>
@@ -24,6 +24,7 @@
 <body>
 <div id="term-shell" class="shell-app">
   <header class="tbar">
+    <a class="skip" href="#panes">Skip to terminal</a>
     <div class="tbar-left">
       <a class="brand-mini" href="/" title="Back to Board (/)">
         <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -36,18 +37,18 @@
       </a>
       <a class="nav-link hide-phone" href="/" title="Back to Board (/)">Board ↗</a>
       <a class="nav-link hide-phone" href="/pulse" title="Open Pulse (/pulse)">Pulse ↗</a>
-      <button type="button" class="tbtn on btn-rail" id="btn-rail" aria-controls="srail" aria-expanded="true" title="Toggle session rail">◧</button>
+      <button type="button" class="tbtn on btn-rail" id="btn-rail" aria-controls="srail" aria-expanded="true" aria-label="Toggle session rail" title="Toggle session rail">◧</button>
     </div>
 
     <nav class="tab-strip" id="tab-strip" aria-label="Open terminals">
-      <div class="tab-list" id="tab-list"></div>
+      <div class="tab-list" id="tab-list" role="tablist" aria-label="Open terminal tabs"></div>
       <button type="button" class="gtab-plus" id="btn-new" title="New terminal" aria-label="New terminal">+</button>
     </nav>
 
     <div class="tbar-right">
       <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
       <details class="sendkey hide-phone" id="sendkey-menu">
-        <summary class="tbtn" id="sendkey-summary" aria-disabled="true">Send key ▾</summary>
+        <summary class="tbtn" id="sendkey-summary" aria-controls="sendkey-list" aria-expanded="false" aria-disabled="true">Send key ▾</summary>
         <div class="sendkey-menu" id="sendkey-list">
           <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
           <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
@@ -77,7 +78,7 @@
     </aside>
     <div class="srail-backdrop" id="srail-backdrop" hidden></div>
 
-    <main class="panes" id="panes" aria-label="Terminal workspace">
+    <main class="panes" id="panes" tabindex="-1" aria-label="Terminal workspace">
       <div class="tbanner warn" id="term-notice" role="status" hidden></div>
       <div class="tbanner warn" id="banner-disc" role="status" hidden>
         <span id="banner-disc-text"><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
@@ -156,13 +157,13 @@
   <footer class="sbar" id="sbar">
     <div class="sbar-group">
       <span class="dot dot-muted" id="sbar-dot"></span>
-      <span id="sbar-session">No active session</span>
-      <span class="chip chip-info" id="sbar-state" hidden></span>
+      <span id="sbar-session" role="status">No active session</span>
+      <span class="chip chip-info" id="sbar-state" role="status" hidden></span>
     </div>
     <div class="sbar-group">
       <span class="hide-phone" id="sbar-dims">—</span>
       <span class="hide-phone">xterm.js</span>
-      <span id="sbar-lock">Locked</span>
+      <span id="sbar-lock" role="status">Locked</span>
       <button type="button" class="sbar-act hide-phone" id="btn-sbar-attach" hidden>Copy attach command</button>
       <button type="button" class="sbar-act hide-phone" id="btn-sbar-disconnect" hidden>Disconnect</button>
       <button type="button" class="sbar-act danger" id="btn-sbar-end" hidden>End</button>
@@ -187,7 +188,7 @@
       </div>
       <div class="field" id="unlock-code-row">
         <label for="unlock-code">Authenticator code</label>
-        <input id="unlock-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000">
+        <input id="unlock-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000" aria-describedby="unlock-error">
       </div>
       <p class="err-box" id="unlock-error" role="alert" hidden></p>
     </div>
@@ -298,7 +299,7 @@
       <div id="policy-controls">
         <div class="field">
           <label for="policy-mode">Mode</label>
-          <select id="policy-mode" name="mode">
+          <select id="policy-mode" name="mode" aria-describedby="policy-mode-note policy-mfa-warn policy-error">
             <option value="off">Off — disable browser terminals</option>
             <option value="local">Local — loopback only on this machine</option>
             <option value="admin-mfa">Remote — admin with authenticator (HTTPS)</option>
@@ -307,15 +308,15 @@
         <div class="info-box" id="policy-mode-note"></div>
         <div class="field" id="policy-owner-row" hidden>
           <label for="policy-owner">Owner admin</label>
-          <select id="policy-owner" name="owner"></select>
+          <select id="policy-owner" name="owner" aria-describedby="policy-mfa-warn policy-error"></select>
         </div>
         <div class="field" id="policy-origin-row" hidden>
           <label for="policy-origin">Exact HTTPS origin</label>
-          <input id="policy-origin" name="origin" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://board.example.com:8443">
+          <input id="policy-origin" name="origin" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://board.example.com:8443" aria-describedby="policy-error">
         </div>
         <div class="field" id="policy-code-row" hidden>
           <label for="policy-code">Authenticator code</label>
-          <input id="policy-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000">
+          <input id="policy-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="000 000" aria-describedby="policy-mfa-warn policy-error">
         </div>
         <div class="warn-box" id="policy-mfa-warn" hidden></div>
       </div>

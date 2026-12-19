@@ -145,7 +145,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
-  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. When embedded in the Board, the terminal bars are more compact.
+  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
+  a second row. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
@@ -170,6 +171,8 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   and writable.
 - Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas. When embedded in the Board, it
   moves focus back to the Board shell.
+- Keyboard focus on the first control in the top bar shows a **Skip to terminal** link that moves focus to the
+  terminal workspace.
 
 ### Embedded Pulse side pane
 

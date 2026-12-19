@@ -74,12 +74,16 @@
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
       const name = session.label || session.id;
+      const isActive = session.id === state.activeId;
       const tab = document.createElement('div');
-      tab.className = 'gtab' + (session.id === state.activeId ? ' active' : '');
+      tab.className = 'gtab' + (isActive ? ' active' : '');
       tab.dataset.sessionId = session.id;
+      tab.setAttribute('role', 'presentation');
       const sel = document.createElement('button');
       sel.type = 'button';
       sel.className = 'gtab-sel';
+      sel.setAttribute('role', 'tab');
+      sel.setAttribute('aria-selected', String(isActive));
       const dot = document.createElement('span');
       dot.className = dotClassForStatus(effectiveStatus(session, entry));
       const label = document.createElement('span');
@@ -373,6 +377,30 @@
     if (session.repo) entry.headLeft.appendChild(document.createTextNode(` · LOCAL · ${session.repo}`));
     const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
     entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
+  }
+
+  function fillBannerDiscText(el, info) {
+    el.textContent = '';
+    const strong = document.createElement('strong');
+    if (info.kind === 'exited') {
+      strong.textContent = window.DASH_TERM_UI.exitedBannerText(info.exitStatus);
+      el.append(strong, document.createTextNode(' Output is shown below.'));
+      return;
+    }
+    if (info.kind === 'error') {
+      strong.textContent = 'Error.';
+      el.append(strong, document.createTextNode(` ${info.message}`));
+      return;
+    }
+    const code = document.createElement('code');
+    code.textContent = 'conveyor-term';
+    if (info.kind === 'ended') {
+      strong.textContent = 'Session ended.';
+      el.append(strong, document.createTextNode(' This session is no longer in '), code, document.createTextNode('.'));
+      return;
+    }
+    strong.textContent = 'Disconnected.';
+    el.append(strong, document.createTextNode(' Connection closed. Reconnect to check the session in '), code, document.createTextNode('.'));
   }
 
   function isEmbedded() {
@@ -705,5 +733,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, collectChromeEls, createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, fillBannerDiscText, collectChromeEls, createTermChrome });
 })();

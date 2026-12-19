@@ -658,3 +658,109 @@ test('document.fonts.ready remeasures fonts before refitting and banner visibili
     page2.close();
   }
 });
+
+// Stylesheet and markup check: jsdom has no layout engine, viewport handler, or screen reader, so check
+// terminal.html attributes and terminal.css rules directly.
+// Bug it catches (#3765 slice 4): narrow phone .tbar clipped controls at <=420px, .tab-strip clipped
+// .gtab.active's -1px bottom border bridge, light mode kept hardcoded dark shadows/backdrops, viewport meta
+// lacked viewport-fit=cover / interactive-widget=resizes-content, or required ARIA/skip-link markup was missing.
+test('terminal.html and terminal.css cover narrow phone header, tab bridge, light-mode shadows, viewport meta, and a11y markup', () => {
+  const html = read('terminal.html');
+  const sheet = read('terminal.css');
+  const plain = sheet.replace(/\/\*[\s\S]*?\*\//g, '');
+  const narrow = cssAt(420, sheet);
+  const wide = cssAt(1280, sheet);
+
+  assert.match(narrow, /\.tbar\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(narrow, /\.tbar\s*\{[^}]*height:\s*auto;/);
+  assert.match(narrow, /\.tab-strip\s*\{[^}]*width:\s*100%;/);
+  assert.match(wide, /\.tab-strip\s*\{[^}]*margin-bottom:\s*-1px;/);
+  assert.match(wide, /\.tab-strip\s*\{[^}]*padding-bottom:\s*1px;/);
+  assert.match(wide, /\.skip\s*\{/);
+  assert.match(wide, /\.skip:focus\s*\{/);
+
+  // No hardcoded dark rgba() shadows or backdrops outside :root theme variable definitions.
+  for (const sel of ['\\.sendkey-menu', '\\.modal', '\\.srail-backdrop', '\\.ov-bg']) {
+    const rule = wide.match(new RegExp(`${sel}\\s*\\{[^}]*\\}`))?.[0] || '';
+    assert.ok(rule, `missing rule for ${sel}`);
+    assert.doesNotMatch(rule, /rgba\(/);
+  }
+  const lightBlock = plain.match(/:root\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] || '';
+  const mediaLightBlock = plain.match(/@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/)?.[1] || '';
+  for (const token of ['--shadow-menu', '--shadow-modal', '--shadow-dock-left', '--shadow-dock-right', '--backdrop-rail', '--backdrop-modal']) {
+    assert.match(lightBlock, new RegExp(`${token}:`));
+    assert.match(mediaLightBlock, new RegExp(`${token}:`));
+  }
+  assert.doesNotMatch(lightBlock, /rgba\(0,\s*0,\s*0/);
+  assert.doesNotMatch(mediaLightBlock, /rgba\(0,\s*0,\s*0/);
+
+  const vp = html.match(/<meta\s+name="viewport"\s+content="([^"]+)"/)?.[1] || '';
+  assert.match(vp, /\bviewport-fit=cover\b/);
+  assert.match(vp, /\binteractive-widget=resizes-content\b/);
+
+  const headerInner = html.match(/<header\s+class="tbar">([\s\S]*?)<\/header>/)?.[1] || '';
+  assert.match(headerInner, /^\s*<a\s+class="skip"\s+href="#panes">/);
+  assert.match(html, /<main[^>]*id="panes"[^>]*tabindex="-1"/);
+  assert.match(html, /<button[^>]*id="btn-rail"[^>]*aria-label="[^"]+"/);
+  assert.match(html, /<div[^>]*id="tab-list"[^>]*role="tablist"/);
+  assert.match(html, /<summary[^>]*id="sendkey-summary"[^>]*aria-controls="sendkey-list"[^>]*aria-expanded="false"/);
+  for (const id of ['sbar-session', 'sbar-state', 'sbar-lock']) {
+    assert.match(html, new RegExp(`<span[^>]*id="${id}"[^>]*role="status"`), `${id} needs role="status"`);
+  }
+  for (const id of ['unlock-code', 'policy-mode', 'policy-owner', 'policy-origin', 'policy-code']) {
+    const tag = html.match(new RegExp(`<(?:input|select)[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    const desc = tag.match(/\baria-describedby="([^"]+)"/)?.[1] || '';
+    assert.ok(desc, `${id} needs aria-describedby`);
+    for (const ref of desc.split(/\s+/)) {
+      assert.match(html, new RegExp(`id="${ref}"`), `${id} aria-describedby references missing #${ref}`);
+    }
+  }
+});
+
+// Bug it catches (#3765 slice 4): tablist buttons lacked role="tab" / aria-selected, and #sendkey-summary
+// left aria-expanded stale when opening or closing the Send key menu.
+test('tabs expose role="tab" with synced aria-selected and #sendkey-summary tracks menu open state', async () => {
+  const sessions = [
+    { id: 's-a', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-b', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const page = await bootLayoutPage({ width: 1280, sessions });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    await settle();
+
+    const tabBtns = () => [...doc.querySelectorAll('#tab-list .gtab-sel')];
+    assert.equal(tabBtns().length, 2);
+    assert.equal(tabBtns()[0].getAttribute('role'), 'tab');
+    assert.equal(tabBtns()[0].getAttribute('aria-selected'), 'true');
+    assert.equal(tabBtns()[1].getAttribute('role'), 'tab');
+    assert.equal(tabBtns()[1].getAttribute('aria-selected'), 'false');
+
+    doc.querySelector('#tab-list .gtab[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    assert.equal(tabBtns()[0].getAttribute('aria-selected'), 'false');
+    assert.equal(tabBtns()[1].getAttribute('aria-selected'), 'true');
+
+    const menu = doc.getElementById('sendkey-menu');
+    const summary = doc.getElementById('sendkey-summary');
+    assert.equal(summary.getAttribute('aria-controls'), 'sendkey-list');
+    assert.equal(summary.getAttribute('aria-expanded'), 'false');
+
+    sockets[1].open();
+    await settle();
+    menu.open = true;
+    menu.dispatchEvent(new w.Event('toggle'));
+    assert.equal(summary.getAttribute('aria-expanded'), 'true');
+
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(menu.open, false);
+    assert.equal(summary.getAttribute('aria-expanded'), 'false');
+  } finally {
+    page.close();
+  }
+});

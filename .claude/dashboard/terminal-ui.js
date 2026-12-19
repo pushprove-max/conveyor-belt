@@ -336,30 +336,6 @@
     return bannerKindForStatus(entry.status, state.unlocked, null, entry.errorMessage);
   }
 
-  function fillBannerDiscText(el, info) {
-    el.textContent = '';
-    const strong = document.createElement('strong');
-    if (info.kind === 'exited') {
-      strong.textContent = exitedBannerText(info.exitStatus);
-      el.append(strong, document.createTextNode(' Output is shown below.'));
-      return;
-    }
-    if (info.kind === 'error') {
-      strong.textContent = 'Error.';
-      el.append(strong, document.createTextNode(` ${info.message}`));
-      return;
-    }
-    const code = document.createElement('code');
-    code.textContent = 'conveyor-term';
-    if (info.kind === 'ended') {
-      strong.textContent = 'Session ended.';
-      el.append(strong, document.createTextNode(' This session is no longer in '), code, document.createTextNode('.'));
-      return;
-    }
-    strong.textContent = 'Disconnected.';
-    el.append(strong, document.createTextNode(' Connection closed. Reconnect to check the session in '), code, document.createTextNode('.'));
-  }
-
   function syncBanners(ctx) {
     const entry = activeEntryOf(ctx.state);
     const session = activeSessionOf(ctx.state);
@@ -368,7 +344,7 @@
     ctx.els.bannerDisc.hidden = !info;
     if (info) {
       ctx.els.bannerDisc.className = info.kind === 'ended' ? 'tbanner info' : (info.kind === 'error' ? 'tbanner bad' : 'tbanner warn');
-      fillBannerDiscText(ctx.els.bannerDiscText, info);
+      window.DASH_TERM_CHROME.fillBannerDiscText(ctx.els.bannerDiscText, info);
       ctx.actions.setText(ctx.els.btnReconnect, info.kind === 'error' ? 'Retry' : 'Reconnect');
       const canRetry = info.kind === 'disconnected' || info.kind === 'error';
       ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
@@ -403,6 +379,12 @@
     }
   }
 
+  function setSendkeyOpen(els, open) {
+    const next = Boolean(open);
+    if (els.sendkeyMenu.open !== next) els.sendkeyMenu.open = next;
+    els.sendkeySummary.setAttribute('aria-expanded', String(next));
+  }
+
   function syncToolbar(ctx) {
     const { els, state, ui } = ctx;
     const session = activeSessionOf(state);
@@ -416,7 +398,7 @@
     for (const btn of els.sendkeyList.querySelectorAll('.sendkey-btn')) {
       btn.disabled = !connected;
     }
-    if (!connected && els.sendkeyMenu.open) els.sendkeyMenu.open = false;
+    if (!connected && els.sendkeyMenu.open) setSendkeyOpen(els, false);
     const splitOn = Boolean(state.splitIds);
     const canSplit = isSplitViewport(window.innerWidth) && state.unlocked && state.sessions.length >= 2;
     els.btnSplit.disabled = !(splitOn || canSplit);
@@ -498,7 +480,7 @@
     const { els, ui, state, actions } = ctx;
     const session = activeSessionOf(state);
     if (!state.unlocked || !session) return;
-    if (els.sendkeyMenu.open) els.sendkeyMenu.open = false;
+    if (els.sendkeyMenu.open) setSendkeyOpen(els, false);
     ui.historyOpen = true;
     els.historyOv.hidden = false;
     actions.syncPanesInert();
@@ -514,7 +496,7 @@
     const entry = activeEntryOf(ctx.state);
     if (!bytes || !isEntryConnected(entry)) return;
     ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
-    ctx.els.sendkeyMenu.open = false;
+    setSendkeyOpen(ctx.els, false);
     ctx.actions.focusEntry(entry);
   }
 
@@ -698,7 +680,7 @@
 
   function handleEscape(ctx) {
     if (ctx.els.sendkeyMenu.open) {
-      ctx.els.sendkeyMenu.open = false;
+      setSendkeyOpen(ctx.els, false);
       ctx.actions.focusQuiet(ctx.els.sendkeySummary);
       return true;
     }
@@ -723,15 +705,18 @@
 
   function wireControlEvents(ctx) {
     const { els, state } = ctx;
+    els.sendkeyMenu.addEventListener('toggle', () => {
+      els.sendkeySummary.setAttribute('aria-expanded', String(Boolean(els.sendkeyMenu.open)));
+    });
     els.sendkeySummary.addEventListener('click', (ev) => {
       if (!isEntryConnected(activeEntryOf(state))) {
         ev.preventDefault();
-        els.sendkeyMenu.open = false;
+        setSendkeyOpen(els, false);
       }
     });
     els.sendkeyList.addEventListener('click', (ev) => handleSendkeyClick(ctx, ev));
     document.addEventListener('click', (ev) => {
-      if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) els.sendkeyMenu.open = false;
+      if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) setSendkeyOpen(els, false);
     });
     els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
