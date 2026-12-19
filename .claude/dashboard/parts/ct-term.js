@@ -708,32 +708,25 @@
     return dims;
   }
 
-  function readInnerWidth(el, win) {
-    if (!el || typeof el.clientWidth !== 'number' || !Number.isFinite(el.clientWidth) || el.clientWidth <= 0) {
-      return null;
+  function readInnerSize(el, cs, sizeProp, padStartProp, padEndProp) {
+    const size = el && el[sizeProp];
+    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return null;
+    let padStart = 0;
+    let padEnd = 0;
+    if (cs && typeof cs.getPropertyValue === 'function') {
+      padStart = Number.parseFloat(cs.getPropertyValue(padStartProp)) || 0;
+      padEnd = Number.parseFloat(cs.getPropertyValue(padEndProp)) || 0;
     }
-    let padLeft = 0;
-    let padRight = 0;
-    if (win && typeof win.getComputedStyle === 'function') {
-      const cs = win.getComputedStyle(el);
-      if (cs && typeof cs.getPropertyValue === 'function') {
-        padLeft = Number.parseFloat(cs.getPropertyValue('padding-left')) || 0;
-        padRight = Number.parseFloat(cs.getPropertyValue('padding-right')) || 0;
-      }
-    }
-    const inner = el.clientWidth - padLeft - padRight;
+    const inner = size - padStart - padEnd;
     return Number.isFinite(inner) ? Math.max(0, inner) : null;
   }
 
-  function clampColsToContainer(state, cols) {
-    const cell = readCellSize(state.term);
-    if (!cell) return cols;
-    const innerWidth = readInnerWidth(state.container, state.win);
-    if (innerWidth === null) return cols;
+  function clampCountToInner(count, minCount, cellSize, inner) {
+    if (typeof count !== 'number' || !Number.isFinite(count) || inner === null) return count;
     // Leave a 1px subpixel/DPR safety margin so content stays inside box-sizing: border-box padding.
-    const safeWidth = Math.max(0, innerWidth - 1);
-    const maxCols = Math.max(MIN_COLS, Math.floor(safeWidth / cell.width));
-    return Math.min(cols, maxCols);
+    const safe = Math.max(0, inner - 1);
+    const maxCount = Math.max(minCount, Math.floor(safe / cellSize));
+    return Math.min(count, maxCount);
   }
 
   function fitAdapter(state) {
@@ -741,10 +734,27 @@
     if (typeof state.fitAddon.proposeDimensions !== 'function') return null;
     const proposed = state.fitAddon.proposeDimensions();
     if (!proposed) return null;
-    const cols = typeof proposed.cols === 'number' && Number.isFinite(proposed.cols)
-      ? clampColsToContainer(state, proposed.cols)
-      : proposed.cols;
-    return resizeAdapter(state, cols, proposed.rows);
+    const cell = readCellSize(state.term);
+    if (!cell) return resizeAdapter(state, proposed.cols, proposed.rows);
+    const el = state.container;
+    const hasSize = el && ((typeof el.clientWidth === 'number' && Number.isFinite(el.clientWidth) && el.clientWidth > 0)
+      || (typeof el.clientHeight === 'number' && Number.isFinite(el.clientHeight) && el.clientHeight > 0));
+    const cs = hasSize && state.win && typeof state.win.getComputedStyle === 'function'
+      ? state.win.getComputedStyle(el)
+      : null;
+    const cols = clampCountToInner(
+      proposed.cols,
+      MIN_COLS,
+      cell.width,
+      readInnerSize(el, cs, 'clientWidth', 'padding-left', 'padding-right'),
+    );
+    const rows = clampCountToInner(
+      proposed.rows,
+      MIN_ROWS,
+      cell.height,
+      readInnerSize(el, cs, 'clientHeight', 'padding-top', 'padding-bottom'),
+    );
+    return resizeAdapter(state, cols, rows);
   }
 
   function pasteAdapter(state, text) {

@@ -887,3 +887,137 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     window.close();
   }
 });
+
+// Bug it catches (follow-up to #3754): real vendored FitAddon reads .gcanvas border-box height and
+// subtracts only .xterm's zero padding, so fitAdapter proposed 35 rows for a 600px container with 8px
+// desktop padding (10px on phones) and 17px cells, clipping the bottom row past the clip edge.
+test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on desktop and phone viewports', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host" class="gcanvas"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(SRC);
+
+    const host = window.document.getElementById('host');
+    let clientW = 800;
+    let clientH = 600;
+    let padTop = 8;
+    let padBottom = 8;
+    let padLeft = 10;
+    let padRight = 10;
+    Object.defineProperty(host, 'clientWidth', { configurable: true, get: () => clientW });
+    Object.defineProperty(host, 'clientHeight', { configurable: true, get: () => clientH });
+    window.getComputedStyle = (el) => ({
+      getPropertyValue(name) {
+        if (el === host) {
+          if (name === 'width') return `${clientW}px`;
+          if (name === 'height') return `${clientH}px`;
+          if (name === 'padding-top') return `${padTop}px`;
+          if (name === 'padding-bottom') return `${padBottom}px`;
+          if (name === 'padding-left') return `${padLeft}px`;
+          if (name === 'padding-right') return `${padRight}px`;
+          return '';
+        }
+        if (name.startsWith('padding-')) return '0px';
+        return '';
+      },
+    });
+
+    const RealFitAddon = window.FitAddon.FitAddon;
+    let mountedTerm = null;
+    let lastProposed = null;
+    class SpyFitAddon extends RealFitAddon {
+      activate(term) {
+        mountedTerm = term;
+        super.activate(term);
+      }
+      proposeDimensions() {
+        lastProposed = super.proposeDimensions();
+        return lastProposed;
+      }
+    }
+
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, FitAddon: SpyFitAddon });
+    await adapter.mount(host, {
+      cols: 80,
+      rows: 24,
+      terminalOptions: { theme: { background: '#fbfcfe', foreground: '#171c26' } },
+    });
+    const dimsObj = mountedTerm._core._renderService.dimensions;
+    const origCss = dimsObj.css;
+    Object.defineProperty(dimsObj, 'css', {
+      configurable: true,
+      get: () => ({ ...origCss, cell: { width: 8, height: 17 } }),
+      set() {},
+    });
+
+    // Issue proof input: desktop .gcanvas border-box height 600px, padding 8px 10px, cell 8x17.
+    const desktopDims = plain(adapter.fit());
+    assert.equal(lastProposed.rows, 35, 'vendored FitAddon proposes floor(600/17)=35 from border-box height');
+    assert.equal(desktopDims.rows, 34);
+    assert.ok(padTop + desktopDims.rows * 17 <= clientH - padBottom, 'desktop rows must stay inside padding');
+
+    // Phone padding (10px 12px) at 597px height: addon proposes 35, desktop fits 34, phone fits 33.
+    clientH = 597;
+    assert.equal(plain(adapter.fit()).rows, 34);
+    padTop = 10;
+    padBottom = 10;
+    padLeft = 12;
+    padRight = 12;
+    const phoneDims = plain(adapter.fit());
+    assert.equal(lastProposed.rows, 35);
+    assert.equal(phoneDims.rows, 33);
+    assert.ok(padTop + phoneDims.rows * 17 <= clientH - padBottom, 'phone rows must stay inside padding');
+
+    // Unlaid-out container (clientHeight === 0) leaves proposed rows unchanged.
+    const origPropose = SpyFitAddon.prototype.proposeDimensions;
+    clientH = 0;
+    SpyFitAddon.prototype.proposeDimensions = function () { return { cols: 40, rows: 24 }; };
+    try {
+      assert.deepEqual(plain(adapter.fit()), { cols: 40, rows: 24 });
+    } finally {
+      SpyFitAddon.prototype.proposeDimensions = origPropose;
+    }
+
+    // Tiny laid-out container (34px tall with 10px top/bottom padding -> 14px inner < 17px cell)
+    // causes FitAddon to propose 2 rows, which clamps to MIN_ROWS (1).
+    clientH = 34;
+    const tinyDims = plain(adapter.fit());
+    assert.equal(lastProposed.rows, 2);
+    assert.equal(tinyDims.rows, 1);
+
+    // Negative inner height (clientHeight smaller than vertical padding) also clamps to MIN_ROWS (1).
+    clientH = 10;
+    SpyFitAddon.prototype.proposeDimensions = function () { return { cols: 40, rows: 5 }; };
+    try {
+      assert.equal(plain(adapter.fit()).rows, 1);
+    } finally {
+      SpyFitAddon.prototype.proposeDimensions = origPropose;
+    }
+
+    // Already-fitting proposed rows are not shrunk further.
+    clientH = 600;
+    padTop = 8;
+    padBottom = 8;
+    padLeft = 10;
+    padRight = 10;
+    SpyFitAddon.prototype.proposeDimensions = function () { return { cols: 40, rows: 20 }; };
+    try {
+      assert.deepEqual(plain(adapter.fit()), { cols: 40, rows: 20 });
+    } finally {
+      SpyFitAddon.prototype.proposeDimensions = origPropose;
+    }
+
+    adapter.dispose();
+  } finally {
+    window.close();
+  }
+});
