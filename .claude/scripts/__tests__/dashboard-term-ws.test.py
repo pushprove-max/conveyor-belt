@@ -769,6 +769,14 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             self.assertEqual(close_ev.code, 1000)
             self.assertTrue(self._tmux_has(sid), 'pane-dead close must leave retained tmux session alive')
 
+    def _run_dead_probe_once(self, pump, now, status):
+        with mock.patch.object(ds, 'term_pane_dead_status', return_value=status):
+            pump._check_pane_dead(now)
+            self.assertIsNotNone(pump._dead_probe_thread)
+            pump._dead_probe_thread.join(timeout=5)
+            self.assertFalse(pump._dead_probe_thread.is_alive())
+            pump._check_pane_dead(time.monotonic())
+
     def test_pane_dead_probe_degrades_gracefully_for_remote_and_failures(self):
         # Bug: failing remote SSH or local pane_dead probes disconnected live WebSockets instead of degrading
         # gracefully, or _term_parse_pane_dead accepted malformed output / stripped empty status tabs.
@@ -810,16 +818,14 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
                               session_id=remote_sid)
         try:
             now = pump.next_dead_check
-            with mock.patch.object(ds, 'term_pane_dead_status', return_value=None):
-                pump._check_pane_dead(now)
+            self._run_dead_probe_once(pump, now, None)
             self.assertFalse(pump.closing)
             self.assertEqual(bytes(pump.ws_out), b'')
             self.assertGreater(pump.next_dead_check, now)
 
             os.write(w_fd, b'TAIL_OUT')
             now2 = pump.next_dead_check
-            with mock.patch.object(ds, 'term_pane_dead_status', return_value=(True, 0)):
-                pump._check_pane_dead(now2)
+            self._run_dead_probe_once(pump, now2, (True, 0))
             self.assertTrue(pump.closing)
             self.assertEqual(pump.close_reason, 'pane-dead')
             cli_ws.receive_data(bytes(pump.ws_out))
@@ -830,6 +836,146 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             self.assertEqual((type(evs[2]), evs[2].code), (ws_events.CloseConnection, 1000))
         finally:
             pump.sel.close()
+
+
+class TermWsPumpUnitTests(unittest.TestCase):
+    def _new_pump(self, sid, sock=None):
+        s_srv, s_cli = socket.socketpair()
+        s_srv.setblocking(False)
+        r_fd, w_fd = os.pipe()
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        self.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
+        cli_ws = _synthetic_client_ws('127.0.0.1', f'/ws/term/{sid}', WS_PROTO)
+        srv_ws = _make_server_ws(sid)
+        slot = ds._TermAttachment(sid, 'max', 1)
+        pump = ds._TermWsPump(sock if sock is not None else s_srv, r_fd, srv_ws, ws_events, ws_utils,
+                              cookies='', peer_ip='127.0.0.1',
+                              host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',
+                              slot=slot, session_id=sid)
+        self.addCleanup(pump.sel.close)
+        return pump, slot, cli_ws, s_srv
+
+    def test_backpressure_stall_since_resets_on_progress_and_detaches_when_stalled(self):
+        # Bug: stall_since was never reset on ACK lowering unacked_bytes or sock.send succeeding while paused,
+        # detaching slow-but-draining clients at 30s; no-op ACKs when unacked_bytes == 0 must not extend the timer.
+        sid = 'ct-0123456789ab'
+        clock = [0.0]
+        sent_once = [False]
+
+        class _SlowSendSock:
+            def send(self, buf):
+                if sent_once[0]:
+                    raise BlockingIOError()
+                sent_once[0] = True
+                return min(len(buf), 16 * KIB)
+
+        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
+            pump, slot, cli_ws, _ = self._new_pump(sid, sock=_SlowSendSock())
+            pump.next_dead_check = None
+            pump.next_recheck = 999.0
+            pump.unacked_bytes = 256 * KIB
+            pump._update_backpressure()
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual((pump.stall_since, slot.stall_since), (0.0, 0.0))
+
+            # Partial ACK lowering unacked_bytes (still > 64 KiB) keeps paused and resets stall_since.
+            clock[0] = 20.0
+            pump._handle_control(json.dumps({'type': 'ack', 'bytes': 64 * KIB}))
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual(pump.unacked_bytes, 192 * KIB)
+            self.assertEqual((pump.stall_since, slot.stall_since), (20.0, 20.0))
+
+            # Past 30s from initial pause: must still be open because ACK made forward progress at 20s.
+            clock[0] = 35.0
+            pump._check_timers(35.0)
+            self.assertFalse(pump.closing)
+
+            # Successful partial sock.send while paused above low water resets stall_since again.
+            pump.ws_out.extend(b'A' * (32 * KIB))
+            clock[0] = 45.0
+            pump._flush_ws()
+            self.assertEqual(len(pump.ws_inflight), 16 * KIB)
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual((pump.stall_since, slot.stall_since), (45.0, 45.0))
+            pump.ws_out.clear()
+            pump.ws_inflight = b''
+
+            clock[0] = 60.0
+            pump._check_timers(60.0)
+            self.assertFalse(pump.closing)
+
+            # No progress for 30s after last send: must detach with 1013 / backpressure-stall.
+            clock[0] = 75.0
+            pump._check_timers(75.0)
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'backpressure-stall')
+            cli_ws.receive_data(bytes(pump.ws_out))
+            evs = list(cli_ws.events())
+            self.assertEqual(len(evs), 1)
+            self.assertEqual((type(evs[0]), evs[0].code), (ws_events.CloseConnection, 1013))
+
+    def test_zero_progress_ack_does_not_reset_stall_since(self):
+        # Bug: an ACK frame arriving while unacked_bytes == 0 (paused by queued >= max_ws_out) could reset
+        # stall_since without actually draining bytes, keeping a wedged client attached indefinitely.
+        sid = 'ct-0123456789ab'
+        clock = [100.0]
+        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
+            pump, slot, _, _ = self._new_pump(sid)
+            pump.next_dead_check = None
+            pump.next_recheck = 999.0
+            pump.ws_out.extend(b'Z' * pump.max_ws_out)
+            pump._update_backpressure()
+            self.assertTrue(pump.pty_paused)
+            self.assertEqual((pump.stall_since, slot.stall_since), (100.0, 100.0))
+            clock[0] = 120.0
+            pump._handle_control(json.dumps({'type': 'ack', 'bytes': 1024}))
+            self.assertEqual((pump.stall_since, slot.stall_since), (100.0, 100.0))
+            clock[0] = 130.0
+            pump._check_timers(130.0)
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'backpressure-stall')
+
+    def test_local_pane_dead_probe_runs_off_pump_thread(self):
+        # Bug: local _check_pane_dead ran synchronously on the PTY pump thread, blocking I/O and pushing
+        # eviction teardown past TERM_WS_EVICT_WAIT (5s).
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        started = threading.Event()
+        release = threading.Event()
+        calls = 0
+
+        def slow_probe(target):
+            nonlocal calls
+            calls += 1
+            self.assertEqual(target, sid)
+            started.set()
+            release.wait(timeout=5)
+            return (True, 5)
+
+        self.addCleanup(release.set)
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
+            # Must return before release is set (non-blocking) and must not start a second concurrent probe.
+            pump._check_timers(pump.next_dead_check)
+            self.assertTrue(started.wait(timeout=5), 'background local probe did not start')
+            self.assertFalse(pump.closing)
+            pump._check_timers(pump.next_dead_check)
+            self.assertEqual(calls, 1)
+
+            release.set()
+            self.assertIsNotNone(pump._dead_probe_thread)
+            pump._dead_probe_thread.join(timeout=5)
+            self.assertFalse(pump._dead_probe_thread.is_alive())
+            pump._check_timers(time.monotonic())
+
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'pane-dead')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual(len(evs), 2)
+        self.assertEqual((type(evs[0]), json.loads(evs[0].data)), (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 5}))
+        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
 
 
 if __name__ == '__main__':

@@ -80,7 +80,7 @@ class _TermAttachment:
         self.last_activity = time.monotonic()
 
     def attach_wake_pipe(self):
-        """Create and return the nonblocking read fd used to wake selector.select() on eviction."""
+        """Create and return the nonblocking read fd used to wake selector.select()."""
         r_fd, w_fd = os.pipe()
         os.set_blocking(r_fd, False)
         os.set_blocking(w_fd, False)
@@ -97,15 +97,19 @@ class _TermAttachment:
             return -1
         return r_fd
 
-    def trigger_evict(self):
-        """Mark this attachment evicted and wake its selector loop immediately."""
-        self.evicted.set()
+    def wake(self):
+        """Wake the pump's selector.select() loop immediately."""
         with self._wake_lock:
             if self.wake_w >= 0:
                 try:
                     os.write(self.wake_w, b'1')
                 except (BlockingIOError, OSError):
                     pass
+
+    def trigger_evict(self):
+        """Mark this attachment evicted and wake its selector loop immediately."""
+        self.evicted.set()
+        self.wake()
 
     def close_wake_pipe(self):
         """Close the wake pipe fds once (idempotent)."""
@@ -387,7 +391,6 @@ class _TermWsPump:
         self.close_reason = 'closed'
         now = time.monotonic()
         self.next_recheck = now + self.recheck_interval
-        self.is_remote = bool(self.session_id and g['term_is_remote_session_id'](self.session_id))
         self.next_dead_check = now + g['TERM_WS_DEAD_INITIAL_DELAY'] if self.session_id else None
         self._dead_probe_lock = threading.Lock()
         self._dead_probe_inflight = False
@@ -412,7 +415,7 @@ class _TermWsPump:
             self.ws_out.extend(data)
         return True
 
-    def _update_backpressure(self):
+    def _update_backpressure(self, progress=False):
         queued = len(self.ws_out) + len(self.ws_inflight)
         if not self.pty_paused:
             if self.unacked_bytes >= self.high_water or queued >= self.max_ws_out:
@@ -421,6 +424,8 @@ class _TermWsPump:
         elif self.unacked_bytes <= self.low_water and queued < self.max_ws_out // 2:
             self.pty_paused = False
             self.stall_since = None
+        elif progress:
+            self.stall_since = time.monotonic()
         if self.slot is not None:
             self.slot.stall_since = self.stall_since
 
@@ -488,8 +493,9 @@ class _TermWsPump:
             return
         if kind == 'ack':
             self._touch_slot()
-            self.unacked_bytes = max(0, self.unacked_bytes - val)
-            self._update_backpressure()
+            prev = self.unacked_bytes
+            self.unacked_bytes = max(0, prev - val)
+            self._update_backpressure(progress=self.unacked_bytes < prev)
             return
         if kind == 'ping':
             self._touch_slot()
@@ -583,7 +589,7 @@ class _TermWsPump:
                 self._mark_sock_eof('socket-error')
                 return
             self.ws_inflight = self.ws_inflight[sent:]
-            self._update_backpressure()
+            self._update_backpressure(progress=True)
 
     def _recv_ws_chunk(self):
         """Read one nonblocking chunk from sock; returns bytes, or None to stop draining this turn."""
@@ -719,7 +725,7 @@ class _TermWsPump:
             return
         self.next_dead_check = now + self.recheck_interval
 
-    def _run_remote_dead_probe(self):
+    def _run_dead_probe(self):
         status = None
         done = False
         try:
@@ -731,9 +737,11 @@ class _TermWsPump:
                     self._dead_probe_status = status
                     self._dead_probe_done = True
                 self._dead_probe_inflight = False
+            if done and self.slot is not None:
+                self.slot.wake()
 
-    def _check_remote_pane_dead(self, now):
-        # Run remote SSH pane_dead probes off the pump thread so handshakes/timeouts never stall PTY I/O.
+    def _check_pane_dead(self, now):
+        # Run pane_dead probes off the pump thread so subprocess/SSH timeouts never stall PTY I/O or eviction.
         with self._dead_probe_lock:
             if self._dead_probe_done:
                 status = self._dead_probe_status
@@ -746,7 +754,7 @@ class _TermWsPump:
         if has_result:
             self._apply_pane_dead(status, now)
             return
-        if self.next_dead_check is None or now < self.next_dead_check:
+        if not self.session_id or self.next_dead_check is None or now < self.next_dead_check:
             return
         with self._dead_probe_lock:
             if self._dead_probe_inflight:
@@ -754,15 +762,9 @@ class _TermWsPump:
                 return
             self._dead_probe_inflight = True
         self.next_dead_check = now + self.recheck_interval
-        thread = threading.Thread(target=self._run_remote_dead_probe, name='term-ws-dead-probe', daemon=True)
+        thread = threading.Thread(target=self._run_dead_probe, name='term-ws-dead-probe', daemon=True)
         self._dead_probe_thread = thread
         thread.start()
-
-    def _check_pane_dead(self, now):
-        if not self.session_id or self.next_dead_check is None or now < self.next_dead_check:
-            return
-        status = globals()['term_pane_dead_status'](self.session_id)
-        self._apply_pane_dead(status, now)
 
     def _check_timers(self, now):
         self._begin_evict_close()
@@ -772,10 +774,7 @@ class _TermWsPump:
             else:
                 self.next_recheck = now + self.recheck_interval
         if not self.closing:
-            if self.is_remote:
-                self._check_remote_pane_dead(now)
-            else:
-                self._check_pane_dead(now)
+            self._check_pane_dead(now)
         if not self.closing and self.stall_since is not None and now - self.stall_since >= self.stall_timeout:
             self._begin_close(1013, 'output stalled', 'backpressure-stall')
 
