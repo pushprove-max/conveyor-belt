@@ -82,7 +82,7 @@ class TerminalForemanLauncher(unittest.TestCase):
 
     def test_parse_git_remote_requires_exact_host_owner_and_name(self):
         # Bug: basename-only matching conflated evil/app or gitlab.example.com/org/app with github.com/org/app.
-        parse = ds.term_parse_git_remote
+        parse = ds._term_local_checkout_mod().parse_git_remote
         self.assertEqual(parse('git@github.com:Org/App.git'), ('github.com', 'org', 'app'))
         self.assertEqual(parse('https://github.com/Org/App.git'), ('github.com', 'org', 'app'))
         self.assertEqual(parse('https://github.com:443/org/app/'), ('github.com', 'org', 'app'))
@@ -188,7 +188,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         with mock.patch.object(os, 'lstat', side_effect=lambda p: mock.Mock(
             st_mode=real_lstat(p).st_mode, st_uid=os.getuid() + 1 if p == good else real_lstat(p).st_uid
         )):
-            self.assertIsNone(ds._term_dir_owned_by_me(good))
+            self.assertIsNone(ds._term_local_checkout_mod().owned_main_checkout(good))
 
         # SSH build-host mode: evil/app and gitlab.example.com/org/app sort before good (github.com/org/app)
         # and share basename "app"; exact remote verification must pick good only.
@@ -374,7 +374,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         os.replace(pack, target)
         os.symlink(target, pack)
         self.assertIsNone(ds._term_read_json_nofollow(pack))
-        self.assertIsNone(ds._term_checkout_remote(local_app))
+        self.assertIsNone(ds._term_local_checkout_mod().checkout_remote(local_app))
 
     def test_invalid_foreman_groups_refused_in_get_and_post(self):
         # Bug (F2, #3710 follow-up): malformed or duplicate foreman.groups silently fell back to [], reporting

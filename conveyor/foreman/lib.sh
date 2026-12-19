@@ -19,6 +19,7 @@ FHERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$FHERE/../lib/portable.sh" && require_bash 5.1 && p_tools || exit 1
 . "$FHERE/marks.sh" || exit 1 # MARKS, markfile and markindex, for waiter.sh
 . "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask()
+. "$FHERE/../lib/hostlocal.sh" || exit 1 # host_is_remote and host_foreman_main, for FD resolution
 ENGINE=$FHERE/../conveyor.sh
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 # Keep the launch path through links. A waiter started from a checkout never moves.
@@ -139,19 +140,15 @@ host_ssh() { # the host file's ssh target, empty when it names none (or one that
 }
 FD=${CONVEYOR_FOREMAN_DIR:-}
 if [ -z "$FD" ]; then
-  # The folder of the first project mine names (this checkout's own, but for a group): with ssh set, a record main
-  # without .git resolves to its local checkout via common.local_checkout (which caches disambiguated remote slugs so
-  # hooks do not call SSH repeatedly); otherwise its main when that folder exists here. Falls back to this checkout when mine cannot be read (no claim is made: pylib/foreman/common_claim.py claim_)
-  # or no local checkout folder is found: the Foreman's folder is always on the machine it runs on.
+  # The folder of the first project mine names (this checkout's own, but for a group): when host_is_remote
+  # (conveyor/lib/hostlocal.sh) is true, resolve via host_foreman_main (which delegates to
+  # pylib.foreman.common_local.local_checkout, honoring remote-checkouts.json and calling common.host_slug once when
+  # fork siblings are ambiguous); otherwise use its main when that folder exists here. Falls back to this checkout
+  # when mine cannot be read (no claim is made: pylib/foreman/common_claim.py claim_) or no local checkout folder is
+  # found: the Foreman's folder is always on the machine it runs on.
   FM_LINE=$(mine 2>/dev/null) && FM_LINE=${FM_LINE%%$'\n'*} && FM_REPO=${FM_LINE%%$'\t'*} && FM=${FM_LINE#*$'\t'} || { FM_REPO=; FM=; }
-  if [ -n "$FM" ] && [ -n "$(host_ssh)" ] && [ ! -e "$FM/.git" ]; then
-    FM=$(python3 -IS -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-from pylib.foreman import common
-common.CONVEYOR_MAIN, common.HOSTF = sys.argv[2], sys.argv[3]
-print(common.local_checkout(sys.argv[4], sys.argv[5]) or "")
-' "$FHERE/.." "$CONVEYOR_MAIN" "$HOSTF" "$FM_REPO" "$FM" 2>/dev/null) || FM=
+  if [ -n "$FM" ] && HOSTF=$HOSTF host_is_remote 2>/dev/null; then
+    FM=$(HOSTF=$HOSTF CONVEYOR_MAIN=$CONVEYOR_MAIN host_foreman_main "$FM_REPO" "$FM" 2>/dev/null) || FM=''
   fi
   [ -n "$FM" ] && [ -d "$FM" ] || FM=$CONVEYOR_MAIN
   FD=$(CONVEYOR_MAIN=$FM bash "$ENGINE" state-dir)/foreman || exit 1

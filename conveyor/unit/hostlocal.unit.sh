@@ -86,3 +86,68 @@ u_host_local_main() {
   err=$(HOSTF="$d/badrec.json" host_local_main alpha 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $err == *"records are not understood"* ]] || fail "bad records exited $rc err='$err'"
 }
+
+# Bug: host_ssh_target accepts invalid/local targets or hides unreadable/invalid host.json behind exit 1.
+u_host_ssh_target() {
+  local me got rc err
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  me=$(uname -n | cut -d. -f1 | tr -c 'A-Za-z0-9._\n-' -)
+  host_ssh_target "$d/missing.json"; rc=$?
+  [ "$rc" = 1 ] || fail "missing host file exited $rc, want 1"
+  printf '{"host":"%s","ssh":"builder"}\n' "$me" > "$d/same.json"
+  host_ssh_target "$d/same.json"; rc=$?
+  [ "$rc" = 1 ] || fail "matching host exited $rc, want 1"
+  printf '{"host":"other-build-host","ssh":"bad target!"}\n' > "$d/badssh.json"
+  host_ssh_target "$d/badssh.json"; rc=$?
+  [ "$rc" = 1 ] || fail "invalid ssh target exited $rc, want 1"
+  printf '{"host":"other-build-host","ssh":"builder"}\n' > "$d/remote.json"
+  got=$(host_ssh_target "$d/remote.json") || fail "valid remote target did not resolve"
+  [ "$got" = builder ] || fail "got '$got', want 'builder'"
+  printf '{' > "$d/broken.json"
+  err=$(host_ssh_target "$d/broken.json" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $err == *"$d/broken.json"* ]] || fail "broken JSON exited $rc err='$err'"
+}
+
+# Bug: host_match_remote matches basename-only collisions, accepts ambiguous/duplicate indexes, or drops canonical identity.
+u_host_match_remote() {
+  local got
+  got=$(printf '0\thttps://github.com/evil/app.git\n1\thttps://github.com:443/Org/App.git\n' \
+    | host_match_remote 'git@github.com:org/app.git') || fail "canonical match failed"
+  [ "$got" = 1 ] || fail "got '$got', want '1'"
+  ! printf '0\thttps://github.com/evil/app.git\n1\thttps://gitlab.example.com/org/app.git\n' \
+    | host_match_remote 'git@github.com:org/app.git' || fail "collision matched"
+  ! printf '0\thttps://github.com/org/app.git\n1\tssh://git@github.com:22/Org/App.git\n' \
+    | host_match_remote 'git@github.com:org/app.git' || fail "ambiguous match accepted"
+  ! printf '0\thttps://github.com/org/app.git\n0\thttps://github.com/other/app.git\n' \
+    | host_match_remote 'git@github.com:org/app.git' || fail "duplicate idx accepted"
+  ! printf '0\thttps://github.com/org/app.git\n' \
+    | host_match_remote '/local/path/app' || fail "local path matched"
+}
+
+# Bug (E1): host_foreman_main / host_local_main diverged from common.init() on uncached or cached fork siblings.
+u_host_foreman_main_and_cached_slug() {
+  local d alpha clash beta got
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  export XDG_DATA_HOME="$d/xdg-data"
+  _hl_init_repo "$d/ws/alpha" "https://example.com/org/alpha.git"
+  _hl_init_repo "$d/ws/alpha-other" "https://example.com/other/alpha.git"
+  _hl_init_repo "$d/ws/beta" "https://example.com/org/beta.git"
+  alpha=$(cd "$d/ws/alpha" && pwd -P)
+  clash=$(cd "$d/ws/alpha-other" && pwd -P)
+  beta=$(cd "$d/ws/beta" && pwd -P)
+  printf '{"host":"buildbox","ssh":"builder","foreman":{"groups":[["alpha","beta"]]},"records":[{"repo":"alpha","main":"/mnt/build/alpha"},{"repo":"beta","main":"/mnt/build/beta"}]}\n' > "$d/host.json"
+  mkdir -p "$d/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "https://example.com/org/alpha.git"\n' > "$d/bin/ssh"
+  chmod +x "$d/bin/ssh"
+
+  # Uncached fork siblings: host_local_main refuses to guess; host_foreman_main disambiguates via SSH and caches.
+  ! HOSTF="$d/host.json" CONVEYOR_MAIN="$beta" host_local_main alpha || fail "uncached host_local_main guessed a fork"
+  got=$(PATH="$d/bin:$PATH" HOSTF="$d/host.json" CONVEYOR_MAIN="$beta" host_foreman_main alpha /mnt/build/alpha) || fail "host_foreman_main failed"
+  [ "$got" = "$alpha" ] || fail "host_foreman_main got $got, want $alpha"
+
+  # Once cached, host_local_main resolves the same clone with no SSH; deleting it must not flip to the fork.
+  got=$(HOSTF="$d/host.json" CONVEYOR_MAIN="$beta" host_local_main alpha) || fail "cached host_local_main failed"
+  [ "$got" = "$alpha" ] || fail "cached host_local_main got $got, want $alpha"
+  rm -rf "$alpha"
+  ! HOSTF="$d/host.json" CONVEYOR_MAIN="$beta" host_local_main alpha || fail "deleted clone flipped to fork $clash"
+}

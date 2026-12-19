@@ -11,63 +11,17 @@
 # With no host file nothing is written; with one that has no such record, nothing is written and the line says
 # what the Board needs. A file that cannot be written fails.
 # Self-contained so conveyor/lanes/research.sh can source it without loading all of conveyor/lib/lane.sh.
-lanenote_remote_key() { # <git remote url>
-  local u=$1 scheme='' defport='' host='' port='' path='' part
-  [ -n "$u" ] || return 1
-  case $u in [/.~]* | *[[:space:][:cntrl:]\\?#]*) return 1 ;; esac
-  if [[ $u == *://* ]]; then
-    [[ $u =~ ^([A-Za-z+]+)://([^/@]+@)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:([0-9]+))?/(.+)$ ]] || return 1
-    scheme=${BASH_REMATCH[1],,}; host=${BASH_REMATCH[3],,}; port=${BASH_REMATCH[5]}; path=${BASH_REMATCH[6]}
-    case $scheme in
-      https) defport=443 ;;
-      http) defport=80 ;;
-      ssh | git+ssh) defport=22 ;;
-      git) defport=9418 ;;
-      *) return 1 ;;
-    esac
-    if [ -n "$port" ]; then
-      (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-      [ "$((10#$port))" = "$defport" ] && port=''
-    fi
-  elif [[ $u =~ ^([A-Za-z0-9._-]+@)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):(.+)$ ]]; then
-    host=${BASH_REMATCH[2],,}; path=${BASH_REMATCH[3]}
-  else
-    return 1
-  fi
-  if [[ $host == \[*\] ]]; then
-    [[ $host =~ ^\[[0-9a-f]*:[0-9a-f:]+\]$ ]] || return 1
-  else
-    [[ $host =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$ ]] || return 1
-  fi
-  while [[ $path == /* ]]; do path=${path#/}; done
-  while [[ $path == */ ]]; do path=${path%/}; done
-  path=${path%.git}
-  [ -n "$path" ] || return 1
-  path=${path,,}
-  local -a parts
-  IFS=/ read -r -a parts <<<"$path"
-  (( ${#parts[@]} >= 2 )) || return 1
-  for part in "${parts[@]}"; do
-    [[ $part =~ ^[a-z0-9._-]+$ ]] && [ "$part" != . ] && [ "$part" != .. ] || return 1
-  done
-  printf '%s\n' "$host${port:+:$((10#$port))}/$path"
-}
+# Remote-vs-local classification, SSH target validation, and canonical remote matching delegate to hostlocal.sh.
+_LANENOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+. "$_LANENOTE_DIR/hostlocal.sh" || return 1
 lanenote_remote_match() { # <host file> <main checkout>
-  local host=$1 main=$2 name target r u local_key out idx rurl rkey n count=0 match_i='' match_m=''
+  local host=$1 main=$2 target r u out match_i='' match_m='' n
   local -a recs=()
   local -A by_idx=()
-  name=$(uname -n | cut -d. -f1 | tr -c 'A-Za-z0-9._\n-' -)
-  target=$(jq -r --arg n "${name:-localhost}" '
-    if type == "object" and .ssh != null and .host != $n
-       and (.host | type == "string" and test("^[A-Za-z0-9._-]+$"))
-       and (.main | type == "string" and test("^/[^[:cntrl:]]*$"))
-       and (.ssh | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))
-    then .ssh else empty end' "$host" 2>/dev/null) || return 3
-  [ -n "$target" ] || return 3
+  target=$(host_ssh_target "$host" 2>/dev/null) || return 3
   r=$(jq -r '.remote // "origin" | strings' "$main/.conveyor/project.json" 2>/dev/null) || r=''
   case $r in '' | -* | *[[:cntrl:]]*) r=origin ;; esac
   u=$(git -C "$main" remote get-url -- "$r" 2>/dev/null) || return 3
-  local_key=$(lanenote_remote_key "$u") || return 3
   mapfile -d '' recs < <(jq -j '.records | arrays | to_entries[] | select(.value | objects | .main | strings | test("^/[^[:cntrl:]]*$")) | "\(.key)\u0000\(.value.main)\u0000"' "$host" 2>/dev/null)
   wait $! || return 3
   [ "${#recs[@]}" -gt 0 ] || return 3
@@ -82,17 +36,9 @@ lanenote_remote_match() { # <host file> <main checkout>
           u=$(git -C "$m" remote get-url -- "$r" 2>/dev/null) || continue
           printf "%s\t%s\n" "$i" "$u"
         done'\''' 2>/dev/null) || return 3
-  while IFS=$'\t' read -r idx rurl; do
-    [[ $idx =~ ^[0-9]+$ ]] && [ -n "${by_idx[$idx]+x}" ] || continue
-    rkey=$(lanenote_remote_key "$rurl") || { unset "by_idx[$idx]"; continue; }
-    if [ "$rkey" = "$local_key" ]; then
-      match_i=$idx
-      match_m=${by_idx[$idx]}
-      count=$((count + 1))
-    fi
-    unset "by_idx[$idx]"
-  done <<<"$out"
-  [ "$count" = 1 ] || return 3
+  match_i=$(host_match_remote "$u" <<<"$out") || return 3
+  [ -n "${by_idx[$match_i]+x}" ] || return 3
+  match_m=${by_idx[$match_i]}
   printf '%s\t%s\n' "$match_i" "$match_m"
 }
 lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder> [match index] [match main]

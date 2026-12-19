@@ -22,6 +22,7 @@ import threading
 import time
 
 from .. import fences
+from .. import local_checkout as _local_checkout
 from ..cardruns import isnum
 from ..snapshot.acts import values
 from ..snapshot.jqv import (
@@ -119,19 +120,23 @@ def git_main():
 
 def init():
     """What sourcing lib.sh sets: CONVEYOR_MAIN (the launcher's, else this checkout's main, exported), HOSTF, FD (the
-    Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names; with
-    ssh set, resolved via common_local.local_checkout() so a record main without .git resolves to its local checkout,
-    otherwise its main when that folder exists here; else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when
-    the state folder is not named."""
+    Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names; when
+    pylib.local_checkout.is_remote_host() is true, resolved via common_local.local_checkout(), which delegates to
+    pylib.local_checkout.local_checkout() with remote-checkouts.json slug caching; otherwise its main when that folder
+    exists here; else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when the state folder is not named."""
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
     os.environ["CONVEYOR_MAIN"] = CONVEYOR_MAIN
     HOSTF = host_file()
+    try:
+        cfg = _hostjson()
+    except (OSError, ValueError):
+        cfg = {}
     FD = _env("CONVEYOR_FOREMAN_DIR")
     if not FD:
         m = mine(quiet=True)
         if m:
-            if host_ssh():
+            if _local_checkout.is_remote_host(cfg):
                 from . import common_local
                 fm = common_local.local_checkout(m[0][0], m[0][1]) or CONVEYOR_MAIN
             else:
@@ -144,10 +149,7 @@ def init():
         if st is None:
             sys.exit(1)
         FD = st + "/foreman"
-    try:
-        n = _field(_field(_hostjson(), "foreman"), "name")
-    except (OSError, ValueError):
-        n = None
+    n = _field(_field(cfg, "foreman"), "name")
     NAME = n if isinstance(n, str) and n else "Foreman"
     MARK = FD + "/session"
     PENDING = FD + "/pending"

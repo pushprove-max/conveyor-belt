@@ -381,6 +381,14 @@ class Holder(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+    def _ssh_stub(self, name, body):
+        bin_dir = self.t + "/" + name
+        os.mkdir(bin_dir)
+        with open(bin_dir + "/ssh", "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(bin_dir + "/ssh", 0o755)
+        return bin_dir
+
     def test_init_remote_ssh_group_shared_fd(self):
         # Bug caught (#3777): in remote-SSH groups, launching from a non-first member fell back to CONVEYOR_MAIN in
         # both common.init() and lib.sh instead of resolving the first member's local checkout, splitting state/foreman.
@@ -464,12 +472,8 @@ class Holder(Base):
         with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
             common.init()
         self.assertEqual(common.FD, want_alpha, "offline init() keeps cached alpha FD without calling SSH")
-        bin_dir = self.t + "/bin"
-        os.mkdir(bin_dir)
         ssh_mark = self.t + "/ssh-called"
-        with open(bin_dir + "/ssh", "w", encoding="utf-8") as f:
-            f.write(f"#!/bin/sh\n: > {ssh_mark!r}\nexit 255\n")
-        os.chmod(bin_dir + "/ssh", 0o755)
+        bin_dir = self._ssh_stub("bin", f": > {ssh_mark!r}\nexit 255\n")
         self.assertEqual(self._lib_fd(bin_dir), want_alpha, "lib.sh keeps cached alpha FD without calling SSH")
         self.assertFalse(os.path.exists(ssh_mark), "lib.sh must not invoke ssh once the slug is cached")
 
@@ -488,6 +492,13 @@ class Holder(Base):
             common.init()
         self.assertEqual(common.FD, beta + "/conveyor/state/foreman")
         self.assertFalse(os.path.exists(fresh + "/conveyor/remote-checkouts.json"))
+
+        # Cold-start lib.sh with no cache file must disambiguate via SSH and match common.init(), caching the slug.
+        cold = self.t + "/data-cold-lib"
+        os.environ["XDG_DATA_HOME"] = cold
+        ssh_bin = self._ssh_stub("bin-cold", "printf '%s\\n' 'https://example.com/org/alpha.git'\n")
+        self.assertEqual(self._lib_fd(ssh_bin), want_alpha, "cold-start lib.sh must match common.init()")
+        self.assertTrue(os.path.isfile(cold + "/conveyor/remote-checkouts.json"))
 
     def test_remote_checkout_cache_locks_before_read(self):
         # Bug caught (#3777 E3): updating remote-checkouts.json without holding its lock before reading loses a

@@ -14,6 +14,7 @@ import re
 import shlex
 import stat
 import subprocess
+import sys
 import urllib.parse
 
 from . import nofollow
@@ -28,6 +29,61 @@ LANE_KEYS = ("research", "fast")
 GIT_TIMEOUT = 10
 REGISTRY_MAX = 65536
 PACK_MAX = 1024 * 1024
+SLUG_RE = re.compile(r"[a-z0-9._-]+/[a-z0-9._-]+")
+CACHE_NAME = "remote-checkouts.json"
+CACHE_MAX = 65536
+
+
+def cache_dir():
+    data = os.environ.get("XDG_DATA_HOME") or ""
+    if not data:
+        home = os.environ.get("HOME", "")
+        data = os.path.join(home, ".local", "share") if home else ""
+    return os.path.join(data, "conveyor") if data else ""
+
+
+def cache_key(target, repo, main):
+    return json.dumps([target, repo, main], separators=(",", ":"))
+
+
+def read_slug_cache_at(dir_fd):
+    try:
+        raw = nofollow.read_regular_file(dir_fd, CACHE_NAME, CACHE_MAX, label=CACHE_NAME)
+    except FileNotFoundError:
+        return {}
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and SLUG_RE.fullmatch(v) for k, v in data.items()
+    ):
+        raise ValueError(f"{CACHE_NAME}: expected an object mapping keys to owner/name slugs")
+    return data
+
+
+def cached_slug(target, repo, main):
+    """Read the persisted remote-checkouts.json slug for (target, repo, main), or None."""
+    cdir = cache_dir()
+    if not cdir or not target or not repo or not main:
+        return None
+    try:
+        dir_fd = os.open(cdir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        print(f"foreman: could not open {cdir}: {e}", file=sys.stderr)
+        return None
+    try:
+        data = read_slug_cache_at(dir_fd)
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        print(f"foreman: could not read {os.path.join(cdir, CACHE_NAME)}: {e}", file=sys.stderr)
+        return None
+    finally:
+        os.close(dir_fd)
+    return data.get(cache_key(target, repo, main))
+
+
+def remote_slug(remote):
+    """Return 'owner/name' lowercase slug from a canonical parse_git_remote() tuple."""
+    return f"{remote[1].rsplit('/', 1)[-1]}/{remote[2]}"
 
 
 def this_host():
@@ -295,8 +351,9 @@ def _find_record(records, repo):
     return None
 
 
-def _lane_worktree_mains(rec):
-    lanes = rec.get("lanes")
+def lane_worktree_mains(rec):
+    """Owned main checkouts resolved from rec's configured lane worktrees (in LANE_KEYS order)."""
+    lanes = rec.get("lanes") if isinstance(rec, dict) else None
     if not isinstance(lanes, dict):
         return []
     out = []
@@ -361,7 +418,7 @@ def _fallback_candidates(fallback_main):
 
 
 def _remote_candidates(rec, fallback_main):
-    raw = _lane_worktree_mains(rec) + _registry_candidates()
+    raw = lane_worktree_mains(rec) + _registry_candidates()
     led = _ledger_candidate(rec)
     if led is not None:
         raw.append(led)
@@ -373,6 +430,11 @@ def _remote_candidates(rec, fallback_main):
             seen.add(key)
             out.append(path)
     return out
+
+
+def candidate_checkouts(rec, fallback_main=None):
+    """Deduplicated local candidate checkout paths for rec (lane worktrees, registry, ledger, fallback siblings)."""
+    return _remote_candidates(rec, fallback_main)
 
 
 def _wanted_remote(rec, host_cfg, expected, verify_remote):
@@ -394,7 +456,7 @@ def _resolve_worktree(rec, host_cfg, worktree, expected, verify_remote):
     return main_real
 
 
-def _find_checkout_match(repo_low, candidates, want):
+def _find_checkout_match(repo_low, candidates, want, *, want_slug=None):
     matches = []
     for cand in candidates:
         real = owned_main_checkout(cand)
@@ -407,9 +469,13 @@ def _find_checkout_match(repo_low, candidates, want):
             if remote == want:
                 return real
             continue
+        if want_slug is not None:
+            if remote[2] == repo_low and remote_slug(remote) == want_slug:
+                return real
+            continue
         if remote[2] == repo_low:
             matches.append((real, remote))
-    if want is not None or not matches:
+    if want is not None or want_slug is not None or not matches:
         return None
     return matches[0][0] if len({r for _, r in matches}) == 1 else None
 
@@ -420,7 +486,8 @@ def _resolve_remote(repo, rec, host_cfg, fallback_main, worktree, expected, veri
     want = _wanted_remote(rec, host_cfg, expected, verify_remote)
     if verify_remote and want is None:
         return None
-    return _find_checkout_match(repo.lower(), _remote_candidates(rec, fallback_main), want)
+    want_slug = cached_slug(ssh_target(host_cfg), repo, rec.get("main")) if want is None else None
+    return _find_checkout_match(repo.lower(), _remote_candidates(rec, fallback_main), want, want_slug=want_slug)
 
 
 def local_checkout(repo, records, host_cfg, fallback_main=None, worktree=None, *, expected=None, verify_remote=False):

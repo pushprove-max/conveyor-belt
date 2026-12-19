@@ -194,37 +194,10 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
     return lane_real
 
 
-def _term_lane_worktree_mains(raw_host, repo, lane_keys=('research', 'fast')):
-    """Resolve owned local main checkouts from recorded non-symlink, user-owned lane worktrees via git-common-dir."""
-    g = globals()
-    me = os.getuid()
-    out = []
-    for lane_key in lane_keys:
-        try:
-            wt = _term_lane_override(raw_host, repo, lane_key, 'Lane')
-        except g['Refused']:
-            continue
-        clean = _term_clean_abs_dir(wt)
-        if not clean or not os.path.isabs(clean) or g['CONTROL_CHAR'].search(clean) or '..' in clean.split('/'):
-            continue
-        try:
-            st = os.lstat(clean)
-        except OSError:
-            continue
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != me:
-            continue
-        wt_main = g['_term_git_common_main'](clean)
-        if wt_main is None:
-            continue
-        real = g['_term_dir_owned_by_me'](wt_main)
-        if real is not None and real not in out:
-            out.append(real)
-    return out
-
-
 def _term_resolve_host_main(repo):
     g = globals()
     refuse = g['_term_refuse']
+    lc = g['_term_local_checkout_mod']()
     try:
         meta = g['_term_host_meta']()
         raw_host = g['host_file']()
@@ -234,17 +207,23 @@ def _term_resolve_host_main(repo):
     if repo not in meta['recordsMap']:
         raise refuse(f'No project named {repo} is in conveyor/host.json.', 409, 'invalid-repo')
     primary_main = meta['recordsMap'][repo]
-    main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(primary_main))
-    if main_real is None and meta['target']:
-        main_real, _ = g['_term_match_remote_checkout'](
-            repo,
-            primary_main,
-            meta,
-            extra_cands=lambda: _term_lane_worktree_mains(raw_host, repo),
-        )
+    host_cfg = meta['raw']
+    recs = g['_term_host_records'](meta)
+    if not lc.is_remote_host(host_cfg):
+        main_real = lc.local_checkout(repo, recs, host_cfg)
+        if main_real is None:
+            raise refuse(
+                f'Local checkout for {repo} is missing, a symlink, or not owned by this user.',
+                409, 'invalid-repo',
+            )
+        return raw_host, host_json, main_real
+    expected = g['_term_expected_remote'](primary_main, meta['target'])
+    if expected is None:
+        raise refuse(f'could not verify git remote identity for {repo}', 409, 'invalid-repo')
+    main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=g['board_main'](), expected=expected)
     if main_real is None:
         raise refuse(
-            f'Local checkout for {repo} is missing, a symlink, or not owned by this user.',
+            f'no verified local checkout for {repo} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
             409, 'invalid-repo',
         )
     return raw_host, host_json, main_real
@@ -350,25 +329,22 @@ def _term_read_research_cli(main_real):
 
 def term_research_clis():
     """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.
-    On SSH build-host setups, resolves local checkouts without SSH via recorded lane worktrees or unambiguous
-    remote-name matches."""
+    Delegates local and remote-SSH checkout resolution (without SSH) to conveyor/pylib/local_checkout.py."""
     g = globals()
+    lc = g['_term_local_checkout_mod']()
     try:
         meta = g['_term_host_meta']()
     except ValueError:
         return {}
-    raw_host = {}
-    if meta['target']:
-        try:
-            raw_host = g['host_file']()
-        except ValueError:
-            raw_host = {}
+    host_cfg = meta['raw']
+    recs = g['_term_host_records'](meta)
+    recs_by_repo = {r.get('repo'): r for r in recs if isinstance(r, dict)}
+    remote = lc.is_remote_host(host_cfg)
+    fb = g['board_main']() if remote else None
     out = {}
-    for repo, main in sorted(meta['recordsMap'].items()):
-        main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(main))
-        if main_real is None and meta['target']:
-            mains = _term_lane_worktree_mains(raw_host, repo, ('research', 'fast'))
-            main_real = mains[0] if mains else g['_term_local_remote_checkout'](repo, main, meta)
+    for repo in sorted(meta['recordsMap']):
+        wt_mains = lc.lane_worktree_mains(recs_by_repo.get(repo)) if remote else []
+        main_real = wt_mains[0] if wt_mains else lc.local_checkout(repo, recs, host_cfg, fallback_main=fb)
         if main_real is None:
             continue
         cli, err = _term_read_research_cli(main_real)

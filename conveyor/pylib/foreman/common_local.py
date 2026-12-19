@@ -1,73 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Local checkout resolution for remote-SSH Foreman records.
+"""Local checkout resolution for remote-SSH Foreman records with slug caching.
 
-When host.json sets "ssh", records[].main holds build-host paths that may not exist on this machine.
-local_checkout() resolves a record to its verified local main checkout, matching the candidate order and ownership
-checks of dashboard.sh checkout_of and dashboard_server_term_foreman.py _term_local_foreman_dir. When multiple distinct
-repo_slug() values match repo, it checks the persisted slug cache under $XDG_DATA_HOME/conveyor/ before calling
-common.host_slug(main), and persists matching slugs so hooks do not depend on SSH reachability.
+Delegates remote-vs-local classification, candidate discovery, ownership verification, and canonical git remote
+parsing to conveyor/pylib/local_checkout.py. Adds only the persisted remote-checkouts.json slug cache under
+$XDG_DATA_HOME/conveyor/ so ambiguous fork siblings are disambiguated via common.host_slug(main) once and later
+calls (including hooks and offline runs) stay pinned to the same local checkout without calling SSH.
 """
 import fcntl
 import json
 import os
-import re
-import stat
 import sys
 
+from .. import local_checkout as _local_checkout
 from .. import nofollow
 from ..tables import flushed
 from . import common
 
-SLUG_RE = re.compile(r"[a-z0-9._-]+/[a-z0-9._-]+")
-CACHE_NAME = "remote-checkouts.json"
+SLUG_RE = _local_checkout.SLUG_RE
+CACHE_NAME = _local_checkout.CACHE_NAME
 CACHE_LOCK = "remote-checkouts.lock"
-CACHE_MAX = 65536
+CACHE_MAX = _local_checkout.CACHE_MAX
 
-
-def _cache_dir():
-    data = common._env("XDG_DATA_HOME")
-    if not data:
-        home = common._home()
-        data = os.path.join(home, ".local", "share") if home else ""
-    return os.path.join(data, "conveyor") if data else ""
-
-
-def _cache_key(target, repo, main):
-    return json.dumps([target, repo, main], separators=(",", ":"))
-
-
-def _read_cache_at(dir_fd):
-    try:
-        raw = nofollow.read_regular_file(dir_fd, CACHE_NAME, CACHE_MAX, label=CACHE_NAME)
-    except FileNotFoundError:
-        return {}
-    data = json.loads(raw.decode("utf-8"))
-    if not isinstance(data, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) and SLUG_RE.fullmatch(v) for k, v in data.items()
-    ):
-        raise ValueError(f"{CACHE_NAME}: expected an object mapping keys to owner/name slugs")
-    return data
-
-
-def _cached_slug(target, repo, main):
-    cdir = _cache_dir()
-    if not cdir:
-        return None
-    try:
-        dir_fd = os.open(cdir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except FileNotFoundError:
-        return None
-    except OSError as e:
-        print(f"foreman: could not open {cdir}: {e}", file=sys.stderr)
-        return None
-    try:
-        data = _read_cache_at(dir_fd)
-    except (OSError, UnicodeDecodeError, ValueError) as e:
-        print(f"foreman: could not read {os.path.join(cdir, CACHE_NAME)}: {e}", file=sys.stderr)
-        return None
-    finally:
-        os.close(dir_fd)
-    return data.get(_cache_key(target, repo, main))
+_cache_dir = _local_checkout.cache_dir
+_cache_key = _local_checkout.cache_key
+_read_cache_at = _local_checkout.read_slug_cache_at
+_cached_slug = _local_checkout.cached_slug
 
 
 def _remember_slug(target, repo, main, slug):
@@ -110,144 +67,67 @@ def _remember_slug(target, repo, main, slug):
         os.close(dir_fd)
 
 
-def _has_control(path):
-    return any(ord(c) < 32 or ord(c) == 127 for c in path)
-
-
-def _git_main_of(path):
-    cdir = common._out(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-    return cdir[:-5] if cdir and cdir.endswith("/.git") else None
-
-
-def _record_ledger(repo):
+def _host_cfg():
     try:
-        recs = common._field(common._hostjson(), "records")
+        cfg = common._hostjson()
     except (OSError, ValueError):
-        return ""
-    if not isinstance(recs, list):
-        return ""
-    for rec in recs:
-        if isinstance(rec, dict) and rec.get("repo") == repo and isinstance(rec.get("ledger"), str):
-            led = rec["ledger"]
-            if led.startswith("~/"):
-                led = os.path.join(common._home(), led[2:])
-            return led if os.path.isabs(led) and not _has_control(led) else ""
-    return ""
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
 
 
-def _registry_candidates():
-    reg = os.path.join(common._env("XDG_DATA_HOME", common._home() + "/.local/share"), "conveyor", "foremen")
-    active, other = [], []
-    for line in common._read(reg, whole=True).splitlines():
-        fd = line.strip()
-        if not fd or not os.path.isabs(fd) or not os.path.isdir(fd):
-            continue
-        sess = os.path.join(fd, "session")
-        if os.path.isfile(sess) and os.path.getsize(sess) > 0:
-            active.append(fd)
-        else:
-            other.append(fd)
-    out = []
-    for fd in (*active, *other):
-        root = _git_main_of(fd)
-        if root:
-            out.append(root)
-    return out
-
-
-def _remote_candidates(repo):
-    cands = _registry_candidates()
-    led = _record_ledger(repo)
-    if led:
-        root = _git_main_of(os.path.dirname(led))
-        if root:
-            cands.append(root)
-    parent = os.path.dirname(os.path.normpath(common.CONVEYOR_MAIN)) if common.CONVEYOR_MAIN else ""
-    if parent and os.path.isdir(parent):
-        try:
-            for name in sorted(os.listdir(parent)):
-                path = os.path.join(parent, name)
-                if os.path.isdir(path):
-                    cands.append(path)
-        except OSError:
-            pass
-    seen, out = set(), []
-    for path in cands:
-        key = os.path.realpath(path) if os.path.exists(path) else path
-        if key not in seen:
-            seen.add(key)
-            out.append(path)
-    return out
-
-
-def _owned_main_checkout(path):
-    """Realpath iff path is an existing, non-symlink main git checkout owned by this uid with .conveyor/project.json."""
-    if not (isinstance(path, str) and os.path.isabs(path) and not _has_control(path)):
-        return None
+def _record_list(cfg, repo, main):
     try:
-        st = os.lstat(path)
-    except OSError:
-        return None
-    me = os.getuid()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != me:
-        return None
-    real = os.path.realpath(path)
-    try:
-        rst = os.lstat(real)
-    except OSError:
-        return None
-    if not stat.S_ISDIR(rst.st_mode) or rst.st_uid != me:
-        return None
-    if not os.path.isfile(os.path.join(real, ".conveyor", "project.json")):
-        return None
-    cdir = common._out(["git", "-C", real, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-    if not cdir or os.path.realpath(cdir) != os.path.realpath(os.path.join(real, ".git")):
-        return None
-    return real
+        recs = _local_checkout.records_from_host(cfg, checkout=common.CONVEYOR_MAIN)
+    except (TypeError, ValueError):
+        recs = []
+    rec = next((r for r in recs if r.get("repo") == repo), None)
+    if rec is None:
+        rec = {"repo": repo, "main": main}
+        recs = [*recs, rec]
+    return recs, rec
 
 
-def _matching_checkouts(repo):
+def _matching_checkouts(repo, rec):
     want = repo.lower()
     matches = []
-    for cand in _remote_candidates(repo):
-        real = _owned_main_checkout(cand)
+    for cand in _local_checkout.candidate_checkouts(rec, fallback_main=common.CONVEYOR_MAIN):
+        real = _local_checkout.owned_main_checkout(cand)
         if real is None:
             continue
-        slug = common.repo_slug(real)
-        if slug is not None and slug.split("/", 1)[1] == want:
-            matches.append((real, slug))
+        remote = _local_checkout.checkout_remote(real)
+        if remote is not None and remote[2] == want:
+            matches.append((real, _local_checkout.remote_slug(remote)))
     return matches
 
 
 def local_checkout(repo, main):
     """Resolve record (repo, main) to a local main checkout, or None.
 
-    Tries common.ledger(repo, main) first (local .git checkout, or CONVEYOR_MAIN when repo matches repo_name()).
-    In remote-SSH mode, also scans registered Foremen, records[].ledger, and CONVEYOR_MAIN siblings for owned main
-    checkouts whose hosted repo_slug() matches repo. When a verified slug is cached in remote-checkouts.json for
-    (ssh target, repo, main), it picks only a match with that slug without calling SSH. Otherwise, a single distinct
-    slug matches directly; when multiple distinct slugs match, calls common.host_slug(main) over SSH once and caches
-    the matching slug so later calls and hooks never flip folders when SSH is unreachable.
+    In local mode, delegates to common.ledger(repo, main) so local checkouts without .conveyor/project.json keep
+    working. In remote-SSH mode (pylib.local_checkout.is_remote_host), honors a cached slug in remote-checkouts.json
+    first so removing a matched clone never flips to a remaining fork clone; otherwise delegates resolution to
+    pylib.local_checkout.local_checkout(), calling common.host_slug(main) only to disambiguate multiple distinct
+    matching slugs and caching the match under remote-checkouts.lock.
     """
-    found = common.ledger(repo, main)
-    if found is not None:
-        return found
-    target = common.host_ssh()
+    cfg = _host_cfg()
+    if not _local_checkout.is_remote_host(cfg):
+        return common.ledger(repo, main)
+    target = _local_checkout.ssh_target(cfg)
     if not repo or not target:
         return None
-    matches = _matching_checkouts(repo)
-    if not matches:
+    recs, rec = _record_list(cfg, repo, main)
+    rec_main = rec.get("main") or main
+    cached = _cached_slug(target, repo, rec_main)
+    found = _local_checkout.local_checkout(repo, recs, cfg, fallback_main=common.CONVEYOR_MAIN)
+    if cached or found is not None:
+        return found
+    matches = _matching_checkouts(repo, rec)
+    if len({slug for _, slug in matches}) <= 1 or not rec_main:
         return None
-    cached = _cached_slug(target, repo, main)
-    if cached:
-        exact = [real for real, slug in matches if slug == cached]
-        return exact[0] if exact else None
-    if len({slug for _, slug in matches}) == 1:
-        return matches[0][0]
-    want_slug = common.host_slug(main) if main else None
+    want_slug = common.host_slug(rec_main)
     if want_slug:
         exact = [real for real, slug in matches if slug == want_slug]
         if exact:
-            _remember_slug(target, repo, main, want_slug)
+            _remember_slug(target, repo, rec_main, want_slug)
             return exact[0]
     return None
