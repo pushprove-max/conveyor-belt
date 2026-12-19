@@ -184,8 +184,29 @@ def _term_host_meta():
         'recordsMap': dict(records),
         'groups': groups,
         'stateDir': state_dir,
+        'stateOwner': _term_state_owner(raw),
         'ledgers': ledgers,
     }
+
+
+def _term_state_owner(raw):
+    """Return paths.sh's stateDir owner: raw.main, else raw.records[0].main, else None (matches all checkouts)."""
+    owner = raw.get('main')
+    if owner is None or owner is False:
+        recs = raw.get('records')
+        first = recs[0] if isinstance(recs, list) and recs and isinstance(recs[0], dict) else None
+        owner = first.get('main') if first is not None else None
+    if owner is None or owner is False:
+        return None
+    return owner if isinstance(owner, str) else ''
+
+
+def _term_state_owner_matches(checkout, owner):
+    """True when owner matches checkout under the paths.sh stateDir rule."""
+    if owner is None:
+        return True
+    return bool(isinstance(owner, str) and owner
+                and (owner == checkout or os.path.realpath(checkout) == os.path.realpath(owner)))
 
 
 def _term_group_for_repo(meta, repo):
@@ -199,9 +220,9 @@ def _term_group_for_repo(meta, repo):
 
 
 def _term_foreman_dir_for(checkout, meta):
+    """Resolve checkout's Foreman folder using the same stateDir rule as common.init() / lib/paths.sh."""
     state_dir = meta['stateDir']
-    host_main = meta['hostMain']
-    if state_dir and isinstance(host_main, str) and os.path.realpath(checkout) == os.path.realpath(host_main):
+    if state_dir and _term_state_owner_matches(checkout, meta['stateOwner']):
         return os.path.join(state_dir, 'foreman')
     return os.path.join(checkout, 'conveyor', 'state', 'foreman')
 
@@ -427,19 +448,24 @@ def term_foreman_external(foreman_dir, managed_sessions, projects):
 
 
 def _term_local_foreman_dir(primary, primary_main, meta):
-    """Find this machine's Foreman folder for read-only GET /api/terms without SSH, mirroring dashboard.sh."""
-    if os.path.isdir(primary_main):
-        return _term_foreman_dir_for(primary_main, meta)
+    """Find this machine's Foreman folder for read-only GET /api/terms without SSH, mirroring dashboard.sh.
+    Requires _term_dir_owned_by_me(primary_main) directly; in SSH mode, requires an unambiguous full
+    (host, owner, name) remote identity across owned local candidates matching primary."""
+    real_primary = _term_dir_owned_by_me(primary_main)
+    if real_primary is not None:
+        return _term_foreman_dir_for(real_primary, meta)
     if meta['target']:
+        matches = []
         for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(primary)):
             real = _term_dir_owned_by_me(cand)
             if real is None:
                 continue
             remote = _term_checkout_remote(real)
             if remote is not None and remote[2] == primary.lower():
-                return _term_foreman_dir_for(real, meta)
-        if (meta['stateDir'] and meta['hostMain']
-                and os.path.realpath(primary_main) == os.path.realpath(meta['hostMain'])):
+                matches.append((real, remote))
+        if matches and len({remote for _, remote in matches}) == 1:
+            return _term_foreman_dir_for(matches[0][0], meta)
+        if meta['stateDir'] and _term_state_owner_matches(primary_main, meta['stateOwner']):
             return os.path.join(meta['stateDir'], 'foreman')
     return None
 
@@ -489,8 +515,9 @@ def _term_foreman_script(cwd):
 
 def term_create_foreman(repo, cli, owner, *, takeover=False):
     """Validate cli and repo, resolve verified local checkout (or group's first project), enforce MAX_TERM_SESSIONS,
-    detect external Foremen, and start the official `foreman --cli <cli>` inside conveyor-term tmux. When takeover is
-    True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
+    detect external Foremen (refusing with 409 when external and takeover is False), and start the official
+    `foreman --cli <cli>` inside conveyor-term tmux. When takeover is True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the
+    official launcher transfers the active claim under claim.lock."""
     g = globals()
     refuse = g['_term_refuse']
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
@@ -508,6 +535,18 @@ def term_create_foreman(repo, cli, owner, *, takeover=False):
     extra_fields = {'cli': cli, 'group': info['group'], 'projects': info['projects']}
     if takeover:
         extra_fields['takeover'] = True
+
+    def before_create(existing):
+        external = term_foreman_external(info['foremanDir'], existing, info['projects'])
+        if external and not takeover:
+            raise refuse(
+                f'an external Foreman is already running for {primary}; use Take over in the session rail '
+                '(or send takeover: true)',
+                409,
+                'foreman-external',
+            )
+        return {'external': external}
+
     return g['_term_create_session'](
         kind='foreman',
         repo=primary,
@@ -516,6 +555,6 @@ def term_create_foreman(repo, cli, owner, *, takeover=False):
         cwd=info['cwd'],
         command=cmd,
         extra_options=(('@conveyor_cli', cli),),
-        before_create=lambda existing: {'external': term_foreman_external(info['foremanDir'], existing, info['projects'])},
+        before_create=before_create,
         extra_fields=extra_fields,
     )

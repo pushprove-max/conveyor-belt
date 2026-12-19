@@ -789,6 +789,9 @@ test('?open=foreman&repo= preselects without spawning, shows external Foreman no
     assert.equal(doc.getElementById('new-cli').value, 'claude');
     assert.equal(doc.getElementById('new-cli-note').hidden, false);
     assert.match(doc.getElementById('new-cli-note').textContent, /Running in another terminal/);
+    // Bug (E2, #3758): + New terminal promised an interactive takeover prompt even though non-takeover starts return 409.
+    assert.match(doc.getElementById('new-cli-note').textContent, /Take over in the session rail/);
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /takeover prompt/i);
     assert.match(doc.getElementById('srail-list').textContent, /Running in another terminal/);
 
     // Switching to web clears the external-terminal warning; switching back restores it.

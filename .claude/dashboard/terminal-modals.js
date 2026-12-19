@@ -183,7 +183,7 @@
     }
     const fm = foremanForRepo(state, els.newProject.value);
     if (fm && fm.external) {
-      actions.setText(els.newCliNote, 'Running in another terminal. Starting here runs the official Foreman takeover prompt interactively.');
+      actions.setText(els.newCliNote, 'Running in another terminal. Use Take over in the session rail to move it here.');
     } else {
       actions.setText(els.newCliNote, 'Starting here launches the official Foreman in the selected project checkout.');
     }

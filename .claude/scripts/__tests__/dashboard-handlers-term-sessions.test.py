@@ -871,6 +871,34 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             host=H, server_port=PORT, cookies=jar.header(),
         ))
 
+    def test_foreman_external_refusal_runs_before_reclaim(self):
+        # Bug (E1, #3758): _term_create_session() called _term_reclaim_sessions() before before_create(), so a 409
+        # non-takeover Foreman refusal evicted an idle terminal session when MAX_TERM_SESSIONS were open.
+        fake_sessions = [
+            {'id': f'ct-{i:012x}', 'kind': 'shell-local', 'repo': 'project', 'dead': False}
+            for i in range(ds.MAX_TERM_SESSIONS)
+        ]
+        checkout = {
+            'primaryRepo': 'project',
+            'projects': ['project'],
+            'group': False,
+            'cwd': dh.M,
+            'foremanDir': dh.M,
+        }
+        with mock.patch.object(ds, '_term_resolve_foreman_checkout', return_value=checkout), \
+                mock.patch.object(ds, '_term_foreman_script', return_value=os.path.join(dh.M, 'conveyor.sh')), \
+                mock.patch.object(ds, 'term_foreman_external', return_value=True), \
+                mock.patch.object(ds, 'term_list_sessions', return_value=fake_sessions), \
+                mock.patch.object(ds, '_term_reclaim_sessions') as reclaim_mock, \
+                mock.patch.object(ds, 'term_tmux_run') as tmux_mock, \
+                self.assertRaises(ds.Refused) as ctx:
+            ds.term_create_foreman('project', 'claude', 'max')
+        self.assertEqual(ctx.exception.code, 409)
+        self.assertEqual(ctx.exception.reason, 'foreman-external')
+        self.assertIn('Take over in the session rail', str(ctx.exception))
+        reclaim_mock.assert_not_called()
+        tmux_mock.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

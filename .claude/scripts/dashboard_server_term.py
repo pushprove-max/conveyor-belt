@@ -295,13 +295,16 @@ def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_
 
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
                          extra_fields=None):
-    """Under TERM_LOCAL_SESSIONS_LOCK: auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id,
-    optionally inspect existing sessions via before_create(existing), spawn a detached tmux session with optional
-    command and @conveyor_* options, map tmux errors, and return the session dict."""
+    """Under TERM_LOCAL_SESSIONS_LOCK: inspect existing sessions via before_create(existing) before evicting any
+    session, auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, spawn a detached tmux session
+    with optional command and @conveyor_* options, map tmux errors, and return the session dict."""
     g = globals()
     refuse = g['_term_refuse']
     with TERM_LOCAL_SESSIONS_LOCK:
         existing = term_list_sessions(require_service=True, auto_start=True)
+        extra = dict(extra_fields or {})
+        if before_create is not None:
+            extra.update(before_create(existing) or {})
         if len(existing) >= MAX_TERM_SESSIONS:
             existing = _term_reclaim_sessions(
                 existing,
@@ -312,9 +315,6 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
                 scope='terminal',
                 owner=owner,
             )
-        extra = dict(extra_fields or {})
-        if before_create is not None:
-            extra.update(before_create(existing) or {})
         existing_ids = {s['id'] for s in existing}
         sid = f'ct-{secrets.token_hex(6)}'
         while sid in existing_ids:
