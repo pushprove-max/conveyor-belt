@@ -1688,7 +1688,7 @@ test('dead session shows exited badge, exit banner, captured output without WS a
     assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, true);
     assert.equal(doc.getElementById('btn-banner-end').hidden, false);
     assert.equal(doc.getElementById('btn-banner-close').hidden, true);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (1)');
 
     // End session calls /api/terms/kill and removes the exited session tab.
     doc.getElementById('btn-banner-end').click();
@@ -1762,6 +1762,83 @@ test('unexpected WS close distinguishes ended sessions from newly exited session
     assert.equal(doc.getElementById('btn-banner-end').hidden, false);
     assert.equal(doc.getElementById('btn-reconnect').hidden, true);
     assert.deepEqual(adapters[1].writes, ['finished cleanly']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3744): a live attached WebSocket receiving {"type":"exited","exitStatus":1} ignored the
+// text control frame and kept showing green Connected instead of flipping the tab dot, updating the status bar
+// to Exited (1), and showing the Session exited banner with End session.
+test('live WS exited control frame flips tab dot, status bar to Exited (<status>), and shows exit banner', async () => {
+  let termsCalls = 0;
+  let historyCalls = 0;
+  const sessions = [
+    { id: 's-live', kind: 'shell-local', repo: 'api', label: 'live job', dead: false, exitStatus: null },
+  ];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-live' });
+      }
+      if (url.includes('/history') && method === 'GET') {
+        historyCalls += 1;
+        return jsonResp({ lines: ['should not fetch'], historySize: 1, alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-live"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    await settle();
+
+    const tabDot = () => doc.querySelector('#tab-list .gtab[data-session-id="s-live"] .dot');
+    assert.ok(tabDot().classList.contains('dot-ok'));
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+
+    // Malformed exited frames and pong frames must not flip a live session to exited.
+    sockets[0].receive(JSON.stringify({ type: 'pong' }));
+    sockets[0].receive(JSON.stringify({ type: 'exited', exitStatus: '1' }));
+    sockets[0].receive(JSON.stringify({ type: 'exited', exitStatus: 1, extra: true }));
+    sockets[0].receive('not json');
+    await settle();
+    assert.ok(tabDot().classList.contains('dot-ok'));
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+
+    const termsBefore = termsCalls;
+    sockets[0].receive(new TextEncoder().encode('boom\r\n').buffer);
+    sockets[0].receive(JSON.stringify({ type: 'exited', exitStatus: 1 }));
+    await settle();
+
+    assert.equal(tabDot().classList.contains('dot-ok'), false);
+    assert.ok(tabDot().classList.contains('dot-muted'));
+    const railItem = doc.querySelector('#srail-list .sitem[data-session-id="s-live"]');
+    assert.ok(railItem.classList.contains('sitem-dead'));
+    assert.equal(railItem.querySelector('.chip').textContent, 'exited');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (1)');
+    assert.ok(doc.getElementById('sbar-state').classList.contains('chip-bad'));
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited \(exit 1\)\./);
+    assert.equal(doc.getElementById('btn-banner-end').hidden, false);
+    assert.equal(doc.getElementById('btn-reconnect').hidden, true);
+    assert.deepEqual(adapters[0].writes, ['boom\r\n']);
+    assert.equal(historyCalls, 0);
+
+    // Subsequent close frame from the server must not re-fetch /api/terms or flicker back to Disconnected.
+    sockets[0].close(1000, 'session exited');
+    await settle();
+    assert.equal(termsCalls, termsBefore);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (1)');
   } finally {
     page.close();
   }

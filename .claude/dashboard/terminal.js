@@ -486,20 +486,6 @@
     return startMount(entry);
   }
 
-  function handleWsMessage(entry, ev) {
-    if (typeof ev.data === 'string') return;
-    if (!entry.adapter || !ev.data) return;
-    const bytes = window.ArrayBuffer.isView(ev.data)
-      ? new window.Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
-      : (Object.prototype.toString.call(ev.data) === '[object ArrayBuffer]'
-        ? new window.Uint8Array(ev.data)
-        : null);
-    if (!bytes || bytes.byteLength === 0) return;
-    const len = bytes.byteLength;
-    entry.hasOutput = true;
-    entry.adapter.write(bytes, () => sendWsJson(entry, { type: 'ack', bytes: len }));
-  }
-
   function attachWsEvents(entry, ws) {
     ws.addEventListener('open', () => {
       if (entry.ws !== ws) return;
@@ -513,7 +499,7 @@
     });
     ws.addEventListener('message', (ev) => {
       if (entry.ws !== ws) return;
-      handleWsMessage(entry, ev);
+      termUi.handleWsMessage(entry, ev);
     });
     ws.addEventListener('close', (ev) => {
       if (entry.ws !== ws) return;

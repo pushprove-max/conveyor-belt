@@ -390,3 +390,25 @@ def term_host_check_session(session_id):
     chk = term_tmux_host_run(target, remote_sock, ['has-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(chk, session_id, target, f'could not attach to remote terminal session on {target}')
     return term_ssh_tmux_argv(target, remote_sock, ['attach-session', '-t', f'={raw_sid}'], tty=True)
+
+
+def term_host_pane_dead_status(session_id):
+    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over isolated SSH.
+    Returns (is_dead, exit_status_or_None), or None when the remote host cannot be probed."""
+    g = globals()
+    raw_sid = term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        return None
+    try:
+        _, target, _, _ = _term_require_remote_host()
+        remote_sock = term_host_socket_path(target, timeout=2)
+        run = term_tmux_host_run(
+            target, remote_sock,
+            ['display-message', '-p', '-t', f'={raw_sid}:', g['TERM_TMUX_DEAD_FMT']],
+            timeout=2,
+        )
+    except g['Refused']:
+        return None
+    if run.returncode != 0:
+        return None
+    return g['_term_parse_pane_dead'](run.stdout)

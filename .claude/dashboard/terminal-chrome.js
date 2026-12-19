@@ -11,11 +11,13 @@
     return 'dot dot-muted';
   }
 
-  function statusLabel(status) {
+  function statusLabel(status, session) {
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
     if (status === 'disconnected') return 'Disconnected';
-    if (status === 'exited') return 'Exited';
+    if (status === 'exited') {
+      return session && Number.isInteger(session.exitStatus) ? `Exited (${session.exitStatus})` : 'Exited';
+    }
     if (status === 'ended') return 'Ended';
     if (status === 'error') return 'Error';
     return 'Ready';
@@ -214,7 +216,7 @@
     actions.setText(els.sbarSession, statusBarSessionLabel(session, entry));
     els.sbarState.hidden = false;
     els.sbarState.className = 'chip ' + statusChipClass(effStatus, session);
-    actions.setText(els.sbarState, statusLabel(effStatus));
+    actions.setText(els.sbarState, statusLabel(effStatus, session));
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
   }
 

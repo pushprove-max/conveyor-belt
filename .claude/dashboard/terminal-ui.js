@@ -677,6 +677,44 @@
     entry.adapter.write(bytes);
   }
 
+  function parseWsControlMessage(rawText) {
+    let msg;
+    try {
+      msg = JSON.parse(rawText);
+    } catch {
+      return null;
+    }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.type !== 'exited') return null;
+    if (!Object.keys(msg).every((k) => k === 'type' || k === 'exitStatus')) return null;
+    const rawStatus = msg.exitStatus;
+    if (rawStatus !== undefined && rawStatus !== null && !Number.isInteger(rawStatus)) return null;
+    return { type: 'exited', exitStatus: Number.isInteger(rawStatus) ? rawStatus : null };
+  }
+
+  function handleWsMessage(ctx, entry, ev) {
+    if (typeof ev.data === 'string') {
+      const msg = parseWsControlMessage(ev.data);
+      if (!msg) return;
+      const session = ctx.state.sessions.find((s) => s.id === entry.id);
+      if (session) {
+        session.dead = true;
+        session.exitStatus = msg.exitStatus;
+      }
+      openExitedSession(ctx, entry);
+      return;
+    }
+    if (!entry.adapter || !ev.data) return;
+    const bytes = window.ArrayBuffer.isView(ev.data)
+      ? new window.Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
+      : (Object.prototype.toString.call(ev.data) === '[object ArrayBuffer]'
+        ? new window.Uint8Array(ev.data)
+        : null);
+    if (!bytes || bytes.byteLength === 0) return;
+    const len = bytes.byteLength;
+    entry.hasOutput = true;
+    entry.adapter.write(bytes, () => ctx.actions.sendWsJson(entry, { type: 'ack', bytes: len }));
+  }
+
   async function openExitedSession(ctx, entry) {
     if (entry.ws) {
       const ws = entry.ws;
@@ -793,6 +831,7 @@
       resetCtrl: () => setCtrlArmed(ctx, false),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
+      handleWsMessage: (entry, ev) => handleWsMessage(ctx, entry, ev),
       openExitedSession: (entry) => openExitedSession(ctx, entry),
       reconcileClosedSession: (entry) => reconcileClosedSession(ctx, entry),
     };
@@ -825,6 +864,7 @@
     exitedBannerText,
     bannerKindForStatus,
     endHeading,
+    parseWsControlMessage,
     createTermUi,
   });
 })();
