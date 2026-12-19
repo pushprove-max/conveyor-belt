@@ -319,6 +319,7 @@ case_config_terminfo_and_probes() {
   cfg_ok=$(<"$d/out/ok.conf")
   check_has "$cfg_ok" 'set-option -s exit-empty off' "config exit-empty off"
   check_has "$cfg_ok" 'set-option -s exit-unattached off' "config exit-unattached off"
+  check_has "$cfg_ok" 'set-option -gw remain-on-exit on' "config remain-on-exit on"
   check_has "$cfg_ok" 'set-option -g status off' "config status off"
   check_has "$cfg_ok" 'set-option -g mouse off' "config mouse off"
   check_has "$cfg_ok" 'set-option -g history-limit 10000' "config history-limit 10000"

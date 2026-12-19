@@ -401,6 +401,7 @@
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
       ws: null, status: 'idle', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
+      exitOutputLoaded: false, hasOutput: false,
     };
     state.tabs.set(session.id, entry);
     updatePaneHead(entry);
@@ -493,6 +494,7 @@
         : null);
     if (!bytes || bytes.byteLength === 0) return;
     const len = bytes.byteLength;
+    entry.hasOutput = true;
     entry.adapter.write(bytes, () => sendWsJson(entry, { type: 'ack', bytes: len }));
   }
 
@@ -515,10 +517,17 @@
       if (entry.ws !== ws) return;
       entry.ws = null;
       if (state.unloading) return;
-      if (ev && ev.code === 1008) state.unlocked = false;
+      if (ev && ev.code === 1008) {
+        state.unlocked = false;
+        entry.status = 'disconnected';
+        showNotice('');
+        renderChrome();
+        return;
+      }
       entry.status = 'disconnected';
       showNotice('');
       renderChrome();
+      termUi.reconcileClosedSession(entry);
     });
     ws.addEventListener('error', () => {
       if (entry.ws !== ws || state.unloading) return;
@@ -626,7 +635,9 @@
       if (!entry.disposed) renderChrome();
       return;
     }
-    if (entry.status === 'disconnected') return;
+    const session = state.sessions.find((s) => s.id === entry.id);
+    if (session && session.dead) { await termUi.openExitedSession(entry); return; }
+    if (entry.status === 'disconnected' || entry.status === 'ended') return;
     await connectSession(entry);
     if (entry.disposed || state.tabs.get(entry.id) !== entry) return;
     if (entry.ws && entry.ws.readyState === 1) {
@@ -958,6 +969,8 @@
       connectSession,
       disconnectEntry,
       removeSession,
+      applyCapability,
+      renderChrome,
       openUnlockModal: () => termModals.openUnlockModal(),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
     },

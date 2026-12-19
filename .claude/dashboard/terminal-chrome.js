@@ -15,8 +15,33 @@
     if (status === 'connected') return 'Connected';
     if (status === 'connecting') return 'Connecting…';
     if (status === 'disconnected') return 'Disconnected';
+    if (status === 'exited') return 'Exited';
+    if (status === 'ended') return 'Ended';
     if (status === 'error') return 'Error';
     return 'Ready';
+  }
+
+  function effectiveStatus(session, entry) {
+    if (entry && entry.status === 'ended') return 'ended';
+    if (session && session.dead) return 'exited';
+    return entry ? entry.status : 'idle';
+  }
+
+  function exitedChipClass(session) {
+    return session && Number.isInteger(session.exitStatus) && session.exitStatus !== 0 ? 'chip-bad' : 'chip-muted';
+  }
+
+  function statusChipClass(effStatus, session) {
+    if (effStatus === 'connected') return 'chip-ok';
+    if (effStatus === 'error') return 'chip-bad';
+    if (effStatus === 'exited') return exitedChipClass(session);
+    if (effStatus === 'ended') return 'chip-muted';
+    return 'chip-warn';
+  }
+
+  function statusBarSessionLabel(session, entry) {
+    if (!session) return entry.id;
+    return session.repo ? `LOCAL · ${session.repo}` : (session.label || session.id);
   }
 
   function renderTabs(ctx) {
@@ -29,7 +54,7 @@
       btn.className = 'gtab' + (session.id === state.activeId ? ' active' : '');
       btn.dataset.sessionId = session.id;
       const dot = document.createElement('span');
-      dot.className = dotClassForStatus(entry ? entry.status : 'idle');
+      dot.className = dotClassForStatus(effectiveStatus(session, entry));
       const label = document.createElement('span');
       label.textContent = session.label || session.id;
       btn.append(dot, label);
@@ -104,15 +129,21 @@
     const entry = state.tabs.get(session.id);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'sitem' + (session.id === state.activeId ? ' active' : '');
+    btn.className = 'sitem' + (session.id === state.activeId ? ' active' : '') + (session.dead ? ' sitem-dead' : '');
     btn.dataset.sessionId = session.id;
     const top = document.createElement('span');
     top.className = 'sitem-top';
     const dot = document.createElement('span');
-    dot.className = dotClassForStatus(entry ? entry.status : 'idle');
+    dot.className = dotClassForStatus(effectiveStatus(session, entry));
     const lbl = document.createElement('span');
     lbl.textContent = session.label || session.id;
     top.append(dot, lbl);
+    if (session.dead) {
+      const badge = document.createElement('span');
+      badge.className = 'chip ' + exitedChipClass(session);
+      badge.textContent = 'exited';
+      top.appendChild(badge);
+    }
     const sub = document.createElement('span');
     sub.className = 'sitem-sub';
     sub.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
@@ -170,19 +201,20 @@
     els.btnLock.disabled = state.unauth || !isMfa;
     els.btnPolicy.disabled = state.unauth;
     const session = state.sessions.find((s) => s.id === state.activeId);
-    const entry = session ? state.tabs.get(session.id) : null;
-    if (!session || !entry) {
+    const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+    if ((!session && !(entry && entry.status === 'ended')) || !entry) {
       els.sbarDot.className = 'dot dot-muted';
       actions.setText(els.sbarSession, 'No active session');
       els.sbarState.hidden = true;
       actions.setText(els.sbarDims, '—');
       return;
     }
-    els.sbarDot.className = dotClassForStatus(entry.status);
-    actions.setText(els.sbarSession, session.repo ? `LOCAL · ${session.repo}` : (session.label || session.id));
+    const effStatus = effectiveStatus(session, entry);
+    els.sbarDot.className = dotClassForStatus(effStatus);
+    actions.setText(els.sbarSession, statusBarSessionLabel(session, entry));
     els.sbarState.hidden = false;
-    els.sbarState.className = 'chip ' + (entry.status === 'connected' ? 'chip-ok' : entry.status === 'error' ? 'chip-bad' : 'chip-warn');
-    actions.setText(els.sbarState, statusLabel(entry.status));
+    els.sbarState.className = 'chip ' + statusChipClass(effStatus, session);
+    actions.setText(els.sbarState, statusLabel(effStatus));
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
   }
 

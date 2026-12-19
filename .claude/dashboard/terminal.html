@@ -76,10 +76,12 @@
     <main class="panes" id="panes" aria-label="Terminal workspace">
       <div class="tbanner warn" id="term-notice" role="status" hidden></div>
       <div class="tbanner warn" id="banner-disc" role="status" hidden>
-        <span><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
+        <span id="banner-disc-text"><strong>Disconnected.</strong> The terminal is still running in <code>conveyor-term</code>.</span>
         <span class="banner-actions">
           <button type="button" class="btn btn-primary" id="btn-reconnect">Reconnect</button>
           <button type="button" class="btn" id="btn-unlock-reconnect" hidden>Unlock to reconnect</button>
+          <button type="button" class="btn btn-danger" id="btn-banner-end" hidden>End session</button>
+          <button type="button" class="btn" id="btn-banner-close" hidden>Close</button>
         </span>
       </div>
       <div class="term-empty" id="term-empty">

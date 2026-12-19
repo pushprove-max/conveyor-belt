@@ -406,12 +406,18 @@ def _term_foreman_running(foreman_dir, sid):
     return run.returncode == 0 and run.stdout.strip() == '1'
 
 
+def _term_live_foreman(sessions, proj_set):
+    return next(
+        (s for s in sessions if s.get('kind') == 'foreman' and not s.get('dead') and s.get('repo') in proj_set),
+        None,
+    )
+
+
 def term_foreman_external(foreman_dir, managed_sessions, projects):
     """Return True iff a live Foreman holds foreman_dir outside conveyor-term."""
     if not foreman_dir or not os.path.isdir(foreman_dir):
         return False
-    proj_set = set(projects)
-    if any(s.get('kind') == 'foreman' and s.get('repo') in proj_set for s in managed_sessions):
+    if _term_live_foreman(managed_sessions, set(projects)) is not None:
         return False
     first = (_term_read_text_nofollow(os.path.join(foreman_dir, 'session'), limit=512).splitlines() or [''])[0]
     sid = (first.split() or [''])[0]
@@ -448,8 +454,7 @@ def term_foreman_statuses(sessions):
         if primary in seen:
             continue
         seen.add(primary)
-        proj_set = set(projects)
-        matched = next((s for s in sessions if s.get('kind') == 'foreman' and s.get('repo') in proj_set), None)
+        matched = _term_live_foreman(sessions, set(projects))
         managed = matched is not None
         foreman_dir = None if managed else _term_local_foreman_dir(primary, meta['recordsMap'][primary], meta)
         external = False if managed else term_foreman_external(foreman_dir, sessions, projects)

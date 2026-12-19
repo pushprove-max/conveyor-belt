@@ -491,8 +491,9 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
 
-        def tmux_ok(*args):
-            res = subprocess.run([REAL_TMUX, '-N', '-S', sock, *args], env=env, capture_output=True, text=True, check=False)
+        def tmux_ok(*args, timeout=None):
+            res = subprocess.run([REAL_TMUX, '-N', '-S', sock, *args], env=env, capture_output=True, text=True,
+                                 check=False, timeout=timeout)
             self.assertEqual(res.returncode, 0, res.stderr)
             return res
 
@@ -518,6 +519,14 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIn('dead-one 1', dead_set)
         self.assertIn('mixed-panes 1', dead_set)
 
+        # GET /api/terms reports dead/exitStatus and history captures dead-pane output (including visible lines).
+        sessions_before = {s['id']: s for s in dh.get('/api/terms', jar).json()['sessions']}
+        self.assertEqual((sessions_before['dead-one']['dead'], sessions_before['dead-one']['exitStatus']), (True, 0))
+        self.assertEqual((sessions_before['live-old']['dead'], sessions_before['live-old']['exitStatus']), (False, None))
+        dead_hist = dh.get('/api/terms/dead-one/history', jar)
+        self.assertEqual(dead_hist.status, 200)
+        self.assertTrue(any('Pane is dead' in ln for ln in dead_hist.json()['lines']), dead_hist.json())
+
         r_reap = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar)
         self.assertEqual(r_reap.status, 201)
         ids_after_reap = {s['id'] for s in dh.get('/api/terms', jar).json()['sessions']}
@@ -527,6 +536,29 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(len(ids_after_reap), ds.MAX_TERM_SESSIONS)
         reclaim_rows = [r for r in audit_rows() if r.get('action') == 'term-reclaim']
         self.assertIn(('dead-one', 'dead-session'), [(r.get('sessionId'), r.get('reason')) for r in reclaim_rows])
+
+    def test_dead_pane_reports_exit_code_and_captures_visible_output_without_scrollback(self):
+        # Bug (#3742): GET /api/terms omitted dead/exitStatus, and GET /api/terms/<id>/history used -E -1 /
+        # history_size == 0 short-circuiting so immediate-exit error lines were missing from captured output.
+        jar, sample_dir, tmux_ok = self._setup_cap_fixture()
+        tmux_ok('new-session', '-d', '-s', 'fail-fast', '-c', sample_dir)
+        tmux_ok('set-option', '-t', '=fail-fast:', 'remain-on-exit', 'on')
+        tmux_ok('wait-for', '-L', 'dead-fail-fast')
+        tmux_ok('set-hook', '-t', '=fail-fast:', 'pane-died', 'wait-for -U dead-fail-fast')
+        tmux_ok('respawn-pane', '-k', '-t', '=fail-fast:',
+                "sh -c 'echo first-out; echo second-err >&2; exit 7'")
+        tmux_ok('wait-for', '-L', 'dead-fail-fast', timeout=5)
+        tmux_ok('wait-for', '-U', 'dead-fail-fast')
+        tmux_ok('set-hook', '-u', '-t', '=fail-fast:', 'pane-died')
+        dead_row = next((s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == 'fail-fast'), None)
+        self.assertIsNotNone(dead_row)
+        self.assertEqual((dead_row['dead'], dead_row['exitStatus']), (True, 7))
+        hist = dh.get('/api/terms/fail-fast/history', jar)
+        self.assertEqual(hist.status, 200)
+        lines = hist.json()['lines']
+        self.assertIn('first-out', lines)
+        self.assertIn('second-err', lines)
+        self.assertTrue(any('Pane is dead (status 7' in ln for ln in lines), lines)
 
     def test_session_cap_evicts_oldest_idle_and_refuses_when_all_attached(self):
         # Bug: evicting a newer active unattached session over the oldest idle one, keeping tickets for an evicted

@@ -292,6 +292,7 @@ term_render_config() {
 # Managed by Conveyor standalone terminal service ($TERM_SERVICE_NAME)
 set-option -s exit-empty off
 set-option -s exit-unattached off
+set-option -gw remain-on-exit on
 set-option -g status off
 set-option -g mouse off
 set-option -g history-limit 10000

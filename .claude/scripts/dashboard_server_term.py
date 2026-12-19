@@ -26,7 +26,7 @@ TERM_SERVICE_SCRIPT = os.path.join(globals()['HERE'], 'dashboard_term_service.sh
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
-    '#{socket_path}'
+    '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}'
 )
 TERM_TMUX_PANES_FMT = (
     '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
@@ -110,12 +110,14 @@ def term_attach_command(sock_path, session_name, *, no_start=False):
 
 
 def _term_parse_session_line(line):
-    parts = line.split('\t', 8)
-    if len(parts) < 9:
-        parts += [''] * (9 - len(parts))
-    sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path = parts[:9]
+    parts = line.split('\t', 10)
+    if len(parts) < 11:
+        parts += [''] * (11 - len(parts))
+    sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s = parts[:11]
     if not sid:
         return None
+    dead = pane_dead_s == '1'
+    exit_status = int(dead_status_s) if dead and dead_status_s.isdigit() else None
     item = {
         'id': sid,
         'kind': kind or 'external',
@@ -124,6 +126,8 @@ def _term_parse_session_line(line):
         'owner': owner or None,
         'createdAt': globals()['stamp'](int(created_s)) if created_s.isdigit() else None,
         'attached': int(attached_s) if attached_s.isdigit() else 0,
+        'dead': dead,
+        'exitStatus': exit_status,
     }
     if cli:
         item['cli'] = cli
