@@ -3,7 +3,8 @@
 # docs/releases/<version>.md selects run on the draft that release-prep keeps in the state folder (relnotes()), and a
 # draft they fail on is rewritten from their output (relrewrite(), which relfix() uses for the style check's findings).
 # The start of the prompt that has the model rewrite a draft the project's tests fail on (reltested()); the style
-# (RELRULES), the end of the style rewrite's prompt (RELFIXEND), the draft and the tests' output are added after it.
+# (RELRULES), the end of the style rewrite's prompt (RELFIXEND), the project's release.notesStyle when set
+# (RELSTYLEHEAD), the draft and the tests' output are added after it.
 RELFIXTEST='The project'"'"'s tests fail on these release notes: their output is below the notes.
 Rewrite the lines the tests refuse so that the tests pass, keep the meaning of each line, and keep every other line as
 it is.'
@@ -55,23 +56,34 @@ reltests() { # <version> <commit> <file>
   printf '%s' "$out"; return $rc
 }
 # The draft <file> tested on <commit> (reltests()) and, while a test fails on it, rewritten from the tests' output
-# (relrewrite() with RELFIXTEST; a draft traced to its sources, given <raw> and the rest as relfix() is, is traced
-# again) and tested again: at most 2 rewrites. A draft the style check (relnotesck() on <commit>) refuses is not tested: it is kept with the
-# check's findings for the owner to edit, and `release` refuses it until it keeps to the style. Prints the trace's words on each rewrite. Fails, with why on stdout, when a
-# test still fails after the second rewrite (then the tests' output, which the run's record keeps as its reasons and
-# the Foreman's wake message gives), when a rewrite cannot be made or keeps no line with a source, and when the tests
-# cannot be run.
+# (relrewrite() with RELFIXTEST and release.notesStyle when set; a draft traced to its sources, given <raw> and the
+# rest as relfix() is, is traced again), re-checked by the style check (relnotesck() on <commit>), and tested again:
+# at most 2 rewrites. A draft the style check refuses before any rewrite (exit 1) is not tested: it is kept with the
+# check's findings for the owner to edit, and `release` refuses it until it keeps to the style. Prints the trace's
+# words on each rewrite. Fails, with why on stdout, when a rewrite breaks the style check or the style check errors,
+# when a test still fails after the second rewrite (then the tests' output, which the run's record keeps as its reasons
+# and the Foreman's wake message gives), when a rewrite cannot be made or keeps no line with a source, and when the
+# tests cannot be run.
 reltested() { # <version> <commit> <file> [<raw> <issues> <commit hashes> <last tag>]
-  local v=$1 c=$2 out rc r=0 why t=''; shift 2
-  while relnotesck "$c" "$1" > /dev/null 2>&1; do # the style check as release-prep applies it (lib/relstyle.sh)
+  local v=$1 c=$2 out rc r=0 why t='' s=''; shift 2
+  out=$(relnotesck "$c" "$1" 2>&1); rc=$?
+  [ $rc = 0 ] || { [ $rc = 1 ] && return 0; echo "$out"; return 1; }
+  while :; do
     out=$(reltests "$v" "$c" "$1"); rc=$?
     [ $rc != 0 ] || break
     [ $rc = 1 ] || { echo "the draft could not be tested: $out"; return 1; }
     [ $r -lt 2 ] || { printf 'the draft still fails the tests of docs/releases/%s.md after 2 rewrites:\n%s' "$v" "$out"; return 1; }
     r=$((r + 1))
-    why=$(relrewrite "$RELFIXTEST"$'\n'"$RELRULES"$'\n'"$RELFIXEND" 'The output of the tests that fail' "$out" test "$@"); rc=$?
+    [ "$r" != 1 ] || s=$(relstyle "$c") || { echo "$s"; return 1; }
+    why=$(relrewrite "$RELFIXTEST"$'\n'"$RELRULES"$'\n'"$RELFIXEND${s:+$RELSTYLEHEAD$s}" 'The output of the tests that fail' "$out" test "$@"); rc=$?
     [ $rc = 0 ] || { [ $rc = 2 ] || why="the draft could not be rewritten to pass its tests: $why"; echo "$why"; return 1; }
     t+=$why
+    out=$(relnotesck "$c" "$1" 2>&1); rc=$?
+    [ $rc = 0 ] || {
+      [ $rc = 1 ] && printf 'the draft broke the release notes style after rewrite %d:\n%s' "$r" "$out" \
+        || printf 'the release notes style could not be checked after rewrite %d: %s' "$r" "$out"
+      return 1
+    }
   done
   printf '%s' "$t"
 }

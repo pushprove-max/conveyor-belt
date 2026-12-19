@@ -60,9 +60,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    of the style, the command says so, and a note at the top of the draft lists the lines the check refuses, with
    their line numbers in the draft as saved. Delete that note when you fix the lines. A draft in the style then goes
    to the tests that a change of `docs/releases/<version>.md` runs, with the draft at that path. When a test fails,
-   the model rewrites the lines from the test's output, Conveyor checks the rewrite against its issues and commits,
-   and the tests run again. The model rewrites the draft 2 times at most. When a test still fails, the command stops
-   with the test's output as its reason, keeps no draft and runs no suite.
+   the model rewrites the lines from the test's output, Conveyor checks the rewrite against its issues and commits and
+   against the release notes style, and the tests run again. The model rewrites the draft 2 times at most. When a
+   rewrite breaks the style or a test still fails, the command stops with those findings as its reason, keeps no draft
+   and runs no suite.
    The draft is in `release/<version>.md` in the state folder (`conveyor/state/` of the main checkout, unless the
    host file names another). No card adds it to `main`, and the command does not wait for the notes: it goes on to
    step 4 at once. When the state folder already has notes for the version, the command keeps them and writes no
