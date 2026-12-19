@@ -64,8 +64,8 @@ found and where.
   `/terminal` (enabled by default in `local` mode on loopback when `dashboard-term.json` is absent, or when set to `local`
   or `admin-mfa` in `dashboard-term.json` beside the Board's login store). `/conveyor-belt:setup` installs `tmux` and
   the `conveyor-term` user service. Board installs and updates refresh the Board's virtualenv when a required Python
-  package is missing and install or refresh `conveyor-term` when terminal mode is not `off` and `tmux` 3.2 or newer is
-  available. If `tmux` is missing, lacks `-D` support, or `dashboard-term.json` is invalid or cannot be read without
+  package is missing or `requirements.txt` changes, and install or refresh `conveyor-term` when terminal mode is not
+  `off` and `tmux` 3.2 or newer is available. If `tmux` is missing, lacks `-D` support, or `dashboard-term.json` is
   `jq` during an install or update, Conveyor prints a warning and leaves the Board running.
   When `dashboard-term.json` is absent, setup and `conveyor.sh doctor` report that standalone terminals default to
   `local` on loopback and check `tmux` and `conveyor-term`. When terminal mode is `off`, setup and `conveyor.sh doctor`

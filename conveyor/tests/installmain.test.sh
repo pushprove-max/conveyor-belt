@@ -131,7 +131,8 @@ EOF
   printf '#!/bin/sh\necho "systemctl $*" >> "%s/svc"\ncase "$*" in *"is-active"*) exit 1;; esac\n' "$d" > "$b/systemctl"
   printf '#!/bin/sh\necho "launchctl $*" >> "%s/svc"\ncase "$*" in "print "*) exit 1;; esac\n' "$d" > "$b/launchctl"
   chmod +x "$d/data/conveyor/board-venv/bin/python3" "$b/tmux" "$b/systemctl" "$b/launchctl"
-  # 1. boardvenv_sync skips pip when all packages import, installs when wsproto fails import, fails if still missing.
+  # 1. boardvenv_sync syncs and writes stamp when absent, skips pip when stamp matches and all packages import, installs
+  # when wsproto fails import, and fails if still missing.
   # shellcheck disable=SC2016 # expanded inside fx_in
   R=$repo CONVEYOR_MAIN=$repo CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json CONVEYOR_DASHBOARD_DIR=$d/dash \
     CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' XDG_RUNTIME_DIR=$d/run XDG_CONFIG_HOME=$d/config \
@@ -139,7 +140,10 @@ EOF
     . "$HERE/lib/install.sh" || exit 9
     req=$VERSIONS/'"$B"'/.claude/scripts/requirements.txt
     boardvenv_sync "$req" || exit 11
-    [ ! -s "'"$d"'/pip" ] || exit 12
+    [ -s "'"$d"'/pip" ] && [ -s "$BOARD_VENV/.requirements.sha256" ] || exit 12
+    : > "'"$d"'/pip"
+    boardvenv_sync "$req" || exit 22
+    [ ! -s "'"$d"'/pip" ] || exit 23
     echo wsproto > "'"$d"'/nopkg"
     boardvenv_sync "$req" || exit 13
     [ -s "'"$d"'/pip" ] || exit 14
@@ -176,7 +180,7 @@ EOF
 
 # Issue #3767 (D2). Bug caught: termservice_ensure() silently returned on malformed dashboard-term.json, skipped the
 # tmux -D probe before calling install, printed unquoted paths with spaces on install failure, and setup.sh called
-# termservice_ensure() a second time right after boardrenew() already called board() -> termservice_ensure().
+# termservice_ensure() a second time right after boardrenew() already ran the new install's board command.
 t_termserviceensure() {
   local d=$T/$CASE/ts sdir="$T/$CASE/ts/sp scripts"
   setup '[]'
@@ -199,7 +203,9 @@ t_termserviceensure() {
     . "$HERE/lib/setup.sh" || exit 14
     pin_c=$(git -C "$HERE" rev-parse HEAD) || exit 14
     want_scripts=$VERSIONS/$pin_c/.claude/scripts
-    mkdir -p "$want_scripts" && cp "'"$sdir"'/dashboard_term_service.sh" "$want_scripts/dashboard_term_service.sh" || exit 14
+    mkdir -p "$want_scripts" "$VERSIONS/$pin_c/conveyor" && cp "'"$sdir"'/dashboard_term_service.sh" "$want_scripts/dashboard_term_service.sh" \
+      && printf "#!/usr/bin/env bash\necho \"\$1\" >> \"%s/boardcmd.txt\"\n" "'"$d"'" > "$VERSIONS/$pin_c/conveyor/conveyor.sh" \
+      && chmod +x "$VERSIONS/$pin_c/conveyor/conveyor.sh" || exit 14
     printf "%s\n" "$want_scripts" > "'"$d"'/want.txt"
     routeask() { return 0; }
     autoupdate() { return 0; }
@@ -218,10 +224,9 @@ t_termserviceensure() {
     agentfiles() { return 0; }
     lintother() { return 0; }
     relanywhere() { return 1; }
-    board() { termservice_ensure "'"$sdir"'" || :; return 0; }
     termservice_ensure() { calls=$((calls + 1)); printf "%s\n" "${1-}" >> "$cur_args"; return 0; }
     calls=0; cur_args="'"$d"'/args1.txt"; : > "$cur_args"
-    boardold() { [ "$calls" -eq 0 ] && printf "123\tdeadbeef\tfeedface\n"; }
+    boardold() { [ ! -e "'"$d"'/bo1" ] && { : > "'"$d"'/bo1"; printf "123\tdeadbeef\t%s\n" "$pin_c"; }; }
     setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s1.out" 2>&1 || exit 15
     printf "%s\n" "$calls" > "'"$d"'/calls.txt"
     calls=0; cur_args="'"$d"'/args2.txt"; : > "$cur_args"
@@ -241,8 +246,8 @@ t_termserviceensure() {
     || fail "termservice_ensure did not reject missing -D before installing: $(cat "$d/nod.out")"
   grep -qF "run bash $T/$CASE/ts/sp\\ scripts/dashboard_term_service.sh install" "$d/fail.out" \
     || fail "termservice_ensure did not quote path with spaces in install fix: $(cat "$d/fail.out")"
-  [ "$(cat "$d/calls.txt")" = 1 ] && [ "$(cat "$d/calls2.txt")" = 1 ] && [ "$(cat "$d/calls3.txt")" = 1 ] \
-    || fail "boardrenew/setup termservice_ensure call counts wrong: renewed=$(cat "$d/calls.txt") skipped=$(cat "$d/calls2.txt") foreman=$(cat "$d/calls3.txt")"
+  [ "$(cat "$d/boardcmd.txt" 2>/dev/null)" = board ] && [ "$(cat "$d/calls.txt")" = 0 ] && [ "$(cat "$d/calls2.txt")" = 1 ] && [ "$(cat "$d/calls3.txt")" = 1 ] \
+    || fail "boardrenew/setup termservice_ensure call counts wrong: boardcmd=$(cat "$d/boardcmd.txt" 2>/dev/null) renewed=$(cat "$d/calls.txt") skipped=$(cat "$d/calls2.txt") foreman=$(cat "$d/calls3.txt")"
   [ "$(cat "$d/args2.txt")" = "$(cat "$d/want.txt")" ] && [ "$(cat "$d/args3.txt")" = "$(cat "$d/want.txt")" ] \
     || fail "setup() did not pass versioned scripts dir: want=$(cat "$d/want.txt") full=$(cat "$d/args2.txt") foreman=$(cat "$d/args3.txt")"
 }
@@ -493,4 +498,77 @@ t_takewaitrecover() {
   out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" install-service 2>&1) \
     || fail "install-service failed with valid commit $B: $out"
   ! jq -e 'has("worked")' "$eng" >/dev/null || fail "install-service ran take wait despite valid commit $B: $(cat "$eng")"
+}
+
+# Issue #3783 (slice 3, D3). Bug caught: boardrenew() called board() in the old engine's shell (so old BOARD_PKGS
+# passed boardpkgs_ok and skipped pip for packages added in the new commit), and boardvenv_sync() skipped pip when
+# requirements.txt changed (such as a version bump) as long as old package names still imported.
+t_boardrenewreq() {
+  local d=$T/$CASE b=$T/$CASE/bin repo stamp
+  setup '[]'; repo=$R; coderepo; stamp=$d/data/conveyor/board-venv/.requirements.sha256
+  mkdir -p "$b" "$d/home" "$d/config" "$d/rulings" "$d/run" "$d/data/conveyor/board-venv/bin" "$d/dash"
+  bash "$D/conveyor/conveyor.sh" install "$B" > "$d/inst.out" 2>&1 || fail "install $B failed: $(cat "$d/inst.out")"
+  jq --arg c "$B" '.plugin.commit = $c' "$repo/.conveyor/project.json" > "$d/p" && mv "$d/p" "$repo/.conveyor/project.json" || fail "pack update failed"
+  printf '{"mode":"off"}\n' > "$d/rulings/dashboard-term.json"
+  printf 'pyotp==2.10.0\n' > "$d/req1.txt"
+  printf 'pyotp==2.11.0\n' > "$d/req2.txt"
+  printf 'pyotp==2.12.0\n' > "$d/req3.txt"
+  # stub: python3 logs pip calls, fails pip when $d/failpip exists, and fails import of $(cat $d/nopkg).
+  cat > "$d/data/conveyor/board-venv/bin/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "-m pip" ]; then
+  echo "\$*" >> "$d/pip"
+  [ ! -e "$d/failpip" ] || exit 1
+  rm -f "$d/nopkg"
+  exit 0
+fi
+[ ! -s "$d/nopkg" ] || [ "\$*" != "-c import \$(cat "$d/nopkg")" ]
+EOF
+  printf '#!/bin/sh\necho "systemctl $*" >> "%s/svc"\ncase "$*" in *"is-active"*) exit 1;; esac\n' "$d" > "$b/systemctl"
+  printf '#!/bin/sh\necho "launchctl $*" >> "%s/svc"\ncase "$*" in "print "*) exit 1;; esac\n' "$d" > "$b/launchctl"
+  chmod +x "$d/data/conveyor/board-venv/bin/python3" "$b/systemctl" "$b/launchctl"
+  # 1. boardrenew() execs $VERSIONS/$B/conveyor/conveyor.sh board rather than calling old shell's board().
+  echo segno > "$d/nopkg"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  R=$repo CONVEYOR_MAIN=$repo HOME=$d/home XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data XDG_RUNTIME_DIR=$d/run \
+    CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json CONVEYOR_DASHBOARD_DIR=$d/dash CONVEYOR_HOST_OS=Linux \
+    PATH=$b:$PATH fx_in '
+    . "$HERE/lib/install.sh" || exit 9
+    BOARD_PKGS="pyotp"
+    board() { echo old > "'"$d"'/old-board"; return 99; }
+    relanywhere() { return 1; }
+    boardold() { [ ! -e "'"$d"'/bo" ] && { : > "'"$d"'/bo"; printf "123\t%s\t%s\n" "'"$A"'" "'"$B"'"; } || return 1; }
+    boardrenew > "'"$d"'/br.out" 2>&1 || exit 11
+    [ "$BOARD_RENEWED" = 1 ] || exit 12
+    # 2. boardvenv_sync() syncs on version bumps, skips unchanged req, keeps old stamp on failure, fails on missing req.
+    h1=$(p_sha256 < "'"$d"'/req1.txt") && h2=$(p_sha256 < "'"$d"'/req2.txt") && h3=$(p_sha256 < "'"$d"'/req3.txt") || exit 10
+    : > "'"$d"'/pip"
+    boardvenv_sync "'"$d"'/req1.txt" || exit 13
+    [ -s "'"$d"'/pip" ] && [ "$(cat "'"$stamp"'")" = "$h1" ] || exit 14
+    : > "'"$d"'/pip"
+    boardvenv_sync "'"$d"'/req1.txt" || exit 15
+    [ ! -s "'"$d"'/pip" ] || exit 16
+    boardvenv_sync "'"$d"'/req2.txt" || exit 17
+    grep -qF "'"$d"'/req2.txt" "'"$d"'/pip" && [ "$(cat "'"$stamp"'")" = "$h2" ] || exit 18
+    : > "'"$d"'/pip"
+    boardvenv_sync "'"$d"'/req2.txt" || exit 19
+    [ ! -s "'"$d"'/pip" ] || exit 20
+    : > "'"$d"'/failpip"
+    ! boardvenv_sync "'"$d"'/req3.txt" > "'"$d"'/fail.out" 2>&1 || exit 21
+    [ "$(cat "'"$stamp"'")" = "$h2" ] || exit 22
+    rm -f "'"$d"'/failpip" "'"$d"'/pip"
+    boardvenv_sync "'"$d"'/req3.txt" || exit 23
+    grep -qF "'"$d"'/req3.txt" "'"$d"'/pip" && [ "$(cat "'"$stamp"'")" = "$h3" ] || exit 24
+    ! boardvenv_sync "'"$d"'/missing.txt" > "'"$d"'/miss.out" 2>&1 || exit 25
+    # 3. Missing/non-40-hex install fails cleanly without falling back to the old shell board().
+    boardold() { [ ! -e "'"$d"'/bo2" ] && { : > "'"$d"'/bo2"; printf "123\t%s\t%s\n" "'"$A"'" "feedface"; } || return 1; }
+    ! boardrenew > "'"$d"'/br2.out" 2>&1 || exit 26
+  '
+  [ "$RC" = 0 ] || fail "t_boardrenewreq failed (exit $RC): $(cat "$d/run.out" "$d/br.out" "$d/br2.out" "$d/fail.out" "$d/miss.out" 2>/dev/null)"
+  [ ! -e "$d/old-board" ] && [ ! -e "$d/nopkg" ] \
+    && grep -qF "the Board runs from $V/$B/.claude/scripts for $repo" "$d/br.out" \
+    || fail "boardrenew did not exec $B/conveyor/conveyor.sh board and install segno: $(cat "$d/br.out" "$d/old-board" 2>/dev/null)"
+  grep -qF 'is missing' "$d/miss.out" || fail "boardvenv_sync did not report missing requirements file: $(cat "$d/miss.out")"
+  grep -qF 'the Board could not be started again on feedface' "$d/br2.out" \
+    || fail "boardrenew did not report missing install failure: $(cat "$d/br2.out")"
 }

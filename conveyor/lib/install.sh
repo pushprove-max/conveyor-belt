@@ -644,18 +644,24 @@ boardpkgs_ok() { # [requirements.txt]
   done
 }
 # Ensures the Board's virtualenv exists with pip and every package in BOARD_PKGS, filling from <req> with hashes
-# verified. Pass "force" (as setup() does) to run pip even when every package in BOARD_PKGS already imports.
+# verified. Re-syncs when <req>'s content hash differs from the recorded stamp (including version bumps or packages not
+# in BOARD_PKGS). Pass "force" (as setup() does) to run pip even when the stamp matches and every package imports.
 boardvenv_sync() { # <requirements.txt> [force]
-  local req=${1:-$BOARD_REQ} force=${2:-}
-  if [ "$force" != force ] && [ -x "$BOARD_VENV/bin/python3" ] && boardpkgs_ok "$req" >/dev/null 2>&1; then
+  local req=${1:-$BOARD_REQ} force=${2:-} stamp=$BOARD_VENV/.requirements.sha256 h='' tmp=''
+  [ -f "$req" ] || { echo "conveyor: the Board's requirements file $req is missing" >&2; return 1; }
+  h=$(p_sha256 < "$req") || { echo "conveyor: the Board's requirements file $req could not be hashed" >&2; return 1; }
+  if [ "$force" != force ] && [ -x "$BOARD_VENV/bin/python3" ] \
+    && [ -f "$stamp" ] && [ "$(<"$stamp")" = "$h" ] 2>/dev/null \
+    && boardpkgs_ok "$req" >/dev/null 2>&1; then
     return 0
   fi
-  [ -f "$req" ] || { echo "conveyor: the Board's requirements file $req is missing" >&2; return 1; }
   # A virtualenv with no pip is what python3 -m venv leaves when ensurepip fails (no python3-venv): it is made again.
   { "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null || python3 -m venv --clear "$BOARD_VENV"; } \
     && "$BOARD_VENV/bin/python3" -m pip install -q --require-hashes -r "$req" \
     || { echo "conveyor: the Board's virtualenv $BOARD_VENV could not be filled from $req" >&2; return 1; }
   boardpkgs_ok "$req" || return 1
+  tmp=$(mktemp "$stamp.XXXXXX") && printf '%s\n' "$h" > "$tmp" && mv -f "$tmp" "$stamp" \
+    || { [ -z "${tmp:-}" ] || rm -f "$tmp"; echo "conveyor: the Board's requirements stamp $stamp could not be written" >&2; return 1; }
 }
 # Returns the .claude/scripts directory for conveyor-term: the installed $VERSIONS/<commit> copy when present,
 # else this checkout's copy.
@@ -720,7 +726,7 @@ termservice_ensure() { # <scripts-dir>
 # the password the user typed in Claude Code's prompt), board adds the admin `admin` with it, or sets it for an `admin`
 # that has none, on stdin, never on a command line, and removes the file first, whatever happens next.
 # The service names the install by its path: listed in USES, so prune() keeps it.
-# shellcheck disable=SC2120 # the password file comes from commands/board.sh; boardrenew, here, passes none
+# shellcheck disable=SC2120 # the password file comes from commands/board.sh
 board() { # [password file]
   local repo pin f s pw=''
   if [ -n "${1-}" ]; then
@@ -873,10 +879,10 @@ boardold() {
   done < <(boardloops)
 }
 # A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
-# install: board() rewrites its service and restarts it, and an old loop still running after that (one no service
-# runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is old. Not while
-# a release run of any project of the machine is under way, or may be (relanywhere()): a run started from the Board ends with
-# its service; it says what to run once the run ends.
+# install: that install's `board` command rewrites its service and restarts it, and an old loop still running after that
+# (one no service runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is
+# old. Not while a release run of any project of the machine is under way, or may be (relanywhere()): a run started
+# from the Board ends with its service; it says what to run once the run ends.
 boardrenew() {
   local old pid c p r
   BOARD_RENEWED=0
@@ -887,7 +893,9 @@ boardrenew() {
     return 0
   elif [ $? = 2 ]; then echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a restart could end a release run of a project of $HOST, whose records do not read: correct them, then run conveyor.sh board in $MAIN to start it on $p" >&2; return 0; fi
   echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
-  CALLED=$MAIN board </dev/null || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
+  [[ $p =~ ^[0-9a-f]{40}$ ]] && [ -f "$VERSIONS/$p/conveyor/conveyor.sh" ] \
+    && (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$VERSIONS/$p/conveyor/conveyor.sh" board </dev/null) \
+    || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
   # shellcheck disable=SC2034 # BOARD_RENEWED is read by setup() in lib/setup.sh
   BOARD_RENEWED=1
   while IFS=$'\t' read -r pid c _; do
