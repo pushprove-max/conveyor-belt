@@ -424,6 +424,181 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             ('close', 1000, 'session exited'),
         ])
 
+    def test_remote_pane_dead_caches_socket_single_call_and_timeout(self):
+        # Bug (#3756): term_host_pane_dead_status ran two SSH handshakes (socket probe + display-message)
+        # on every 5s check with timeout=2 < ConnectTimeout=5 and never cached remote_sock per target.
+        _, remote_sock, env = self._start_remote_tmux()
+        base = self._short_dir('dhp.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        remote_cwd = os.path.join(base, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock=remote_sock)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        jar = self._enroll_and_unlock()
+
+        s1 = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).json()
+        raw_sid = s1['id'][len(ds.TERM_HOST_SESSION_PREFIX):]
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'set-option', '-t', f'={raw_sid}:',
+                        'remain-on-exit', 'on'], env=env, capture_output=True, check=True)
+        dh.write(log_path, '')
+
+        timeouts = []
+        real_run_script = ds.run_script
+
+        def spy_run_script(argv, timeout):
+            timeouts.append(timeout)
+            return real_run_script(argv, timeout)
+
+        # Cold probe: 1 combined SSH call with timeout >= ConnectTimeout (5s), returns alive (False, None).
+        with mock.patch.object(ds, 'run_script', side_effect=spy_run_script):
+            self.assertEqual(ds.term_host_pane_dead_status(s1['id']), (False, None))
+        rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(rows), 1, f'cold probe should make 1 SSH call, got {rows!r}')
+        self.assertEqual(len(timeouts), 1)
+        self.assertGreaterEqual(timeouts[0], 5, f'probe timeout {timeouts[0]} < ConnectTimeout=5')
+
+        # Warm probe: 1 SSH call reusing cached remote_sock without re-running the socket probe script.
+        dh.write(log_path, '')
+        timeouts.clear()
+        with mock.patch.object(ds, 'run_script', side_effect=spy_run_script):
+            self.assertEqual(ds.term_host_pane_dead_status(s1['id']), (False, None))
+        rows = [json.loads(line) for line in dh.lines(log_path)]
+        self.assertEqual(len(rows), 1, f'warm probe should make 1 SSH call, got {rows!r}')
+        self.assertEqual(len(timeouts), 1)
+        self.assertGreaterEqual(timeouts[0], 5, f'warm probe timeout {timeouts[0]} < ConnectTimeout=5')
+        self.assertNotIn('CONVEYOR_TERM_SOCKET', rows[0]['cmd'], 'warm probe should skip socket discovery script')
+        self.assertIn(remote_sock, rows[0]['cmd'])
+
+        # Wait briefly via tmux command for pane exit, then confirm warm probe reports (True, 7) in 1 call.
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'respawn-pane', '-k', '-t', f'={raw_sid}:',
+                        'sh -c "exit 7"'], env=env, capture_output=True, check=True)
+        deadline = time.monotonic() + 5.0
+        dead_res = None
+        while time.monotonic() < deadline:
+            dead_res = ds.term_host_pane_dead_status(s1['id'])
+            if dead_res == (True, 7):
+                break
+            time.sleep(0.05)  # real tmux child exit transition
+        self.assertEqual(dead_res, (True, 7))
+        self._assert_all_ssh_isolated(log_path)
+
+    def test_remote_pane_dead_keeps_cache_and_backs_off_on_non_absent_errors(self):
+        # Bug (#3756): transient SSH/timeout/session/tmux errors invalidated cached remote_sock or retried
+        # every 5s with no exponential backoff.
+        remote_sid = 'host-ct-0123456789ab'
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        now = [100.0]
+
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{sock}\n0\t\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
+            self.assertEqual(run_ssh.call_count, 1)
+            self.assertGreaterEqual(run_ssh.call_args.args[1], 5)
+            self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+
+            non_absent = (
+                (subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed'), 5.0),
+                (ds._term_refuse('timed out', 504, 'service-unavailable'), 10.0),
+                (subprocess.CompletedProcess([], 1, '', "can't find session: ct-0123456789ab"), 20.0),
+                (subprocess.CompletedProcess([], 127, '', 'bash: line 1: tmux: command not found'), 40.0),
+            )
+            for outcome, wait_s in non_absent:
+                run_ssh.reset_mock()
+                run_ssh.side_effect = outcome if isinstance(outcome, Exception) else None
+                run_ssh.return_value = None if isinstance(outcome, Exception) else outcome
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1)
+                self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1],
+                                 f'non-absent error invalidated cached socket: {outcome!r}')
+                now[0] += wait_s - 0.5
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1, f'expected backoff for {wait_s}s after {outcome!r}')
+                now[0] += 0.6
+
+            # Recovery clears backoff (next failure waits base 5s, not 80s) while keeping cached sock.
+            run_ssh.reset_mock()
+            run_ssh.side_effect = None
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, '0\t\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
+            self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed')
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            now[0] += 4.5
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 1)
+            now[0] += 0.6
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 2, 'recovery should have reset backoff to base 5s')
+
+    def test_remote_pane_dead_invalidates_cache_on_socket_absent_error(self):
+        # Bug (#3756): socket-absent errors left a stale remote_sock cached forever instead of re-probing.
+        remote_sid = 'host-ct-0123456789ab'
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        self._write_remote_host([{'repo': 'api', 'main': remote_cwd}])
+        old_sock = '/run/user/1000/conveyor-term/tmux.sock'
+        new_sock = '/run/user/1000/conveyor-term-new/tmux.sock'
+        now = [100.0]
+
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{old_sock}\n0\t\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (False, None))
+
+            # Socket-absent error invalidates cached sock and applies base backoff (5s).
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess(
+                [], 1, '', f'error connecting to {old_sock} (No such file or directory)'
+            )
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 1)
+            now[0] += 4.5
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertEqual(run_ssh.call_count, 1)
+
+            # After 5s backoff, cold combined probe re-discovers and caches the new socket path.
+            now[0] += 0.6
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{new_sock}\n1\t9\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 9))
+            self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1],
+                          'socket-absent error should have invalidated cached socket')
+
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, '1\t9\n', '')
+            self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 9))
+            self.assertIn(new_sock, run_ssh.call_args.args[0][-1])
+            self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+
+    def test_remote_missing_tmux_command_not_found(self):
+        # Bug (#3756): _TERM_TMUX_ABSENT matched 'tmux not found' (local wrapper) but missed remote shell
+        # 'command not found', turning missing remote tmux into 502 tmux-failed instead of 503 service-unavailable.
+        missing = subprocess.CompletedProcess([], 127, '', 'bash: line 1: tmux: command not found\n')
+        with self.assertRaises(ds.Refused) as ctx:
+            ds._term_host_check_rc(missing, None, 'ops@buildbox.example.com', 'fallback')
+        self.assertEqual(ctx.exception.code, 503)
+        self.assertEqual(ctx.exception.reason, 'service-unavailable')
+
+        with mock.patch.object(ds, 'term_tmux_host_run', return_value=missing):
+            self.assertEqual(
+                ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
+                                           remote_sock='/run/user/1000/conveyor-term/tmux.sock',
+                                           require_service=False),
+                [],
+            )
+            with self.assertRaises(ds.Refused) as ctx2:
+                ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
+                                           remote_sock='/run/user/1000/conveyor-term/tmux.sock',
+                                           require_service=True)
+            self.assertEqual(ctx2.exception.code, 503)
+            self.assertEqual(ctx2.exception.reason, 'service-unavailable')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -282,6 +282,8 @@ def restart():
     ds.TERM_GRANTS.clear()
     ds.TERM_TICKETS.clear()
     ds.TERM_POLICY_CACHE[:] = [None, None]
+    ds._TERM_HOST_SOCK_CACHE.clear()
+    ds._TERM_HOST_PROBE_BACKOFF.clear()
 
 
 def write(path, text, mode=None):

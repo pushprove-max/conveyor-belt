@@ -783,15 +783,17 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         remote_sid = 'host-ct-0123456789ab'
         refused = ds._term_refuse('ssh down', 502, 'ssh-failed')
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
-                mock.patch.object(ds, 'term_host_socket_path', side_effect=refused):
+                mock.patch.object(ds, '_term_run_isolated_ssh', side_effect=refused):
             self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+        ds._TERM_HOST_PROBE_BACKOFF.clear()
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
-                mock.patch.object(ds, 'term_host_socket_path', return_value='/tmp/sock'), \
-                mock.patch.object(ds, 'term_tmux_host_run', return_value=subprocess.CompletedProcess([], 255, '', 'ssh error')):
+                mock.patch.object(ds, '_term_run_isolated_ssh',
+                                  return_value=subprocess.CompletedProcess([], 255, '', 'ssh error')):
             self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+        ds._TERM_HOST_PROBE_BACKOFF.clear()
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', 'u@buildbox', 'e', {})), \
-                mock.patch.object(ds, 'term_host_socket_path', return_value='/tmp/sock'), \
-                mock.patch.object(ds, 'term_tmux_host_run', return_value=subprocess.CompletedProcess([], 0, '1\t3\n', '')):
+                mock.patch.object(ds, '_term_run_isolated_ssh',
+                                  return_value=subprocess.CompletedProcess([], 0, '/tmp/sock\n1\t3\n', '')):
             self.assertEqual(ds.term_host_pane_dead_status(remote_sid), (True, 3))
 
         s_srv, s_cli = socket.socketpair()

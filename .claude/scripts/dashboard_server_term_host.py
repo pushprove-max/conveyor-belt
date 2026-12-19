@@ -9,12 +9,28 @@ import secrets
 import shlex
 import subprocess
 import sys
+import threading
 import time
 
 TERM_HOST_SESSION_PREFIX = 'host-'
 TERM_SSH_TARGET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._@-]*$')
 TERM_REMOTE_SOCK_RE = re.compile(r'^/[A-Za-z0-9/._-]+$')
 TERM_SSH_TIMEOUT = 10
+TERM_HOST_PROBE_BACKOFF_BASE = 5.0
+TERM_HOST_PROBE_BACKOFF_MAX = 60.0
+# Subset of _TERM_TMUX_ABSENT that specifically indicates the remote socket itself is gone/unreachable.
+_TERM_HOST_SOCK_ABSENT = (
+    'tmux socket absent',
+    'socket directory is missing',
+    'no server running',
+    'error connecting to',
+)
+_TERM_HOST_TMUX_MISSING = (
+    'command not found',
+)
+_TERM_HOST_PROBE_LOCK = threading.Lock()
+_TERM_HOST_SOCK_CACHE = {}       # target -> validated remote_sock
+_TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic)
 TERM_SSH_ISOLATED_OPTS = (
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=5',
@@ -174,13 +190,25 @@ def _term_run_isolated_ssh(argv, timeout, label):
         raise refuse(f'could not run ssh for {label}: {e}', 503, 'service-unavailable') from None
 
 
+def _term_host_sock_absent(stderr):
+    return globals()['_term_tmux_matches'](stderr, _TERM_HOST_SOCK_ABSENT)
+
+
+def _term_host_tmux_absent(stderr):
+    g = globals()
+    return (
+        g['_term_tmux_matches'](stderr, g['_TERM_TMUX_ABSENT'])
+        or g['_term_tmux_matches'](stderr, _TERM_HOST_TMUX_MISSING)
+    )
+
+
 def _term_host_check_rc(run, session_id, target, fallback_msg):
     """Map non-zero remote ssh/tmux command exits to Refused errors without hiding SSH errors."""
     if run.returncode == 0:
         return
     g = globals()
     refuse = g['_term_refuse']
-    if g['_term_tmux_matches'](run.stderr, g['_TERM_TMUX_ABSENT']):
+    if _term_host_tmux_absent(run.stderr):
         raise refuse(f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
                      503, 'service-unavailable')
     if run.returncode == 255:
@@ -273,7 +301,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if run.returncode != 0:
         if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
             return []
-        if g['_term_tmux_matches'](run.stderr, g['_TERM_TMUX_ABSENT']):
+        if _term_host_tmux_absent(run.stderr):
             if not require_service:
                 return []
             raise refuse(f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
@@ -392,8 +420,41 @@ def term_host_check_session(session_id):
     return term_ssh_tmux_argv(target, remote_sock, ['attach-session', '-t', f'={raw_sid}'], tty=True)
 
 
+def _term_host_pane_dead_probe_script(raw_sid, fmt):
+    """Single POSIX script verifying the remote socket and running tmux display-message for pane_dead."""
+    tmux_cmd = shlex.join(['display-message', '-p', '-t', f'={raw_sid}:', fmt])
+    return f'{_TERM_REMOTE_SOCK_PROBE_SCRIPT} && tmux -N -S "$s" {tmux_cmd}'
+
+
+def _term_host_probe_fail(target, *, invalidate_sock=None):
+    now = time.monotonic()
+    with _TERM_HOST_PROBE_LOCK:
+        if invalidate_sock is not None and _TERM_HOST_SOCK_CACHE.get(target) == invalidate_sock:
+            _TERM_HOST_SOCK_CACHE.pop(target, None)
+        fails, _ = _TERM_HOST_PROBE_BACKOFF.get(target, (0, 0.0))
+        fails += 1
+        delay = min(TERM_HOST_PROBE_BACKOFF_BASE * (1 << min(fails - 1, 10)), TERM_HOST_PROBE_BACKOFF_MAX)
+        _TERM_HOST_PROBE_BACKOFF[target] = (fails, now + delay)
+
+
+def _term_host_parse_probe_output(stdout, cached_sock):
+    """Parse pane_dead probe stdout, returning (parsed_status, sock_to_cache_or_None) or (None, None)."""
+    parse_dead = globals()['_term_parse_pane_dead']
+    if cached_sock is not None:
+        return parse_dead(stdout), None
+    if '\n' not in stdout:
+        return None, None
+    sock_line, dead_out = stdout.split('\n', 1)
+    sock_line = sock_line.rstrip('\r')
+    parsed = parse_dead(dead_out)
+    if not _term_valid_remote_sock(sock_line) or parsed is None:
+        return None, None
+    return parsed, sock_line
+
+
 def term_host_pane_dead_status(session_id):
-    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over isolated SSH.
+    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over a single isolated SSH call.
+    Caches remote_sock per target (invalidating only on socket-absent errors) and backs off on failures.
     Returns (is_dead, exit_status_or_None), or None when the remote host cannot be probed."""
     g = globals()
     raw_sid = term_strip_remote_session_id(session_id)
@@ -401,14 +462,37 @@ def term_host_pane_dead_status(session_id):
         return None
     try:
         _, target, _, _ = _term_require_remote_host()
-        remote_sock = term_host_socket_path(target, timeout=2)
-        run = term_tmux_host_run(
-            target, remote_sock,
-            ['display-message', '-p', '-t', f'={raw_sid}:', g['TERM_TMUX_DEAD_FMT']],
-            timeout=2,
-        )
     except g['Refused']:
         return None
-    if run.returncode != 0:
+    with _TERM_HOST_PROBE_LOCK:
+        backoff = _TERM_HOST_PROBE_BACKOFF.get(target)
+        if backoff is not None and time.monotonic() < backoff[1]:
+            return None
+        cached_sock = _TERM_HOST_SOCK_CACHE.get(target)
+    fmt = g['TERM_TMUX_DEAD_FMT']
+    try:
+        if cached_sock is not None:
+            run = term_tmux_host_run(
+                target, cached_sock,
+                ['display-message', '-p', '-t', f'={raw_sid}:', fmt],
+                timeout=TERM_SSH_TIMEOUT,
+            )
+        else:
+            argv = term_ssh_argv(target, _term_host_pane_dead_probe_script(raw_sid, fmt), tty=False)
+            run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term pane_dead probe')
+    except g['Refused']:
+        _term_host_probe_fail(target)
         return None
-    return g['_term_parse_pane_dead'](run.stdout)
+    if run.returncode != 0:
+        bad_sock = cached_sock if (cached_sock is not None and _term_host_sock_absent(run.stderr)) else None
+        _term_host_probe_fail(target, invalidate_sock=bad_sock)
+        return None
+    parsed, new_sock = _term_host_parse_probe_output(run.stdout, cached_sock)
+    if parsed is None:
+        _term_host_probe_fail(target)
+        return None
+    with _TERM_HOST_PROBE_LOCK:
+        if new_sock is not None:
+            _TERM_HOST_SOCK_CACHE[target] = new_sock
+        _TERM_HOST_PROBE_BACKOFF.pop(target, None)
+    return parsed
