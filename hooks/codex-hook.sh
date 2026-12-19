@@ -141,6 +141,7 @@ case $event in
         if ! guard_out=$(run_shared_guards Bash "$guard_payload"); then
           deny_codex "${guard_out:-Refused by Conveyor guard.}"
         fi
+        hook=$guard_payload
         if [ -n "$guard_out" ]; then
           hook=$(jq -c --argjson ti "$guard_out" '.tool_input = $ti' <<<"$hook") || :
           guard_payload=$(jq -c --argjson ti "$guard_out" '.tool_input = $ti' <<<"$guard_payload") || :
@@ -185,9 +186,14 @@ case $event in
       if research_wt=$(research_lane_dir); then
         research_ld=$(research_state_dir) || research_ld=''
       fi
-      if ! reply=$(research_filing_hook filed); then
-        reply=$(jq -cn --arg reason "${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}" \
-          '{decision:"block",reason:$reason}')
+      if ! resolved=$(bash_guard_payload PostToolUse); then
+        reply=$(jq -cn '{decision:"block",reason:"The post-filing hold check failed. Check and hold any issues you filed in Conveyor."}')
+      else
+        hook=$resolved
+        if ! reply=$(research_filing_hook filed); then
+          reply=$(jq -cn --arg reason "${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}" \
+            '{decision:"block",reason:$reason}')
+        fi
       fi
     fi
     check
