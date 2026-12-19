@@ -13,6 +13,8 @@ Press **m** to open or close **Machine** at the bottom. It shows the Foreman's w
 When you change the light or dark theme in another Board or Pulse tab or frame, `/pulse` updates its theme at once.
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.
 When you open `/pulse` on its own, those links open in the same tab.
+If your session expires or your device is revoked, standalone `/pulse` checks `/me` when the live feed fails and opens
+`/login` so you return to the same Pulse view after you sign in.
 
 On `/terminal`, select **Pulse** to open Pulse in a right-hand dock beside your terminals.
 You can also open `/terminal?pulse=1`. Switch between **All projects** and **This repo** inside the dock header,

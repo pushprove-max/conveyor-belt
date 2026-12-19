@@ -336,14 +336,34 @@
     tabs[3].classList.toggle('hot', !!needs);
   }
 
-  let loading = false, stream;
+  let loading = false, stream, authCheck = null, redirecting = false;
   function clearInitTimer() {
     if (initTimer === null) return;
     window.clearTimeout(initTimer);
     initTimer = null;
   }
+  function loginUrl() {
+    return '/login?next=' + encodeURIComponent(window.location.pathname + window.location.search);
+  }
+  function isUnauthed(res) {
+    if (!res) return false;
+    if (res.status === 401) return true;
+    if (!res.redirected || !res.url) return false;
+    try {
+      const target = new URL(res.url, window.location.href);
+      return target.origin === window.location.origin && /^\/login(?:\.html)?$/.test(target.pathname);
+    } catch { return false; }
+  }
+  function goLogin() {
+    if (redirecting) return;
+    redirecting = true;
+    clearInitTimer();
+    live = false;
+    if (stream) { stream.close?.(); stream = null; }
+    window.location.assign(loginUrl());
+  }
   function fallback() {
-    if (loading || live) return;
+    if (redirecting || loading || live) return;
     if (document.hidden) {
       missedPoll = true;
       return;
@@ -357,12 +377,41 @@
     script.onload = script.onerror = () => {
       loading = false;
       script.remove();
+      if (redirecting) return;
       if (!live && seq === sseSeq && window.DASH?.panels) apply(window.DASH, 'file');
       else if (!panels) schedule(BODY);
     };
     document.head.append(script);
   }
+  function onFeedError() {
+    if (redirecting || live) return;
+    if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') {
+      fallback();
+      return;
+    }
+    if (authCheck) return;
+    let res;
+    authCheck = (async () => {
+      try {
+        res = await window.fetch('/me', { cache: 'no-store' });
+      } catch {
+        // Network or transient fetch error is not proof of logout: keep falling back to data.js.
+      } finally {
+        authCheck = null;
+      }
+      if (redirecting) return;
+      if (isUnauthed(res)) {
+        goLogin();
+        return;
+      }
+      if (!live) {
+        if (document.hidden) missedPoll = true;
+        else fallback();
+      }
+    })();
+  }
   function connect() {
+    if (redirecting) return;
     if (!window.EventSource) return fallback();
     const s = new window.EventSource('/events' + (project ? '?repo=' + encodeURIComponent(project) : ''));
     stream = s;
@@ -373,7 +422,7 @@
       }, INIT_FALLBACK_MS);
     }
     function receive(event) {
-      if (stream !== s) return;
+      if (stream !== s || redirecting) return;
       let data;
       try { data = JSON.parse(event.data); } catch { return; }
       if (!data || typeof data !== 'object') return;
@@ -387,7 +436,7 @@
     }
     for (const name of ['snapshot', 'panel', 'updated']) s.addEventListener(name, receive);
     s.onerror = () => {
-      if (stream !== s) return;
+      if (stream !== s || redirecting) return;
       clearInitTimer();
       live = false;
       if (document.hidden) {
@@ -395,11 +444,11 @@
         return;
       }
       age();
-      fallback();
+      onFeedError();
     };
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
+    if (document.hidden || redirecting) {
       cancelFrame();
       return;
     }
@@ -408,7 +457,7 @@
     if (missedPoll) {
       missedPoll = false;
       if (stream?.readyState === 2) connect();
-      if (!live) fallback();
+      if (!live) onFeedError();
     }
   });
   if (document.hidden) dirty = BODY;
@@ -416,6 +465,7 @@
   connect();
   window.setInterval(age, 1000);
   window.setInterval(() => {
+    if (redirecting) return;
     if (document.hidden) {
       if (!live || stream?.readyState === 2) missedPoll = true;
       return;

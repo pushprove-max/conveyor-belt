@@ -392,6 +392,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     const posts = [];
     w.fetch = async (url, options) => {
       if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      if (url === '/me') return { ok: true, status: 200 };
       assert.equal(url, '/control');
       assert.equal(options.method, 'POST');
       posts.push(JSON.parse(options.body));
@@ -473,6 +474,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     assert.deepEqual(posts, ['pause', 'resume', 'push-now'].map((action) => ({ repo, action, args: [] })));
     const spend = () => $('.top-spend').textContent;
     feed.onerror();
+    await settle();
     record.todayUsd = 143;
     machine.data.foremen[0].waiter.state = 'waiting';
     deliver(w, snapshot);
@@ -1429,5 +1431,148 @@ test('/pulse reapplies data-theme live on storage events for conveyor-board-layo
     assert.equal(root.dataset.theme, 'light');
   } finally {
     w.close();
+  }
+});
+
+function loadPulseWithLocation(url, { meHandler } = {}) {
+  const w = pulseDom(url);
+  const at = new URL(url);
+  const went = [];
+  const loc = {
+    href: at.href, origin: at.origin, protocol: at.protocol,
+    pathname: at.pathname, search: at.search, hash: at.hash,
+    assign: (to) => went.push(to), replace: (to) => went.push(to),
+  };
+  const streams = [], intervals = [];
+  w.intervals = intervals;
+  w.setInterval = (fn, ms) => intervals.push({ fn, ms });
+  w.EventSource = class extends w.EventTarget {
+    constructor(src) {
+      super();
+      this.url = src;
+      this.readyState = 0;
+      this.closed = false;
+      this.close = () => { this.closed = true; this.readyState = 2; };
+      streams.push(this);
+    }
+  };
+  const meCalls = [];
+  w.fetch = (reqUrl, opts) => {
+    if (reqUrl === '/actions.json') return Promise.resolve({ ok: true, json: () => JSON.parse(read('actions.json')) });
+    if (reqUrl === '/me') {
+      meCalls.push({ url: reqUrl, opts });
+      return Promise.resolve().then(() => meHandler());
+    }
+    return Promise.reject(new Error(`unexpected fetch ${reqUrl}`));
+  };
+  // jsdom's location.assign cannot be replaced, so units.js runs with a window proxy matching dashboard-view.login.test.mjs.
+  w.pulseWindow = new Proxy(w, {
+    get: (t, k) => {
+      if (k === 'location') return loc;
+      const v = Reflect.get(t, k);
+      return typeof v === 'function' && !/^[A-Z]/.test(String(k)) ? v.bind(t) : v;
+    },
+  });
+  for (const script of [...w.document.scripts]) {
+    const src = script.getAttribute('src').slice(1);
+    const code = read(src);
+    if (src === 'units.js') w.eval(`(function (window) {\n${code}\n}(pulseWindow));`);
+    else w.eval(code);
+  }
+  return { w, went, streams, meCalls };
+}
+
+// Bug it catches (#3790): standalone /pulse had no auth check on SSE error/close, so after session expiry or device
+// revocation it looped forever on 401 /events and 302 /data.js instead of redirecting to /login?next=...
+test('/pulse redirects to /login?next=... on 401 /me after SSE error/close and stops looping', async () => {
+  let resolveMe;
+  const ctx = loadPulseWithLocation('https://example.com/pulse?project=two', {
+    meHandler: () => new Promise((resolve) => { resolveMe = resolve; }),
+  });
+  const { w, went, streams, meCalls } = ctx;
+  try {
+    const feed = streams[0];
+    assert.equal(feed.url, '/events?repo=two');
+
+    // Duplicate SSE errors while /me is in flight send only one /me probe and append no data.js.
+    feed.readyState = 2;
+    feed.onerror();
+    feed.onerror();
+    await settle();
+    assert.equal(meCalls.length, 1);
+    assert.deepEqual({ ...meCalls[0].opts }, { cache: 'no-store' });
+    assert.equal(pending(w, 'data.js'), null, 'must not fetch data.js while checking auth');
+
+    // A 401 from /me (session expired or device revoked) closes SSE, redirects with ?next=, and suppresses data.js.
+    resolveMe({ ok: false, status: 401, redirected: false, url: 'https://example.com/me' });
+    await settle();
+    assert.deepEqual(went, ['/login?next=%2Fpulse%3Fproject%3Dtwo']);
+    assert.equal(feed.closed, true);
+    assert.equal(pending(w, 'data.js'), null);
+
+    // Subsequent 15s polls and visibility changes must not reconnect, re-probe /me, or poll data.js.
+    refresh(w);
+    seen(w, false);
+    seen(w, true);
+    await settle();
+    assert.equal(streams.length, 1);
+    assert.equal(meCalls.length, 1);
+    assert.equal(pending(w, 'data.js'), null);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#3790): auth probes that follow a 302 redirect to /login?next=... must trigger logout redirect, while
+// transient /me 200, 500, and network failures must not redirect and must still fall back to data.js.
+for (const [label, meHandler, shouldRedirect] of [
+  ['redirect to /login?next=...', () => ({ ok: true, status: 200, redirected: true, url: 'https://example.com/login?next=%2Fme' }), true],
+  ['off-origin /login redirect', () => ({ ok: true, status: 200, redirected: true, url: 'https://other.example/login' }), false],
+  ['200 ok', () => ({ ok: true, status: 200, redirected: false, url: 'https://example.com/me' }), false],
+  ['500 error', () => ({ ok: false, status: 500, redirected: false, url: 'https://example.com/me' }), false],
+  ['network failure', () => Promise.reject(new TypeError('offline')), false],
+]) {
+  test(`/pulse SSE error with /me ${label} ${shouldRedirect ? 'redirects to /login?next=...' : 'falls back to data.js'}`, async () => {
+    const ctx = loadPulseWithLocation('https://example.com/pulse', { meHandler });
+    try {
+      ctx.streams[0].onerror();
+      await settle();
+      await settle();
+      if (shouldRedirect) {
+        assert.deepEqual(ctx.went, ['/login?next=%2Fpulse'], label);
+        assert.equal(pending(ctx.w, 'data.js'), null, label);
+      } else {
+        assert.deepEqual(ctx.went, [], label);
+        assert.ok(pending(ctx.w, 'data.js'), `${label} must fall back to data.js`);
+      }
+    } finally {
+      ctx.w.close();
+    }
+  });
+}
+
+// Bug it catches (#3790, #3626): SSE failure while hidden must defer the /me probe until visibilitychange shows the tab,
+// then redirect on 401 without fetching data.js.
+test('/pulse defers /me auth check while hidden and redirects when shown again', async () => {
+  const ctx = loadPulseWithLocation('https://example.com/pulse/', {
+    meHandler: () => ({ ok: false, status: 401, redirected: false, url: 'https://example.com/me' }),
+  });
+  try {
+    seen(ctx.w, false);
+    ctx.streams[0].readyState = 2;
+    ctx.streams[0].onerror();
+    await settle();
+    assert.equal(ctx.meCalls.length, 0, 'hidden tab must not probe /me');
+    assert.deepEqual(ctx.went, []);
+    assert.equal(pending(ctx.w, 'data.js'), null);
+
+    seen(ctx.w, true);
+    await settle();
+    await settle();
+    assert.equal(ctx.meCalls.length, 1);
+    assert.deepEqual(ctx.went, ['/login?next=%2Fpulse%2F']);
+    assert.equal(pending(ctx.w, 'data.js'), null);
+  } finally {
+    ctx.w.close();
   }
 });
