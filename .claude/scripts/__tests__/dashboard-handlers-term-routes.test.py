@@ -607,7 +607,7 @@ class TerminalHttpRoutes(unittest.TestCase):
 
     def test_policy_post_admin_mfa_requires_exact_origin_mfa_and_fresh_code(self):
         # Bug: admin-mfa HTTP enrollment accepting non-MFA admins, non-exact HTTPS origins, consuming a valid TOTP on
-        # invalid origin, skipping LOCKED throttling, or allowing TOTP replay.
+        # invalid origin, skipping the isolated 60s cooldown, mutating global LOCKED, or allowing TOTP replay.
         _, jar = dh.login(user='max', password=PW)
         # Admin without MFA configured -> 409.
         r_nomfa = dh.post('/api/terms/policy', {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': '123456'}, jar)
@@ -639,17 +639,25 @@ class TerminalHttpRoutes(unittest.TestCase):
             self.assertEqual(dh.post('/api/terms/policy',
                                      {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code}, jar).status, 401)
 
-        # Shared LOCKED throttling applies to wrong codes on POST /api/terms/policy.
+        # Isolated 60s per-user cooldown applies to wrong codes on POST /api/terms/policy without touching FAILS/LOCKED.
         ds.FAILS.clear()
         ds.LOCKED[0] = 0.0
+        ds.TERM_MFA_FAILS.clear()
         code2, t_lock = next_totp('max', secret, now=t_en + 30)
         wrong = '000000' if code2 != '000000' else '111111'
         with mock.patch.object(ds.time, 'time', return_value=t_lock):
             for _ in range(ds.LOCK_AFTER):
                 self.assertEqual(dh.post('/api/terms/policy',
                                          {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': wrong}, jar).status, 401)
+            self.assertEqual((ds.FAILS, ds.LOCKED[0]), ([], 0.0))
             self.assertEqual(dh.post('/api/terms/policy',
                                      {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code2}, jar).status, 429)
+            self.assertEqual(dh.login(password=PW, user='max')[0].status, 202)
+        # Cooldown lifts after 60 seconds and does not leave a 15-minute lockout.
+        code3, t_after = next_totp('max', secret, now=t_lock + 60)
+        with mock.patch.object(ds.time, 'time', return_value=t_after):
+            self.assertEqual(dh.post('/api/terms/policy',
+                                     {'mode': 'admin-mfa', 'origin': MDNS_ORIGIN, 'code': code3}, jar).status, 200)
 
     def test_policy_post_revokes_grants_tickets_clears_cache_and_audits_without_secrets(self):
         # Bug: mode changes or disable leaving TERM_GRANTS/TERM_TICKETS active, leaving stale TERM_POLICY_CACHE,

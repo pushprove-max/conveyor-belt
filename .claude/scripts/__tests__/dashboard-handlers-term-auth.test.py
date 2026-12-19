@@ -231,32 +231,42 @@ class TerminalPolicyAndPinning(unittest.TestCase):
             ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar2.header(), code=c3, now=t3)
         self.assertEqual(ctx.exception.code, 403)
 
-    def test_password_reset_role_demotion_and_mfa_addition_invalidate_local_enrollment(self):
-        # Bug: password reset, role demotion, or adding MFA after explicit local enrollment leaving stale enrollment valid.
+    def test_password_reset_and_mfa_change_preserve_local_mode_while_role_demotion_invalidates(self):
+        # Bug: password reset or MFA changes resetting explicit local mode to off via epoch/mfaDigest pinning
+        # when no admin-mfa policy is active (while role demotion must still invalidate enrollment).
         self.assertIsNone(dh.cli_add('second', PW2, admin=True))
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login(password=PW, user='max')
         t0 = time.time()
         self.assertIsNotNone(ds.term_check_grant(jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 1))
 
-        # Password change bumps epoch and invalidates enrollment and access.
+        # Password change bumps epoch: ends old Board session, yet keeps explicit local mode enabled.
         with dh.mock_ask('new correct password'):
             self.assertIsNone(dh.quiet(ds.cli_set_password, 'max'))
-        self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['reason']), (False, 'epoch-changed'))
+        self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['mode']), (True, 'local'))
         self.assertIsNone(ds.term_check_grant(jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U, now=t0 + 2))
+        _, new_jar = dh.login(password='new correct password', user='max')
+        self.assertIsNotNone(ds.term_check_grant(new_jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT,
+                                                 origin=U, now=t0 + 3))
 
-        # Re-enroll, then demote max to member -> invalidates enrollment.
-        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        # MFA addition, re-enroll, and removal all preserve explicit local mode.
+        secret1, mfa_jar, _ = enable_mfa('max', password='new correct password')
+        self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['mode']), (True, 'local'))
+        self.assertIsNotNone(ds.term_check_grant(mfa_jar.header(), peer_ip='127.0.0.1', host=H, server_port=PORT,
+                                                 origin=U, now=t0 + 4))
+        setup = dh.post('/me', {'action': 'mfa-setup', 'as': dh.as_of(mfa_jar)}, mfa_jar)
+        self.assertEqual(setup.status, 200)
+        secret2 = setup.json()['secret']
+        self.assertEqual(dh.post('/me', {'action': 'mfa-on', 'code': pyotp.TOTP(secret2).now(),
+                                         'as': dh.as_of(mfa_jar)}, mfa_jar).status, 200)
+        self.assertNotEqual(secret1, secret2)
+        self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['mode']), (True, 'local'))
+        self.assertEqual(dh.post('/me', {'action': 'mfa-off', 'as': dh.as_of(mfa_jar)}, mfa_jar).status, 200)
+        self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['mode']), (True, 'local'))
+
+        # Role demotion to member STILL invalidates explicit local enrollment.
         self.assertIsNone(dh.quiet(ds.cli_action, 'role', 'max', 'member'))
         self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['reason']), (False, 'owner-not-admin'))
-
-        # Promote max back, re-enroll with MFA off, then turn MFA on (no epoch bump) -> invalidates enrollment.
-        self.assertIsNone(dh.quiet(ds.cli_action, 'role', 'max', 'admin'))
-        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
-        epoch_before = dh.store()['users']['max']['epoch']
-        enable_mfa('max', password='new correct password')
-        self.assertEqual(dh.store()['users']['max']['epoch'], epoch_before)
-        self.assertEqual((ds.term_policy_state()['enabled'], ds.term_policy_state()['reason']), (False, 'mfa-changed'))
 
     def test_cli_subprocess_smoke(self):
         # Bug: dashboard_server.py __main__ CLI dispatch failing to route the terminals subcommand.
@@ -568,6 +578,174 @@ class TerminalUnlockAndGrants(unittest.TestCase):
             self.assertFalse(check('192.0.2.10', host, 443), f'non-loopback peer for {host}')
         self.assertTrue(check('127.0.0.1', f'localhost:{PORT}', PORT))
         self.assertFalse(check('127.0.0.1', 'evil.example.com', 443))
+
+    def test_admin_mfa_wrong_code_uses_isolated_60s_per_user_cooldown(self):
+        # Bug: wrong MFA codes on /terminal mutated global Board FAILS/LOCKED into a 15-minute lockout instead of
+        # an in-memory per-user cooldown capped at 60 seconds.
+        self.assertIsNone(dh.cli_add('other', PW2, admin=True))
+        secret, _, _ = enable_mfa('max')
+        secret_other, _, _ = enable_mfa('other', password=PW2)
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+        r, jar = dh.login(password=PW, user='max')
+        self.assertEqual(r.status, 202)
+        c_login, t0 = next_totp('max', secret)
+        with mock.patch.object(ds.time, 'time', return_value=t0):
+            self.assertEqual(dh.code_with(jar, c_login).status, 200)
+        code_ok, t1 = next_totp('max', secret, now=t0 + 30)
+        wrong = '000000' if code_ok != '000000' else '111111'
+
+        # LOCK_AFTER wrong codes trigger a 60 s per-user cooldown, leaving global FAILS/LOCKED and /login untouched.
+        for _ in range(ds.LOCK_AFTER):
+            with self.assertRaises(ds.Refused) as ctx:
+                ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar.header(), code=wrong, now=t1)
+            self.assertEqual(ctx.exception.code, 401)
+        self.assertEqual(ds.FAILS, [])
+        self.assertEqual(ds.LOCKED[0], 0.0)
+        with self.assertRaises(ds.Refused) as ctx:
+            ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar.header(), code=code_ok, now=t1 + 1)
+        self.assertEqual(ctx.exception.code, 429)
+        self.assertIn('seconds', str(ctx.exception))
+        # Ordinary Board login still succeeds immediately.
+        with mock.patch.object(ds.time, 'time', return_value=t1 + 2):
+            self.assertEqual(dh.login(password=PW, user='max')[0].status, 202)
+        # Another admin's terminal MFA attempts are unaffected by max's cooldown.
+        r_other, other_jar = dh.login(password=PW2, user='other')
+        self.assertEqual(r_other.status, 202)
+        c_other_login, t_other = next_totp('other', secret_other, now=t1 + 2)
+        with mock.patch.object(ds.time, 'time', return_value=t_other):
+            self.assertEqual(dh.code_with(other_jar, c_other_login).status, 200)
+        c_other, t_other_pol = next_totp('other', secret_other, now=t_other + 30)
+        wrong_other = '000000' if c_other != '000000' else '111111'
+        with mock.patch.object(ds.time, 'time', return_value=t_other_pol):
+            r_other_pol = dh.post('/api/terms/policy',
+                                  {'mode': 'admin-mfa', 'origin': REMOTE_ORIGIN, 'code': wrong_other}, other_jar)
+        self.assertEqual(r_other_pol.status, 401, 'other admin must not inherit max terminal MFA cooldown')
+
+        # Cooldown lifts at +60 s and a valid code clears failure tracking.
+        code_after, t_after = next_totp('max', secret, now=t1 + 60)
+        with mock.patch.object(ds.time, 'time', return_value=t_after):
+            _, jar_after = dh.login(password=PW, user='max')
+            c_login2, t_after = next_totp('max', secret, now=t_after)
+            self.assertEqual(dh.code_with(jar_after, c_login2).status, 200)
+        code_after, t_after = next_totp('max', secret, now=t_after + 30)
+        unlocked = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar_after.header(),
+                                  code=code_after, now=t_after)
+        self.assertIn('pp_term', unlocked['cookie'])
+        self.assertNotIn('max', ds.TERM_MFA_FAILS)
+        # Cooldown state is in-memory only and clears on restart.
+        self.assertIn('other', ds.TERM_MFA_FAILS)
+        dh.restart()
+        self.assertEqual(ds.TERM_MFA_FAILS, {})
+
+    def test_admin_mfa_grants_persist_across_restart(self):
+        # Bug: memory-only TERM_GRANTS wiped admin-mfa unlock grants on every Board restart, or leaked/accepted
+        # grants without pp_session or matching pp_device.
+        secret, _, _ = enable_mfa('max')
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+        r, jar = dh.login(trust=True, label='term-laptop', password=PW, user='max')
+        self.assertEqual(r.status, 202)
+        c_login, t0 = next_totp('max', secret)
+        with mock.patch.object(ds.time, 'time', return_value=t0):
+            self.assertEqual(dh.code_with(jar, c_login).status, 200)
+        code1, t1 = next_totp('max', secret, now=t0 + 30)
+        res = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar.header(), code=code1, now=t1)
+        term_jar = dh.Jar({**jar, 'pp_term': res['token']})
+
+        # Persisted file uses mode 0600, leaves no .tmp files, and contains no raw tokens or secrets.
+        gpath = ds.TERM_GRANTS_FILE
+        self.assertEqual(stat.S_IMODE(os.stat(gpath).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(gpath + '.lock').st_mode), 0o600)
+        self.assertEqual([f for f in os.listdir(os.path.dirname(gpath)) if f.endswith('.tmp')], [])
+        raw = dh.read(gpath)
+        for val in (PW, secret, code1, res['token'], jar['pp_session'], jar['pp_device']):
+            self.assertNotIn(val, raw, 'raw secret or cookie leaked into dashboard-term-grants.json')
+
+        # Simulate a second trusted device for mismatch testing, then restart the Board.
+        r_dev2, jar_dev2 = dh.login(trust=True, label='other-laptop', password=PW, user='max')
+        self.assertEqual(r_dev2.status, 202)
+        c_dev2, t_dev2 = next_totp('max', secret, now=t1 + 30)
+        with mock.patch.object(ds.time, 'time', return_value=t_dev2):
+            self.assertEqual(dh.code_with(jar_dev2, c_dev2).status, 200)
+        dh.restart()
+        self.assertEqual((ds.TERM_GRANTS, ds.SESSIONS), ({}, {}))
+
+        t_after = t_dev2 + 5
+        # Trusted-device session with (pp_session, pp_device, pp_term) stays unlocked and can issue/consume WS tickets.
+        with mock.patch.object(ds.time, 'time', return_value=t_after):
+            r_get = dh.get('/api/terms', term_jar, headers=[('Host', REMOTE_HOST)])
+            self.assertEqual((r_get.status, r_get.json()['unlocked']), (200, True))
+            tk = ds.term_issue_ticket(term_jar.header(), 'term-1', peer_ip='127.0.0.1', host=REMOTE_HOST,
+                                      server_port=PORT, origin=REMOTE_ORIGIN, now=t_after)['ticket']
+            self.assertIsNotNone(ds.term_consume_ticket(tk, session_id='term-1', origin=REMOTE_ORIGIN,
+                                                        peer_ip='127.0.0.1', host=REMOTE_HOST, server_port=PORT,
+                                                        cookies=term_jar.header(), now=t_after + 1))
+
+        # Refuses missing pp_session, missing pp_device after restart, and mismatched pp_device (without deleting grant).
+        wrong_dev = dh.Jar({'pp_session': jar['pp_session'], 'pp_device': jar_dev2['pp_device'],
+                            'pp_term': res['token']})
+        for bad_jar, label in (
+            (term_jar.only('pp_device', 'pp_term'), 'pp_device + pp_term without pp_session'),
+            (term_jar.only('pp_session', 'pp_term'), 'pp_session + pp_term without pp_device'),
+            (wrong_dev, 'mismatched pp_device'),
+        ):
+            self.assertIsNone(ds.term_check_grant(bad_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                                  require_origin=True, now=t_after), label)
+        self.assertIsNotNone(ds.term_check_grant(term_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                                 require_origin=True, now=t_after))
+
+    def test_admin_mfa_persisted_grants_clear_on_logout_revoke_and_fail_closed(self):
+        # Bug: persisted admin-mfa grants surviving logout or device revocation, or trusting symlinked/corrupt files.
+        secret, _, _ = enable_mfa('max')
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+
+        def unlock_trusted(label, now):
+            r, jar = dh.login(trust=True, label=label, password=PW, user='max')
+            self.assertEqual(r.status, 202)
+            c_login, t = next_totp('max', secret, now=now)
+            with mock.patch.object(ds.time, 'time', return_value=t):
+                self.assertEqual(dh.code_with(jar, c_login).status, 200)
+            c_un, t = next_totp('max', secret, now=t + 30)
+            res = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar.header(), code=c_un, now=t)
+            return dh.Jar({**jar, 'pp_term': res['token']}), t
+
+        # Logout removes the persisted grant so another restart does not revive it.
+        term_jar, t1 = unlock_trusted('logout-laptop', time.time())
+        self.assertEqual(dh.post('/logout', {}, term_jar, origin=REMOTE_ORIGIN, host=REMOTE_HOST).status, 200)
+        dh.restart()
+        self.assertIsNone(ds.term_check_grant(term_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                              require_origin=True, now=t1 + 2))
+
+        # Revoking the bound trusted device also invalidates and prunes a persisted grant.
+        term_rev_jar, t_rev = unlock_trusted('revoke-me', t1 + 30)
+        dh.restart()
+        self.assertIsNotNone(ds.term_check_grant(term_rev_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                                 require_origin=True, now=t_rev + 1))
+        self.assertIsNone(dh.quiet(ds.cli_action, 'revoke', 'max', None, dh.device_id('revoke-me')))
+        self.assertIsNone(ds.term_check_grant(term_rev_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
+                                              require_origin=True, now=t_rev + 2))
+        self.assertEqual(ds.TERM_GRANTS, {})
+        self.assertEqual(json.loads(dh.read(ds.TERM_GRANTS_FILE)), {'grants': {}})
+
+        # Symlinked or malformed dashboard-term-grants.json fails closed to {}.
+        gpath = ds.TERM_GRANTS_FILE
+        target = os.path.join(dh.T, 'fake-grants.json')
+        dh.write(target, json.dumps({'grants': {ds.sha('x'): {
+            'user': 'max', 'mode': 'admin-mfa', 'epoch': dh.store()['users']['max']['epoch'],
+            'mfaDigest': ds.term_mfa_digest(dh.store()['users']['max']), 'origin': REMOTE_ORIGIN,
+            'session': ds.sha('s'), 'sessionExp': t_rev + 3600, 'device': 'dev-x', 'created': t_rev,
+        }}}), mode=0o600)
+        os.unlink(gpath)
+        os.symlink(target, gpath)
+        ds.TERM_GRANTS_CACHE[0] = None
+        with ds.LOGIN:
+            ds._term_load_grants_locked()
+        self.assertEqual(ds.TERM_GRANTS, {})
+        os.unlink(gpath)
+        dh.write(gpath, '{"grants":{"bad":1}}', mode=0o600)
+        ds.TERM_GRANTS_CACHE[0] = None
+        with ds.LOGIN:
+            ds._term_load_grants_locked()
+        self.assertEqual(ds.TERM_GRANTS, {})
 
 
 if __name__ == '__main__':

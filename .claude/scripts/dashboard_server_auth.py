@@ -670,10 +670,7 @@ def end_session(jar):
     read or written."""
     s = globals()['SESSIONS'].pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None  # the base part's
     drop_tickets = globals()['_term_drop_tickets_for_grant']  # the term part's
-    if 'pp_term' in jar:
-        tk = sha(jar['pp_term'])
-        globals()['TERM_GRANTS'].pop(tk, None)  # the term part's
-        drop_tickets(tk)
+    globals()['_term_drop_grants_for_logout_locked'](jar)  # the term part's
     if 'pp_session' in jar:
         drop_tickets('sess:' + sha(jar['pp_session']))
     if 'pp_device' in jar:

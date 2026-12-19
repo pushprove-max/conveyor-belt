@@ -1746,14 +1746,18 @@ dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 - `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
   re-enable it from the command line or via `POST /api/terms/policy`.
 - `local` reuses normal Board auth on this machine and for authenticated Board admins remotely, with no separate
-  terminal password or forced authenticator prompt. Non-admin members receive `403` with
-  `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal` shows that
-  notice. Same-origin and `Host` checks accept an IP literal, `localhost`, `*.local`, `*.ts.net`, `*.lan`,
+  terminal password or forced authenticator prompt. Explicit `local` mode stays enabled when the owner changes their
+  password or authenticator settings (a password change still ends old Board sessions). Non-admin members receive
+  `403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
+  shows that notice. Same-origin and `Host` checks accept an IP literal, `localhost`, `*.local`, `*.ts.net`, `*.lan`,
   `*.home.arpa`, or `*.internal` on the Board server's port, or the active enrolled HTTPS `--origin` (even on another
   port, such as port 443). Unknown cross-origin `Origin` headers and other hostnames return `403`. An explicit
   `--origin` stays enforced if set.
 - `admin-mfa` is opt-in and requires a signed-in session for the enrolled admin, a fresh authenticator code and an exact
-  match on the enrolled HTTPS `--origin` (including port 443 behind a proxy).
+  match on the enrolled HTTPS `--origin` (including port 443 behind a proxy). Repeated wrong terminal MFA codes trigger
+  only an in-memory per-user cooldown capped at 60 seconds and do not trigger the 15-minute Board login lockout. Active
+  grants are stored in `dashboard-term-grants.json` (`0600`) beside the Board's login store so trusted-device sessions
+  keep their grant across Board restarts.
 
 Admins can also update the policy over HTTPS with `POST /api/terms/policy` (`Content-Type: application/json`, from an
 allowed origin and `Host` on the server's port or the active enrolled HTTPS `--origin`):

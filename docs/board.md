@@ -96,11 +96,12 @@ HTTPS origin and `Host` checks for the Board and `/terminal` accept an IP litera
 another port, such as port 443 behind a proxy). Unknown cross-origin `Origin` headers and other hostnames return `403`.
 
 In `admin-mfa` mode, select **Unlock** to open the **Unlock terminals** modal. Sign in as the enrolled admin and enter
-an authenticator code on the enrolled HTTPS origin. If your Board session ended on a trusted device, open
-`/login?next=/terminal` to start a new session without revoking that device, even if you leave **Trust this device**
-unchecked. The unlock grant (`pp_term`) stays active for that Board session. **Log out** clears your session, trusted
-device and `pp_term` cookies. Select **Lock** to revoke the grant and close this window's tabs right away. Other windows
-using the same `pp_term` cookie disconnect on their next recheck (up to 5 seconds later).
+an authenticator code on the enrolled HTTPS origin. Repeated wrong codes trigger only a per-user cooldown capped at 60
+seconds and do not lock out Board sign-in. If your Board session ended on a trusted device, open `/login?next=/terminal`
+to start a new session without revoking that device, even if you leave **Trust this device** unchecked. The unlock
+grant (`pp_term`) stays active for that Board session and survives a Board restart on a trusted device. **Log out**
+clears your session, trusted device and `pp_term` cookies. Select **Lock** to revoke the grant and close this window's
+tabs right away. Other windows using the same `pp_term` cookie disconnect on their next recheck (up to 5 seconds later).
 
 Each WebSocket connection uses a 15-second single-use ticket.
 
