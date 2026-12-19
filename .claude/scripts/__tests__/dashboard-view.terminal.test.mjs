@@ -1986,14 +1986,13 @@ test('error state from ticket failure and WS error shows persisted message and R
     await settle();
     assert.equal(sockets.length, 1);
     sockets[0].dispatchEvent(new Event('error'));
-    sockets[0].close(1006, 'connection failed');
     await settle();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
     assert.equal(doc.getElementById('banner-disc').hidden, false);
     assert.match(doc.getElementById('banner-disc-text').textContent, /WebSocket connection failed/i);
 
-    // Retry after error + close(1006) keeps the Error banner and opens a new socket.
+    // Retry after WS error (with entry.ws still non-null) closes the failed socket and opens a new one.
     doc.getElementById('btn-reconnect').click();
     await settle();
     await settle();
@@ -3235,6 +3234,125 @@ test('reconcileClosedSession falls back to Disconnected banner when /api/terms o
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
     assert.equal(doc.getElementById('banner-disc').hidden, false);
     assert.equal(doc.getElementById('btn-reconnect').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3779): real browsers fire WebSocket error right before close(1006), leaving entry.status === 'error'
+// so close skipped reconcileClosedSession and scheduleReconnect permanently.
+test('WS error followed by close(1006) reconciles /api/terms and schedules backoff reconnect', async () => {
+  const sessions = [{ id: 's-e1006', kind: 'shell-local', repo: 'api', label: 'drop shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  let termsCalls = 0;
+  let ticketCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketCalls += 1;
+        return jsonResp({ ticket: `tok-e1006-${ticketCalls}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-e1006"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termsBefore = termsCalls;
+    const timersBefore = timers.length;
+
+    sockets[0].dispatchEvent(new Event('error'));
+    sockets[0].close(1006, 'connection failed');
+    await settle();
+    await settle();
+
+    assert.equal(termsCalls, termsBefore + 1, 'close(1006) after error must reconcile via /api/terms');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    const activeTimers = timers.slice(timersBefore).filter((t) => !t.cleared);
+    assert.equal(activeTimers.length, 1, 'close(1006) after error must schedule a reconnect timer');
+    assert.equal(activeTimers[0].ms, 1000);
+
+    activeTimers[0].fn();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3779): relaxing error guard for close(1006) must not turn non-1006 closes after error
+// (such as protocol error 1002) into silent reconnect loops.
+test('WS error followed by non-1006 close keeps Error banner without reconnecting', async () => {
+  const sessions = [{ id: 's-e1002', kind: 'shell-local', repo: 'api', label: 'proto shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  let termsCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-e1002' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-e1002"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termsBefore = termsCalls;
+    const timersBefore = timers.length;
+
+    sockets[0].dispatchEvent(new Event('error'));
+    sockets[0].close(1002, 'protocol error');
+    await settle();
+    await settle();
+
+    assert.equal(termsCalls, termsBefore, 'non-1006 close after error must not reconcile /api/terms');
+    assert.equal(timers.slice(timersBefore).filter((t) => !t.cleared).length, 0, 'non-1006 close after error must not schedule reconnect');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /WebSocket connection failed/i);
   } finally {
     page.close();
   }

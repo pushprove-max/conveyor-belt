@@ -465,7 +465,7 @@
         renderChrome();
         return;
       }
-      if (entry.status !== 'error') {
+      if (entry.status !== 'error' || (ev && ev.code === 1006)) {
         entry.errorMessage = '';
         entry.status = state.unlocked ? 'connecting' : 'disconnected';
       }
