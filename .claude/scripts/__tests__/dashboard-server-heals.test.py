@@ -393,11 +393,11 @@ class BoardServer(unittest.TestCase):
         self.assertEqual((work.status, work.headers.get_all('Cache-Control'), work.headers.get('Vary')),
                          (200, ['no-store'], 'Accept-Encoding'), f'GET /work answered {work!r}')
 
-        for path, jar, want in (('/open.json', self.jar, 200), ('/me', self.jar, 200), ('/', None, 302)):
+        for path, jar, want, cc in (('/open.json', self.jar, 200, 'no-cache'), ('/me', self.jar, 200, 'no-store'), ('/', None, 302, 'no-cache')):
             with self.subTest(path=path):
                 r = dh.get(path, jar)
                 self.assertEqual((r.status, r.headers.get_all('Cache-Control'), r.headers.get('Vary')),
-                                 (want, ['no-cache'], 'Accept-Encoding'), f'GET {path} answered {r!r}')
+                                 (want, [cc], 'Accept-Encoding'), f'GET {path} answered {r!r}')
 
         # Persistent HTTP/1.1 connection: an explicit Cache-Control on one reply must not suppress no-cache on the next.
         dh.write(os.path.join(dh.OUT, 'keep.txt'), 'ok')
