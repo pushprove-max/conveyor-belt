@@ -87,6 +87,12 @@ function makeEnv({ visibility = 'visible', memBytes = 19 * 64 * 1024, proposedDi
       this.renderer = {
         hoveredHyperlinkId: 0,
         setHoveredHyperlinkId(id) { this.hoveredHyperlinkId = id; },
+        theme: this.opts && this.opts.theme ? { ...this.opts.theme } : {},
+        renderedBg: [],
+        renderedText: [],
+        setTheme(t) { this.theme = { ...t }; },
+        renderCellBackground(cell, col, row) { this.renderedBg.push({ cell: plain(cell), col, row }); },
+        renderCellText(cell, col, row) { this.renderedText.push({ cell: plain(cell), col, row }); },
       };
       this.linkDetector = {
         providers: [new OSC8LinkProvider(this), new UrlRegexProvider(this)],
@@ -705,6 +711,75 @@ test('mount forwards theme/fontSize while enforcing scrollback; setTheme redraws
     adapter.dispose();
     assert.equal(adapter.setTheme(dark), false);
     assert.equal(adapter.setFontSize(12), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3744 E1): removing installThemeRemap or breaking remapCell leaves Ghostty's
+// baked default cell fg/bg un-remapped on theme switch, making terminal text unreadable on light mode.
+test('theme remap rewrites default cell fg/bg on dark-to-light switch and leaves explicit colors untouched', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const dark = { background: '#0b0e14', foreground: '#e6ebf4' };
+    const light = { background: '#fbfcfe', foreground: '#171c26' };
+    await adapter.mount(env.host, { terminalOptions: { theme: dark } });
+    const term = env.terms[0];
+    const defaultCell = { fg_r: 230, fg_g: 235, fg_b: 244, bg_r: 11, bg_g: 14, bg_b: 20 };
+    const explicitCell = { fg_r: 255, fg_g: 85, fg_b: 85, bg_r: 17, bg_g: 34, bg_b: 51 };
+    const cells = [defaultCell, explicitCell];
+    term.renderer.render = () => {
+      term.renderer.renderedBg.length = 0;
+      term.renderer.renderedText.length = 0;
+      for (let col = 0; col < cells.length; col++) term.renderer.renderCellBackground(cells[col], col, 0);
+      for (let col = 0; col < cells.length; col++) term.renderer.renderCellText(cells[col], col, 0);
+    };
+
+    assert.equal(adapter.setTheme(light), true);
+    const expectedLight = [
+      { cell: { fg_r: 23, fg_g: 28, fg_b: 38, bg_r: 251, bg_g: 252, bg_b: 254 }, col: 0, row: 0 },
+      { cell: explicitCell, col: 1, row: 0 },
+    ];
+    assert.deepEqual(term.renderer.renderedBg, expectedLight);
+    assert.deepEqual(term.renderer.renderedText, expectedLight);
+    assert.deepEqual(defaultCell, { fg_r: 230, fg_g: 235, fg_b: 244, bg_r: 11, bg_g: 14, bg_b: 20 }, 'source cell must not be mutated');
+
+    // Short hex and rgb() formats must remap identically to 6-digit hex.
+    assert.equal(adapter.setTheme({ background: '#fff', foreground: 'rgb(1, 2, 3)' }), true);
+    assert.deepEqual(term.renderer.renderedText[0].cell, { fg_r: 1, fg_g: 2, fg_b: 3, bg_r: 255, bg_g: 255, bg_b: 255 });
+
+    // Switching back to the mount theme restores the original baked colors.
+    assert.equal(adapter.setTheme(dark), true);
+    assert.deepEqual(term.renderer.renderedBg[0].cell, defaultCell);
+    assert.deepEqual(term.renderer.renderedText[0].cell, defaultCell);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3744 E1): when mount theme omits background or sets foreground #000000,
+// ghostty-vt.wasm bakes 204,204,204 / 0,0,0 into cells; failing to fall back leaves them un-remapped.
+test('theme remap uses WASM default fg/bg when mount theme omits background or sets #000000 foreground', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { terminalOptions: { theme: { foreground: '#000000' } } });
+    const term = env.terms[0];
+    const wasmDefaultCell = { fg_r: 204, fg_g: 204, fg_b: 204, bg_r: 0, bg_g: 0, bg_b: 0 };
+    term.renderer.render = () => {
+      term.renderer.renderedBg.length = 0;
+      term.renderer.renderedText.length = 0;
+      term.renderer.renderCellBackground(wasmDefaultCell, 0, 2);
+      term.renderer.renderCellText(wasmDefaultCell, 0, 2);
+    };
+
+    assert.equal(adapter.setTheme({ background: '#fbfcfe', foreground: '#171c26' }), true);
+    const expected = [{ cell: { fg_r: 23, fg_g: 28, fg_b: 38, bg_r: 251, bg_g: 252, bg_b: 254 }, col: 0, row: 2 }];
+    assert.deepEqual(term.renderer.renderedBg, expected);
+    assert.deepEqual(term.renderer.renderedText, expected);
+    adapter.dispose();
   } finally {
     env.cleanup();
   }
