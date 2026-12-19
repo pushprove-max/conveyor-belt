@@ -367,3 +367,78 @@ t_healsfixprune() {
   [ "$(git -C "$R" for-each-ref --format='%(refname:short)' refs/heads/heals-fix/ | tr '\n' ' ')" = 'heals-fix/000000000002/judge heals-fix/000000000003/judge heals-fix/hand/judge ' ] \
     || fail "the fourth run's start did not remove the oldest run's branches alone: $(git -C "$R" for-each-ref refs/heads/heals-fix/) $(hfc_why)"
 }
+
+# Bug it catches: healsfixfile() and healsfixsecond() created detached worktrees without calling deps "$wt" (and
+# commands/heals.sh did not load lib/push.sh), so treecheck() failed without linkFromMain/worktree.setup deps and
+# reverted every fix.
+t_healsfixdeps() {
+  local sha
+  hfc_setup
+  printf '%s\n' 'node_modules' '.venv' > "$R/.gitignore" && git -C "$R" add .gitignore && git -C "$R" commit -qm 'ignore deps' \
+    && mkdir -p "$R/node_modules" && : > "$R/node_modules/ok" || fail "main deps could not be set up"
+  tune '.linkFromMain = ["node_modules"] | .worktree.setup = "mkdir -p .venv && : > .venv/ready" | .test.checkCommand = "test -f node_modules/ok && test -f .venv/ready"'
+  sha=$(git -C "$R" rev-parse main)
+  # shellcheck disable=SC2016 # expanded where the stub runs it
+  printf '%s\n' 'b=$(cat "$STUB/brief")' \
+    'case $b in *"claims to fix it"*) a="h-a correct: the comment says what the line does" ;;' \
+    '  *) printf "%s\n" "#!/usr/bin/env bash" "# prints two" "echo \$((1 + 1))" > src/a.sh; a="h-a FIXED: the comment says prints two" ;; esac' \
+    'jq -cn --arg a "$a" '\''{type: "result", is_error: false, result: $a, usage: {input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100}}'\''' \
+    'exit 0' > "$STUB/build"
+  # loop: exercises the real commands/heals.sh entrypoint so a missing lib/push.sh source is caught too
+  hfc_run
+  jq -e '.proof.pass == true and .judge.grade == "correct" and .result == "fixed"' "$ST"/healsfix-*.jsonl > /dev/null \
+    || fail "healsfixfile did not install worktree deps before treecheck: $(hfc_why)"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" && { declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh"; } && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    w=$T/$CASE/w2 sha='"$sha"' HEALSFIXLIMIT=60 HEALSCHECKAGAIN=0; exec {HFLOCK}> /dev/null; mkdir -p "$w/j"
+    echo src/a.sh > "$w/files"
+    jq -cn "{id: \"h-a\", file: \"src/a.sh\", finding: \"src/a.sh:2: wrong\"}" > "$w/entries"
+    declare -gA HFSTEP=([second]="{\"agent\":\"claude\",\"model\":\"claude-haiku-5-5\",\"effort\":\"low\"}")
+    (healsfixsecond 0)
+    jq -e ".pass == true" "$w/j/second.h-a.r" > /dev/null && cat "$w/j/second.h-a.r" || { cat "$w/j/second.h-a.r" "$w/j/second.h-a.err" 2>&1; exit 1; }'
+  [ "$RC" = 0 ] || fail "healsfixsecond without an existing worktree did not install deps before treecheck: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: healsrun() passed Claude's --restricted flag to write sessions, blocking writes to settings, git and
+# tool-config files in headless claude -p; read-only sessions must still get --restricted.
+t_healsrestrict() {
+  local ro wr
+  hfc_setup
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9
+    export CONVEYOR_CLAUDEDYN=0 CONVEYOR_CLAUDESCHEMA=0 CONVEYOR_CLAUDEAPPEND=0 CONVEYOR_CLAUDEHEADLESS=11111
+    claudedyn
+    s="{\"agent\":\"claude\",\"model\":\"claude-haiku-5-5\",\"effort\":\"low\"}"
+    : > "$T/$CASE/ro.ask"; : > "$T/$CASE/wr.ask"
+    (healsrun "$s" "$R" "$T/$CASE/ro" 60 0)
+    (healsrun "$s" "$R" "$T/$CASE/wr" 60 0 write)'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] || fail "healsrun did not run both Claude sessions: $(cat "$T/$CASE/run.out" "$STUB/sessions" 2>&1)"
+  ro=$(sed -n 1p "$STUB/sessions") wr=$(sed -n 2p "$STUB/sessions")
+  grep -q -- '--restricted' <<<"$ro" || fail "read-only healsrun dropped --restricted: $ro"
+  grep -q -- '--permission-mode acceptEdits' <<<"$wr" && ! grep -q -- '--restricted' <<<"$wr" \
+    || fail "write healsrun kept --restricted or lost acceptEdits: $wr"
+}
+
+# Bug it catches: when deps() failed in healsfixfile() or healsfixsecond(), the failure went only to HEALSFIXLOG and
+# healsfixresult() blamed a stop ("the run was stopped before the second model took it").
+t_healsfixdepsfail() {
+  local sha
+  hfc_setup
+  tune '.worktree.setup = "echo network down >&2; exit 7"'
+  sha=$(git -C "$R" rev-parse main)
+  # loop: verifies the full heals fix run writes the deps failure reason to both the run file and selfheals.jsonl
+  hfc_run
+  jq -e '.result == "open" and .second == null and (.why | contains("worktree.setup") and contains("network down") and (contains("run was stopped") | not))' "$ST"/healsfix-*.jsonl > /dev/null \
+    || fail "heals fix recorded the wrong reason when deps failed: $(hfc_why)"
+  jq -e '.fix.result == "open" and (.fix.why | contains("worktree.setup") and contains("network down"))' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "selfheals.jsonl did not record the deps failure reason: $(cat "$ST/selfheals.jsonl")"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" && { declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh"; } && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    w=$T/$CASE/w2 sha='"$sha"' HEALSFIXLIMIT=60 HEALSCHECKAGAIN=0; exec {HFLOCK}> /dev/null; mkdir -p "$w/j"
+    echo src/a.sh > "$w/files"; : > "$w/judgeok"; HFREC="{\"landing\":[]}"
+    jq -cn "{id: \"h-a\", file: \"src/a.sh\", finding: \"src/a.sh:2: wrong\"}" > "$w/entries"
+    (healsfixsecond 0) && exit 2
+    healsfixresult && jq -e ".result == \"open\" and .second == null and (.why | contains(\"worktree.setup\") and contains(\"network down\") and (contains(\"run was stopped\") | not))" "$w/result" > /dev/null \
+      && cat "$w/result" || { cat "$w/j/deps.0.r" "$w/result" 2>&1; exit 1; }'
+  [ "$RC" = 0 ] || fail "healsfixsecond did not record the deps failure reason for healsfixresult: $(cat "$T/$CASE/run.out")"
+}

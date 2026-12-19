@@ -240,14 +240,25 @@ healsfixsize() { # <worktree> <file>
     [[ $old =~ ^[0-9]+$ ]] && [ "$old" -gt "$lim" ] && [ "$n" -le "$old" ] || { echo "$out"; return 1; }
   done <<<"$e"
 }
+# Logs a deps() failure on file <k> (<file>) and records {file, why} in <w>/j/deps.<k>.r so healsfixresult() gives that
+# reason instead of saying the run was stopped.
+healsfixdepsfail() { # <k> <file> <wt> <output>
+  local d=${4:0:500}
+  d=${d//$'\r'/} d=${d//$'\n'/ }
+  d=${d%"${d##*[![:space:]]}"}
+  echo "healsfix: worktree $3 deps failed: $4" >&2
+  jq -cn --arg f "$2" --arg why "the worktree's dependencies failed${d:+: $d}" '{file: $f, why: $why}' > "$w/j/deps.$1.r"
+}
 # Steps 1 and 2 of file <k>, a job of healsfixpool(): its worktree, its fixer sessions one after the other (verdicts in
 # fixer.<k>.v), then step 2 of its change (checks.<k>.r: {file, pass, why}), a fail put back.
 healsfixfile() { # <k>
   local k=$1 f wt b n g o why p=false
   trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
   f=$(sed -n "$((k + 1))p" "$w/files") wt=$w/wt.$k b=$w/j/k$k
-  git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1 && git -C "$MAIN" show "$sha:$f" > "$b.orig" \
-    && jq -c --arg f "$f" 'select(.file == $f)' "$w/entries" > "$b.in" || { jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries" > "$w/j/fixer.$k.done"; exit 1; }
+  { git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1 \
+    && { o=$(deps "$wt" 2>&1) || { healsfixdepsfail "$k" "$f" "$wt" "$o"; false; }; } \
+    && git -C "$MAIN" show "$sha:$f" > "$b.orig" && jq -c --arg f "$f" 'select(.file == $f)' "$w/entries" > "$b.in"; } \
+    || { git -C "$MAIN" worktree remove --force "$wt" 2>/dev/null; jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries" > "$w/j/fixer.$k.done"; exit 1; }
   n=$(($(wc -l < "$b.in")))
   for ((g = 0; g * HEALSFIXGROUP < n; g++)); do
     o=$b.f$g
@@ -312,7 +323,9 @@ healsfixsecond() { # <k>
   local k=$1 f wt i o v p c why
   trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
   f=$(sed -n "$((k + 1))p" "$w/files") wt=$w/wt.$k
-  { [ -d "$wt" ] || git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1; } && healsfixreset "$wt" || exit 1
+  { [ -d "$wt" ] || { git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1 \
+    && { why=$(deps "$wt" 2>&1) || { healsfixdepsfail "$k" "$f" "$wt" "$why"; false; }; }; }; } && healsfixreset "$wt" \
+    || { git -C "$MAIN" worktree remove --force "$wt" 2>/dev/null; exit 1; }
   for i in $(jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries"); do
     o=$w/j/second.$i p=false c=false why=''
     jq -c --arg i "$i" 'select(.id == $i)' "$w/entries" > "$o.in" && cp "$wt/$f" "$o.before" && healsfixprompt second "$f" "$o.in" > "$o.ask" \
@@ -409,18 +422,19 @@ healsfixresult() {
   done < "$w/files" | jq -cs from_entries > "$w/diffs" || return 1
   jq -cn --slurpfile e "$w/entries" --slurpfile v1 <(cat "$w"/j/fixer.*.v 2>/dev/null) --slurpfile c <(cat "$w"/j/checks.*.r 2>/dev/null) \
     --slurpfile g <(cat "$w"/j/judge.*.v 2>/dev/null) --slurpfile v2 <(cat "$w"/j/second.*.v 2>/dev/null) --slurpfile r2 <(cat "$w"/j/second.*.r 2>/dev/null) \
-    --slurpfile s <(cat "$w"/j/*.s 2>/dev/null) --rawfile ok "$w/judgeok" --slurpfile d "$w/diffs" --argjson x "$HFREC" '
+    --slurpfile dp <(cat "$w"/j/deps.*.r 2>/dev/null) --slurpfile s <(cat "$w"/j/*.s 2>/dev/null) --rawfile ok "$w/judgeok" --slurpfile d "$w/diffs" --argjson x "$HFREC" '
     def lines($t; $c): $t | split("\n") | map(select(startswith($c) and (startswith($c + $c + $c) | not)) | .[1:]);
     ($x.landing | map({key: .step, value: .}) | from_entries) as $L | ($ok | split("\n") | map(select(. != ""))) as $ok
     | $e[] | . as $n | .file as $f
     | def one($a): first($a[] | select(.id == $n.id)) // null; def usd($st): first(($s[] | select(.step == $st and (.ids | index($n.id))) | .usd), null);
-      one($v1) as $a | one($g) as $j | one($v2) as $b | one($r2) as $r | (first($c[] | select(.file == $f)) // null) as $k
+      one($v1) as $a | one($g) as $j | one($v2) as $b | one($r2) as $r | (first($c[] | select(.file == $f)) // null) as $k | (first($dp[] | select(.file == $f)) // null) as $dep
     | (if ($f | IN($ok[])) then "judge" elif $r.pass == true then "second" else null end) as $st | ($L[$st // ""] // null) as $l
     | (if $st != null and $l.landed == true then {result: "fixed", why: ((if $st == "judge" then "the judge graded the change correct" else "the second model fixed it, and its change passed the checks" end) + (if $l.nothing == true then "; main held this change already, so this run landed no commit" else "; landed in \($l.sha)" end))}
        elif $st != null then {result: "open", why: "the landing failed: \($l.reason // "it did not run")"}
        elif $b.v == "STALE" then {result: "stale", why: $b.why} elif $b.v == "NOTCOMMENT" then {result: "open", why: $b.why}
        elif $b.v == "FIXED" then {result: "open", why: ($r.why // "its change failed the checks")}
        elif $r != null then {result: "open", why: ("the second model gave no verdict" + (if $b != null and $b.v == null then ": \($b.why)" else "" end))}
+       elif $dep != null then {result: "open", why: $dep.why}
        else {result: "open", why: "the run was stopped before the second model took it"} end) as $r0
     | (first($x.landing[] | select(.landed != true)) // null) as $F
     | (if $F != null and ($r0.result | IN("fixed", "stale"))

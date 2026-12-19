@@ -869,7 +869,7 @@ cacheenv() {
 # slash command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(),
 # lib/review.sh), CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue
 # limits leave, usdstop() in lib/records.sh: builder(), lib/session.sh), and CLAUDE_RESTRICT holds --restricted when it
-# takes that one (claudebare(), reviewtools(), planexec(), healsrun(), and non-debug tasess()). Any one of the answers
+# takes that one (claudebare(), reviewtools(), planexec(), read-only healsrun(), and non-debug tasess()). Any one of the answers
 # not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
