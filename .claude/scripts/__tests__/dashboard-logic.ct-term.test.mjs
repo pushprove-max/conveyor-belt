@@ -76,6 +76,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.addons = [];
       this.bareFocusCalls = 0;
       this.selectionActive = false;
+      this.selectedText = '';
       this.selections = [];
       this.customKeyHandler = null;
       this.buffer = { active: { viewportY: 0 } };
@@ -142,6 +143,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.customKeyHandler = fn;
     }
     hasSelection() { return this.selectionActive; }
+    getSelection() { return this.selectedText; }
     select(col, row, length) { this.selections.push({ col, row, length }); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
@@ -405,6 +407,29 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
     assert.equal(term.dataSubDisposed, true);
     assert.equal(term.titleSubDisposed, true);
     assert.ok(term.csiHandlers.every((h) => h.disposed), 'all CSI handlers must dispose');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3779 D4): mobile Copy had no adapter.getSelection() hook or returned stale/non-string
+// values before mount or after dispose().
+test('adapter.getSelection returns selected text when mounted and empty string otherwise', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    assert.equal(adapter.getSelection(), '');
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    assert.equal(adapter.getSelection(), '');
+    term.selectedText = 'copied output\nline 2';
+    assert.equal(adapter.getSelection(), 'copied output\nline 2');
+    term.selectedText = null;
+    assert.equal(adapter.getSelection(), '');
+    term.selectedText = 'after null';
+    assert.equal(adapter.getSelection(), 'after null');
+    adapter.dispose();
+    assert.equal(adapter.getSelection(), '');
   } finally {
     env.cleanup();
   }

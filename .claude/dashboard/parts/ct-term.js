@@ -780,6 +780,12 @@
     return true;
   }
 
+  function getSelectionAdapter(state) {
+    if (state.disposed || !state.term || typeof state.term.getSelection !== 'function') return '';
+    const text = state.term.getSelection();
+    return typeof text === 'string' ? text : '';
+  }
+
   function focusAdapter(state) {
     if (state.disposed || !state.term) return;
     const target = state.term.textarea || state.term.element || state.container;
@@ -879,6 +885,7 @@
       setFontSize: (size) => setFontSizeAdapter(state, size),
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
+      getSelection: () => getSelectionAdapter(state),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       pause: () => { state.manualPaused = true; syncPause(state); },

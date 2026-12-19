@@ -148,13 +148,14 @@ local and remote sessions, the rail header shows each label separated by a comma
   not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
-- On touch screens, press and hold on the terminal to start a text selection, then drag to extend it.
+- On touch screens, press and hold on the terminal to start a text selection, drag to extend it, and tap **Copy** in the
+  touch bar to copy it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
-  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
+  **Esc**, **Ctrl**, **Tab**, arrow keys, **Copy** and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
   a second row. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`

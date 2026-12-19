@@ -49,6 +49,8 @@ export function makeFakeTermAdapter(adapters) {
         fontCalls: [],
         writes: [],
         pasteCalls: [],
+        selectedText: '',
+        getSelectionCalls: 0,
         bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
@@ -89,6 +91,7 @@ export function makeFakeTermAdapter(adapters) {
           rec.emitInput(rec.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
           return true;
         },
+        getSelection() { rec.getSelectionCalls += 1; return rec.selectedText; },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };

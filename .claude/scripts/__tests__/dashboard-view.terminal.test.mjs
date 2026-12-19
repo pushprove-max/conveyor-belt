@@ -3734,3 +3734,103 @@ test('404 on End session removes inactive and unopened ghost sessions from tabs 
     page.close();
   }
 });
+
+// Bug it catches (#3779 D4): mobile touch selection had no Copy action in #touch-bar, or Copy sent PTY input,
+// wrote empty selections, failed to report denied clipboard writes, or clobbered notices after tab switch.
+test('mobile touch bar Copy copies selected terminal text with feedback and handles empty, denied, and stale writes', async () => {
+  const sessions = [
+    { id: 's-m1', kind: 'shell-local', repo: 'api', label: 'phone-1' },
+    { id: 's-m2', kind: 'shell-local', repo: 'web', label: 'phone-2' },
+  ];
+  const writes = [];
+  let writeMode = 'ok';
+  let resolveWrite = null;
+  const clipboard = {
+    writeText(text) {
+      writes.push(text);
+      if (writeMode === 'reject') return Promise.reject(new Error('denied'));
+      if (writeMode === 'pending') {
+        return new Promise((resolve) => { resolveWrite = resolve; });
+      }
+      return Promise.resolve();
+    },
+  };
+  const page = await bootTerminalPage({
+    width: 390,
+    clipboard,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    const copyBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Copy"]');
+    const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
+    const notice = doc.getElementById('term-notice');
+    assert.ok(copyBtn, 'expected Copy button in #touch-bar');
+    assert.equal(copyBtn.disabled, true);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-m1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(copyBtn.disabled, false);
+
+    // Tapping Copy with empty selection shows guidance and skips clipboard write.
+    copyBtn.click();
+    await settle();
+    assert.deepEqual(writes, []);
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'No text selected. Press and hold on the terminal to select text.');
+
+    // Tapping Copy with selected text copies it, shows feedback, disarms Ctrl, and sends no PTY input.
+    const sentBefore = sockets[0].sent.length;
+    ctrlBtn.click();
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
+    adapters[0].selectedText = 'hello from touch';
+    copyBtn.click();
+    await settle();
+    assert.deepEqual(writes, ['hello from touch']);
+    assert.equal(notice.textContent, 'Copied selected text.');
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(sockets[0].sent.length, sentBefore);
+
+    // Rejected clipboard write shows error notice.
+    writeMode = 'reject';
+    adapters[0].selectedText = 'denied text';
+    copyBtn.click();
+    await settle();
+    assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
+
+    // Stale async clipboard completion after switching tabs does not overwrite the new tab's notice.
+    writeMode = 'pending';
+    adapters[0].selectedText = 'stale text';
+    copyBtn.click();
+    await settle();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-m2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    notice.textContent = 'current tab notice';
+    resolveWrite();
+    await settle();
+    assert.equal(notice.textContent, 'current tab notice');
+
+    // Missing clipboard API shows unavailable notice without throwing.
+    Object.defineProperty(page.w.navigator, 'clipboard', { configurable: true, value: undefined });
+    adapters[1].selectedText = 'no api text';
+    copyBtn.click();
+    await settle();
+    assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
+  } finally {
+    page.close();
+  }
+});

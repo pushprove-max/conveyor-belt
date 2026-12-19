@@ -36,6 +36,7 @@
     Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
     Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
     Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
+    Object.freeze({ id: 'Copy', label: 'Copy', bytes: null }),
     Object.freeze({ id: 'Paste', label: 'Paste', bytes: null }),
   ]);
   const TOUCH_KEY_MAP = Object.freeze(
@@ -525,6 +526,36 @@
     entry.adapter.paste(info.text);
   }
 
+  async function writeClipboardText(text) {
+    const clip = window.navigator && window.navigator.clipboard;
+    if (!clip || typeof clip.writeText !== 'function') return false;
+    try {
+      await clip.writeText(text);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  async function handleTouchCopy(ctx) {
+    const { state, actions } = ctx;
+    const entry = activeEntryOf(state);
+    if (isInputBlocked(ctx) || !isEntryConnected(entry) || !entry.adapter) return;
+    const targetId = entry.id;
+    const text = entry.adapter.getSelection();
+    if (!text) {
+      actions.showNotice('No text selected. Press and hold on the terminal to select text.');
+      return;
+    }
+    const copied = await writeClipboardText(text);
+    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
+    if (!copied) {
+      actions.showNotice('Clipboard write is unavailable. Allow clipboard access and try again.', null, true);
+      return;
+    }
+    actions.showNotice('Copied selected text.');
+  }
+
   async function handleTouchPaste(ctx) {
     const { state, actions } = ctx;
     const entry = activeEntryOf(state);
@@ -564,6 +595,10 @@
       return;
     }
     setCtrlArmed(ctx, false);
+    if (id === 'Copy') {
+      handleTouchCopy(ctx);
+      return;
+    }
     if (id === 'Paste') {
       handleTouchPaste(ctx);
       return;
@@ -739,14 +774,7 @@
     const session = activeSessionOf(state);
     const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
     if (!cmd) return;
-    const clip = window.navigator && window.navigator.clipboard;
-    if (!clip || typeof clip.writeText !== 'function') {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
-      return;
-    }
-    try {
-      await clip.writeText(cmd);
-    } catch {
+    if (!(await writeClipboardText(cmd))) {
       actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
