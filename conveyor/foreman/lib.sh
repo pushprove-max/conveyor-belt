@@ -134,12 +134,26 @@ mine() {
     | .[] | "\(.repo)\t\(.main)"' <<<"$h" 2>/dev/null \
     || { echo "the Foreman's records in $HOSTF are not understood (foreman.groups must name each project once at most)" >&2; return 1; }
 }
+host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
+  jq -er '.ssh | select(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))' "$HOSTF" 2>/dev/null || :
+}
 FD=${CONVEYOR_FOREMAN_DIR:-}
 if [ -z "$FD" ]; then
-  # The folder of the first project mine names (this checkout's own, but for a group); this checkout's when mine
-  # cannot be read, where no claim is made (pylib/foreman/common_claim.py claim_), or when that project's main is not on this machine (a record
-  # matched by its repository, its belt on another host): the Foreman's folder is always on the machine it runs on.
-  FM=$(mine 2>/dev/null) && FM=${FM%%$'\n'*} && FM=${FM#*$'\t'} && [ -d "$FM" ] || FM=$CONVEYOR_MAIN
+  # The folder of the first project mine names (this checkout's own, but for a group): with ssh set, a record main
+  # without .git resolves to its local checkout via common.local_checkout (which caches disambiguated remote slugs so
+  # hooks do not call SSH repeatedly); otherwise its main when that folder exists here. Falls back to this checkout when mine cannot be read (no claim is made: pylib/foreman/common_claim.py claim_)
+  # or no local checkout folder is found: the Foreman's folder is always on the machine it runs on.
+  FM_LINE=$(mine 2>/dev/null) && FM_LINE=${FM_LINE%%$'\n'*} && FM_REPO=${FM_LINE%%$'\t'*} && FM=${FM_LINE#*$'\t'} || { FM_REPO=; FM=; }
+  if [ -n "$FM" ] && [ -n "$(host_ssh)" ] && [ ! -e "$FM/.git" ]; then
+    FM=$(python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import common
+common.CONVEYOR_MAIN, common.HOSTF = sys.argv[2], sys.argv[3]
+print(common.local_checkout(sys.argv[4], sys.argv[5]) or "")
+' "$FHERE/.." "$CONVEYOR_MAIN" "$HOSTF" "$FM_REPO" "$FM" 2>/dev/null) || FM=
+  fi
+  [ -n "$FM" ] && [ -d "$FM" ] || FM=$CONVEYOR_MAIN
   FD=$(CONVEYOR_MAIN=$FM bash "$ENGINE" state-dir)/foreman || exit 1
 fi
 # The Foreman is marked by session, one per project (or group): its folder FD holds session, "<session id> <time
@@ -303,9 +317,6 @@ down_since() {
 # A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body>...`, is
 # refused so when any of its bodies has none. Each of those bodies is
 # then refused so when it has no `## Done when` section with a `- <text>` bullet (issueform, lib/issueform.sh).
-host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
-  jq -er '.ssh | select(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))' "$HOSTF" 2>/dev/null || :
-}
 benefit_line() { # <body> [<who>]: 0 when a line of it starts with `Benefit:` or `Guards:` and some text; else says so on stderr, after who ("issue <k>: ")
   grep -qE '^[[:space:]]*(Benefit|Guards):[[:space:]]*[^[:space:]]' <<<"$1" && return 0
   echo "foreman: not filed: ${2:-}"'the body has no line "Benefit: <the live case it fixes, or the gain as measured>" or "Guards: <the risk>". Add one and file it again.' >&2

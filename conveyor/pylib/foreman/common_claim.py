@@ -339,6 +339,53 @@ def _remark(sid):
     return True
 
 
+_ENGINE_COMMIT_SH = (
+    'v=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions; '
+    'case $e in "$v"/*/conveyor/conveyor.sh) c=${e%/conveyor/conveyor.sh}; c=${c##*/} ;; '
+    '*) c=$(git -C "${e%/conveyor.sh}" rev-parse -q --verify HEAD 2>/dev/null) ;; esac; '
+    '[ -f "$e" ] && [[ $c =~ ^[0-9a-f]{40}$ ]] && printf "%s\\n" "$c"'
+)
+
+
+def _engine_commit(engine_path):
+    """40-hex commit SHA for engine_path (from versions/<sha>/... or its git HEAD), or None."""
+    code_dir = os.path.dirname(os.path.realpath(engine_path))
+    root = os.path.dirname(code_dir)
+    versions = os.path.realpath(os.path.join(
+        common._env("XDG_DATA_HOME", common._home() + "/.local/share"), "conveyor", "versions"))
+    if os.path.dirname(root) == versions and re.fullmatch(r"[0-9a-f]{40}", os.path.basename(root)):
+        return os.path.basename(root)
+    head = common._out(["git", "-C", code_dir, "rev-parse", "-q", "--verify", "HEAD"])
+    return head if head and re.fullmatch(r"[0-9a-f]{40}", head) else None
+
+
+def _group_engines_error(records):
+    """None when every group record matches common.ENGINE (by commit SHA over SSH, or by inode or commit SHA locally);
+    else the user-facing refusal message."""
+    mismatch = "foreman: set every project in the group to the same Conveyor engine before you try again."
+    target = common.host_ssh()
+    own = _engine_commit(common.ENGINE)
+    if target:
+        if not own:
+            return "foreman: could not determine the local Conveyor engine commit before checking the group."
+        script = " && ".join(f"({common.engine_at(main)} && {_ENGINE_COMMIT_SH})" for _, main in records)
+        rc, out = common.askrun(script, limit=10, host=target)
+        if rc in (124, 137, 255):
+            return f"foreman: could not check group Conveyor engines on {target} (exit {rc})."
+        commits = out.splitlines()
+        if rc == 0 and len(commits) == len(records) and all(c == own for c in commits):
+            return None
+        return mismatch
+    probe = (
+        ' && [ -f "$e" ] && { if [ "$e" -ef "$1" ]; then true; '
+        f'else c=$({_ENGINE_COMMIT_SH}); [ -n "$2" ] && [ "$c" = "$2" ]; fi; }}'
+    )
+    for _, main in records:
+        if common._out(["bash", "-c", common.engine_at(main) + probe, "_", common.ENGINE, own or ""]) is None:
+            return mismatch
+    return None
+
+
 def claim_(sid, observed=None, terminal=False, *, waiter_locked=False):
     """The claim (under claim.lock): the mark moves to sid (empty: the role off); the session that held it goes on
     former, and its waiter is stopped now, so its watchers exit before the new Foreman's waiter starts: two Foremen
@@ -352,11 +399,10 @@ def claim_(sid, observed=None, terminal=False, *, waiter_locked=False):
     if records is None or common.terminal(sid) != terminal:
         return 1
     if terminal and len(records) > 1:
-        for _, main in records:
-            if common._out(["bash", "-c", common.engine_at(main) + ' && test "$e" -ef "$1"', "_", common.ENGINE]) is None:
-                print("foreman: set every project in the group to the same Conveyor engine before you try again.",
-                      file=sys.stderr)
-                return 1
+        err = _group_engines_error(records)
+        if err is not None:
+            print(err, file=sys.stderr)
+            return 1
     if not sid:
         try:
             Path(common.FD, "client.json").unlink(missing_ok=True)

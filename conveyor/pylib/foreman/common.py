@@ -119,9 +119,10 @@ def git_main():
 
 def init():
     """What sourcing lib.sh sets: CONVEYOR_MAIN (the launcher's, else this checkout's main, exported), HOSTF, FD (the
-    Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names, when its
-    main is a folder here, else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when the state folder is not
-    named."""
+    Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names; with
+    ssh set, resolved via common_local.local_checkout() so a record main without .git resolves to its local checkout,
+    otherwise its main when that folder exists here; else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when
+    the state folder is not named."""
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
     os.environ["CONVEYOR_MAIN"] = CONVEYOR_MAIN
@@ -129,7 +130,16 @@ def init():
     FD = _env("CONVEYOR_FOREMAN_DIR")
     if not FD:
         m = mine(quiet=True)
-        fm = m[0][1] if m and os.path.isdir(m[0][1]) else CONVEYOR_MAIN
+        if m:
+            if host_ssh():
+                from . import common_local
+                fm = common_local.local_checkout(m[0][0], m[0][1]) or CONVEYOR_MAIN
+            else:
+                fm = m[0][1]
+            if not os.path.isdir(fm):
+                fm = CONVEYOR_MAIN
+        else:
+            fm = CONVEYOR_MAIN
         st = _out(["bash", ENGINE, "state-dir"], env=dict(os.environ, CONVEYOR_MAIN=fm), err=None)
         if st is None:
             sys.exit(1)
@@ -956,8 +966,11 @@ _WAKE_EXPORTS = frozenset({"recheck", "renewnotes", "restuck", "retryable", "rrh
 
 
 def __getattr__(name):
-    """Re-export the wake helpers from common_wake.py without a circular import at module load time."""
+    """Re-export the wake and local-checkout helpers without circular imports at module load time."""
     if name in _WAKE_EXPORTS:
         from . import common_wake
         return getattr(common_wake, name)
+    if name == "local_checkout":
+        from . import common_local
+        return common_local.local_checkout
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
