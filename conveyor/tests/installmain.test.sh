@@ -173,3 +173,64 @@ EOF
     && grep -qF 'sudo apt install tmux' "$d/b3.out" \
     || fail "board() did not warn clearly when tmux is missing: $(cat "$d/b3.out")"
 }
+
+# Issue #3767 (D2). Bug caught: termservice_ensure() silently returned on malformed dashboard-term.json, skipped the
+# tmux -D probe before calling install, printed unquoted paths with spaces on install failure, and setup.sh called
+# termservice_ensure() a second time right after boardrenew() already called board() -> termservice_ensure().
+t_termserviceensure() {
+  local d=$T/$CASE/ts sdir="$T/$CASE/ts/sp scripts"
+  setup '[]'
+  mkdir -p "$sdir" "$d/rulings"
+  printf '#!/usr/bin/env bash\necho "unknown option -- D" >&2; exit 1\n' > "$d/tmux-nod"
+  printf '#!/usr/bin/env bash\ncase "$1" in probe) printf "tmux=%%s\\nno_start=yes\\nwindow_size_latest=yes\\ndefault_terminal=tmux-256color\\n" "${TS_TMUX_BIN}";; install) echo install >> "%s/inst"; exit "${TS_INST_RC:-0}";; esac\n' "$d" > "$sdir/dashboard_term_service.sh"
+  chmod +x "$d/tmux-nod" "$sdir/dashboard_term_service.sh"
+  # 1. Malformed policy warns without installing.
+  printf '{bad json\n' > "$d/rulings/dashboard-term.json"
+  R=$R CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json fx_in '
+    . "$HERE/lib/install.sh" || exit 9
+    termservice_ensure "'"$sdir"'" > "'"$d"'/bad.out" 2>&1 || exit 11
+    rm -f "'"$d"'/rulings/dashboard-term.json"
+    TS_TMUX_BIN="'"$d"'/tmux-nod" termservice_ensure "'"$sdir"'" > "'"$d"'/nod.out" 2>&1 || exit 12
+    [ ! -e "'"$d"'/inst" ] || exit 16
+    printf "#!/usr/bin/env bash\nexit 0\n" > "'"$d"'/tmux-ok" && chmod +x "'"$d"'/tmux-ok"
+    TS_TMUX_BIN="'"$d"'/tmux-ok" TS_INST_RC=1 termservice_ensure "'"$sdir"'" > "'"$d"'/fail.out" 2>&1 || exit 13
+    # Run real setup() and real boardrenew() to verify setup skips the second termservice_ensure() when board() ran it.
+    . "$HERE/lib/setup.sh" || exit 14
+    routeask() { return 0; }
+    autoupdate() { return 0; }
+    install() { return 0; }
+    heldstart() { return 0; }
+    serenasetup() { return 0; }
+    leanset() { return 0; }
+    hostadd() { return 0; }
+    servicerenew() { return 0; }
+    progresswire() { return 0; }
+    boardvenv_sync() { return 0; }
+    pinreads() { return 0; }
+    timinghint() { return 0; }
+    gitspeed() { return 0; }
+    termdoctor() { return 0; }
+    agentfiles() { return 0; }
+    lintother() { return 0; }
+    relanywhere() { return 1; }
+    board() { termservice_ensure "'"$sdir"'" || :; return 0; }
+    termservice_ensure() { calls=$((calls + 1)); return 0; }
+    calls=0
+    boardold() { [ "$calls" -eq 0 ] && printf "123\tdeadbeef\tfeedface\n"; }
+    setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s1.out" 2>&1 || exit 15
+    printf "%s\n" "$calls" > "'"$d"'/calls.txt"
+    calls=0
+    boardold() { return 1; }
+    setup --fast-lane no --research-lane no --spine no --matt-skills no --survey no --test-patterns no --file-command no --test-map no --test-progress no --lint-ready no --link no --pin > "'"$d"'/s2.out" 2>&1 || exit 16
+    printf "%s\n" "$calls" > "'"$d"'/calls2.txt"
+  '
+  [ "$RC" = 0 ] || fail "t_termserviceensure failed (exit $RC): $(cat "$d/run.out" "$d"/*.out 2>/dev/null)"
+  grep -qF 'warning: conveyor-term was not installed because terminal policy file' "$d/bad.out" \
+    || fail "termservice_ensure did not warn on malformed policy: $(cat "$d/bad.out")"
+  grep -qF 'tmux does not support -D' "$d/nod.out" \
+    || fail "termservice_ensure did not reject missing -D before installing: $(cat "$d/nod.out")"
+  grep -qF "run bash $T/$CASE/ts/sp\\ scripts/dashboard_term_service.sh install" "$d/fail.out" \
+    || fail "termservice_ensure did not quote path with spaces in install fix: $(cat "$d/fail.out")"
+  [ "$(cat "$d/calls.txt")" = 1 ] && [ "$(cat "$d/calls2.txt")" = 1 ] \
+    || fail "boardrenew/setup termservice_ensure call counts wrong: renewed=$(cat "$d/calls.txt") skipped=$(cat "$d/calls2.txt")"
+}

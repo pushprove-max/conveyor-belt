@@ -302,34 +302,6 @@ term_default_terminal() {
   fi
 }
 
-# term_probe_no_start [tmux_bin] -- verifies tmux supports -N (no auto-start) without spawning any server.
-term_probe_no_start() {
-  local bin=${1:-} out='' rc=0
-  [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
-  out=$(LC_ALL=C env -u TMUX "$bin" -N -S /dev/null/conveyor-term-probe list-sessions 2>&1) || rc=$?
-  if [ "$rc" -eq 0 ]; then return 0; fi
-  case $out in
-    *'error connecting to '*|*'no server running on '*)
-      case $out in
-        *'unknown option'*|*'invalid option'*|*'illegal option'*|*'usage:'*) ;;
-        *) return 0 ;;
-      esac ;;
-  esac
-  echo "conveyor-term: $bin does not support -N (requires tmux 3.2+): ${out%%$'\n'*}" >&2
-  return 1
-}
-
-# term_tmux_version_at_least <tmux_bin> <major> <minor> -- returns 0 iff tmux -V reports major.minor or newer.
-term_tmux_version_at_least() {
-  local bin=${1:-} req_maj=${2:-} req_min=${3:-} out='' got_maj got_min
-  [ -n "$bin" ] && [ -n "$req_maj" ] && [ -n "$req_min" ] || return 1
-  out=$(LC_ALL=C "$bin" -V 2>/dev/null) || return 1
-  [[ $out =~ ([0-9]+)\.([0-9]+) ]] || return 1
-  got_maj=${BASH_REMATCH[1]}
-  got_min=${BASH_REMATCH[2]}
-  (( 10#$got_maj > 10#$req_maj || (10#$got_maj == 10#$req_maj && 10#$got_min >= 10#$req_min) ))
-}
-
 # term_lock_acquire <dir> -- portable mkdir-based lock ($dir/.lock) with stale-PID recovery (bounded wait).
 term_lock_acquire() {
   local dir=${1:-} lock pid_file holder tries=0 me=$BASHPID
@@ -389,56 +361,8 @@ term_lock_release() {
   fi
 }
 
-# _term_probe_cleanup -- kills any active probe command/tmux server and removes the temporary probe directory.
-_term_probe_cleanup() {
-  if [ -n "${_TERM_PROBE_PID:-}" ]; then
-    kill -TERM "$_TERM_PROBE_PID" 2>/dev/null || true
-    wait "$_TERM_PROBE_PID" 2>/dev/null || true
-    _TERM_PROBE_PID=''
-  fi
-  if [ -n "${_TERM_PROBE_DIR:-}" ]; then
-    if [ -n "${_TERM_PROBE_BIN:-}" ] && [ -n "${_TERM_PROBE_SOCK:-}" ]; then
-      LC_ALL=C env -u TMUX "$_TERM_PROBE_BIN" -N -S "$_TERM_PROBE_SOCK" kill-server >/dev/null 2>&1 || true
-    fi
-    rm -rf "$_TERM_PROBE_DIR"
-    _TERM_PROBE_DIR='' _TERM_PROBE_SOCK='' _TERM_PROBE_BIN=''
-  fi
-}
-
-# term_probe_option <tmux_bin> <scope> <option> <value> -- returns 0 iff tmux accepts the set-option directive.
-term_probe_option() {
-  local bin=${1:-} scope=${2:-} opt=${3:-} val=${4:-} base probe_dir sock rc=0
-  local prev_exit prev_int prev_term
-  [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
-  base=$(term_strip_slashes "${TMPDIR:-/tmp}")
-  if [ -z "$base" ] || [ ! -d "$base" ] || [ "$(term_byte_len "$base")" -gt 85 ]; then base=/tmp; fi
-  probe_dir=$(umask 077 && mktemp -d "$base/ct-p.XXXXXX") || return 1
-  sock=$probe_dir/s
-  _TERM_PROBE_DIR=$probe_dir
-  _TERM_PROBE_SOCK=$sock
-  _TERM_PROBE_BIN=$bin
-  _TERM_PROBE_PID=''
-  prev_exit=$(trap -p EXIT)
-  prev_int=$(trap -p INT)
-  prev_term=$(trap -p TERM)
-  trap '_term_probe_cleanup' EXIT
-  trap '_term_probe_cleanup; exit 130' INT
-  trap '_term_probe_cleanup; exit 143' TERM
-  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f /dev/null start-server \; set-option "$scope" "$opt" "$val" >/dev/null 2>&1 &
-  _TERM_PROBE_PID=$!
-  wait "$_TERM_PROBE_PID" 2>/dev/null || rc=$?
-  _TERM_PROBE_PID=''
-  _term_probe_cleanup
-  if [ -n "$prev_exit" ]; then eval "$prev_exit"; else trap - EXIT; fi
-  if [ -n "$prev_int" ]; then eval "$prev_int"; else trap - INT; fi
-  if [ -n "$prev_term" ]; then eval "$prev_term"; else trap - TERM; fi
-  return "$rc"
-}
-
-# term_probe_window_size [tmux_bin] -- returns 0 iff tmux accepts window-size latest.
-term_probe_window_size() {
-  term_probe_option "${1:-}" -gw window-size latest
-}
+# shellcheck source=dashboard_term_probe.sh
+. "$(dirname "${BASH_SOURCE[0]}")/dashboard_term_probe.sh"
 
 # term_render_config [tmux_bin] -- prints the managed tmux configuration for conveyor-term.
 term_render_config() {
@@ -461,7 +385,7 @@ set-option -s focus-events on
 set-option -s set-clipboard on
 set-option -g default-terminal "$default_term"
 EOF
-  if term_probe_option "$bin" -gw window-size latest; then
+  if term_probe_window_size "$bin"; then
     printf 'set-option -gw window-size latest\n'
   fi
   if term_probe_option "$bin" -s extended-keys on; then

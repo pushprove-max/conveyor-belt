@@ -734,6 +734,7 @@ case_macos_long_home_and_socket_limit
 case_launchd_env_reload_and_headless
 case_probe_cleanup_trap
 case_service_lock
+case_probe_cache
 
 [ "$fails" -eq 0 ] || exit 1
 # Emit `ok <case>` so testfails() pairs passes with `FAIL [dashboard-term-service]:` in bug-proof checks.

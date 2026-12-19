@@ -74,8 +74,9 @@ scrub_install() {
 # The job runs BOARD's copy (the primary checkout's, or the release install's). Every file it points at is checked
 # before anything changes: the page's files are the ones the Control Tower v2 page keeps after it takes index.html's place.
 install() {
-  local script=$BOARD/scripts/$NAME.sh f
+  local script=$BOARD/scripts/$NAME.sh lib=${BOARD%/*}/conveyor/lib f
   for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
+    "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" \
     "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
     "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
@@ -83,8 +84,15 @@ install() {
   bash -n "$script" || { echo "dashboard: $script does not parse" >&2; return 1; }
   mkdir -p "$OUT" || return 1
   copy_view || return 1
-  # The server needs the Board's own packages; without them the restarted job would serve nothing.
-  "$BOARD_PY" -c 'import pyotp, segno, cryptography, wsproto, h11' 2>/dev/null \
+  # The server needs the Board's own packages; wsproto and h11 are skipped when terminal mode is off
+  # (matching doctor() and boardpkgs_ok()). Run in a subshell so lib/install.sh's install() does not replace this one.
+  local pkgs='pyotp, segno, cryptography, wsproto, h11' tmode=''
+  tmode=$(
+    # shellcheck disable=SC1091 # resolved relative to $BOARD at runtime
+    . "$lib/portable.sh" && . "$lib/install.sh" && . "$lib/doctor.sh" && tf=$(termpolicy) && termmode "$tf"
+  ) 2>/dev/null || tmode=''
+  if [ "$tmode" = off ]; then pkgs='pyotp, segno, cryptography'; fi
+  "$BOARD_PY" -c "import $pkgs" 2>/dev/null \
     || { echo "dashboard: the Board's Python ($BOARD_PY) or its packages are missing: run /conveyor-belt:setup (conveyor.sh doctor names what is missing)" >&2; return 1; }
   # The page is served over HTTPS only; this makes the self-signed certificate once and keeps it after that.
   "$BOARD_PY" "${script%/*}/dashboard_server.py" make-cert >/dev/null || { echo "dashboard: could not make the HTTPS certificate" >&2; return 1; }

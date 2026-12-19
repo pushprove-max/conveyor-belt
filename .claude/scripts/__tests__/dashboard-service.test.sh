@@ -27,7 +27,7 @@ mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/da
   "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
   "$SW/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SW/versions/$INST_V/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SW/versions/$INST_V/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$SW/versions/$INST_V/conveyor/lib/"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
@@ -222,7 +222,7 @@ IH_INST=$IH/inst/.claude
 mkdir -p "$IH_INST/scripts" "$IH_INST/dashboard/parts" "$IH/inst/conveyor/lib" \
   "$IH/proj" "$IH/out" "$IH/home" "$IH/bin" "$IH/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$IH_INST/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$IH/inst/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$IH/inst/conveyor/lib/"
 printf '<html></html>\n' > "$IH_INST/dashboard/index.html"
 printf 'body{}\n' > "$IH_INST/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$IH_INST/dashboard/parts/ct-shell.js"
@@ -261,6 +261,7 @@ IH_PLIST=$IH/home/Library/LaunchAgents/com.conveyor.dashboard.plist
 ih_install() {
   rm -f "$IH_SVC" "$IH_PLIST" "$IH/restarted" "$IH/install.err"
   env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_TMUX_BIN \
+    -u CONVEYOR_DASHBOARD_AUTH -u CONVEYOR_RULING_LOG \
     HOME="$IH/home" XDG_DATA_HOME="$IH/data" PATH="$IH/bin:$PATH" \
     CONVEYOR_MAIN="$IH/proj" CONVEYOR_DASHBOARD_DIR="$IH/out" \
     "$@" bash "$IH_INST/scripts/dashboard.sh" --install >/dev/null 2>"$IH/install.err"
@@ -284,6 +285,23 @@ for pkg in wsproto h11; do
   grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing $pkg: $(cat "$IH/install.err")"
   [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted without $pkg"
 done
+
+# Bug it catches (#3767 E3): dashboard_service.sh install() refused an older venv lacking wsproto/h11 when terminal
+# mode is off, disagreeing with boardpkgs_ok() and doctor(). Malformed policy must fail closed and still require them.
+mkdir -p "$IH/auth"
+printf '{"mode":"off"}\n' > "$IH/auth/dashboard-term.json"
+for pkg in wsproto h11; do
+  ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG="$pkg" \
+    || fail "install() failed without $pkg when terminal mode is off: $(cat "$IH/install.err")"
+done
+! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG=pyotp \
+  || fail "install() succeeded without pyotp when terminal mode is off"
+grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing pyotp in off mode: $(cat "$IH/install.err")"
+printf '{bad json\n' > "$IH/auth/dashboard-term.json"
+! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_AUTH="$IH/auth/dashboard-auth.json" FAKE_MISSING_PKG=wsproto \
+  || fail "install() succeeded without wsproto when dashboard-term.json is malformed"
+grep -qF "packages are missing" "$IH/install.err" || fail "install() error did not report missing wsproto on malformed policy: $(cat "$IH/install.err")"
+rm -f "$IH/auth/dashboard-term.json"
 
 # Linux systemd unit: MemoryMax=512M and CONVEYOR_TERM_* omitted when unset.
 ih_install CONVEYOR_HOST_OS=Linux || fail "Linux install() failed with all assets and packages: $(cat "$IH/install.err")"

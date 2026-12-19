@@ -22,7 +22,8 @@ found and where.
 - `flock` (on Linux, from util-linux).
 - Python 3 with its `venv` module (on Debian or Ubuntu, the `python3-venv` package), for the Board's virtualenv. Setup
   installs the Board's Python packages there (`pyotp`, `segno`, `cryptography`, `wsproto` and `h11`) and checks that
-  each imports. `conveyor.sh doctor` reports each package as `ok:` or `missing:`.
+  each imports. When terminal mode is `off`, setup, Board installs and `conveyor.sh doctor` do not require `wsproto` or
+  `h11`, and `conveyor.sh doctor` reports them as `not checked:` instead of `missing:`.
 - The GitHub CLI, `gh`, signed in. When it is not signed in, setup starts `gh auth login`.
 - The Claude Code CLI, 2.1.337 or newer, signed in (`npm install -g @anthropic-ai/claude-code`). When it is not
   signed in, setup starts `claude auth login`. The card's guard hooks need Claude Code 2.1.329 or newer. On those
@@ -64,12 +65,14 @@ found and where.
   or `admin-mfa` in `dashboard-term.json` beside the Board's login store). `/conveyor-belt:setup` installs `tmux` and
   the `conveyor-term` user service. Board installs and updates refresh the Board's virtualenv when a required Python
   package is missing and install or refresh `conveyor-term` when terminal mode is not `off` and `tmux` 3.2 or newer is
-  available. If `tmux` is missing during an unattended update, Conveyor prints a warning and leaves the Board running.
+  available. If `tmux` is missing, lacks `-D` support, or `dashboard-term.json` is invalid or cannot be read without
+  `jq` during an install or update, Conveyor prints a warning and leaves the Board running.
   When `dashboard-term.json` is absent, setup and `conveyor.sh doctor` report that standalone terminals default to
   `local` on loopback and check `tmux` and `conveyor-term`. When terminal mode is `off`, setup and `conveyor.sh doctor`
   skip the `tmux` and `conveyor-term` terminal checks (while `conveyor.sh doctor` still checks `tmux` as a
-  requirement). `conveyor.sh doctor` fails if `dashboard-term.json` is not valid, `tmux` is missing or lacks `-D` or
-  `-N` support, or `conveyor-term` is stopped. When the `tmux-256color` terminfo entry is missing,
+  requirement). `conveyor.sh doctor` fails if `dashboard-term.json` is not valid (including an incomplete policy or
+  `admin-mfa` with no `origin`), `tmux` is missing, not executable, or lacks `-D` or `-N` support, or `conveyor-term`
+  is stopped. When the `tmux-256color` terminfo entry is missing,
   `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).
 
 Conveyor runs on macOS and Linux.

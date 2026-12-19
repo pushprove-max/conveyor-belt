@@ -384,9 +384,10 @@ setup() { # as SETUP_USAGE
     setuplane research || return 1
   fi
   [ -z "$fm" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" setup || return 1
-  # A Board left on older Conveyor would keep running it (it may not read the host file just written): started again.
+  # A Board left on older Conveyor would keep running it (it may not read the host file just written): started again
+  # (which calls termservice_ensure()).
   boardrenew
-  termservice_ensure "${HERE%/*}/.claude/scripts" || :
+  [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "${HERE%/*}/.claude/scripts" || :
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || :
   agentfiles
   # Last of the writes, so the first count sees the files setup wrote (.conveyor/test-machine.sh, say)
@@ -1785,10 +1786,14 @@ doctor() {
   done < <(services)
   # setup makes the virtualenv with python3 -m venv, which Debian and Ubuntu leave out of python3 (python3-venv); there,
   # it leaves a virtualenv with a python3 but no pip, which counts as no virtualenv.
+  local tmode='' tf=''
+  { declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && tf=$(termpolicy 2>/dev/null) && tmode=$(termmode "$tf" 2>/dev/null) || tmode=''
   if ! "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null; then no "the Board's virtualenv $BOARD_VENV" \
     "run /conveyor-belt:setup, which makes it (on Debian or Ubuntu, first install python3-venv: sudo apt install python3-venv)"
   else for p in $BOARD_PKGS; do
     if "$BOARD_VENV/bin/python3" -c "import $p" 2>/dev/null; then ok "$p, in the Board's virtualenv $BOARD_VENV"
+    elif [ "$tmode" = off ] && { [ "$p" = wsproto ] || [ "$p" = h11 ]; }; then
+      echo "not checked: $p, for standalone terminals (terminal mode is off)"
     else no "$p, for the Board, in its virtualenv $BOARD_VENV" "run /conveyor-belt:setup, which installs it there"; fi
   done; fi
   # ast-grep, which the plugin's bin/ast-grep runs, is optional: sessions without it search code by text only.

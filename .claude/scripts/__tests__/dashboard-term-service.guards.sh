@@ -181,7 +181,7 @@ done
 exit 0
 EOF
   chmod +x "$d/tmux-fast"
-  kept=$(bash -c '. "$1"; trap "echo CALLER_TRAP" EXIT; term_probe_window_size "$2"; trap -p EXIT' _ "$SCRIPT" "$d/tmux-fast")
+  kept=$(CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" bash -c '. "$1"; trap "echo CALLER_TRAP" EXIT; term_probe_window_size "$2"; trap -p EXIT' _ "$SCRIPT" "$d/tmux-fast")
   check_has "$kept" 'CALLER_TRAP' "term_probe_window_size preserves caller EXIT trap"
   pdir=$(<"$marker")
   checks=$((checks + 1))
@@ -199,7 +199,7 @@ done
 exec sleep 30 # sleep: block probe stub until SIGTERM interrupts it
 EOF
   chmod +x "$d/tmux-slow"
-  bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/tmux-slow" >/dev/null 2>&1 &
+  CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/tmux-slow" >/dev/null 2>&1 &
   pid=$!
   # Wait for stub to create probe_dir and write its path to $marker before sending SIGTERM.
   WAIT_CEILING=10 wait_until "[ -s '$marker' ]" "echo 'marker not written'" || { kill -TERM "$pid" 2>/dev/null || true; fail "probe stub did not start"; return; }
@@ -440,4 +440,80 @@ check_unit_start_releases_lock() {
   check_eq "$rc" "0" "darwin install succeeds when bootstrap runs with unlocked sock dir"
   check_eq "$(cat "$sd/lc-lock.state" 2>/dev/null || true)" "UNLOCKED" "darwin install releases .lock before launchctl bootstrap"
   rm -f "$sd/run/conveyor-term/tmux.sock" "$sd/release"
+}
+
+# Case 13 (#3767): term_probe_window_size caches probe results beside conveyor-term config keyed by (bin, mtime_ns).
+# Bug it catches: spawning a real tmux server on every doctor/setup/board/render-config call, reusing stale cache
+# after a tmux binary upgrade (mtime_ns change) or different binary path, following a symlinked cache file, caching
+# non-option probe/server failures as `no`, or breaking when dashboard_term_service.sh is run by bare name.
+case_probe_cache() {
+  local d=$T/pcache cfg=$T/pcache/cfg/conveyor-term.conf cache=$T/pcache/cfg/conveyor-term-probe.cache calls=$T/pcache/calls
+  mkdir -p "$d/bin1" "$d/bin2" "$d/cfg"
+  # stub: counts start-server invocations and simulates tmux option rejection or server error on stderr.
+  cat > "$d/bin1/tmux" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" start-server "*)
+  echo call >> "$calls"
+  if [ "\${PROBE_RC:-0}" -ne 0 ] && [ -n "\${PROBE_ERR-unknown value: latest}" ]; then
+    printf '%s\n' "\${PROBE_ERR-unknown value: latest}" >&2
+  fi
+  ;;
+esac
+exit "\${PROBE_RC:-0}"
+EOF
+  cp "$d/bin1/tmux" "$d/bin2/tmux"
+  chmod +x "$d/bin1/tmux" "$d/bin2/tmux"
+
+  # 13a: First call probes and writes cache; second call with same bin+mtime_ns reuses cache (no spawn).
+  CONVEYOR_TERM_CONFIG="$cfg" bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin1/tmux" \
+    || { fail "first cached probe failed"; return; }
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "1" "first probe spawns tmux once"
+  checks=$((checks + 1))
+  [ -f "$cache" ] || { fail "probe cache file was not created"; return; }
+  CONVEYOR_TERM_CONFIG="$cfg" bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin1/tmux" \
+    || { fail "second cached probe failed"; return; }
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "1" "second probe reuses cache without spawning tmux"
+
+  # 13b: Different binary path invalidates cache.
+  CONVEYOR_TERM_CONFIG="$cfg" bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin2/tmux" \
+    || { fail "different-path probe failed"; return; }
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "2" "different tmux path invalidates probe cache"
+
+  # 13c: mtime_ns change invalidates cache and caches `no` result (rc 1) on repeat call.
+  touch -t 202501010000 "$d/bin2/tmux"
+  local rc=0
+  CONVEYOR_TERM_CONFIG="$cfg" PROBE_RC=1 bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin2/tmux" || rc=$?
+  check_eq "$rc" "1" "probe returns 1 when tmux rejects window-size latest"
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "3" "mtime change invalidates probe cache"
+  rc=0
+  CONVEYOR_TERM_CONFIG="$cfg" PROBE_RC=0 bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin2/tmux" || rc=$?
+  check_eq "$rc" "1" "cached 'no' result reused without re-spawning"
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "3" "cached 'no' result does not spawn tmux"
+
+  # 13d: Symlink cache file is refused (does not clobber target and falls back to probing).
+  printf 'keep\n' > "$d/target"
+  rm -f "$cache"
+  ln -s "$d/target" "$cache"
+  CONVEYOR_TERM_CONFIG="$cfg" bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin1/tmux" \
+    || { fail "probe failed when cache path is symlink"; return; }
+  check_eq "$(<"$d/target")" "keep" "symlink cache target untouched"
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "4" "symlink cache forces direct probe"
+
+  # 13e: Non-option probe/server failure (rc 2) is not cached as `no`.
+  rm -f "$cache"
+  rc=0
+  CONVEYOR_TERM_CONFIG="$cfg" PROBE_RC=1 PROBE_ERR='error creating /tmp/s (Permission denied)' \
+    bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin1/tmux" || rc=$?
+  check_eq "$rc" "2" "non-option server error returns 2"
+  checks=$((checks + 1))
+  [ ! -e "$cache" ] || fail "non-option failure must not populate probe cache"
+  CONVEYOR_TERM_CONFIG="$cfg" PROBE_RC=0 bash -c '. "$1"; term_probe_window_size "$2"' _ "$SCRIPT" "$d/bin1/tmux" \
+    || { fail "probe did not retry after non-option failure"; return; }
+  check_eq "$(wc -l < "$calls" | tr -d ' ')" "6" "non-option failure retries tmux probe on next call"
+
+  # 13f: Running dashboard_term_service.sh by bare name from its directory still sources dashboard_term_probe.sh.
+  local pout
+  pout=$(cd "$(dirname "$SCRIPT")" && CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$d/bin1/tmux" \
+    bash "$(basename "$SCRIPT")" probe 2>&1) || { fail "bare-name probe failed: $pout"; return; }
+  check_has "$pout" 'window_size_latest=yes' "bare-name script invocation loads probe helper"
 }
