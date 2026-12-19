@@ -10,12 +10,13 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, common_claim, main, run, start
+from pylib.foreman import common, common_claim, main, run, start, step
 from pylib.tests.foreman.common_fixture import Base
 
 PROC = os.path.join(common.FHERE, "procedures.md")
@@ -229,6 +230,161 @@ class Launch(unittest.TestCase):
         self.assertIn("/agy)", guidance)
         self.assertIn("interactively", guidance)
         self.assertIn("GEMINI_API_KEY", guidance)
+
+    def test_login_cli_dispatch_and_isolation(self):
+        # Bug caught: foreman login --cli dropping CLI args, running in the checkout or with loose umask,
+        # leaking API keys/config overrides, bypassing linked-worktree or profile-isolation checks, or failing
+        # on a fresh project without common.FD.
+        probe_script = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+report = {{
+    'argv': sys.argv[1:],
+    'cwd': os.getcwd(),
+    'cwd_mode': os.stat('.').st_mode & 0o777,
+    'umask': os.umask(0o077),
+    'home': os.environ['HOME'],
+    'home_mode': os.stat(os.environ['HOME']).st_mode & 0o777,
+    'env': dict(os.environ),
+}}
+Path(os.environ['DBUS_SESSION_BUS_ADDRESS']).write_text(json.dumps(report), encoding='utf-8')
+sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
+"""
+        sys_path = os.environ["PATH"]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}, clear=True):
+            base = os.path.realpath(tmp)
+            root = os.path.join(base, "alpha")
+            linked = os.path.join(base, "linked")
+            bindir = os.path.join(base, "bin")
+            os.mkdir(bindir)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            subprocess.run(["git", "-C", root, "-c", "user.email=t@example.com", "-c", "user.name=t",
+                            "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+            subprocess.run(["git", "-C", root, "worktree", "add", "-q", "--detach", linked], check=True)
+            os.mkdir(os.path.join(root, ".conveyor"))
+            Path(root, ".conveyor/project.json").write_text(json.dumps({"plugin": {"follow": "main"}}), encoding="utf-8")
+            os.mkdir(os.path.join(base, "conveyor"))
+            host_codex = Path(base, ".codex")
+            host_codex.mkdir()
+            (host_codex / "auth.json").write_text("host-token", encoding="utf-8")
+            Path(base, "conveyor/host.json").write_text(
+                json.dumps({"records": [{"repo": "alpha", "main": root}]}), encoding="utf-8")
+            report_file = Path(base, "report.json")
+            env = {
+                "HOME": base,
+                "XDG_CONFIG_HOME": base,
+                "XDG_STATE_HOME": os.path.join(base, "state"),
+                "PATH": bindir + os.pathsep + sys_path,
+                "DBUS_SESSION_BUS_ADDRESS": str(report_file),
+                "OPENAI_API_KEY": "secret-key",
+                "OPENCODE_CONFIG_CONTENT": '{"mcp":{}}',
+                "CONVEYOR_MAIN": root,
+            }
+            for binary in ("codex", "opencode", "agy"):
+                cli_path = Path(bindir, binary)
+                cli_path.write_text(probe_script, encoding="utf-8")
+                cli_path.chmod(0o700)
+
+            bad = subprocess.run(["bash", common.ENGINE, "foreman", "login", "--cli", "codex"],
+                                 cwd=linked, env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("main checkout root", bad.stderr)
+            self.assertFalse(report_file.exists())
+            fd = os.path.join(root, "conveyor/state/foreman")
+            self.assertFalse(os.path.exists(fd))
+
+            for cli, binary, expected_argv, rc in (
+                ("codex", "codex", ["login"], 0),
+                ("opencode", "opencode", ["--standalone", "auth", "login"], 0),
+                ("antigravity", "agy", [], 7),
+            ):
+                report_file.unlink(missing_ok=True)
+                run_env = dict(env, XDG_RUNTIME_DIR=str(rc))
+                if cli == "codex":
+                    # Only one CLI runs through the full engine here; the linked-worktree check above is the second
+                    # smoke run and proves commands/foreman.sh keeps $CALLED.
+                    res = subprocess.run(["bash", common.ENGINE, "foreman", "login", "--cli", cli],
+                                         cwd=root, env=run_env, capture_output=True, text=True, check=False)
+                    self.assertEqual(res.returncode, rc, res.stderr)
+                else:
+                    with mock.patch.object(common, "FD", fd), mock.patch.dict(os.environ, run_env, clear=True):
+                        rc_got = main.client.run_login(cli, str(Path(bindir, binary)))
+                    self.assertEqual(rc_got, rc)
+                self._check_login_report(cli, expected_argv, report_file, root)
+
+            self.assertTrue(os.path.isfile(os.path.join(fd, "state.md")))
+
+    def _check_login_report(self, cli, expected_argv, report_file, root):
+        report = json.loads(report_file.read_text(encoding="utf-8"))
+        self.assertEqual(report["argv"], expected_argv)
+        self.assertEqual(report["cwd_mode"], 0o700)
+        self.assertEqual(report["umask"], 0o077)
+        self.assertFalse(os.path.exists(report["cwd"]))
+        self.assertFalse(report["cwd"].startswith(root))
+        self.assertTrue(report["home"].endswith(f"/clients/{cli}"))
+        self.assertEqual(report["home_mode"], 0o700)
+        for leaked in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENCODE_CONFIG_CONTENT", "CONVEYOR_MAIN"):
+            self.assertNotIn(leaked, report["env"])
+        self.assertEqual(report["env"]["DBUS_SESSION_BUS_ADDRESS"], str(report_file))
+        if cli == "codex":
+            codex_home = Path(report["env"]["CODEX_HOME"])
+            self.assertEqual(codex_home, Path(report["home"], ".codex"))
+            # Explicit login must not mirror host auth.json into the private profile.
+            self.assertFalse(os.path.lexists(codex_home / "auth.json"))
+        elif cli == "opencode":
+            for key in ("CONFIG", "DATA", "CACHE", "STATE"):
+                self.assertEqual(report["env"][f"XDG_{key}_HOME"], os.path.join(report["home"], key.lower()))
+
+    def test_login_usage_and_profile_isolation_refusals(self):
+        # Bug caught: foreman login accepting claude/unknown flags or launching when antigravity config is linked
+        # or holds personal hooks/mcp/plugins, when clients/<cli> is a symlink, or when the binary is in a checkout.
+        with mock.patch.object(main, "_err") as err:
+            for args in (["login"], ["login", "--cli"], ["login", "--cli", "claude"],
+                         ["login", "--cli", "agy"], ["login", "--cli=codex"],
+                         ["login", "--cli", "codex", "--extra"]):
+                err.reset_mock()
+                self.assertEqual(main.main(args), 2, args)
+                self.assertIn("usage: conveyor.sh foreman login --cli", err.call_args.args[0])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = os.path.realpath(tmp)
+            fd = os.path.join(base, "fd")
+            os.mkdir(fd)
+            repo = os.path.join(base, "repo")
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            in_repo_bin = Path(repo, "codex")
+            in_repo_bin.write_text(f"#!{sys.executable}\nimport sys; sys.exit(99)\n", encoding="utf-8")
+            in_repo_bin.chmod(0o700)
+            marker = Path(base, "ran")
+            outside_bin = Path(base, "agy")
+            outside_bin.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\n",
+                                   encoding="utf-8")
+            outside_bin.chmod(0o700)
+            with mock.patch.object(common, "FD", fd):
+                with self.assertRaises(ValueError):
+                    main.client.run_login("codex", str(in_repo_bin))
+                # Symlinked private client directory must fail at O_NOFOLLOW before launching the CLI.
+                os.mkdir(os.path.join(fd, "clients"), 0o700)
+                os.chmod(os.path.join(fd, "clients"), 0o700)
+                os.symlink(base, os.path.join(fd, "clients/opencode"))
+                with self.assertRaisesRegex(ValueError, r"cannot open private directory .*clients/opencode"):
+                    main.client.run_login("opencode", str(outside_bin))
+                # Antigravity isolation: symlinked config or personal hooks/mcp/plugins must stop login.
+                agy_gemini = Path(fd, "clients/antigravity/.gemini")
+                agy_gemini.mkdir(parents=True, mode=0o700)
+                os.chmod(os.path.join(fd, "clients/antigravity"), 0o700)
+                (agy_gemini / "config").symlink_to(repo)
+                with self.assertRaises(step.Pause):
+                    main.client.run_login("antigravity", str(outside_bin))
+                (agy_gemini / "config").unlink()
+                (agy_gemini / "config").mkdir(mode=0o700)
+                for item in ("hooks.json", "mcp_config.json", "plugins"):
+                    target = agy_gemini / "config" / item
+                    target.touch()
+                    with self.assertRaises(step.Pause):
+                        main.client.run_login("antigravity", str(outside_bin))
+                    target.unlink()
+                self.assertFalse(marker.exists())
 
     def _check_profile_and_state(self, fd, cli, message):
         self.assertIn(f"{cli} cannot start", message)

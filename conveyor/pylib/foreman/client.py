@@ -135,17 +135,34 @@ def version_allowed(cli, output, min_version):
     return match is not None and tuple(map(int, match.groups())) >= min_version
 
 
-def login(cli, binary):
+def _login_spec(cli, binary):
     bindir = _outside_checkout(os.path.dirname(binary))
     binary = _outside_checkout(binary)
     env = _directories(cli)
     env["PATH"] += os.pathsep + bindir
-    template = shlex.quote(scratch_root() + "/foreman.XXXXXXXX")
-    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), binary]
+    argv = [binary]
     if cli == "opencode":
-        cmd.extend(["--standalone", "auth", "login"])
+        argv.extend(["--standalone", "auth", "login"])
     elif cli != "antigravity":
-        cmd.append("login")
+        argv.append("login")
+    return argv, env
+
+
+def run_login(cli, binary):
+    argv, env = _login_spec(cli, binary)
+    env.update((key, os.environ[key]) for key in _SESSION if key in os.environ)
+    if cli == "antigravity":
+        from . import antigravity
+
+        antigravity._isolated(env)
+    with tempfile.TemporaryDirectory(dir=scratch_root(), prefix="foreman.") as cwd:
+        return subprocess.run(argv, cwd=cwd, env=env, umask=0o077, check=False).returncode
+
+
+def login(cli, binary):
+    argv, env = _login_spec(cli, binary)
+    template = shlex.quote(scratch_root() + "/foreman.XXXXXXXX")
+    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *argv]
     command = (f'(umask 077 && dir=$(/usr/bin/mktemp -d {template}) && '
                'trap \'/bin/rmdir "$dir"\' EXIT && cd "$dir" && ' + shlex.join(cmd) + ')')
     if cli == "antigravity":
