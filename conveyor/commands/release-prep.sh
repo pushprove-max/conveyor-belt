@@ -718,6 +718,20 @@ release() { # <version>
         || why+=("$REMOTE/$BRANCH holds a commit $LANDING lacks, so the merge of pull request #$pr would hold files no check read")
     fi
   fi
+  # Fast-forward a clean local $BRANCH that is behind $REMOTE/$BRANCH (e.g. after a GitHub-UI merge when prsync() did
+  # not run, failed transiently, or skipped while RELHOLD was held). Never move past CONVEYOR_RELEASE_SHA when set.
+  if [ -z "$pr" ] && [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$BRANCH" ] \
+    && f=$(git rev-parse -q --verify "$at^{commit}" 2>/dev/null) && [ "$sha" != "$f" ] \
+    && { [ -z "$tested" ] || [ "$tested" = "$f" ]; } \
+    && git merge-base --is-ancestor "$sha" "$f" 2>/dev/null \
+    && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ]; then
+    if out=$(locked prff "$f"); then
+      echo "conveyor: release: fast-forwarded $BRANCH from ${sha:0:12} to ${f:0:12} ($REMOTE/$BRANCH)"
+      sha=$(git rev-parse -q --verify 'HEAD^{commit}') || sha=''
+    else
+      why+=("$BRANCH here could not be brought to $REMOTE/$BRANCH: $out")
+    fi
+  fi
   [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$BRANCH" ] && [ "$sha" = "$(git rev-parse -q --verify "$at^{commit}")" ] \
     || why+=("the checkout is not on $BRANCH at the head of ${at#refs/remotes/}")
   if ! st=$(git status --porcelain --untracked-files=no); then why+=("the checkout's status could not be read"); elif [ -n "$st" ]; then why+=("the checkout has uncommitted changes"); fi

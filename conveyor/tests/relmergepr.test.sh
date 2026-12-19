@@ -209,3 +209,71 @@ t_relpreptacards() {
   [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
     || fail "release-prep did not merge #7 with only open issue #5 and no ready no-issue cards: $(cat "$STUB/pr-calls"); $out"
 }
+
+# Bug it catches: prsync() recorded a GitHub-UI merge of landing PR #7 without calling prmain(), leaving local main at O
+# behind origin/main M so relfixes() -> release-run ran release-prep on M and release refused with .moved = true. Also
+# checks a closed-unmerged PR does not move local main, and prsync() skips prmain() while RELHOLD is held.
+t_prsyncff() {
+  local out m c_fix=c20261119T113000-p-0 run=$T/$CASE/cards/release/run.json go h
+  la_relpr; tune '.push.prMerge = "button"'
+  la_eng prstate 7 '.closed = null | .url = "https://github.com/o/r/pull/7"' || fail "could not seed landingPr"
+  # Closed unmerged with no replacement merge must not move local main.
+  la_prset 7 CLOSED '2026-01-02T00:00:00Z'
+  out=$(loop health | jq -c '[.landingPr, .landingMerged]') && [ "$out" = '[null,null]' ] \
+    && [ "$(git -C "$R" rev-parse main)" = "$O" ] || fail "closed unmerged PR moved main or reported merged: $out"
+  # Reopen and merge #7 on GitHub (not via Conveyor), leaving local main at O.
+  la_prset 7 OPEN
+  la_eng prstate 7 '.closed = null | .merged = null | .url = "https://github.com/o/r/pull/7"' || fail "could not reopen landingPr"
+  "$STUB/gh" pr merge 7 --merge || fail "stub GitHub merge failed"
+  m=$(jq -er .mergeCommit "$STUB/pr.7") || fail "no mergeCommit for #7"
+  # While RELHOLD is held (an active release run), prsync() records .merged without moving local main under it.
+  exec {h}>>"$ST/release.hold" && flock -x "$h" || fail "could not hold RELHOLD"
+  out=$(loop health | jq -c '[.landingPr, .landingMerged.number]') && [ "$out" = '[null,7]' ] \
+    && [ "$(git -C "$R" rev-parse main)" = "$O" ] || { exec {h}>&-; fail "prsync() moved main while RELHOLD was held: $out"; }
+  exec {h}>&-
+  # Fresh merge observed with no release hold: loop health (real caller of prsync()) fast-forwards local main to M.
+  la_eng prstate 7 '.closed = null | .merged = null | .url = "https://github.com/o/r/pull/7"' || fail "could not reset landingPr"
+  out=$(loop health | jq -c '[.landingPr, .landingMerged.number]') && [ "$out" = '[null,7]' ] \
+    || fail "health did not record #7 merged: $out"
+  [ "$(git -C "$R" rev-parse main)" = "$m" ] \
+    || fail "prsync() did not fast-forward local main ($O) to origin/main ($m): $(git -C "$R" rev-parse main)"
+  # Seed a failed release-prep whose fix card landed at O; relfixes() restarts release-run and prep+release complete.
+  mkdir -p "${run%/*}" "$ST/testactions" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: [], full: true}' > "$run" \
+    && jq -n --arg f "$c_fix" '{cards: [{file: null, label: "Release fix", labels: [], parent: null, title: "Fix card",
+      body: "Fix it.\n\nRelease fix: 1.1.0", time: "2026-11-19T11:30:00Z", id: $f, card: $f, held: false}]}' > "$ST/testactions/cards.json" \
+    && la_rec eval "l=\$(line $c_fix 0 picked ok '{\"title\":\"Fix card\",\"noIssue\":\"Release fix\",\"entry\":\"$c_fix\"}' &&
+      line $c_fix 0 landed ok '{\"sha\":\"$O\",\"product\":false}') && locked append \"\$l\"" || fail "could not seed fix card"
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  out=$(la_eng eval "$go" 2>&1) || fail "relfixes failed: $out"
+  [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run 1.1.0' ] \
+    || fail "relfixes did not restart release-run 1.1.0: $(cat "$run" "$STUB/release-run" 2>/dev/null); $out"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed on $m: $out"
+  out=$(CONVEYOR_RELEASE_SHA=$m loop release 1.1.0 2>&1) || fail "release failed after GitHub-UI merge: $out"
+  [ "$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}^')" = "$m" ] \
+    && jq -e '(.moved // false) == false' "$run" > /dev/null \
+    || fail "release did not tag cleanly on top of $m without .moved = true: $(cat "$run"); $out"
+}
+
+# Bug it catches: when local main is still clean and behind origin/main M (prsync() skipped during RELHOLD, failed
+# transiently, or did not run), release() marked .moved = true and refused forever instead of fast-forwarding to M.
+# Also verifies release() does NOT fast-forward past an older CONVEYOR_RELEASE_SHA (O != M).
+t_relffbehind() {
+  local out m run=$T/$CASE/cards/release/run.json
+  la_relpr; tune '.push.prMerge = "button"'
+  "$STUB/gh" pr merge 7 --merge || fail "stub GitHub merge failed"
+  m=$(jq -er .mergeCommit "$STUB/pr.7") || fail "no mergeCommit for #7"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed on $m: $out"
+  # Older tested SHA (O != M): release() must NOT fast-forward past O and must refuse because HEAD != origin/main.
+  out=$(CONVEYOR_RELEASE_SHA=$O loop release 1.1.0 2>&1); [ $? = 1 ] \
+    && [ "$(git -C "$R" rev-parse main)" = "$O" ] \
+    && grep -qF 'the checkout is not on main at the head of origin/main' <<<"$out" \
+    || fail "release did not refuse older tested SHA $O without fast-forwarding: $(cat "$run"); $out"
+  # Tested SHA equals origin/main M: release() fast-forwards clean local main from O to M and releases cleanly.
+  out=$(CONVEYOR_RELEASE_SHA=$m loop release 1.1.0 2>&1) || fail "release failed with tested SHA $m: $out"
+  grep -qF "fast-forwarded main from ${O:0:12} to ${m:0:12}" <<<"$out" \
+    && [ "$(git -C "$R" rev-parse main)" = "$(git -C "$T/$CASE/origin" rev-parse main)" ] \
+    && jq -e '(.moved // false) == false' "$run" > /dev/null \
+    || fail "release did not fast-forward cleanly to $m: $(cat "$run"); $out"
+}

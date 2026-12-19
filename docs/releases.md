@@ -284,6 +284,9 @@ the number of commits missing from the default branch and the branch name. Run `
 
 With `idle` or `button`, `release` checks again before it tags. If the default branch on GitHub still lacks
 commits from the open pull request, `release` gives the same message and stops without merging or tagging.
+When you merge the landing pull request on GitHub, Conveyor fast-forwards your local `main` to `main` on GitHub
+when no release run holds the release lock. When local `main` is still clean and behind the tested head of `main`
+on GitHub, `release` fast-forwards it before checking the checkout.
 
 With Land as `pr` and the rule Merge PR set to `release`, the cards wait in
 the pull request from `conveyor/landing`. While that pull request is open, step 4 runs the suite on the head of

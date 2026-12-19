@@ -596,12 +596,13 @@ prstate() { # <number> <jq filter, with $t the time> [jq arguments]
 # from LANDING is named there, with its link (one opened before $LANDPR was kept too), and with none open, the one it
 # names as open is closed (merged or closed on GitHub, not here), so the Board shows no Merge for it, and merged, with
 # GitHub's time, when GitHub shows it merged (closed unmerged, the one from LANDING merged on GitHub after that close is
-# named merged instead, with its cards carried, at this sync or a later one); one open that $LANDPR does not name has its carried cards worked out
+# named merged instead, with its cards carried, at this sync or a later one); when a merge is observed and no release
+# run holds RELHOLD, prmain() brings local $BRANCH to $REMOTE/$BRANCH. One open that $LANDPR does not name has its carried cards worked out
 # (prcarried()). Skipped while a push or a merge holds the push lock (each writes $LANDPR itself), and when GitHub does not answer. With Land as main
 # it still asks while $LANDPR names one open: a pull request left open when the rule changed is merged or closed on
 # GitHub later, and the Board must not keep showing it.
 prsync() {
-  local lk out n u car
+  local lk out n u car merged=''
   [ "$(landas 2>/dev/null)" = pr ] || jq -e 'objects | .merged == null and .closed == null and (.number | type) == "number"' "$LANDPR" > /dev/null 2>&1 || return 0
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null || return 0
   if flock -n "$lk"; then
@@ -616,6 +617,9 @@ prsync() {
       # sync that saw the close.
       elif n=$(jq -er 'objects | select(.merged == null) | .number | numbers' "$LANDPR" 2>/dev/null); then
         prclosed "$n"
+        if [ -n "$merged" ] && ! relheld; then
+          out=$(prmain {lk}>&-) || echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $out" >&2
+        fi
       fi
     fi
   fi
@@ -623,7 +627,7 @@ prsync() {
 }
 # prsync() with none open from LANDING: pull request <n>, which $LANDPR names open or closed unmerged, brought to
 # GitHub's state, under prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
-# with GitHub's time, so health's landingMerged names it (lib/views.sh). A lookup that fails (GitHub does not answer, or
+# with GitHub's time, so health's landingMerged names it (lib/views.sh), and sets merged=1 for prsync() to call prmain(). A lookup that fails (GitHub does not answer, or
 # the card records cannot be read) leaves $LANDPR as it is, so the next sync asks again. One recorded closed is asked
 # of again at each sync until a merge is found, and keeps the time it was first recorded closed.
 prclosed() { # <n>
@@ -640,10 +644,14 @@ prclosed() { # <n>
       && m=$(jq -c --arg c "$c" 'arrays | map(select(.isCrossRepository == false and (.mergedAt | strings) >= $c)) | max_by(.mergedAt)
         | if . == null then . else {number, mergedAt} end' <<<"$m" 2>/dev/null) && [ -n "$m" ] || return 0
   fi
-  if [ "$m" = null ]; then prstate "$n" '.closed = (.closed // $t) | .merged = (if $m == "" then null else $m end)' --arg m "$u"; return; fi
+  if [ "$m" = null ]; then
+    prstate "$n" '.closed = (.closed // $t) | .merged = (if $m == "" then null else $m end)' --arg m "$u" || return 0
+    [ -z "$u" ] || merged=1
+    return
+  fi
   car=$(stdb ask lines cards 2>/dev/null) && car=$(jq -cs --argjson n "$n" --slurpfile x "$LANDPR" \
     '[.[] | select(.step == "pushed" and .pr == $n) | .card] + ($x[0].carried // [] | arrays) | unique' <<<"$car" 2>/dev/null) || return 0
-  prstate "$(jq -r .number <<<"$m")" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car"
+  prstate "$(jq -r .number <<<"$m")" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car" && merged=1
 }
 # The rule "Merge PR" (docs/configuration.md): who merges the pull request of Land as pr. button (the default): only the
 # owner, with the Board's Merge or `conveyor.sh pr merge`; release: `release` merges it before it tags; idle: the loop
