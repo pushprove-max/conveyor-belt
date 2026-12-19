@@ -135,7 +135,11 @@ the Foreman stops and names the file. Keep the file until you have checked the o
 
 ## Start it
 
-Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:foreman` in a session in the main
+Set it up once with `/conveyor-belt:setup --foreman`. On a project that already has `.conveyor/project.json`,
+`conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions. If `settings.json` is not in
+the Foreman's folder yet, `conveyor.sh foreman --cli claude` (and **Take over** in `/terminal`) writes it from the
+host file's `foreman.compactAt` and `foreman.subagentModel` and creates `state.md` if missing, without editing
+`.claude/settings.local.json`. Then type `/conveyor-belt:foreman` in a session in the main
 checkout. You can also say "start your role" (or "you are the Foreman") as the whole message. These words do nothing in
 a worktree, or in a checkout that is not a Conveyor project.
 

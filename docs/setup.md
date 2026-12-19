@@ -467,7 +467,8 @@ skips it. Setup never changes a `CLAUDE.md` or an `AGENTS.md` that is already th
 a card changes `CLAUDE.md`, `AGENTS.md`, or a file they link only to correct text that its change made wrong, or where
 the issue asks for that change.
 
-- `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md).
+- `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md). On a project that already has
+  `.conveyor/project.json`, `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions.
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).
 
 From a shell, in your project's checkout, the same steps are

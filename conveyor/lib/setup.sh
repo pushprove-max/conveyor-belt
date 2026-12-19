@@ -107,6 +107,14 @@ setup() { # as SETUP_USAGE
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
   # question.
   [ "$#:${1-}" != 2:--lean-settings ] || alone=1
+  # --foreman given alone sets up the Foreman on an already-configured project without asking whole-project questions.
+  if [ "$#:${1-}" = 1:--foreman ]; then
+    [ -f "$PACK" ] || { echo "conveyor: $MAIN has no pack ($PACK); run /conveyor-belt:setup first" >&2; return 2; }
+    CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" setup || return 1
+    boardrenew || return 1
+    [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "${HERE%/*}/.claude/scripts" || :
+    return 0
+  fi
   while [ $# -gt 0 ]; do
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
