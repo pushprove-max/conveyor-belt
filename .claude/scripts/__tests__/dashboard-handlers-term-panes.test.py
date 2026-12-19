@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Multi-pane tmux session liveness and dead-pane exit status tests (local and remote helpers)."""
-import json
 import os
 import shutil
 import socket
 import subprocess
-import tempfile
 import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
+import term_ws_helpers as twh
 from dashboard_handlers import ds
 
 REAL_TMUX = shutil.which('tmux')
@@ -19,49 +18,20 @@ class TerminalPaneLiveness(unittest.TestCase):
     def setUp(self):
         dh.fresh()
 
-    def _start_tmux_fixture(self):
-        """Start an isolated 0700 tmux server for pane liveness checks."""
+    def _setup_pane_fixture(self):
         if not REAL_TMUX:
             self.skipTest('tmux not installed')
-        # Keep socket path short (< 85 bytes) for Unix domain socket sun_path limits on macOS and Linux.
-        sock_dir = tempfile.mkdtemp(prefix='ctp.')
-        os.chmod(sock_dir, 0o700)
-        sock = os.path.join(sock_dir, 'tmux.sock')
-        cfg = os.path.join(sock_dir, 'term.conf')
-        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\n', mode=0o600)
-        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
-        res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
-                             env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
-
-        saved = {k: os.environ.get(k) for k in ('CONVEYOR_TERM_SOCKET_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_TMUX_BIN')}
-        os.environ['CONVEYOR_TERM_SOCKET_DIR'] = sock_dir
-        os.environ.pop('CONVEYOR_TERM_SOCKET', None)
-        os.environ['CONVEYOR_TERM_TMUX_BIN'] = REAL_TMUX
-
-        def cleanup():
-            subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'],
-                           env=env, capture_output=True, check=False)
-            for k, v in saved.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-            shutil.rmtree(sock_dir, ignore_errors=True)
-
-        self.addCleanup(cleanup)
-        return sock, env
-
-    def _setup_pane_fixture(self):
-        sock, env = self._start_tmux_fixture()
         sample_dir = os.path.join(dh.M, 'sample-repo')
         os.makedirs(sample_dir, exist_ok=True)
-        short_host = socket.gethostname().split('.')[0]
-        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
-            'host': short_host,
+        host_data = {
+            'host': socket.gethostname().split('.')[0],
             'main': sample_dir,
             'records': [{'repo': 'sample', 'main': sample_dir}],
-        }))
+        }
+        sock_dir, sock, env, saved = twh.start_isolated_tmux(
+            self, prefix='ctp.', real_tmux=REAL_TMUX, host_data=host_data, set_socket_env=True,
+        )
+        self.addCleanup(twh.stop_isolated_tmux, sock_dir, sock, env, saved, REAL_TMUX)
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
 

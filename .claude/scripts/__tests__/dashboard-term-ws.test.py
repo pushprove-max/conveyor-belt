@@ -676,7 +676,9 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
                 self.assertEqual(c.status, 400, f'expected 400 for query {q!r}, got {c.status}')
 
         # Same ticket must remain unburned after 400 refusals and apply TIOCSWINSZ before Popen.
+        # HTTP 101 is sent before _term_spawn_attach runs, so hold the patch open until Popen runs.
         events = []
+        spawned = threading.Event()
         orig_set_winsize = ds._term_set_winsize
         orig_popen = ds.subprocess.Popen
 
@@ -685,14 +687,20 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             return orig_set_winsize(fd, cols, rows)
 
         def spy_popen(*args, **kwargs):
-            if args and ds.TERM_PTY_EXEC in args[0]:
+            is_attach = bool(args and ds.TERM_PTY_EXEC in args[0])
+            if is_attach:
                 events.append(('popen',))
-            return orig_popen(*args, **kwargs)
+            try:
+                return orig_popen(*args, **kwargs)
+            finally:
+                if is_attach:
+                    spawned.set()
 
         with mock.patch.object(ds, '_term_set_winsize', side_effect=spy_winsize), \
                 mock.patch.object(ds.subprocess, 'Popen', side_effect=spy_popen):
             c = self._connect(sid, tok, jar, query='?cols=117&rows=43')
-        self.assertEqual(c.status, 101)
+            self.assertEqual(c.status, 101)
+            self.assertTrue(spawned.wait(timeout=5.0), 'timed out waiting for _term_spawn_attach Popen')
         self.assertEqual(events, [('winsize', 117, 43), ('popen',)])
 
         deadline = time.monotonic() + 3.0
@@ -801,21 +809,8 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
 
 class TermWsPumpUnitTests(unittest.TestCase):
     def _new_pump(self, sid, sock=None):
-        s_srv, s_cli = socket.socketpair()
-        s_srv.setblocking(False)
-        r_fd, w_fd = os.pipe()
-        os.set_blocking(r_fd, False)
-        os.set_blocking(w_fd, False)
-        self.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
-        cli_ws = _synthetic_client_ws('127.0.0.1', f'/ws/term/{sid}', WS_PROTO)
-        srv_ws = _make_server_ws(sid)
-        slot = ds._TermAttachment(sid, 'max', 1)
-        pump = ds._TermWsPump(sock if sock is not None else s_srv, r_fd, srv_ws, ws_events, ws_utils,
-                              cookies='', peer_ip='127.0.0.1',
-                              host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',
-                              slot=slot, session_id=sid)
-        self.addCleanup(pump.sel.close)
-        return pump, slot, cli_ws, s_srv
+        return twh.make_pump(self, sid, ws_proto=WS_PROTO, ticket_prefix=TICKET_PREFIX,
+                             wsproto_mod=wsproto, ws_events=ws_events, ws_utils=ws_utils, sock=sock)
 
     def test_large_user_input_paste_and_8kib_control_caps(self):
         # Bug (#3756 D5): 8 KiB text cap closed large userInput pastes with 1009; resize/ack/ping stay capped at 8 KiB.
