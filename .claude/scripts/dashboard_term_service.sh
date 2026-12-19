@@ -294,7 +294,7 @@ set-option -s exit-empty off
 set-option -s exit-unattached off
 set-option -gw remain-on-exit on
 set-option -g status off
-set-option -g mouse off
+set-option -g mouse on
 set-option -g history-limit 10000
 set-option -s escape-time 10
 # Allow plain app-originated OSC 52 writes inside panes; ct-term.js ignores browser clipboard ? queries.

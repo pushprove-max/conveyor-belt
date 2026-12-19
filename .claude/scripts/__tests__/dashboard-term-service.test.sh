@@ -321,7 +321,7 @@ case_config_terminfo_and_probes() {
   check_has "$cfg_ok" 'set-option -s exit-unattached off' "config exit-unattached off"
   check_has "$cfg_ok" 'set-option -gw remain-on-exit on' "config remain-on-exit on"
   check_has "$cfg_ok" 'set-option -g status off' "config status off"
-  check_has "$cfg_ok" 'set-option -g mouse off' "config mouse off"
+  check_has "$cfg_ok" 'set-option -g mouse on' "config mouse on"
   check_has "$cfg_ok" 'set-option -g history-limit 10000' "config history-limit 10000"
   check_has "$cfg_ok" 'set-option -s escape-time 10' "config escape-time 10"
   # set-clipboard on lets plain app-originated OSC 52 writes work; ct-term.js ignores browser ? queries,
@@ -453,7 +453,7 @@ case_real_tmux_lifecycle() {
   check_has "$opts_s" 'escape-time 10' "live tmux escape-time 10"
   check_has "$opts_s" 'set-clipboard on' "live tmux set-clipboard on"
   check_has "$opts_g" 'status off' "live tmux status off"
-  check_has "$opts_g" 'mouse off' "live tmux mouse off"
+  check_has "$opts_g" 'mouse on' "live tmux mouse on"
   check_has "$opts_g" 'history-limit 10000' "live tmux history-limit 10000"
   check_has "$opts_g" 'prefix None' "live tmux prefix None"
   check_eq "$(<"$d/run.err")" "" "real tmux -D loaded config with zero stderr"
