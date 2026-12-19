@@ -597,7 +597,7 @@ stuckalive() { # <issue | card id>
   rm -rf "$f"; return 0
 }
 # The open cards of <issue | card id> whose own process runs in a step that `conveyor.sh shut` leaves open (shutends(),
-# lib/run.sh: its land step, its filing of follow-ups or slices), "<card> TAB <step>" a line: retry() refuses such a
+# lib/stuck.sh: its land step, its filing of follow-ups or slices), "<card> TAB <step>" a line: retry() refuses such a
 # card naming no shut, as that shut would end nothing. Bug: retry told the operator to run `conveyor.sh shut <issue>`
 # for a card filing its follow-ups. Read before the lock, as stuckalive() is.
 shutleaves() { # <issue | card id>

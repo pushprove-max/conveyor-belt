@@ -366,12 +366,12 @@ heldpick() { # <card>
 # The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh, turnchecks()) names, for the Board, the fit or lint work a card runs before a
 # review (at the review gate, including after its lint fix) or between its review and its Test or Land step; one of a lint run before any review has
 # stood is marked before "review", and the Board keeps that card on the step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() (lib/run.sh) and stuckcard() (lib/stuck.sh) read past it (stepline): a landing card is still landing.
-# shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
+# shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh and lib/stuck.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
 # Of a card's lines (a jq array), the one that names its process: the last worktree line, or split judge's start line
 # (splitpid(), lib/slices.sh), with a number pid and a text started; null when none has. The one rule of stuckcard()
-# (lib/run.sh) and cardprocs() (lib/partwait.sh).
-# shellcheck disable=SC2034 # PIDLINE: read in lib/run.sh and lib/partwait.sh
+# (lib/stuck.sh) and cardprocs() (lib/partwait.sh).
+# shellcheck disable=SC2034 # PIDLINE: read in lib/stuck.sh and lib/partwait.sh
 PIDLINE='def pidline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last;'
 betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"${4:+,\"before\":\"review\"}}"; } # <card> <issue> <fit | lint> [<anything: before the card's first review>]
 # A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
