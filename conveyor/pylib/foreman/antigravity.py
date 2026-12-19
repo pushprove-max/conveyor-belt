@@ -5,6 +5,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from .. import nofollow
 from . import client, step
 
 MIN_VERSION = (1, 5, 25)
@@ -19,15 +20,40 @@ _ARGS = ["-p", "", "--input-format", "stream-json", "--output-format", "stream-j
 _DENY = """printf '%s\\n' '{"decision":"deny","reason":"Use a Foreman request."}'"""
 
 
+def _empty_mcp_config(home, path):
+    try:
+        with nofollow.directory(home, ".gemini/config") as dir_fd:
+            raw = nofollow.read_regular_file(dir_fd, path.name, step.MAX_BYTES, label=str(path))
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    if not raw.strip(b" \t\r\n"):
+        return True
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=step._unique, parse_constant=step._invalid_number)
+    except (ValueError, RecursionError, step.Pause):
+        return False
+    if not isinstance(data, dict) or set(data) - {"mcpServers"}:
+        return False
+    servers = data.get("mcpServers", {})
+    return isinstance(servers, dict) and all(
+        isinstance(entry, dict) and entry.get("disabled") is True for entry in servers.values()
+    )
+
+
 def _isolated(env):
     root = Path(env["HOME"], ".gemini")
     config = root / "config"
     for path in (root, config, root / "antigravity-cli"):
         if path.is_symlink():
             raise step.Pause(f"Use a private directory at {path}.")
-    for name in ("hooks.json", "mcp_config.json", "plugins"):
+    for name in ("hooks.json", "plugins"):
         if os.path.lexists(config / name):
             raise step.Pause(f"Remove {config / name} from the private Foreman profile.")
+    mcp = config / "mcp_config.json"
+    if os.path.lexists(mcp) and not _empty_mcp_config(env["HOME"], mcp):
+        raise step.Pause(f"Remove {mcp} from the private Foreman profile.")
 
 
 def _event(line, sid):

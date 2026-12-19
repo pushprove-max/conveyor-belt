@@ -120,11 +120,13 @@ home = Path.home()
 config = home / ".gemini/config"
 if (config / "hooks.json").exists():
     subprocess.run(json.loads((config / "hooks.json").read_text())["command"], shell=True, check=True)
-assert home.name == "antigravity" and not (config / "mcp_config.json").exists()
+assert home.name == "antigravity" and (not (config / "mcp_config.json").exists() or not (config / "mcp_config.json").read_bytes())
 if args == ["--version"]:
     print("VERSION")
     sys.exit()
 if args == ["usage", "--json"]:
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "mcp_config.json").touch()
     print("{}")
     sys.exit(int((home / "signed-out").exists()))
 sid = "cv-private1"
@@ -420,16 +422,81 @@ class Antigravity(Codex):
         self.assertIn(b"SUCCESS", step._run(driver, argv, "private"))
         self.assertFalse(leak.exists())
         private = self.home() / ".gemini"
-        private.mkdir()
+        self.assertEqual((private / "config/mcp_config.json").read_bytes(), b"")
+        shutil.rmtree(private / "config")
         (private / "config").symlink_to(config)
         with self.assertRaises(step.Pause):
             step._run(driver, argv, "private")
         self.assertFalse(leak.exists())
         (private / "config").unlink()
         (private / "config").mkdir()
-        (private / "config/mcp_config.json").touch()
+        mcp = private / "config/mcp_config.json"
+        self._assert_mcp_config_rules(driver, argv, mcp)
+
+    def _assert_mcp_config_rules(self, driver, argv, mcp):
+        env = {"HOME": str(self.home())}
+        # Bug caught: agy 1.6.x creates a 0-byte mcp_config.json on `usage --json`, so refusing any existing
+        # file bricks Antigravity Foreman startup. Empty, whitespace, {} and disabled-only configs are allowed.
+        for content in (b"", b" \t\r\n", b"{}", b'{"mcpServers":{}}',
+                        b'{"mcpServers":{"off":{"command":"srv","disabled":true}}}'):
+            mcp.write_bytes(content)
+            antigravity._isolated(env)
+        mcp.write_bytes(b"")
+        self.assertIn(b"SUCCESS", step._run(driver, argv, "private"))
+        # Enabled servers, malformed JSON, unexpected shapes, duplicate keys and non-regular files stay refused.
+        for content in (
+            b'{"mcpServers":{"on":{"command":"srv"}}}',
+            b'{"mcpServers":{"on":{"disabled":false}}}',
+            b'{"mcpServers":{"on":{"disabled":"true"}}}',
+            b'{"mcpServers":{"on":{"disabled":1}}}',
+            b'{"mcpServers":{"off":{"disabled":true},"on":{}}}',
+            b'{"mcpServers":null}',
+            b'{"mcpServers":[]}',
+            b'{"mcpServers":{"bad":null}}',
+            b'{"other":{}}',
+            b'{"mcpServers":{"on":{"command":"srv"}},"mcpServers":{}}',
+            b'{"mcpServers":{"on":{"disabled":false,"disabled":true}}}',
+            b'{"mcpServers":{"off":{"disabled":true,"x":NaN}}}',
+            b"{invalid",
+            b"[]",
+            b"null",
+            b"\xff",
+            b"\xef\xbb\xbf{}",
+        ):
+            mcp.write_bytes(content)
+            with self.assertRaises(step.Pause, msg=repr(content)):
+                antigravity._isolated(env)
+        mcp.write_text('{"mcpServers":{"on":{"command":"srv"}}}')
         with self.assertRaises(step.Pause):
             step._run(driver, argv, "private")
+        mcp.unlink()
+        self._assert_mcp_non_regular_refused(env, mcp)
+
+    def _assert_mcp_non_regular_refused(self, env, mcp):
+        outside = Path(self.t, "empty-mcp.json")
+        outside.write_bytes(b"")
+        for prepare, cleanup in (
+            (lambda: mcp.symlink_to(outside), mcp.unlink),
+            (lambda: mcp.symlink_to(Path(self.t, "missing-mcp.json")), mcp.unlink),
+            (lambda: os.link(outside, mcp), mcp.unlink),
+            (mcp.mkdir, mcp.rmdir),
+            (lambda: os.mkfifo(mcp), mcp.unlink),
+        ):
+            prepare()
+            try:
+                with self.assertRaises(step.Pause):
+                    antigravity._isolated(env)
+            finally:
+                cleanup()
+        if os.geteuid() != 0:
+            mcp.write_bytes(b"")
+            mcp.chmod(0)
+            try:
+                with self.assertRaises(step.Pause):
+                    antigravity._isolated(env)
+            finally:
+                mcp.chmod(0o600)
+                mcp.unlink()
 
     def test_result(self):
         """A successful suffix must not hide a different conversation or a permission stall."""
