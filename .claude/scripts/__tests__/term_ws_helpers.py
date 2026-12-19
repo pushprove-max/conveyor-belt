@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared loopback TLS server, isolated tmux server, and WebSocket handshake helpers
-for terminal WebSocket tests (dashboard-term-ws.test.py, dashboard-handlers-term-chain.test.py)."""
+for terminal WebSocket tests (dashboard-term-ws.test.py, dashboard-term-ws-pump.test.py, dashboard-handlers-term-chain.test.py)."""
 import functools
+import http.client
 import json
 import os
 import shutil
@@ -122,6 +123,116 @@ def ws_masked_text_frame(text):
     else:
         hdr = bytes([0x81, 0x80 | 127]) + struct.pack('!Q', n)
     return hdr + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+
+
+def make_open_ws_client(host, target, subprotocols, *, wsproto_mod, ws_events):
+    ws = wsproto_mod.WSConnection(wsproto_mod.ConnectionType.CLIENT)
+    req_bytes = ws.send(ws_events.Request(host=host, target=target, subprotocols=subprotocols))
+    key = next(ln.split(b':', 1)[1].strip() for ln in req_bytes.split(b'\r\n')
+               if ln.lower().startswith(b'sec-websocket-key:'))
+    return ws, req_bytes, key
+
+
+def make_server_ws(sid, *, ws_proto, ticket_prefix, wsproto_mod, ws_events):
+    _, raw_up, _ = make_open_ws_client(
+        '127.0.0.1', f'/ws/term/{sid}', [ws_proto, f'{ticket_prefix}tok'],
+        wsproto_mod=wsproto_mod, ws_events=ws_events,
+    )
+    srv_ws = wsproto_mod.WSConnection(wsproto_mod.ConnectionType.SERVER)
+    srv_ws.receive_data(raw_up)
+    list(srv_ws.events())
+    srv_ws.send(ws_events.AcceptConnection(subprotocol=ws_proto))
+    return srv_ws
+
+
+def synthetic_client_ws(host, target, subproto, *, wsproto_mod, ws_events, ws_utils):
+    ws, _, key = make_open_ws_client(host, target, [subproto], wsproto_mod=wsproto_mod, ws_events=ws_events)
+    resp = (
+        b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+        b'Sec-WebSocket-Accept: ' + ws_utils.generate_accept_token(key)
+        + b'\r\nSec-WebSocket-Protocol: ' + subproto.encode('ascii') + b'\r\n\r\n'
+    )
+    ws.receive_data(resp)
+    list(ws.events())
+    return ws
+
+
+class FakeTlsSock:
+    """Wraps a real nonblocking socket to inject SSLWantWriteError, SSLWantReadError, and pending()."""
+
+    def __init__(self, sock, peer_sock, wake_bytes=b''):
+        self._sock, self._peer, self._wake = sock, peer_sock, wake_bytes
+        self._pend = []
+        self.injected_rw = False
+        self.injected_wr = False
+
+    def fileno(self):
+        return self._sock.fileno()
+
+    def pending(self):
+        return sum(len(x) for x in self._pend)
+
+    def push_pending(self, data):
+        self._pend.append(data)
+
+    def recv(self, n):
+        if not self.injected_rw:
+            self.injected_rw = True
+            raise ssl.SSLWantWriteError('renegotiate write')
+        return self._pend.pop(0) if self._pend else self._sock.recv(n)
+
+    def send(self, data):
+        if not self.injected_wr:
+            self.injected_wr = True
+            if self._wake:
+                self._peer.sendall(self._wake)
+            raise ssl.SSLWantReadError('renegotiate read')
+        return self._sock.send(data)
+
+
+def audit_rows():
+    return [json.loads(line) for line in dh.lines(dh.AU) if line.strip()]
+
+
+def https_json(port, method, path, body=None, *, jar=None, origin=None, host=None):
+    conn = http.client.HTTPSConnection('127.0.0.1', port, timeout=10, context=ssl._create_unverified_context())
+    try:
+        hdrs = {'Host': host or f'127.0.0.1:{port}'}
+        if origin is not None:
+            hdrs['Origin'] = origin
+        if jar:
+            hdrs['Cookie'] = jar.header()
+        payload = json.dumps(body).encode() if body is not None else None
+        if payload is not None:
+            hdrs['Content-Type'] = 'application/json'
+        conn.request(method, path, body=payload, headers=hdrs)
+        resp = conn.getresponse()
+        raw = resp.read()
+        if jar is not None:
+            jar.take(resp.msg)
+        return resp.status, resp.msg, raw
+    finally:
+        conn.close()
+
+
+def make_pump(testcase, sid, *, ws_proto, ticket_prefix, wsproto_mod, ws_events, ws_utils, sock=None):
+    s_srv, s_cli = socket.socketpair()
+    s_srv.setblocking(False)
+    r_fd, w_fd = os.pipe()
+    os.set_blocking(r_fd, False)
+    os.set_blocking(w_fd, False)
+    testcase.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
+    cli_ws = synthetic_client_ws('127.0.0.1', f'/ws/term/{sid}', ws_proto,
+                                 wsproto_mod=wsproto_mod, ws_events=ws_events, ws_utils=ws_utils)
+    srv_ws = make_server_ws(sid, ws_proto=ws_proto, ticket_prefix=ticket_prefix,
+                            wsproto_mod=wsproto_mod, ws_events=ws_events)
+    slot = ds._TermAttachment(sid, 'max', 1)
+    pump = ds._TermWsPump(sock if sock is not None else s_srv, r_fd, srv_ws, ws_events, ws_utils,
+                          cookies='', peer_ip='127.0.0.1',
+                          host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',
+                          slot=slot, session_id=sid)
+    testcase.addCleanup(pump.sel.close)
+    return pump, slot, cli_ws, s_srv
 
 
 class WsTlsClient:

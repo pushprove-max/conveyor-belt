@@ -6,8 +6,8 @@
   MAX_TERM_ATTACHMENTS = 4 cap, userInput-only idle refresh, and attach child reaping leaving tmux alive.
 - 5-second exact grant recheck disconnecting on lock, logout, expiry, and MFA/enrollment change.
 - Read-only GET /api/terms/<id>/history plain-text capture (2000/10000 lines, alternateOn) behind pp_term.
-- Concurrent multi-window attach to one session with independent close."""
-import http.client
+- Concurrent multi-window attach to one session with independent close.
+Direct _TermWsPump unit tests live in dashboard-term-ws-pump.test.py."""
 import json
 import os
 import selectors
@@ -22,7 +22,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 import term_ws_helpers as twh
-from dashboard_handlers import AU, PW, ds, pyotp
+from dashboard_handlers import PW, ds, pyotp
 
 try:
     import h11  # noqa: F401
@@ -39,90 +39,16 @@ KIB = 1024
 
 
 def _make_server_ws(sid):
-    _, raw_up, _ = _make_open_ws_client('127.0.0.1', f'/ws/term/{sid}', [WS_PROTO, f'{TICKET_PREFIX}tok'])
-    srv_ws = wsproto.WSConnection(wsproto.ConnectionType.SERVER)
-    srv_ws.receive_data(raw_up)
-    list(srv_ws.events())
-    srv_ws.send(ws_events.AcceptConnection(subprotocol=WS_PROTO))
-    return srv_ws
+    return twh.make_server_ws(sid, ws_proto=WS_PROTO, ticket_prefix=TICKET_PREFIX,
+                              wsproto_mod=wsproto, ws_events=ws_events)
 
 
-def _audit_rows():
-    return [json.loads(line) for line in dh.lines(AU) if line.strip()]
-
-
-def _https_json(port, method, path, body=None, *, jar=None, origin=None, host=None):
-    conn = http.client.HTTPSConnection('127.0.0.1', port, timeout=10, context=ssl._create_unverified_context())
-    try:
-        hdrs = {'Host': host or f'127.0.0.1:{port}'}
-        if origin is not None:
-            hdrs['Origin'] = origin
-        if jar:
-            hdrs['Cookie'] = jar.header()
-        payload = json.dumps(body).encode() if body is not None else None
-        if payload is not None:
-            hdrs['Content-Type'] = 'application/json'
-        conn.request(method, path, body=payload, headers=hdrs)
-        resp = conn.getresponse()
-        raw = resp.read()
-        if jar is not None:
-            jar.take(resp.msg)
-        return resp.status, resp.msg, raw
-    finally:
-        conn.close()
-
-
-def _make_open_ws_client(host, target, subprotocols):
-    ws = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
-    req_bytes = ws.send(ws_events.Request(host=host, target=target, subprotocols=subprotocols))
-    key = next(ln.split(b':', 1)[1].strip() for ln in req_bytes.split(b'\r\n')
-               if ln.lower().startswith(b'sec-websocket-key:'))
-    return ws, req_bytes, key
+_audit_rows = twh.audit_rows
 
 
 def _synthetic_client_ws(host, target, subproto):
-    ws, _, key = _make_open_ws_client(host, target, [subproto])
-    resp = (
-        b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-        b'Sec-WebSocket-Accept: ' + ws_utils.generate_accept_token(key)
-        + b'\r\nSec-WebSocket-Protocol: ' + subproto.encode('ascii') + b'\r\n\r\n'
-    )
-    ws.receive_data(resp)
-    list(ws.events())
-    return ws
-
-
-class _FakeTlsSock:
-    """Wraps a real nonblocking socket to inject SSLWantWriteError, SSLWantReadError, and pending()."""
-
-    def __init__(self, sock, peer_sock, wake_bytes=b''):
-        self._sock, self._peer, self._wake = sock, peer_sock, wake_bytes
-        self._pend = []
-        self.injected_rw = False
-        self.injected_wr = False
-
-    def fileno(self):
-        return self._sock.fileno()
-
-    def pending(self):
-        return sum(len(x) for x in self._pend)
-
-    def push_pending(self, data):
-        self._pend.append(data)
-
-    def recv(self, n):
-        if not self.injected_rw:
-            self.injected_rw = True
-            raise ssl.SSLWantWriteError('renegotiate write')
-        return self._pend.pop(0) if self._pend else self._sock.recv(n)
-
-    def send(self, data):
-        if not self.injected_wr:
-            self.injected_wr = True
-            if self._wake:
-                self._peer.sendall(self._wake)
-            raise ssl.SSLWantReadError('renegotiate read')
-        return self._sock.send(data)
+    return twh.synthetic_client_ws(host, target, subproto,
+                                   wsproto_mod=wsproto, ws_events=ws_events, ws_utils=ws_utils)
 
 
 class _WsTlsClient(twh.WsTlsClient):
@@ -152,10 +78,10 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self.addCleanup(cleanup)
 
     def _get(self, path, jar=None):
-        return _https_json(self.port, 'GET', path, jar=jar, host=self.host)
+        return twh.https_json(self.port, 'GET', path, jar=jar, host=self.host)
 
     def _post(self, path, body, jar):
-        return _https_json(self.port, 'POST', path, body, jar=jar, origin=self.origin, host=self.host)
+        return twh.https_json(self.port, 'POST', path, body, jar=jar, origin=self.origin, host=self.host)
 
     def _login_local(self):
         jar = dh.Jar()
@@ -403,7 +329,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         cli_ws = _synthetic_client_ws('127.0.0.1', f'/ws/term/{sid}', WS_PROTO)
         srv_ws = _make_server_ws(sid)
         # Build benign wake frame BEFORE CloseConnection (wsproto refuses frames after Close).
-        fake_sock = _FakeTlsSock(s_srv, s_cli, wake_bytes=cli_ws.send(ws_events.Pong(payload=b'wake')))
+        fake_sock = twh.FakeTlsSock(s_srv, s_cli, wake_bytes=cli_ws.send(ws_events.Pong(payload=b'wake')))
         fake_sock.push_pending(cli_ws.send(ws_events.TextMessage(data='{"type":"ping"}')))
         fake_sock.push_pending(cli_ws.send(ws_events.BytesMessage(data=b'FROM_PENDING\n')))
         fake_sock.push_pending(cli_ws.send(ws_events.CloseConnection(code=1000)))
@@ -773,180 +699,6 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             time.sleep(0.05)  # wait for tmux attach client to report initial PTY winsize
         self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
         c.close()
-
-
-class TermWsPumpUnitTests(unittest.TestCase):
-    def _new_pump(self, sid, sock=None):
-        s_srv, s_cli = socket.socketpair()
-        s_srv.setblocking(False)
-        r_fd, w_fd = os.pipe()
-        os.set_blocking(r_fd, False)
-        os.set_blocking(w_fd, False)
-        self.addCleanup(lambda: (s_srv.close(), s_cli.close(), os.close(r_fd), os.close(w_fd)))
-        cli_ws = _synthetic_client_ws('127.0.0.1', f'/ws/term/{sid}', WS_PROTO)
-        srv_ws = _make_server_ws(sid)
-        slot = ds._TermAttachment(sid, 'max', 1)
-        pump = ds._TermWsPump(sock if sock is not None else s_srv, r_fd, srv_ws, ws_events, ws_utils,
-                              cookies='', peer_ip='127.0.0.1',
-                              host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',
-                              slot=slot, session_id=sid)
-        self.addCleanup(pump.sel.close)
-        return pump, slot, cli_ws, s_srv
-
-    def test_backpressure_stall_since_resets_on_progress_and_detaches_when_stalled(self):
-        # Bug: stall_since was never reset on ACK lowering unacked_bytes or sock.send succeeding while paused,
-        # detaching slow-but-draining clients at 30s; no-op ACKs when unacked_bytes == 0 must not extend the timer.
-        sid = 'ct-0123456789ab'
-        clock = [0.0]
-        sent_once = [False]
-
-        class _SlowSendSock:
-            def send(self, buf):
-                if sent_once[0]:
-                    raise BlockingIOError()
-                sent_once[0] = True
-                return min(len(buf), 16 * KIB)
-
-        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
-            pump, slot, cli_ws, _ = self._new_pump(sid, sock=_SlowSendSock())
-            pump.next_dead_check = None
-            pump.next_recheck = 999.0
-            pump.unacked_bytes = 256 * KIB
-            pump._update_backpressure()
-            self.assertTrue(pump.pty_paused)
-            self.assertEqual((pump.stall_since, slot.stall_since), (0.0, 0.0))
-
-            # Partial ACK lowering unacked_bytes (still > 64 KiB) keeps paused and resets stall_since.
-            clock[0] = 20.0
-            pump._handle_control(json.dumps({'type': 'ack', 'bytes': 64 * KIB}))
-            self.assertTrue(pump.pty_paused)
-            self.assertEqual(pump.unacked_bytes, 192 * KIB)
-            self.assertEqual((pump.stall_since, slot.stall_since), (20.0, 20.0))
-
-            # Past 30s from initial pause: must still be open because ACK made forward progress at 20s.
-            clock[0] = 35.0
-            pump._check_timers(35.0)
-            self.assertFalse(pump.closing)
-
-            # Successful partial sock.send while paused above low water resets stall_since again.
-            pump.ws_out.extend(b'A' * (32 * KIB))
-            clock[0] = 45.0
-            pump._flush_ws()
-            self.assertEqual(len(pump.ws_inflight), 16 * KIB)
-            self.assertTrue(pump.pty_paused)
-            self.assertEqual((pump.stall_since, slot.stall_since), (45.0, 45.0))
-            pump.ws_out.clear()
-            pump.ws_inflight = b''
-
-            clock[0] = 60.0
-            pump._check_timers(60.0)
-            self.assertFalse(pump.closing)
-
-            # No progress for 30s after last send: must detach with 1013 / backpressure-stall.
-            clock[0] = 75.0
-            pump._check_timers(75.0)
-            self.assertTrue(pump.closing)
-            self.assertEqual(pump.close_reason, 'backpressure-stall')
-            cli_ws.receive_data(bytes(pump.ws_out))
-            evs = list(cli_ws.events())
-            self.assertEqual(len(evs), 1)
-            self.assertEqual((type(evs[0]), evs[0].code), (ws_events.CloseConnection, 1013))
-
-    def test_zero_progress_ack_does_not_reset_stall_since(self):
-        # Bug: an ACK frame arriving while unacked_bytes == 0 (paused by queued >= max_ws_out) could reset
-        # stall_since without actually draining bytes, keeping a wedged client attached indefinitely.
-        sid = 'ct-0123456789ab'
-        clock = [100.0]
-        with mock.patch.object(ds.time, 'monotonic', side_effect=lambda: clock[0]):
-            pump, slot, _, _ = self._new_pump(sid)
-            pump.next_dead_check = None
-            pump.next_recheck = 999.0
-            pump.ws_out.extend(b'Z' * pump.max_ws_out)
-            pump._update_backpressure()
-            self.assertTrue(pump.pty_paused)
-            self.assertEqual((pump.stall_since, slot.stall_since), (100.0, 100.0))
-            clock[0] = 120.0
-            pump._handle_control(json.dumps({'type': 'ack', 'bytes': 1024}))
-            self.assertEqual((pump.stall_since, slot.stall_since), (100.0, 100.0))
-            clock[0] = 130.0
-            pump._check_timers(130.0)
-            self.assertTrue(pump.closing)
-            self.assertEqual(pump.close_reason, 'backpressure-stall')
-
-    def test_local_pane_dead_probe_runs_off_pump_thread(self):
-        # Bug: local _check_pane_dead ran synchronously on the PTY pump thread, blocking I/O and pushing
-        # eviction teardown past TERM_WS_EVICT_WAIT (5s).
-        sid = 'ct-0123456789ab'
-        pump, _, cli_ws, _ = self._new_pump(sid)
-        started = threading.Event()
-        release = threading.Event()
-        calls = 0
-
-        def slow_probe(target):
-            nonlocal calls
-            calls += 1
-            self.assertEqual(target, sid)
-            started.set()
-            release.wait(timeout=5)
-            return (True, 5)
-
-        self.addCleanup(release.set)
-        with mock.patch.object(pump, '_grant_ok', return_value=True), \
-                mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
-            # Must return before release is set (non-blocking) and must not start a second concurrent probe.
-            pump._check_timers(pump.next_dead_check)
-            self.assertTrue(started.wait(timeout=5), 'background local probe did not start')
-            self.assertFalse(pump.closing)
-            pump._check_timers(pump.next_dead_check)
-            self.assertEqual(calls, 1)
-
-            release.set()
-            self.assertIsNotNone(pump._dead_probe_thread)
-            pump._dead_probe_thread.join(timeout=5)
-            self.assertFalse(pump._dead_probe_thread.is_alive())
-            pump._check_timers(time.monotonic())
-
-        self.assertTrue(pump.closing)
-        self.assertEqual(pump.close_reason, 'pane-dead')
-        cli_ws.receive_data(bytes(pump.ws_out))
-        evs = list(cli_ws.events())
-        self.assertEqual(len(evs), 2)
-        self.assertEqual((type(evs[0]), json.loads(evs[0].data)), (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 5}))
-        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
-
-    def test_parse_ws_size_and_spawn_attach_optional_dims(self):
-        # Bug: invalid query shapes (unicode digits, huge digit strings, missing pair) must be refused,
-        # boundary values 1..500 and 1..200 must pass, and omitting dims must skip TIOCSWINSZ.
-        self.assertEqual(ds._term_parse_ws_size(''), (None, None))
-        self.assertEqual(ds._term_parse_ws_size('cols=1&rows=1'), (1, 1))
-        self.assertEqual(ds._term_parse_ws_size('cols=500&rows=200'), (500, 200))
-        for bad in (
-            'cols=0&rows=1', 'cols=501&rows=1', 'cols=1&rows=0', 'cols=1&rows=201',
-            'cols=80', 'rows=24', 'cols=80&rows=24&x=1', 'cols=80&rows=24&rows=25',
-            'cols=80&rows=24&', 'cols=%D9%A8%D9%A0&rows=24', f'cols={"9" * 5000}&rows=24',
-        ):
-            self.assertIsNone(ds._term_parse_ws_size(bad), f'expected None for {bad[:40]!r}')
-
-        fake_proc = mock.Mock(pid=12345)
-        fake_proc.poll.return_value = 0
-        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
-                mock.patch.object(ds.os, 'close'), \
-                mock.patch.object(ds.os, 'set_blocking'), \
-                mock.patch.object(ds, '_term_set_winsize') as m_ws, \
-                mock.patch.object(ds.subprocess, 'Popen', return_value=fake_proc) as m_popen:
-            master_fd, proc = ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'])
-        self.assertEqual((master_fd, proc), (10, fake_proc))
-        m_ws.assert_not_called()
-        m_popen.assert_called_once()
-
-        order = []
-        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
-                mock.patch.object(ds.os, 'close'), \
-                mock.patch.object(ds.os, 'set_blocking'), \
-                mock.patch.object(ds, '_term_set_winsize', side_effect=lambda *a: order.append(('ws', a))), \
-                mock.patch.object(ds.subprocess, 'Popen', side_effect=lambda *a, **kw: (order.append(('popen',)), fake_proc)[1]):
-            ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'], cols=90, rows=30)
-        self.assertEqual(order, [('ws', (10, 90, 30)), ('popen',)])
 
 
 if __name__ == '__main__':
