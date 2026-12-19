@@ -324,7 +324,8 @@ def term_host_targets():
 
 
 def term_host_attach_command(target, remote_sock, raw_sid):
-    """Build a shell-safe `ssh -tt ... 'tmux -N -S ... attach-session -t ...'` command for a remote session."""
+    """Build a shell-safe `ssh -tt ... 'env -u TMUX tmux -N -S ... attach-session -t ...'` command for a remote
+    session."""
     if not _term_valid_ssh_target(target) or not _term_valid_remote_sock(remote_sock):
         return None
     inner = globals()['term_attach_command'](remote_sock, raw_sid, no_start=True)
@@ -367,8 +368,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
             if not require_service and e.code == 503 and getattr(e, 'reason', None) == 'service-unavailable':
                 return []
             raise
-    run = term_tmux_host_run(target, remote_sock, ['list-sessions', '-F', g['TERM_TMUX_LIST_FMT']])
-    if run.returncode != 0:
+    def _handle_rc(run):
         if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
             return []
         if _term_host_tmux_absent(run.stderr):
@@ -378,7 +378,17 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
                          503, 'service-unavailable')
         print(f'dashboard: term_host_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
         _term_host_check_rc(run, None, target, f'could not list remote terminal sessions on {target}')
-    return _term_parse_host_sessions(run.stdout, host, target=target, remote_sock=remote_sock)
+
+    run = term_tmux_host_run(target, remote_sock, ['list-sessions', '-F', g['TERM_TMUX_LIST_FMT']])
+    if run.returncode != 0:
+        return _handle_rc(run)
+    sessions = _term_parse_host_sessions(run.stdout, host, target=target, remote_sock=remote_sock)
+    return g['_term_reconcile_dead_sessions'](
+        sessions,
+        lambda *a: term_tmux_host_run(target, remote_sock, list(a)),
+        id_prefix=TERM_HOST_SESSION_PREFIX,
+        on_error=_handle_rc,
+    )
 
 
 def term_host_status_sessions():
@@ -525,8 +535,8 @@ def _term_host_split_probe_stdout(stdout):
 
 
 def _term_host_pane_dead_probe_script(raw_sid, fmt):
-    """Single POSIX script verifying the remote socket and running tmux display-message for pane_dead."""
-    return _term_host_sock_tmux_script(['display-message', '-p', '-t', f'={raw_sid}:', fmt])
+    """Single POSIX script verifying the remote socket and running tmux list-panes -s for pane_dead."""
+    return _term_host_sock_tmux_script(['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt])
 
 
 def _term_host_probe_fail(target, *, invalidate_sock=None):
@@ -542,7 +552,7 @@ def _term_host_probe_fail(target, *, invalidate_sock=None):
 
 def _term_host_parse_probe_output(stdout, cached_sock):
     """Parse pane_dead probe stdout, returning (parsed_status, sock_to_cache_or_None) or (None, None)."""
-    parse_dead = globals()['_term_parse_pane_dead']
+    parse_dead = globals()['_term_parse_session_panes_dead']
     if cached_sock is not None:
         return parse_dead(stdout), None
     sock_line, dead_out = _term_host_split_probe_stdout(stdout)
@@ -576,7 +586,7 @@ def term_host_pane_dead_status(session_id):
         if cached_sock is not None:
             run = term_tmux_host_run(
                 target, cached_sock,
-                ['display-message', '-p', '-t', f'={raw_sid}:', fmt],
+                ['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt],
                 timeout=TERM_SSH_TIMEOUT,
             )
         else:

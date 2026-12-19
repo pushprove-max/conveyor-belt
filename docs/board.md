@@ -135,7 +135,7 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
 - On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
   **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
-- **Copy attach command** in the status bar copies a shell-safe `tmux -S '<socket>' attach-session -t '=<session>'`
+- **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
   notice bar displays the command.

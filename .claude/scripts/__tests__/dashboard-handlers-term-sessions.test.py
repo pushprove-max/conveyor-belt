@@ -1,15 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Lazy wsproto loading (503 only on WS upgrades), preexec-free PTY launcher helper (conveyor_pty_exec.py),
-and local tmux session management (POST /api/terms, GET /api/terms, POST /api/terms/kill) via term_tmux()
+"""Lazy wsproto loading (503 only on WS upgrades) and local tmux session management
+(POST /api/terms, GET /api/terms, POST /api/terms/kill) via term_tmux()
 tested through dashboard_server.py's Handler in-process."""
-import errno
 import json
 import os
 import re
-import select
 import shlex
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -23,7 +20,6 @@ from unittest import mock
 import dashboard_handlers as dh
 from dashboard_handlers import AU, PORT, PW, H, U, ds
 
-PTY_EXEC = os.path.join(dh.SCRIPTS, 'conveyor_pty_exec.py')
 REQ_FILE = os.path.join(dh.SCRIPTS, 'requirements.txt')
 TERM_SVC = os.path.join(dh.SCRIPTS, 'dashboard_term_service.sh')
 REAL_TMUX = shutil.which('tmux')
@@ -35,31 +31,6 @@ def audit_rows():
 
 def unlock_local(jar):
     return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
-
-
-def read_pty_all(master_fd, proc, timeout=10.0):
-    """Drain master_fd until EOF or process exit without busy-sleeping."""
-    chunks = []
-    deadline = time.monotonic() + timeout
-    while True:
-        left = max(0.0, deadline - time.monotonic())
-        if left == 0.0:
-            break
-        rlist, _, _ = select.select([master_fd], [], [], min(0.2, left))
-        if rlist:
-            try:
-                data = os.read(master_fd, 4096)
-            except OSError as e:
-                if e.errno == errno.EIO:
-                    break
-                raise
-            if not data:
-                break
-            chunks.append(data)
-        elif proc.poll() is not None:
-            break
-    rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
-    return rc, b''.join(chunks).decode('utf-8', 'replace')
 
 
 class TerminalWsprotoAndSessions(unittest.TestCase):
@@ -175,31 +146,6 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIn('.claude/scripts/dashboard_server_term_grants.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term_ws.py', tracked)
-
-    def _run_pty(self, cmd, *, use_slave_fd=True):
-        """Run conveyor_pty_exec.py against a real PTY without preexec_fn; return (rc, output, slave_name)."""
-        master_fd, slave_fd = os.openpty()
-        slave_name = os.ttyname(slave_fd)
-        try:
-            if use_slave_fd:
-                proc = subprocess.Popen(
-                    [sys.executable, PTY_EXEC, '--slave-fd', str(slave_fd), '--', *cmd],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    pass_fds=(slave_fd,), close_fds=True,
-                )
-            else:
-                proc = subprocess.Popen(
-                    [sys.executable, PTY_EXEC, '--', *cmd],
-                    stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True,
-                )
-            os.close(slave_fd)
-            slave_fd = -1
-            rc, out = read_pty_all(master_fd, proc)
-        finally:
-            os.close(master_fd)
-            if slave_fd >= 0:
-                os.close(slave_fd)
-        return rc, out, slave_name
 
     def _setup_default_host(self):
         """Write a default single-machine host.json ({host, main}) resolving to record 'project'."""
@@ -754,68 +700,6 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         for sid in ids_after_evict:
             self.assertIn(sid, r_full.text)
 
-    def test_conveyor_pty_exec_acquires_ctty_without_preexec_fn(self):
-        # Bug: conveyor_pty_exec.py failing to acquire a controlling terminal via setsid()+TIOCSCTTY without
-        # preexec_fn, failing to bind stdio, or leaving SIGPIPE ignored for exec'd programs.
-        probe = (
-            'import json, os\n'
-            'ctty_ok = False\n'
-            'try:\n'
-            '    fd = os.open("/dev/tty", os.O_RDWR)\n'
-            '    os.close(fd)\n'
-            '    ctty_ok = True\n'
-            'except OSError:\n'
-            '    pass\n'
-            'print(json.dumps({\n'
-            '    "ctty_ok": ctty_ok,\n'
-            '    "sid_eq_pid": os.getsid(0) == os.getpid(),\n'
-            '    "fg_pgrp_ok": os.tcgetpgrp(0) == os.getpgrp(),\n'
-            '    "stdio": [os.ttyname(0), os.ttyname(1), os.ttyname(2)],\n'
-            '}))\n'
-        )
-        # Mode 1: explicit --slave-fd passed via pass_fds (no preexec_fn).
-        rc, out, slave_name = self._run_pty([sys.executable, '-c', probe], use_slave_fd=True)
-        self.assertEqual(rc, 0, f'pty_exec --slave-fd failed: {out!r}')
-        info = json.loads(out.strip().splitlines()[-1])
-        self.assertTrue(info['ctty_ok'], f'failed to acquire /dev/tty: {info!r}')
-        self.assertTrue(info['sid_eq_pid'], f'setsid did not create new session: {info!r}')
-        self.assertTrue(info['fg_pgrp_ok'], f'TIOCSCTTY did not bind fg pgrp: {info!r}')
-        self.assertEqual(info['stdio'], [slave_name, slave_name, slave_name])
-
-        # Mode 2: default fd 0 (stdin/stdout/stderr bound to slave_fd, no preexec_fn).
-        rc2, out2, slave_name2 = self._run_pty([sys.executable, '-c', probe], use_slave_fd=False)
-        self.assertEqual(rc2, 0, f'pty_exec default fd 0 failed: {out2!r}')
-        info2 = json.loads(out2.strip().splitlines()[-1])
-        self.assertTrue(info2['ctty_ok'] and info2['sid_eq_pid'] and info2['fg_pgrp_ok'])
-        self.assertEqual(info2['stdio'], [slave_name2, slave_name2, slave_name2])
-
-        # Verify SIGPIPE is restored to SIG_DFL for exec'd non-Python programs.
-        rc_pipe, _, _ = self._run_pty(['/bin/sh', '-c', 'kill -PIPE $$'], use_slave_fd=True)
-        self.assertEqual(rc_pipe, -signal.SIGPIPE, f'expected SIGPIPE (-{signal.SIGPIPE}), got {rc_pipe}')
-
-    def test_conveyor_pty_exec_exits_cleanly_on_exec_and_usage_failures(self):
-        # Bug: conveyor_pty_exec.py crashing with a Python traceback or wrong exit code on exec or arg failures.
-        rc_missing, out_missing, _ = self._run_pty(['/nonexistent/conveyor-no-such-bin'], use_slave_fd=True)
-        self.assertEqual(rc_missing, 127, f'expected exit 127 for ENOENT, got {rc_missing}: {out_missing!r}')
-        self.assertIn('cannot exec', out_missing)
-        self.assertNotIn('Traceback', out_missing)
-
-        noexec = os.path.join(dh.M, 'not-exec')
-        dh.write(noexec, '#!/bin/sh\necho hi\n', mode=0o600)
-        rc_perm, out_perm, _ = self._run_pty([noexec], use_slave_fd=True)
-        self.assertEqual(rc_perm, 126, f'expected exit 126 for EACCES, got {rc_perm}: {out_perm!r}')
-        self.assertIn('cannot exec', out_perm)
-        self.assertNotIn('Traceback', out_perm)
-
-        bad_empty = subprocess.run([sys.executable, PTY_EXEC], capture_output=True, text=True, check=False)
-        self.assertEqual(bad_empty.returncode, 2)
-        self.assertNotIn('Traceback', bad_empty.stderr)
-        bad_notty = subprocess.run([sys.executable, PTY_EXEC, '--', '/bin/true'],
-                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-        self.assertEqual(bad_notty.returncode, 2)
-        self.assertIn('not a TTY', bad_notty.stderr)
-        self.assertNotIn('Traceback', bad_notty.stderr)
-
     @staticmethod
     def _run_in_thread(fn, timeout=2.0):
         box = []
@@ -907,6 +791,120 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         for remote_op in ('create', 'kill'):
             with self.subTest(remote_op=remote_op):
                 self._assert_local_create_kill_while_remote_blocks(jar, remote_op, orig_run_script)
+
+    def test_attach_command_defaults_to_env_unset_tmux_and_no_start(self):
+        # Bug (#3755 D2): term_attach_command() omitted env -u TMUX and defaulted no_start=False, so pasting
+        # attachCommand when conveyor-term is down spawned a bare server and pasting inside tmux failed nesting.
+        _, sock, _, _ = self._start_tmux_fixture()
+        self._setup_default_host()
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        self.assertEqual(
+            ds.term_attach_command('/tmp/a/tmux.sock', 'ct-0123456789ab'),
+            "env -u TMUX tmux -N -S '/tmp/a/tmux.sock' attach-session -t '=ct-0123456789ab'",
+        )
+        self.assertEqual(
+            ds.term_attach_command('/tmp/a/tmux.sock', 'ct-0123456789ab', no_start=False),
+            "env -u TMUX tmux -S '/tmp/a/tmux.sock' attach-session -t '=ct-0123456789ab'",
+        )
+        remote_cmd = ds.term_host_attach_command('ops@buildbox.example.com', '/run/user/1000/conveyor-term/tmux.sock',
+                                                 'ct-0123456789ab')
+        self.assertIn("env -u TMUX tmux -N -S '/run/user/1000/conveyor-term/tmux.sock'", remote_cmd.replace("'\"'\"'", "'"))
+
+        r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+        self.assertEqual(r_new.status, 201)
+        sess = r_new.json()
+        want = f"env -u TMUX tmux -N -S '{sock}' attach-session -t '={sess['id']}'"
+        self.assertEqual(sess['attachCommand'], want)
+        listed = dh.get('/api/terms', jar).json()['sessions']
+        self.assertEqual([s['attachCommand'] for s in listed if s['id'] == sess['id']], [want])
+
+    def test_parse_session_panes_dead_is_strict(self):
+        # Bug (#3755 D4): multi-pane liveness parser must report alive if any pane is live and reject malformed lines.
+        self.assertEqual(ds._term_parse_session_panes_dead('1\t0\n0\t\n'), (False, None))
+        self.assertEqual(ds._term_parse_session_panes_dead('1\t\n1\t7\n'), (True, 7))
+        for bad in ('', '\n', '0\t\n\n', '0\t\ngarbage\n', '1\t0\nextra\n', '0\t\r'):
+            self.assertIsNone(ds._term_parse_session_panes_dead(bad), f'expected None for {bad!r}')
+
+    def _with_temp_probe_cache(self, target, sock):
+        prev_sock = ds._TERM_HOST_SOCK_CACHE.get(target)
+        prev_backoff = ds._TERM_HOST_PROBE_BACKOFF.get(target)
+
+        def restore():
+            if prev_sock is None:
+                ds._TERM_HOST_SOCK_CACHE.pop(target, None)
+            else:
+                ds._TERM_HOST_SOCK_CACHE[target] = prev_sock
+            if prev_backoff is None:
+                ds._TERM_HOST_PROBE_BACKOFF.pop(target, None)
+            else:
+                ds._TERM_HOST_PROBE_BACKOFF[target] = prev_backoff
+
+        self.addCleanup(restore)
+        ds._TERM_HOST_SOCK_CACHE[target] = sock
+        ds._TERM_HOST_PROBE_BACKOFF.pop(target, None)
+
+    def test_multipane_session_with_dead_active_pane_stays_alive(self):
+        # Bug (#3755 D4): session liveness read #{pane_dead} from the active pane only, falsely marking a
+        # multi-pane session dead when a dead pane had focus in list-sessions or pane_dead probes.
+        jar, sample_dir, tmux_ok = self._setup_cap_fixture()
+        tmux_ok('new-session', '-d', '-s', 'mixed', '-c', sample_dir)
+        tmux_ok('set-option', '-t', '=mixed:', 'remain-on-exit', 'on')
+        tmux_ok('wait-for', '-L', 'mp-dead-1')
+        tmux_ok('set-hook', '-t', '=mixed:', 'pane-died', 'wait-for -U mp-dead-1')
+        tmux_ok('split-window', '-t', '=mixed:', "sh -c 'exit 7'")
+        tmux_ok('wait-for', '-L', 'mp-dead-1', timeout=5)
+        tmux_ok('wait-for', '-U', 'mp-dead-1')
+
+        # Confirm the dead split pane is active so raw list-sessions reports 1\t7.
+        raw_list = tmux_ok('list-sessions', '-F', '#{session_name}\t#{pane_dead}\t#{pane_dead_status}').stdout.strip()
+        self.assertEqual(raw_list, 'mixed\t1\t7')
+
+        # Local GET /api/terms and term_pane_dead_status must both report the session alive.
+        row = next(s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == 'mixed')
+        self.assertEqual((row['dead'], row['exitStatus']), (False, None))
+        self.assertEqual(ds.term_pane_dead_status('mixed'), (False, None))
+
+        # Remote sibling helpers (term_host_list_sessions / term_host_pane_dead_status) must report alive too.
+        target = 'ops@buildbox.example.com'
+        self._with_temp_probe_cache(target, '/tmp/tmux.sock')
+        def fake_host_tmux(_t, _s, args, timeout=None):
+            return tmux_ok(*args, timeout=timeout)
+        with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+            host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
+        self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-mixed', False, None)])
+        with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
+                mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+            self.assertEqual(ds.term_host_pane_dead_status('host-mixed'), (False, None))
+
+        # Once the remaining live pane also exits, both APIs report the session dead.
+        tmux_ok('select-pane', '-t', '=mixed:0.0')
+        tmux_ok('wait-for', '-L', 'mp-dead-2')
+        tmux_ok('set-hook', '-t', '=mixed:', 'pane-died', 'wait-for -U mp-dead-2')
+        tmux_ok('respawn-pane', '-k', '-t', '=mixed:0.0', "sh -c 'exit 9'")
+        tmux_ok('wait-for', '-L', 'mp-dead-2', timeout=5)
+        tmux_ok('wait-for', '-U', 'mp-dead-2')
+        tmux_ok('set-hook', '-u', '-t', '=mixed:', 'pane-died')
+        dead_row = next(s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == 'mixed')
+        self.assertEqual((dead_row['dead'], dead_row['exitStatus']), (True, 9))
+        self.assertEqual(ds.term_pane_dead_status('mixed'), (True, 9))
+
+        # No extra list-panes call when all sessions are already reported alive.
+        orig_tmux_run = ds.term_tmux_run
+        seen_cmds = []
+
+        def spy_tmux_run(*args, **kw):
+            seen_cmds.append(args[0] if args else '')
+            return orig_tmux_run(*args, **kw)
+
+        tmux_ok('kill-session', '-t', '=mixed')
+        tmux_ok('new-session', '-d', '-s', 'all-live', '-c', sample_dir)
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=spy_tmux_run):
+            live_rows = ds.term_list_sessions()
+        self.assertEqual([(s['id'], s['dead']) for s in live_rows], [('all-live', False)])
+        self.assertEqual(seen_cmds, ['list-sessions'])
 
 
 if __name__ == '__main__':

@@ -103,15 +103,15 @@ def _term_shell_quote(value):
     return "'" + value.replace("'", "'\"'\"'") + "'"
 
 
-def term_attach_command(sock_path, session_name, *, no_start=False):
-    """Build a shell-safe `tmux [-N] -S '<sock>' attach-session -t '=<session>'` command for sharing with a native
-    terminal, or None when either input fails validation."""
+def term_attach_command(sock_path, session_name, *, no_start=True):
+    """Build a shell-safe `env -u TMUX tmux [-N] -S '<sock>' attach-session -t '=<session>'` command for sharing with
+    a native terminal, or None when either input fails validation."""
     if not (isinstance(sock_path, str) and sock_path.startswith('/')
             and not globals()['CONTROL_CHAR'].search(sock_path)):
         return None
     if not (isinstance(session_name, str) and TERM_SESSION_ID.fullmatch(session_name)):
         return None
-    prefix = 'tmux -N -S' if no_start else 'tmux -S'
+    prefix = 'env -u TMUX tmux -N -S' if no_start else 'env -u TMUX tmux -S'
     return f'{prefix} {_term_shell_quote(sock_path)} attach-session -t {_term_shell_quote("=" + session_name)}'
 
 
@@ -143,31 +143,51 @@ def _term_parse_session_line(line):
     return item
 
 
+def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
+    """Re-check sessions marked dead by list-sessions (active pane only) across all panes so a session
+    with at least one live pane stays reported alive."""
+    if not any(s.get('dead') for s in sessions):
+        return sessions
+    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
+    if panes_run.returncode != 0:
+        return on_error(panes_run)
+    pane_info = _term_parse_pane_rows(panes_run.stdout)
+    for s in sessions:
+        if not s.get('dead'):
+            continue
+        raw_sid = s['id'][len(id_prefix):] if id_prefix and s['id'].startswith(id_prefix) else s['id']
+        meta = pane_info.get(raw_sid)
+        if meta is not None and not meta['all_dead']:
+            s['dead'] = False
+            s['exitStatus'] = None
+    return sessions
+
+
 def term_list_sessions(*, require_service=False, auto_start=False):
     """List active tmux sessions on the conveyor-term socket via term_tmux() (`tmux -N -S`).
     When require_service is False (GET /api/terms), returns [] only when the conveyor-term service is absent;
     when True (POST /api/terms), fails closed with 503 unless auto_start starts the server once first.
     Other failures (timeout, helper error, socket checks, tmux errors) raise Refused in both modes."""
     refuse = globals()['_term_refuse']
-    run = term_tmux_run('list-sessions', '-F', TERM_TMUX_LIST_FMT)
-    if run.returncode != 0:
+
+    def _handle_rc(run):
         if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
             return []
         if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
-            if auto_start:
-                term_ensure_service()
-                return term_list_sessions(require_service=True, auto_start=False)
             if not require_service:
                 return []
             raise refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
         print(f'dashboard: term_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
         raise refuse('could not list terminal sessions', 502, 'tmux-failed')
-    sessions = []
-    for line in run.stdout.splitlines():
-        item = _term_parse_session_line(line)
-        if item is not None:
-            sessions.append(item)
-    return sessions
+
+    run = term_tmux_run('list-sessions', '-F', TERM_TMUX_LIST_FMT)
+    if run.returncode != 0:
+        if auto_start and _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+            term_ensure_service()
+            return term_list_sessions(require_service=True, auto_start=False)
+        return _handle_rc(run)
+    sessions = [item for line in run.stdout.splitlines() if (item := _term_parse_session_line(line)) is not None]
+    return _term_reconcile_dead_sessions(sessions, term_tmux_run, on_error=_handle_rc)
 
 
 def term_local_targets():
@@ -424,19 +444,34 @@ def _term_parse_pane_dead(stdout):
     return True, exit_status
 
 
+def _term_parse_session_panes_dead(stdout):
+    """Parse one or more `#{pane_dead}\\t#{pane_dead_status}` lines from `list-panes -s` strictly.
+    Returns (False, None) if any pane is alive, (True, exit_status_or_None) if all panes are dead,
+    or None if output is empty or any line fails _term_parse_pane_dead()."""
+    if not stdout or stdout.endswith('\r'):
+        return None
+    rows = [_term_parse_pane_dead(line) for line in stdout.splitlines()]
+    if not rows or any(row is None for row in rows):
+        return None
+    if any(not is_dead for is_dead, _ in rows):
+        return False, None
+    return True, next((st for _, st in rows if st is not None), None)
+
+
 def term_pane_dead_status(session_id):
-    """Check #{pane_dead} and #{pane_dead_status} for a local or remote session via existing tmux helpers.
-    Returns (True, exit_status_or_None) when dead, (False, None) when alive, or None if unavailable/unprobed."""
+    """Check #{pane_dead} and #{pane_dead_status} across all panes of a local or remote session.
+    Returns (True, exit_status_or_None) when all panes are dead, (False, None) when any pane is alive,
+    or None if unavailable/unprobed."""
     g = globals()
     if g['term_is_remote_session_id'](session_id):
         return g['term_host_pane_dead_status'](session_id)
     try:
-        run = term_tmux_run('display-message', '-p', '-t', f'={session_id}:', TERM_TMUX_DEAD_FMT, timeout=2)
+        run = term_tmux_run('list-panes', '-s', '-t', f'={session_id}', '-F', TERM_TMUX_DEAD_FMT, timeout=2)
     except g['Refused']:
         return None
     if run.returncode != 0:
         return None
-    return _term_parse_pane_dead(run.stdout)
+    return _term_parse_session_panes_dead(run.stdout)
 
 
 def _term_ws_check_host_session(handler, user, target, session_id):

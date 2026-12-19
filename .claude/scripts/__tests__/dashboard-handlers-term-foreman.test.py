@@ -534,7 +534,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         quoted = ds.term_attach_command("/tmp/it's $HOME $(id);a/tmux.sock", 'ct-0123456789ab')
         self.assertEqual(
             quoted,
-            "tmux -S '/tmp/it'\"'\"'s $HOME $(id);a/tmux.sock' attach-session -t '=ct-0123456789ab'",
+            "env -u TMUX tmux -N -S '/tmp/it'\"'\"'s $HOME $(id);a/tmux.sock' attach-session -t '=ct-0123456789ab'",
         )
         for bad_sock, bad_sid in (
             ('relative/tmux.sock', 'ct-1'),
@@ -547,7 +547,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'att-api'}, jar)
         self.assertEqual(r_new.status, 201)
         sess = r_new.json()
-        want = f"tmux -S '{sock}' attach-session -t '={sess['id']}'"
+        want = f"env -u TMUX tmux -N -S '{sock}' attach-session -t '={sess['id']}'"
         self.assertEqual(sess['attachCommand'], want)
 
         listed = dh.get('/api/terms', jar).json()['sessions']
