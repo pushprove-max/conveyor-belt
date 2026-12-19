@@ -121,7 +121,7 @@ test('a collapsing panel fades its body out, then the panels below slide up; ope
 });
 
 test('a collapse control keeps the keyboard focus after it is used, and moves no panel in the page', () => {
-  const w = v2();
+  const w = v2({ query: '?tab=overview' });
   deliver(w, full());
   for (const id of ['board-loop', 'belt']) {
     const fold = panel(w, id).querySelector('.tool.collapse');
@@ -316,7 +316,7 @@ test('a Performance read in flight is cancelled when Health is collapsed', () =>
 const beltOf = (n) => { const d = full(); const c = d.panels.belt.data.cards[0]; d.panels.belt.data.cards = Array.from({ length: n }, (_, i) => ({ ...clone(c), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` })); d.panels.belt.data.cap = n; return d; };
 const foot = (w, id) => panel(w, id).querySelector('.panel-foot');
 test('a long list scrolls inside its panel, says how many rows there are, and shows all with one control', () => {
-  const w = v2();
+  const w = v2({ query: '?tab=overview' });
   deliver(w, beltOf(23));
   const body = panel(w, 'belt').querySelector('.panel-body');
   assert.ok(body.classList.contains('scrolls'), 'the body scrolls; the head stays');
@@ -340,7 +340,7 @@ test('a long list scrolls inside its panel, says how many rows there are, and sh
 });
 
 test('a resize of the window cuts a panel to its length again at the height its rows wrap to', () => {
-  const w = v2();
+  const w = v2({ query: '?tab=overview' });
   // Each card on the belt is rowH tall from the top of its body; a narrower window wraps them taller.
   w.rowH = 20;
   const real = w.Element.prototype.getBoundingClientRect;
@@ -486,7 +486,7 @@ test('Landed Today: a closed row holds no steps; its first open draws them, a la
 });
 
 test('Needs you: a blocked card\'s closed steps are drawn on open, and a redraw of the open row keeps them', () => {
-  const w = v2();
+  const w = v2({ query: '?tab=overview' });
   deliver(w, blockedSnap(['building']));
   const det = () => shown(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail');
   assert.deepEqual(Array.from(det().children, (n) => n.tagName), ['SUMMARY'], `a closed row is its summary alone: ${det().outerHTML}`);
@@ -573,7 +573,7 @@ test('Needs you: a closed timeline that another card\'s change redraws opens aga
 // given width (cssAt) and each case reads the computed styles of the drawn panel. edit(d) changes the snapshot before
 // it is sent; open names the closed panels to draw.
 function page(width, id, edit = () => {}, open = []) {
-  const w = v2({ width, open }), d = full();
+  const w = v2({ query: '?tab=overview', width, open }), d = full();
   edit(d);
   deliver(w, d);
   const st = w.document.createElement('style'); st.textContent = cssAt(width); w.document.head.append(st);

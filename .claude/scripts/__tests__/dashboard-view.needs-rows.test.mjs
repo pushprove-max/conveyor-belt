@@ -8,7 +8,7 @@ import { v2, $, shown, showAt, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Needs uses Rules when it draws nonempty rows.
-const needsPage = () => v2({ list: ['rules', 'needs'], open: ['needs'] });
+const needsPage = () => v2({ query: '?tab=overview', list: ['rules', 'needs'], open: ['needs'] });
 const body = (w) => shown(w, 'needs');
 // The drafts this tab keeps through a reload (parts/app-text.js keep(), kind 'draft').
 const drafts = (w) => Object.keys((JSON.parse(w.sessionStorage.getItem('conveyor-board-kept') || '{}').items) || {}).filter((k) => k.startsWith('draft\n'));
