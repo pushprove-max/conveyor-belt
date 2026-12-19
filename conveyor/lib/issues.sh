@@ -139,7 +139,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # a condition has the kept patch reviewed against it with no build. A card stopped for its lint policy change alone
   # (LINTYES) waits for no yes once the rule Lint check is off.
   # The issue is read as the next card reads it (cardissueof(), lib/card.sh): a released outside issue's body as the owner released it (relbody(), lib/pick.sh).
-  if names 2>/dev/null && yeskept "$p" && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null); then
+  if names 2>/dev/null && yeskept "$p" && l=$(timeout 20 gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null); then
     what=$(keptway "$l" "${ends%.patch}.body")
     if ! yesrule && { ! lintrule || ! jq -e '.policy | strings' "${ends%.patch}.body" >/dev/null 2>&1; }; then [ "$what" != wait ] && [ "$what" != land ] || what=off
     elif [ "$what" = wait ] && ! lintrule && [[ $(jq -r .reason <<<"$p") == "$LINTYES"* ]]; then what=lintoff
@@ -158,7 +158,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # A patch kept on a landing conflict (with the body its review read, landconflict()): a port of it is built from
   # nothing once the issue's section of what customers or staff will see has changed (card.sh resumeplan()).
   if [[ $(jq -r .reason <<<"$p") == "rebase onto main conflicts: "* ]] && [ -s "${ends%.patch}.body" ] && names 2>/dev/null \
-    && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
+    && l=$(timeout 20 gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
     echo "conveyor: its next card starts from the kept patch $ends only if it now applies to main; if not, it is built from nothing: the issue's section of what customers or staff will see changed since that patch was reviewed"; return 0
   fi
   echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge fails or leaves a conflict"
