@@ -46,7 +46,8 @@ CERT, KEY = os.path.join(TLS, 'cert.pem'), os.path.join(TLS, 'key.pem')
 AUDIT = os.path.join(os.path.dirname(AUTH), 'dashboard-audit.jsonl')
 # The only routes a caller without a login may use (the login, and the setup link's page), and POST /logout, which
 # ends only the login its own cookies name. Every other method and path is behind authed().
-PUBLIC = frozenset({(m, p) for p in ('/login', '/setup') for m in ('GET', 'HEAD', 'POST')})
+PUBLIC = frozenset({(m, p) for p in ('/login', '/setup') for m in ('GET', 'HEAD', 'POST')}
+                   | {(m, '/login.html') for m in ('GET', 'HEAD')})
 # The served files the login page loads before there is a login: its own CSS and script, focus.js and the icon.
 LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/login.js', '/focus.js'})
 MFA_KEY = os.path.join(os.path.dirname(AUTH), 'dashboard-mfa.key')

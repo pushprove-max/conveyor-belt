@@ -479,12 +479,12 @@ class TerminalHttpRoutes(unittest.TestCase):
                 self.assertEqual(not_mod.status, 304)
                 self.assertEqual(not_mod.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
 
-        # Check asset auth and non-leak of frame-ancestors header onto other Board routes.
+        # Check asset auth and default frame-ancestors 'none' on other Board routes.
         for asset in ('/terminal.css', '/terminal.js'):
             self.assertEqual(dh.get(asset).status, 302, f'{asset} must require auth')
         board = dh.get('/index.html', jar)
         self.assertEqual(board.status, 200)
-        self.assertIsNone(board.headers.get('Content-Security-Policy'))
+        self.assertEqual(board.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
         self.assertIn(b"script-src 'self'", board.body)
         self.assertIn(b"frame-src 'self'", board.body)
         self.assertNotIn(b'wasm-unsafe-eval', board.body)

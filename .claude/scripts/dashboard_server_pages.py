@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the first half of the
 # page server's request handler, which Handler (dashboard_server_handler.py) takes from Pages.
+import posixpath
 import stat
+
+
+def _norm_path(raw):
+    """Normalize a URL path (percent-decode, collapse leading/extra slashes and dot segments, lowercase) for policy checks."""
+    return posixpath.normpath('/' + globals()['urllib'].parse.unquote(raw).lstrip('/')).lower()
 
 
 def notes_lock(path):
@@ -230,11 +236,15 @@ class Pages:
 
     def send_response(self, code, message=None):
         self._cache_control = False
+        self._csp_sent = False
         super().send_response(code, message)
 
     def send_header(self, keyword, value):
-        if keyword.lower() == 'cache-control':
+        low = keyword.lower()
+        if low == 'cache-control':
             self._cache_control = True
+        elif low == 'content-security-policy':
+            self._csp_sent = True
         super().send_header(keyword, value)
 
     def end_headers(self):
@@ -250,8 +260,9 @@ class Pages:
         if tag:
             self.send_header('ETag', tag)
         csp, self._csp = getattr(self, '_csp', None), None
-        if csp:
-            self.send_header('Content-Security-Policy', csp)
+        csp_sent, self._csp_sent = getattr(self, '_csp_sent', False), False
+        if not csp_sent:
+            self.send_header('Content-Security-Policy', csp or "frame-ancestors 'none'")
         super().end_headers()
 
     def resolve_dir(self, path):
@@ -260,8 +271,11 @@ class Pages:
         os_, parse = g['os'], g['urllib'].parse
         parts = parse.urlsplit(self.path)
         if not parts.path.endswith(('/', '%2f', '%2F')):
+            safe_path = '/' + parts.path.lstrip('/')
+            if not safe_path.endswith('/'):
+                safe_path += '/'
             self.send_response(301)
-            self.send_header('Location', parse.urlunsplit((parts[0], parts[1], parts[2] + '/', parts[3], parts[4])))
+            self.send_header('Location', parse.urlunsplit(('', '', safe_path, parts[3], parts[4])))
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None, None
@@ -310,6 +324,7 @@ class Pages:
             self.send_header('Content-Type', self.guess_type(path))
             self.send_header('Content-Encoding', 'gzip')
             self.send_header('Content-Length', str(len(body)))
+            self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Last-Modified', self.date_time_string(st.st_mtime))
             self.end_headers()
             return g['io'].BytesIO(body)
@@ -325,6 +340,7 @@ class Pages:
             self.send_response(200)
             self.send_header('Content-Type', self.guess_type(path))
             self.send_header('Content-Length', str(fs.st_size))
+            self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Last-Modified', self.date_time_string(fs.st_mtime))
             self.end_headers()
             return f
@@ -352,12 +368,13 @@ class Pages:
         if path.endswith('/') or not stat.S_ISREG(st.st_mode):
             self.send_error(404, 'File not found')
             return None
-        zipped = path.endswith(g['GZIP_TYPES']) and g['accepts_gzip'](self.headers.get('Accept-Encoding'))
+        zipped = path.lower().endswith(g['GZIP_TYPES']) and g['accepts_gzip'](self.headers.get('Accept-Encoding'))
         self.tag = g['etag'](st, zipped)
         return None if self.not_modified(st) else self.send_static(path, st, zipped)
 
     def public(self):
-        return (self.command, urllib.parse.urlsplit(self.path).path) in PUBLIC
+        g = globals()
+        return (self.command, _norm_path(g['urllib'].parse.urlsplit(self.path).path)) in g['PUBLIC']
 
     def authed(self, store=None):
         """The logged-in user's name, or None. A live session (unexpired, of a user still in the store, made under that
@@ -414,14 +431,14 @@ class Pages:
     def send_head(self):
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
         asked = parse.urlsplit(self.path)
-        path = asked.path
-        if path in LOGIN_PATHS:
-            self._csp = "frame-ancestors 'none'"
-        elif path in TERMINAL_PATHS or path in PULSE_PATHS:
+        path = _norm_path(asked.path)
+        if path in TERMINAL_PATHS or path in PULSE_PATHS:
             self._csp = "frame-ancestors 'self'"
+        else:
+            self._csp = "frame-ancestors 'none'"
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
-        if path == '/login' and self.authed() not in (None, LOCAL):
+        if path in LOGIN_PATHS and self.authed() not in (None, globals()['LOCAL']):
             # A trusted device or a live session needs no login: the login page sends it on to the Board.
             self.send_response(302)
             self.send_header('Location', '/')
@@ -765,7 +782,7 @@ class Pages:
             except ValueError as e:
                 return self.reply(500, 'the note cannot be filed: %s' % e)
             title, text = note_issue(body['line'])
-            return self.reply(200, json.dumps({'title': title, 'body': text, 'repo': repo}))
+            return self.json_reply(200, {'title': title, 'body': text, 'repo': repo})
         url = None
         if act == 'file':
             url = self.note_file(body, user)
