@@ -581,7 +581,12 @@ seconds again:
 - gh is signed out, GitHub does not answer, or the project gives no snapshot: the wake comes only when three polls in
   a row find it. One or two such polls give no wake. A gap of more than three polls since the last such poll (for
   example, a machine that was asleep) starts the count again at one.
-- No loop runs: the wake is `no loop is running`. When the daily limit also pauses picks (the state is `paused by
+- No loop runs: the wake is `no loop is running`. It comes only when two polls in a row find no loop and a new
+  `conveyor.sh health` read does not report `"loop": true`. If `health` fails to read or leaves out a boolean `loop`,
+  the watcher keeps the wake. Before the Stop hook delivers a pending no-loop wake, it reads `conveyor.sh health` again.
+  When `health` reports `"loop": true`, the hook drops the no-loop line, or the whole wake if no other line remains.
+  When `health` reports `"loop": false`, leaves out a boolean `loop`, or fails to read, the hook keeps the line.
+  When the daily limit also pauses picks (the state is `paused by
   daily limit` or `paused by all-projects daily limit`), the wake says that a loop that you start now picks no card.
   It says this only before midnight on the build host, in that host's time zone: after it, a pause of the day before
   does not count.

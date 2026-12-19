@@ -333,5 +333,64 @@ class NewHeldOnce(Watcher):
         self.assertFalse(os.path.exists(f"{self.t}/filed.txt"))
 
 
+class NoLoopConfirm(Watcher):
+    # Bug caught (issue 3792): Record.ok() let noloop wake on a single transient loop=false snapshot during a brief
+    # loop restart without a second poll or live health confirmation.
+    def _rec(self, cur):
+        r = R.Record("alpha", self.t, NOW, "[]")
+        r.rec = json.dumps({"belt": [], "open": {"held": []}, "health": {"before": []}})
+        r.cur = list(cur)
+        return r
+
+    def _noloop(self):
+        return "noloop\tno loop\t\tno loop is running"
+
+    def test_single_transient_noloop_is_suppressed_and_cleared_on_recovery(self):
+        mark = f"{self.t}/conveyor-noloop-alpha.txt"
+        r = self._rec([self._noloop()])
+        with mock.patch.object(R, "ask", side_effect=AssertionError("poll 1 should not call health")):
+            r.ok()
+        self.assertEqual([R.f(x, 0) for x in r.cur], [])
+        self.assertTrue(os.path.exists(mark))
+        r2 = self._rec([])
+        with mock.patch.object(R, "ask", side_effect=AssertionError("recovery should not call health")):
+            r2.ok()
+        self.assertFalse(os.path.exists(mark))
+
+    def test_second_poll_confirms_noloop_against_live_health(self):
+        mark = f"{self.t}/conveyor-noloop-alpha.txt"
+        open(mark, "w", encoding="utf-8").close()
+        # Live health reports loop=true: drop noloop and clear marker.
+        r = self._rec([self._noloop()])
+        with mock.patch.object(R, "ask", return_value=(0, '{"loop": true}')) as ask:
+            r.ok()
+        ask.assert_called_once()
+        self.assertEqual([R.f(x, 0) for x in r.cur], [])
+        self.assertFalse(os.path.exists(mark))
+        # Live health reports loop=false, omits boolean loop, or fails: keep noloop.
+        for resp in ((0, '{"loop": false}'), (0, '{"blocked": []}'), (0, '{"loop": "true"}'), (1, "")):
+            with self.subTest(resp=resp):
+                open(mark, "w", encoding="utf-8").close()
+                r = self._rec([self._noloop()])
+                with mock.patch.object(R, "ask", return_value=resp):
+                    r.ok()
+                self.assertEqual([R.f(x, 0) for x in r.cur], ["noloop"])
+
+    def test_reported_noloop_stays_without_calling_health_and_notread_marker_cleanup(self):
+        mark = f"{self.t}/conveyor-noloop-alpha.txt"
+        open(mark, "w", encoding="utf-8").close()
+        self.put("conveyor-reported.txt", "alpha/noloop\n")
+        r = self._rec([self._noloop()])
+        with mock.patch.object(R, "ask", side_effect=AssertionError("already reported noloop should not call health")):
+            r.ok()
+        self.assertEqual([R.f(x, 0) for x in r.cur], ["noloop"])
+        # Reported noloop keeps marker on unreadable poll; unreported removes it.
+        r.notread()
+        self.assertTrue(os.path.exists(mark))
+        os.remove(R.SEEN)
+        r.notread()
+        self.assertFalse(os.path.exists(mark))
+
+
 if __name__ == "__main__":
     unittest.main()

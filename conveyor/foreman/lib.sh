@@ -480,9 +480,9 @@ recmain() {
 # blocked_now: the blocked cards of each record named on stdin (a repo a line), as `conveyor.sh health` reads them now,
 # as one JSON object, {<repo>: [{ref, card, since, why}]}, the $now that FRESH reads. A record whose health does
 # not read, or gives no blocked list, is not in it. Its blocked cards are followed by health's asks (the cards that wait on the decision their build
-# session asked; none from an older engine's health), why "asks: <the question, its first 200 characters>". With the argument "both" it gives {blocked: <that object>, waiting: <the same for the cards health holds waiting for the owner's yes>} from the one health read of each record.
+# session asked; none from an older engine's health), why "asks: <the question, its first 200 characters>". With the argument "both" it gives {blocked: <that object>, waiting: <the same for the cards health holds waiting for the owner's yes>, loop: {<repo>: <boolean>}} from the one health read of each record.
 blocked_now() {
-  local repo main now='{}' wnow='{}' h n
+  local repo main now='{}' wnow='{}' lnow='{}' h n
   while IFS= read -r repo; do
     [ -n "$repo" ] || continue
     main=$(recmain "$repo") && h=$(ASK_LIMIT=10 ask "$repo" "$main" health 2>/dev/null) || continue
@@ -492,17 +492,20 @@ blocked_now() {
     n=$(jq -ce --arg r "$repo" --argjson h "$h" '($h | objects | .waiting | arrays) as $b
         | .[$r] = [$b[] | objects | {ref: ((.name | strings) // "#\(.issue)"), card, since, why: (.reason | tostring | gsub("\\s+"; " ") | .[0:240])}]' <<<"$wnow" 2>/dev/null) \
       && wnow=$n
+    n=$(jq -ce --arg r "$repo" --argjson h "$h" '($h | objects | .loop | booleans) as $l | .[$r] = $l' <<<"$lnow" 2>/dev/null) \
+      && lnow=$n
   done
-  if [ "${1:-}" = both ]; then jq -cn --argjson b "$now" --argjson w "$wnow" '{blocked: $b, waiting: $w}'; else printf '%s\n' "$now"; fi
+  if [ "${1:-}" = both ]; then jq -cn --argjson b "$now" --argjson w "$wnow" --argjson l "$lnow" '{blocked: $b, waiting: $w, loop: $l}'; else printf '%s\n' "$now"; fi
 }
 # pending_fresh: before a stop relays the pending wakes, each blocked card a wake names (its "<repo>: <ref> is blocked
 # since" or "has been blocked for" line, or its "not yet reported: blocked <ref>" line) that its record no longer holds
 # blocked as the line says, as `conveyor.sh health` reads it now (retried, landed or shut since the watcher put the
-# wake, or retried and blocked again: a line whose since, or whose reason, is not health's), and each card a wake names
+# wake, or retried and blocked again: a line whose since, or whose reason, is not health's), each card a wake names
 # as needing the owner's yes ("<repo>: <ref> needs the owner's yes since") that health no longer holds waiting as the line
-# says (the owner answered and the card was retried: #1752), is taken out, its ref with it from the blocked parts of the
-# wake's first line; a wake left with no other line is removed. A record whose health does not read, or gives neither a
-# blocked nor a waiting list, keeps its lines. First a question alert the owner answered since its wake was put is taken
+# says (the owner answered and the card was retried: #1752), and each "<repo>: no loop is running" line whose record's
+# health now reports "loop": true, are taken out, along with their refs (or "no loop" segment) from the wake's first line;
+# a wake left with no other line is removed. A record whose health does not read, or lacks a blocked/waiting list (or
+# boolean loop for "no loop is running"), keeps those lines. First a question alert the owner answered since its wake was put is taken
 # out (watch-alerts.sh --fresh), and a flaky push line's held issues are said as the control record holds them now (flaky-fresh.sh).
 # PENDING_DROPPED: +1 a wake it removes whole, one put while it read health too (tells a watcher that put one from one that died).
 PENDING_DROPPED=0
@@ -519,23 +522,23 @@ print(json.dumps(unreported.folder_alias(), separators=(",", ":"), ensure_ascii=
 ' "$FHERE/.."
 }
 pending_fresh() {
-  local f repos now wnow t known alias
+  local f repos now wnow lnow t known alias
   t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
   alias=$(fresh_alias) || alias='{}'
-  # repos: each repo a card line can be of (FRESHFORMS splits), the folder name read as the record it links to (alias);
+  # repos: each repo a card or noloop line can be of (FRESHFORMS splits), the folder name read as the record it links to (alias);
   # blocked_now passes over one with no record.
   repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --argjson alias "$alias" "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | $alias[.r] // .r' 2>/dev/null | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")
-  [ "$(jq -c '[.blocked, .waiting] | map(length) | add' <<<"$now")" != 0 ] || return 0
-  wnow=$(jq -c .waiting <<<"$now") now=$(jq -c .blocked <<<"$now")
+  [ "$(jq -c '[.blocked, .waiting, .loop] | map(length) | add' <<<"$now")" != 0 ] || return 0
+  wnow=$(jq -c .waiting <<<"$now") lnow=$(jq -c .loop <<<"$now") now=$(jq -c .blocked <<<"$now")
   # known: the repo of each record recmain reads (mine, then records), whether or not its health read, and this
   # checkout's folder name, the name mine gave it before a record named it: a wake it queued then keeps that name.
   known=$({ mine; records; printf '%s\n' "${CONVEYOR_MAIN##*/}"; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs | select(. != "")]') || return 0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
-    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
+    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson lnow "$lnow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
     if [ -z "$t" ]; then rm -f "$f" && PENDING_DROPPED=$((PENDING_DROPPED + 1)); elif [ "$t" != "$(cat "$f")" ]; then printf '%s\n' "$t" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi
   done
 }
@@ -554,19 +557,20 @@ pending_fresh() {
 # follow-ups of one issue are each named there by their shared name. A "not yet reported" line takes out nothing
 # there: the watcher names its card in no wake's first line (watch_conveyor.py: the late cards are left out of it),
 # so its stale line would take out the name of a fresh card of the same ref.
-# FRESHFORMS: forms, the card forms of a line's text after "<repo>: ", each with its kind (null with none); splits, each
+# FRESHFORMS: forms, the card and noloop forms of a line's text after "<repo>: ", each with its kind (null with none); splits, each
 # way to read a line as "<repo>: <text>" at one of its ": ", the longest repo first. A repo is not read from the text
 # alone: a checkout no record names is named for its folder, which can hold ": " or end in ":", so a line's repo is
 # the first split whose repo is a known record ($known, whether or not its health read, or this checkout's folder name:
 # a record "Alpha" read must not take the line of a checkout "Alpha: Work" whose read failed, or that a record names
 # by another name since). The folder name reads the health of the record that names this checkout since ($alias,
 # fresh_alias). A line is kept when that repo's health did not
-# read ($now, or $wnow for a needs-the-yes line; pylib/foreman/common_wake.py fresh_gone).
-FRESHFORMS='def yes: "needs the owner'\''s yes";
+# read ($now, $wnow for a needs-the-yes line, or $lnow for a noloop line; pylib/foreman/common_wake.py fresh_gone).
+FRESHFORMS='def yes: "needs the owner'\''s yes"; def noloop: "no loop";
   def forms: [(capture("^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
     (capture("^(?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
     (capture("^(?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? has been blocked for [0-9hm]+ \\(since (?<t>[0-9T:-]+Z)\\): (?<why>.*)$") | .k = "still blocked"),
-    capture("^not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$")] | first;
+    capture("^not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$"),
+    (select(test("^no loop is running(?:, and the daily limit pauses picks: a loop started now picks no card)?$")) | {k: noloop})] | first;
   def splits: split(": ") as $p | range($p | length - 1; 0; -1) as $n | {r: ($p[:$n] | join(": ")), rest: ($p[$n:] | join(": "))};
 '
 FRESH=$FRESHFORMS'
@@ -574,23 +578,27 @@ FRESH=$FRESHFORMS'
     | select(.r as $r | any($ARGS.named.known[]; . == $r))) // null;
   def card: line
   | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
-  | (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur | ($ARGS.named.alias[$c.r] // $c.r) as $h
-  | select($cur[$h] != null and (any($cur[$h][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
-      and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\\s\\S]*$"; "")
-        | sub(" \\(as of [0-9]{2}:[0-9]{2}Z\\)$"; "") end) == $i.why)) | not));
+  | ($ARGS.named.alias[$c.r] // $c.r) as $h
+  | if $c.k == noloop then select($ARGS.named.lnow[$h] == true)
+    else (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
+    | select($cur[$h] != null and (any($cur[$h][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
+        and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\\s\\S]*$"; "")
+          | sub(" \\(as of [0-9]{2}:[0-9]{2}Z\\)$"; "") end) == $i.why)) | not)) end;
   split("\n") | (if .[-1] == "" then .[:-1] else . end) as $l
   | [$l[1:][] | card] as $g
   | if $g == [] then $l | join("\n")
     else [$l[1:][] | select([card] == [])] as $keep
       | if $keep == [] then ""
         else ($l[0] | if startswith("Conveyor: ") then "Conveyor: " + (ltrimstr("Conveyor: ") | split(" | ") | map(. as $p | ([$g[].r | select(. as $r | $p | startswith($r + ": "))] | max_by(length)) as $r
-            | if $r == null then . else (.[($r | length) + 2:] | split("; ") | map(index(": ") as $j
+            | if $r == null then . else (.[($r | length) + 2:] | split("; ") | map(
+                if . == noloop and any($g[]; .r == $r and .k == noloop) then empty
+                else index(": ") as $j
                 | if $j != null and (.[:$j] | IN("blocked", "still blocked", yes)) then .[:$j] as $k
-                  | (reduce ($g | map(select(.r == $r and .k != null and (.id == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
+                  | (reduce ($g | map(select(.r == $r and .k != null and .k != noloop and (.id == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
                       split(" \($x.ref) ") | if $x.id == null or length == 1 then join(" ") else .[0] + " " + (.[1:] | join(" \($x.ref) ")) end)
                     | ltrimstr(" ") | rtrimstr(" "))
                   | if . == "" then empty else "\($k): \(.)" end
-                else . end)) as $s | if $s == [] then empty else "\($r): \($s | join("; "))" end end) | join(" | "))
+                else . end end)) as $s | if $s == [] then empty else "\($r): \($s | join("; "))" end end) | join(" | "))
           else . end) as $h | [$h] + $keep | join("\n") end end'
 # stop_key <transcript>: the uuid of the transcript's last assistant entry (the reply that stops), which names one stop:
 # every Stop hook of that stop reads the same, a later stop of the session a newer one. Empty with none.

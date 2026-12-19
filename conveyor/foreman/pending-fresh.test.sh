@@ -146,7 +146,47 @@ out=$(cd "$M" && bash "$SRC/../../hooks/opencode-hook.sh" drain <<<'{"cwd":".","
 ! compgen -G "$T/fd/pending/*.wake" || fail "drain left wakes pending"
 }
 
-cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain)
+# Bug caught (issue 3792): pending_fresh did not re-check "no loop is running" lines against live health.loop, so a
+# wake queued during a brief loop restart was relayed stale after health reported "loop": true. It must drop the line
+# (and its "no loop" header segment, or the whole wake if nothing remains) only when health returns boolean true, keep
+# it when health returns false, omits a boolean loop, or fails to read, and leave kept blocked refs intact.
+t_noloop() {
+fixture noloop
+local nl='alpha: no loop is running' nld='alpha: no loop is running, and the daily limit pauses picks: a loop started now picks no card'
+local bl='alpha: #7 is blocked since 2026-12-08T09:58:00Z: tests failed'
+echo '{"loop": true}' > "$T/health"
+local out; out=$(fresh "Conveyor: alpha: no loop" "$nl")
+[ -z "$out" ] || fail "noloop wake with health loop=true and no blocked/waiting keys was kept: $out"
+out=$(fresh "Conveyor: alpha: no loop" "$nld")
+[ -z "$out" ] || fail "daily-limit noloop wake with health loop=true was kept: $out"
+# Header cleanup with a kept blocked line of the same repo.
+echo '{"loop": true, "blocked": [{"card": "c7", "issue": 7, "since": "2026-12-08T09:58:00Z", "reason": "tests failed"}]}' > "$T/health"
+out=$(fresh "Conveyor: alpha: blocked: #7; no loop" "$bl" "$nl")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: blocked: #7" "$bl")" ] \
+  || fail "noloop line and header segment were not stripped cleanly alongside kept blocked #7: $out"
+# Multi-repo: alpha loop=true drops alpha alone; beta loop=false keeps beta.
+perrepo
+mkdir -p "$T/beta" && jq -n --arg a "$M" --arg b "$T/beta" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+echo '{"loop": true}' > "$T/health.alpha"
+echo '{"loop": false}' > "$T/health.beta"
+out=$(fresh "Conveyor: alpha: no loop | beta: no loop" "$nl" "beta: no loop is running")
+[ "$out" = "$(printf '%s\n' "Conveyor: beta: no loop" "beta: no loop is running")" ] \
+  || fail "multi-repo noloop did not drop only alpha (loop=true) and keep beta (loop=false): $out"
+# Kept when loop is false, missing, non-boolean, or health fails to read.
+export CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" = health ] || exit 3; cat $T/health"
+for h in '{"loop": false}' '{"blocked": []}' '{"loop": "true"}'; do
+  echo "$h" > "$T/health"
+  out=$(fresh "Conveyor: alpha: no loop" "$nl")
+  [ "$out" = "$(printf '%s\n' "Conveyor: alpha: no loop" "$nl")" ] \
+    || fail "noloop wake was dropped for health=$h: $out"
+done
+export CONVEYOR_FOREMAN_ASK='exit 1'
+out=$(fresh "Conveyor: alpha: no loop" "$nl")
+[ "$out" = "$(printf '%s\n' "Conveyor: alpha: no loop" "$nl")" ] \
+  || fail "noloop wake was dropped when health failed to read: $out"
+}
+
+cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain noloop)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
