@@ -1472,3 +1472,158 @@ test('failed /me shows read-only policy notice without editable controls', async
     failedMe.close();
   }
 });
+
+// Bug it catches (#3735): embedded /terminal kept duplicate Board/Pulse links and Pulse dock toggle, lacked Pop out,
+// or auto-opened a nested /pulse iframe from saved standalone state.
+test('embedded /terminal hides duplicate chrome, shows Pop out with query, and suppresses nested Pulse dock', async () => {
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api',
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-pulse-1', JSON.stringify({ open: true, width: 360 }));
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+    },
+  });
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('term-shell').classList.contains('embedded'), true);
+    assert.equal(doc.querySelector('.tbar .brand-mini').hidden, true);
+    assert.equal(doc.querySelector('.tbar a.nav-link[href="/"]').hidden, true);
+    assert.equal(doc.querySelector('.tbar a.nav-link[href="/pulse"]').hidden, true);
+    assert.equal(doc.getElementById('btn-pulse').hidden, true);
+    assert.equal(doc.getElementById('pulse-pane').hidden, true, 'nested Pulse dock must not auto-open when embedded');
+    const popout = doc.getElementById('btn-popout');
+    assert.equal(popout.hidden, false);
+    assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api');
+    assert.equal(popout.getAttribute('target'), '_blank');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3736): external Foreman rail rows lacked a Take over action, failed to show claim/Orca notes,
+// sent a create without takeover: true, left the external row visible after launch, or showed a stale external notice.
+test('Take over on external Foreman row confirms, posts takeover: true, hides external row, and activates session', async () => {
+  const foremen = [
+    { repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null },
+  ];
+  const created = {
+    id: 'ct-takeover1',
+    kind: 'foreman',
+    repo: 'api',
+    cli: 'codex',
+    external: true,
+    takeover: true,
+    label: 'api foreman (codex)',
+    attachCommand: "tmux -S '/run/user/1000/conveyor-term/tmux.sock' attach-session -t '=ct-takeover1'",
+  };
+  const posted = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [], foremen });
+      }
+      if (url === '/api/terms' && method === 'POST') {
+        posted.push(JSON.parse(opts.body));
+        return jsonResp(created, 201);
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-to' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, w, sockets } = page;
+    const takeBtn = doc.querySelector('.srail-ext .srail-ext-btn[data-repo="api"]');
+    assert.ok(takeBtn, 'external Foreman row must render a Take over button');
+    assert.equal(takeBtn.textContent, 'Take over');
+
+    takeBtn.click();
+    const modal = doc.getElementById('modal-takeover');
+    assert.equal(modal.hidden, false);
+    assert.match(modal.textContent, /transfers the active Foreman claim and waiter/i);
+    assert.match(modal.textContent, /Orca structured chats are not raw PTYs/i);
+    assert.match(modal.textContent, /leaves|stays untouched/i);
+
+    const cliSel = doc.getElementById('takeover-cli');
+    cliSel.value = 'codex';
+    cliSel.dispatchEvent(new w.Event('change'));
+    doc.getElementById('takeover-submit').click();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted, [{ kind: 'foreman', repo: 'api', cli: 'codex', takeover: true }]);
+    assert.equal(modal.hidden, true);
+    assert.equal(doc.querySelector('.srail-ext'), null, 'external row must disappear once managed session activates');
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="ct-takeover1"]'));
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    assert.equal(sockets.length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3736): managed sessions hid Copy attach command, failed to copy attachCommand to clipboard,
+// or swallowed missing clipboard errors instead of showing the command.
+test('Copy attach command copies session attachCommand and falls back to notice when clipboard is unavailable', async () => {
+  const attachCmd = "tmux -S '/tmp/it'\"'\"'s sock/tmux.sock' attach-session -t '=ct-share1'";
+  const sessions = [
+    { id: 'ct-share1', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: attachCmd },
+    { id: 'ct-plain', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const copied = [];
+  const page = await bootTerminalPage({
+    clipboard: {
+      async writeText(text) {
+        copied.push(text);
+        if (copied.length > 1) throw new Error('denied');
+      },
+    },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-sh' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    const btn = doc.getElementById('btn-sbar-attach');
+    assert.equal(btn.hidden, true, 'hidden when no active session');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-plain"]').click();
+    await settle();
+    await settle();
+    assert.equal(btn.hidden, true, 'hidden when session lacks attachCommand');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-share1"]').click();
+    await settle();
+    await settle();
+    assert.equal(btn.hidden, false);
+    assert.equal(btn.textContent, 'Copy attach command');
+
+    btn.click();
+    await settle();
+    assert.deepEqual(copied, [attachCmd]);
+    assert.match(doc.getElementById('term-notice').textContent, /Copied attach command/i);
+
+    btn.click();
+    await settle();
+    assert.match(doc.getElementById('term-notice').textContent, /Clipboard write is unavailable/);
+    assert.ok(doc.getElementById('term-notice').textContent.includes(attachCmd));
+  } finally {
+    page.close();
+  }
+});

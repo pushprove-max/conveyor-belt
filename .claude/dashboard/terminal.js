@@ -83,7 +83,7 @@
       newCliHost: byId('new-cli-host'),
       newCliNote: byId('new-cli-note'),
       newError: byId('new-error'),
-    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_MODALS.collectPolicyEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
+    }, window.DASH_TERM_UI.collectUiEls(byId), window.DASH_TERM_MODALS.collectPolicyEls(byId), window.DASH_TERM_MODALS.collectTakeoverEls(byId), window.DASH_TERM_PULSE.collectPulseEls(byId));
   }
 
   function createState() {
@@ -112,6 +112,7 @@
       openModal: null,
       modalOpener: null,
       newKind: null,
+      takeoverRepo: null,
       pendingOpen: parseOpenParam(window.location.search),
       unloading: false,
       resizeObs: null,
@@ -191,6 +192,10 @@
       els.policyCode.value = '';
       setErr(els.policyError, '');
       els.policySubmit.disabled = false;
+    } else if (modalEl === els.modalTakeover) {
+      state.takeoverRepo = null;
+      setErr(els.takeoverError, '');
+      els.takeoverSubmit.disabled = false;
     } else if (termUi) {
       termUi.clearModalState(modalEl);
     }
@@ -893,6 +898,9 @@
     });
     els.newCli.addEventListener('change', () => termModals.updateCliNote());
     els.formNew.addEventListener('submit', handleNewSubmit);
+    els.takeoverClose.addEventListener('click', () => setModalState(els.modalTakeover, false));
+    els.takeoverCancel.addEventListener('click', () => setModalState(els.modalTakeover, false));
+    els.formTakeover.addEventListener('submit', (ev) => termModals.handleTakeoverSubmit(ev));
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', () => {
       syncViewportLayout();
@@ -923,6 +931,7 @@
       resetUnlockedState,
       loadTerms,
       setModalState,
+      activateSession,
     },
   });
   termChrome = window.DASH_TERM_CHROME.createTermChrome({
@@ -931,6 +940,7 @@
     actions: {
       setText,
       activateSession,
+      openTakeoverModal: (fm) => termModals.openTakeoverModal(fm),
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({

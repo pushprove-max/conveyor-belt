@@ -73,7 +73,13 @@
       const note = document.createElement('span');
       note.className = 'srail-ext-note';
       note.textContent = 'Running in another terminal';
-      box.append(name, note);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn srail-ext-btn';
+      btn.dataset.repo = fm.repo || '';
+      btn.textContent = 'Take over';
+      btn.addEventListener('click', () => { ctx.actions.openTakeoverModal(fm); });
+      box.append(name, note, btn);
       els.srailList.appendChild(box);
     }
   }
@@ -180,7 +186,23 @@
     actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
   }
 
+  function isEmbedded() {
+    try { return window.self !== window.top; } catch { return true; }
+  }
+
+  function applyEmbeddedChrome() {
+    const embedded = isEmbedded();
+    document.getElementById('term-shell').classList.toggle('embedded', embedded);
+    document.getElementById('btn-popout').hidden = !embedded;
+    if (!embedded) return;
+    document.getElementById('btn-popout').href = `${window.location.pathname}${window.location.search}`;
+    for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link, #btn-pulse')) {
+      el.hidden = true;
+    }
+  }
+
   function createTermChrome(deps) {
+    applyEmbeddedChrome();
     const ctx = {
       els: deps.els,
       state: deps.state,
@@ -194,5 +216,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, createTermChrome });
 })();

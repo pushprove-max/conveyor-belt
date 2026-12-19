@@ -295,11 +295,12 @@ def launch(cli, path, new):
         driver, reader = DRIVERS[cli](path)
         if driver.cli != cli:
             raise step.Pause("The driver does not match the selected CLI.")
+        takeover = os.environ.pop("CONVEYOR_FOREMAN_TAKEOVER", "") == "1"
         previous = common.locked(_previous, cli, root, new)
         if previous == 1:
             return 1
         mark, live, native = previous
-        if live and input("Take over / Leave it [Leave it] ").strip().lower() != "take over":
+        if live and not takeover and input("Take over / Leave it [Leave it] ").strip().lower() != "take over":
             return 0
         if native and driver.exists(native, client.profile(cli)) is not True:
             raise step.Pause("Conversation missing from this profile. Start again with --new.")

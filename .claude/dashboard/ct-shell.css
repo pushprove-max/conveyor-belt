@@ -61,7 +61,6 @@
 .icon-btn, .cmdk-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border-radius: 7px;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; text-decoration: none; }
 .icon-btn { width: 32px; }
-.term-link.has-count { width: auto; padding: 0 7px; gap: 4px; }
 .cmdk-trigger { padding: 0 8px; font-size: var(--fs-xs); }
 .icon-btn:hover, .cmdk-trigger:hover { color: var(--text); border-color: var(--accent); }
 .topbar .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
@@ -122,6 +121,13 @@
 .ct-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .ct-muted { color: var(--muted); }
 .ct-dim { color: var(--muted); opacity: .7; }
+
+/* ---- embedded full-bleed Terminal view (parts/ct-shell.js) ---- */
+.term-view { flex: 1; min-height: 0; width: 100%; background: var(--bg); }
+.term-view[hidden] { display: none; }
+.term-frame { display: block; width: 100%; height: 100%; border: 0; }
+.ct[data-ct-dest="terminal"] body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+.ct[data-ct-dest="terminal"] .topbar, .ct[data-ct-dest="terminal"] #alert-strip { flex-shrink: 0; }
 
 /* ---- the workspace: the panels in a fixed layout, one under the other ---- */
 .workspace { display: flex; position: relative; min-height: calc(100vh - var(--ct-top-h) - 42px); }

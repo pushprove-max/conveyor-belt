@@ -182,9 +182,11 @@ def _launched():
     return False
 
 
-def _launch(sid):
+def _launch(sid, takeover=False):
     m = common.marked()
     if m and m != sid and running(m):
+        if takeover:
+            return claim_(sid, observed=m)
         return m
     return claim_(sid)
 
@@ -192,10 +194,12 @@ def _launch(sid):
 def _take(sid, src):
     """The claim, adoption or clear the start makes for the session: 0, or 1 when it failed. The launcher's first start
     returns the live holder's mark for the picker or marks its session, fresh or resumed. A /clear or /resume later in that
-    session, after a claim elsewhere or off, does not."""
+    session, after a claim elsewhere or off, does not. CONVEYOR_FOREMAN_TAKEOVER=1 transfers a live holder's claim
+    under claim.lock only on that first start (launched)."""
     launched = _launched()
+    takeover = os.environ.pop("CONVEYOR_FOREMAN_TAKEOVER", "") == "1" and launched
     if os.environ.get("CONVEYOR_FOREMAN") == "1" and sid and (src == "startup" or launched):
-        return common.locked(_launch, sid)
+        return common.locked(_launch, sid, takeover)
     if src in ("resume", "fork") and sid:
         return 1 if common.locked(adopt_, sid, run.field("transcript_path")) != 0 else 0
     if src == "clear" and sid:

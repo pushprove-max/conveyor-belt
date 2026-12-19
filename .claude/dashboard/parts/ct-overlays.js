@@ -187,7 +187,8 @@
   function entries() {
     const app = env.app, belt = app.modules.get('belt'), d = app.partData('belt'), groups = window.DASH_APP.ruleGroups;
     const shown = belt && d ? app.shownData(belt, d) : d;
-    return CT.paletteEntries(CT.PALETTE, shown && shown.cards, groups && groups.list, app.issueLabel);
+    const base = app.terminalsOn && !app.terminalsOn() ? CT.PALETTE.filter((e) => e.dest !== 'terminal') : CT.PALETTE;
+    return CT.paletteEntries(base, shown && shown.cards, groups && groups.list, app.issueLabel);
   }
   function find(q) { hits = CT.paletteHits(all, q); at = 0; paint(); }
   // An entry's text is drawn by the Board's shared text part (app-text.js fill: a `code` span shows as code); a card's

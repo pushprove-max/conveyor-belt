@@ -349,8 +349,8 @@ class TerminalHttpRoutes(unittest.TestCase):
             self.assertNotIn(secret_val, raw, 'secret leaked into audit log or stderr')
 
     @mock.patch.object(dh, 'OUT', dh.VIEW)
-    def test_terminal_page_routes_enforce_auth_keep_query_set_frame_none_and_keep_board_csp(self):
-        # Bug: /terminal aliases missing auth/query preservation or frame-ancestors 'none', header leaking to Board
+    def test_terminal_page_routes_enforce_auth_keep_query_set_frame_self_and_keep_board_csp(self):
+        # Bug: /terminal aliases missing auth/query preservation or frame-ancestors 'self', header leaking to Board
         # routes, or wasm-unsafe-eval leaking into index.html's CSP.
         import gzip
 
@@ -364,24 +364,24 @@ class TerminalHttpRoutes(unittest.TestCase):
                 redir = dh.get(url)
                 self.assertEqual(redir.status, 302)
                 self.assertEqual(redir.headers.get('Location'), '/login?next=' + dh.ds.urllib.parse.quote_plus(url))
-                self.assertEqual(redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+                self.assertEqual(redir.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
 
                 plain = dh.get(url, jar)
                 self.assertEqual(plain.status, 200)
                 self.assertEqual(plain.body, page)
-                self.assertEqual(plain.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+                self.assertEqual(plain.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
 
                 gz = dh.get(url, jar, headers=accept)
                 self.assertEqual(gz.status, 200)
                 self.assertEqual(gz.headers.get('Content-Encoding'), 'gzip')
-                self.assertEqual(gz.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+                self.assertEqual(gz.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
                 self.assertEqual(gzip.decompress(gz.body), page)
 
                 tag = gz.headers.get('ETag')
                 self.assertTrue(tag)
                 not_mod = dh.get(url, jar, headers=accept + [('If-None-Match', tag)])
                 self.assertEqual(not_mod.status, 304)
-                self.assertEqual(not_mod.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+                self.assertEqual(not_mod.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
 
         # Check asset auth and non-leak of frame-ancestors header onto other Board routes.
         for asset in ('/terminal.css', '/terminal.js'):
@@ -389,6 +389,8 @@ class TerminalHttpRoutes(unittest.TestCase):
         board = dh.get('/index.html', jar)
         self.assertEqual(board.status, 200)
         self.assertIsNone(board.headers.get('Content-Security-Policy'))
+        self.assertIn(b"script-src 'self'", board.body)
+        self.assertIn(b"frame-src 'self'", board.body)
         self.assertNotIn(b'wasm-unsafe-eval', board.body)
         self.assertIn(b"script-src 'self' 'wasm-unsafe-eval'", page)
 

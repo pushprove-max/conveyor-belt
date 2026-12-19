@@ -547,3 +547,15 @@ test('unreadable decision shows unreadable Send choices note after every shown d
   assert.match(note, /Cannot send choices while 1 decision of the plan could not be read\./);
   assert.doesNotMatch(note, /Pick every decision first/i);
 });
+
+// Bug it catches (#3735): adding the Terminal tab accidentally weakened index.html's CSP with wasm-unsafe-eval
+// or dropped Terminal from the start of #top-nav on the Plan view.
+test('Plan view keeps index.html CSP without wasm-unsafe-eval and places Terminal before Live Floor', async () => {
+  const w = await page([]);
+  const csp = w.document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') || '';
+  assert.match(csp, /script-src 'self'(?:;|$)/);
+  assert.match(csp, /frame-src 'self'/);
+  assert.doesNotMatch(csp, /wasm-unsafe-eval/);
+  const navIds = Array.from(w.document.querySelectorAll('#top-nav > .nav-btn'), (b) => b.id);
+  assert.deepEqual(navIds.slice(0, 2), ['nav-terminal', 'nav-live']);
+});

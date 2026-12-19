@@ -405,7 +405,8 @@
     syncScopeUi(ctx);
     syncLayout(ctx);
     wirePulseEvents(ctx);
-    const shouldOpen = parsePulseParam(window.location.search) || saved.open === true;
+    const embedded = Boolean(window.DASH_TERM_CHROME && window.DASH_TERM_CHROME.isEmbedded());
+    const shouldOpen = !embedded && (parsePulseParam(window.location.search) || saved.open === true);
     if (shouldOpen) setOpen(ctx, true, { persist: false });
     return {
       syncLayout: () => syncLayout(ctx),

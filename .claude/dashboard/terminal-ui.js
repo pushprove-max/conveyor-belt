@@ -126,6 +126,7 @@
       historyNote: byId('history-note'),
       historyError: byId('history-error'),
       historyBody: byId('history-body'),
+      btnSbarAttach: byId('btn-sbar-attach'),
       btnSbarDisconnect: byId('btn-sbar-disconnect'),
       btnSbarEnd: byId('btn-sbar-end'),
       modalEnd: byId('modal-end'),
@@ -296,6 +297,8 @@
     els.btnSplit.classList.toggle('on', splitOn);
     els.btnSplit.setAttribute('aria-pressed', String(splitOn));
     syncTouchBar(ctx);
+    const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
+    els.btnSbarAttach.hidden = !hasAttach;
     els.btnSbarDisconnect.hidden = !(entry && entry.ws);
     els.btnSbarEnd.hidden = !hasActive;
     syncBanners(ctx);
@@ -562,8 +565,28 @@
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
   }
 
+  async function handleCopyAttach(ctx) {
+    const { state, actions } = ctx;
+    const session = activeSessionOf(state);
+    const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
+    if (!cmd) return;
+    const clip = window.navigator && window.navigator.clipboard;
+    if (!clip || typeof clip.writeText !== 'function') {
+      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`);
+      return;
+    }
+    try {
+      await clip.writeText(cmd);
+    } catch {
+      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`);
+      return;
+    }
+    actions.showNotice('Copied attach command. Run it in a native terminal to share this session.');
+  }
+
   function wireLifecycleEvents(ctx) {
     const { els, state, actions } = ctx;
+    els.btnSbarAttach.addEventListener('click', () => handleCopyAttach(ctx));
     els.btnSbarDisconnect.addEventListener('click', () => {
       const entry = activeEntryOf(state);
       if (entry) actions.disconnectEntry(entry);

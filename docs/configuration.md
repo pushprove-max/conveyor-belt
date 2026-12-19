@@ -1808,7 +1808,7 @@ host must run its own `conveyor-term` service.
 
 `ghostty-web` 0.4.0 and `ghostty-vt.wasm` are vendored under `.claude/dashboard/vendor/ghostty/` and loaded only on
 `/terminal`. The Board keeps `'wasm-unsafe-eval'` isolated to `/terminal`'s Content-Security-Policy and sends
-`frame-ancestors 'none'` on `/terminal` routes. Ordinary Board pages do not allow WebAssembly eval.
+`frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it. Ordinary Board pages do not allow WebAssembly eval.
 
 ## Cores kept for you
 

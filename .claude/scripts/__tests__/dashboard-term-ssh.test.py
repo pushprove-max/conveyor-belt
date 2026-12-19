@@ -175,6 +175,16 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             with self.assertRaises(ValueError, msg=f'should reject socket {bad_sock!r}'):
                 ds.term_ssh_tmux_argv('ops@buildbox.example.com', bad_sock, ['list-sessions'])
 
+        # Remote attachCommand wraps a single-quoted tmux -N -S ... attach-session -t '=<sid>' inside ssh -tt.
+        remote_cmd = ds.term_host_attach_command('ops@buildbox.example.com', sock, 'ct-0123456789ab')
+        self.assertIsNotNone(remote_cmd)
+        self.assertIn('ssh -tt', remote_cmd)
+        self.assertIn('ControlMaster=no', remote_cmd)
+        self.assertIn("attach-session -t '=ct-0123456789ab'", remote_cmd.replace("'\"'\"'", "'"))
+        self.assertIsNone(ds.term_host_attach_command('ops@buildbox.example.com;id', sock, 'ct-1'))
+        self.assertIsNone(ds.term_host_attach_command('ops@buildbox.example.com', '/tmp/$bad', 'ct-1'))
+        self.assertIsNone(ds.term_host_attach_command('ops@buildbox.example.com', sock, '../bad'))
+
     def test_ssh_mux_clear_and_polling_failures_leave_interactive_terminal_untouched(self):
         # Bug: polling exit 255 or TimeoutExpired calling ssh_mux_clear() tore down an interactive SSH terminal
         # connection or issued -O check/-O exit against an isolated ControlPath=none session.

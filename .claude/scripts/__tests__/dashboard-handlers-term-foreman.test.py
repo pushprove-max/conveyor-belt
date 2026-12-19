@@ -415,6 +415,87 @@ class TerminalForemanLauncher(unittest.TestCase):
             self.assertNotIn('foremenError', body)
             self.assertEqual([f['repo'] for f in body['foremen']], ['api', 'web'])
 
+    def test_foreman_takeover_validation_and_env_signaling(self):
+        # Bug: POST /api/terms rejected takeover: true, accepted non-boolean/non-foreman takeover, or omitted
+        # CONVEYOR_FOREMAN_TAKEOVER=1 when launching the Foreman for claim handoff.
+        _, _, log = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'to-api'), 'git@github.com:org/to-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'to-api', 'main': api}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        for bad in (
+            {'kind': 'foreman', 'repo': 'to-api', 'cli': 'claude', 'takeover': 'yes'},
+            {'kind': 'foreman', 'repo': 'to-api', 'cli': 'claude', 'takeover': 1},
+            {'kind': 'foreman', 'repo': 'to-api', 'cli': 'claude', 'takeover': True, 'extra': '1'},
+            {'kind': 'shell-local', 'repo': 'to-api', 'takeover': True},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+
+        r_plain = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'to-api', 'cli': 'codex', 'takeover': False}, jar)
+        self.assertEqual(r_plain.status, 201)
+        s_plain = r_plain.json()
+        self.assertNotIn('takeover', s_plain)
+        plain_line = next((ln for ln in dh.lines(log) if f'-s {s_plain["id"]} ' in ln), '')
+        self.assertTrue(plain_line)
+        self.assertNotIn('CONVEYOR_FOREMAN_TAKEOVER=1', plain_line)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_plain['id']}, jar).status, 200)
+
+        r_to = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'to-api', 'cli': 'codex', 'takeover': True}, jar)
+        self.assertEqual(r_to.status, 201)
+        s_to = r_to.json()
+        self.assertEqual(s_to['takeover'], True)
+        to_line = next((ln for ln in dh.lines(log) if f'-s {s_to["id"]} ' in ln), '')
+        self.assertTrue(to_line)
+        self.assertIn('CONVEYOR_FOREMAN_TAKEOVER=1', to_line)
+        self.assertIn('foreman --cli codex', to_line)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_to['id']}, jar).status, 200)
+
+    def test_attach_command_quoting_and_session_metadata(self):
+        # Bug: GET /api/terms and POST /api/terms omitted attachCommand or failed to single-quote socket paths and
+        # session names with spaces, single quotes, or shell metacharacters.
+        _, sock, _ = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'att-api'), 'git@github.com:org/att-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'att-api', 'main': api}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        quoted = ds.term_attach_command("/tmp/it's $HOME $(id);a/tmux.sock", 'ct-0123456789ab')
+        self.assertEqual(
+            quoted,
+            "tmux -S '/tmp/it'\"'\"'s $HOME $(id);a/tmux.sock' attach-session -t '=ct-0123456789ab'",
+        )
+        for bad_sock, bad_sid in (
+            ('relative/tmux.sock', 'ct-1'),
+            ('/tmp/bad\nsock', 'ct-1'),
+            ('/tmp/tmux.sock', '../bad'),
+            ('/tmp/tmux.sock', 'ct;id'),
+        ):
+            self.assertIsNone(ds.term_attach_command(bad_sock, bad_sid))
+
+        r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'att-api'}, jar)
+        self.assertEqual(r_new.status, 201)
+        sess = r_new.json()
+        want = f"tmux -S '{sock}' attach-session -t '={sess['id']}'"
+        self.assertEqual(sess['attachCommand'], want)
+
+        listed = dh.get('/api/terms', jar).json()['sessions']
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]['attachCommand'], want)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
 
 if __name__ == '__main__':
     unittest.main()

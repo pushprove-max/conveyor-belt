@@ -163,6 +163,82 @@ t_hc2testheld() {
   [ "$s" = tests ] || fail "$c, its Test step held for a machine fault since the build: its kept row's step is $s"
 }
 
+# Bug it catches: STEPSNOW updated step/stepAt when a kept belt card advanced from build to review, but left
+# track.label ("building"), track.since, track.at (0), track.steps (Build "now"), and review (null) stale, so the
+# Board's Belt tab kept showing the card as still Building. Also checks missing reviews does not drop the row and
+# existing reviews computes length + 1 while preserving track history fields.
+t_hc2stepreview() {
+  local c=c20261117T100000-r-7 c2=c20261117T100001-r-8 now s
+  setup '[]'; now=$(utcat "$EPOCHSECONDS")
+  keptsnap "$(jq -cn --arg c "$c" --arg c2 "$c2" '{belt: [
+    {card: $c, issue: 7, step: "build", stepAt: "2026-11-17T10:00:00Z", review: null,
+      track: {at: 0, label: "building", since: "2026-11-17T10:00:00Z", detail: [{name: "Brief", state: "done"}],
+        records: 2, kept: "kept/a", grown: {before: 1, after: 2}, files: {run: 1, of: 2},
+        steps: [{name: "Build", state: "now", sec: 4}, {name: "Review", state: "todo"}, {name: "Fix", state: "todo"},
+          {name: "Test", state: "todo"}, {name: "Land", state: "todo"}, {name: "Push", state: "todo"}]}},
+    {card: $c2, issue: 8, step: "build", stepAt: "2026-11-17T10:00:00Z", review: null, reviews: [{round: 1}],
+      track: {at: 0, label: "building", since: "2026-11-17T10:00:00Z",
+        steps: [{name: "Build", state: "now"}, {name: "Review", state: "todo"}, {name: "Fix", state: "todo"},
+          {name: "Test", state: "todo"}, {name: "Land", state: "todo"}, {name: "Push", state: "todo"}]}}
+  ]}')"
+  keptline "$c" 7 picked 2026-11-17T10:00:00Z; keptline "$c" 7 build "$now"
+  keptline "$c2" 8 picked 2026-11-17T10:00:00Z; keptline "$c2" 8 build "$now"
+  s=$(keptread)
+  jq -e --arg c "$c" --arg t "$now" '
+    [.belt[] | select(.card == $c)] | select(length == 1) | .[0]
+    | .step == "review" and .stepAt == $t and .review == 1
+    and .track.since == $t and .track.label == "" and .track.at == 1
+    and .track.steps[0].state == "done" and .track.steps[0].sec == 4 and .track.steps[1].state == "now"
+    and .track.detail == [{name: "Brief", state: "done"}] and .track.records == 2
+    and .track.kept == "kept/a" and .track.grown == {before: 1, after: 2} and .track.files == {run: 1, of: 2}' <<<"$s" > /dev/null \
+    || fail "$c advancing build -> review kept stale track fields: $(jq -c --arg c "$c" '[.belt[] | select(.card == $c)]' <<<"$s")"
+  jq -e --arg c "$c2" '.belt[] | select(.card == $c) | .review == 2 and .track.at == 1 and .track.steps[1].state == "now"' <<<"$s" > /dev/null \
+    || fail "$c2 advancing build -> review with one prior review did not set review 2: $(jq -c --arg c "$c2" '[.belt[] | select(.card == $c)]' <<<"$s")"
+}
+
+# Bug it catches: STEPSNOW left Test "now", track.at 3, track.label "tests", and stale track.since when a kept belt
+# card failed tests and moved to fix; it must mark Test "failed", Fix "now", track.at 2, clear label, and update since.
+t_hc2steptestfix() {
+  local c=c20261117T100000-r-7 now s
+  setup '[]'; now=$(utcat "$EPOCHSECONDS")
+  keptsnap "$(jq -cn --arg c "$c" '{belt: [{card: $c, issue: 7, step: "tests", stepAt: "2026-11-17T10:00:00Z", review: 1,
+    track: {at: 3, label: "tests", since: "2026-11-17T10:00:00Z",
+      steps: [{name: "Build", state: "done"}, {name: "Review", state: "done"}, {name: "Fix", state: "todo"},
+        {name: "Test", state: "now"}, {name: "Land", state: "todo"}, {name: "Push", state: "todo"}]}}]}')"
+  keptline "$c" 7 picked 2026-11-17T10:00:00Z; keptline "$c" 7 test "$now" '{"result": "fail"}'
+  s=$(keptread | jq -c --arg c "$c" '[.belt[] | select(.card == $c) | {step, stepAt, review, at: .track.at, label: .track.label, since: .track.since, fix: .track.steps[2].state, test: .track.steps[3].state}]')
+  [ "$s" = "[{\"step\":\"fix\",\"stepAt\":\"$now\",\"review\":null,\"at\":2,\"label\":\"\",\"since\":\"$now\",\"fix\":\"now\",\"test\":\"failed\"}]" ] \
+    || fail "$c failing tests -> fix did not sync track: $s"
+}
+
+# Bug it catches: STEPSNOW did not set track.label to "waiting for your decision" or pause Build ("todo") on decision,
+# nor clear the label, restore Build "now", and advance track.since when resuming build from a kept decision snapshot.
+t_hc2stepdecision() {
+  local c=c20261117T100000-r-7 t2 t3 s
+  setup '[]'; t2=$(utcat $((EPOCHSECONDS - 5))); t3=$(utcat "$EPOCHSECONDS")
+  keptsnap "$(jq -cn --arg c "$c" '{belt: [{card: $c, issue: 7, step: "build", stepAt: "2026-11-17T10:00:00Z",
+    track: {at: 0, label: "building", since: "2026-11-17T10:00:00Z",
+      steps: [{name: "Build", state: "now"}, {name: "Review", state: "todo"}, {name: "Fix", state: "todo"},
+        {name: "Test", state: "todo"}, {name: "Land", state: "todo"}, {name: "Push", state: "todo"}]}}]}')"
+  keptline "$c" 7 picked 2026-11-17T10:00:00Z; keptline "$c" 7 decision "$t2"
+  s=$(keptread | jq -c --arg c "$c" '[.belt[] | select(.card == $c) | {step, stepAt, at: .track.at, label: .track.label, since: .track.since, build: .track.steps[0].state}]')
+  [ "$s" = "[{\"step\":\"decision\",\"stepAt\":\"$t2\",\"at\":0,\"label\":\"waiting for your decision\",\"since\":\"$t2\",\"build\":\"todo\"}]" ] \
+    || fail "$c entering decision did not sync track: $s"
+  # Same kept build snapshot after decision -> build resume advances track.since without changing step.
+  keptline "$c" 7 start "$t3" '{"of": "build"}'
+  s=$(keptread | jq -c --arg c "$c" '[.belt[] | select(.card == $c) | {step, stepAt, at: .track.at, label: .track.label, since: .track.since, build: .track.steps[0].state}]')
+  [ "$s" = "[{\"step\":\"build\",\"stepAt\":\"$t3\",\"at\":0,\"label\":\"building\",\"since\":\"$t3\",\"build\":\"now\"}]" ] \
+    || fail "$c resuming build over kept build snapshot did not advance track.since: $s"
+  # Kept decision snapshot resuming to build clears the decision label and restores Build "now".
+  keptsnap "$(jq -cn --arg c "$c" --arg t "$t2" '{belt: [{card: $c, issue: 7, step: "decision", stepAt: $t,
+    track: {at: 0, label: "waiting for your decision", since: $t,
+      steps: [{name: "Build", state: "todo"}, {name: "Review", state: "todo"}, {name: "Fix", state: "todo"},
+        {name: "Test", state: "todo"}, {name: "Land", state: "todo"}, {name: "Push", state: "todo"}]}}]}')"
+  s=$(keptread | jq -c --arg c "$c" '[.belt[] | select(.card == $c) | {step, stepAt, at: .track.at, label: .track.label, since: .track.since, build: .track.steps[0].state}]')
+  [ "$s" = "[{\"step\":\"build\",\"stepAt\":\"$t3\",\"at\":0,\"label\":\"\",\"since\":\"$t3\",\"build\":\"now\"}]" ] \
+    || fail "$c resuming build from kept decision snapshot did not clear label and restore Build: $s"
+}
+
 # Self-heals entry h81da0b212625. Bug it catches: a card that began landing (done.step land) and then went to wait for
 # room under the cap (caphold(): a start line with waitFor cap) since the build kept done.step land, so Stop now
 # counted it as staying though halt() puts it back in the queue.

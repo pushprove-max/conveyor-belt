@@ -14,7 +14,8 @@
   if (!CT || !OV || !TOP || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawTabs and tick, which the shell's wrap.
-  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null;
+  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null,
+    autoOpenTerm = false, userMoved = false;
   const last = {};  // the view last shown of each destination: its button opens it again
   const byId = (id) => document.getElementById(id);
   const h = (...a) => app.h(...a);
@@ -57,8 +58,24 @@
     document.documentElement.dataset.ctSub = cur.sub || '';
     return { tab, ids, on };
   }
+  function ensureTermFrame() {
+    const host = byId('term-view');
+    if (!host || byId('term-frame')) return;
+    const frame = document.createElement('iframe');
+    frame.id = 'term-frame'; frame.className = 'term-frame'; frame.title = 'Conveyor Terminal';
+    frame.src = '/terminal';
+    host.append(frame);
+  }
+  function syncTermView() {
+    const isTerm = cur.dest === 'terminal';
+    if (isTerm) ensureTermFrame();
+    app.setHidden(byId('term-view'), !isTerm);
+    app.setHidden(byId('kpi-strip'), isTerm);
+    app.setHidden(byId('workspace'), isTerm);
+  }
   function apply() {
     const { tab, ids, on } = markView();
+    syncTermView();
     app.pruneStale(null);
     if (cur.sub) last[cur.dest] = cur.sub;
     Object.assign(dock, CT.dockMove(dock, cur.dest));  // the Action Dock folds on Plan, and comes back as it was after it
@@ -149,9 +166,10 @@
   // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
   // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
   function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
-  function go(dest, sub, push = true) {
+  function go(dest, sub, push = true, auto = false) {
     const d = destOf(dest), was = app.tab;
     if (!d) return;
+    if (!auto) { userMoved = true; autoOpenTerm = false; }
     cur = { dest, sub: subOf(dest, sub) ? sub : firstSub(dest) };
     write(push);
     markView();
@@ -177,6 +195,7 @@
   // alone as it is pushed (write), never in the address it left, so Back returns to that view (also when the address
   // names the view); run(set) when no view shows the panel.
   function jump(id, run, set) {
+    userMoved = true; autoOpenTerm = false;
     const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab), set && set.view), was = app.tab;
     if (at) { cur = at; write(true, set); apply(); viewChanged(was === tab ? was : null); }
     jumping = true;
@@ -243,6 +262,7 @@
     const tab = app.tabOf(t.panel), at = landing(t.panel, tab, idsOn(tab)), was = app.tab;
     if (!at) return;
     tiling = true;
+    userMoved = true; autoOpenTerm = false;
     cur = at;
     write(true);
     apply();
@@ -281,7 +301,7 @@
     return Number.isInteger(n) && n > 0 ? n : 0;
   };
   // The spoken words of a badge that does not count what needs you (the others: app-tabs.js countSaid()).
-  const SAID = { live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
+  const SAID = { terminal: (n) => `${n} running`, live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
   function navFade() {
     const nav = byId('top-nav');
     if (!nav) return;
@@ -303,12 +323,13 @@
   }
   function drawNav() {
     const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
-    const got = CT.badges({ projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
+    const got = CT.badges({ terms: termState.count, projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
       files: t && t.tests && t.tests.files, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
     const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
-    if (!keyed(nav, [cur.dest, got, density, isNarrow, window.innerWidth])) return;
+    if (!keyed(nav, [cur.dest, got, termState.on, termState.count, density, isNarrow, window.innerWidth])) return;
     DESTS.forEach(([k, name, tab]) => {
       const b = byId(`nav-${k}`), badge = b.querySelector('.nav-badge'), [n, tone] = got[k] || [0, 'warn'];
+      if (k === 'terminal') app.setHidden(b, !termState.on);
       b.classList.toggle('active', k === cur.dest);
       app.setAttr(b, 'aria-current', k === cur.dest ? 'page' : null);
       app.setAttr(badge, 'class', `nav-badge ${tone}`);
@@ -871,7 +892,7 @@
     // After app.js's Close, which gives the focus to Preferences' button (hidden on a phone): to the slot's opener (Menu).
     byId('customize-close').addEventListener('click', () => OV.back(byId('customize')));
     document.addEventListener('keydown', onKey, true);
-    window.addEventListener('popstate', () => { cur = fromAddress(); apply(); draw(); });
+    window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); apply(); draw(); });
   }
   const start0 = DA.start;
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)
@@ -889,29 +910,35 @@
     if (machine) machine.tab = 'overview';
     // A link with a destination's key for its tab (?tab=benchmarks) is put in that destination's own address first,
     // which app.js's start reads (CT.destAddress).
-    try { const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to); } catch { /* a page opened from a file */ }
+    try {
+      const u = new URL(window.location.href), q = u.searchParams;
+      autoOpenTerm = !(q.has('tab') || q.has('view') || q.has('notesOf') || q.has('notes') || q.has('declined') || q.get('list') === 'docs' || (u.hash && u.hash !== '#'));
+      const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to);
+    } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };
-  // Terminal utility link (#3710): hidden when mode is off (or unread); shows active session count when enabled and unlocked.
+  // Terminal tab capability: hidden only when mode is explicitly off; opens by default without explicit ?tab=.
   function drawTerminal(data) {
-    const btn = byId('btn-terminal'), badge = byId('term-count');
-    if (!btn) return;
-    const on = Boolean(data && data.mode && data.mode !== 'off');
-    app.setHidden(btn, !on);
+    if (!data || !data.mode) return;
+    const explicitOff = data.mode === 'off', on = !explicitOff;
     const n = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
-    if (badge) {
-      app.setText(badge, n > 0 ? String(n) : '');
-      app.setHidden(badge, n <= 0);
-    }
-    btn.classList.toggle('has-count', n > 0);
-    app.setAttr(btn, 'aria-label', n > 0 ? `Open Terminals (${n} running)` : 'Open Terminals');
     const wasOn = termState.on;
     termState = { on, count: n };
     menuTerminal();
+    drawNav();
     if (wasOn !== on && app.panels && app.panels.has('lanes')) app.panels.get('lanes').ctx.redraw();
+    if (on && autoOpenTerm && !userMoved && cur.dest !== 'terminal') {
+      autoOpenTerm = false;
+      go('terminal', null, false, true);
+    } else if (explicitOff) {
+      autoOpenTerm = false;
+      const f = byId('term-frame');
+      if (f) f.remove();
+      if (cur.dest === 'terminal') go('live', null, false, true);
+    }
   }
   function loadTerminalCapability() {
-    if (!byId('btn-terminal') || typeof window.fetch !== 'function' || termLoading) return;
+    if (!byId('top-nav') || typeof window.fetch !== 'function' || termLoading) return;
     termLoading = true;
     window.fetch('/api/terms')
       .then((res) => (res && res.ok ? res.json() : null))

@@ -176,7 +176,7 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
         self.assertEqual(lh_redir.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
         check_page('/login.html', login_page, "frame-ancestors 'none'", jar)
 
-        self.assertEqual(h.get('/terminal', jar).headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+        self.assertEqual(h.get('/terminal', jar).headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
         self.assertIsNone(h.get('/index.html', jar).headers.get('Content-Security-Policy'))
 
 
