@@ -432,6 +432,7 @@
       sendWsJson(entry, { type: 'userInput', data: out });
     });
     entry.replyUnsub = adapter.onTermReply((data) => sendWsBinary(entry, new window.TextEncoder().encode(data)));
+    termChrome.syncAdapterTheme(entry);
   }
 
   function safeDisposeAdapter(adapter) {
@@ -450,6 +451,7 @@
       let dims;
       try {
         dims = await adapter.mount(entry.canvas, {
+          terminalOptions: termChrome.mountOptions(entry),
           onError: (err) => {
             if (entry.disposed) return;
             entry.status = 'error';
@@ -635,6 +637,7 @@
       if (!entry.disposed) renderChrome();
       return;
     }
+    fitAndResize(entry);
     const session = state.sessions.find((s) => s.id === entry.id);
     if (session && session.dead) { await termUi.openExitedSession(entry); return; }
     if (entry.status === 'disconnected' || entry.status === 'ended') return;
@@ -915,8 +918,10 @@
     window.addEventListener('resize', () => {
       syncViewportLayout();
       renderChrome();
+      termChrome.syncAdaptersFontSize();
       fitVisibleEntries();
     });
+    termChrome.watchTheme();
     window.addEventListener('pagehide', () => {
       state.unloading = true;
       closeAllTabs();

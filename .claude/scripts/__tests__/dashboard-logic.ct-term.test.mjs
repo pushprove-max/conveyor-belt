@@ -663,3 +663,49 @@ test('OSC 52 copies bounded valid UTF-8 clipboard writes and ignores read querie
     env.cleanup();
   }
 });
+
+// Bug it catches (#3744 slice 1): adapter dropped terminalOptions.theme/fontSize on mount, mutated
+// options.theme directly (which ghostty-web ignores with console.warn), or skipped renderer.setTheme/render.
+test('mount forwards theme/fontSize while enforcing scrollback; setTheme redraws renderer and setFontSize updates changed valid sizes', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const dark = { background: '#0b0e14', foreground: '#e6ebf4' };
+    const light = { background: '#fbfcfe', foreground: '#171c26' };
+    await adapter.mount(env.host, { terminalOptions: { theme: dark, fontSize: 12, scrollback: 99999 } });
+    const term = env.terms[0];
+    assert.deepEqual(plain(term.opts.theme), dark);
+    assert.equal(term.opts.fontSize, 12);
+    assert.equal(term.opts.scrollback, 2000);
+
+    const themeUpdates = [];
+    const renderCalls = [];
+    let optThemeWrites = 0;
+    term.options = {
+      fontSize: 12,
+      get theme() { return dark; },
+      set theme(_v) { optThemeWrites += 1; },
+    };
+    term.viewportY = 3;
+    term.scrollbarOpacity = 0.5;
+    term.renderer.setTheme = (t) => themeUpdates.push(plain(t));
+    term.renderer.render = (wt, force, vy, t, op) => renderCalls.push({ wt, force, vy, t, op });
+
+    assert.equal(adapter.setTheme(light), true);
+    assert.equal(optThemeWrites, 0, 'must not write term.options.theme (ghostty-web warns instead of repainting)');
+    assert.deepEqual(themeUpdates, [light]);
+    assert.deepEqual(renderCalls, [{ wt: term.wasmTerm, force: true, vy: 3, t: term, op: 0.5 }]);
+    assert.equal(adapter.setTheme(null), false);
+
+    assert.equal(adapter.setFontSize(12), false, 'unchanged fontSize must be a no-op');
+    assert.equal(adapter.setFontSize(0), false, 'non-positive fontSize must be rejected');
+    assert.equal(adapter.setFontSize(NaN), false, 'non-finite fontSize must be rejected');
+    assert.equal(adapter.setFontSize(15), true);
+    assert.equal(term.options.fontSize, 15);
+    adapter.dispose();
+    assert.equal(adapter.setTheme(dark), false);
+    assert.equal(adapter.setFontSize(12), false);
+  } finally {
+    env.cleanup();
+  }
+});

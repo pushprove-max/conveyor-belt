@@ -146,3 +146,55 @@ test('sessionCliLabel maps known cli and kind values to display labels and guard
   assert.equal(ui.sessionCliLabel({ id: 's-9', kind: 'foreman', cli: '__proto__' }), '__proto__');
   assert.equal(ui.sessionCliLabel(null), 'Login shell');
 });
+
+// Bug it catches (#3744 slice 1): Ghostty mounted with hardcoded #1e1e1e background and fixed 15px font
+// on narrow mobile viewports instead of deriving theme from CSS --term-bg/--term-text and scaling fontSize.
+test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive fontSize and active Board theme tokens', () => {
+  const ui = loadUi();
+  assert.equal(ui.DESKTOP_FONT_SIZE, 15);
+  assert.equal(ui.MOBILE_FONT_SIZE, 12);
+  assert.equal(ui.termFontSizeForWidth(1280), 15);
+  assert.equal(ui.termFontSizeForWidth(701), 15);
+  assert.equal(ui.termFontSizeForWidth(700), 12);
+  assert.equal(ui.termFontSizeForWidth(390), 12);
+  assert.deepEqual(ui.buildTermTheme('#0b0e14', '#e6ebf4'), {
+    background: '#0b0e14',
+    foreground: '#e6ebf4',
+    cursor: '#e6ebf4',
+    cursorAccent: '#0b0e14',
+    selectionBackground: '#e6ebf4',
+    selectionForeground: '#0b0e14',
+  });
+  assert.deepEqual(ui.buildTermTheme(' #fbfcfe ', ' #171c26 '), {
+    background: '#fbfcfe',
+    foreground: '#171c26',
+    cursor: '#171c26',
+    cursorAccent: '#fbfcfe',
+    selectionBackground: '#171c26',
+    selectionForeground: '#fbfcfe',
+  });
+  assert.equal(ui.buildTermTheme('', '#e6ebf4'), null);
+  assert.equal(ui.buildTermTheme('#0b0e14', '   '), null);
+  const fakeDoc = { documentElement: { tag: 'html' } };
+  const fakeWin = {
+    getComputedStyle(el) {
+      assert.equal(el, fakeDoc.documentElement);
+      return {
+        getPropertyValue(name) {
+          if (name === '--term-bg') return ' #0b0e14 ';
+          if (name === '--term-text') return ' #e6ebf4 ';
+          return '';
+        },
+      };
+    },
+  };
+  assert.deepEqual(ui.readTermTheme(fakeDoc, fakeWin), {
+    background: '#0b0e14',
+    foreground: '#e6ebf4',
+    cursor: '#e6ebf4',
+    cursorAccent: '#0b0e14',
+    selectionBackground: '#e6ebf4',
+    selectionForeground: '#0b0e14',
+  });
+  assert.equal(ui.readTermTheme(fakeDoc, { getComputedStyle: () => ({ getPropertyValue: () => '' }) }), null);
+});

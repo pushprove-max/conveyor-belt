@@ -9,6 +9,8 @@
   const HISTORY_MAX_LINES = 10000;
   const SPLIT_MIN_WIDTH = 1100;
   const PHONE_MAX_WIDTH = 700;
+  const DESKTOP_FONT_SIZE = 15;
+  const MOBILE_FONT_SIZE = 12;
   const SEND_KEYS = Object.freeze([
     Object.freeze({ label: 'Ctrl+W', bytes: '\x17' }),
     Object.freeze({ label: 'Ctrl+T', bytes: '\x14' }),
@@ -96,6 +98,31 @@
 
   function isPhoneViewport(width) {
     return Number(width) <= PHONE_MAX_WIDTH;
+  }
+
+  function termFontSizeForWidth(width) {
+    return isPhoneViewport(width) ? MOBILE_FONT_SIZE : DESKTOP_FONT_SIZE;
+  }
+
+  function buildTermTheme(bg, fg) {
+    const background = typeof bg === 'string' ? bg.trim() : '';
+    const foreground = typeof fg === 'string' ? fg.trim() : '';
+    if (!background || !foreground) return null;
+    return {
+      background,
+      foreground,
+      cursor: foreground,
+      cursorAccent: background,
+      selectionBackground: foreground,
+      selectionForeground: background,
+    };
+  }
+
+  function readTermTheme(doc, win) {
+    if (!doc || !doc.documentElement || !win || typeof win.getComputedStyle !== 'function') return null;
+    const cs = win.getComputedStyle(doc.documentElement);
+    if (!cs || typeof cs.getPropertyValue !== 'function') return null;
+    return buildTermTheme(cs.getPropertyValue('--term-bg'), cs.getPropertyValue('--term-text'));
   }
 
   function pickSplitPair(sessions, activeId) {
@@ -777,6 +804,8 @@
     CLI_OPTIONS,
     SPLIT_MIN_WIDTH,
     PHONE_MAX_WIDTH,
+    DESKTOP_FONT_SIZE,
+    MOBILE_FONT_SIZE,
     HISTORY_DEFAULT_LINES,
     HISTORY_MAX_LINES,
     controlBytesForKey,
@@ -785,6 +814,9 @@
     sessionCliLabel,
     isSplitViewport,
     isPhoneViewport,
+    termFontSizeForWidth,
+    buildTermTheme,
+    readTermTheme,
     pickSplitPair,
     collectUiEls,
     splitPasteLines,

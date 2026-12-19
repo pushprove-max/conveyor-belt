@@ -42,6 +42,9 @@ export function makeFakeTermAdapter(adapters) {
       const rec = {
         textarea,
         el: null,
+        mountOpts: null,
+        themeCalls: [],
+        fontSizeCalls: [],
         writes: [],
         pasteCalls: [],
         bracketedPaste: true,
@@ -53,9 +56,16 @@ export function makeFakeTermAdapter(adapters) {
         emitReply: (data) => { for (const cb of replyCbs) cb(data); },
       };
       const adapter = {
-        async mount(el) {
+        async mount(el, opts) {
           rec.el = el;
+          rec.mountOpts = opts || null;
           return { ...rec.dims };
+        },
+        setTheme(theme) {
+          rec.themeCalls.push(theme);
+        },
+        setFontSize(size) {
+          rec.fontSizeCalls.push(size);
         },
         write(bytes, onDone) {
           rec.writes.push(new TextDecoder().decode(bytes));

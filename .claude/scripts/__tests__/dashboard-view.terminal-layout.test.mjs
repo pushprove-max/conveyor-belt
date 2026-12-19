@@ -418,3 +418,88 @@ test('terminal.css hides Split below 1100px, hides rail and rail button on table
   assert.match(phone, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
   assert.doesNotMatch(abovePhone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
 });
+
+// Bug it catches (#3744 slice 1): Ghostty mounted with default #1e1e1e background and fixed 15px font,
+// did not update mounted tabs when data-theme toggled, did not refit on mount or resize across 700px,
+// or left .gcanvas unpositioned/scrollable so row 1 clipped and embedded mobile chrome stayed desktop-sized.
+test('terminal mounts with active CSS theme and responsive fontSize, syncs on theme toggle and resize, and keeps row-1/embedded mobile CSS intact', async () => {
+  const sessions = [{ id: 's-t1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const sheet = read('terminal.css');
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-s-t1', sessionId: 's-t1', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      const style = w.document.createElement('style');
+      style.textContent = sheet;
+      w.document.head.appendChild(style);
+      w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ theme: 'dark' }));
+    },
+  });
+  try {
+    const { w, doc, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-t1"]').click();
+    await settle();
+    await settle();
+
+    assert.equal(adapters.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].mountOpts.terminalOptions)), {
+      fontSize: 12,
+      theme: {
+        background: '#0b0e14',
+        foreground: '#e6ebf4',
+        cursor: '#e6ebf4',
+        cursorAccent: '#0b0e14',
+        selectionBackground: '#e6ebf4',
+        selectionForeground: '#0b0e14',
+      },
+    });
+    assert.ok(adapters[0].fitCalls >= 1, 'adapter refits immediately after mount even before WS open');
+
+    // Board theme toggle via conveyor-board-layout-2 storage event updates data-theme and pushes light CSS tokens.
+    w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ theme: 'light' }));
+    w.dispatchEvent(new w.StorageEvent('storage', { key: 'conveyor-board-layout-2', storageArea: w.localStorage }));
+    await settle();
+    assert.equal(doc.documentElement.dataset.theme, 'light');
+    assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].themeCalls.at(-1))), {
+      background: '#fbfcfe',
+      foreground: '#171c26',
+      cursor: '#171c26',
+      cursorAccent: '#fbfcfe',
+      selectionBackground: '#171c26',
+      selectionForeground: '#fbfcfe',
+    });
+
+    // Resizing from phone (390px) to desktop (1280px) switches fontSize to 15 and refits.
+    const fitsBefore = adapters[0].fitCalls;
+    resizeWindow(w, 1280);
+    assert.equal(adapters[0].fontSizeCalls.at(-1), 15);
+    assert.ok(adapters[0].fitCalls > fitsBefore);
+
+    // Resizing back to phone (700px) switches fontSize back to 12 and refits.
+    const fitsBeforePhone = adapters[0].fitCalls;
+    resizeWindow(w, 700);
+    assert.equal(adapters[0].fontSizeCalls.at(-1), 12);
+    assert.ok(adapters[0].fitCalls > fitsBeforePhone);
+  } finally {
+    page.close();
+  }
+
+  // Stylesheet check: jsdom performs no layout, so assert .gcanvas clipping/positioning and embedded mobile chrome rules directly.
+  const desktop = cssAt(1280, sheet);
+  const phone = cssAt(700, sheet);
+  assert.match(desktop, /\.gcanvas\s*\{[^}]*position:\s*relative;/);
+  assert.match(desktop, /\.gcanvas\s*\{[^}]*overflow:\s*clip;/);
+  assert.match(desktop, /\.gcanvas\s*>\s*canvas\s*\{\s*display:\s*block;\s*\}/);
+  assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*32px;/);
+  assert.match(phone, /\.shell-app\.embedded\s+\.sbar\s*\{[^}]*height:\s*22px;/);
+  assert.match(phone, /\.shell-app\.embedded\s+\.touch-bar\s*\{[^}]*padding:\s*4px\s+6px;/);
+});
