@@ -694,17 +694,24 @@ def suite_file_rest_ok(v, ssot=False):
     return True
 
 
-def suite_plan_script(action, args, conv, home):
+def portable_path(main):
+    """Shell prefix putting Homebrew's tools (bash 5.1+, jq, gh) first on macOS SSH hosts whose PATH lacks them."""
+    return f'. {globals()["shlex"].quote(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '
+
+
+def suite_plan_script(action, args, conv, home, main):
     """The command of one checked suite plan action, or of a pattern scan or SSOT audit filing. Filing runs in the
     record's checkout <home> (gh finds its repository there), with no Foreman mark, as test-issue's: the owner pressed
-    the button."""
+    the button. Reads NUL-delimited stdin without mapfile so macOS SSH /bin/bash 3.2 succeeds."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     if action == 'suite-plan':  # stop <id> too: testaction suite-plan stop <id>
         return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {" ".join(q(x) for x in args)}'
     cmd = 'ssot-audit' if action == 'ssot-file' else action.removesuffix('-file')
-    return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"'  # suite-plan-file, pattern-scan-file or ssot-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
+    return (f'cd {q(home)} || exit 1; {portable_path(main)}'
+            'a=(); while IFS= read -r -d "" x; do a+=("$x"); done; [ -z "${x:-}" ] || exit 1; '
+            f'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"')  # suite-plan-file, pattern-scan-file or ssot-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

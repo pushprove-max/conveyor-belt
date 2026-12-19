@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -321,6 +322,54 @@ class PatternScan(unittest.TestCase):
                 self.assertFalse(rel.pattern_scan_model_ok(m), f'release_folder_efforts: --model {m} passed with no paths.sh')
             dh.write(os.path.join(d, 'conveyor', 'lib', 'paths.sh'), 'EFFORTS=\'{"claude":["high"]}\'\n')
             self.assertEqual(dh.ds.plugin_efforts(d), {'claude': frozenset({'high'})}, 'release_folder_efforts: a checkout\'s paths.sh is read')
+
+    def test_filing_works_without_mapfile_and_with_separate_record(self):
+        # Bug it catches (#3791): suite_plan_script ran `mapfile -d "" -t a` in the outer SSH bash before
+        # conveyor.sh could call p_path && p_bash 5.1, failing with exit 127 on macOS /bin/bash 3.2, and must source
+        # portable.sh from main (not home) when record != main. Also checks truncated stdin fails non-zero.
+        with tempfile.TemporaryDirectory() as d:
+            sysdir, brewbin, home = (os.path.join(d, x) for x in ('sys', 'bin', 'record'))
+            os.makedirs(sysdir)
+            os.makedirs(brewbin)
+            os.makedirs(home)
+            for tool in ('bash', 'dirname', 'env', 'printf', 'cat'):
+                os.symlink(shutil.which(tool), os.path.join(sysdir, tool))
+            dh.write(os.path.join(sysdir, 'uname'), '#!/bin/sh\necho Darwin\n', 0o755)
+            dh.write(os.path.join(sysdir, 'gtimeout'), '#!/bin/sh\nexit 0\n', 0o755)
+            dh.write(os.path.join(brewbin, 'jq'), '#!/bin/sh\necho brew-jq\n', 0o755)
+            # stub: records cwd, Foreman marks, PATH lookup for jq, and NUL-delimited argv without touching GitHub.
+            conv = os.path.join(HM, 'conveyor', 'conveyor.sh')
+            orig_conv = dh.read(conv)
+            self.addCleanup(dh.write, conv, orig_conv, 0o755)
+            dh.write(conv, r'''#!/usr/bin/env bash
+pwd > "$OUT/cwd"
+printf '%s:%s\n' "${CONVEYOR_FOREMAN-unset}" "${CLAUDE_CODE_SESSION_ID-unset}" > "$OUT/marks"
+command -v jq > "$OUT/jq" || exit 127
+printf '%s\0' "$@" > "$OUT/argv"
+''', 0o755)
+            dh.host_file([{'repo': 'sample', 'main': home, 'ledger': dh.L}])
+            self.addCleanup(dh.host_file, [{'repo': 'sample', 'main': HM, 'ledger': dh.L}])
+            conv_cmd = f'CONVEYOR_MAIN={shlex.quote(home)} bash {shlex.quote(conv)}'
+            args = [ID, '--cards', '1,2', '--edit', '1', "It's € title", 'Line one\nLine two\n\\keep']
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            env = {'PATH': sysdir, 'OUT': out}
+            for action, want_cmd in (('suite-plan-file', 'suite-plan'), ('pattern-scan-file', 'pattern-scan'), ('ssot-file', 'ssot-audit')):
+                with self.subTest(action=action):
+                    script = dh.ds.suite_plan_script(action, args, conv_cmd, home, HM)
+                    # Simulate macOS /bin/bash 3.2 (no mapfile/readarray builtins) and minimal SSH PATH.
+                    run = subprocess.run([os.path.join(sysdir, 'bash'), '-c', 'enable -n mapfile readarray; ' + script],
+                                         input=dh.ds.file_stdin(action, args), text=True, capture_output=True, env=env, check=False)
+                    self.assertEqual(run.returncode, 0, f'{action} failed: {run.stderr}')
+                    self.assertEqual(dh.read(os.path.join(out, 'cwd')).strip(), home)
+                    self.assertEqual(dh.read(os.path.join(out, 'marks')).strip(), ':')
+                    self.assertEqual(dh.read(os.path.join(out, 'jq')).strip(), os.path.join(brewbin, 'jq'))
+                    self.assertEqual(dh.read(os.path.join(out, 'argv')).split('\0')[:-1], [want_cmd, 'file', *args])
+            # Truncated stdin (missing trailing NUL) must fail rather than dropping the last argument.
+            script = dh.ds.suite_plan_script('ssot-file', args, conv_cmd, home, HM)
+            bad = subprocess.run([os.path.join(sysdir, 'bash'), '-c', 'enable -n mapfile readarray; ' + script],
+                                 input=dh.ds.file_stdin('ssot-file', args)[:-1], text=True, capture_output=True, env=env, check=False)
+            self.assertNotEqual(bad.returncode, 0, 'truncated stdin should fail')
 
 
 if __name__ == '__main__':

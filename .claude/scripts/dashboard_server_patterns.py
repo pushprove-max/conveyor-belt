@@ -221,11 +221,11 @@ def file_stdin(action, args):
     return ''.join(x + '\0' for x in args) if action in ('suite-plan-file', 'pattern-scan-file', 'ssot-file') else None
 
 
-def pattern_scan_script(action, args, conv, home):
+def pattern_scan_script(action, args, conv, home, main):
     """The command of one checked pattern scan, Diff Scan or SSOT audit action; a filing's is suite-plan-file's
     (suite_plan_script(), the base part's)."""
     if action in ('pattern-scan-file', 'ssot-file'):
-        return globals()['suite_plan_script'](action, args, conv, home)
+        return globals()['suite_plan_script'](action, args, conv, home, main)
     words = ' '.join(shlex.quote(x) for x in args)
     if action in ('pattern-scan', 'ssot-audit'):
         return f'{conv} testaction {action} {words}'.rstrip()

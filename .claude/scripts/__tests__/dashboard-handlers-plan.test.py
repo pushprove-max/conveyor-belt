@@ -8,7 +8,9 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import signal
+import tempfile
 import unittest
 from unittest import mock
 
@@ -824,6 +826,54 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
         r = dh.get(mockup_get('<p>ninebytes</p>'), self.adm)
         self.assertEqual((r.status, r.text), (409, f'{sh}: one MOCKUP_MAX line of a known shape expected, not: 1:MOCKUP_MAX=$(( 8 ))'),
                          f'mockup_max_shape_refused: GET {MOCKUP_GET} answered {r!r}')
+
+    def test_plan_studio_actions_find_brew_jq_and_gh_over_minimal_macos_ssh_path(self):
+        # Bug it catches (#3791): plan_launch_script, plan_review_script, plan_preview_script (via plan_mockup_limit),
+        # and plan_issues called bare jq or gh without sourcing portable.sh && p_path, failing over macOS SSH whose
+        # default PATH lacks Homebrew's bin folder.
+        pylib = os.path.join(HM, 'conveyor', 'pylib')
+        os.symlink(os.path.join(dh.ROOT, 'conveyor', 'pylib'), pylib)
+        self.addCleanup(os.unlink, pylib)
+        with tempfile.TemporaryDirectory() as d:
+            sysdir, brewbin = os.path.join(d, 'sys'), os.path.join(d, 'bin')
+            os.makedirs(sysdir)
+            os.makedirs(brewbin)
+            for tool in ('bash', 'cat', 'dirname', 'grep', 'head', 'mkdir', 'mktemp', 'printf', 'rm', 'seq', 'sleep', 'wc'):
+                os.symlink(shutil.which(tool), os.path.join(sysdir, tool))
+            dh.write(os.path.join(sysdir, 'uname'), '#!/bin/sh\necho Darwin\n', 0o755)
+            dh.write(os.path.join(sysdir, 'gtimeout'), '#!/bin/sh\nexit 0\n', 0o755)
+            sha256sum = shutil.which('sha256sum')
+            dh.write(os.path.join(sysdir, 'shasum'), f'#!/bin/sh\nexec {sha256sum}\n', 0o755)
+            os.symlink(shutil.which('jq'), os.path.join(brewbin, 'jq'))
+            # stub: gh lives only in fake Homebrew bin (not on initial SSH PATH) and answers one open issue.
+            dh.write(os.path.join(brewbin, 'gh'), '#!/bin/sh\necho \'[{"number":1,"title":"T","labels":[],"body":"B"}]\'\n', 0o755)
+            ssh = os.path.join(dh.BIN, 'ssh')
+            orig_ssh = dh.read(ssh)
+            self.addCleanup(dh.write, ssh, orig_ssh, 0o755)
+            dh.write(ssh, f'#!/usr/bin/env bash\nenv -i PATH={sysdir} {sysdir}/bash -c "${{@: -1}}"\n', 0o755)
+
+            for path, body in (
+                ('/api/plans', START),
+                (f'/api/plans/{ID}/step', {'repo': 'sample', 'rev': 3, 'message': 'Step.'}),
+                (f'/api/plans/{ID}/draft', {'repo': 'sample', 'rev': 3}),
+                (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
+            ):
+                with self.subTest(path=path):
+                    r = dh.post(path, body, self.adm)
+                    self.assertEqual(r.status, 202, f'{path} failed: {r!r}')
+            r = dh.post(f'/api/plans/{ID}/review', REVIEW, self.adm)
+            self.assertEqual(r.status, 202, f'review failed: {r!r}')
+            r = dh.get('/api/plans/issues?repo=sample', self.adm)
+            self.assertEqual((r.status, r.json()), (200, {'issues': [{'number': 1, 'title': 'T', 'labels': [], 'body': 'B'}]}), f'issues failed: {r!r}')
+
+            base = os.path.join(F, 'state', 'plans', ID, 'runs', '2.preview')
+            page = '<p>Hi</p>'
+            preview = {'seq': 3, 'bytes': len(page), 'sha256': hashlib.sha256(page.encode()).hexdigest()}
+            dh.write(os.path.join(F, 'live'), json.dumps([{'id': ID, 'live': {'run': 2, 'kind': 'mockup', 'alive': True, 'preview': preview}}]))
+            dh.write(base + '.json', json.dumps(dict(run=2, **preview)))
+            dh.write(base + '.html', page)
+            r = dh.get(f'/plan/mockup-live?repo=sample&id={ID}&run=2&seq=3', self.adm)
+            self.assertEqual((r.status, r.text), (200, page), f'mockup-live failed: {r!r}')
 
 
 if __name__ == '__main__':
