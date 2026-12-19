@@ -104,11 +104,13 @@ EOF
   chmod +x "$dest"
 }
 
-# Case 1 (D1): Linux systemd unit generation & install.
-# Bug it catches: conveyor-term systemd unit inheriting Board's 256M MemoryMax cap, omitting -D / Type=simple /
-# Restart=on-failure / RuntimeDirectory=conveyor-term / RuntimeDirectoryMode=0700, or restarting an active unit on reinstall.
+# Case 1 (D1, D3): Linux systemd unit generation & install.
+# Bug it catches: conveyor-term systemd unit inheriting Board's 256M MemoryMax cap, bypassing term_run's
+# active-socket guard in ExecStart, dropping UTF-8 locale/SHELL env vars, allowing CR/LF injection,
+# deleting the active socket dir on clean exit, or restarting an active unit on reinstall.
 case_systemd_unit_and_install() {
-  local d=$T/linux
+  local d=$T/linux script_real
+  script_real=$(cd "$(dirname "$SCRIPT")" && pwd -P)/${SCRIPT##*/}
   mkdir -p "$d/home" "$d/config" "$d/run" "$d/bin"
   make_tmux_stub "$d/bin/tmux" ok
   make_infocmp_stub "$d/bin/infocmp" 0
@@ -125,6 +127,7 @@ EOF
   env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
     CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LC_ALL=C.UTF-8 SHELL=/bin/zsh \
     bash "$SCRIPT" install || { fail "linux install failed"; return; }
 
   local unit_file=$d/config/systemd/user/conveyor-term.service unit_text
@@ -135,8 +138,36 @@ EOF
   check_has "$unit_text" 'Restart=on-failure' "systemd Restart=on-failure"
   check_has "$unit_text" 'RuntimeDirectory=conveyor-term' "systemd RuntimeDirectory"
   check_has "$unit_text" 'RuntimeDirectoryMode=0700' "systemd RuntimeDirectoryMode"
-  check_has "$unit_text" "ExecStart=\"$d/bin/tmux\" -S \"%t/conveyor-term/tmux.sock\" -f \"$d/config/conveyor/conveyor-term.conf\" -D" "systemd ExecStart -D"
+  check_has "$unit_text" 'RuntimeDirectoryPreserve=yes' "systemd RuntimeDirectoryPreserve=yes"
+  check_has "$unit_text" "ExecStart=\"$BASH\" \"$script_real\" run --service" "systemd ExecStart routes through run --service"
+  check_has "$unit_text" "Environment=\"CONVEYOR_TERM_TMUX_BIN=$d/bin/tmux\"" "systemd forwards CONVEYOR_TERM_TMUX_BIN"
+  check_has "$unit_text" "Environment=\"CONVEYOR_TERM_CONFIG=$d/config/conveyor/conveyor-term.conf\"" "systemd forwards CONVEYOR_TERM_CONFIG"
+  check_has "$unit_text" 'Environment="LANG=en_US.UTF-8"' "systemd forwards LANG"
+  check_has "$unit_text" 'Environment="LC_CTYPE=en_US.UTF-8"' "systemd forwards LC_CTYPE"
+  check_has "$unit_text" 'Environment="LC_ALL=C.UTF-8"' "systemd forwards LC_ALL"
+  check_has "$unit_text" 'Environment="SHELL=/bin/zsh"' "systemd forwards SHELL"
   check_lacks "$unit_text" 'MemoryMax|256M' "systemd unit must have no MemoryMax or 256M cap"
+
+  # CR/LF in forwarded locale or SHELL env vars must be refused.
+  local err='' rc=0
+  err=$(CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" LANG=$'en_US.UTF-8\nEvil=1' \
+    bash "$SCRIPT" render-unit 2>&1) || rc=$?
+  check_eq "$rc" "1" "systemd rejects newline in LANG"
+  check_has "$err" 'refusing LANG containing newline' "systemd LANG newline error"
+  rc=0
+  err=$(CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" SHELL=$'/bin/zsh\rEvil=1' \
+    bash "$SCRIPT" render-unit 2>&1) || rc=$?
+  check_eq "$rc" "1" "systemd rejects CR in SHELL"
+  check_has "$err" 'refusing SHELL containing newline' "systemd SHELL CR error"
+
+  # Custom CONVEYOR_TERM_SOCKET_DIR is forwarded for run --service.
+  local custom_unit
+  custom_unit=$(CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_SOCKET_DIR="$d/custom-sock/" CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    bash "$SCRIPT" render-unit) || { fail "systemd custom socket dir render failed"; return; }
+  check_has "$custom_unit" "Environment=\"CONVEYOR_TERM_SOCKET_DIR=$d/custom-sock\"" "systemd forwards stripped CONVEYOR_TERM_SOCKET_DIR"
 
   local st
   st=$(term_stat_uid_mode "$d/run/conveyor-term") || st=''
@@ -159,11 +190,13 @@ EOF
   check_lacks "$sc_log" '--user (re)?start ' "reinstall must not restart an active conveyor-term service"
 }
 
-# Case 2 (D1): macOS launchd plist generation & install.
-# Bug it catches: macOS launchd plist missing RunAtLoad, KeepAlive, ThrottleInterval=10, absolute TMUX_BIN, -D,
-# XML escaping of special chars, or failing to tighten/verify ~/Library/Caches/conveyor-term to 0700.
+# Case 2 (D1, D3): macOS launchd plist generation & install.
+# Bug it catches: macOS launchd plist missing RunAtLoad, SuccessfulExit=false KeepAlive, ThrottleInterval=10,
+# routing through run --service, UTF-8 locale/SHELL forwarding, CR/LF rejection, XML escaping of special chars,
+# or failing to tighten/verify ~/Library/Caches/conveyor-term to 0700.
 case_launchd_unit_and_install() {
-  local d=$T/macos
+  local d=$T/macos script_real
+  script_real=$(cd "$(dirname "$SCRIPT")" && pwd -P)/${SCRIPT##*/}
   mkdir -p "$d/home&mac/Library/Caches/conveyor-term" "$d/config" "$d/bin"
   chmod 755 "$d/home&mac/Library/Caches/conveyor-term"
   make_tmux_stub "$d/bin/tmux" ok
@@ -181,6 +214,7 @@ EOF
   env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
     CONVEYOR_HOST_OS=Darwin HOME="$d/home&mac" XDG_CONFIG_HOME="$d/config" \
     CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+    LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LC_ALL=C.UTF-8 SHELL=/bin/zsh \
     bash "$SCRIPT" install || { fail "macos install failed"; return; }
 
   local plist=$d/home\&mac/Library/LaunchAgents/com.conveyor.term.plist plist_text
@@ -189,10 +223,31 @@ EOF
   plist_text=$(<"$plist")
   check_has "$plist_text" '<key>Label</key><string>com.conveyor.term</string>' "launchd label"
   check_has "$plist_text" '<key>RunAtLoad</key><true/>' "launchd RunAtLoad"
-  check_has "$plist_text" '<key>KeepAlive</key><true/>' "launchd KeepAlive"
+  check_has "$plist_text" '<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>' "launchd KeepAlive avoids looping on exit 0"
   check_has "$plist_text" '<key>ThrottleInterval</key><integer>10</integer>' "launchd ThrottleInterval=10"
-  check_has "$plist_text" "<string>$d/bin/tmux</string><string>-S</string><string>$d/home&amp;mac/Library/Caches/conveyor-term/tmux.sock</string><string>-f</string><string>$d/config/conveyor/conveyor-term.conf</string><string>-D</string>" "launchd ProgramArguments with absolute TMUX_BIN, escaped socket, and -D"
+  check_has "$plist_text" "<key>ProgramArguments</key><array><string>$BASH</string><string>$script_real</string><string>run</string><string>--service</string></array>" "launchd ProgramArguments routes through run --service"
+  check_has "$plist_text" "<key>CONVEYOR_TERM_TMUX_BIN</key><string>$d/bin/tmux</string>" "launchd forwards CONVEYOR_TERM_TMUX_BIN"
+  check_has "$plist_text" "<key>CONVEYOR_TERM_SOCKET</key><string>$d/home&amp;mac/Library/Caches/conveyor-term/tmux.sock</string>" "launchd forwards XML-escaped CONVEYOR_TERM_SOCKET"
+  check_has "$plist_text" "<key>CONVEYOR_TERM_CONFIG</key><string>$d/config/conveyor/conveyor-term.conf</string>" "launchd forwards CONVEYOR_TERM_CONFIG"
+  check_has "$plist_text" '<key>LANG</key><string>en_US.UTF-8</string>' "launchd forwards LANG"
+  check_has "$plist_text" '<key>LC_CTYPE</key><string>en_US.UTF-8</string>' "launchd forwards LC_CTYPE"
+  check_has "$plist_text" '<key>LC_ALL</key><string>C.UTF-8</string>' "launchd forwards LC_ALL"
+  check_has "$plist_text" '<key>SHELL</key><string>/bin/zsh</string>' "launchd forwards SHELL"
   check_lacks "$plist_text" 'MemoryMax|256M' "launchd plist must have no 256M cap"
+
+  # CR/LF in PATH or forwarded locale/SHELL must be refused on launchd too.
+  local err='' rc=0
+  err=$(CONVEYOR_HOST_OS=Darwin HOME="$d/home&mac" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH"$'\n/bad' \
+    "$BASH" "$SCRIPT" render-unit 2>&1) || rc=$?
+  check_eq "$rc" "1" "launchd rejects newline in PATH"
+  check_has "$err" 'refusing PATH containing newline' "launchd PATH newline error"
+  rc=0
+  err=$(CONVEYOR_HOST_OS=Darwin HOME="$d/home&mac" XDG_CONFIG_HOME="$d/config" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" LC_CTYPE=$'en_US.UTF-8\rbad' \
+    bash "$SCRIPT" render-unit 2>&1) || rc=$?
+  check_eq "$rc" "1" "launchd rejects CR in LC_CTYPE"
+  check_has "$err" 'refusing LC_CTYPE containing newline' "launchd LC_CTYPE CR error"
 
   local st lc_log
   st=$(term_stat_uid_mode "$d/home&mac/Library/Caches/conveyor-term") || st=''
@@ -530,9 +585,41 @@ case_real_tmux_lifecycle() {
   check_eq "$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     bash -c '. "$1"; term_tmux display-message -p "#{pid}"' _ "$SCRIPT")" "$srv_pid" "original tmux server still serving"
 
+  # 6f/6g: run --service guards against active sockets and symlinks without restarting or replacing the server.
+  check_run_service_guard "$d" "$real_tmux" "$sock" "$srv_pid" "$inode_before"
+
   kill -TERM "$REAL_TMUX_PID" 2>/dev/null || true
   wait "$REAL_TMUX_PID" 2>/dev/null || true
   REAL_TMUX_PID=''
+}
+
+# Helper for case_real_tmux_lifecycle (6f, 6g): verifies run --service active-socket exit 0, unknown flag exit 2,
+# and symlink socket directory refusal against the already-running real tmux server.
+check_run_service_guard() {
+  local d=$1 real_tmux=$2 sock=$3 srv_pid=$4 inode_before=$5 err='' inode_after='' rc=0
+  # 6f: run --service exits 0 on an active socket (prevents systemd/launchd restart loops) without touching it,
+  # and unknown run flags are refused with exit 2.
+  err=$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" \
+    CONVEYOR_TERM_TMUX_BIN="$real_tmux" bash "$SCRIPT" run --service 2>&1) || rc=$?
+  check_eq "$rc" "0" "run --service exits 0 on active socket"
+  check_has "$err" 'already active' "run --service logs active socket message"
+  inode_after=$(python3 -c 'import os, sys; print(os.lstat(sys.argv[1]).st_ino)' "$sock")
+  check_eq "$inode_after" "$inode_before" "run --service preserves active socket inode"
+  check_eq "$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    bash -c '. "$1"; term_tmux display-message -p "#{pid}"' _ "$SCRIPT")" "$srv_pid" "run --service keeps original tmux server"
+  rc=0
+  err=$(CONVEYOR_TERM_SOCKET_DIR="$d/sockdir" CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" \
+    CONVEYOR_TERM_TMUX_BIN="$real_tmux" bash "$SCRIPT" run --bogus 2>&1) || rc=$?
+  check_eq "$rc" "2" "run rejects unknown option"
+  check_has "$err" 'unknown run option' "run unknown option error"
+
+  # 6g: run --service still refuses symlink socket dirs instead of returning 0.
+  ln -s "$d/sockdir" "$d/linkdir"
+  rc=0
+  err=$(CONVEYOR_TERM_SOCKET_DIR="$d/linkdir" CONVEYOR_TERM_CONFIG="$d/cfg/conveyor-term.conf" \
+    CONVEYOR_TERM_TMUX_BIN="$real_tmux" bash "$SCRIPT" run --service 2>&1) || rc=$?
+  check_eq "$rc" "1" "run --service still refuses symlink socket dir"
+  check_has "$err" 'refusing symlink socket directory' "run --service symlink error"
 }
 
 # Case 7 (D1, D3): On-demand term_ensure_server creates a private 0700 socket dir, starts tmux detached, and is idempotent.
@@ -552,8 +639,10 @@ case_term_ensure_server() {
   cfg=$d/cfg/conveyor-term.conf
   ENSURE_TMUX_SOCK=$sock
 
-  # 7a: Missing socket dir + absent server -> ensure creates 0700 dir, 0600 config, and starts detached tmux.
+  # 7a: Missing socket dir + absent server -> ensure creates 0700 dir, 0600 config, and starts detached tmux
+  # inheriting UTF-8 locale and SHELL (no LC_ALL=C forced onto start-server).
   HOME="$d/home" CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_CONFIG="$cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LC_ALL=en_US.UTF-8 SHELL=/bin/zsh \
     PATH="$d/bin:$PATH" bash "$SCRIPT" ensure || { fail "ensure failed to start detached tmux server"; return; }
   st=$(term_stat_uid_mode "$sock_dir") || st=''
   check_eq "${st##* }" "700" "ensure creates socket dir with mode 0700"
@@ -562,11 +651,18 @@ case_term_ensure_server() {
   checks=$((checks + 1))
   term_socket_active "$sock" "$real_tmux" || { fail "ensure did not leave active tmux server"; return; }
 
-  local opts_s
+  local opts_s srv_env
   opts_s=$(CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     bash -c '. "$1"; term_tmux show-options -s' _ "$SCRIPT")
   check_has "$opts_s" 'exit-empty off' "ensure server has exit-empty off"
   check_has "$opts_s" 'exit-unattached off' "ensure server has exit-unattached off"
+  srv_env=$(CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    bash -c '. "$1"; term_tmux show-environment -g' _ "$SCRIPT")
+  check_has "$srv_env" 'LANG=en_US.UTF-8' "ensure server inherits LANG"
+  check_has "$srv_env" 'LC_CTYPE=en_US.UTF-8' "ensure server inherits LC_CTYPE"
+  check_has "$srv_env" 'LC_ALL=en_US.UTF-8' "ensure server inherits LC_ALL"
+  check_has "$srv_env" 'SHELL=/bin/zsh' "ensure server inherits SHELL"
+  check_lacks "$srv_env" '^LC_ALL=C$' "ensure server must not force LC_ALL=C"
 
   # 7b: Repeat ensure is idempotent (same PID and socket inode).
   srv_pid=$(CONVEYOR_TERM_SOCKET_DIR="$sock_dir" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
@@ -640,7 +736,7 @@ EOF
 
   cat > "$d/bin/systemd-run" <<EOF
 #!/usr/bin/env bash
-printf 'TMUX=%s\n%s\n' "\${TMUX-<unset>}" "\$*" >> "$d/systemd-run.log"
+printf 'TMUX=%s\nLANG=%s\nLC_CTYPE=%s\nLC_ALL=%s\nSHELL=%s\n%s\n' "\${TMUX-<unset>}" "\${LANG-<unset>}" "\${LC_CTYPE-<unset>}" "\${LC_ALL-<unset>}" "\${SHELL-<unset>}" "\$*" >> "$d/systemd-run.log"
 [ -e "$d/sdrun-fail" ] && { echo "Failed to connect to bus" >&2; exit 1; }
 while [ "\$#" -gt 0 ]; do
   if [ "\$1" = "--" ]; then shift; exec "\$@"; fi
@@ -672,16 +768,23 @@ case_term_ensure_server_systemd() {
   checks=$((checks + 1))
   [ ! -e "$d/tmux-start.log" ] || fail "ensure invoked tmux start-server directly despite installed unit"
 
-  # 8b: Without an installed unit, ensure launches tmux inside systemd-run --user --scope --collect.
+  # 8b: Without an installed unit, ensure launches tmux inside systemd-run --user --scope --collect
+  # and preserves UTF-8 locale and SHELL (no LC_ALL=C forced).
   rm -f "$d/config/systemd/user/conveyor-term.service" "$d/run/conveyor-term/tmux.sock"
   rm -f "$d/systemctl.log" "$d/systemd-run.log" "$d/tmux-start.log"
-  TMUX="/tmp/outer,1,0" env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
+  TMUX="/tmp/outer,1,0" LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LC_ALL=C.UTF-8 SHELL=/bin/zsh \
+    env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
     CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
     CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
     bash "$SCRIPT" ensure || { fail "ensure via systemd-run --user --scope failed"; return; }
   sd_log=$(<"$d/systemd-run.log")
   check_has "$sd_log" '--user --scope --quiet --collect' "ensure uses systemd-run --user --scope --quiet --collect"
   check_has "$sd_log" '-- env -u TMUX' "ensure unsets TMUX inside transient scope"
+  check_has "$sd_log" 'LANG=en_US.UTF-8' "systemd-run inherits LANG"
+  check_has "$sd_log" 'LC_CTYPE=en_US.UTF-8' "systemd-run inherits LC_CTYPE"
+  check_has "$sd_log" 'LC_ALL=C.UTF-8' "systemd-run inherits LC_ALL"
+  check_has "$sd_log" 'SHELL=/bin/zsh' "systemd-run inherits SHELL"
+  check_lacks "$sd_log" '^LC_ALL=C$' "systemd-run must not force LC_ALL=C"
   check_has "$sd_log" "start-server" "ensure passes start-server to tmux inside scope"
   check_has "$(<"$d/tmux-start.log")" "-S $d/run/conveyor-term/tmux.sock" "scoped tmux used private socket path"
 
@@ -722,4 +825,6 @@ case_term_ensure_server
 case_term_ensure_server_systemd
 
 [ "$fails" -eq 0 ] || exit 1
+# Emit `ok <case>` so testfails() pairs passes with `FAIL [dashboard-term-service]:` in bug-proof checks.
+echo "ok dashboard-term-service"
 echo "PASS: dashboard-term-service ($checks checks)"

@@ -8,6 +8,8 @@ TERM_SERVICE_NAME=conveyor-term
 TERM_SYSTEMD_UNIT=conveyor-term.service
 # Twin of LABEL_PREFIX (com.conveyor.) in dashboard_service.sh: a change to one is made to both.
 TERM_LAUNCHD_LABEL=com.conveyor.term
+# Optional environment variables forwarded into generated systemd and launchd units.
+TERM_FORWARD_ENV=(XDG_CONFIG_HOME TERMINFO TERMINFO_DIRS LANG LC_CTYPE LC_ALL SHELL)
 
 # CONVEYOR_HOST_OS drives either OS branch in tests (twin of host_os in dashboard.sh: a change to one is made to both).
 term_host_os() { printf '%s' "${CONVEYOR_HOST_OS:-$(uname -s)}"; }
@@ -361,35 +363,61 @@ term_write_config() {
   fi
 }
 
+# term_verify_env_val <name> <value> -- rejects CR/LF characters in generated unit environment values.
+term_verify_env_val() {
+  local name=$1 val=$2
+  if [[ $val == *$'\n'* || $val == *$'\r'* ]]; then
+    echo "conveyor-term: refusing $name containing newline" >&2
+    return 1
+  fi
+}
+
+# term_bash_bin -- validates the absolute executable path in $BASH.
+term_bash_bin() {
+  local bin=${BASH:-}
+  term_verify_path_safe "$bin" || return 1
+  if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then
+    echo "conveyor-term: bash binary is not executable: $bin" >&2
+    return 1
+  fi
+  printf '%s\n' "$bin"
+}
+
+# term_script_path -- resolves the absolute path to dashboard_term_service.sh.
+term_script_path() {
+  local self=${BASH_SOURCE[0]:-} dir base
+  [ -n "$self" ] || { echo "conveyor-term: cannot resolve dashboard_term_service.sh path" >&2; return 1; }
+  dir=$(cd "$(dirname "$self")" && pwd -P) || return 1
+  base=${self##*/}
+  term_verify_path_safe "$dir/$base" || return 1
+  printf '%s/%s\n' "$dir" "$base"
+}
+
 # term_render_systemd [tmux_bin] [config_path] -- prints the Linux systemd user unit (no MemoryMax cap).
 term_render_systemd() {
-  local bin=${1:-} cfg=${2:-} sock_arg k extra=''
+  local bin=${1:-} cfg=${2:-} bash_bin script k extra=''
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
+  bash_bin=$(term_bash_bin) || return 1
+  script=$(term_script_path) || return 1
   term_verify_path_safe "$bin" || return 1
   term_verify_path_safe "$cfg" || return 1
   term_verify_path_safe "${HOME:-}" || return 1
+  term_verify_env_val PATH "${PATH:-}" || return 1
+  extra+="Environment=\"CONVEYOR_TERM_TMUX_BIN=$(term_sd_quote "$bin")\""$'\n'
+  extra+="Environment=\"CONVEYOR_TERM_CONFIG=$(term_sd_quote "$cfg")\""$'\n'
   if [ -n "${CONVEYOR_TERM_SOCKET:-}" ]; then
     term_verify_path_safe "$CONVEYOR_TERM_SOCKET" || return 1
-    sock_arg=$(term_sd_exec "$CONVEYOR_TERM_SOCKET")
+    extra+="Environment=\"CONVEYOR_TERM_SOCKET=$(term_sd_quote "$CONVEYOR_TERM_SOCKET")\""$'\n'
   elif [ -n "${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then
     local sdir
     sdir=$(term_strip_slashes "$CONVEYOR_TERM_SOCKET_DIR")
     term_verify_path_safe "$sdir" || return 1
-    sock_arg=$(term_sd_exec "$sdir/tmux.sock")
-  else
-    sock_arg="%t/$TERM_SERVICE_NAME/tmux.sock"
+    extra+="Environment=\"CONVEYOR_TERM_SOCKET_DIR=$(term_sd_quote "$sdir")\""$'\n'
   fi
-  if [[ ${PATH:-} == *$'\n'* || ${PATH:-} == *$'\r'* ]]; then
-    echo "conveyor-term: refusing PATH containing newline" >&2
-    return 1
-  fi
-  for k in XDG_CONFIG_HOME TERMINFO TERMINFO_DIRS; do
+  for k in "${TERM_FORWARD_ENV[@]}"; do
     [ -n "${!k:-}" ] || continue
-    if [[ ${!k} == *$'\n'* || ${!k} == *$'\r'* ]]; then
-      echo "conveyor-term: refusing $k containing newline" >&2
-      return 1
-    fi
+    term_verify_env_val "$k" "${!k}" || return 1
     extra+="Environment=\"$k=$(term_sd_quote "${!k}")\""$'\n'
   done
   cat <<EOF
@@ -400,7 +428,8 @@ Description=Conveyor standalone terminal tmux server
 Type=simple
 RuntimeDirectory=$TERM_SERVICE_NAME
 RuntimeDirectoryMode=0700
-ExecStart="$(term_sd_exec "$bin")" -S "$sock_arg" -f "$(term_sd_exec "$cfg")" -D
+RuntimeDirectoryPreserve=yes
+ExecStart="$(term_sd_exec "$bash_bin")" "$(term_sd_exec "$script")" run --service
 Environment="PATH=$(term_sd_quote "$PATH")"
 Environment="HOME=$(term_sd_quote "$HOME")"
 ${extra}Restart=on-failure
@@ -413,18 +442,25 @@ EOF
 
 # term_render_launchd [tmux_bin] [socket_path] [config_path] -- prints the macOS launchd agent plist.
 term_render_launchd() {
-  local bin=${1:-} sock=${2:-} cfg=${3:-} home log k extra=''
+  local bin=${1:-} sock=${2:-} cfg=${3:-} bash_bin script home log k extra=''
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   [ -n "$sock" ] || sock=$(CONVEYOR_HOST_OS=Darwin term_socket_path) || return 1
   [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
+  bash_bin=$(term_bash_bin) || return 1
+  script=$(term_script_path) || return 1
   home=$(term_strip_slashes "${HOME:-}")
   term_verify_path_safe "$bin" || return 1
   term_verify_path_safe "$sock" || return 1
   term_verify_path_safe "$cfg" || return 1
   term_verify_path_safe "$home" || return 1
+  term_verify_env_val PATH "${PATH:-}" || return 1
   log=$home/Library/Logs/$TERM_SERVICE_NAME.log
-  for k in XDG_CONFIG_HOME TERMINFO TERMINFO_DIRS; do
+  extra+="<key>CONVEYOR_TERM_TMUX_BIN</key><string>$(term_xml "$bin")</string>"
+  extra+="<key>CONVEYOR_TERM_SOCKET</key><string>$(term_xml "$sock")</string>"
+  extra+="<key>CONVEYOR_TERM_CONFIG</key><string>$(term_xml "$cfg")</string>"
+  for k in "${TERM_FORWARD_ENV[@]}"; do
     [ -n "${!k:-}" ] || continue
+    term_verify_env_val "$k" "${!k}" || return 1
     extra+="<key>$k</key><string>$(term_xml "${!k}")</string>"
   done
   cat <<EOF
@@ -432,10 +468,10 @@ term_render_launchd() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>$TERM_LAUNCHD_LABEL</string>
-<key>ProgramArguments</key><array><string>$(term_xml "$bin")</string><string>-S</string><string>$(term_xml "$sock")</string><string>-f</string><string>$(term_xml "$cfg")</string><string>-D</string></array>
+<key>ProgramArguments</key><array><string>$(term_xml "$bash_bin")</string><string>$(term_xml "$script")</string><string>run</string><string>--service</string></array>
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(term_xml "$PATH")</string><key>HOME</key><string>$(term_xml "$HOME")</string>$extra</dict>
 <key>RunAtLoad</key><true/>
-<key>KeepAlive</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>10</integer>
 <key>StandardOutPath</key><string>$(term_xml "$log")</string>
 <key>StandardErrorPath</key><string>$(term_xml "$log")</string>
@@ -443,9 +479,18 @@ term_render_launchd() {
 EOF
 }
 
-# term_run -- prepares verified 0700 socket dir and config, then execs tmux in foreground (-D).
+# term_run [--service] -- prepares verified 0700 socket dir and config, then execs tmux in foreground (-D).
+# With --service (used by systemd/launchd), exits 0 if a server is already active so service managers do not loop.
 term_run() {
-  local bin sock sock_dir cfg
+  local service_mode=0 bin sock sock_dir cfg
+  if [ "$#" -gt 0 ]; then
+    if [ "$#" -eq 1 ] && [ "$1" = --service ]; then
+      service_mode=1
+    else
+      echo "conveyor-term: unknown run option: $*" >&2
+      return 2
+    fi
+  fi
   bin=$(term_tmux_bin) || return 1
   term_probe_no_start "$bin" || return 1
   sock=$(term_socket_path) || return 1
@@ -454,6 +499,10 @@ term_run() {
   term_ensure_socket_dir "$sock_dir" || return 1
   term_verify_socket_file "$sock" || return 1
   if term_socket_active "$sock" "$bin"; then
+    if [ "$service_mode" -eq 1 ]; then
+      echo "conveyor-term: tmux server is already active on $sock; leaving existing server running" >&2
+      return 0
+    fi
     echo "conveyor-term: tmux server is already active on $sock; refusing to replace or unlink active socket" >&2
     return 1
   fi
@@ -548,13 +597,13 @@ term_start_server() {
         echo "conveyor-term: systemd-run is missing; run dashboard_term_service.sh install so sessions survive Board restarts" >&2
         return 1
       fi
-      LC_ALL=C systemd-run --user --scope --quiet --collect \
+      systemd-run --user --scope --quiet --collect \
         --description="Conveyor standalone terminal tmux server" \
         -- env -u TMUX "$bin" -S "$sock" -f "$cfg" start-server || term_socket_active "$sock" "$bin" || return 1
       return 0
     fi
   fi
-  LC_ALL=C env -u TMUX "$bin" -S "$sock" -f "$cfg" start-server || term_socket_active "$sock" "$bin" || return 1
+  env -u TMUX "$bin" -S "$sock" -f "$cfg" start-server || term_socket_active "$sock" "$bin" || return 1
 }
 
 # term_ensure_server -- ensures a detached conveyor-term tmux server is running on the private 0700 socket.
