@@ -6,7 +6,8 @@
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
 #   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
-#   it is not there (detached at the pack's defaultBranch), at the host file's lanes.research.worktree (~/ is the
+#   it is not there (detached at the pack's defaultBranch), at the matching record's lanes.research.worktree in the host
+#   file, else top-level lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
 #   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only reports/,
@@ -75,7 +76,13 @@ prepare() { # <create|exec> <models in force> [want_cli]
     echo "conveyor: made no research lane: its commands run in an operating-system sandbox (bubblewrap on Linux, sandbox-exec on macOS), which does not run here: ${err%%$'\n'*}" >&2; return 1; }
   rm -rf "$pd"
   b=$("$HERE/../lib/pack.sh" get defaultBranch "$pack") || return 1
-  w=$(jq -r '.lanes.research.worktree // empty | strings' "$HOSTF" 2>/dev/null)
+  w=$(python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.snapshot.facts import research_worktree
+print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
+' "${HERE%/lanes}" "$HOSTF" "$main" "${HOME:-}") || return 1
+  [ -n "$w" ] || w=$(jq -r '.lanes.research.worktree // empty | strings' "$HOSTF" 2>/dev/null)
   [[ $w != "~/"* ]] || w=$HOME/${w#"~/"}
   w=${w:-$main-research}
   if [ ! -e "$w" ]; then
