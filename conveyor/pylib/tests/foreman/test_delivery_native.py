@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, common_claim, native, start
+from pylib.foreman import common, common_claim, native, run, start
 from pylib.snapshot import wakes
 from pylib.tests.foreman.interactive_fixture import Interactive
 
@@ -448,6 +448,62 @@ class DeliveryNative(Interactive):
         self.assertIn("foreman wait --session s1", repair["reason"])
         self.assertFalse(list(self.pending.glob("*.wake")))
         self.assertEqual(hook("Stop", **stop_cont), {"decision": ""})
+
+    def test_displaced_claude_does_not_steal_native_lease(self):
+        # Bug caught (#3778): _notice() skipped start.running(holder) and stole an active/degraded Antigravity lease
+        # during worker restart, and _reclaim() no-oped when an expired holder had no waiter.pid entry.
+        Path(common.FD).mkdir()
+        self.addCleanup(common_claim._waiter_stop, "")
+        os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN,
+                          CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()))
+        with mock.patch.object(start.time, "time") as clock:
+            clock.return_value = 100
+            self.assertEqual(common_claim.claim("old"), 0)
+            with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+                self.assertEqual(common_claim.claim("s1"), 0)
+                common.locked(native._hook, "PreInvocation", "s1", "hello")
+                own = {}
+                self.assertIsNone(common.locked(native._poll, "s1", own))
+            delivery = Path(common.FD, "delivery.json")
+            self.assertTrue(delivery.is_file())
+            with mock.patch.object(start, "inmain", return_value=True), mock.patch.object(run, "say") as say, \
+                    mock.patch.multiple(run, SID="old", WORDS=True):
+                # ACTIVE Antigravity lease: displaced Claude session warns once and does not steal.
+                clock.return_value = 115
+                self.assertEqual(wakes.status(common.FD, 115)["delivery"], "armed")
+                self.assertEqual(start.words(), 0)
+                self.assertEqual(common.marked(), "s1")
+                self.assertTrue(delivery.is_file())
+                say.assert_called_once()
+                self.assertIn("live session s1", say.call_args.args[0]["hookSpecificOutput"]["additionalContext"])
+                # DEGRADED lease during worker restart (consumer stopped < 90m+60s): still no steal or repeat warning.
+                clock.return_value = 100 + 60
+                self.assertEqual((wakes.status(common.FD, 160)["monitoring"], wakes.status(common.FD, 160)["delivery"]),
+                                 ("running", "missing"))
+                self.assertEqual(start.words(), 0)
+                self.assertEqual(common.marked(), "s1")
+                self.assertTrue(delivery.is_file())
+                say.assert_called_once()
+                # Malformed non-empty waiter.pid is still rejected even after the lease expires.
+                clock.return_value = 100 + 4 * 3600
+                self.assertEqual(wakes.status(common.FD, clock.return_value)["monitoring"], "expired")
+                waiter = Path(common.FD, "waiter.pid")
+                waiter.write_text("99999999 0 bad s1\n")
+                self.assertEqual(start.words(), 0)
+                self.assertEqual(common.marked(), "s1")
+                self.assertTrue(delivery.is_file())
+                say.assert_called_once()
+                # Once EXPIRED with no waiter.pid, reclaim cleanly, unlink delivery.json, and emit notice.
+                waiter.unlink()
+                self.assertEqual(start.words(), 0)
+                self.assertEqual(common.marked(), "old")
+                self.assertFalse(delivery.exists())
+                self.assertTrue(start.running("old"))
+                self.assertEqual(say.call_count, 2)
+                notice = say.call_args.args[0]["hookSpecificOutput"]
+                self.assertEqual(notice["hookEventName"], "UserPromptSubmit")
+                self.assertIn("ended session s1", notice["additionalContext"])
+                self.assertIn("watchers restarted", notice["additionalContext"])
 
 
 if __name__ == "__main__":

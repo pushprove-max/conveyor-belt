@@ -216,7 +216,7 @@ def _pending_notice(sid, prompt):
 
 
 def _reclaim(sid, holder, pid):
-    if not re.fullmatch(r"[1-9][0-9]{0,9}", pid) or int(pid) > 2147483647:
+    if pid and (not re.fullmatch(r"[1-9][0-9]{0,9}", pid) or int(pid) > 2147483647):
         return 0
     # A --check can start a waiter without claim.lock. Keep waiter.lock from the PID read through the claim.
     lock = common_claim._lockfile(common.FD + "/waiter.lock", 0)
@@ -250,7 +250,7 @@ def _notice(sid, prompt):
         if not step.valid_id(holder) or holder == sid:
             return 0
         pid = _waiter_for(holder)[1]
-        live = common.terminal_live(holder) if common.terminal(holder) else holders(holder)
+        live = running(holder)
         if not live and not common_wake._waiter_may_be_alive(pid):
             return _reclaim(sid, holder, pid)
         if pending != sid:

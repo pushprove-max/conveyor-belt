@@ -92,6 +92,28 @@ class Words(Base):
             self.assertFalse(common_claim._free(common.FD + "/waiter.lock", 0))
             self.assert_prompt_notice(say, "ended session successor", "watchers restarted")
 
+    def test_missing_waiter_pid_reclaim(self):
+        # Bug caught (#3778): _reclaim() returned 0 as a no-op when a dead holder had no waiter.pid entry.
+        os.environ.update(HOME=self.t, XDG_STATE_HOME=self.t, CLAUDE_CONFIG_DIR=self.t,
+                          CONVEYOR_MAIN=common.CONVEYOR_MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+                          CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()))
+        self.addCleanup(common_claim._waiter_stop, "")
+        self.assertEqual(common_claim.claim("old"), 0)
+        self.assertEqual(common_claim.claim("successor"), 0)
+        Path(common.FD, "waiter.pid").unlink(missing_ok=True)
+        with mock.patch.object(start, "inmain", return_value=True), mock.patch.object(run, "say") as say, \
+                mock.patch.multiple(run, SID="old", WORDS=True):
+            with Path(common.FD, "waiter.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(start.words(), 0)
+            say.assert_not_called()
+            self.assertEqual(common.marked(), "successor")
+            self.assertEqual(start.words(), 0)
+            self.assertEqual(common.marked(), "old")
+            self.assertTrue(start.running("old"))
+            self.assertFalse(common_claim._free(common.FD + "/waiter.lock", 0))
+            self.assert_prompt_notice(say, "ended session successor", "watchers restarted")
+
 
 class Procedures(unittest.TestCase):
     def run_it(self, *args):
