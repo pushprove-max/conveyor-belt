@@ -54,22 +54,40 @@
     return session.repo ? `LOCAL · ${session.repo}` : (session.label || session.id);
   }
 
+  function buildCloseButton(className, sessionId, sessionLabel, actions) {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = className;
+    close.textContent = '×';
+    close.setAttribute('aria-label', `Close ${sessionLabel}`);
+    close.title = `Close ${sessionLabel}`;
+    close.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      actions.openEndModal(sessionId);
+    });
+    return close;
+  }
+
   function renderTabs(ctx) {
     const { els, state, actions } = ctx;
     els.tabList.textContent = '';
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'gtab' + (session.id === state.activeId ? ' active' : '');
-      btn.dataset.sessionId = session.id;
+      const name = session.label || session.id;
+      const tab = document.createElement('div');
+      tab.className = 'gtab' + (session.id === state.activeId ? ' active' : '');
+      tab.dataset.sessionId = session.id;
+      const sel = document.createElement('button');
+      sel.type = 'button';
+      sel.className = 'gtab-sel';
       const dot = document.createElement('span');
       dot.className = dotClassForStatus(effectiveStatus(session, entry));
       const label = document.createElement('span');
-      label.textContent = session.label || session.id;
-      btn.append(dot, label);
-      btn.addEventListener('click', () => { actions.activateSession(session.id); });
-      els.tabList.appendChild(btn);
+      label.textContent = name;
+      sel.append(dot, label);
+      tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
+      tab.addEventListener('click', () => { actions.activateSession(session.id); });
+      els.tabList.appendChild(tab);
     }
   }
 
@@ -137,16 +155,19 @@
   function buildRailItem(ctx, session) {
     const { state, actions } = ctx;
     const entry = state.tabs.get(session.id);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'sitem' + (session.id === state.activeId ? ' active' : '') + (session.dead ? ' sitem-dead' : '');
-    btn.dataset.sessionId = session.id;
+    const name = session.label || session.id;
+    const item = document.createElement('div');
+    item.className = 'sitem' + (session.id === state.activeId ? ' active' : '') + (session.dead ? ' sitem-dead' : '');
+    item.dataset.sessionId = session.id;
+    const sel = document.createElement('button');
+    sel.type = 'button';
+    sel.className = 'sitem-sel';
     const top = document.createElement('span');
     top.className = 'sitem-top';
     const dot = document.createElement('span');
     dot.className = dotClassForStatus(effectiveStatus(session, entry));
     const lbl = document.createElement('span');
-    lbl.textContent = session.label || session.id;
+    lbl.textContent = name;
     top.append(dot, lbl);
     if (session.dead) {
       const badge = document.createElement('span');
@@ -157,9 +178,10 @@
     const sub = document.createElement('span');
     sub.className = 'sitem-sub';
     sub.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
-    btn.append(top, sub);
-    btn.addEventListener('click', () => { actions.activateSession(session.id); });
-    return btn;
+    sel.append(top, sub);
+    item.append(sel, buildCloseButton('sitem-close', session.id, name, actions));
+    item.addEventListener('click', () => { actions.activateSession(session.id); });
+    return item;
   }
 
   function renderEmptyState(ctx) {

@@ -2643,3 +2643,174 @@ test('chrome guards preserve entry.exitStatus on refresh and catch fonts.ready r
     page.close();
   }
 });
+
+// Bug it catches (#3769): tabs lacked individual × close buttons or routed close through activeId, switching or killing
+// the wrong session instead of only the clicked tab.
+test('tab close buttons target only the clicked session without disturbing the active tab', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops' },
+  ];
+  const ticketCalls = [];
+  const killCalls = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        ticketCalls.push(sessionId);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        killCalls.push(body);
+        return jsonResp({ killed: true, sessionId: body.sessionId });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    // Open s-1 and s-2, then keep s-1 active.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-sel').click();
+    await settle();
+
+    // Every tab and rail row has its own non-nested × close button with aria-label="Close <label>" (id fallback).
+    for (const [id, name] of [['s-1', 'one'], ['s-2', 'two'], ['s-3', 's-3']]) {
+      const tabClose = doc.querySelector(`#tab-list .gtab[data-session-id="${id}"] .gtab-close`);
+      const railClose = doc.querySelector(`#srail-list .sitem[data-session-id="${id}"] .sitem-close`);
+      assert.equal(tabClose.textContent, '×');
+      assert.equal(tabClose.getAttribute('aria-label'), `Close ${name}`);
+      assert.equal(tabClose.parentElement.closest('button'), null);
+      assert.equal(railClose.textContent, '×');
+      assert.equal(railClose.getAttribute('aria-label'), `Close ${name}`);
+      assert.equal(railClose.parentElement.closest('button'), null);
+    }
+
+    // Inactive tab × opens End modal for s-2 without switching activeId or opening a new ticket.
+    const ticketsBefore = ticketCalls.length;
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-close').click();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-title').textContent, 'End two?');
+    assert.equal(doc.getElementById('end-disconnect').disabled, false);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(ticketCalls.length, ticketsBefore);
+
+    // Disconnect in the modal disconnects only s-2; s-1 stays active and connected.
+    doc.getElementById('end-disconnect').click();
+    assert.deepEqual(killCalls, []);
+    assert.equal(sockets[1].readyState, 3);
+    assert.equal(adapters[1].disposed, false);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .dot').classList.contains('dot-muted'));
+    assert.equal(sockets[0].readyState, 1);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+
+    // Confirming End on inactive s-2 tab removes only s-2; s-1 stays connected and s-3 stays open.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }]);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'), null);
+    assert.equal(adapters[1].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'));
+
+    // Active tab × closes only s-1 and leaves s-3 untouched.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-close').click();
+    assert.equal(doc.getElementById('end-title').textContent, 'End one?');
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }, { sessionId: 's-1' }]);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]'), null);
+    assert.equal(adapters[0].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'));
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3769): rail row × buttons switched activeId, left Disconnect enabled for an unopened session, or
+// closed the wrong session instead of only the targeted rail row.
+test('rail row close buttons target only the clicked session and disable Disconnect for unopened sessions', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'three' },
+  ];
+  const ticketCalls = [];
+  const killCalls = [];
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        ticketCalls.push(sessionId);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        killCalls.push(body);
+        return jsonResp({ killed: true, sessionId: body.sessionId });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Inactive unopened rail row × disables Disconnect, keeps s-1 active, and sends no ticket request.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"] .sitem-close').click();
+    assert.equal(doc.getElementById('modal-end').hidden, false);
+    assert.equal(doc.getElementById('end-title').textContent, 'End two?');
+    assert.equal(doc.getElementById('end-disconnect').disabled, true);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').classList.contains('active'));
+    assert.deepEqual(ticketCalls, ['s-1']);
+
+    // Confirming End closes only s-2; s-1 stays connected and s-3 stays open.
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }]);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'), null);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]'), null);
+    assert.equal(sockets[0].readyState, 1);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+
+    // Active rail row × re-enables Disconnect for the open tab and confirming ends only s-1.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-close').click();
+    assert.equal(doc.getElementById('end-title').textContent, 'End one?');
+    assert.equal(doc.getElementById('end-disconnect').disabled, false);
+    assert.deepEqual(ticketCalls, ['s-1']);
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.deepEqual(killCalls, [{ sessionId: 's-2' }, { sessionId: 's-1' }]);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-1"]'), null);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]'), null);
+    assert.equal(adapters[0].disposed, true);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'));
+  } finally {
+    page.close();
+  }
+});

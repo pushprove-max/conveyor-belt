@@ -147,8 +147,9 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
   notice bar displays the command.
-- **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session** stops the
-  process and deletes the tmux session.
+- Each terminal tab and rail row has a **×** button that opens **Disconnect** and **End session** for that single
+  session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
+  stops the process and deletes the tmux session.
 - If a connection drops, `/terminal` retries automatically with increasing delays before showing the **Disconnected**
   banner with **Reconnect** (or **Unlock to reconnect** if locked). If a
   connection fails, the **Error.** banner shows the error message and offers **Retry** (or **Unlock to reconnect** if

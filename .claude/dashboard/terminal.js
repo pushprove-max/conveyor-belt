@@ -932,6 +932,7 @@
       focusQuiet,
       fitVisibleEntries,
       activateSession,
+      openEndModal: (sessionId) => { if (termUi) termUi.openEndModal(sessionId); },
       openTakeoverModal: (fm) => termModals.openTakeoverModal(fm),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()),

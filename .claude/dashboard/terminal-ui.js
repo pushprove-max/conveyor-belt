@@ -611,13 +611,16 @@
     return true;
   }
 
-  function openEndModal(ctx) {
+  function openEndModal(ctx, sessionId) {
     const { els, ui, state, actions } = ctx;
-    const session = activeSessionOf(state);
+    const session = sessionId
+      ? state.sessions.find((s) => s.id === sessionId) || null
+      : activeSessionOf(state);
     if (!session) return;
     ui.endSessionId = session.id;
     actions.setText(els.endTitle, endHeading(sessionLabelOf(session)));
     actions.setErr(els.endError, '');
+    els.endDisconnect.disabled = !state.tabs.has(session.id);
     els.endConfirm.disabled = ui.killingIds.has(session.id);
     actions.setModalState(els.modalEnd, true, els.endCancel);
   }
@@ -941,6 +944,7 @@
       syncTouchBar: () => syncTouchBar(ctx),
       closeHistory: (restoreFocus) => closeHistory(ctx, restoreFocus),
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
+      openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,

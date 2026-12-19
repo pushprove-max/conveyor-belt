@@ -169,18 +169,71 @@ html, body {
 .gtab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   height: 31px;
-  padding: 0 11px;
+  padding: 0 4px 0 0;
   margin-top: 7px;
   border-radius: 7px 7px 0 0;
   border: 1px solid transparent;
   border-bottom: 0;
   background: transparent;
-  font: 600 12px var(--font);
   color: var(--chrome-muted);
+  white-space: nowrap;
+}
+
+.gtab-sel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 4px 0 11px;
+  border: 0;
+  background: transparent;
+  font: 600 12px var(--font);
+  color: inherit;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.gtab-close,
+.sitem-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--chrome-muted);
+  font: 600 14px/1 var(--font);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gtab.active .gtab-close,
+.gtab:hover .gtab-close,
+.gtab:focus-within .gtab-close,
+.sitem.active .sitem-close,
+.sitem:hover .sitem-close,
+.sitem:focus-within .sitem-close {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gtab-close:hover,
+.sitem-close:hover {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+
+.gtab-close:focus-visible,
+.sitem-close:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .gtab:hover { color: var(--chrome-text); background: var(--chrome-2); }
@@ -343,17 +396,30 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 
 .sitem {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   width: 100%;
-  text-align: left;
-  padding: 6px 8px;
+  padding: 0 4px 0 0;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
-  cursor: pointer;
   color: var(--chrome-text);
   font-family: var(--font);
+}
+
+.sitem-sel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 6px 4px 6px 8px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
 }
 
 .sitem:hover { background: var(--chrome-2); }
@@ -882,7 +948,8 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   .gcanvas { padding: 10px 12px; font-size: 12px; }
   .shell-app.embedded .tbar { height: 32px; padding: 0 6px; }
   .shell-app.embedded .tbar-left { padding-right: 4px; margin-right: 2px; border-right: 0; }
-  .shell-app.embedded .gtab { height: 27px; margin-top: 5px; padding: 0 8px; }
+  .shell-app.embedded .gtab { height: 27px; margin-top: 5px; padding: 0 3px 0 0; }
+  .shell-app.embedded .gtab-sel { padding: 0 3px 0 8px; }
   .shell-app.embedded .gtab-plus { width: 24px; height: 24px; margin: 0 0 2px 2px; }
   .shell-app.embedded .tbtn { height: 24px; padding: 0 6px; }
   .shell-app.embedded .touch-bar { padding: 4px 6px; gap: 4px; }
