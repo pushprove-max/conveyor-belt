@@ -812,7 +812,38 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         )
         remote_cmd = ds.term_host_attach_command('ops@buildbox.example.com', '/run/user/1000/conveyor-term/tmux.sock',
                                                  'ct-0123456789ab')
-        self.assertIn("env -u TMUX tmux -N -S '/run/user/1000/conveyor-term/tmux.sock'", remote_cmd.replace("'\"'\"'", "'"))
+        remote_script = shlex.split(remote_cmd)[-1]
+        self.assertIn(ds._TERM_REMOTE_TMUX_RESOLVE, remote_script)
+        self.assertIn('exec env -u TMUX "$t" -N -S \'/run/user/1000/conveyor-term/tmux.sock\'', remote_script)
+        # Bug (E1): copied remote attachCommand ran bare `tmux`, failing when Homebrew is off non-interactive PATH.
+        with tempfile.TemporaryDirectory(prefix='attfb.') as tmpd:
+            env_only = os.path.join(tmpd, 'bin')
+            os.makedirs(env_only)
+            os.symlink(shutil.which('env'), os.path.join(env_only, 'env'))
+            brew_bin = os.path.join(tmpd, 'brew-tmux')
+            local_bin = os.path.join(tmpd, 'local-tmux')
+            dh.write(brew_bin, '#!/bin/sh\nprintf "brew:%s:TMUX=%s\\n" "$*" "${TMUX-UNSET}"\n', mode=0o755)
+            dh.write(local_bin, '#!/bin/sh\nprintf "local:%s:TMUX=%s\\n" "$*" "${TMUX-UNSET}"\n', mode=0o755)
+            fb_script = (remote_script
+                         .replace('/opt/homebrew/bin/tmux', brew_bin)
+                         .replace('/usr/local/bin/tmux', local_bin))
+            res_fb = subprocess.run(['/bin/sh', '-c', fb_script],
+                                    env={'HOME': tmpd, 'PATH': env_only, 'TMUX': 'nested'},
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(res_fb.returncode, 0, res_fb.stderr)
+            self.assertEqual(
+                res_fb.stdout.strip(),
+                'brew:-N -S /run/user/1000/conveyor-term/tmux.sock attach-session -t =ct-0123456789ab:TMUX=UNSET',
+            )
+            os.chmod(brew_bin, 0o644)
+            res_local = subprocess.run(['/bin/sh', '-c', fb_script],
+                                       env={'HOME': tmpd, 'PATH': env_only, 'TMUX': 'nested'},
+                                       capture_output=True, text=True, check=False)
+            self.assertEqual(res_local.returncode, 0, res_local.stderr)
+            self.assertEqual(
+                res_local.stdout.strip(),
+                'local:-N -S /run/user/1000/conveyor-term/tmux.sock attach-session -t =ct-0123456789ab:TMUX=UNSET',
+            )
 
         r_new = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
         self.assertEqual(r_new.status, 201)

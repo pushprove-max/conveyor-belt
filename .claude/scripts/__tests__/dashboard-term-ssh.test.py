@@ -113,6 +113,9 @@ while i < len(argv):
     elif a == '-O' and i + 1 < len(argv):
         ctrl_op = argv[i + 1]
         i += 2
+    elif a == '--':
+        i += 1
+        break
     else:
         break
 rest = argv[i:]
@@ -167,9 +170,10 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
                 self.assertIn(want, opts, f'{label} argv missing {want}: {argv!r}')
             for bad in FORBIDDEN_SSH_OPTS:
                 self.assertNotIn(bad, opts, f'{label} argv must not force {bad}: {argv!r}')
+            self.assertEqual(argv[-3], '--')
             self.assertEqual(argv[-2], 'ops@buildbox.example.com')
-        self.assertEqual(att_argv[-1], f'tmux -N -S {sock} attach-session -t =ct-1')
-        self.assertEqual(ctl_argv[-1], f'tmux -N -S {sock} list-sessions')
+        self.assertTrue(att_argv[-1].endswith(f'exec "$t" -N -S {sock} attach-session -t =ct-1'))
+        self.assertTrue(ctl_argv[-1].endswith(f'exec "$t" -N -S {sock} list-sessions'))
 
         for bad_target in ('', '-oProxyCommand=id', 'user@host;id', 'user host', '../bad'):
             with self.assertRaises(ValueError, msg=f'should reject target {bad_target!r}'):
@@ -322,7 +326,12 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(attach_argv[:2], ['ssh', '-tt'])
         for want in REQUIRED_SSH_OPTS:
             self.assertIn(want, _opt_pairs(attach_argv))
-        self.assertEqual(attach_argv[-1], shlex.join(['tmux', '-N', '-S', remote_sock, 'attach-session', '-t', f'={raw_sid}']))
+        self.assertEqual(attach_argv[-3], '--')
+        self.assertTrue(
+            attach_argv[-1].endswith(
+                f'exec "$t" {shlex.join(["-N", "-S", remote_sock, "attach-session", "-t", f"={raw_sid}"])}'
+            )
+        )
 
         master_fd, proc = ds._term_spawn_attach(s1['id'], attach_argv=attach_argv)
         try:
@@ -590,7 +599,10 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             srv.bind(sock_path)
             dh.write(os.path.join(stub_bin, 'uname'), '#!/bin/sh\nprintf "Darwin\\n"\n', mode=0o755)
             dh.write(os.path.join(stub_bin, 'id'), f'#!/bin/sh\nprintf "{fake_uid}\\n"\n', mode=0o755)
-            base_env = {k: v for k, v in os.environ.items() if k not in ('CONVEYOR_TERM_SOCKET', 'XDG_RUNTIME_DIR')}
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ('CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_SOCKET_DIR', 'XDG_RUNTIME_DIR', 'RUNTIME_DIRECTORY')
+            }
             base_env['PATH'] = f"{stub_bin}:{base_env.get('PATH', '')}"
 
             def run_probe(home):
@@ -734,6 +746,180 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
               self.assertRaises(ds.Refused) as ctx):
             ds._term_run_isolated_ssh(['ssh', target, 'true'], 5, 'remote conveyor-term history')
         self.assertEqual((ctx.exception.code, ctx.exception.reason), (502, 'tmux-failed'))
+
+    def test_remote_ssh_argv_double_dash_and_attach_command_flags(self):
+        # Bug (#3767): term_ssh_argv omitted `--` before target, and user-facing attachCommand baked
+        # BatchMode=yes and EscapeChar=none into the interactive SSH command.
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        target = 'ops@buildbox.example.com'
+        ctl_argv = ds.term_ssh_argv(target, 'true', tty=False)
+        self.assertEqual(ctl_argv[-3:], ['--', target, 'true'])
+        att_argv = ds.term_ssh_tmux_argv(target, sock, ['attach-session', '-t', '=ct-1'], tty=True)
+        self.assertEqual(att_argv[-3], '--')
+        self.assertEqual(att_argv[-2], target)
+
+        remote_cmd = ds.term_host_attach_command(target, sock, 'ct-0123456789ab')
+        self.assertIsNotNone(remote_cmd)
+        tokens = shlex.split(remote_cmd)
+        self.assertEqual(tokens[:2], ['ssh', '-tt'])
+        self.assertEqual(tokens[-3], '--')
+        self.assertEqual(tokens[-2], target)
+        opts = _opt_pairs(tokens)
+        self.assertIn('ControlMaster=no', opts)
+        self.assertIn('ControlPath=none', opts)
+        self.assertNotIn('BatchMode=yes', opts)
+        self.assertNotIn('EscapeChar=none', opts)
+        for bad in FORBIDDEN_SSH_OPTS:
+            self.assertNotIn(bad, opts)
+
+    def test_remote_tmux_resolve_env_and_homebrew_fallbacks(self):
+        # Bug (#3767): remote SSH tmux commands called bare `tmux` with no CONVEYOR_TERM_TMUX_BIN,
+        # /opt/homebrew/bin/tmux, or /usr/local/bin/tmux fallback when Homebrew is off non-interactive PATH.
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        argv = ds.term_ssh_tmux_argv('ops@buildbox.example.com', sock, ['list-sessions'])
+        script = argv[-1]
+        self.assertIn('CONVEYOR_TERM_TMUX_BIN', script)
+        self.assertIn('/opt/homebrew/bin/tmux', script)
+        self.assertIn('/usr/local/bin/tmux', script)
+        self.assertLess(script.index('/opt/homebrew/bin/tmux'), script.index('/usr/local/bin/tmux'))
+
+        d = self._short_dir('dtm.')
+        env_bin = os.path.join(d, 'env-tmux')
+        path_dir = os.path.join(d, 'pathbin')
+        os.makedirs(path_dir)
+        path_bin = os.path.join(path_dir, 'tmux')
+        brew_bin = os.path.join(d, 'brew-tmux')
+        local_bin = os.path.join(d, 'local-tmux')
+        no_exec = os.path.join(d, 'noexec-tmux')
+        for label, p, mode in (
+            ('env', env_bin, 0o755),
+            ('path', path_bin, 0o755),
+            ('brew', brew_bin, 0o755),
+            ('local', local_bin, 0o755),
+            ('noexec', no_exec, 0o644),
+        ):
+            dh.write(p, f'#!/bin/sh\nprintf "{label}:%s\\n" "$*"\n', mode=mode)
+
+        sys_path = os.environ.get('PATH', '')
+        minimal_env = {'HOME': d, 'PATH': '/nonexistent'}
+        # CONVEYOR_TERM_TMUX_BIN overrides PATH and Homebrew fallbacks.
+        res = subprocess.run(['/bin/sh', '-c', script], env={**minimal_env, 'PATH': f'{path_dir}:{sys_path}',
+                                                             'CONVEYOR_TERM_TMUX_BIN': env_bin},
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), f'env:-N -S {sock} list-sessions')
+
+        # Invalid or non-executable CONVEYOR_TERM_TMUX_BIN fails closed without falling back to PATH.
+        for bad_bin, want_err in (
+            ('relative/tmux', 'unsafe path'),
+            ('/tmp/../tmux', 'unsafe path'),
+            (no_exec, 'not executable'),
+        ):
+            res_bad = subprocess.run(['/bin/sh', '-c', script],
+                                     env={**minimal_env, 'PATH': f'{path_dir}:{sys_path}',
+                                          'CONVEYOR_TERM_TMUX_BIN': bad_bin},
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(res_bad.returncode, 1, f'expected rc=1 for {bad_bin!r}: {res_bad.stderr!r}')
+            self.assertIn(want_err, res_bad.stderr)
+
+        # PATH lookup runs when CONVEYOR_TERM_TMUX_BIN is unset.
+        res_path = subprocess.run(['/bin/sh', '-c', script],
+                                  env={**minimal_env, 'PATH': path_dir, 'CONVEYOR_TERM_TMUX_BIN': ''},
+                                  capture_output=True, text=True, check=False)
+        self.assertEqual(res_path.returncode, 0, res_path.stderr)
+        self.assertEqual(res_path.stdout.strip(), f'path:-N -S {sock} list-sessions')
+
+        # Execute the Homebrew/usr-local fallback loop using writable temp stand-ins for the two system paths.
+        fb_script = (script
+                     .replace('/opt/homebrew/bin/tmux', brew_bin)
+                     .replace('/usr/local/bin/tmux', local_bin))
+        res_brew = subprocess.run(['/bin/sh', '-c', fb_script], env=minimal_env,
+                                  capture_output=True, text=True, check=False)
+        self.assertEqual(res_brew.returncode, 0, res_brew.stderr)
+        self.assertEqual(res_brew.stdout.strip(), f'brew:-N -S {sock} list-sessions')
+
+        os.chmod(brew_bin, 0o644)
+        res_local = subprocess.run(['/bin/sh', '-c', fb_script], env=minimal_env,
+                                   capture_output=True, text=True, check=False)
+        self.assertEqual(res_local.returncode, 0, res_local.stderr)
+        self.assertEqual(res_local.stdout.strip(), f'local:-N -S {sock} list-sessions')
+
+        # When nothing is found, exits 127 with a message mapped to 503 service-unavailable.
+        os.chmod(local_bin, 0o644)
+        res_miss = subprocess.run(['/bin/sh', '-c', fb_script], env=minimal_env,
+                                  capture_output=True, text=True, check=False)
+        self.assertEqual(res_miss.returncode, 127)
+        with self.assertRaises(ds.Refused) as ctx:
+            ds._term_host_check_rc(res_miss, None, 'ops@buildbox.example.com', 'fallback')
+        self.assertEqual((ctx.exception.code, ctx.exception.reason), (503, 'service-unavailable'))
+
+        # Cold socket+tmux helper also resolves tmux via the fallback snippet.
+        cold_script = ds._term_host_sock_tmux_script(['list-sessions'])
+        self.assertIn('CONVEYOR_TERM_TMUX_BIN', cold_script)
+        self.assertIn('/opt/homebrew/bin/tmux', cold_script)
+        self.assertIn('/usr/local/bin/tmux', cold_script)
+
+    def test_remote_socket_probe_socket_dir_runtime_dir_and_safety(self):
+        # Bug (#3767): remote socket probe ignored CONVEYOR_TERM_SOCKET_DIR and RUNTIME_DIRECTORY
+        # and did not strip trailing slashes on XDG_RUNTIME_DIR or reject unsafe relative/.. paths.
+        base = self._short_dir('dsd.')
+        stub_bin = os.path.join(base, 'bin')
+        sock_dir = os.path.join(base, 'sdir')
+        rt_dir = os.path.join(base, 'rdir')
+        rt_second = os.path.join(base, 'rdir2')
+        xdg_base = os.path.join(base, 'xdg')
+        xdg_ct = os.path.join(xdg_base, 'conveyor-term')
+        for p in (stub_bin, sock_dir, rt_dir, rt_second, xdg_ct):
+            os.makedirs(p, mode=0o700)
+        dh.write(os.path.join(stub_bin, 'uname'), '#!/bin/sh\nprintf "Linux\\n"\n', mode=0o755)
+
+        socks = {}
+        servers = []
+        for name, d in (('sdir', sock_dir), ('rdir', rt_dir), ('xdg', xdg_ct)):
+            sp = os.path.join(d, 'tmux.sock')
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(sp)
+            servers.append(srv)
+            socks[name] = sp
+        self.addCleanup(lambda: [s.close() for s in servers])
+
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ('CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_SOCKET_DIR', 'XDG_RUNTIME_DIR', 'RUNTIME_DIRECTORY')
+        }
+        clean_env['PATH'] = f"{stub_bin}:{clean_env.get('PATH', '')}"
+
+        def probe(**extra):
+            return subprocess.run(['sh', '-c', ds._TERM_REMOTE_SOCK_PROBE_SCRIPT],
+                                  env={**clean_env, **extra}, capture_output=True, text=True, check=False)
+
+        # CONVEYOR_TERM_SOCKET_DIR strips trailing slashes and beats XDG_RUNTIME_DIR and RUNTIME_DIRECTORY.
+        r1 = probe(CONVEYOR_TERM_SOCKET_DIR=f'{sock_dir}///', XDG_RUNTIME_DIR=xdg_base, RUNTIME_DIRECTORY=rt_dir)
+        self.assertEqual((r1.returncode, r1.stdout.strip()), (0, socks['sdir']), r1.stderr)
+
+        # CONVEYOR_TERM_SOCKET still beats CONVEYOR_TERM_SOCKET_DIR.
+        r2 = probe(CONVEYOR_TERM_SOCKET=socks['rdir'], CONVEYOR_TERM_SOCKET_DIR=sock_dir)
+        self.assertEqual((r2.returncode, r2.stdout.strip()), (0, socks['rdir']), r2.stderr)
+
+        # RUNTIME_DIRECTORY uses first colon segment and strips trailing slashes when XDG_RUNTIME_DIR is unset.
+        r3 = probe(RUNTIME_DIRECTORY=f'{rt_dir}//:{rt_second}')
+        self.assertEqual((r3.returncode, r3.stdout.strip()), (0, socks['rdir']), r3.stderr)
+
+        # XDG_RUNTIME_DIR strips trailing slashes and beats RUNTIME_DIRECTORY.
+        r4 = probe(XDG_RUNTIME_DIR=f'{xdg_base}//', RUNTIME_DIRECTORY=rt_dir)
+        self.assertEqual((r4.returncode, r4.stdout.strip()), (0, socks['xdg']), r4.stderr)
+
+        # Unsafe relative or traversal paths are rejected.
+        for bad_var, bad_val in (
+            ('CONVEYOR_TERM_SOCKET_DIR', 'relative/dir'),
+            ('CONVEYOR_TERM_SOCKET_DIR', '/tmp/../etc'),
+            ('RUNTIME_DIRECTORY', 'relative/dir'),
+            ('RUNTIME_DIRECTORY', '/tmp/../etc:/ok'),
+            ('CONVEYOR_TERM_SOCKET', 'relative/tmux.sock'),
+        ):
+            r_bad = probe(**{bad_var: bad_val})
+            self.assertEqual(r_bad.returncode, 1, f'expected rc=1 for {bad_var}={bad_val!r}: {r_bad.stdout!r}')
+            self.assertIn('unsafe path', r_bad.stderr)
 
 
 if __name__ == '__main__':

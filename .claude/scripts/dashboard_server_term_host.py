@@ -34,28 +34,60 @@ TERM_HOST_SESSIONS_LOCK = threading.Lock()
 _TERM_HOST_PROBE_LOCK = threading.Lock()
 _TERM_HOST_SOCK_CACHE = {}       # target -> validated remote_sock
 _TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic)
-TERM_SSH_ISOLATED_OPTS = (
-    '-o', 'BatchMode=yes',
+# Interactive user-facing attachCommand keeps ControlMaster=no and ControlPath=none (so ssh_mux_clear() and
+# polling never touch it) while omitting BatchMode=yes (allow prompts/2FA) and EscapeChar=none (allow ~.).
+TERM_SSH_ATTACH_OPTS = (
     '-o', 'ConnectTimeout=5',
     '-o', 'ServerAliveInterval=15',
     '-o', 'ServerAliveCountMax=3',
     '-o', 'ControlMaster=no',
     '-o', 'ControlPath=none',
-    '-o', 'EscapeChar=none',
     '-o', 'StrictHostKeyChecking=accept-new',
+)
+TERM_SSH_ISOLATED_OPTS = (
+    '-o', 'BatchMode=yes',
+    *TERM_SSH_ATTACH_OPTS,
+    '-o', 'EscapeChar=none',
+)
+
+# Read-only POSIX snippet mirroring term_tmux_bin() in dashboard_term_service.sh for non-interactive remote SSH
+# (checks CONVEYOR_TERM_TMUX_BIN, PATH, /opt/homebrew/bin/tmux, then /usr/local/bin/tmux).
+_TERM_REMOTE_TMUX_RESOLVE = (
+    't=${CONVEYOR_TERM_TMUX_BIN:-}; '
+    'if [ -z "$t" ]; then '
+    't=$(command -v tmux 2>/dev/null) || t=""; '
+    'if [ -z "$t" ]; then '
+    'for c in /opt/homebrew/bin/tmux /usr/local/bin/tmux; do '
+    'if [ -f "$c" ] && [ -x "$c" ]; then t=$c; break; fi; '
+    'done; '
+    'fi; '
+    'fi; '
+    '[ -n "$t" ] || { echo "conveyor-term: tmux not found on PATH" >&2; exit 127; }; '
+    'case "$t" in /*) ;; *) echo "conveyor-term: refusing unsafe path: $t" >&2; exit 1 ;; esac; '
+    'case "$t" in */..|*/../*) echo "conveyor-term: refusing unsafe path: $t" >&2; exit 1 ;; esac; '
+    '[ -f "$t" ] && [ -x "$t" ] || { echo "conveyor-term: tmux binary is not executable: $t" >&2; exit 1; }'
 )
 
 # Read-only POSIX script run over non-interactive isolated SSH to locate and verify the remote conveyor-term socket
-# using the same macOS 103-byte sun_path fallback, ownership, non-symlink, and 0700 rules as dashboard_term_service.sh.
+# using the same precedence (CONVEYOR_TERM_SOCKET > CONVEYOR_TERM_SOCKET_DIR > Darwin > XDG_RUNTIME_DIR >
+# RUNTIME_DIRECTORY > /run/user/<uid>), macOS 103-byte sun_path fallback, path safety, ownership, non-symlink, and
+# 0700 rules as dashboard_term_service.sh.
 _TERM_REMOTE_SOCK_PROBE_SCRIPT = (
     'if [ -n "${CONVEYOR_TERM_SOCKET:-}" ]; then s=$CONVEYOR_TERM_SOCKET; '
+    'elif [ -n "${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then '
+    'd=$CONVEYOR_TERM_SOCKET_DIR; while [ "$d" != "${d%/}" ]; do d=${d%/}; done; s=$d/tmux.sock; '
     'elif [ "$(uname -s)" = Darwin ]; then '
     'h=${HOME:-}; while [ "$h" != "${h%/}" ]; do h=${h%/}; done; '
     's=$h/Library/Caches/conveyor-term/tmux.sock; '
     'n=$(( $(LC_ALL=C printf "%s" "$s" | wc -c) )); '
     'if [ "$n" -gt 103 ]; then s=/tmp/ct-$(id -u)/tmux.sock; fi; '
-    'elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then s=$XDG_RUNTIME_DIR/conveyor-term/tmux.sock; '
+    'elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then '
+    'd=$XDG_RUNTIME_DIR; while [ "$d" != "${d%/}" ]; do d=${d%/}; done; s=$d/conveyor-term/tmux.sock; '
+    'elif [ -n "${RUNTIME_DIRECTORY:-}" ]; then '
+    'd=${RUNTIME_DIRECTORY%%:*}; while [ "$d" != "${d%/}" ]; do d=${d%/}; done; s=$d/tmux.sock; '
     'else s=/run/user/$(id -u)/conveyor-term/tmux.sock; fi; '
+    'case "$s" in /*) ;; *) echo "conveyor-term: refusing unsafe path: $s" >&2; exit 1 ;; esac; '
+    'case "$s" in */..|*/../*) echo "conveyor-term: refusing unsafe path: $s" >&2; exit 1 ;; esac; '
     'd=${s%/*}; '
     '[ -n "$d" ] && [ ! -L "$d" ] && [ -d "$d" ] || { echo "conveyor-term: socket directory is missing: $d" >&2; exit 1; }; '
     '[ -O "$d" ] || { echo "conveyor-term: socket directory not owned by current user: $d" >&2; exit 1; }; '
@@ -95,8 +127,7 @@ def _term_valid_remote_sock(sock):
     )
 
 
-def term_ssh_argv(target, remote_cmd, *, tty=False):
-    """Build a non-multiplexed ssh argv (disables ControlMaster; leaves forwarding to ~/.ssh/config)."""
+def _term_ssh_build_argv(target, remote_cmd, *, tty=False, opts=TERM_SSH_ISOLATED_OPTS):
     if not _term_valid_ssh_target(target):
         raise ValueError(f'invalid ssh target: {target!r}')
     if not isinstance(remote_cmd, str) or not remote_cmd or '\x00' in remote_cmd:
@@ -104,17 +135,22 @@ def term_ssh_argv(target, remote_cmd, *, tty=False):
     argv = ['ssh']
     if tty:
         argv.append('-tt')
-    argv.extend(TERM_SSH_ISOLATED_OPTS)
-    argv.extend([target, remote_cmd])
+    argv.extend(opts)
+    argv.extend(['--', target, remote_cmd])
     return argv
 
 
+def term_ssh_argv(target, remote_cmd, *, tty=False):
+    """Build a non-multiplexed ssh argv (disables ControlMaster; leaves forwarding to ~/.ssh/config)."""
+    return _term_ssh_build_argv(target, remote_cmd, tty=tty, opts=TERM_SSH_ISOLATED_OPTS)
+
+
 def term_ssh_tmux_argv(target, remote_sock, tmux_args, *, tty=False):
-    """Build an isolated ssh argv invoking `tmux -N -S <remote_sock> <tmux_args...>` on target."""
+    """Build an isolated ssh argv invoking tmux (`-N -S <remote_sock> <tmux_args...>`) on target."""
     if not _term_valid_remote_sock(remote_sock):
         raise ValueError(f'invalid remote conveyor-term socket path: {remote_sock!r}')
-    cmd = ['tmux', '-N', '-S', remote_sock, *tmux_args]
-    return term_ssh_argv(target, shlex.join(cmd), tty=tty)
+    cmd = ['-N', '-S', remote_sock, *tmux_args]
+    return term_ssh_argv(target, f'{_TERM_REMOTE_TMUX_RESOLVE} && exec "$t" {shlex.join(cmd)}', tty=tty)
 
 
 def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, extra_options=()):
@@ -328,14 +364,20 @@ def term_host_targets():
 
 
 def term_host_attach_command(target, remote_sock, raw_sid):
-    """Build a shell-safe `ssh -tt ... 'env -u TMUX tmux -N -S ... attach-session -t ...'` command for a remote
-    session."""
+    """Build a shell-safe `ssh -tt ... -- <target> '<resolve tmux> && exec env -u TMUX "$t" -N -S ... attach-session
+    -t ...'` command for a remote session (keeps ControlMaster=no and ControlPath=none; omits BatchMode=yes and
+    EscapeChar=none)."""
+    g = globals()
     if not _term_valid_ssh_target(target) or not _term_valid_remote_sock(remote_sock):
         return None
-    inner = globals()['term_attach_command'](remote_sock, raw_sid, no_start=True)
-    if not inner:
+    if not (isinstance(raw_sid, str) and g['TERM_SESSION_ID'].fullmatch(raw_sid)):
         return None
-    return shlex.join(term_ssh_argv(target, inner, tty=True))
+    quote = g['_term_shell_quote']
+    inner = (
+        f'{_TERM_REMOTE_TMUX_RESOLVE} && exec env -u TMUX "$t" -N -S '
+        f'{quote(remote_sock)} attach-session -t {quote("=" + raw_sid)}'
+    )
+    return shlex.join(_term_ssh_build_argv(target, inner, tty=True, opts=TERM_SSH_ATTACH_OPTS))
 
 
 def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None):
@@ -524,7 +566,10 @@ def term_host_check_session(session_id):
 
 def _term_host_sock_tmux_script(tmux_args):
     """Single POSIX script verifying the remote socket and running `tmux -N -S "$s" <tmux_args...>`."""
-    return f'{_TERM_REMOTE_SOCK_PROBE_SCRIPT} && tmux -N -S "$s" {shlex.join(tmux_args)}'
+    return (
+        f'{_TERM_REMOTE_SOCK_PROBE_SCRIPT} && {_TERM_REMOTE_TMUX_RESOLVE} '
+        f'&& exec "$t" -N -S "$s" {shlex.join(tmux_args)}'
+    )
 
 
 def _term_host_split_probe_stdout(stdout):
