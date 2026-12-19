@@ -447,3 +447,50 @@ t_setuppinown() {
     && ! jq -e '.plugin' "$proj/.conveyor/project.json" >/dev/null 2>&1 \
     || fail "setup --pin modified existing pack from non-git dir inside enclosing repo (rc=$rc): $out"
 }
+
+# Issue #3783 (slice 2, D2). Bug caught: installservice() and board() only checked [ -s .git/conveyor-engine.json ],
+# skipping `take wait` after a failed or refused first take left head/refused without a valid 40-hex .commit.
+t_takewaitrecover() {
+  local d=$T/$CASE b=$T/$CASE/bin eng out
+  setup '[]'; coderepo; eng=$R/.git/conveyor-engine.json
+  mkdir -p "$b" "$d/home" "$d/config" "$d/rulings" "$d/run" "$d/data/conveyor/board-venv/bin" "$d/dash"
+  jq 'del(.plugin.commit) | .plugin.follow = "main"' "$R/.conveyor/project.json" > "$d/p" \
+    && mv "$d/p" "$R/.conveyor/project.json" || fail "pack update failed"
+  printf '{"mode":"off"}\n' > "$d/rulings/dashboard-term.json"
+  # Minimal board-venv python3 and service-manager stubs so real board() and installservice() run without host services.
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$d/data/conveyor/board-venv/bin/python3"
+  printf '#!/bin/sh\ncase "$*" in *"is-active"*) exit 1;; esac\nexit 0\n' > "$b/systemctl"
+  printf '#!/bin/sh\ncase "$*" in "print "*) exit 1;; esac\nexit 0\n' > "$b/launchctl"
+  chmod +x "$d/data/conveyor/board-venv/bin/python3" "$b/systemctl" "$b/launchctl"
+  local env=(env HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_RUNTIME_DIR="$d/run"
+    CONVEYOR_DASHBOARD_AUTH="$d/rulings/dashboard-auth.json" CONVEYOR_DASHBOARD_DIR="$d/dash" PATH="$b:$PATH")
+  # 1. board recovers from a failed first take that wrote head with no .commit.
+  jq -n --arg a "$A" '{head: {commit: $a, name: "main"}}' > "$eng"
+  out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" board 2>&1) \
+    || fail "board did not recover when conveyor-engine.json had head without commit: $out"
+  [ "$(jq -r '.commit // empty' "$eng")" = "$B" ] && grep -qF "took Conveyor commit $B" <<<"$out" \
+    || fail "board did not run take wait and record commit $B: $(cat "$eng"); $out"
+  # 2. install-service recovers from a refused first take that left refused/head with no .commit.
+  jq -n --arg a "$A" '{refused: {commit: $a, reason: "pack check failed", since: "2026-01-01T00:00:00Z"}, head: {commit: $a, name: "main"}}' > "$eng"
+  out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" install-service 2>&1) \
+    || fail "install-service did not recover when conveyor-engine.json had refused without commit: $out"
+  [ "$(jq -r '.commit // empty' "$eng")" = "$B" ] && jq -e '.worked | strings' "$eng" >/dev/null \
+    || fail "install-service did not run take wait and record commit $B: $(cat "$eng"); $out"
+  # 3. install-service rejects trailing-newline .commit and malformed JSON, recovering via take wait.
+  local bad
+  for bad in "{\"commit\":\"$B\\n\"}" '{bad json' "{\"commit\":\"$B\"}{\"head\":{}}"; do
+    printf '%s\n' "$bad" > "$eng"
+    out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" install-service 2>&1) \
+      || fail "install-service did not recover from invalid engine file ($bad): $out"
+    [ "$(jq -r '.commit // empty' "$eng")" = "$B" ] \
+      || fail "install-service did not rewrite valid commit $B after ($bad): $(cat "$eng"); $out"
+  done
+  # 4. Valid 40-hex .commit skips take wait (no worked field written).
+  jq -n --arg b "$B" '{commit: $b, taken: [$b], head: {commit: $b, name: "main"}}' > "$eng"
+  out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" board 2>&1) \
+    || fail "board failed with valid commit $B: $out"
+  ! jq -e 'has("worked")' "$eng" >/dev/null || fail "board ran take wait despite valid commit $B: $(cat "$eng")"
+  out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" install-service 2>&1) \
+    || fail "install-service failed with valid commit $B: $out"
+  ! jq -e 'has("worked")' "$eng" >/dev/null || fail "install-service ran take wait despite valid commit $B: $(cat "$eng")"
+}

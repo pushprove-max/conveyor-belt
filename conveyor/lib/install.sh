@@ -88,13 +88,17 @@ install() { # <commit> [<repository>]
   installed "$c" || { echo "conveyor: $d is there and is not commit $c as it was cloned" >&2; return 1; }
   chmod -R a-w "$d" && echo "conveyor: $c is installed in $d, read-only"
 }
+# Valid 40-hex .commit from an engine record (<file>, default ENGINE); fails when missing, unreadable or invalid.
+enginecommit() { # [<engine json>]
+  jq -ser 'select(length == 1) | .[0] | objects | .commit | strings | select(test("\\A[0-9a-f]{40}\\z"))' "${1:-$ENGINE}" 2>/dev/null
+}
 # The commit the project runs on this machine: the pack's pin, or, for a pack that follows the plugin's main, the
 # newest commit taken here (ENGINE; empty while none is). The second variable, when named, is set to the branch the
 # pack follows (empty for a pin). Fails when the pack does not read.
 enginepin() { # <commit variable> [<follow variable>]
   local ep_c ep_f # names packget's own locals (f_, v_...) do not shadow
   packget plugin.commit ep_c plugin.follow ep_f || return 1
-  [ -z "$ep_f" ] || ep_c=$(jq -r '.commit | strings | select(test("^[0-9a-f]{40}$"))' "$ENGINE" 2>/dev/null) || ep_c=''
+  [ -z "$ep_f" ] || ep_c=$(enginecommit "$ENGINE") || ep_c=''
   printf -v "$1" %s "$ep_c"; [ -z "${2:-}" ] || printf -v "$2" %s "$ep_f"
 }
 # True when this process runs from an install and the pack pins another commit (or, following the plugin's main, the
@@ -295,7 +299,7 @@ taken() {
     { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$h" --arg n "$n" '((input? | objects) // {}) + {head: {commit: $c, name: $n}}' > "$t" \
       && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
   fi
-  if [ "$h" != "$(jq -r '.commit // ""' "$ENGINE" 2>/dev/null)" ] && [ "$h" != "$(jq -r '.refused.commit // ""' "$ENGINE" 2>/dev/null)" ]; then
+  if [ "$h" != "$(enginecommit "$ENGINE" || :)" ] && [ "$h" != "$(jq -r '.refused.commit // ""' "$ENGINE" 2>/dev/null)" ]; then
     why=$(install "$h" "$u" 2>&1 >/dev/null) || { echo "conveyor: Conveyor commit $h of the plugin's $n could not be installed: $why" >&2; return 1; }
     # An install that worked writes stderr only for the lean settings (leansettings(), lib/lean.sh) and auto-update
     # for Conveyor's marketplace (autoupdate(), lib/lean.sh): shown.
@@ -495,8 +499,8 @@ installservice() {
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: install-service runs in the checkout of a project to serve" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
-  # A pack that follows the plugin's main runs its current engine on this machine, taken first when it has none.
-  [ -z "$f" ] || { [ -s "$repo/.git/conveyor-engine.json" ] || CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(jq -r '.commit // empty' "$repo/.git/conveyor-engine.json" 2>/dev/null); }
+  # A pack that follows the plugin's main runs its current engine on this machine, taken first when it has no valid commit.
+  [ -z "$f" ] || { pin=$(enginecommit "$repo/.git/conveyor-engine.json") || { CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(enginecommit "$repo/.git/conveyor-engine.json") || pin=''; }; }
   # A pack that pins and follows nothing, its project served by a service of before from its own checkout's code (the
   # plugin's own belt): that code runs the machine's Conveyor, and the project is recorded as run from its checkout.
   [ -n "$pin$f" ] || code=$(services | while IFS=$'\t' read -r _ s; do [[ $s == */conveyor.sh ]] && [ "$(ownckout "$s")" = "$repo" ] && { echo "$s"; break; }; done)
@@ -726,7 +730,7 @@ board() { # [password file]
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: board runs in the checkout of a project" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
-  [ -z "$f" ] || { [ -s "$repo/.git/conveyor-engine.json" ] || CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(jq -r '.commit // empty' "$repo/.git/conveyor-engine.json" 2>/dev/null); }
+  [ -z "$f" ] || { pin=$(enginecommit "$repo/.git/conveyor-engine.json") || { CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(enginecommit "$repo/.git/conveyor-engine.json") || pin=''; }; }
   s=$VERSIONS/$pin/.claude/scripts
   installed "$pin" ro && [ -f "$s/dashboard.sh" ] \
     || { echo "conveyor: the pack of $repo names Conveyor commit ${pin:-(none)}, which is not installed and verified with a Board: run /conveyor-belt:setup" >&2; return 1; }
