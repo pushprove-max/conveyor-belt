@@ -50,10 +50,13 @@ t_doneoutsideissue() {
 
 # A DONE-OUTSIDE review could close the issue without confirming its Done-when item.
 t_doneoutsidemissinghold() {
+  local why
   dosetup 7 'issue="{\"body\":\"Done when: File the issue\"}" REVIEW_PAUSE=0; cat "$STUB/review.1" > "$STUB/review.2"'
+  why=$(st 'select(.step == "blocked") | .reason')
   [ ! -s "$STUB/closed" ] && [ "$(wc -l < "$STUB/reviews")" -eq 2 ] \
-    && grep -qF 'without one clear verdict' <<<"$(st 'select(.step == "blocked") | .reason')" \
-    || fail "expected a retry and a block for a GO without D1: $(cat "$T/$CASE/run.out") $(st '.reason')"
+    && [[ $why == *'the GO is missing DONE-WHEN: D1 holds'*'run again after 0s: the GO is missing DONE-WHEN: D1 holds'* ]] \
+    && [[ $why != *'the review ended without one clear verdict'* ]] \
+    || fail "expected a retry and a block for a GO without D1: $(cat "$T/$CASE/run.out") $why"
 }
 
 # Bug it catches: a keep-warm ping still pending when a DONE-OUTSIDE card closed had its warm line written by clean()
