@@ -485,3 +485,126 @@ t_clisjudgelight() {
   [ "$(jq -cS . "$T/$CASE/run.out" 2>&1)" = '{"agent":"codex","effort":"medium","model":"gpt-new"}' ] \
     || fail "the light judge set to gpt-new is not gpt-new on Codex at medium: $(cat "$T/$CASE/run.out")"
 }
+
+# Bugs caught: seat() only resolved 5 seats (missing judgeLight and tests); clis() skipped judge, judgeLight, tests
+# (failing to catch an uninstalled CLI before dispatch), or let a stale .cards override from another issue hold every
+# card in the loop; unused CLIs in models.allowed failed or repeated warnings on every loop turn instead of warning
+# once per change on stderr without failing dispatch (and must run no paid probes).
+t_clisseats7() {
+  clisetup "[$(issue 7 2026-01-01)]"
+  tune '.models.allowed = {claude: ["m"], "claude-reviewer": ["m"], codex: ["gpt-a"], opencode: ["opencode:prov/m-1"], antigravity: ["gem-1"]}'
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  PATH=$(on claude codex) fx_in '
+    # seat() resolves judgeLight and tests (OpenCode prefixing, Antigravity empty default effort).
+    c_jl=$(jq -cn "{model:{cli:\"claude\",model:\"m\",effort:\"medium\"},reviewer:{cli:\"codex\",model:\"gpt-a\",effort:\"medium\"},judge:{cli:\"claude\",model:\"m\",effort:\"medium\"},judgeLight:{model:\"opencode:prov/m-1\"},judgeOn:true,fix:null,testFix:null,tests:{cli:\"opencode\",model:\"prov/m-1\",effort:null},cards:{}}")
+    echo "jl=$(seat judgeLight "$c_jl")"
+    echo "ts=$(seat tests "$c_jl")"
+    c_ag=$(jq -c ".tests = {cli:\"antigravity\",model:\"gem-1\",effort:null}" <<<"$c_jl")
+    echo "ag=$(seat tests "$c_ag")"
+    echo "jl_none=$(seat judgeLight "$c_ag" >/dev/null && echo ok || echo empty)"
+    # All 7 project seats validated by clis().
+    base=$(jq -cn "{model:{cli:\"claude\",model:\"m\",effort:\"medium\"},reviewer:{cli:\"codex\",model:\"gpt-a\",effort:\"medium\"},judge:{cli:\"claude\",model:\"m\",effort:\"medium\"},judgeLight:null,judgeOn:true,fix:null,testFix:null,tests:null,cards:{}}")
+    for spec in \
+      "fix|.fix = {cli:\"opencode\",model:\"prov/m-1\",effort:null}" \
+      "testFix|.testFix = {cli:\"opencode\",model:\"prov/m-1\",effort:null}" \
+      "judge|.judge = {cli:\"opencode\",model:\"prov/m-1\",effort:null}" \
+      "judgeLight|.judgeLight = {model:\"opencode:prov/m-1\"}" \
+      "tests|.tests = {cli:\"opencode\",model:\"prov/m-1\",effort:null}"; do
+      name=${spec%%|*}; filt=${spec#*|}
+      jq -c "$filt" <<<"$base" > "$CONTROL"
+      out=$(clis 2>"$T/$CASE/err"); rc=$?
+      echo "fail:$name:rc=$rc:$(grep -qF "the $name is set to opencode prov/m-1" <<<"$out" && echo named || echo "$out")"
+    done
+    # judgeOn: false skips judge and judgeLight.
+    jq -c ".judge = {cli:\"opencode\",model:\"prov/m-1\",effort:null} | .judgeLight = {model:\"opencode:prov/m-1\"} | .judgeOn = false" <<<"$base" > "$CONTROL"
+    out=$(clis 2>"$T/$CASE/err"); echo "judgeoff:rc=$?:out=[$out]:err=$(grep -c "^warning: opencode is listed" "$T/$CASE/err")"
+    # A stale .cards override never holds the loop (SEATCARD unset), is checked for that card (SEATCARD=9),
+    # and is still included by seatseffective cards (doctor).
+    jq -c ".cards = {\"9\": {reviewer: {model: \"opencode:prov/m-1\"}}}" <<<"$base" > "$CONTROL"
+    out=$(unset SEATCARD; clis 2>"$T/$CASE/err"); echo "stale_unset:rc=$?:out=[$out]"
+    out=$(SEATCARD=9 clis 2>"$T/$CASE/err"); echo "card9_set:rc=$?:$(grep -qF "the reviewer is set to opencode prov/m-1" <<<"$out" && echo named || echo "$out")"
+    SEATCARD=7 clis >/dev/null 2>"$T/$CASE/err"; echo "othercard:rc=$?"
+    echo "doctor_cards=$(seatseffective "" cards | cut -f1 | grep -c "^card 9 reviewer$")"
+    # Unused missing CLIs in models.allowed warn on stderr only, exit 0, and populate no stdout (nocli).
+    printf "%s\n" "$base" > "$CONTROL"
+    out=$(clis 2>"$T/$CASE/unused.err"); echo "unused:rc=$?:out=[$out]:w=$(grep -cE "^warning: (opencode|antigravity) is listed in models.allowed" "$T/$CASE/unused.err")"
+    echo "used=$(usedclis | tr "\n" ,)"
+    echo "used_cards=$(usedclis "$(jq -c ".cards = {\"9\": {reviewer: {model: \"opencode:prov/m-1\"}}}" <<<"$base")" cards | tr "\n" ,)"
+    # Calling turnopen() twice emits the unused-CLI warning once, clears CLIS_WARN and wtold when unused CLIs are removed, and warns again if they return.
+    machineheld() { :; }; pushturn() { :; }; askjob() { :; }
+    serve="" nopack="" pusher="" htold="" wtold="" told="" lim="" base=5 cap=5 ttook=0 rtried=0 atried=0
+    : > "$T/$CASE/loop.err"
+    turnopen 2>>"$T/$CASE/loop.err"
+    turnopen 2>>"$T/$CASE/loop.err"
+    echo "loop_w=$(grep -cE "^warning: (opencode|antigravity) is listed in models.allowed" "$T/$CASE/loop.err")"
+    echo "loop_nocli=[$nocli]"
+    cp "$PACK" "$T/$CASE/pack.orig"
+    jq ".models.allowed = {claude: [\"m\"], \"claude-reviewer\": [\"m\"], codex: [\"gpt-a\"]}" "$PACK" > "$T/$CASE/pack.tmp" && mv "$T/$CASE/pack.tmp" "$PACK"
+    turnopen 2>>"$T/$CASE/loop.err"
+    echo "clear_warn=$([ -z "$CLIS_WARN" ] && [ -z "$wtold" ] && echo empty || echo "[$CLIS_WARN]|[$wtold]")"
+    mv "$T/$CASE/pack.orig" "$PACK"
+    turnopen 2>>"$T/$CASE/loop.err"
+    echo "rewarn_w=$(grep -cE "^warning: (opencode|antigravity) is listed in models.allowed" "$T/$CASE/loop.err")"
+  '
+  [ "$RC" = 0 ] || fail "t_clisseats7 fx_in failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for want in \
+    'jl={"model":"opencode:prov/m-1","effort":"medium","agent":"opencode"}' \
+    'ts={"model":"opencode:prov/m-1","effort":"medium","agent":"opencode"}' \
+    'ag={"model":"gem-1","effort":"","agent":"antigravity"}' \
+    'fail:fix:rc=1:named' 'fail:testFix:rc=1:named' 'fail:judge:rc=1:named' \
+    'fail:judgeLight:rc=1:named' 'fail:tests:rc=1:named' \
+    'judgeoff:rc=0:out=[]:err=1' 'stale_unset:rc=0:out=[]' 'card9_set:rc=1:named' 'othercard:rc=0' 'doctor_cards=1' \
+    'unused:rc=0:out=[]:w=2' 'loop_w=2' 'loop_nocli=[]' 'clear_warn=empty' 'rewarn_w=4' 'used=claude,codex,' 'used_cards=claude,codex,opencode,'; do
+    grep -qxF "$want" "$T/$CASE/run.out" || fail "missing '$want' in: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/unused.err" 2>/dev/null)"
+  done
+  [ ! -e "$STUB/opencode-ran" ] || fail "clis() ran OpenCode instead of warning only"
+}
+
+# Bugs caught: seatready() ignored API proxy and subscription-fallback routes (letting bad kind/baseUrl/role or
+# unreadable keys pass until card runtime), seatwait() treated route errors as missing CLIs and waited forever,
+# and PROXY_ROLE was not mapped distinctly for builder/fix/testFix/tests vs reviewer/judge/judgeLight.
+t_clisroutes() {
+  local d=$T/$CASE/rt
+  clisetup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$d"
+  (umask 077; printf 'sk-test\n' > "$d/good.key"); printf 'sk-bad\n' > "$d/bad.key"; chmod 644 "$d/bad.key"
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  PATH=$(on claude codex opencode) fx_in '
+    mkdir -p "${HOST%/*}"
+    # Valid keyless proxy and fallback with mode-600 keyFile pass.
+    echo "{\"claudeProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"https://px.example.com\",\"keyFile\":\"'"$d"'/good.key\",\"roles\":{\"builder\":\"fallback\",\"reviewer\":\"subscription\"}}}" > "$HOST"
+    seatready builder "{\"model\":\"m\",\"effort\":\"medium\",\"agent\":\"claude\"}"; echo "fb_ok=$?"
+    # Kind api with no key fails reviewer/judge/judgeLight while builder on subscription passes.
+    echo "{\"claudeProxy\":{\"kind\":\"api\",\"baseUrl\":\"https://api.example.com\",\"roles\":{\"builder\":\"subscription\",\"reviewer\":\"proxy\"}}}" > "$HOST"
+    seatready builder "{\"model\":\"m\",\"effort\":\"medium\",\"agent\":\"claude\"}"; echo "b_sub=$?"
+    seatready tests "{\"model\":\"m\",\"effort\":\"medium\",\"agent\":\"claude\"}"; echo "t_sub=$?"
+    out=$(seatready judgeLight "{\"model\":\"m\",\"effort\":\"medium\",\"agent\":\"claude\"}"); echo "jl_api=$?:$(grep -q "no readable key" <<<"$out" && echo nokey || echo "$out")"
+    # Mode-644 keyFile on fallback route fails immediately in seatwait (no sleep, no .idle mark).
+    echo "{\"codexProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"https://px.example.com\",\"keyFile\":\"'"$d"'/bad.key\",\"roles\":{\"reviewer\":\"fallback\"}}}" > "$HOST"
+    : > "$STUB/slept"
+    sleep() { echo "$1" >> "$STUB/slept"; }
+    out=$(seatwait reviewer "{\"model\":\"gpt-a\",\"effort\":\"medium\",\"agent\":\"codex\"}" "$CARDS/c7" review); rc=$?
+    echo "sw_bad=$rc:slept=$(wc -l < "$STUB/slept"):idle=$([ -e "$CARDS/c7.idle" ] && echo 1 || echo 0):$(grep -q "mode 644" <<<"$out" && echo mode || echo "$out")"
+    # Invalid role, kind, and baseUrl fail with exit 2.
+    echo "{\"opencodeProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://localhost:4242\",\"roles\":{\"builder\":\"bogus\"}}}" > "$HOST"
+    seatready tests "{\"model\":\"opencode:prov/m-1\",\"effort\":\"medium\",\"agent\":\"opencode\"}" >/dev/null; echo "bad_role=$?"
+    echo "{\"claudeProxy\":{\"kind\":\"bogus\",\"baseUrl\":\"https://api.example.com\"}}" > "$HOST"
+    seatready builder "{\"model\":\"m\",\"effort\":\"medium\",\"agent\":\"claude\"}" >/dev/null; echo "bad_kind=$?"
+    echo "{\"codexProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"ftp://bad.example.com\"}}" > "$HOST"
+    seatready reviewer "{\"model\":\"gpt-a\",\"effort\":\"medium\",\"agent\":\"codex\"}" >/dev/null; echo "bad_url=$?"
+    # Valid keyless local proxies pass even when keyEnv is set (as setup.sh writes it).
+    echo "{\"codexProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://127.0.0.1:9/v1\"}}" > "$HOST"
+    seatready reviewer "{\"model\":\"gpt-a\",\"effort\":\"medium\",\"agent\":\"codex\"}"; echo "keyless=$?"
+    echo "{\"claudeProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://127.0.0.1:4000\",\"keyEnv\":\"ANTHROPIC_AUTH_TOKEN\",\"roles\":{\"builder\":\"proxy\",\"reviewer\":\"proxy\"}}}" > "$HOST"
+    unset ANTHROPIC_AUTH_TOKEN
+    seatready builder "{\"model\":\"m\",\"effort\":\"medium\",\"agent\":\"claude\"}"; echo "keyless_claude_env=$?"
+    echo "{\"codexProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://127.0.0.1:4000/v1\",\"keyEnv\":\"OPENAI_API_KEY\",\"roles\":{\"reviewer\":\"proxy\"}}}" > "$HOST"
+    unset OPENAI_API_KEY
+    seatready reviewer "{\"model\":\"gpt-a\",\"effort\":\"medium\",\"agent\":\"codex\"}"; echo "keyless_codex_env=$?"
+  '
+  [ "$RC" = 0 ] || fail "t_clisroutes fx_in failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for want in fb_ok=0 b_sub=0 t_sub=0 jl_api=2:nokey sw_bad=1:slept=0:idle=0:mode bad_role=2 bad_kind=2 bad_url=2 keyless=0 keyless_claude_env=0 keyless_codex_env=0; do
+    grep -qxF "$want" "$T/$CASE/run.out" || fail "missing '$want' in: $(cat "$T/$CASE/run.out")"
+  done
+  [ ! -e "$STUB/opencode-ran" ] || fail "route validation invoked OpenCode"
+}

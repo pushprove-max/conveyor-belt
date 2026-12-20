@@ -1907,21 +1907,22 @@ doctor() {
     no "card records only in the state folder $ST: $f holds others, written by an older engine (blocked there: ${e:-none})" \
       "this belt never reads them; for each blocked issue you want built, run \`conveyor.sh control release <issue>\` if it is held, then move $f away"
   done < <(strays)
+  local used=''
+  used=" $(usedclis "" cards 2>/dev/null | tr '\n' ' ') "
   for p in $(progs); do
     # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.
     if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
       no "OpenCode 2.x, for the OpenCode models: $v" "install a 2.x release (npm install -g @opencode/cli), or take its models out of models.allowed"
     elif command -v "$p" >/dev/null; then ok "$p, for the default models the pack names for it"
-    else no "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
-      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"; fi
+    elif [[ $used == *" $p "* ]]; then no "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
+      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"
+    else echo "warning: $p is listed in models.allowed, is not installed, and no effective seat uses it; install it or take its models out of models.allowed"; fi
   done
-  # agy on PATH: every seat can run on antigravity (control model, reviewer, judge or tests), so its sign-in is checked
-  # (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on antigravity (the
-  # builder's, a fix's, the reviewer's, the judge's or the Tests seat, the control record's tests): else a warning, so
-  # setup still offers to start the service on a project whose seats need no agy. While a seat runs on antigravity,
-  # agy's global MCP servers, hooks and plugins are warnings (agyglobal(), lib/agy.sh), with agy on PATH or not.
-  s=''; for t in builder fix testFix reviewer judge; do c=$(seat "$t" 2>/dev/null) && [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1; done
-  c=$(ctl 2>/dev/null) && [ "$(jq -r '.tests.cli? // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1
+  # agy on PATH: every seat can run on antigravity (control model, reviewer, judge, judgeLight, fix, testFix or tests),
+  # so its sign-in is checked (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on
+  # antigravity: else a warning, so setup still offers to start the service on a project whose seats need no agy.
+  # While a seat runs on antigravity, agy's global MCP servers, hooks and plugins are warnings (agyglobal(), lib/agy.sh).
+  s=''; [[ $used != *" antigravity "* ]] || s=1
   if command -v agy >/dev/null; then
     if e=$(agysignin); then echo "$e"
     elif [ -n "$s" ]; then echo "$e"; bad=1
@@ -1929,13 +1930,14 @@ doctor() {
   fi
   [ -z "$s" ] || agyglobal
   modelswarn
-  # The builder and the reviewer in force (the control record's, its defaults' or the seed's): one whose CLI is not
-  # installed here does not start (seatready), and the loop starts no card, so doctor names that seat.
-  for t in builder reviewer; do
-    c=$(seat "$t" 2>/dev/null) || continue
+  # All 7 effective seats (and per-card overrides): one whose CLI is not installed or whose local route is invalid
+  # does not start (seatready), and the loop starts no card, so doctor names that seat.
+  local _dr_pr
+  while IFS=$'\t' read -r t _dr_pr c; do
+    [ -n "$t" ] && [ -n "$c" ] || continue
     e=$(seatready "$t" "$c" 2>/dev/null) || no "a $t that can start (${e%%: the $t does not start;*})" \
-      "install its CLI, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
-  done
+      "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
+  done < <(seatseffective "" cards)
   routes || bad=1
   askcheck || bad=1
   # A pack that follows the plugin's main or its releases: the commit it is on here, how far behind main that is (or

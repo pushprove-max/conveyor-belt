@@ -2532,7 +2532,12 @@ The Board's model menus offer the models that the CLI reports and then the model
 that CLI, each one time, then Other…. The pack's list adds models to the CLI's list. It does not replace it.
 
 `conveyor.sh clis` reads the lists again and prints them. The Board does not offer a CLI that is not installed. A seat
-set to a CLI that the host no longer has is marked on the Board, and the loop starts no card on it.
+set to a CLI that the host no longer has is marked on the Board, and the loop starts no card on it. Dispatch checks
+all seven effective seats (`builder`, `reviewer`, `fix`, `testFix`, `judge`, `judgeLight`, and `tests`), and a card's
+own dispatch checks its per-card overrides, including local validation of API proxy and subscription-fallback routes
+(with no paid probes). `conveyor.sh doctor` checks per-card overrides too. When `models.allowed` lists a CLI that is
+not installed and no effective seat uses it, `conveyor.sh doctor` and the preflight check emit a warning instead of
+failing (once per change in the loop log).
 
 Set `models.allowed` in the pack to add models to the CLIs' lists, for example a model that the CLI does not report
 yet. The models that Codex reports are added after the pack's `models.allowed.codex`, so a seat can run them too, and

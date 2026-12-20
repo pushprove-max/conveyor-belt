@@ -367,10 +367,29 @@ FIXSEAT='def fixseat($c; $k; $b): ($c // {})[$k] as $o
 # (modelsallowed() failed, the ctlask seats seatpy() runs failed, or the answer was not 5 parts) fails
 # too, with a last stderr line that names that step after the step's own error, so a caller does not take it for an
 # empty seat.
-declare -gA SEAT_V=(); SEAT_K=''
-seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the caller has read it]
+declare -gA SEAT_V=(); SEAT_K='' SEAT_JL_K='' SEAT_TS_K=''
+seat() { # <builder|reviewer|judge|judgeLight|fix|testFix|tests> [the control record, when the caller has read it]
   local a c=${2:-} x k CTL_V n=${SEATCARD:-} rc; [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
+  if [ "$1" = tests ]; then
+    if [ "$SEAT_TS_K" != "$c" ]; then
+      SEAT_V[tests]=$(jq -ce "$SEATNOW"'select(type == "object") | .tests | select(type == "object" and (.cli | type == "string") and (.model | type == "string"))
+        | {model, effort: (.effort // (if .cli == "antigravity" then "" else "medium" end)), agent: .cli} | ocmark' <<<"$c" 2>/dev/null) || SEAT_V[tests]=''
+      SEAT_TS_K=$c
+    fi
+    [ -n "${SEAT_V[tests]:-}" ] && printf '%s\n' "${SEAT_V[tests]}"
+    return
+  fi
   modelsallowed a || { echo "conveyor: seat(): modelsallowed() failed: the pack's models.allowed could not be worked out" >&2; return 1; }
+  if [ "$1" = judgeLight ]; then
+    k=$c$'\037'$a
+    if [ "$SEAT_JL_K" != "$k" ]; then
+      SEAT_V[judgeLight]=$(jq -ce --argjson c "$c" "$SEATNOW$JUDGENOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string"))
+        | judgeat($ok; {model, effort})' <<<"$a" 2>/dev/null) || SEAT_V[judgeLight]=''
+      SEAT_JL_K=$k
+    fi
+    [ -n "${SEAT_V[judgeLight]:-}" ] && printf '%s\n' "${SEAT_V[judgeLight]}"
+    return
+  fi
   # A record with no key "<issue>" keeps no seats for the card: the project's, worked out (and kept) once for all cards
   # with no pick seats of their own (PICKSEAT, PICKSEATS: seats() of pylib/control/seats.py).
   [ -n "${PICKSEAT:-}${PICKSEATS:-}" ] || [[ $c == *"\"$n\":"* ]] || n=''
@@ -379,7 +398,7 @@ seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the ca
     mapfile -d '' -t x < <(seatpy "$a" "$c" "$n"); wait $!; rc=$?
     [ "$rc" = 0 ] || { echo "conveyor: seat(): seatpy (ctlask seats) failed with exit $rc" >&2; return 1; }
     [ "${#x[@]}" = 5 ] || { echo "conveyor: seat(): seatpy (ctlask seats) gave ${#x[@]} parts, not 5" >&2; return 1; }
-    SEAT_V=([builder]=${x[0]} [reviewer]=${x[1]} [judge]=${x[2]} [fix]=${x[3]} [testFix]=${x[4]}); SEAT_K=$k
+    SEAT_V=([builder]=${x[0]} [reviewer]=${x[1]} [judge]=${x[2]} [fix]=${x[3]} [testFix]=${x[4]}); SEAT_K=$k; SEAT_JL_K=''; SEAT_TS_K=''
   fi
   [ -n "${SEAT_V[$1]:-}" ] && printf '%s\n' "${SEAT_V[$1]}"
 }
@@ -420,11 +439,7 @@ judgeseat() { seat judge; }
 # "", agy's default for the model), as judgenow() gives the record's judge (judgeat()). Nothing, and a failure, when
 # the record sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat())
 # stands.
-judgelight() {
-  local c a; c=$(ctl 2>/dev/null) && modelsallowed a 2>/dev/null || return 1
-  jq -ce --argjson c "$c" "$SEATNOW$JUDGENOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string"))
-    | judgeat($ok; {model, effort})' <<<"$a" 2>/dev/null
-}
+judgelight() { seat judgeLight "${1:-}" 2>/dev/null; }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
 judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAlways' <<<"$c"; }
@@ -645,11 +660,15 @@ noprice_() {
   [ "$rc" != 0 ] || NOPRICE_K=$k
   return $rc
 }
-# progs: the programs the models.allowed in force lists a model for, one per line (doctor's).
+# progs: the programs the models.allowed in force lists a model for, one per line (doctor's). With `all`, includes
+# antigravity too (for clis()'s unused-CLI warning check).
 progs() {
-  local a
-  modelsallowed a && jq -r '(if (.claude // []) + (.["claude-reviewer"] // []) | any(strings) then "claude" else empty end),
-      (if (.codex // []) + (.["codex-builder"] // []) | any(strings) then "codex" else empty end), (if .opencode // [] | any(strings) then "opencode" else empty end)' <<<"$a"
+  local a inc=0
+  [ "${1:-}" != all ] || inc=1
+  modelsallowed a && jq -r --argjson inc "$inc" '(if (.claude // []) + (.["claude-reviewer"] // []) | any(strings) then "claude" else empty end),
+      (if (.codex // []) + (.["codex-builder"] // []) | any(strings) then "codex" else empty end),
+      (if .opencode // [] | any(strings) then "opencode" else empty end),
+      (if $inc == 1 and (.antigravity // [] | any(strings)) then "antigravity" else empty end)' <<<"$a"
 }
 # The models a CLI has registered on this host, as a JSON array, read from the CLI itself; fails when it offers no
 # list or its list cannot be read. Codex: the models its account can use, the slugs it shows a user (visibility list),
@@ -779,18 +798,64 @@ hostclis() { # [fresh | due | <cli>]
   fi
   HOST_R=$r; printf '%s\n' "$r"
 }
+# Whether a seat's API proxy or subscription-fallback route is locally valid (no network or paid probes).
+# Returns 0 when no route is set, the role uses its own subscription login, or the route's shape and required key
+# are readable locally; returns 2 with a reason on stdout otherwise.
+seatrouteok() { # <role> <its seat>
+  local a p w b KEY_V KEY_FROM PROXY_ROLE=builder
+  case $1 in reviewer|judge|judgeLight|"light judge"|*" reviewer"|*" judge") PROXY_ROLE=reviewer ;; esac
+  a=$(jq -r '.agent | strings' <<<"$2" 2>/dev/null) || return 0
+  case $a in
+    antigravity|opencode)
+      p=$(cliproxy "$a" 2>/dev/null) || { echo "the $1 uses $a, and ${a}Proxy in $HOST could not be read"; return 2; }
+      [ -n "$p" ] || return 0
+      jq -e --arg r "$PROXY_ROLE" 'type == "object"
+        and ((has("roles") | not) or .roles == null or (.roles | type == "object" and ((has($r) | not) or .[$r] == null or (.[$r] | IN("proxy", "api", "fallback", "subscription")))))' <<<"$p" >/dev/null 2>&1 \
+        || { echo "the $1 uses $a, and ${a}Proxy in $HOST has an invalid role"; return 2; }
+      w=$(proxyrole "$a" 2>/dev/null) || { echo "the $1 uses $a, and ${a}Proxy in $HOST could not be read"; return 2; }
+      [ "$w" != subscription ] || return 0
+      b=$(cliproxyurl "$p" 2>/dev/null) || { echo "the $1 uses $a ($w route), and ${a}Proxy in $HOST has an invalid kind or baseUrl"; return 2; }
+      routekey "$p"
+      if [ -z "$KEY_V" ] && { [ -z "$b" ] || jq -e '(.keyFile != null) or (.keyEnv != null)' <<<"$p" >/dev/null 2>&1; }; then
+        echo "the $1 uses $a ($w route through ${b:-the API}), and the route has no readable key: $KEY_FROM"; return 2
+      fi ;;
+    claude|codex)
+      if [ -e "$HOST" ]; then
+        jq -e --arg k "${a}Proxy" 'type == "object" and ((has($k) | not) or .[$k] == null or (.[$k] | type == "object"))' "$HOST" >/dev/null 2>&1 \
+          || { echo "the $1 uses $a, and ${a}Proxy in $HOST could not be read"; return 2; }
+      fi
+      if [ "$a" = claude ]; then p=$(claudeproxy); else p=$(codexproxyset); fi
+      [ -n "$p" ] || return 0
+      jq -e --arg r "$PROXY_ROLE" 'type == "object"
+        and ((has("kind") | not) or .kind == null or (.kind | IN("proxy", "api")))
+        and ((has("baseUrl") | not) or .baseUrl == null or (.baseUrl | type == "string" and test("^https?://[^/\\s@]+(/[^\\s]*)?$")))
+        and ((has("roles") | not) or .roles == null or (.roles | type == "object" and ((has($r) | not) or .[$r] == null or (.[$r] | IN("proxy", "api", "fallback", "subscription")))))' <<<"$p" >/dev/null 2>&1 \
+        || { echo "the $1 uses $a, and ${a}Proxy has an invalid kind, baseUrl, or role"; return 2; }
+      w=$(proxyrole "$a" 2>/dev/null) || { echo "the $1 uses $a, and ${a}Proxy in $HOST could not be read"; return 2; }
+      [ "$w" != subscription ] || return 0
+      b=$(jq -r '.baseUrl // empty' <<<"$p" 2>/dev/null)
+      routekey "$p"
+      if [ -z "$KEY_V" ] && { [ "$(jq -r '.kind // "proxy"' <<<"$p" 2>/dev/null)" = api ] || jq -e '.keyFile != null' <<<"$p" >/dev/null 2>&1; }; then
+        echo "the $1 uses $a ($w route through ${b:-the API}), and the route has no readable key: $KEY_FROM"; return 2
+      fi ;;
+  esac
+  return 0
+}
 # Whether a seat ({model, effort, agent}) can start on this host: its CLI is installed (MISSING; a model the CLI
-# does not list is tried, and fails in the card when the CLI cannot run it). Prints why not, naming the seat, its CLI
-# and model, and fails. The report is read again once it is CLI_TTL old (hostclis due), so `run` and `serve`, with no
-# `watch` beside them to read it, never start a CLI removed longer ago than that. Why a seat cannot start is kept for each
-# seat while the host's report is the one it was worked out on (READY_H), so a step that asks again starts no program.
+# does not list is tried, and fails in the card when the CLI cannot run it) and its local API proxy or
+# subscription-fallback route is valid (seatrouteok(), no network or paid probes). Prints why not, naming the seat,
+# its CLI and model or route error, and returns 1 for a missing CLI (waitable by seatwait()) or 2 for a bad route.
+# The report is read again once it is CLI_TTL old (hostclis due), so `run` and `serve`, with no `watch` beside them to
+# read it, never start a CLI removed longer ago than that. Why a seat's CLI is missing is kept for each seat while the
+# host's report is the one it was worked out on (READY_H), so a step that asks again starts no program.
 declare -gA READY_V=(); READY_H=''
-seatready() { # <builder|reviewer|judge> <its seat>
+seatready() { # <role> <its seat>
   local why h; hostclis due >/dev/null; h=$HOST_R
   [ "$h" = "$READY_H" ] || { READY_V=(); READY_H=$h; }
   if [ -n "${READY_V[$2]+1}" ]; then why=${READY_V[$2]}
   else why=$(jq -r --argjson h "$h" "$MISSING"'missing($h) // empty' <<<"$2" 2>/dev/null) || why=''; [ -z "$h" ] || READY_V[$2]=$why; fi
   [ -z "$why" ] || { echo "the $1 is set to $(jq -r "$MISSING"'"\(.agent) \(bare)"' <<<"$2"), and $why: the $1 does not start; set it to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"; return 1; }
+  why=$(seatrouteok "$1" "$2") || { echo "$why: the $1 does not start; fix the route in $HOST or the pack (conveyor.sh doctor shows the routes)"; return 2; }
 }
 # A step's check of its seat before its session starts (session1(), review(), judgecall()). A CLI that an update or a
 # reinstall takes away for a moment must not block the card for good (issue 839): when seatready fails on a CLI that a
@@ -803,10 +868,13 @@ seatready() { # <builder|reviewer|judge> <its seat>
 # has listed, it fails with seatready's reason. A clis.claude null with no claude on seen is no proof Claude Code was
 # ever installed (an engine up to v1.9 wrote it for a `control` request that named claude on a host without it), so it
 # gets the reads again but not the wait: on a host that never had Claude Code, no card waits for it with no end.
+# A route configuration error (seatready exit 2) fails immediately with no wait or idle mark.
 SEAT_TRIES=4 SEAT_PAUSE=30
 seatwait() { # <role> <its seat> <worktree> <step>
-  local why a i=0 at w
-  why=$(seatready "$1" "$2") && return 0
+  local why a i=0 at w rc
+  why=$(seatready "$1" "$2"); rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" = 1 ] || { printf '%s\n' "$why"; return 1; }
   a=$(jq -r '.agent | strings' <<<"$2" 2>/dev/null)
   # w: seen, a report of this host listed the CLI; null, only the clis.claude null of an engine before seen.
   [ -n "$a" ] && w=$(jq -r --arg a "$a" 'if [(.seen | arrays | .[]), (.clis | objects | with_entries(select(.value != null)) | keys[])] | index($a) then "seen"
@@ -815,10 +883,13 @@ seatwait() { # <role> <its seat> <worktree> <step>
   at=$(date -u +%FT%TZ)
   while [ "$i" -lt "$SEAT_TRIES" ]; do
     seatlive "$1" "$3" "$4" "$a" "$at"; i=$((i + 1)); sleep "$SEAT_PAUSE"; hostclis fresh >/dev/null
-    why=$(seatready "$1" "$2") && { rm -f "$3.live"; return 0; }
+    why=$(seatready "$1" "$2"); rc=$?
+    [ "$rc" != 0 ] || { rm -f "$3.live"; return 0; }
+    [ "$rc" = 1 ] || { rm -f "$3.live"; printf '%s\n' "$why"; return 1; }
   done
   [ -n "${LOOPCARD:-}" ] && [ "$w" = seen ] || { rm -f "$3.live"; printf '%s\n' "$why"; return 1; }
   until [ ! -e "$3.idle" ] && why=$(seatready "$1" "$2"); do
+    rc=$?; [ "$rc" = 1 ] || { rm -f "$3.live" "$3.idle"; printf '%s\n' "$why"; return 1; }
     seatlive "$1" "$3" "$4" "$a" "$at"; : > "$3.idle"
     while [ -e "$3.idle" ]; do sleep "$LIVE"; seatlive "$1" "$3" "$4" "$a" "$at"; done
   done
@@ -830,15 +901,82 @@ seatlive() { # <role> <worktree> <step> <cli> <since>
     action: "waiting for \($a): the \($r) is set to \($a), and \($a) is not on PATH on this host now; the \($s) starts once the host'"'"'s CLIs list \($a) again"}' \
     > "$2.live.tmp" 2>/dev/null && mv -f "$2.live.tmp" "$2.live"
 }
-# The preflight of plan section 6: the builder and the reviewer in force can start on this host (seatready), so the
-# loop starts no card on a CLI that is gone. Prints why not and fails; prints
-# nothing when both can.
+# Effective seats to validate (builder, reviewer, fix, testFix, judge, judgeLight, tests; with `cards` as $2 and
+# SEATCARD unset, .cards overrides too). Emits "<role>\t<proxy_role>\t<seat_json>" lines. Callers run this in a
+# subshell (process substitution or pipe) so SEATCARD and SEAT_* changes do not leak.
+# Used by both clis() and usedclis() so both share one definition of the effective seats.
+seatseffective() { # [control record] [cards]
+  local c=${1:-} inc=${2:-} CTL_V r n k s judgeon
+  [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
+  judgeon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || judgeon=1
+  for r in builder reviewer; do
+    seat "$r" "$c" >/dev/null || continue
+    printf '%s\t%s\t%s\n' "$r" "$r" "${SEAT_V[$r]}"
+  done
+  for r in fix testFix; do
+    seat "$r" "$c" >/dev/null || continue
+    [ "${SEAT_V[$r]}" != "${SEAT_V[builder]:-}" ] || continue
+    printf '%s\tbuilder\t%s\n' "$r" "${SEAT_V[$r]}"
+  done
+  if [ "$judgeon" = 1 ]; then
+    for r in judge judgeLight; do
+      seat "$r" "$c" >/dev/null || continue
+      printf '%s\treviewer\t%s\n' "$r" "${SEAT_V[$r]}"
+    done
+  fi
+  if seat tests "$c" >/dev/null; then
+    printf 'tests\tbuilder\t%s\n' "${SEAT_V[tests]}"
+  fi
+  if [ "$inc" = cards ] && [ -z "${SEATCARD:-}" ]; then
+    while IFS=$'\t' read -r n k; do
+      [ -n "$n" ] && [ -n "$k" ] || continue
+      [ "$k" != judge ] || [ "$judgeon" = 1 ] || continue
+      SEATCARD=$n
+      seat "$k" "$c" >/dev/null || continue
+      s=${SEAT_V[$k]}
+      printf 'card %s %s\t%s\t%s\n' "$n" "$k" "$([ "$k" = builder ] && echo builder || echo reviewer)" "$s"
+    done < <(jq -r 'select(type == "object") | .cards | objects | to_entries[] | .key as $n | .value | objects | keys[] | select(IN("builder", "reviewer", "judge")) | [$n, .] | @tsv' <<<"$c" 2>/dev/null)
+  fi
+}
+# Unique CLI names used by the effective seats (seatseffective()), one per line.
+usedclis() { # [control record] [cards]
+  seatseffective "${1:-}" "${2:-}" | cut -f3 | jq -r '.agent | strings' 2>/dev/null | sort -u
+}
+# The preflight of plan section 6: all 7 effective seats (builder, reviewer, fix, testFix, judge, judgeLight, tests;
+# when SEATCARD is set, seat() applies that card's .cards overrides) can start on this host with valid local routes
+# (seatready), so the loop starts no card on a missing CLI or broken route. Unrelated .cards entries are skipped so a
+# stale override from a landed issue never holds every card in the loop. Unused CLIs listed in models.allowed are
+# recorded in CLIS_WARN and printed on stderr (never stdout, which run.sh captures as nocli) unless CLIS_QUIET is set,
+# without failing dispatch validation. Prints why not and fails; prints nothing on stdout when all effective seats can
+# start.
+declare -g CLIS_WARN=''
 clis() {
-  local c r rc=0 CTL_V; if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
-  # In the calling shell, so what seat and seatready work out is kept there.
-  for r in builder reviewer; do seat "$r" "$c" >/dev/null || continue; seatready "$r" "${SEAT_V[$r]}" || rc=1; done
-  # A fix or testFix seat of its own (one that is not the builder's) is checked too.
-  for r in fix testFix; do seat "$r" "$c" >/dev/null && [ "${SEAT_V[$r]}" != "${SEAT_V[builder]}" ] || continue; seatready "$r" "${SEAT_V[$r]}" || rc=1; done
+  local c r pr s a key rc=0 CTL_V used='' h='' warn=''
+  local -A checked=()
+  if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
+  # Warm the project seats in the calling shell first (run.sh expects SEAT_V populated).
+  for r in builder reviewer fix testFix judge judgeLight tests; do seat "$r" "$c" >/dev/null || :; done
+  while IFS=$'\t' read -r r pr s; do
+    [ -n "$r" ] && [ -n "$s" ] || continue
+    a=$(jq -r '.agent | strings' <<<"$s" 2>/dev/null) && [ -z "$a" ] || used+=" $a"
+    key=$pr$'\037'$s
+    if [ -n "${checked[$key]+1}" ]; then
+      [ "${checked[$key]}" = 0 ] || rc=1
+      continue
+    fi
+    if seatready "$r" "$s"; then checked[$key]=0; else checked[$key]=1; rc=1; fi
+  done < <(seatseffective "$c")
+  if hostclis due >/dev/null 2>&1; then h=$HOST_R; fi
+  if [ -n "$h" ]; then
+    for r in $(progs all 2>/dev/null); do
+      [[ " $used " == *" $r "* ]] && continue
+      jq -e --arg r "$r" 'has($r)' <<<"$h" >/dev/null 2>&1 && continue
+      warn+="warning: $r is listed in models.allowed, is not installed on this host, and no effective seat uses it"$'\n'
+    done
+  fi
+  # shellcheck disable=SC2034 # read by turnopen() in lib/run.sh
+  CLIS_WARN=$warn
+  [ -n "${CLIS_QUIET:-}" ] || [ -z "$warn" ] || printf '%s' "$warn" >&2
   return $rc
 }
 # The prompt cache lifetime of a Claude call that runs without the card settings (--setting-sources "" and no
