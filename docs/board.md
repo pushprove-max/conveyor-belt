@@ -154,9 +154,13 @@ local and remote sessions, the rail header shows each label separated by a comma
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
-- On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
-  **Esc**, **Ctrl**, **Tab**, arrow keys, **Copy** and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
-  a second row. When embedded in the Board, the terminal bars are more compact.
+- On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
+  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Copy** and **Paste**. On those screens, the terminal keeps
+  the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
+  **Keyboard** to open the on-screen keyboard and focus the terminal, and select it again to close the keyboard. Opening
+  **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. On phones (700 pixels wide or
+  less), the terminal also uses smaller text. At 420 pixels wide or less, the top bar wraps the tab strip onto a second
+  row. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,

@@ -3,8 +3,10 @@
 shared own_origin(), single-use 15 s tickets, Terms-before-Plans MRO, RESTART_FILES tracking, and secret-free audit
 logging tested through dashboard_server.py's Handler in-process."""
 import email.message
+import errno
 import json
 import os
+import socket
 import stat
 import subprocess
 import threading
@@ -738,6 +740,9 @@ class TerminalHttpRoutes(unittest.TestCase):
             def setblocking(self, _flag):
                 pass
 
+            def setsockopt(self, _level, _optname, _value):
+                pass
+
         def _slow_check(*_args, **_kwargs):
             clock[0] = base_t + ds.TERM_TICKET_TTL + 1
             # Trigger term_issue_ticket's expiry sweep while this upgrade is still in flight.
@@ -786,6 +791,93 @@ class TerminalHttpRoutes(unittest.TestCase):
             tok, session_id=sid, origin=U, peer_ip='127.0.0.1',
             host=H, server_port=PORT, cookies=jar.header(), now=base_t,
         ))
+
+    def test_ws_serve_enables_tcp_nodelay_and_tolerates_oserror(self):
+        # Bug (#3831): term_ws_serve() never enabled TCP_NODELAY on upgraded terminal WebSocket sockets,
+        # risking Nagle + delayed-ACK stalls; non-TCP sockets raising OSError must still proceed.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        sid = 'ct-0123456789ab'
+
+        def _run_upgrade(conn):
+            tk = dh.post('/api/terms/ticket', {'sessionId': sid}, jar)
+            self.assertEqual(tk.status, 200)
+            tok = tk.json()['ticket']
+            hdrs = email.message.Message()
+            for k, v in (
+                ('Host', H),
+                ('Origin', U),
+                ('Cookie', jar.header()),
+                ('Upgrade', 'websocket'),
+                ('Connection', 'Upgrade'),
+                ('Sec-WebSocket-Version', '13'),
+                ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ=='),
+                ('Sec-WebSocket-Protocol', f'conveyor-term-v1, conveyor-ticket-{tok}'),
+            ):
+                hdrs[k] = v
+            replies, audits = [], []
+            h = ds.Handler.__new__(ds.Handler)
+            h.server = dh.SERVER
+            h.client_address = ('127.0.0.1', 50000)
+            h.path = f'/ws/term/{sid}'
+            h.headers = hdrs
+            h.connection = conn
+            h.rfile = mock.Mock(read1=mock.Mock(return_value=b''))
+            h.reply = lambda status, body, _hdrs=None: replies.append((status, body))
+            h._term_audit = lambda action, *args, **kw: audits.append((action, kw))
+            m_pump = mock.Mock(return_value='client-close')
+            with mock.patch.object(ds, '_term_ws_check_session', return_value=(True, ['true'])), \
+                    mock.patch.object(ds, '_term_spawn_attach', return_value=(-1, None)), \
+                    mock.patch.object(ds, '_term_ws_pump', m_pump):
+                ds.term_ws_serve(h, f'/ws/term/{sid}', 'max', ds.read_store(), ds.term_wsproto())
+            return replies, audits, m_pump.call_count
+
+        class _Conn:
+            def __init__(self, *, sockopt_err=None, send_err=None):
+                self.calls = []
+                self._sockopt_err = sockopt_err
+                self._send_err = send_err
+
+            def settimeout(self, _timeout):
+                pass
+
+            def sendall(self, _data):
+                self.calls.append(('sendall',))
+                if self._send_err is not None:
+                    raise self._send_err
+
+            def setblocking(self, _flag):
+                pass
+
+            def setsockopt(self, level, optname, value):
+                self.calls.append(('setsockopt', level, optname, value))
+                if self._sockopt_err is not None:
+                    raise self._sockopt_err
+
+        # Upgraded TCP socket gets TCP_NODELAY enabled strictly after HTTP 101 send.
+        tcp_conn = _Conn()
+        replies, audits, pump_calls = _run_upgrade(tcp_conn)
+        self.assertEqual(replies, [])
+        self.assertEqual(pump_calls, 1)
+        self.assertEqual(tcp_conn.calls, [('sendall',), ('setsockopt', socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)])
+        self.assertNotIn('handshake-send-failed', [kw.get('reason') for _, kw in audits])
+
+        # Non-TCP sockets (e.g. Unix socketpairs) raising OSError on TCP_NODELAY still proceed.
+        unix_conn = _Conn(sockopt_err=OSError(errno.ENOPROTOOPT, 'non-TCP socket'))
+        replies, audits, pump_calls = _run_upgrade(unix_conn)
+        self.assertEqual(replies, [])
+        self.assertEqual(pump_calls, 1)
+        self.assertEqual(unix_conn.calls, [('sendall',), ('setsockopt', socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)])
+        self.assertNotIn('handshake-send-failed', [kw.get('reason') for _, kw in audits])
+
+        # Failed handshake send returns handshake-send-failed without calling setsockopt.
+        broken_conn = _Conn(send_err=OSError(errno.EPIPE, 'broken pipe'))
+        replies, audits, pump_calls = _run_upgrade(broken_conn)
+        self.assertEqual(replies, [])
+        self.assertEqual(pump_calls, 0)
+        self.assertEqual(broken_conn.calls, [('sendall',)])
+        self.assertIn('handshake-send-failed', [kw.get('reason') for _, kw in audits])
 
 
 if __name__ == '__main__':

@@ -207,6 +207,27 @@ t_wholereviewnone() {
     || fail "a review with no finding did not close #7 in its turn (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
+# Issue 3827. Bug it catches: when a previous run's whole/<issue>/whole directory was deleted without git worktree
+# remove, wrrun() ran rm -rf and git worktree add without pruning first, failing with 'is a missing but already
+# registered worktree' and leaving a failed entry in whole.jsonl.
+t_wholereviewstale() {
+  local wt wl
+  setup '[]'; wrparts
+  mkdir -p "$ST/whole/7" || fail "the parent review folder could not be made"
+  wt=$(cd "$ST/whole/7" && pwd -P)/whole
+  git -C "$R" worktree add -q --detach "$wt" HEAD || fail "the stale worktree could not be made"
+  rm -rf "$ST/whole/7"
+  wl=$(git -C "$R" worktree list --porcelain) && grep -qxF "worktree $wt" <<<"$wl" || fail "git did not keep the missing worktree registered"
+  fx_in "$(wrstub '"VERDICT: GO"')
+    umbrellas '$WR7'"
+  wl=$(git -C "$R" worktree list --porcelain) || fail "git worktree list failed"
+  [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
+    && [ "$(jq -r .result "$ST/whole.jsonl" 2>/dev/null)" = none ] \
+    && ! grep -qF 'missing but already registered worktree' "$T/$CASE/run.out" \
+    && ! grep -qxF "worktree $wt" <<<"$wl" \
+    || fail "wrrun() did not prune the missing registered worktree and run the review (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 3214, D4. Bug it catches: a review whose CLI failed twice left the parent open, or closed it with no word.
 # The stub is review(), so reviewed() runs its two tries as for a card.
 t_wholereviewfail() {

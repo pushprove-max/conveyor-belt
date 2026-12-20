@@ -18,6 +18,7 @@ import json
 import os
 import selectors
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -756,6 +757,14 @@ def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slo
                             mode=ticket_rec['mode'], sessionId=session_id, reason=reason)
 
 
+def _term_ws_enable_nodelay(conn):
+    """Disable Nagle's algorithm on upgraded TCP WebSocket sockets; ignore OSError on non-TCP sockets."""
+    try:
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+
+
 def term_ws_serve(handler, path, user, store, wsproto_mod):
     """Handle GET /ws/term/<id> after authed(), own_origin(), and lazy term_wsproto() checks."""
     validated = _term._term_ws_validate_upgrade(handler, path, user, store)
@@ -805,6 +814,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
             handler._term_audit('term-ws', user, ticket_rec['user'], result='error',
                                 mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
             return None
+        _term_ws_enable_nodelay(conn)
 
         if slot.shutdown.is_set():
             reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, **ctx)

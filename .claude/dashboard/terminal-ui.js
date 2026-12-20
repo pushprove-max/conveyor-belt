@@ -29,6 +29,7 @@
     Object.fromEntries(SEND_KEYS.map((item) => [item.label, item.bytes])),
   );
   const TOUCH_KEYS = Object.freeze([
+    Object.freeze({ id: 'Keyboard', label: 'Keyboard', bytes: null }),
     Object.freeze({ id: 'Esc', label: 'Esc', bytes: '\x1b' }),
     Object.freeze({ id: 'Ctrl', label: 'Ctrl', bytes: null }),
     Object.freeze({ id: 'Tab', label: 'Tab', bytes: '\t' }),
@@ -112,6 +113,22 @@
 
   function isPhoneViewport(width) {
     return Number(width) <= PHONE_MAX_WIDTH;
+  }
+
+  function isCoarsePointer(win) {
+    if (!win || typeof win.matchMedia !== 'function') return false;
+    const mq = win.matchMedia('(pointer: coarse)');
+    return Boolean(mq && mq.matches);
+  }
+
+  function isTouchViewport(win) {
+    if (!win) return false;
+    return isPhoneViewport(win.innerWidth) || isCoarsePointer(win);
+  }
+
+  function inputModeForViewport(touch, keyboardOpen) {
+    if (!touch) return '';
+    return keyboardOpen ? 'text' : 'none';
   }
 
   function isHiddenViewport(width, height) {
@@ -368,6 +385,38 @@
     }
   }
 
+  function desiredInputMode(ctx, entryId) {
+    const touch = isTouchViewport(window);
+    const kbdOn = Boolean(ctx.ui.keyboardOpen && (!entryId || entryId === ctx.state.activeId));
+    return inputModeForViewport(touch, kbdOn);
+  }
+
+  function syncAllInputModes(ctx) {
+    for (const entry of ctx.state.tabs.values()) {
+      if (entry.adapter && typeof entry.adapter.setInputMode === 'function') {
+        entry.adapter.setInputMode(desiredInputMode(ctx, entry.id));
+      }
+    }
+  }
+
+  function shouldFocusAfterTouchKey(ctx) {
+    return !isTouchViewport(window) || ctx.ui.keyboardOpen;
+  }
+
+  function setKeyboardOpen(ctx, on) {
+    const next = Boolean(on && isTouchViewport(window));
+    if (ctx.ui.keyboardOpen === next) return;
+    ctx.ui.keyboardOpen = next;
+    syncTouchBar(ctx);
+  }
+
+  function resetTouch(ctx) {
+    const changed = ctx.ui.ctrlArmed || ctx.ui.keyboardOpen;
+    ctx.ui.ctrlArmed = false;
+    ctx.ui.keyboardOpen = false;
+    if (changed) syncTouchBar(ctx);
+  }
+
   function setCtrlArmed(ctx, on) {
     const next = Boolean(on);
     if (ctx.ui.ctrlArmed === next) return;
@@ -380,13 +429,18 @@
     const connected = isEntryConnected(activeEntryOf(state));
     const enabled = connected && !isInputBlocked(ctx);
     if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
+    if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
     for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
       btn.disabled = !enabled;
       if (btn.dataset.touchKey === 'Ctrl') {
         btn.classList.toggle('on', ui.ctrlArmed);
         btn.setAttribute('aria-pressed', String(ui.ctrlArmed));
+      } else if (btn.dataset.touchKey === 'Keyboard') {
+        btn.classList.toggle('on', ui.keyboardOpen);
+        btn.setAttribute('aria-pressed', String(ui.keyboardOpen));
       }
     }
+    syncAllInputModes(ctx);
   }
 
   function setSendkeyOpen(els, open) {
@@ -589,9 +643,16 @@
     const id = btn.dataset.touchKey;
     const entry = activeEntryOf(ctx.state);
     if (!isEntryConnected(entry)) return;
+    if (id === 'Keyboard') {
+      const next = !ctx.ui.keyboardOpen;
+      setKeyboardOpen(ctx, next);
+      if (next) ctx.actions.focusEntry(entry);
+      else if (entry.adapter && typeof entry.adapter.blur === 'function') entry.adapter.blur();
+      return;
+    }
     if (id === 'Ctrl') {
       setCtrlArmed(ctx, !ctx.ui.ctrlArmed);
-      ctx.actions.focusEntry(entry);
+      if (shouldFocusAfterTouchKey(ctx)) ctx.actions.focusEntry(entry);
       return;
     }
     setCtrlArmed(ctx, false);
@@ -606,7 +667,7 @@
     const bytes = touchBytesForKey(id);
     if (!bytes) return;
     ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
-    ctx.actions.focusEntry(entry);
+    if (shouldFocusAfterTouchKey(ctx)) ctx.actions.focusEntry(entry);
   }
 
   function applyCtrlModifier(ctx, data) {
@@ -767,6 +828,14 @@
     });
     els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(pointer: coarse)');
+      if (mq && typeof mq.addEventListener === 'function') {
+        const onPointerChange = () => syncTouchBar(ctx);
+        mq.addEventListener('change', onPointerChange);
+        window.addEventListener('pagehide', () => mq.removeEventListener('change', onPointerChange), { once: true });
+      }
+    }
   }
 
   async function handleCopyAttach(ctx) {
@@ -855,6 +924,7 @@
         endSessionId: null,
         killingIds: new Set(),
         ctrlArmed: false,
+        keyboardOpen: false,
       },
     };
     wireHistoryEvents(ctx);
@@ -869,7 +939,8 @@
       handleEscape: () => handleEscape(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,
-      resetCtrl: () => setCtrlArmed(ctx, false),
+      desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
+      resetTouch: () => resetTouch(ctx),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
       handleWsMessage: (entry, ev) => window.DASH_TERM_WS.handleWsMessage(ctx, entry, ev),
@@ -900,6 +971,9 @@
     isSplitViewport,
     isRailSheetViewport,
     isPhoneViewport,
+    isCoarsePointer,
+    isTouchViewport,
+    inputModeForViewport,
     isHiddenViewport,
     termFontSizeForWidth,
     buildTermTheme,

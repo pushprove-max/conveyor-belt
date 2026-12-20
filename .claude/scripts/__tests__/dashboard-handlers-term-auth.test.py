@@ -747,6 +747,90 @@ class TerminalUnlockAndGrants(unittest.TestCase):
             ds._term_load_grants_locked()
         self.assertEqual(ds.TERM_GRANTS, {})
 
+    def test_user_has_password_rejects_malformed_and_type_mismatched_records(self):
+        # Bug: caching user_has_password() hiding malformed hash/salt/scrypt params or letting float 8.0 hit cached int 8.
+        valid = dict(dh.store()['users']['max'])
+        self.assertTrue(ds.user_has_password(valid))
+        bad_records = [
+            None,
+            [],
+            'not-a-dict',
+            {k: v for k, v in valid.items() if k != 'hash'},
+            {k: v for k, v in valid.items() if k != 'salt'},
+            {k: v for k, v in valid.items() if k != 'n'},
+            {k: v for k, v in valid.items() if k != 'r'},
+            {k: v for k, v in valid.items() if k != 'p'},
+            {**valid, 'hash': ''},
+            {**valid, 'hash': 'zzzz'},
+            {**valid, 'hash': 'abc'},
+            {**valid, 'hash': 123},
+            {**valid, 'hash': []},
+            {**valid, 'salt': 'zzzz'},
+            {**valid, 'salt': None},
+            {**valid, 'n': 0},
+            {**valid, 'n': 1000},
+            {**valid, 'n': True},
+            {**valid, 'n': 2 ** 30},
+            {**valid, 'n': float(valid['n'])},
+            {**valid, 'r': 0},
+            {**valid, 'r': float(valid['r'])},
+            {**valid, 'r': []},
+            {**valid, 'p': 0},
+            {**valid, 'p': float(valid['p'])},
+            {**valid, 'p': {}},
+        ]
+        cached_len = len(ds._PASSWORD_VALID_CACHE)
+        for bad in bad_records:
+            self.assertFalse(ds.user_has_password(bad), f'should reject {bad!r}')
+        self.assertEqual(len(ds._PASSWORD_VALID_CACHE), cached_len, 'invalid records must not be cached')
+
+    def test_repeated_term_checks_skip_scrypt_until_user_record_changes(self):
+        # Bug: user_has_password() running hashlib.scrypt() (~205 ms) on every term_check_grant() / term_policy_state() call.
+        orig_scrypt = ds.hashlib.scrypt
+        orig_params = dict(ds.SCRYPT)
+        try:
+            ds.SCRYPT = {'n': 2 ** 14, 'r': 8, 'p': 5}
+            dh.edit_store(lambda st: (st.update(noLoginHere=True), ds.set_hash(st, st['users']['max'], PW)))
+            ds._PASSWORD_VALID_CACHE.clear()
+            with mock.patch.object(ds.hashlib, 'scrypt', wraps=orig_scrypt) as spy:
+                # Default local mode: first call validates via scrypt once; repeats skip scrypt and stay under 1 ms.
+                self.assertTrue(ds.term_policy_state()['enabled'])
+                self.assertEqual(spy.call_count, 1)
+                t0 = time.perf_counter()
+                for _ in range(10):
+                    self.assertTrue(ds.term_policy_state()['enabled'])
+                    self.assertIsNotNone(ds.term_check_grant('', peer_ip='127.0.0.1', host=H, server_port=PORT, origin=U))
+                per_call_ms = (time.perf_counter() - t0) * 1000 / 20
+                self.assertEqual(spy.call_count, 1)
+                self.assertLess(per_call_ms, 1.0)
+
+                # Changing hash, salt, or scrypt params invalidates the cache key and re-runs scrypt.
+                base = dict(dh.store()['users']['max'])
+                changed_hash = {**base, 'hash': '00' * 32}
+                self.assertTrue(ds.user_has_password(changed_hash))
+                self.assertEqual(spy.call_count, 2)
+                changed_salt = {**base, 'salt': '11' * 16}
+                self.assertTrue(ds.user_has_password(changed_salt))
+                self.assertEqual(spy.call_count, 3)
+                changed_params = {**base, 'n': 2 ** 4, 'r': 8, 'p': 1}
+                self.assertTrue(ds.user_has_password(changed_params))
+                self.assertEqual(spy.call_count, 4)
+
+                # Enrolled admin-mfa mode also reuses the cached validation across repeated term_check_grant() calls.
+                secret, jar, _ = enable_mfa('max')
+                self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
+                code, t1 = next_totp('max', secret)
+                res = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=jar.header(), code=code, now=t1)
+                term_jar = dh.Jar({**jar, 'pp_term': res['token']})
+                spy.reset_mock()
+                for _ in range(5):
+                    self.assertTrue(ds.term_policy_state()['enabled'])
+                    self.assertIsNotNone(ds.term_check_grant(term_jar.header(), host=REMOTE_HOST,
+                                                              origin=REMOTE_ORIGIN, require_origin=True, now=t1 + 1))
+                self.assertEqual(spy.call_count, 0)
+        finally:
+            ds.SCRYPT = orig_params
+
 
 if __name__ == '__main__':
     unittest.main()

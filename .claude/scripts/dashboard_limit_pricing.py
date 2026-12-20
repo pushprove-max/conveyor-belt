@@ -135,8 +135,9 @@ LONG_AT.update({m + UNKNOWN_TIER: n for m, n in list(LONG_AT.items()) if ":" not
 OVERRIDDEN = set()  # the models use_prices() priced from the pack's overrides
 # Another model ID that means a model, and that model (use_prices, canon): the built-in ones, then the pack's
 # aliases. gpt-daybreak-blue-latest has no price of its own: OpenAI's model page names it a deprecated alias whose
-# snapshot is gpt-5.6-sol.
-ALIASES = {"gpt-daybreak-blue-latest": "gpt-5.6-sol"}
+# snapshot is gpt-5.6-sol. gemini-4-helium maps to agy's gemini-helium row.
+ALIASES = {"gpt-daybreak-blue-latest": "gpt-5.6-sol",
+           "gemini-4-helium": "gemini-helium"}
 PRICE_KEYS = ("input", "output", "cacheRead")
 
 

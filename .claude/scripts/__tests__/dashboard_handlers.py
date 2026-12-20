@@ -285,6 +285,7 @@ def restart():
     ds.TERM_TICKETS.clear()
     ds.TERM_MFA_FAILS.clear()
     ds.TERM_POLICY_CACHE[:] = [None, None]
+    ds._PASSWORD_VALID_CACHE.clear()
     ds._TERM_HOST_SOCK_CACHE.clear()
     ds._TERM_HOST_PROBE_BACKOFF.clear()
 

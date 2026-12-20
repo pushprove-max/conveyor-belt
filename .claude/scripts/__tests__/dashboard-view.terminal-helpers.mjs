@@ -43,6 +43,9 @@ export function makeFakeTermAdapter(adapters) {
         textarea,
         el: null,
         mountOpts: null,
+        inputMode: '',
+        setInputModeCalls: [],
+        blurCalls: 0,
         themeCalls: [],
         fontSizeCalls: [],
         remeasureFontCalls: 0,
@@ -63,7 +66,19 @@ export function makeFakeTermAdapter(adapters) {
         async mount(el, opts) {
           rec.el = el;
           rec.mountOpts = opts || null;
+          if (opts && typeof opts.inputMode === 'string') rec.inputMode = opts.inputMode;
           return { ...rec.dims };
+        },
+        setInputMode(mode) {
+          const next = mode === 'none' || mode === 'text' ? mode : '';
+          rec.setInputModeCalls.push(next);
+          if (rec.inputMode === next) return false;
+          rec.inputMode = next;
+          return true;
+        },
+        blur() {
+          rec.blurCalls += 1;
+          return true;
         },
         setTheme(theme) {
           rec.themeCalls.push(theme);

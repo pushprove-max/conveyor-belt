@@ -103,8 +103,9 @@ wrrun() { # <parent> <parent json> <records>
   # The card its findings are filed from: the parent's newest card, else whole-<parent>.
   card=$(jq -rn --argjson n "$p" '[inputs | objects | select(.issue == $n and (.card | type) == "string")] | last | .card // empty' < <(printf '%s\n' "$3") 2>/dev/null) || card=''
   card=${card:-whole-$p}
+  wt=$d/whole; tadrop "$wt"
   rm -rf "$d" && mkdir -p "$d" || { echo "conveyor: #$p stays open: the folder of its whole-feature review, $d, could not be made" >&2; return 1; }
-  wt=$d/whole; [ ! -f "$MOCKUPS/$p.html" ] || mk=$wt/$WRMOCK
+  [ ! -f "$MOCKUPS/$p.html" ] || mk=$wt/$WRMOCK
   t=$(wrbrief "$p" "$(jq -r '.body // ""' <<<"$2")" "$ps" "$mk" "$fs") || { rm -rf "$d"; echo "conveyor: #$p stays open: the brief of its whole-feature review could not be built" >&2; return 1; }
   # The main tree as it is, in a worktree of its own, as the fast lane's preview reads it (lanereview(), lib/lane.sh).
   if ! out=$(git worktree add -q --detach "$wt" "refs/heads/$BRANCH" 2>&1); then
@@ -122,7 +123,7 @@ wrrun() { # <parent> <parent json> <records>
     if [ ${#x[@]} = 0 ]; then out=$(jq -c --argjson n "$p" --arg t "$(clock)" --arg c "$card" '{issue: $n, time: $t, result: "none", card: $c} + .' <<<"$out")
     else out=$(jq -c --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg d "$d" --args '{issue: $n, time: $t, result: "unfiled", card: $c, dir: $d, findings: $ARGS.positional} + .' "${x[@]}" <<<"$out"); fi
   fi
-  [ ! -d "$wt" ] || git worktree remove --force "$wt" 2>/dev/null; [ "$(jq -r .result <<<"$out")" = unfiled ] || rm -rf "$d"
+  tadrop "$wt"; [ "$(jq -r .result <<<"$out")" = unfiled ] || rm -rf "$d"
   [[ $out != *$'\n'* ]] && jq -Re "$WRLINE" <<<"$out" > /dev/null 2>&1 || { rm -rf "$d"; echo "conveyor: #$p stays open: the line of its whole-feature review could not be built; the next turn runs it again" >&2; return 1; }
   printf '%s\n' "$out"
 }
