@@ -176,8 +176,9 @@ local and remote sessions, the rail header shows each label separated by a comma
   not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
-- On touch screens, press and hold on the terminal to start a text selection, drag to extend it, and tap **Copy** in the
-  touch bar to copy it.
+- On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
+  reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on the
+  terminal to start a text selection, drag to extend it, and tap **Copy** in the touch bar to copy it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.

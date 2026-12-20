@@ -103,6 +103,8 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         register(provider) { this.registered = provider; },
       };
       this.buffer = { active: { viewportY: 0 } };
+      this.modes = { mouseTrackingMode: 'none' };
+      this.scrollLinesCalls = [];
       this.listenerCounts = new Map();
       this._core = {
         coreService: {
@@ -179,6 +181,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     getSelection() { return this.selectedText; }
     clearSelection() { this.clearSelectionCalls += 1; this.selectedText = ''; this.selections = []; }
     select(col, row, length) { this.selections.push({ col, row, length }); }
+    scrollLines(n) { this.scrollLinesCalls.push(n); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
       if (this.writeReply !== null) this.emitData(this.writeReply);
@@ -507,11 +510,12 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
     assert.deepEqual(plain(term.selections.at(-1)), { col: 0, row: 7, length: 3 });
     touchEvent('touchend', 10, 52);
 
-    // Moving before long-press fires cancels the timer so normal touch scroll proceeds.
+    // Moving before long-press fires cancels the timer and takes over as terminal touch scroll.
     touchEvent('touchstart', 26, 52);
     const scrollMove = touchEvent('touchmove', 26, 80);
-    assert.equal(scrollMove.defaultPrevented, false);
+    assert.equal(scrollMove.defaultPrevented, true);
     assert.equal(env.timers.size, 0);
+    assert.deepEqual(term.scrollLinesCalls, [-1]);
 
     // Pending timer and all DOM listeners are cleared on dispose().
     touchEvent('touchstart', 26, 52);
@@ -524,6 +528,104 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
     assert.equal(term.dataSubDisposed, true);
     assert.equal(term.titleSubDisposed, true);
     assert.ok(term.csiHandlers.every((h) => h.disposed), 'all CSI handlers must dispose');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3856): one-finger drag on a tmux session with mouse tracking sent no SGR wheel
+// sequences, shifted rows by viewportY, or exceeded 10 steps per touchmove event.
+test('touch drag with mouse tracking sends SGR wheel sequences with 1-based screen coordinates and caps steps at 10', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    term.modes.mouseTrackingMode = 'vt200';
+    term.buffer.active.viewportY = 5;
+
+    const touchEvent = (type, x, y, id = 1) => {
+      const ev = new env.window.Event(type, { cancelable: true });
+      ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
+      term.element.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Rect is left=10, top=20, cell=8x16 -> x=26 is col 2 (1-based 3).
+    // Drag down 3 cell heights (52 -> 100): screenRow=(100-20)/16=5 (1-based 6, not shifted by viewportY=5).
+    touchEvent('touchstart', 26, 52);
+    const down = touchEvent('touchmove', 26, 100);
+    assert.equal(down.defaultPrevented, true);
+    assert.equal(env.timers.size, 0);
+    assert.deepEqual(inputs, [`${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`]);
+
+    // Drag up 3 cell heights (100 -> 52): screenRow=2 (1-based 3).
+    const up = touchEvent('touchmove', 26, 52);
+    assert.equal(up.defaultPrevented, true);
+    assert.deepEqual(inputs, [
+      `${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`,
+      `${ESC}[<65;3;3M`, `${ESC}[<65;3;3M`, `${ESC}[<65;3;3M`,
+    ]);
+    assert.deepEqual(term.scrollLinesCalls, []);
+
+    // A 15-cell jump in one touchmove caps at 10 wheel sequences; the next 1-cell move sends 1.
+    inputs.length = 0;
+    touchEvent('touchmove', 26, 52 + 15 * 16);
+    assert.equal(inputs.length, 10);
+    touchEvent('touchmove', 26, 52 + 16 * 16);
+    assert.equal(inputs.length, 11);
+    touchEvent('touchend', 26, 52 + 16 * 16);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3856): with mouse tracking off, one-finger drag did not call scrollLines,
+// or long-press selection started scrolling or emitting session input.
+test('touch drag with mouse tracking off calls scrollLines and long press still selects without scrolling or sending input', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    term.modes.mouseTrackingMode = 'none';
+
+    const touchEvent = (type, x, y, id = 1) => {
+      const ev = new env.window.Event(type, { cancelable: true });
+      ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
+      term.element.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Drag down 3 cell heights (scroll up, older lines) -> scrollLines(-1) x3.
+    touchEvent('touchstart', 26, 52);
+    const down = touchEvent('touchmove', 26, 100);
+    assert.equal(down.defaultPrevented, true);
+    assert.deepEqual(term.scrollLinesCalls, [-1, -1, -1]);
+    assert.deepEqual(inputs, []);
+
+    // Drag up 3 cell heights (scroll down, newer lines) -> scrollLines(1) x3.
+    touchEvent('touchmove', 26, 52);
+    assert.deepEqual(term.scrollLinesCalls, [-1, -1, -1, 1, 1, 1]);
+    assert.deepEqual(inputs, []);
+    touchEvent('touchend', 26, 52);
+
+    // Long press still selects cells and neither scrolls nor sends session input.
+    term.scrollLinesCalls.length = 0;
+    touchEvent('touchstart', 26, 52);
+    env.fireTimers();
+    const selMove = touchEvent('touchmove', 26, 100);
+    assert.equal(selMove.defaultPrevented, true);
+    assert.ok(term.selections.length >= 2);
+    assert.deepEqual(term.scrollLinesCalls, []);
+    assert.deepEqual(inputs, []);
+    touchEvent('touchend', 26, 100);
+    adapter.dispose();
   } finally {
     env.cleanup();
   }

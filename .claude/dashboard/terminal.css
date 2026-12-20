@@ -712,7 +712,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   color: var(--term-text);
   font: 13px/1.45 var(--mono);
 }
-.gcanvas > .xterm { width: 100%; height: 100%; }
+.gcanvas > .xterm { width: 100%; height: 100%; touch-action: none; }
 .gcanvas > .xterm .xterm-viewport { background-color: var(--term-bg); }
 
 /* Floating live Find bar */

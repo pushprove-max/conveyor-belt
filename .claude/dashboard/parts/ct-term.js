@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // xterm.js terminal adapter for the standalone /terminal page (#3754).
 // Isolates vendored @xterm/xterm setup, safe single-click http(s) links with drag-select suppression,
-// Shift+Enter (legacy/modifyOtherKeys/Kitty) handling, long-press touch selection, title forwarding,
+// Shift+Enter (legacy/modifyOtherKeys/Kitty) handling, long-press touch selection, one-finger touch scrolling, title forwarding,
 // bounded write-only OSC 52 copy (wrapped base64 + clipboard clear), hidden-tab write draining without stall,
 // 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
 // DASH_FOCUS focusing, and user-input vs terminal-reply separation behind one testable seam.
@@ -24,6 +24,7 @@
   const DRAG_THRESHOLD_PX = 4;
   const TOUCH_HOLD_MS = 350;
   const TOUCH_MOVE_CANCEL_PX = 8;
+  const TOUCH_SCROLL_MAX_STEPS = 10;
   const MAX_KITTY_STACK = 16;
   const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
   const TERM_OSC52 = window.CT_TERM_OSC52;
@@ -356,7 +357,7 @@
     }
   }
 
-  function touchCellAt(state, touch) {
+  function readTouchMetrics(state) {
     const term = state.term;
     const root = (term && term.element) || state.container;
     if (!root || typeof root.querySelector !== 'function') return null;
@@ -367,11 +368,47 @@
       ? { width: rect.width / state.cols, height: rect.height / state.rows }
       : null);
     if (!cell || cell.width <= 0 || cell.height <= 0) return null;
+    return { rect, cell };
+  }
+
+  function touchCellFromMetrics(state, metrics, touch) {
+    const { rect, cell } = metrics;
     const col = clampInt((touch.clientX - rect.left) / cell.width, 0, Math.max(0, state.cols - 1), 0);
     const screenRow = clampInt((touch.clientY - rect.top) / cell.height, 0, Math.max(0, state.rows - 1), 0);
-    const viewportY = (term.buffer && term.buffer.active && typeof term.buffer.active.viewportY === 'number')
+    const term = state.term;
+    const viewportY = (term && term.buffer && term.buffer.active && typeof term.buffer.active.viewportY === 'number')
       ? term.buffer.active.viewportY : 0;
-    return { col, row: viewportY + screenRow };
+    return { col, row: viewportY + screenRow, screenRow };
+  }
+
+  function touchCellAt(state, touch) {
+    const metrics = readTouchMetrics(state);
+    if (!metrics) return null;
+    return touchCellFromMetrics(state, metrics, touch);
+  }
+
+  function scrollByTouch(state, touch) {
+    const term = state.term;
+    if (!term) return;
+    const metrics = readTouchMetrics(state);
+    if (!metrics) return;
+    const dy = touch.clientY - state.touch.lastScrollY;
+    const stepH = metrics.cell.height;
+    const rawSteps = Math.trunc(dy / stepH);
+    if (rawSteps === 0) return;
+    state.touch.lastScrollY += rawSteps * stepH;
+    const steps = Math.min(TOUCH_SCROLL_MAX_STEPS, Math.abs(rawSteps));
+    const scrollUp = rawSteps > 0;
+    const mouseTracking = Boolean(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none');
+    if (mouseTracking) {
+      const cell = touchCellFromMetrics(state, metrics, touch);
+      const button = scrollUp ? 64 : 65;
+      const seq = `${ESC}[<${button};${cell.col + 1};${cell.screenRow + 1}M`;
+      for (let i = 0; i < steps; i += 1) notifySet(state.inputListeners, seq);
+    } else if (typeof term.scrollLines === 'function') {
+      const delta = scrollUp ? -1 : 1;
+      for (let i = 0; i < steps; i += 1) term.scrollLines(delta);
+    }
   }
 
   function selectCellRange(term, cols, start, cur) {
@@ -390,14 +427,18 @@
     return null;
   }
 
+  function resetTouchState(state) {
+    clearTouchTimer(state);
+    state.touch.id = null;
+    state.touch.active = false;
+    state.touch.scrolling = false;
+    state.touch.lastScrollY = 0;
+    state.touch.startCell = null;
+  }
+
   function installTouchSelection(state, term, el) {
     const target = (term && term.element) || el;
-    const endTouch = () => {
-      clearTouchTimer(state);
-      state.touch.id = null;
-      state.touch.active = false;
-      state.touch.startCell = null;
-    };
+    const endTouch = () => resetTouchState(state);
     const onStart = (ev) => {
       endTouch();
       if (!ev || !ev.touches || ev.touches.length !== 1) return;
@@ -407,6 +448,7 @@
       state.touch.id = t.identifier;
       state.touch.startX = startX;
       state.touch.startY = startY;
+      state.touch.lastScrollY = startY;
       state.touch.timer = state.win.setTimeout(() => {
         state.touch.timer = null;
         if (state.disposed || state.touch.id !== t.identifier) return;
@@ -421,15 +463,19 @@
       if (state.touch.id === null || !ev) return;
       const t = findTouchById(ev.touches, state.touch.id);
       if (!t) { endTouch(); return; }
-      if (!state.touch.active) {
-        if (Math.hypot(t.clientX - state.touch.startX, t.clientY - state.touch.startY) > TOUCH_MOVE_CANCEL_PX) {
-          endTouch();
-        }
+      if (state.touch.active) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        const cur = touchCellAt(state, t);
+        if (cur && state.touch.startCell) selectCellRange(state.term, state.cols, state.touch.startCell, cur);
         return;
       }
+      if (!state.touch.scrolling) {
+        if (Math.hypot(t.clientX - state.touch.startX, t.clientY - state.touch.startY) <= TOUCH_MOVE_CANCEL_PX) return;
+        clearTouchTimer(state);
+        state.touch.scrolling = true;
+      }
       if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      const cur = touchCellAt(state, t);
-      if (cur && state.touch.startCell) selectCellRange(state.term, state.cols, state.touch.startCell, cur);
+      scrollByTouch(state, t);
     };
     trackDomListener(state, target, 'touchstart', onStart, { passive: true });
     trackDomListener(state, target, 'touchmove', onMove, { passive: false });
@@ -506,7 +552,7 @@
   }
 
   function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon, progressAddon, programStatusAddon) {
-    clearTouchTimer(state);
+    resetTouchState(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
         item.target.removeEventListener(item.type, item.fn, item.opts);
@@ -539,9 +585,6 @@
     state.kittyStack.length = 0;
     state.modifyOtherKeys = 0;
     state.pendingUserInput = false;
-    state.touch.id = null;
-    state.touch.active = false;
-    state.touch.startCell = null;
   }
 
   function loadAddon(term, addon) {
@@ -875,7 +918,7 @@
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,
-      touch: { timer: null, id: null, active: false, startX: 0, startY: 0, startCell: null },
+      touch: { timer: null, id: null, active: false, scrolling: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
       osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(),
