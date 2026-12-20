@@ -140,11 +140,23 @@ leanwritef() { # <file> <command> [args]
   mkdir -p "${f%/*}" && t=$(mktemp "$f.XXXXXX") || return 1
   { [ ! -e "$f" ] || cp -p "$f" "$t"; } && "$@" > "$t" && mv "$t" "$f" || { rm -f "$t"; return 1; }
 }
+# Whether the Claude Code CLI is on PATH.
+claudepresent() { command -v claude >/dev/null 2>&1; }
+# Whether Claude Code settings are relevant on this machine (CLI installed or config folder already present).
+claudecfg() { claudepresent || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ]; }
+# Whether the Conveyor Claude Code plugin is active in this process or installed in Claude Code's plugin registry.
+conveyorplugin() {
+  [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && return 0
+  type -P jq >/dev/null || return 1
+  jq -e --arg n "$AUNAME@" '.plugins | objects | to_entries | any((.key | startswith($n)) and (.value | type == "array" and length > 0))' \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" >/dev/null 2>&1
+}
 # The Claude keys of LEANKEYS that are absent from the settings file (a missing file reads as {}) and not in <added>
 # (the keys the record names as written in that file), written; each one written is added to the caller's array w. A
-# file that is not a JSON object is left as it is.
+# file that is not a JSON object is left as it is. Skipped cleanly when Claude Code and its config folder are absent.
 leanclaude() { # <added keys of the file, JSON>
   local f k
+  claudecfg || return 0
   f=$(leanclaudef) || return 1
   if [ -e "$f" ] && ! leanjson "$f"; then echo "Claude settings not changed: $f is not valid JSON"; return 0; fi
   # A key is absent when its parent is absent, or an object without it; a parent of another type is the user's.
@@ -228,16 +240,24 @@ leandoctor() {
   ! jq -e '.v == 2' "$(leanrec)" >/dev/null 2>&1 || o="not read, the record $(leanrec) names a file that is now a link"
   m=$o
   [ ! -e "$(leanprof)" ] || jq -e "$LEANPROFOK" "$(leanprof)" >/dev/null 2>&1 || m="not read, the record $(leanprof) is not in the shape that this engine writes"
-  if ! f=$(leanclaudef 2>/dev/null); then f="Claude settings: $m"
-  elif [ -e "$f" ] && ! leanjson "$f"; then f="not read, $f is not valid JSON"
-  else f=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --argjson a "$(leanclaudekeys "$f")" --argjson l "$LEANKEYS" '. as $s | [$l[] | . as $k
-      | (try ($s | getpath($k.path)) catch null) as $v | "\($k.key) \(if $v == null then "missing" elif $v == $k.value and ($k.key | IN($a[])) then "set" else "set by the user" end)"] | join(", ")'); fi
   if ! leanserenaf >/dev/null 2>&1; then s=$o
   elif [ -f "$(leanserenaf)" ]; then
     if ! grep -Eq '^web_dashboard:' "$(leanserenaf)"; then s='web_dashboard missing'
     elif grep -Eq "$(leandash false)" "$(leanserenaf)" && jq -e --arg k "$LEANSERENA" 'index($k) != null' <<<"$k" >/dev/null; then s='web_dashboard set'
     else s='web_dashboard set by the user'; fi
   fi
+  if ! claudecfg; then
+    if [ -e "$(leanrec)" ]; then
+      echo "note: lean settings (setup --lean-settings): answer $a; skipped (Claude Code is not installed); Serena config: $s"
+    else
+      echo "note: lean settings (setup --lean-settings): skipped (Claude Code is not installed); Serena config: $s"
+    fi
+    return 0
+  fi
+  if ! f=$(leanclaudef 2>/dev/null); then f="Claude settings: $m"
+  elif [ -e "$f" ] && ! leanjson "$f"; then f="not read, $f is not valid JSON"
+  else f=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --argjson a "$(leanclaudekeys "$f")" --argjson l "$LEANKEYS" '. as $s | [$l[] | . as $k
+      | (try ($s | getpath($k.path)) catch null) as $v | "\($k.key) \(if $v == null then "missing" elif $v == $k.value and ($k.key | IN($a[])) then "set" else "set by the user" end)"] | join(", ")'); fi
   echo "note: lean settings (setup --lean-settings): answer $a; $f; Serena config: $s"
 }
 
@@ -257,6 +277,10 @@ autoupdate() { leanlocked auwrite "${1-}"; }
 aucatchup() { [ -e "$(aurec)" ] || autoupdate --quiet; }
 auwrite() { # [--quiet]
   local q=${1-} l="Auto-update for the $AUNAME marketplace:" m f s r t
+  if ! claudepresent; then
+    [ -n "$q" ] || echo "$l skipped: Claude Code is not installed"
+    return 0
+  fi
   m=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json
   # The source object of the entry, "none" with no entry (or no file), "bad" for any shape not read here.
   s=$(jq -sc --arg n "$AUNAME" 'if length != 1 or (.[0] | type) != "object" then "bad" else .[0]
@@ -289,7 +313,16 @@ auwrite() { # [--quiet]
 }
 # doctor's line: autoUpdate in the file the record names (else the one autoupdate would write), on only when true.
 audoctor() {
-  local f v l="note: auto-update for the $AUNAME marketplace (extraKnownMarketplaces.$AUNAME.autoUpdate):"
+  local f v m l="note: auto-update for the $AUNAME marketplace (extraKnownMarketplaces.$AUNAME.autoUpdate):"
+  if ! claudepresent; then
+    echo "$l skipped (Claude Code is not installed)"
+    return 0
+  fi
+  m=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json
+  if [ ! -e "$(aurec)" ] && ! jq -e --arg n "$AUNAME" 'objects | has($n)' "$m" >/dev/null 2>&1; then
+    echo "$l skipped (the $AUNAME plugin marketplace is not installed)"
+    return 0
+  fi
   f=$(jq -r '.file | strings' "$(aurec)" 2>/dev/null) && [ -n "$f" ] || f=$(p_realpath "$(leanclaudeenv)" 2>/dev/null) \
     || { echo "$l not read: the path $(leanclaudeenv) could not be followed"; return 0; }
   if [ ! -e "$f" ]; then echo "$l off, not set: $f is not there"; return 0; fi

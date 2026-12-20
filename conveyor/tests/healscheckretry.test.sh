@@ -264,3 +264,29 @@ t_healscheckclis() {
       || fail "the $out step changed the copy of main, or tried no write: $(cat "$STUB/write-$out" 2>&1)"
   done
 }
+
+# Bug caught: healscheckrun() called claudedyn() unconditionally even when both readers used non-Claude CLIs, and did
+# not short-circuit cleanly without invoking/retrying claude when a reader used claude while claude was absent.
+t_healscheckclaudeabsent() {
+  local noclaude
+  hcr_setup; hcr_clis
+  noclaude=$(. "$SRC/tests/helpers/doctor.sh" && without claude) || fail "without claude failed"
+  # 1. Both readers on non-Claude CLIs run cleanly without claude on PATH or calling claudedyn.
+  loop control heals check.first gpt-6.1-sol >/dev/null || fail "control heals check.first failed"
+  loop control heals check.second opencode:prov/mod-1 >/dev/null || fail "control heals check.second failed"
+  : > "$STUB/claudedyn-called"
+  rm -f "$STUB/claudedyn-called"
+  PATH=$noclaude hcr_check 'claudedyn() { echo called >> "$STUB/claudedyn-called"; }'
+  [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json")" = 'done' ] && [ ! -e "$STUB/claudedyn-called" ] \
+    || fail "non-Claude heals check called claudedyn or failed (rc=$RC): $(cat "$ST/healscheck.json")"
+  # 2. Default Claude readers with claude absent fail cleanly without invoking claude, retrying, or marking entries.
+  cp "$ST/selfheals.jsonl" "$T/$CASE/sh-before.jsonl"
+  loop control heals check.first default >/dev/null && loop control heals check.second default >/dev/null || fail "default reset failed"
+  PATH=$noclaude hcr_check 'claudedyn() { echo called >> "$STUB/claudedyn-called"; }'
+  [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json")" = failed ] \
+    && [[ $(jq -r .reason "$ST/healscheck.json") == *'skipped: Claude Code is not installed'* ]] \
+    && [ ! -e "$STUB/claudedyn-called" ] && [ ! -e "$STUB/tries-h-1" ] \
+    && [ "$(jq -r '.failedAt // "none"' "$ST/healscheck.json")" = none ] \
+    && cmp -s "$T/$CASE/sh-before.jsonl" "$ST/selfheals.jsonl" \
+    || fail "heals check with absent claude did not skip cleanly: $(cat "$ST/healscheck.json")"
+}

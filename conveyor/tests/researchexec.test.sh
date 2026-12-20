@@ -192,3 +192,41 @@ t_researchexecrefuse() {
   [[ $out == *"does not exist"* && $out == *"conveyor.sh lane research create"* ]] \
     || fail "missing worktree refusal missing create command: $out"
 }
+
+# Bug caught: lane research create created a worktree, .claude/settings.local.json, and host lanenote even when
+# claude was absent, and exec --cli claude touched worktree modes/settings before refusing a missing claude binary.
+t_researchclaudeabsent() {
+  local pin=6234567890123456789012345678901234567890 engine w noclaude out
+  setup '[]'
+  noclaude=$(. "$SRC/tests/helpers/doctor.sh" && without claude) || fail "without claude failed"
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  w=$R-research
+  mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  echo '{"records":[]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
+  # 1. create with claude absent skips cleanly with zero side effects.
+  out=$(PATH=$noclaude loop lane research create 2>&1) || fail "create without claude failed: $out"
+  grep -qxF 'conveyor: research lane (claude) skipped: Claude Code is not installed' <<<"$out" \
+    && [ ! -e "$w" ] && [ ! -e "$ST/lanes/research" ] \
+    || fail "create without claude created worktree/state or wrong output: $out"
+  # 2. exec with existing worktree and claude absent refuses before writing .claude/settings.local.json.
+  git -C "$R" worktree add -q --detach "$w" HEAD || fail "worktree add failed"
+  out=$(cd "$w" && PATH=$noclaude loop lane research exec --cli claude 2>&1) && fail "exec without claude succeeded: $out"
+  [[ $out == *'research lane (claude) cannot launch: Claude Code is not installed'* ]] \
+    && [ ! -e "$w/.claude/settings.local.json" ] \
+    || fail "exec without claude wrote settings or wrong error: $out"
+  # 3. Standalone Claude research lane works with claude present and no plugin installed/active.
+  researchexec_stubs
+  git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
+  local -x CLAUDE_CONFIG_DIR="$T/$CASE/no-plugin-claude"
+  mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
+  echo '{"version":2,"plugins":{}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+  ( unset CLAUDE_PLUGIN_ROOT; loop lane research create ) > "$STUB/rc-create.out" 2>&1 \
+    || fail "standalone claude create failed: $(cat "$STUB/rc-create.out")"
+  (cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude) > "$STUB/rc-exec.out" 2>&1 \
+    || fail "standalone claude exec failed: $(cat "$STUB/rc-exec.out")"
+  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$STUB/exec-claude.json" >/dev/null \
+    || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
+}

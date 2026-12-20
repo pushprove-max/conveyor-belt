@@ -73,11 +73,13 @@ install() { # <commit> [<repository>]
     # marketplace is then written the same way, when never set (autoupdate(), lib/lean.sh).
     case $rc in
       0) echo "conveyor: $c is installed in $d, read-only"
-        if [ -f "$d/conveyor/lib/lean.sh" ]; then
-          ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
-            . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; } ) || :
-        else
-          { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :
+        if command -v claude >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -f "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ]; then
+          if [ -f "$d/conveyor/lib/lean.sh" ]; then
+            ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
+              . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; } ) || :
+          else
+            { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :
+          fi
         fi; return 0 ;;
       2) echo "conveyor: commit $c was checked out and verified in a $d.part.* folder, and could not be made read-only and moved to $d" >&2; return 1 ;;
       3) ;;

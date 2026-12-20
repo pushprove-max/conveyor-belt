@@ -112,6 +112,7 @@ boardonlyhold() {
 setup() { # as SETUP_USAGE
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
+  declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
   # question.
   [ "$#:${1-}" != 2:--lean-settings ] || alone=1
@@ -177,8 +178,8 @@ setup() { # as SETUP_USAGE
   # The two lanes are asked on every run, before anything is changed: there is no saved answer.
   [ -n "$fl" ] || need+=("--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>")
   [ -n "$rl" ] || need+=("--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>")
-  # Asked only while the plugin is missing: once it is installed, setup does not ask, and a given answer changes nothing.
-  [ -n "$mts" ] || mpsinstalled || need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>")
+  # Asked only while Claude Code and the Conveyor plugin are present and Matt Pocock's skills are missing.
+  [ -n "$mts" ] || ! claudepresent || ! conveyorplugin || mpsinstalled || need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>")
   # So are the two roles' routes, while a CLI with none set has a second route (skipped in --board-only mode).
   [ -n "$bo" ] || routeask || return
   # The dependency folders, while the pack neither links nor installs them.
@@ -307,9 +308,9 @@ setup() { # as SETUP_USAGE
     echo "conveyor: the project follows the plugin's releases"
   fi
   # Auto-update on for Conveyor's marketplace, with no question (autoupdate(), lib/lean.sh): one line says what it did,
-  # and a failure does not stop setup. Before the install or take below, whose own step then finds it written and
-  # prints no second line.
-  { declare -F autoupdate >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && autoupdate || :
+  # and a failure does not stop setup. Skipped when Claude Code is absent. Before the install or take below, whose own
+  # step then finds it written and prints no second line.
+  autoupdate || :
   if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
   else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
@@ -375,9 +376,13 @@ setup() { # as SETUP_USAGE
   [ -n "$bo" ] || progresswire "$p" "$tpg" || return 1
   # A failed install is not a failed setup: doctor names the plugin missing, with its install command, until it is there.
   if [ -z "$bo" ] && [ "$mts" = yes ] && ! mpsinstalled; then
-    { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
-      || echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2
-  elif [ -z "$bo" ] && [ "$mts" = no ] && ! mpsinstalled; then
+    if ! claudepresent; then
+      echo "conveyor: the plugin $MPS was skipped: Claude Code is not installed"
+    else
+      { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
+        || echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2
+    fi
+  elif [ -z "$bo" ] && [ "$mts" = no ] && ! mpsinstalled && claudepresent && conveyorplugin; then
     echo "conveyor: the plugin $MPS was not installed; /conveyor-belt:plan needs it (claude plugin install $MPS)"
   fi
   boardvenv_sync "$BOARD_REQ" force || return 1
@@ -1806,8 +1811,34 @@ askcheck() {
   done
   return $rc
 }
+# Emit clear doctor notes for optional Claude-backed features skipped when Claude Code is not installed.
+doctorclaude() {
+  local rl rcli rw hm1 hm2
+  claudepresent && return 0
+  packget lanes.research rl 2>/dev/null || rl=''
+  if [ -n "$rl" ]; then
+    rw=$(python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.snapshot.facts import research_worktree
+print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
+' "$HERE" "$HOST" "$MAIN" "${HOME:-}" 2>/dev/null) || rw=''
+    if [ -n "$rw" ]; then
+      rcli=$(jq -r '.cli // "claude"' <<<"$rl" 2>/dev/null) || rcli=''
+      [ "$rcli" != claude ] || echo "note: research lane (claude): skipped (Claude Code is not installed)"
+    fi
+  fi
+  if [ -r "$HERE/lib/healscheck.sh" ]; then
+    hm1=$(. "$HERE/lib/healscheck.sh" && healsmodel check.first 2>/dev/null | jq -r '.agent // empty') || hm1=''
+    hm2=$(. "$HERE/lib/healscheck.sh" && healsmodel check.second 2>/dev/null | jq -r '.agent // empty') || hm2=''
+    if [ "$hm1" = claude ] || [ "$hm2" = claude ]; then
+      echo "note: Self-heals check (claude): skipped (Claude Code is not installed; set check.first and check.second with conveyor.sh control heals to use another CLI)"
+    fi
+  fi
+}
 doctor() {
   local bad=0 board_bad=0 build_bad=0 build_held='' build_nc='' bo_hold='' p e t c h f s v
+  declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   ok() { echo "ok: $1"; }
   no() { echo "missing: $1; fix: $2"; bad=1; board_bad=1; build_bad=1; }
   no_board() { echo "missing: $1; fix: $2"; bad=1; board_bad=1; }
@@ -1839,6 +1870,8 @@ doctor() {
   if ! command -v gh >/dev/null; then : # named by req_report
   elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
   if [ -n "$build_held" ]; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (Board-only hold; seats are not configured yet)"
+  elif ! claudepresent; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: Claude Code is not installed)"
+  elif ! conveyorplugin; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: the $AUNAME plugin is not active or installed)"
   elif mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
   else no_build "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
   ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
@@ -1997,6 +2030,7 @@ doctor() {
     done < <(seatseffective "" cards)
     routes || { bad=1; build_bad=1; }
     askcheck || { bad=1; build_bad=1; }
+    doctorclaude
   fi
   # A pack that follows the plugin's main or its releases: the commit it is on here, how far behind main that is (or
   # the release it is and whether a newer one is published), and a newer commit that failed its check (take()); then

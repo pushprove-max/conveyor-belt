@@ -43,9 +43,11 @@ no AI CLI installed.
 - On macOS, Homebrew's coreutils, findutils, gnu-sed and grep. To install the Homebrew requirements by hand:
   `brew install bash jq coreutils findutils gnu-sed grep flock tmux`.
 - Matt Pocock's skills, the plugin `mattpocock-skills` of the official marketplace. `/conveyor-belt:plan` reads it.
-  When it is missing, setup offers to install it (`claude plugin install mattpocock-skills@claude-plugins-official`).
+  Setup asks to install it only when Claude Code and the `conveyor-belt` plugin are present and the skills are missing
+  (`claude plugin install mattpocock-skills@claude-plugins-official`).
   Not now skips the install, and setup still finishes. If the install fails, setup shows the command and continues.
-  `conveyor.sh doctor` names the plugin and its install command while the plugin is missing.
+  `conveyor.sh doctor` names the plugin and its install command when Claude Code and the `conveyor-belt` plugin are
+  present and the skills are missing; otherwise `doctor` reports the check as skipped.
 - ast-grep, a code search that matches syntax, not text. Setup installs it in the Board's virtualenv. While the plugin
   is on, a Claude Code session runs it as `ast-grep`. When the project tracks a file in a language that ast-grep
   reads, the session starts with a line that tells how to call it. Without ast-grep, the session gets no such
@@ -115,13 +117,15 @@ Conveyor installs a new version on this machine, it does the same. Setup shows o
 
 - `Auto-update for the conveyor-belt marketplace: on (written to <file>)`
 - `Auto-update for the conveyor-belt marketplace: already set by you`
+- `Auto-update for the conveyor-belt marketplace: skipped: Claude Code is not installed`
 - `Auto-update for the conveyor-belt marketplace: not written: no marketplace named conveyor-belt`. You added the
   marketplace with a different name, or from a local folder. To get a new release, run
   `/plugin marketplace update <name>`.
 
 The `/plugin` toggle cannot turn this setting off. To turn auto-update off, change
 `extraKnownMarketplaces.conveyor-belt.autoUpdate` to `false` in your settings file. If you remove the key, the next
-setup or new version writes it again. `conveyor.sh doctor` shows whether auto-update is on, and the file it read.
+setup or new version writes it again. `conveyor.sh doctor` shows whether auto-update is on and the file it read, or
+reports the check as skipped when Claude Code or the `conveyor-belt` marketplace is absent.
 
 The plugin does nothing in a project until `/conveyor-belt:setup` runs there. A project with no
 `.conveyor/project.json` keeps its Bash, Edit, Write and AskUserQuestion calls as they were. In a project whose
