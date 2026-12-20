@@ -453,6 +453,29 @@
     return raw || null;
   }
 
+  const LAST_SESSION_KEY = 'conveyor-terminal-last-session-1';
+
+  function readLastSession() {
+    try {
+      const raw = window.localStorage.getItem(LAST_SESSION_KEY);
+      return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLastSession(id) {
+    if (typeof id !== 'string' || !id.trim()) return;
+    try {
+      window.localStorage.setItem(LAST_SESSION_KEY, id.trim());
+    } catch { /* Private storage can be unavailable. */ }
+  }
+
+  function setActiveId(state, id) {
+    state.activeId = id;
+    if (id) writeLastSession(id);
+  }
+
   function parseOpenMessage(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.type !== 'conveyor-term-open') return null;
     const sp = new URLSearchParams();
@@ -951,5 +974,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, sessionScopeLabel, statusBarSessionLabel, railSectionTag, fillBannerDiscText, collectChromeEls, createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, readLastSession, writeLastSession, setActiveId, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, sessionScopeLabel, statusBarSessionLabel, railSectionTag, fillBannerDiscText, collectChromeEls, createTermChrome });
 })();

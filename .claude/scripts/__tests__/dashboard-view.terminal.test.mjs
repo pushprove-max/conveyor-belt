@@ -2216,6 +2216,157 @@ test('embedded pop-out preserves active session and focus escape notifies parent
   }
 });
 
+const LAST_SESSION_KEY = 'conveyor-terminal-last-session-1';
+function makeLastSessionFetch(getSessions, targets = [], onKill = null) {
+  return (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: getSessions(), targets });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-last' });
+    if (url === '/api/terms/kill' && method === 'POST' && onKill) return onKill(opts);
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+}
+
+// Bug it catches (#3859): reloading /terminal with no query forgot the last opened session and showed "No terminal open",
+// or switching tabs failed to update the stored id.
+test('last opened session reopens on reload without query and updates on tab switch', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const restored = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: makeLastSessionFetch(() => sessions),
+    setup: (w) => { w.localStorage.setItem(LAST_SESSION_KEY, 's-2'); },
+  });
+  try {
+    const { doc, calls, sockets, w } = restored;
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').classList.contains('active'));
+    assert.equal(doc.getElementById('term-empty').hidden, true);
+    assert.equal(calls.filter((c) => c.url === '/api/terms/ticket' && c.opts.method === 'POST').length, 1);
+    assert.equal(sockets.length, 1);
+
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    assert.equal(w.localStorage.getItem(LAST_SESSION_KEY), 's-1');
+  } finally {
+    restored.close();
+  }
+});
+
+// Bug it catches (#3859): a stored session id no longer listed by /api/terms tried to attach instead of showing "No terminal open".
+test('stored session missing from /api/terms shows No terminal open', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const stale = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: makeLastSessionFetch(() => sessions),
+    setup: (w) => { w.localStorage.setItem(LAST_SESSION_KEY, 's-gone'); },
+  });
+  try {
+    const { doc, calls, sockets } = stale;
+    assert.equal(doc.getElementById('term-empty').hidden, false);
+    assert.equal(doc.getElementById('empty-title').textContent, 'No terminal open');
+    assert.equal(calls.filter((c) => c.url === '/api/terms/ticket').length, 0);
+    assert.equal(sockets.length, 0);
+  } finally {
+    stale.close();
+  }
+});
+
+// Bug it catches (#3859): ?open= links reopened the stored last session instead of running the New terminal modal flow.
+test('?open= query skips stored session and opens New terminal modal', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api' }];
+  const withOpen = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman:api',
+    fetchHandler: makeLastSessionFetch(() => sessions, targets),
+    setup: (w) => { w.localStorage.setItem(LAST_SESSION_KEY, 's-2'); },
+  });
+  try {
+    const { doc, calls, sockets } = withOpen;
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-project').value, 'api');
+    assert.equal(calls.filter((c) => c.url === '/api/terms/ticket').length, 0);
+    assert.equal(sockets.length, 0);
+  } finally {
+    withOpen.close();
+  }
+});
+
+// Bug it catches (#3859, E1): ending the active session switched the UI to the surviving tab without updating localStorage.
+test('closing the active session saves the replacement session to localStorage', async () => {
+  let sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: makeLastSessionFetch(() => sessions, [], () => {
+      sessions = [sessions[0]];
+      return jsonResp({ ok: true });
+    }),
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    assert.equal(w.localStorage.getItem(LAST_SESSION_KEY), 's-2');
+
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(w.localStorage.getItem(LAST_SESSION_KEY), 's-1');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3859, E1): applyCapability dropping the active dead tab left localStorage pointing at the deleted session.
+test('applyCapability dropping the active dead tab saves the replacement session to localStorage', async () => {
+  let sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    fetchHandler: makeLastSessionFetch(() => sessions),
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    assert.equal(w.localStorage.getItem(LAST_SESSION_KEY), 's-2');
+
+    sessions = [sessions[0]];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(w.localStorage.getItem(LAST_SESSION_KEY), 's-1');
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#3757): /terminal?session=<id> ignored the popped-out session and opened the New modal instead.
 test('?session= activates the named session without opening the New modal', async () => {
   const sessions = [

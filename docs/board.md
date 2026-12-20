@@ -59,7 +59,7 @@ the Board's top strip, before **Live Floor**, and opens by default on a bare Boa
 `?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
 **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
-hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). You can also open it from **Menu → Terminal** at
+hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 

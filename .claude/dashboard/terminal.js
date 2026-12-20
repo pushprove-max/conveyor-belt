@@ -35,6 +35,7 @@
   }
 
   function createState() {
+    const pendingOpen = parseOpenParam(window.location.search);
     return {
       mode: 'off',
       enrolled: false,
@@ -68,8 +69,8 @@
       modalOpener: null,
       newKind: null,
       takeoverRepo: null,
-      pendingOpen: parseOpenParam(window.location.search),
-      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search),
+      pendingOpen,
+      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search) || (pendingOpen ? null : window.DASH_TERM_CHROME.readLastSession()),
       unloading: false,
       resizeObs: null,
     };
@@ -186,11 +187,11 @@
       const survivor = state.splitIds.find((id) => state.tabs.has(id)) || null;
       state.splitIds = null;
       if (state.activeId && !state.tabs.has(state.activeId)) {
-        state.activeId = survivor || state.tabs.keys().next().value || null;
+        window.DASH_TERM_CHROME.setActiveId(state, survivor || state.tabs.keys().next().value || null);
       }
       changed = true;
     } else if (state.activeId && !state.tabs.has(state.activeId)) {
-      state.activeId = state.tabs.keys().next().value || null;
+      window.DASH_TERM_CHROME.setActiveId(state, state.tabs.keys().next().value || null);
       changed = true;
     }
     if (changed) {
@@ -557,9 +558,9 @@
     if (state.splitIds && state.splitIds.includes(id)) {
       const other = state.splitIds.find((sid) => sid !== id) || null;
       state.splitIds = null;
-      if (state.activeId === id) state.activeId = other;
+      if (state.activeId === id) window.DASH_TERM_CHROME.setActiveId(state, other);
     } else if (state.activeId === id) {
-      state.activeId = state.tabs.keys().next().value || null;
+      window.DASH_TERM_CHROME.setActiveId(state, state.tabs.keys().next().value || null);
     }
     syncPaneVisibility();
     syncViewportLayout();
@@ -581,7 +582,7 @@
       termUi.closeHistory(false);
     }
     clearNotice();
-    state.activeId = id;
+    window.DASH_TERM_CHROME.setActiveId(state, id);
     syncPaneVisibility();
     renderChrome();
     const entry = state.tabs.get(id);
@@ -633,7 +634,7 @@
       }
     }
     const entry = ensurePaneEntry(session);
-    state.activeId = id;
+    window.DASH_TERM_CHROME.setActiveId(state, id);
     syncPaneVisibility();
     renderChrome();
     await mountAndConnectEntry(entry);
@@ -795,7 +796,7 @@
     const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
     if (!pair) return;
     state.splitIds = pair;
-    state.activeId = pair[0];
+    window.DASH_TERM_CHROME.setActiveId(state, pair[0]);
     const entries = pair.map((id) => ensurePaneEntry(state.sessions.find((s) => s.id === id)));
     syncPaneVisibility();
     syncViewportLayout();
