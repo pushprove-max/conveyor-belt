@@ -684,6 +684,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
           -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
         opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ;;
         antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
+        *) echo "unsupported CLI ${cli:-none} for test action" >&2; exit 1 ;;
       esac ) <<<"$prompt" 1>&"$tx" 2>> "$err" & tp=$!
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then

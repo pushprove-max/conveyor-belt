@@ -1517,7 +1517,7 @@ routes() {
       elif [ -z "$b" ] || jq -e 'has("keyFile") or has("keyEnv")' <<<"$p" >/dev/null; then c="; the service finds no key: $KEY_FROM"; rc=1
       else c=' (no key)'; fi
       echo "$r: $m (antigravity) $([ "$w" != fallback ] || echo "on its own login, then when its login fails ")through ${b:-the Gemini API}$c"
-    else
+    elif [ "$a" = codex ]; then
       name='' base='' env=''; IFS=$'\037' read -r name base env < <(codexproxy)
       if [ -n "${CODEXMODEL_V[$r:$m]:-}" ]; then # "<codexmodel's exit status>\037<what it printed>"
         v=${CODEXMODEL_V[$r:$m]}; m=${v#*$'\037'}; [ "${v%%$'\037'*}" = 0 ] || { echo "$r: $m"; rc=1; continue; }
@@ -1533,6 +1533,8 @@ routes() {
         elif [ -n "$c" ]; then echo "$r: $m (codex) on its own login$c"
         else echo "$r: $m (codex) direct"; fi
       fi
+    else
+      echo "$r: $m ($a): unsupported CLI"; rc=1; continue
     fi
     # A missing: line fails doctor, as every one does, a fallback's whose login works too.
     [[ ${c:-} != *$'\nmissing: '* ]] || rc=1
