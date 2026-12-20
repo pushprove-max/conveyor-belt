@@ -90,6 +90,15 @@ Add the plugin in Claude Code with `/plugin marketplace add pushprove-max/convey
 `/plugin install conveyor-belt@conveyor-belt`. This installs the newest release, not what is on `main`. To get a new
 release at once, run `/plugin marketplace update conveyor-belt`.
 
+To install from a terminal without Claude Code, run `sh install.sh` from this repository (optional `--repo <url>`
+and `--ref <tag|branch|sha>`). It downloads into a private temporary directory, runs `requires.sh` for core tools
+(noting macOS `flock` and GNU tools), installs a verified read-only engine checkout under
+`${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/<commit>`, updates the per-user default pointer, and installs
+the `conveyor` launcher to `~/.local/bin/conveyor`. If `~/.local/bin` is not on your `PATH`, it prints the `export`
+line to add. The plugin files (`.claude-plugin/`, `hooks/`, `commands/`) stay intact inside the installed tree, so
+Claude Code plugin activation stays optional. An existing pinned project and any running loop stay on their pinned
+commit until you move them.
+
 Setup turns on auto-update for the `conveyor-belt` marketplace, so Claude Code gets each new release. It writes
 `extraKnownMarketplaces.conveyor-belt.autoUpdate: true` in `~/.claude/settings.json` (or `settings.json` in
 `$CLAUDE_CONFIG_DIR`), with the marketplace's `source`. When that file is a link, setup writes the file that the link
