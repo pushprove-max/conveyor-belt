@@ -46,21 +46,22 @@ import '../../hooks/cells.js';
 let lib = null;
 export const jsdom = () => lib || (lib = createRequire(import.meta.url)('jsdom'));
 
-// The most a file may hold: the size a stored mockup may have, read from its one source, the line
-// `MOCKUP_MAX=$((<n> * <n> ...))` (or `MOCKUP_MAX=<n>`) of conveyor/commands/mockup.sh.
-export const MOCKUP_SH = fileURLToPath(new URL('../../conveyor/commands/mockup.sh', import.meta.url));
-// limitOf(text): the byte limit the shell text sets. Any other shape of the line, or no line, is refused with an
-// error that names the line.
+// The most a file may hold: the size a stored mockup may have, read from the shared JSON file
+// conveyor/lib/mockup-max.json (`{"bytes": <positive integer>}`).
+export const MOCKUP_MAX_JSON = fileURLToPath(new URL('../../conveyor/lib/mockup-max.json', import.meta.url));
+// limitOf(text): the positive safe integer byte limit from mockup-max.json text. Any missing/invalid shape throws.
 export function limitOf(text) {
-  const all = text.split('\n'), lines = all.filter((l) => l.startsWith('MOCKUP_MAX='));
-  if (!lines.length) throw new Error(`${MOCKUP_SH}: no line sets MOCKUP_MAX`);
-  if (lines.length > 1) {
-    const at = all.flatMap((l, i) => (l.startsWith('MOCKUP_MAX=') ? [i + 1] : []));
-    throw new Error(`${MOCKUP_SH}:${at.join(',')}: ${lines.length} lines set MOCKUP_MAX, not 1`);
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${MOCKUP_MAX_JSON}: invalid JSON: ${e.message}`);
   }
-  const m = /^MOCKUP_MAX=(?:\$\(\((\d+(?: \* \d+)*)\)\)|(\d+))$/.exec(lines[0]);
-  if (!m) throw new Error(`${MOCKUP_SH}:${all.indexOf(lines[0]) + 1}: a MOCKUP_MAX line of an unknown shape: ${lines[0]}`);
-  return (m[1] || m[2]).split(' * ').reduce((p, x) => p * Number(x), 1);
+  const keys = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data) : null;
+  if (!keys || keys.length !== 1 || keys[0] !== 'bytes' || !Number.isSafeInteger(data.bytes) || data.bytes <= 0) {
+    throw new Error(`${MOCKUP_MAX_JSON}: expected JSON object {"bytes": <positive integer>}`);
+  }
+  return data.bytes;
 }
 const LEFT_OUT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT']);
 
@@ -329,7 +330,7 @@ function served(file, data, opts, at, api = {}) {
 function readCapped(file) {
   const st = fs.statSync(file);
   if (!st.isFile()) throw new Error(`${file} is not a file`);
-  const max = limitOf(fs.readFileSync(MOCKUP_SH, 'utf8'));
+  const max = limitOf(fs.readFileSync(MOCKUP_MAX_JSON, 'utf8'));
   if (st.size > max) throw new Error(`${file} is over ${max} bytes`);
   return fs.readFileSync(file, 'utf8');
 }

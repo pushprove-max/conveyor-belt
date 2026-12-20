@@ -19,7 +19,6 @@ file over 100 KiB or since removed, unless the owner confirmed this plan has no 
 import glob
 import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -507,18 +506,16 @@ def _drop_yes(act, mark, after):
 def _mockup_max():
     from .step import Pause
 
-    path = os.path.join(common.CODE, "commands", "mockup.sh")
+    path = os.path.join(common.CODE, "lib", "mockup-max.json")
     try:
         with open(path, encoding="utf-8") as f:
-            rows = [(n, s.rstrip("\n")) for n, s in enumerate(f, 1) if s.startswith("MOCKUP_MAX=")]
-        if len(rows) == 1:
-            m = re.fullmatch(r"MOCKUP_MAX=(?:\$\(\(([0-9]+(?: \* [0-9]+)*)\)\)|([0-9]+))", rows[0][1])
-            if m:
-                return math.prod(map(int, (m[1] or m[2]).split(" * ")))
+            data = json.load(f)
     except (OSError, ValueError) as exc:
-        raise Pause(f"Cannot read MOCKUP_MAX from {path}: {exc}") from exc
-    lines = ", ".join(str(n) for n, _ in rows) or "none"
-    raise Pause(f"{path}: expected one valid MOCKUP_MAX assignment, found on lines {lines}.")
+        raise Pause(f"Cannot read mockup limit from {path}: {exc}") from exc
+    if not (isinstance(data, dict) and set(data) == {"bytes"}
+            and isinstance(data["bytes"], int) and not isinstance(data["bytes"], bool) and data["bytes"] > 0):
+        raise Pause(f'{path}: expected JSON object {{"bytes": <positive integer>}}.')
+    return data["bytes"]
 
 
 def _local(main, rel, limit):

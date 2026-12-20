@@ -508,19 +508,15 @@ MAX_LIMIT = 16 * 1024
 
 
 def feed_dir(checkout):
-    """The Board's folder, named by units.tsx's own FEED_DIR script (read from that file, so the two never drift);
-    None when it cannot be named. The file is the one beside the server, as `conveyor.sh setup desktop` bundles it,
-    else the plugin's own (the server run from the plugin's checkout)."""
-    beside = HERE / "units.tsx"
+    """The Board's folder, named by the shared hooks/units-feed-dir.sh helper; None when no Board job is installed.
+    The script is the one beside the server, as `conveyor.sh setup desktop` bundles it, else the plugin's own
+    (the server run from the plugin's checkout). Raises FileNotFoundError if the helper script is missing."""
+    beside = HERE / "units-feed-dir.sh"
+    script = beside if beside.is_file() else HERE.parents[1] / "hooks" / "units-feed-dir.sh"
+    if not script.is_file():
+        raise FileNotFoundError(f"{script}: missing shared units-feed-dir.sh helper")
     try:
-        tsx = (beside if beside.is_file() else HERE.parents[1] / "hooks" / "units.tsx").read_text(encoding="utf-8")
-    except OSError:
-        return None
-    m = re.search(r"^const FEED_DIR = String\.raw`\n(.*?)^`$", tsx, re.DOTALL | re.MULTILINE)
-    if not m:
-        return None
-    try:
-        r = subprocess.run(["bash", "-c", m.group(1), "units-feed"], cwd=checkout, capture_output=True, text=True, timeout=5, check=False)
+        r = subprocess.run(["bash", str(script)], cwd=checkout, capture_output=True, text=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     d = r.stdout.strip()

@@ -355,12 +355,12 @@ def plan_events(out, cursor):
 
 
 def plan_mockup_limit(conv, main):
-    s = shlex.quote(main + '/conveyor/commands/mockup.sh')
+    j = shlex.quote(main + '/conveyor/lib/mockup-max.json')
     return (f'{globals()["portable_path"](main)}'
-            f's={s}; l=$(grep -n "^MOCKUP_MAX=" "$s"); '
-            r"re='^[0-9]+:MOCKUP_MAX=(\$\(\(([0-9]+( \* [0-9]+)*)\)\)|([0-9]+))$'; [[ $l =~ $re ]] "
-            '|| { echo "$s: one MOCKUP_MAX line of a known shape expected, not: ${l:-no line}" >&2; exit 1; }; '
-            'max=$((${BASH_REMATCH[2]:-${BASH_REMATCH[4]}})); '
+            f'j={j}; '
+            'max=$(jq -ces \'select(length == 1) | .[0] | select(type == "object" and keys == ["bytes"] and '
+            '(.bytes | type == "number" and floor == . and . > 0 and isfinite and . <= 9007199254740991)) | .bytes\' "$j" 2>/dev/null) '
+            '|| { echo "$j: expected JSON object {\\"bytes\\": <positive integer>}" >&2; exit 1; }; '
             f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; ')
 
 
@@ -384,9 +384,8 @@ def plan_mockup_script(conv, main, plan, name, sha):
     """The host's command for a mockup read: the file artifacts/mockup/<name> of the plan, only when it is a file and
     no link, in a folder under the state folder's plans/, and at most MOCKUP_MAX bytes, the limit by which
     `conveyor.sh mockup` stores an issue's mockup (a plan's mockup is not held to it as it is stored, so the Board
-    holds it to it here): read from its one line `MOCKUP_MAX=$((<n> * <n> ...))` (or `MOCKUP_MAX=<n>`) of main's
-    conveyor/commands/mockup.sh, as mockup-diff.mjs's limitOf() reads it; any other shape, or no line, or two, is
-    refused with the line. Exit 4 when there is no such mockup. The file is read once, to a temp file, and given only
+    holds it to it here): read from main's shared conveyor/lib/mockup-max.json, as mockup-diff.mjs's limitOf() reads
+    it; missing or invalid JSON is refused. Exit 4 when there is no such mockup. The file is read once, to a temp file, and given only
     when its sha256 (p_sha256(), as planmockups() in lib/planrun.sh names a version) is sha: the Mockup lab keys its
     pins by that digest, so a version saved again under the same name is refused, never shown under the old pins."""
     p, n = shlex.quote(plan), shlex.quote(name)

@@ -270,7 +270,7 @@ inert board/gen.html" ] || fail "shotstrusted took the wrong pages as trusted: $
 # home moved to a Mac keeps its old systemd unit) read the systemd unit alone, so the launchd agent's Board (mac.html)
 # ran no scripts on the Mac. Bug (h4): shots kept the first line of a service path of two lines (a path with a
 # newline, or two ExecStart lines) and ran the scripts of a Board (sys.html) that the service does not run.
-# Bug (h5): FEED_DIR read only $HOME/.config/systemd/user/dashboard.service, ignoring a custom XDG_CONFIG_HOME.
+# Bug (h5): units-feed-dir.sh read only $HOME/.config/systemd/user/dashboard.service, ignoring a custom XDG_CONFIG_HOME.
 t_shotscmdtrustedplugin() {
   local d=$T/$CASE out f p want
   setup '[]'
@@ -352,7 +352,7 @@ t_shotscmdnojsdom() {
     node --input-type=module -e "$SHOTS_CHECK" "$d/index.html" "$d/p/.claude/scripts/mockup-diff.mjs" "$d/snap.json" 1 2>&1 < /dev/null); rc=$?
   [ "$rc" = 10 ] || fail "the check before a run, with no jsdom to resolve, did not read the Board's page and the snapshot (exit $rc, not 10): $out"
   # A scripted mockup used to produce a successful but undrawn picture.
-  mkdir -p "$d/p/conveyor/commands" "$d/out" && cp "$SRC/commands/mockup.sh" "$d/p/conveyor/commands/" || fail "mockup limit"
+  mkdir -p "$d/p/conveyor/lib" "$d/out" && cp "$SRC/lib/mockup-max.json" "$d/p/conveyor/lib/" || fail "mockup limit"
   shotsstub "$d" "$d/stub"
   rc=0; out=$(. "$SRC/commands/shots.sh" || exit 9
     HERE=$d/p/conveyor STUB_LOG=$d/cdp.log shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$d/index.html" "$d/snap.json" 1 2>&1) || rc=$?

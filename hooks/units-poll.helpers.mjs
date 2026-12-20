@@ -41,15 +41,13 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {}, caps =
     process: {
       run: async argv => {
         if (argv[0] === 'git') return { exitCode: 0, stdout: `${MAIN}/.git\n${MAIN}/.git\n${MAIN}\n` }
-        if (argv[1] === '-c') {
-          if (argv[3] === 'units-caps') {
-            assert.equal(argv[4], FETCH, `the mod ran ${JSON.stringify(argv)}`)
-            if (caps === null) return { exitCode: 1, stdout: '' }
-            if (typeof caps === 'function') return caps(argv)
-            return { exitCode: 0, stdout: caps }
-          }
-          return argv[3] === 'units-feed' && has(`${FEED}/.named`) ? { exitCode: 0, stdout: `${FEED}\n` } : { exitCode: 4, stdout: '' }
+        if (argv[1] === '-c' && argv[3] === 'units-caps') {
+          assert.equal(argv[4], FETCH, `the mod ran ${JSON.stringify(argv)}`)
+          if (caps === null) return { exitCode: 1, stdout: '' }
+          if (typeof caps === 'function') return caps(argv)
+          return { exitCode: 0, stdout: caps }
         }
+        if (argv[1] === `${ROOT}/hooks/units-feed-dir.sh`) return has(`${FEED}/.named`) ? { exitCode: 0, stdout: `${FEED}\n` } : { exitCode: 4, stdout: '' }
         assert.equal(argv[1], FETCH, `the mod ran ${JSON.stringify(argv)}`)
         const mode = argv.slice(2).join(' ')
         asked.push(mode)

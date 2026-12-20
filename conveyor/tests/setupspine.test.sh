@@ -181,8 +181,12 @@ t_setupdesktop() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in '. "$HERE/lib/setup.sh" && p_darwin() { return 1; } && desktopbundle'
   [ "$RC" = 0 ] && [ -f "$ST/desktop/conveyor-units.mcpb" ] || fail "desktopbundle failed (rc $RC): $(cat "$T/$CASE/run.out")"
-  mf=$(python3 -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("manifest.json").decode())' "$ST/desktop/conveyor-units.mcpb") \
-    || fail "manifest.json could not be read from conveyor-units.mcpb"
+  mf=$(python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    names = z.namelist()
+    assert "units-feed-dir.sh" in names and "units.tsx" not in names, names
+    print(z.read("manifest.json").decode())' "$ST/desktop/conveyor-units.mcpb") \
+    || fail "desktopbundle conveyor-units.mcpb missing units-feed-dir.sh, still had units.tsx, or had unreadable manifest.json"
   jq -e '.display_name == "Conveyor /pulse" and (.user_config.checkout.description | contains("/pulse")) and (.user_config.checkout.description | contains("/units") | not)' <<<"$mf" > /dev/null \
     || fail "desktopbundle manifest.json did not name /pulse or still named /units: $mf"
 }

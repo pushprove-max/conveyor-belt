@@ -61,38 +61,25 @@ PS_PATTERN = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a pattern's id, as psdism
 SSOT_PAIR_ID = re.compile(r'(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}')  # SSOTPAIRRX, lib/ssotaudit.sh
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it
-PS_EFFORTS_LINE = re.compile(r"EFFORTS='(\{.*\})'")
-
-
 def cli_efforts(path):
-    """The efforts of each CLI, from the one EFFORTS='<JSON>' line of conveyor/lib/paths.sh at path (tamodel() reads
-    the same), as {cli: frozenset of efforts}. Any other shape of that line, or no such line, is a ValueError that names
-    the file and line, so the server does not start with a list it cannot read."""
-    with open(path, encoding='utf-8') as f:
-        found = [(i, line.rstrip('\n')) for i, line in enumerate(f, 1) if line.startswith('EFFORTS=')]
-    if len(found) != 1:
-        raise ValueError(f"{path}: one EFFORTS='<JSON>' line expected, found {len(found)} (lines {[i for i, _ in found]})")
-    i, line = found[0]
-    m = PS_EFFORTS_LINE.fullmatch(line)
+    """The efforts of each CLI, from conveyor/lib/efforts.json at path (paths.sh reads the same), as
+    {cli: frozenset of efforts}. Any missing, unreadable, malformed, or invalid JSON raises ValueError naming path,
+    so the server does not start with a list it cannot read."""
     try:
-        got = json.loads(m.group(1)) if m else None
-    except ValueError:
-        got = None
+        with open(path, encoding='utf-8') as f:
+            got = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError(f'{path}: cannot read efforts JSON: {e}') from e
     if not (isinstance(got, dict) and got and all(isinstance(c, str) and c and isinstance(e, list) and e and all(isinstance(x, str) and x for x in e)
                                                    for c, e in got.items())):
-        raise ValueError(f'{path}:{i}: EFFORTS is not a JSON object of each CLI to a list of its efforts')
+        raise ValueError(f'{path}: EFFORTS must be a non-empty JSON object of each CLI to a non-empty list of effort strings')
     return {c: frozenset(e) for c, e in got.items()}
 
 
 def plugin_efforts(root):
-    """cli_efforts() of root's conveyor/lib/paths.sh. A Board run from its release folder holds its own files alone (no
-    paths.sh): it takes each seat CLI with any effort of the base part's list (SEAT_CLIS and EFFORTS, as a seat's model
-    check does), and the host's tamodel() checks the effort that CLI takes."""
-    path = os.path.join(root, 'conveyor', 'lib', 'paths.sh')
-    if os.path.lexists(path):
-        return cli_efforts(path)
-    g = globals()  # SEAT_CLIS and EFFORTS: the base part's, run in this namespace
-    return {c: g['EFFORTS'] for c in g['SEAT_CLIS']}
+    """cli_efforts() of root's conveyor/lib/efforts.json, bundled with checkouts and standalone Board installs.
+    Fails closed if missing or invalid rather than falling back to guessed efforts."""
+    return cli_efforts(os.path.join(root, 'conveyor', 'lib', 'efforts.json'))
 
 
 PS_EFFORTS = plugin_efforts(globals()['PLUGIN_ROOT'])  # PLUGIN_ROOT: the control part's
@@ -110,9 +97,7 @@ RS_FILE_MAX = relscan_max(globals()['PLUGIN_ROOT'])
 
 def pattern_scan_model_ok(x):
     """Whether x is <cli>:<model>:<effort>: a CLI of the engine's list, a model as that CLI names it (it may hold :), and
-    an effort of PS_EFFORTS for that CLI: one that CLI takes, as paths.sh lists it; a Board run from its release folder
-    (no paths.sh) takes any effort of the shared list for each seat CLI, and the host's tamodel() refuses one that CLI
-    does not take (plugin_efforts())."""
+    an effort of PS_EFFORTS for that CLI (conveyor/lib/efforts.json)."""
     cli, _, rest = x.partition(':')
     model, _, effort = rest.rpartition(':')
     return effort in PS_EFFORTS.get(cli, ()) and globals()['MODEL'].fullmatch(model) is not None  # MODEL: the base part's

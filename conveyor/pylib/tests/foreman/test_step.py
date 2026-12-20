@@ -387,17 +387,20 @@ class Turn(unittest.TestCase):
         html.write_bytes(b"<html>")
         self.read_evidence(turn, html)
         act = {"project": "project", "verb": "mockup", "args": [1, html.name], "rulingId": None}
-        script = Path(common.FD, "commands", "mockup.sh")
-        script.parent.mkdir()
+        limit_file = Path(common.FD, "lib", "mockup-max.json")
+        limit_file.parent.mkdir()
         with mock.patch.object(common, "CODE", common.FD), mock.patch.object(actions, "guard"), \
                 mock.patch.object(picker, "open_question", return_value="ready"):
-            for source, reason in (("MOCKUP_MAX=$((2 * 2))", "4 byte limit"),
-                                   ("MOCKUP_MAX=6\nMOCKUP_MAX=7", "lines 1, 2"),
-                                   ("# limit\nMOCKUP_MAX=6+1", "lines 2")):
-                script.write_text(source)
+            cases = ((None, "Cannot read mockup limit"), ('{"bytes": 4}', "4 byte limit"),
+                     ('{"bytes": 6, "extra": 1}', "positive integer"), ('{"bytes": true}', "positive integer"),
+                     ('{"bytes": 6.5}', "positive integer"), ('{"bytes": 0}', "positive integer"),
+                     ('{bad}', "Cannot read mockup limit"))
+            for source, reason in cases:
+                if source is not None:
+                    limit_file.write_text(source)
                 with self.assertRaisesRegex(step.Pause, reason):
                     turn.dispatch(self.reader, {"act": act})
-            script.write_text("MOCKUP_MAX=6")
+            limit_file.write_text('{"bytes": 6}')
             self.assertEqual(turn.dispatch(self.reader, {"act": act}), "ready")
 
     def test_plan_resume(self):
