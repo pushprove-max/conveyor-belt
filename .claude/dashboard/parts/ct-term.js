@@ -94,21 +94,23 @@
     return typeof DASH_FOCUS !== 'undefined' ? DASH_FOCUS : null;
   }
 
+  function resolveAddon(deps, win, name) {
+    if (deps && deps[name] !== undefined) return deps[name];
+    return (win && win[name] && win[name][name]) || null;
+  }
+
   function loadRuntime(deps, win) {
     const Terminal = (deps && deps.Terminal) || (win && win.Terminal);
     if (typeof Terminal !== 'function') {
       throw new Error('xterm.js failed to load');
     }
-    const FitAddon = deps && deps.FitAddon !== undefined
-      ? deps.FitAddon
-      : (win && win.FitAddon && win.FitAddon.FitAddon) || null;
-    const WebLinksAddon = deps && deps.WebLinksAddon !== undefined
-      ? deps.WebLinksAddon
-      : (win && win.WebLinksAddon && win.WebLinksAddon.WebLinksAddon) || null;
-    const Unicode11Addon = deps && deps.Unicode11Addon !== undefined
-      ? deps.Unicode11Addon
-      : (win && win.Unicode11Addon && win.Unicode11Addon.Unicode11Addon) || null;
-    return { Terminal, FitAddon, WebLinksAddon, Unicode11Addon };
+    return {
+      Terminal,
+      FitAddon: resolveAddon(deps, win, 'FitAddon'),
+      WebLinksAddon: resolveAddon(deps, win, 'WebLinksAddon'),
+      Unicode11Addon: resolveAddon(deps, win, 'Unicode11Addon'),
+      WebglAddon: resolveAddon(deps, win, 'WebglAddon'),
+    };
   }
 
   function notifySet(listeners, payload) {
@@ -607,6 +609,15 @@
     trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
   }
 
+  function disposeWebgl(state) {
+    const sub = state.webglLossSub;
+    state.webglLossSub = null;
+    if (sub && typeof sub.dispose === 'function') sub.dispose();
+    const addon = state.webglAddon;
+    state.webglAddon = null;
+    if (addon && typeof addon.dispose === 'function') addon.dispose();
+  }
+
   function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
@@ -617,6 +628,7 @@
     for (const sub of state.disposables.splice(0)) {
       if (sub && typeof sub.dispose === 'function') sub.dispose();
     }
+    disposeWebgl(state);
     if (unicode11Addon && typeof unicode11Addon.dispose === 'function') unicode11Addon.dispose();
     if (webLinksAddon && typeof webLinksAddon.dispose === 'function') webLinksAddon.dispose();
     if (fitAddon && typeof fitAddon.dispose === 'function') fitAddon.dispose();
@@ -639,6 +651,21 @@
   function loadAddon(term, addon) {
     if (typeof term.loadAddon === 'function') term.loadAddon(addon);
     else if (typeof addon.activate === 'function') addon.activate(term);
+  }
+
+  function loadWebglAddon(state, term, WebglAddon) {
+    if (!WebglAddon) return;
+    try {
+      const addon = new WebglAddon();
+      state.webglAddon = addon;
+      if (typeof addon.onContextLoss === 'function') {
+        const sub = addon.onContextLoss(() => disposeWebgl(state));
+        if (sub && typeof sub.dispose === 'function') state.webglLossSub = sub;
+      }
+      loadAddon(term, addon);
+    } catch {
+      disposeWebgl(state);
+    }
   }
 
   async function mountAdapter(state, el, opts) {
@@ -672,6 +699,7 @@
         fitAddon = new runtime.FitAddon();
         loadAddon(term, fitAddon);
       }
+      loadWebglAddon(state, term, runtime.WebglAddon);
       state.term = term;
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       state.fitAddon = fitAddon;
@@ -868,7 +896,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,

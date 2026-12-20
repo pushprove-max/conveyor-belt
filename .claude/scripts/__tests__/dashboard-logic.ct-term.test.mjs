@@ -12,6 +12,7 @@ const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', i
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
 const UNICODE11_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-unicode11.js', import.meta.url), 'utf8');
+const WEBGL_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-webgl.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -238,6 +239,32 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
+}
+
+function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
+  const hostAttr = hostClass ? ` class="${hostClass}"` : '';
+  const dom = new JSDOM(`<!doctype html><html><body><div id="host"${hostAttr}></div></body></html>`, {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const rafs = new Map();
+  let nextRaf = 1;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = (cb) => { const id = nextRaf++; rafs.set(id, cb); return id; };
+  window.cancelAnimationFrame = (id) => { rafs.delete(id); };
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(UNICODE11_JS);
+    for (const s of scripts) window.eval(s);
+    window.eval(SRC);
+  } catch (err) {
+    window.close();
+    throw err;
+  }
+  return { dom, window, doc: window.document, host: window.document.getElementById('host'), rafs, cleanup: () => window.close() };
 }
 
 // Bug it catches (#3754): mount dropped 10k scrollback cap, cursorBlink: true default (or override),
@@ -913,22 +940,9 @@ test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cle
 // onTermReply, break bracketed paste encoding and input routing, default cursorBlink off, or rewrite
 // explicit truecolor cell RGB values on setTheme() like the removed remapCell() helper.
 test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate async replies from input, and bracket pastes', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
-    runScripts: 'outside-only',
-  });
-  const { window } = dom;
-  const rafs = new Map();
-  let nextRaf = 1;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.requestAnimationFrame = (cb) => { const id = nextRaf++; rafs.set(id, cb); return id; };
-  window.cancelAnimationFrame = (id) => { rafs.delete(id); };
+  const env = makeRealXtermEnv();
+  const { window, rafs } = env;
   try {
-    window.eval(XTERM_JS);
-    window.eval(FIT_JS);
-    window.eval(WEBLINKS_JS);
-    window.eval(UNICODE11_JS);
-    window.eval(SRC);
     let mountedTerm = null;
     class SpyTerminal extends window.Terminal {
       constructor(options) {
@@ -1018,7 +1032,7 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     adapter.dispose();
     assert.equal(rafs.size, 0, 'dispose must leave no pending requestAnimationFrame callbacks');
   } finally {
-    window.close();
+    env.cleanup();
   }
 });
 
@@ -1026,21 +1040,9 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
 // subtracts only .xterm's zero padding, so fitAdapter proposed 35 rows for a 600px container with 8px
 // desktop padding (10px on phones) and 17px cells, clipping the bottom row past the clip edge.
 test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on desktop and phone viewports', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="host" class="gcanvas"></div></body></html>', {
-    runScripts: 'outside-only',
-  });
-  const { window } = dom;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.requestAnimationFrame = () => 1;
-  window.cancelAnimationFrame = () => {};
+  const env = makeRealXtermEnv({ hostClass: 'gcanvas', scripts: [TERMINAL_UI_SRC] });
+  const { window } = env;
   try {
-    window.eval(XTERM_JS);
-    window.eval(FIT_JS);
-    window.eval(WEBLINKS_JS);
-    window.eval(TERMINAL_UI_SRC);
-    window.eval(SRC);
-
     const host = window.document.getElementById('host');
     let clientW = 800;
     let clientH = 600;
@@ -1153,26 +1155,16 @@ test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on deskto
 
     adapter.dispose();
   } finally {
-    window.close();
+    env.cleanup();
   }
 });
 
 // Bug it catches (#3830): CT_TERM left term.textarea inputmode unset with no setInputMode/blur control,
 // so mobile browsers raised the soft keyboard whenever xterm focused the textarea on tmux mouse taps.
 test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux screen mousedown, toggles modes, and blurs active textarea', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
-    runScripts: 'outside-only',
-  });
-  const { window } = dom;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.requestAnimationFrame = () => 1;
-  window.cancelAnimationFrame = () => {};
+  const env = makeRealXtermEnv();
+  const { window } = env;
   try {
-    window.eval(XTERM_JS);
-    window.eval(FIT_JS);
-    window.eval(WEBLINKS_JS);
-    window.eval(SRC);
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
     await adapter.mount(window.document.getElementById('host'), {
       cols: 80,
@@ -1223,7 +1215,175 @@ test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux scree
     assert.equal(adapter.setInputMode('none'), false);
     assert.equal(adapter.blur(), false);
   } finally {
-    window.close();
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): WebglAddon was not loaded on mount when available, or adapter.dispose()
+// failed to dispose WebglAddon and its onContextLoss subscription once before term.dispose().
+test('WebglAddon loads when available and dispose() cleans up addon and onContextLoss listener once before term.dispose()', async () => {
+  const env = makeEnv();
+  try {
+    const events = [];
+    const webgls = [];
+    class FakeWebglAddon {
+      constructor() {
+        this.activated = false;
+        this.disposeCalls = 0;
+        this.subDisposed = 0;
+        this.lossListeners = new Set();
+        webgls.push(this);
+      }
+      onContextLoss(cb) {
+        this.lossListeners.add(cb);
+        return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+      }
+      activate(t) {
+        this.activated = Boolean(t);
+        events.push('webgl-activate');
+      }
+      dispose() {
+        this.disposeCalls += 1;
+        events.push('webgl-dispose');
+      }
+    }
+    const adapter = env.makeAdapter({ WebglAddon: FakeWebglAddon });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const origTermDispose = term.dispose.bind(term);
+    term.dispose = () => { events.push('term-dispose'); origTermDispose(); };
+
+    assert.equal(webgls.length, 1);
+    assert.equal(webgls[0].activated, true);
+    assert.equal(webgls[0].lossListeners.size, 1);
+    assert.equal(term.addons.includes(webgls[0]), true);
+
+    adapter.dispose();
+    adapter.dispose();
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls[0].lossListeners.size, 0);
+    assert.equal(term.disposed, true);
+    assert.deepEqual(events, ['webgl-activate', 'webgl-dispose', 'term-dispose']);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): a throw from new WebglAddon() or loadAddon() aborted mountAdapter(),
+// leaked the onContextLoss subscription, or retried WebGL instead of falling back permanently to DOM.
+test('WebglAddon constructor and loadAddon throws fall back cleanly to DOM without retrying or leaking listeners', async () => {
+  const env = makeEnv();
+  try {
+    let ctorCalls = 0;
+    class ThrowingCtorWebglAddon {
+      constructor() {
+        ctorCalls += 1;
+        throw new Error('webgl2 unsupported');
+      }
+    }
+    const adapter1 = env.makeAdapter({ WebglAddon: ThrowingCtorWebglAddon });
+    const dims1 = await adapter1.mount(env.host);
+    assert.deepEqual(plain(dims1), { cols: 80, rows: 24 });
+    assert.equal(ctorCalls, 1);
+    assert.equal(env.terms[0].opened, true);
+    assert.equal(env.fits[0].activated, true);
+    assert.equal(env.webLinks[0].activated, true);
+    assert.equal(env.unicode11s[0].activated, true);
+    assert.equal(env.terms[0].addons.length, 3);
+    adapter1.dispose();
+    assert.equal(ctorCalls, 1);
+
+    const activateFailed = [];
+    class ThrowingActivateWebglAddon {
+      constructor() {
+        this.disposeCalls = 0;
+        this.subDisposed = 0;
+        this.lossListeners = new Set();
+        activateFailed.push(this);
+      }
+      onContextLoss(cb) {
+        this.lossListeners.add(cb);
+        return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+      }
+      activate() { throw new Error('WebGL2 context creation failed'); }
+      dispose() { this.disposeCalls += 1; }
+    }
+    const adapter2 = env.makeAdapter({ WebglAddon: ThrowingActivateWebglAddon });
+    const dims2 = await adapter2.mount(env.host);
+    assert.deepEqual(plain(dims2), { cols: 80, rows: 24 });
+    assert.equal(activateFailed.length, 1);
+    assert.equal(activateFailed[0].subDisposed, 1);
+    assert.equal(activateFailed[0].disposeCalls, 1);
+    assert.equal(activateFailed[0].lossListeners.size, 0);
+    assert.equal(env.terms[1].opened, true);
+    adapter2.dispose();
+    assert.equal(activateFailed[0].subDisposed, 1);
+    assert.equal(activateFailed[0].disposeCalls, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): onContextLoss did not dispose WebglAddon once, leaked its listener,
+// or double-disposed when context loss fired again or adapter.dispose() ran afterward.
+test('WebglAddon onContextLoss disposes addon and listener once and does not double-dispose on repeat loss or adapter.dispose()', async () => {
+  const env = makeEnv();
+  try {
+    let fireLoss = null;
+    const webgls = [];
+    class LossWebglAddon {
+      constructor() {
+        this.disposeCalls = 0;
+        this.subDisposed = 0;
+        this.lossListeners = new Set();
+        webgls.push(this);
+      }
+      onContextLoss(cb) {
+        this.lossListeners.add(cb);
+        fireLoss = cb;
+        return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+      }
+      activate() {}
+      dispose() { this.disposeCalls += 1; }
+    }
+    const adapter = env.makeAdapter({ WebglAddon: LossWebglAddon });
+    await adapter.mount(env.host);
+    assert.equal(webgls.length, 1);
+    assert.equal(webgls[0].disposeCalls, 0);
+
+    fireLoss();
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls[0].lossListeners.size, 0);
+
+    // Repeat context-loss callback and later adapter.dispose() must not dispose WebglAddon again.
+    fireLoss();
+    adapter.dispose();
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls.length, 1);
+    assert.equal(env.terms[0].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): real vendored addon-webgl.js global export shape changed or failed
+// to fall back cleanly to the DOM renderer when WebGL2 is unavailable in the browser environment.
+test('real vendored addon-webgl.js exports WebglAddon.WebglAddon and falls back cleanly to DOM when WebGL2 is unavailable', async () => {
+  const env = makeRealXtermEnv({ scripts: [WEBGL_JS] });
+  const { window } = env;
+  try {
+    assert.equal(typeof window.WebglAddon.WebglAddon, 'function');
+
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    const dims = await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
+    assert.deepEqual(plain(dims), { cols: 80, rows: 24 });
+    assert.ok(window.document.querySelector('#host .xterm'), 'DOM renderer must stay mounted after WebGL2 fallback');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
   }
 });
 
