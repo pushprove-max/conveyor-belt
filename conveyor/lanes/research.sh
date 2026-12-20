@@ -6,7 +6,8 @@
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
 #   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
-#   it is not there (detached at the pack's defaultBranch), at the matching record's lanes.research.worktree in the host
+#   it is not there (detached at the pack's defaultBranch), or detaches an existing one that is on a clean branch
+#   (refusing if tracked files changed), at the matching record's lanes.research.worktree in the host
 #   file, else top-level lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
@@ -44,7 +45,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 
 prepare() { # <create|exec> <models in force> [want_cli] [want_model]
-  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} pack lane_cli pin shim jail pd err b cfg
+  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} pack lane_cli pin shim jail pd err b cfg branch st
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
@@ -101,6 +102,14 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
   elif [ "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" != "$(git -C "$main" rev-parse --path-format=absolute --git-common-dir)" ] \
     || [ "$(git -C "$w" rev-parse --show-toplevel)" != "$(cd "$w" && pwd -P)" ] || [ "$(cd "$w" && pwd -P)" = "$(cd "$main" && pwd -P)" ]; then
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
+  elif [ "$mode" = create ] && branch=$(git -C "$w" symbolic-ref -q --short HEAD); then
+    st=$(git -C "$w" status --porcelain --untracked-files=no) || return 1
+    if [ -n "$st" ]; then
+      echo "conveyor: the research lane's worktree $w is on $branch with changes; commit or drop them, then run create again" >&2
+      return 1
+    fi
+    git -C "$w" checkout -q --detach HEAD || return 1
+    echo "conveyor: put the research lane's worktree $w on a detached HEAD (it was on $branch)"
   fi
   if [ "$mode" = exec ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
     echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or pass --cli codex, opencode, or antigravity with --model" >&2

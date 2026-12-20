@@ -1280,7 +1280,9 @@ Lanes and the Foreman:
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
   ([Lanes](lanes.md)). For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
-  that `create` prints to keep the session from calling your MCP servers.
+  that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
+  is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
+  branch.
 - `foreman [--new] [<claude argument>...]` starts Claude Code by default. Run it at the root of the main checkout,
   outside a card or lane. The project must have a pack and a record in the host file.
   Use `foreman --cli <name> [--model <name>] [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)

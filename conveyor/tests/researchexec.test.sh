@@ -351,3 +351,50 @@ t_researchclaudeabsent() {
   jq -e '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
     || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
 }
+
+# Bug caught (#3860): lane research create left an existing Research lane worktree on a branch instead of detaching
+# HEAD at the same commit (or refusing when tracked files have changes), leaving the Board exit-5 advice broken.
+t_researchdetach() {
+  local pin=8234567890123456789012345678901234567890 engine w c1 out
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  w=$R-research
+  mkdir -p "$engine/lanes"
+  # The probe needs a working shell even on hosts without a sandbox.
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  researchexec_stubs
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
+
+  git -C "$R" worktree add -q -b research "$w" HEAD || fail "worktree add failed"
+  c1=$(git -C "$w" rev-parse HEAD)
+
+  # 1. Tracked change on branch: refuse with the expected message, stay on branch, write no settings.
+  echo dirty > "$w/a.txt"
+  out=$(loop lane research create 2>&1) && fail "create detached a worktree with tracked changes: $out"
+  grep -qxF "conveyor: the research lane's worktree $w is on research with changes; commit or drop them, then run create again" <<<"$out" \
+    || fail "unexpected dirty-branch message: $out"
+  [ "$(git -C "$w" symbolic-ref -q --short HEAD)" = research ] || fail "worktree left branch research despite tracked changes"
+  [ "$(cat "$w/a.txt")" = dirty ] || fail "tracked change was lost"
+  [ ! -e "$w/.claude/settings.local.json" ] || fail "create wrote settings despite tracked changes"
+
+  # 2. Clean branch (with untracked report and read-only files/dir): detach HEAD at same commit, keep branch.
+  git -C "$w" checkout -q -- a.txt
+  mkdir -p "$w/reports" && echo note > "$w/reports/note.md"
+  chmod a-w "$w/a.txt" "$w"
+  out=$(loop lane research create 2>&1) || fail "create failed on clean branch: $out"
+  grep -qxF "conveyor: put the research lane's worktree $w on a detached HEAD (it was on research)" <<<"$out" \
+    || fail "missing detach message: $out"
+  git -C "$w" symbolic-ref -q HEAD >/dev/null && fail "worktree is still on a branch after create"
+  [ "$(git -C "$w" rev-parse HEAD)" = "$c1" ] || fail "HEAD moved from $c1 to $(git -C "$w" rev-parse HEAD)"
+  [ "$(git -C "$R" rev-parse --verify refs/heads/research)" = "$c1" ] || fail "branch research was deleted or moved"
+  [ "$(cat "$w/reports/note.md")" = note ] || fail "untracked report was lost"
+  [ -f "$w/.claude/settings.local.json" ] || fail "create did not write settings after detaching"
+  [ ! -w "$w/a.txt" ] || fail "tracked file a.txt remained writable after create"
+
+  # 3. Already detached: re-running create succeeds without printing the detach message.
+  out=$(loop lane research create 2>&1) || fail "re-run create failed on detached HEAD: $out"
+  [[ $out != *"put the research lane's worktree"* ]] || fail "create printed detach message when already detached: $out"
+  ! git -C "$w" symbolic-ref -q HEAD >/dev/null && [ "$(git -C "$w" rev-parse HEAD)" = "$c1" ] \
+    || fail "re-run create changed detached HEAD"
+}
