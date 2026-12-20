@@ -529,7 +529,7 @@ foreman_remote_main() { # <host file> <repo>
 }
 foremen() { # <conveyor part>
   local status
-  local cfg=$HOST_FILE rows projects main hm sd led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0
+  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0
   # The model a price note (noprice()'s form) names, for each jq program below that reads one.
   local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
   # The copies are made again each read: a Foreman whose notes are gone has none left.
@@ -548,11 +548,9 @@ foremen() { # <conveyor part>
       | [$r[] | .repo as $n | (first($g[] | select(index($n))) // [$n]) | map(select(. as $x | $at | index($x)))]
       | unique_by(.[0]) | sort_by(.[0] as $n | $at | index($n))
       | map(. as $p | first($r[] | select(.repo == $p[0])) as $f
-          | {projects: $p, main: $f.main, hm: ($hm // ""), sd: ($sd // ""),
-             led: ($f.ledger | strings // "")})' "$cfg" 2>/dev/null) \
+          | {projects: $p, main: $f.main, hm: ($hm // ""), sd: ($sd // "")})' "$cfg" 2>/dev/null) \
     || { jq -cn '{foremen: null, error: "conveyor/host.json records are not understood"}'; return 0; }
-  while IFS= read -r -d '' projects && IFS= read -r -d '' main && IFS= read -r -d '' hm && IFS= read -r -d '' sd \
-    && IFS= read -r -d '' led; do
+  while IFS= read -r -d '' projects && IFS= read -r -d '' main && IFS= read -r -d '' hm && IFS= read -r -d '' sd; do
     # With a remote host (hostlocal.sh), never probe records[].main locally; resolve via host_local_main.
     away='' none=''
     if [ "$is_rem" = 1 ]; then
@@ -620,7 +618,7 @@ foremen() { # <conveyor part>
         since: ($s | n), lastWakeAt: ($w | n), delivery: $q, waiting: $q.pendingSummary,
         pluginBugs: $nb, pluginBugsFile: (if $nb > 0 then $fb else null end), pluginBugsUrl: (if $nb > 0 then $u | n else null end),
         pluginNotes: (if $nb > 0 then $nt else null end)}]' <<<"$out") || return 1
-  done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .led, "\u0000"' <<<"$rows")
+  done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000"' <<<"$rows")
   jq -c '{foremen: ., error: null}' <<<"$out"
 }
 # foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (a note's since, and the snapshot's foremanNoteAt, which a retry before the snapshot leaves)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it). Writes $RUN/foreman-notes.json and .base so publish() commits it under .publish.lock without running jq again unless a concurrent build changed $CACHE/foreman-notes.json. A file that cannot be read, and a value that is no such time, count as none.

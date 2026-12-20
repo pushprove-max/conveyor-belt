@@ -93,7 +93,7 @@ def _term_valid_groups(raw_groups):
 
 
 def _term_host_meta():
-    """Read hostfile.sh output plus raw host.json foreman.groups, stateDir, and records[].ledger."""
+    """Read hostfile.sh output plus raw host.json foreman.groups and stateDir."""
     host_data = _control.read_host_file(_control.board_main())
     try:
         raw = _control.host_file()
@@ -107,14 +107,7 @@ def _term_host_meta():
     state_dir = _term_expand_tilde(state_dir) if isinstance(state_dir, str) and state_dir else None
     if state_dir and (not os.path.isabs(state_dir) or _base.CONTROL_CHAR.search(state_dir)):
         state_dir = None
-    ledgers = {}
     raw_recs = raw.get('records')
-    if isinstance(raw_recs, list):
-        for rec in raw_recs:
-            if isinstance(rec, dict) and isinstance(rec.get('repo'), str) and isinstance(rec.get('ledger'), str):
-                led = _term_expand_tilde(rec['ledger'])
-                if os.path.isabs(led) and not _base.CONTROL_CHAR.search(led):
-                    ledgers[rec['repo']] = led
     records = [(r['repo'], r['main']) for r in host_data['records']]
     return {
         'host': host_data['host'],
@@ -128,7 +121,6 @@ def _term_host_meta():
         'groups': groups,
         'stateDir': state_dir,
         'stateOwner': _term_state_owner(raw),
-        'ledgers': ledgers,
     }
 
 

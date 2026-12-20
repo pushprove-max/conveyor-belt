@@ -20,7 +20,6 @@
   const DEFAULT_COLS = 80;
   const DEFAULT_ROWS = 24;
   const ESC = '\u001b';
-  const REPLY_BODY_RE = /^(?:\?[\d;]*c|>[\d;]*c|\d+;\d+R|[03]n)$/;
   const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
   const DRAG_THRESHOLD_PX = 4;
   const TOUCH_HOLD_MS = 350;
@@ -56,17 +55,6 @@
       return new Uint8Array(input).slice();
     }
     throw new TypeError('write() expects a string, ArrayBuffer, or typed array');
-  }
-
-  // Matches DA1, DA2, CPR, and DSR 5/6 replies without control characters in the regex literal.
-  function isTermReplyData(data) {
-    if (typeof data !== 'string' || data.length < 4 || !data.startsWith(ESC + '[')) return false;
-    const parts = data.split(ESC + '[');
-    if (parts[0] !== '') return false;
-    for (let i = 1; i < parts.length; i += 1) {
-      if (!REPLY_BODY_RE.test(parts[i])) return false;
-    }
-    return true;
   }
 
   function hasControlChar(text) {
@@ -380,17 +368,9 @@
 
   function handleIncomingData(state, data) {
     if (state.disposed) return;
-    if (state.hasCoreUserInput) {
-      const isUser = state.pendingUserInput || state.inPaste;
-      state.pendingUserInput = false;
-      notifySet(isUser ? state.inputListeners : state.replyListeners, data);
-      return;
-    }
-    if (state.inWrite || (!state.inPaste && isTermReplyData(data))) {
-      notifySet(state.replyListeners, data);
-      return;
-    }
-    notifySet(state.inputListeners, data);
+    const isUser = state.pendingUserInput || state.inPaste;
+    state.pendingUserInput = false;
+    notifySet(isUser ? state.inputListeners : state.replyListeners, data);
   }
 
   function shiftEnterSequence(state) {
@@ -583,11 +563,11 @@
       };
     }
     const coreService = term && term._core && term._core.coreService;
-    if (coreService && typeof coreService.onUserInput === 'function') {
-      state.hasCoreUserInput = true;
-      const sub = coreService.onUserInput(() => { state.pendingUserInput = true; });
-      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    if (!coreService || typeof coreService.onUserInput !== 'function') {
+      throw new Error('Terminal missing _core.coreService.onUserInput');
     }
+    const sub = coreService.onUserInput(() => { state.pendingUserInput = true; });
+    if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
     if (typeof term.onData === 'function') {
       const sub = term.onData((data) => handleIncomingData(state, data));
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
@@ -645,7 +625,6 @@
     state.linkDragged = false;
     state.kittyStack.length = 0;
     state.modifyOtherKeys = 0;
-    state.hasCoreUserInput = false;
     state.pendingUserInput = false;
     state.touch.id = null;
     state.touch.active = false;
@@ -879,7 +858,7 @@
       term: null, fitAddon: null, webLinksAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
-      hasCoreUserInput: false, pendingUserInput: false,
+      pendingUserInput: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,

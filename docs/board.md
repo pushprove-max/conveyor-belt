@@ -184,7 +184,7 @@ local and remote sessions, the rail header shows each label separated by a comma
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
   and writable.
-- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas. When embedded in the Board, it
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal. When embedded in the Board, it
   moves focus back to the Board shell.
 - Keyboard focus on the first control in the top bar shows a **Skip to terminal** link that moves focus to the
   terminal workspace.

@@ -141,7 +141,16 @@ function makeXtermCoreFake(doc, adapters) {
       this.opts = opts;
       this.decoder = new TextDecoder('utf-8', { fatal: false });
       this.dataListeners = new Set();
+      this.userInputListeners = new Set();
       this.titleListeners = new Set();
+      this._core = {
+        coreService: {
+          onUserInput: (cb) => {
+            this.userInputListeners.add(cb);
+            return { dispose: () => { this.userInputListeners.delete(cb); } };
+          },
+        },
+      };
       this.waiters = [];
       this.rec = {
         textarea: null,
@@ -151,7 +160,10 @@ function makeXtermCoreFake(doc, adapters) {
         disposed: false,
         dims: { cols: opts.cols, rows: opts.rows },
         hasDataListener: () => this.dataListeners.size > 0,
-        emitInput: (data) => { for (const cb of this.dataListeners) cb(data); },
+        emitInput: (data) => {
+          for (const cb of this.userInputListeners) cb(data);
+          for (const cb of this.dataListeners) cb(data);
+        },
         waitForOutput: (needle, timeoutMs = 8000) => {
           if (this.rec.output.includes(needle)) return Promise.resolve(this.rec.output);
           return new Promise((resolve, reject) => {

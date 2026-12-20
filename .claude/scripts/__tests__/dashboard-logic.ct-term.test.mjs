@@ -69,6 +69,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.syncWrite = false;
       this.writeReply = null;
       this.dataListeners = new Set();
+      this.userInputListeners = new Set();
       this.titleListeners = new Set();
       this.csiHandlers = [];
       this.dataSubDisposed = false;
@@ -82,6 +83,12 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.buffer = { active: { viewportY: 0 } };
       this.listenerCounts = new Map();
       this._core = {
+        coreService: {
+          onUserInput: (cb) => {
+            this.userInputListeners.add(cb);
+            return { dispose: () => { this.userInputListeners.delete(cb); } };
+          },
+        },
         _renderService: {
           dimensions: { css: { cell: { width: 8, height: 16 } } },
           handleCharSizeChangedCalls: 0,
@@ -108,6 +115,10 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         return { dispose: () => { this.titleSubDisposed = true; this.titleListeners.delete(cb); } };
       };
       this.emitData = (d) => { for (const cb of this.dataListeners) cb(d); };
+      this.emitUserInput = (d) => {
+        for (const cb of this.userInputListeners) cb(d);
+        this.emitData(d);
+      };
       this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
       this.triggerCsi = (prefix, final, params) => {
         for (const h of this.csiHandlers) {
@@ -554,7 +565,7 @@ test('write enforces 256 KiB high / 64 KiB low credit backpressure hysteresis', 
   }
 });
 
-// Bug it catches: synchronous write() callbacks cause recursive overflow or leave inWrite stuck true during onDone.
+// Bug it catches: synchronous write() callbacks cause recursive overflow or drop user input triggered in onDone.
 test('write drains synchronous callbacks cleanly and normalizes empty, string, and ArrayBuffer inputs', async () => {
   const env = makeEnv();
   try {
@@ -573,9 +584,9 @@ test('write drains synchronous callbacks cleanly and normalizes empty, string, a
 
     assert.equal(adapter.write('hi'), true);
     assert.equal(adapter.write(new Uint8Array([65, 66]).buffer), true);
-    assert.equal(adapter.write(new Uint8Array(40 * 1024), () => { bigDone += 1; term.emitData('x'); }), true);
+    assert.equal(adapter.write(new Uint8Array(40 * 1024), () => { bigDone += 1; term.emitUserInput('x'); }), true);
     assert.equal(bigDone, 1);
-    assert.deepEqual(inputs, ['x'], 'inWrite must be cleared before onDone runs');
+    assert.deepEqual(inputs, ['x'], 'onDone user input must still route to onUserInput after sync write');
     assert.deepEqual(term.writes.map((c) => c.byteLength), [2, 2, 16384, 16384, 8192]);
     adapter.dispose();
   } finally {
@@ -660,10 +671,10 @@ test('routes terminal replies to onTermReply and keeps keyboard and paste input 
     assert.deepEqual(inputs, []);
 
     // 3. Genuine keyboard input, bracketed paste, and unbracketed paste stay on onUserInput.
-    term.emitData('a');
-    term.emitData('\r');
-    term.emitData(`${ESC}[A`);
-    term.emitData(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
+    term.emitUserInput('a');
+    term.emitUserInput('\r');
+    term.emitUserInput(`${ESC}[A`);
+    term.emitUserInput(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
     term.paste(`${ESC}[1;1R`);
     assert.equal(adapter.paste(`${ESC}[1;1R`), true);
     assert.deepEqual(inputs, ['a', '\r', `${ESC}[A`, `${ESC}[200~${ESC}[1;1R${ESC}[201~`, `${ESC}[1;1R`, `${ESC}[1;1R`]);
@@ -880,7 +891,7 @@ test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cle
   }
 });
 
-// Bug it catches (#3754, E1, E3; #3753): vendored xterm.js UMD scripts fail to mount through CT_TERM,
+// Bug it catches (#3754, #3753): vendored xterm.js UMD scripts fail to mount through CT_TERM,
 // drop onTitleChange on Uint8Array writes, misroute async DECRQM/OSC 11 replies to onUserInput instead of
 // onTermReply, break bracketed paste encoding and input routing, default cursorBlink off, or rewrite
 // explicit truecolor cell RGB values on setTheme() like the removed remapCell() helper.

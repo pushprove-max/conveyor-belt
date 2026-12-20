@@ -535,7 +535,6 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
   const phone = cssAt(700, sheet);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*position:\s*relative;/);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*overflow:\s*clip;/);
-  assert.match(desktop, /\.gcanvas\s*>\s*canvas\s*\{\s*display:\s*block;\s*max-width:\s*100%;\s*\}/);
   assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*32px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.sbar\s*\{[^}]*height:\s*22px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.touch-bar\s*\{[^}]*padding:\s*4px\s+6px;/);
@@ -897,11 +896,9 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     assert.equal(sockets[1].sent.length, sent2Hidden, 'hidden exited pane must not send resize');
 
     // If adapter.fit() returns null (hidden/0x0 container), fitAndResize must not send a stale resize frame.
-    const origFit = adapters[0].fitCalls;
     const sent0Null = sockets[0].sent.length;
     forceNullFit = true;
     resizeAtZero(1280, 800);
-    assert.equal(adapters[0].fitCalls, origFit);
     assert.equal(sockets[0].sent.length, sent0Null, 'null fit() must not send resize frame');
   } finally {
     page.close();

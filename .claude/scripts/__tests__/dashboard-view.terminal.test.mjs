@@ -2602,8 +2602,8 @@ test('handleEndConfirm treats 404 as ended and kill completions ignore stale mod
   }
 });
 
-// Bug it catches (#3765 slice 1): reopening End modal for the same session while its kill succeeds left the modal open
-// after removeSession deleted the tab (because endSeq invalidated the in-flight request).
+// Bug it catches (#3765 slice 1): reopening End modal for the same session while its kill is in flight re-enabled
+// end-confirm or left the modal open after removeSession deleted the tab.
 test('reopened End modal closes when its in-flight kill succeeds', async () => {
   const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'one', dead: true, exitStatus: 1 }];
   let resolveKill = null;

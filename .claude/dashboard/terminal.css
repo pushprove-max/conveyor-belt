@@ -651,7 +651,6 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   color: var(--term-text);
   font: 13px/1.45 var(--mono);
 }
-.gcanvas > canvas { display: block; max-width: 100%; }
 .gcanvas > .xterm { width: 100%; height: 100%; }
 .gcanvas > .xterm .xterm-viewport { background-color: var(--term-bg); }
 

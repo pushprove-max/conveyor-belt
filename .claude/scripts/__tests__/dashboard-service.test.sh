@@ -452,6 +452,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$SD/bin/python3"
 chmod +x "$SD/data/conveyor/board-venv/bin/python3" "$SD/bin/timeout" "$SD/bin/python3"
 
 # 1. Server drains cleanly in 0.3 s: --loop must wait until the server finishes draining before exiting.
+# loop: a direct wait_srv/cleanup call cannot verify --loop's EXIT/TERM trap setup and signal handoff to the server child.
 rm -f "$SD/drained"
 FAKE_SRV_MODE=drain env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SD/home" XDG_DATA_HOME="$SD/data" PATH="$SD/bin:$PATH" \
   CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SD/proj" CONVEYOR_DASHBOARD_DIR="$SD/out" \
@@ -465,6 +466,7 @@ LOOP_PID=''
   || fail "dashboard.sh --loop exited before dashboard_server.py finished its SIGTERM drain"
 
 # 2. Server ignores SIGTERM (hung past 2 s): --loop must force-stop it and exit promptly rather than hanging.
+# loop: a direct wait_srv/cleanup call cannot verify --loop's full SIGTERM trap path, watchdog SIGKILL, and exit latency.
 rm -f "$SD/srv.fifo" && mkfifo "$SD/srv.fifo"
 t0=$SECONDS
 python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
