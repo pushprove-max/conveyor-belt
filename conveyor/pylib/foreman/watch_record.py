@@ -247,7 +247,7 @@ class Record:
     def __init__(self, repo, main, now, awaited):
         self.repo, self.main, self.now, self.awaited = repo, main, now, awaited
         p = f"{common.FD}/conveyor-%s-{repo}"
-        self.down, self.idle, self.ghreach, self.ghout = p % "down" + ".txt", idlefile(repo), p % "ghreach" + ".txt", p % "ghout" + ".txt"
+        self.down, self.idle, self.noloop, self.ghreach, self.ghout = p % "down" + ".txt", idlefile(repo), p % "noloop" + ".txt", p % "ghreach" + ".txt", p % "ghout" + ".txt"
         self.stuckf, self.errf, self.histf = p % "stuck" + ".txt", p % "watch" + ".err", p % "history" + ".json"
         self.reading, self.notesf, self.blockf = p % "reading" + ".txt", p % "setaside" + ".txt", p % "blocked" + ".txt"
         self.owed = owed_lines(repo)
@@ -499,6 +499,23 @@ class Record:
         if write(self.stuckf, "".join(keep)):
             self.cur = out
 
+    def confirm_noloop(self):
+        """A noloop row only after two polls in a row and live health not reporting loop: true; kept when health fails
+        to read or omits a boolean loop. Already-reported noloop stays reported without re-asking health."""
+        if not any(f(x, 0) == "noloop" for x in self.cur):
+            rm(self.noloop)
+            return
+        if f"{self.repo}/noloop" in common_wake.lines_of(SEEN):
+            return
+        if not os.path.exists(self.noloop) and touch(self.noloop):
+            self.cur = [x for x in self.cur if f(x, 0) != "noloop"]
+            return
+        rc, h = ask(self.repo, self.main, "health", limit=10, err=self.errf)
+        v = _last(h) if rc == 0 else None
+        if isinstance(v, dict) and v.get("loop") is True:
+            rm(self.noloop)
+            self.cur = [x for x in self.cur if f(x, 0) != "noloop"]
+
     def ok(self):
         """The rows of a record that read."""
         rm(self.down)
@@ -518,6 +535,7 @@ class Record:
         elif not os.path.exists(self.idle):
             touch(self.idle)
             self.cur = [x for x in self.cur if not idle.iskey(f(x, 0))]
+        self.confirm_noloop()
         hread = ghread(self.rec)
         self.thirdpoll("ghreach", self.ghreach, hread)
         self.thirdpoll("gh", self.ghout, hread)
@@ -533,7 +551,7 @@ class Record:
         and written twice to conveyor-reported.txt."""
         s = common_wake.lines_of(SEEN)
         p = self.repo + "/"
-        for k, path in (("idle", self.idle), ("ghreach", self.ghreach), ("gh", self.ghout)):
+        for k, path in (("idle", self.idle), ("noloop", self.noloop), ("ghreach", self.ghreach), ("gh", self.ghout)):
             if not any(x.startswith(p) and (idle.iskey(x[len(p):]) if k == "idle" else x[len(p):] == k) for x in s):
                 rm(path)
         health = self.used == "health"

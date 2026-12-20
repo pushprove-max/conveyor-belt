@@ -5,7 +5,7 @@
 # `retry` (endcard()) and the loop (turnended(), revive()) can end the same card at once: it holds the card's block lock (<cards>/<card>.block, block()) from its look at the worktree to its end, so no block() reads the worktree while it does.
 # Each git command in the worktree runs under timeout WTGITWAIT (gonegit()): one that does not end is stopped and
 # named on stderr, the git commands after it are not run, nothing is kept, and it fails with 3, GONEHUNG set to that
-# git subcommand (endcard(), lib/run.sh, then blocks the card with its work left in the worktree). Bug: a git call in
+# git subcommand (endcard(), lib/stuck.sh, then blocks the card with its work left in the worktree). Bug: a git call in
 # the worktree that never ended kept `shut` waiting for good.
 WTGITWAIT=60
 gonegit() { # <worktree> <git subcommand and its arguments>: git's output; fails with 124 when it does not end in GITWAIT s (WTGITWAIT when unset; cardgit(), lib/cardgit.sh, sets STUCK)

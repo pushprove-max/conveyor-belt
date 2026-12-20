@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The commands each open card takes now (actsnap(), lib/snapshot.sh): {<card>: ["land", "fix", "shut"]}, the Board's
 buttons on a belt card. land and fix are skip-tests's (skipmodes(), skiprun() and ownfailed(), lib/skiptests.sh); shut
-is shut's (stuckcard() with any, lib/run.sh, then shutends()). An open card is one of the records with no landed,
+is shut's (stuckcard() with any, lib/stuck.sh, then shutends()). An open card is one of the records with no landed,
 closed or blocked line. Each reads the card's lines of the snapshot's copy of the records, where the shell asks the
 state database for them again (stdb ask card): the copy is of the same records, taken under their lock just before.
 

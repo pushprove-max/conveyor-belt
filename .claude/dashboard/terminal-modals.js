@@ -102,7 +102,7 @@
     return OPEN_CLI_MAP[rawKind];
   }
 
-  function isValidResearchCli(cli) {
+  function isValidAgentCli(cli) {
     if (typeof cli !== 'string' || !cli) return false;
     return window.DASH_TERM_UI.CLI_OPTIONS.some((item) => item.value !== 'shell-local' && item.value === cli);
   }
@@ -111,7 +111,15 @@
     const map = state && state.researchClis;
     if (!repo || !map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, repo)) return null;
     const cli = map[repo];
-    return isValidResearchCli(cli) ? cli : null;
+    return isValidAgentCli(cli) ? cli : null;
+  }
+
+  function canStartFreshForeman(state, session) {
+    return Boolean(
+      state && state.unlocked && session && session.kind === 'foreman'
+      && typeof session.repo === 'string' && session.repo
+      && isValidAgentCli(session.cli),
+    );
   }
 
   function buildNewPayload(newKind, repo, cli) {
@@ -133,28 +141,43 @@
     return state.foremen.find((f) => f && (f.repo === repo || (Array.isArray(f.projects) && f.projects.includes(repo)))) || null;
   }
 
+  function shellTargetPolicy(state, repo) {
+    const targets = state && Array.isArray(state.targets) ? state.targets : [];
+    const hasLocal = Boolean(repo) && targets.some((t) => t && t.repo === repo && t.kind === 'shell-local');
+    const hasHost = Boolean(repo) && targets.some((t) => t && t.repo === repo && t.kind === 'shell-host');
+    const isLane = Boolean(state && (state.newKind === 'lane-fast' || state.newKind === 'lane-research'));
+    const allowHost = hasHost && !isLane;
+    const remoteOnly = allowHost && !hasLocal;
+    return { hasLocal, hasHost, allowHost, allowLocal: !remoteOnly, remoteOnly };
+  }
+
+  function resolveCliValue(current, isResearch, configured, policy) {
+    if (isResearch) {
+      if (configured) return configured;
+      return (current === 'shell-local' || current === 'shell-host') ? 'claude' : current;
+    }
+    if (!policy.allowHost && current === 'shell-host') return 'shell-local';
+    if (policy.remoteOnly && (!current || current === 'shell-local')) return 'shell-host';
+    return current;
+  }
+
   function syncCliOptions(ctx) {
     const { els, state } = ctx;
     const isResearch = state.newKind === 'lane-research';
     const repo = els.newProject.value;
     const configured = isResearch ? researchCliForRepo(state, repo) : null;
+    const policy = shellTargetPolicy(state, repo);
     for (const opt of els.newCli.querySelectorAll('option')) {
       if (opt === els.newCliHost) continue;
-      const keep = !isResearch || (configured ? opt.value === configured : opt.value !== 'shell-local');
+      const keep = isResearch
+        ? (configured ? opt.value === configured : opt.value !== 'shell-local')
+        : (opt.value !== 'shell-local' || policy.allowLocal);
       opt.disabled = !keep;
       opt.hidden = !keep;
     }
-    const hasHostTarget = state.targets.some((t) => t && t.kind === 'shell-host');
-    const allowHost = hasHostTarget && state.newKind !== 'lane-fast' && !isResearch;
-    els.newCliHost.hidden = !allowHost;
-    els.newCliHost.disabled = !allowHost;
-    if (isResearch && configured) {
-      els.newCli.value = configured;
-    } else if (isResearch && (els.newCli.value === 'shell-local' || els.newCli.value === 'shell-host')) {
-      els.newCli.value = 'claude';
-    } else if (!isResearch && !allowHost && els.newCli.value === 'shell-host') {
-      els.newCli.value = 'shell-local';
-    }
+    els.newCliHost.hidden = !policy.allowHost;
+    els.newCliHost.disabled = !policy.allowHost;
+    els.newCli.value = resolveCliValue(els.newCli.value, isResearch, configured, policy);
     els.newCli.disabled = isResearch && !configured;
     els.newSubmit.disabled = !repo || !els.newCli.value || (isResearch && !configured);
   }
@@ -278,9 +301,14 @@
     fillNewProjectSelect(ctx, openSpec);
     syncCliOptions(ctx);
     const mapped = mappedOpenCli(rawKind);
-    const allowHost = !els.newCliHost.disabled;
-    if (mapped && state.newKind !== 'lane-research' && (mapped !== 'shell-host' || allowHost)) {
+    const policy = shellTargetPolicy(state, els.newProject.value);
+    const canUseMapped = mapped && state.newKind !== 'lane-research'
+      && (mapped !== 'shell-host' || policy.allowHost)
+      && (mapped !== 'shell-local' || policy.allowLocal);
+    if (canUseMapped) {
       els.newCli.value = mapped;
+    } else if (policy.remoteOnly) {
+      els.newCli.value = 'shell-host';
     }
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
@@ -590,17 +618,53 @@
     await actions.activateSession(session.id);
   }
 
+  async function startFreshForeman(ctx, startingFreshIds, session) {
+    const { state, actions } = ctx;
+    if (!canStartFreshForeman(state, session)) return;
+    const key = session.id || session.repo;
+    if (startingFreshIds.has(key)) return;
+    startingFreshIds.add(key);
+    actions.renderChrome();
+    let created;
+    try {
+      created = await actions.postJson('/api/terms', {
+        kind: 'foreman',
+        repo: session.repo,
+        cli: session.cli,
+        new: true,
+      });
+    } catch (err) {
+      startingFreshIds.delete(key);
+      actions.renderChrome();
+      actions.showNotice(err && err.message ? err.message : 'Could not start fresh Foreman.');
+      return;
+    }
+    startingFreshIds.delete(key);
+    if (!created || !created.id) {
+      actions.renderChrome();
+      actions.showNotice('Server returned no terminal session.');
+      return;
+    }
+    if (!state.sessions.some((s) => s.id === created.id)) state.sessions.push(created);
+    markForemanManaged(state, created);
+    await actions.activateSession(created.id);
+  }
+
   function createTermModals(deps) {
     const ctx = {
       els: deps.els,
       state: deps.state,
       actions: deps.actions,
     };
+    const startingFreshIds = new Set();
     return {
       openUnlockModal: () => openUnlockModal(ctx),
       openNewModal: (openSpec) => openNewModal(ctx, openSpec),
       openTakeoverModal: (fm) => openTakeoverModal(ctx, fm),
       handleTakeoverSubmit: (ev) => handleTakeoverSubmit(ctx, ev),
+      canStartFreshForeman: (session) => canStartFreshForeman(ctx.state, session),
+      isStartingFresh: (session) => Boolean(session && startingFreshIds.has(session.id || session.repo)),
+      startFreshForeman: (session) => startFreshForeman(ctx, startingFreshIds, session),
       loadMe: () => loadMe(ctx),
       openPolicy: () => openPolicy(ctx),
       openPolicyModal: () => openPolicyModal(ctx),
@@ -617,7 +681,9 @@
     buildPolicyPayload,
     createTermModals,
     buildNewPayload,
+    canStartFreshForeman,
     choiceSummaryFor,
     policyMfaBlockReason,
+    shellTargetPolicy,
   });
 })();

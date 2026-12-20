@@ -15,6 +15,7 @@
 <script defer src="/vendor/xterm/addon-fit.js"></script>
 <script defer src="/vendor/xterm/addon-web-links.js"></script>
 <script defer src="/parts/ct-term.js"></script>
+<script defer src="/terminal-ws.js"></script>
 <script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal-chrome.js"></script>
 <script defer src="/terminal-modals.js"></script>
@@ -85,6 +86,7 @@
         <span class="banner-actions">
           <button type="button" class="btn btn-primary" id="btn-reconnect">Reconnect</button>
           <button type="button" class="btn" id="btn-unlock-reconnect" hidden>Unlock to reconnect</button>
+          <button type="button" class="btn btn-primary" id="btn-banner-new" hidden>Start fresh</button>
           <button type="button" class="btn btn-danger" id="btn-banner-end" hidden>End session</button>
           <button type="button" class="btn" id="btn-banner-close" hidden>Close</button>
         </span>
@@ -151,6 +153,7 @@
     <button type="button" class="touch-key" data-touch-key="Down" aria-label="Arrow Down" disabled>↓</button>
     <button type="button" class="touch-key" data-touch-key="Left" aria-label="Arrow Left" disabled>←</button>
     <button type="button" class="touch-key" data-touch-key="Right" aria-label="Arrow Right" disabled>→</button>
+    <button type="button" class="touch-key" data-touch-key="Copy" aria-label="Copy selection" disabled>Copy</button>
     <button type="button" class="touch-key" data-touch-key="Paste" aria-label="Paste from clipboard" disabled>Paste</button>
   </div>
 

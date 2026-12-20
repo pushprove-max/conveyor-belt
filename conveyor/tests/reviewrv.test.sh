@@ -332,3 +332,154 @@ t_reviewtesteditswire() {
   [ ! -e "$dir/block.reason" ] && grep -qF 'test-edits scan failed' "$dir/pass4.err" \
     || fail "scan failure blocked card or omitted diagnostic: $(cat "$dir/block.reason" "$dir/pass4.err" 2>&1)"
 }
+
+# Bug it catches: a DONE-WHEN review retry through freshreview()/reviewed()/BOTHTRIES dropped attempt 1's judge step,
+# cost/usage and audit record from cards.jsonl/pyview/SPENTSTEPS, and leaked stale attempt-1 judge side effects into
+# $wt.outside, $wt.effects, $wt.rounds/heals.jsonl, $SELFHEALS and $DECLINED.
+t_dwretryjudge() {
+  local dir=$T/$CASE
+  ckpt after_build
+  # Pre-existing pass-1 side effects must survive a discarded attempt-1 retry untouched.
+  jq -cn '{finding: "[P2] prev.sh:1 earlier outside", reason: "prior", effect: "harm"}' > "$FXWT.outside"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE; c=c7; n=7; wt=$FXWT
+    REVIEW_PAUSE=0 vmode="" rv=$REVIEW prv="" sprompt="Build it." pretold="" more="" fixtree="" ftree="" rtree="" br="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pass=1 docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix=""
+    issue="{\"number\":7,\"body\":\"Done when: Link the page\",\"labels\":[]}"
+    redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }
+    prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }; began() { :; }
+    judgeon() { echo "[]"; }
+    healsadd "$c" "$n" "" "prior self-heals" "[P2] prev.sh:2 earlier heal" review "self-heals" >/dev/null || exit 10
+    declined "$c" "$n" judge "other: prior decline" "[P2] prev.sh:3 earlier decline" "other" || exit 10
+    mkdir -p "$ST" && cp "$SELFHEALS" "$dir/sh.before" && cp "$DECLINED" "$dir/dec.before" && cp "$wt.outside" "$dir/out.before"
+    rm -f "$wt.rounds/heals.jsonl" "$wt.effects"
+    echo 0 > "$dir/tr"
+    review() {
+      local tr; tr=$(($(cat "$dir/tr") + 1)); echo "$tr" > "$dir/tr"; : > "$1.events"
+      if [ "$tr" = 1 ]; then
+        printf "%s\n" "[P2] a.sh:1 decline me" "[P2] a.txt:2 heal me" "[P2] c.sh:1 outside me" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"
+        jq -cn "{model:\"rev1\",sec:4,tokens:{claude:40,codex:0},usage:{input:30,output:10}}"
+      else
+        printf "%s\n" "USER-VISIBLE: no" "DONE-WHEN: D1 holds" "VERDICT: GO" > "$1.review"
+        jq -cn "{model:\"rev1\",sec:5,tokens:{claude:50,codex:0},usage:{input:40,output:10}}"
+      fi
+    }
+    judgecall() {
+      printf "%s\n" "F1 DECLINE: other: not needed" "F2 OUTSIDE: self-heals: log recovers" "F3 OUTSIDE: harm: pre-existing bug" > "$1.judge"
+      jq -cn "{model:\"j1\",effort:\"low\",sec:7,tokens:{claude:120,codex:0},usage:{input:100,output:20}}"
+    }
+    cardreview || exit 11
+    reviewlines "$c" "$n" "$res" "$rline"
+    stdb ask card "$c" > "$dir/case1.lines"
+    pyview steps < "$dir/case1.lines" > "$dir/case1.steps"
+    jq -cs "$SPENTSTEPS" "$dir/case1.lines" > "$dir/case1.jqsteps"
+    cmp -s "$dir/sh.before" "$SELFHEALS" || { echo "SELFHEALS leaked on retry"; diff -u "$dir/sh.before" "$SELFHEALS"; exit 12; }
+    cmp -s "$dir/dec.before" "$DECLINED" || { echo "DECLINED leaked on retry"; diff -u "$dir/dec.before" "$DECLINED"; exit 13; }
+    cmp -s "$dir/out.before" "$wt.outside" || { echo "outside leaked on retry"; diff -u "$dir/out.before" "$wt.outside"; exit 14; }
+    [ ! -s "$wt.effects" ] && [ ! -s "$wt.rounds/heals.jsonl" ] || { echo "effects or heals.jsonl leaked on retry"; exit 15; }
+    jq -e "select(.step == \"judge\" and .of == \"review\" and .model == \"j1\" and .sec == 7 and .usage.input == 100 and .tokens.claude == 120)" "$dir/case1.lines" >/dev/null || { echo "missing attempt-1 judge line"; cat "$dir/case1.lines"; exit 16; }
+    jq -e "select(.step == \"review\" and .result == \"GO\") | .firstTry.spent.judge | (.model == \"j1\" and (.declined | length) == 1 and (.outside | length) == 1 and (.selfheals | length) == 1)" "$dir/case1.lines" >/dev/null || { echo "missing firstTry.spent.judge audit record"; cat "$dir/case1.lines"; exit 17; }
+    [ "$(jq "[.[] | select(.step == \"judge\" and .model == \"j1\")] | length" "$dir/case1.steps")" = 1 ] || { echo "pyview steps wrong judge count"; cat "$dir/case1.steps"; exit 18; }
+    cmp -s "$dir/case1.steps" "$dir/case1.jqsteps" || { echo "SPENTSTEPS != pyview steps"; diff -u "$dir/case1.steps" "$dir/case1.jqsteps"; exit 19; }'
+  [ "$RC" = 0 ] || fail "t_dwretryjudge failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+}
+
+# Bug it catches: when attempt 2 of a DONE-WHEN review retry fails into block(), attempt 1's judge step/audit record
+# was lost or stale attempt-1 declined findings leaked into $DECLINED.
+t_dwretryjudgeblock() {
+  local dir=$T/$CASE
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE; c=c7; n=7; wt=$FXWT
+    REVIEW_PAUSE=0 rv=$REVIEW prv="" sprompt="Build it." pretold="" more="" fixtree="" ftree="" br="" fin="" pass=1 refix=""
+    issue="{\"number\":7,\"body\":\"Done when: Link the page\",\"labels\":[]}"
+    redbrief() { :; }; warmon() { :; }; warmoff() { :; }; judgeon() { echo "[]"; }
+    declined "$c" "$n" judge "other: prior decline" "[P2] prev.sh:3 earlier decline" "other" || exit 10
+    mkdir -p "$ST" && cp "$DECLINED" "$dir/dec.before"
+    active=$(reviewactive "$issue"); echo 0 > "$dir/tr"
+    review() {
+      local tr; tr=$(($(cat "$dir/tr") + 1)); echo "$tr" > "$dir/tr"; : > "$1.events"
+      if [ "$tr" = 1 ]; then
+        printf "%s\n" "[P2] a.sh:1 decline blk" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"
+        jq -cn "{model:\"rev1\",sec:3,tokens:{claude:30,codex:0},usage:{input:20,output:10}}"
+      else
+        jq -cn "{step:\"review\",model:\"rev1\",sec:2,tokens:{claude:20,codex:0},usage:{input:15,output:5}}" > "$1.spent"
+        echo "reviewer crashed"; return 2
+      fi
+    }
+    judgecall() {
+      printf "%s\n" "F1 DECLINE: other: blk reason" > "$1.judge"
+      jq -cn "{model:\"j2\",effort:\"low\",sec:6,tokens:{claude:90,codex:0},usage:{input:70,output:20}}"
+    }
+    freshreview
+    stdb ask card "$c" > "$dir/case2.lines"
+    cmp -s "$dir/dec.before" "$DECLINED" || { echo "DECLINED leaked on failed retry"; cat "$DECLINED"; exit 20; }
+    jq -e "select(.step == \"judge\" and .of == \"review\" and .model == \"j2\" and .sec == 6 and .usage.input == 70)" "$dir/case2.lines" >/dev/null || { echo "block() dropped attempt-1 judge line"; cat "$dir/case2.lines"; exit 21; }
+    jq -e "select(.step == \"blocked\") | .spent.firstTry.spent.judge | (.model == \"j2\" and (.declined | length) == 1)" "$dir/case2.lines" >/dev/null || { echo "blocked line lost firstTry.spent.judge"; cat "$dir/case2.lines"; exit 22; }'
+  [ "$RC" = 0 ] || fail "t_dwretryjudgeblock failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+}
+
+# Bug it catches: when judged() runs with JUDGEHOLD=1 and attempt 1 is kept, judgecommit() failed to commit deferred
+# declined and outside side effects or left <worktree>.judge.hold behind.
+t_dwretryjudgekeep() {
+  local dir=$T/$CASE
+  setup '[]'
+  fx_wt : a.sh a
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'c=c7; n=7; wt=$FXWT
+    issue="{\"number\":7,\"body\":\"Done when: Link the page\",\"labels\":[]}"
+    judgeon() { echo "[]"; }
+    printf "%s\n" "[P2] k.sh:1 keep decline" "[P2] k.sh:2 keep outside" "USER-VISIBLE: no" "DONE-WHEN: D1 holds" "VERDICT: NO-GO" > "$wt.review"
+    judgecall() {
+      printf "%s\n" "F1 DECLINE: other: keep reason" "F2 OUTSIDE: harm: keep outside" > "$1.judge"
+      jq -cn "{model:\"j3\",effort:\"low\",sec:4,tokens:{claude:50,codex:0},usage:{input:40,output:10}}"
+    }
+    review() { :; }
+    t=$(JUDGEHOLD=1 judged "$c" "$n" "$wt" "brief" "{}" "$issue")
+    t=$(judgecommit "$c" "$n" "$wt" "$t")
+    grep -qF "keep outside" "$wt.outside" && grep -qF "keep decline" "$DECLINED" && [ ! -e "$wt.judge.hold" ] || { echo "judgecommit did not commit kept attempt 1"; exit 23; }'
+  [ "$RC" = 0 ] || fail "t_dwretryjudgekeep failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+}
+
+# Bug it catches: stopuse() while attempt 2 of a DONE-WHEN review retry runs dropped attempt 1's judge line before
+# writing review/stopped.
+t_dwretryjudgestop() {
+  local dir=$T/$CASE
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE; c=c10; n=10; wt=$CARDS/$c; mkdir -p "$wt"
+    record "$c" "$n" start ok "{\"of\":\"review\"}"
+    jq -cn "{reason:\"missing D1\",spent:{model:\"rev1\",sec:3,tokens:{claude:30,codex:0},usage:{input:20,output:10},judge:{model:\"j4\",sec:5,tokens:{claude:80,codex:0},usage:{input:60,output:20}}}}" > "$wt.firsttry"
+    stopuse "$c" "$n"
+    stdb ask card "$c" > "$dir/case4.lines"
+    jq -e "select(.step == \"judge\" and .of == \"review\" and .model == \"j4\" and .sec == 5 and .usage.input == 60)" "$dir/case4.lines" >/dev/null || { echo "stopuse() dropped attempt-1 judge line"; cat "$dir/case4.lines"; exit 24; }
+    jq -e "select(.step == \"review\" and .result == \"stopped\")" "$dir/case4.lines" >/dev/null || { echo "stopuse() dropped review/stopped line"; cat "$dir/case4.lines"; exit 25; }'
+  [ "$RC" = 0 ] || fail "t_dwretryjudgestop failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+}
+
+# Bug it catches (review E1): freshreview() kept a held whole-change GO with no findings and active Done-when items,
+# then judgecommit() ran healsstood() with REVIEWWHOLE unset so fixedheals() used line mode and left a self-heals entry
+# whose file changed (but not its cited line) on $SELFHEALS.
+t_dwretryjudgewhole() {
+  local dir=$T/$CASE
+  setup '[]'
+  fx_wt : a.txt one b.txt guide
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'c=c7; n=7; wt=$FXWT
+    REVIEW_PAUSE=0 rv=$REVIEW prv="" sprompt="Build it." pretold="" more="" fixtree="" ftree="" br="" fin="" pass=1 refix=""
+    issue="{\"number\":7,\"body\":\"Done when: Link the page\",\"labels\":[]}"
+    redbrief() { :; }; warmon() { :; }; warmoff() { :; }; judgeon() { echo "[]"; }
+    active=$(reviewactive "$issue")
+    in="[P3] a.txt:1 the step lacks its why. Proof: a.txt:1"
+    out="[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1"
+    for f in "$in" "$out"; do jq -cn --arg f "$f" "{card: \"c7\", from: \"review\", finding: \$f}" >> "$SELFHEALS" && healstree "$wt" "$f" || exit 3; done
+    echo "the missing why" >> "$wt/a.txt" && git -C "$wt" add a.txt || exit 3
+    review() {
+      : > "$1.events"
+      printf "%s\n" "USER-VISIBLE: no" "DONE-WHEN: D1 holds" "VERDICT: GO" > "$1.review"
+      jq -cn "{model:\"rev1\",sec:3,tokens:{claude:30,codex:0},usage:{input:20,output:10}}"
+    }
+    freshreview
+    [ ! -e "$wt.judge.hold" ] || { echo "judge.hold left behind"; exit 26; }
+    [ "$(jq -r .finding "$SELFHEALS")" = "$out" ] || { echo "expected only untouched b.txt entry"; cat "$SELFHEALS"; exit 27; }'
+  [ "$RC" = 0 ] || fail "t_dwretryjudgewhole failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
+}

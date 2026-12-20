@@ -89,6 +89,12 @@ def preset_ok(v):
     return False
 
 
+def body_ok(x):
+    """Whether x is a multiline text body: non-blank printable lines, up to TEST_ISSUE_BODY chars."""
+    return (1 <= len(x.strip()) and len(x) <= globals()['TEST_ISSUE_BODY']
+            and all(line.isprintable() for line in x.split('\n')))
+
+
 def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
@@ -182,14 +188,15 @@ def control_ok(body):
         return globals()['ISSUE'].fullmatch(v[0]) is not None and (
             v[1:] in (['--fresh'], ['--no-decision']) or
             n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
-    if a in ('comment-retry', 'decide') and n == 2:
-        key = globals()['ISSUE' if a == 'comment-retry' else 'BELTCARD']
+    if a == 'comment-retry' and n == 2:
+        return globals()['ISSUE'].fullmatch(v[0]) is not None and body_ok(v[1])
+    if a == 'decide' and n == 2:
         # A bare number selects an option and must carry the question's --asked time.
-        return (key.fullmatch(v[0]) is not None and globals()['said_ok'](v[1], 500)
-                and (a != 'decide' or not re.fullmatch('[0-9]+', v[1])))
+        return (globals()['BELTCARD'].fullmatch(v[0]) is not None and globals()['said_ok'](v[1], 500)
+                and not re.fullmatch('[0-9]+', v[1]))
     if a in ('shut', 'skip-tests'):
         return n > 0 and globals()['BELTCARD'].fullmatch(v[0]) is not None and (
-            n == 1 if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
+            (n == 1 or (n == 2 and v[1] == '--done')) if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
     if a == 'undo-auto':
         return n == 1 and re.fullmatch(r'[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+', v[0]) is not None
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
@@ -336,8 +343,8 @@ def control_ok(body):
         return n in (1, 2) and MODEL.fullmatch(v[0]) is not None and (n == 1 or v[1] in EFFORTS)
     if a == 'test-issue':  # File an issue about a test file, or one about each of a list: the file, the title, then the body the owner read and edited
         return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
-            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
-            and all(line.isprintable() for line in b.split('\n')) for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
+            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and body_ok(b)
+            for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
@@ -678,7 +685,7 @@ def control_script(action, args, main, today, record=None, user=None):
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
-        return f'''MAIN={q(record or main)}
+        return f'''{globals()['portable_path'](main)}MAIN={q(record or main)}
 HERE={q(main + '/conveyor')}
 . "$HERE/lib/standing.sh" || exit 1
 state=$({conv} state-dir) && [ -n "$state" ] || exit 1
@@ -714,7 +721,7 @@ done'''
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
     if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file', 'ssot-audit', 'ssot-audit-stop', 'ssot-dismiss', 'ssot-restore', 'ssot-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and SSOT audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
-        return globals()[action.replace('-', '_') + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part', 'spine', 'tests-reset') else globals()['suite_plan_script' if action.startswith('suite-plan') else 'pattern_scan_script'](action, args, conv, record or main)
+        return globals()[action.replace('-', '_') + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part', 'spine', 'tests-reset') else globals()['suite_plan_script' if action.startswith('suite-plan') else 'pattern_scan_script'](action, args, conv, record or main, main)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':
@@ -807,7 +814,7 @@ done'''
     if action in ('approve', 'decline'):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
-        path = f'. {q(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
+        path = globals()['portable_path'](main)  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
         main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
         if globals()['REDCARD'].fullmatch(args[0]):
             return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)

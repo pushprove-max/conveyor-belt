@@ -479,6 +479,80 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         with mock.patch.object(os, 'lstat', side_effect=fake_lstat):
             self.assertEqual(ds.term_research_clis(), {'valid': 'codex'})
 
+    def _init_remote_repo(self, path, remote_url, research_cli=None):
+        repo = init_main_repo(path)
+        subprocess.run(['git', '-C', repo, 'remote', 'add', 'origin', remote_url], check=True)
+        if research_cli:
+            dh.write(os.path.join(repo, '.conveyor', 'project.json'),
+                     json.dumps({'lanes': {'research': {'cli': research_cli, 'model': 'm', 'effort': 'low'}}}))
+        return repo
+
+    def test_remote_host_lane_resolution_and_research_clis(self):
+        # Bug (#3780): _term_resolve_host_main() and term_research_clis() ran _term_dir_owned_by_me() directly on
+        # remote records[].main paths in SSH host.json setups, causing HTTP 409 for lane launches and {} for
+        # researchClis.
+        log = self._start_tmux_fixture()
+        parent = os.path.dirname(dh.M)
+        evil = self._init_remote_repo(os.path.join(parent, 'a-evil-app'), 'https://github.com/evil/app.git')
+        other_host = self._init_remote_repo(os.path.join(parent, 'b-other-app'), 'https://gitlab.example.com/org/app.git')
+        good = self._init_remote_repo(os.path.join(parent, 'c-good-app'), 'git@github.com:org/app.git', 'codex')
+        fast_wt = add_worktree(good, f'{good}-fast-lane', 'fast-lane')
+        research_wt = add_worktree(good, f'{good}-research', 'unused', detach=True)
+        alt_dir = tempfile.mkdtemp(prefix='alt-remote.')
+        alt_repo = self._init_remote_repo(os.path.join(alt_dir, 'alt-app'), 'git@github.com:org/alt-app.git', 'opencode')
+        alt_fast_wt = add_worktree(alt_repo, f'{alt_repo}-fast-lane', 'fast-lane')
+        self.addCleanup(lambda: [shutil.rmtree(p, ignore_errors=True) for p in (evil, other_host, good, fast_wt, research_wt, alt_dir)])
+
+        host_path = os.path.join(dh.M, 'conveyor', 'host.json')
+        records = [
+            {'repo': 'app', 'main': '/remote/app'},
+            {'repo': 'alt-app', 'main': '/remote/alt-app', 'lanes': {'fast': {'worktree': alt_fast_wt}}},
+        ]
+        dh.write(host_path, json.dumps({'host': 'buildbox', 'ssh': 'buildbox', 'main': '/remote/app', 'records': records}))
+        jar = self._enroll_and_unlock()
+        orig_run = ds.run_script
+        ssh_calls = []
+
+        def fake_ssh(remote_url, fail=False):
+            def _run(args, timeout, env=None, stdin=None):
+                if args and args[0] == 'ssh':
+                    ssh_calls.append(args)
+                    return subprocess.CompletedProcess(args, 1, '', 'unreachable') if fail else \
+                        subprocess.CompletedProcess(args, 0, f'{remote_url}\n', '')
+                return orig_run(args, timeout, env=env, stdin=stdin)
+            return _run
+
+        # GET /api/terms researchClis never runs SSH: ambiguous colliding candidates for 'app' omit it, while
+        # 'alt-app' resolves via its recorded non-symlink, owned fast-lane worktree git-common-dir.
+        with mock.patch.object(ds, 'run_script', side_effect=fake_ssh('https://github.com/org/app.git')):
+            self.assertEqual(ds.term_research_clis(), {'alt-app': 'opencode'})
+        self.assertEqual(ssh_calls, [])
+
+        # Recording a verified research worktree resolves 'app' in term_research_clis() with zero SSH calls.
+        records[0]['lanes'] = {'research': {'worktree': research_wt}}
+        dh.write(host_path, json.dumps({'host': 'buildbox', 'ssh': 'buildbox', 'main': '/remote/app', 'records': records}))
+        with mock.patch.object(ds, 'run_script', side_effect=fake_ssh('https://github.com/org/app.git')):
+            self.assertEqual(ds.term_research_clis(), {'app': 'codex', 'alt-app': 'opencode'})
+        self.assertEqual(ssh_calls, [])
+
+        # POST /api/terms lane-fast and lane-research verify exact remote over SSH and pick c-good-app over collisions.
+        for body, want_main, want_wt, remote in (
+            ({'kind': 'lane-fast', 'repo': 'app', 'cli': 'claude'}, good, fast_wt, 'https://github.com/org/app.git'),
+            ({'kind': 'lane-research', 'repo': 'app', 'cli': 'codex'}, good, research_wt, 'https://github.com/org/app.git'),
+            ({'kind': 'lane-fast', 'repo': 'alt-app', 'cli': 'codex'}, alt_repo, alt_fast_wt, 'https://github.com/org/alt-app.git'),
+        ):
+            with mock.patch.object(ds, 'run_script', side_effect=fake_ssh(remote)):
+                r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 201, r.body)
+            launch = next((ln for ln in dh.lines(log) if f'-s {r.json()["id"]} -c {os.path.realpath(want_wt)}' in ln), '')
+            self.assertIn(f'CONVEYOR_MAIN={os.path.realpath(want_main)}', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+
+        # SSH failure refuses lane launches with 409 rather than falling back to basename matching or worktree path.
+        with mock.patch.object(ds, 'run_script', side_effect=fake_ssh('https://github.com/org/app.git', fail=True)):
+            self.assertEqual(dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'app', 'cli': 'claude'}, jar).status, 409)
+            self.assertEqual(dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'app', 'cli': 'codex'}, jar).status, 409)
+
 
 if __name__ == '__main__':
     unittest.main()

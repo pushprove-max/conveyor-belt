@@ -379,5 +379,84 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertEqual(out2["requests"], 1)
 
 
+ZERO_USAGE = {"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 0}
+
+
+class CardCostsZeroToken(unittest.TestCase):
+    def test_zero_token_rejected_steps_price_at_zero_and_stay_out_of_seen(self):
+        # Bug: rejected/misspelled model slugs with all-zero usage and no unread error stayed unpriced
+        # and entered part["seen"], causing false Needs You -> Models with no price alerts.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        since = "2026-12-01T00:00:00Z"
+        steps = [
+            {"step": "split", "model": "bad-slug", "time": "2026-12-19T10:00:00Z", "usage": dict(ZERO_USAGE)},
+            {"step": "build", "model": "bad-bymodel", "time": "2026-12-19T10:01:00Z", "usage": dict(ZERO_USAGE),
+             "stats": {"byModel": {"bad-bymodel": dict(ZERO_USAGE)}}},
+            {"step": "review", "model": "opencode:vendor/bad", "time": "2026-12-19T10:02:00Z", "usage": dict(ZERO_USAGE)},
+            {"step": "judge", "model": "claude-opus-5-5", "time": "2026-12-19T10:03:00Z", "usage": dict(ZERO_USAGE)},
+        ]
+        out = board.card_costs({"since": since, "cards": [{"steps": steps}]})
+        got = out["cards"][0]["steps"]
+        for s in got:
+            self.assertEqual(s["usd"], 0, f"expected $0 for {s['model']}")
+            self.assertNotIn("unpriced", s)
+        self.assertEqual(out["cards"][0]["usd"], 0)
+        # Known zero-token step keeps pricedAs/pricedBy so metrics.py/metrics.jq do not count it as leftOut.
+        self.assertEqual(got[3]["pricedAs"], "claude-opus-5-5")
+        self.assertEqual(got[3]["pricedBy"], {"claude-opus-5-5": {"usd": 0.0, "tokens": 0}})
+        self.assertEqual(out["seen"], [])
+
+    def test_nonzero_unread_and_positive_cost_steps_keep_unpriced_and_seen_behavior(self):
+        # Bug: guarding zero-token rejected steps must not hide unknown models that ran tokens,
+        # unread steps (which may have consumed tokens), corrupt byModel counts, or OpenCode fees.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        since = "2026-12-01T00:00:00Z"
+        steps = [
+            {"step": "build", "model": "unknown-used", "time": "2026-12-19T10:00:00Z",
+             "usage": {**ZERO_USAGE, "input": 100}},
+            {"step": "review", "model": "unknown-unread", "time": "2026-12-19T10:01:00Z",
+             "unread": "truncated", "usage": dict(ZERO_USAGE)},
+            {"step": "fix", "model": "claude-opus-5-5", "time": "2026-12-19T10:02:00Z",
+             "usage": dict(ZERO_USAGE), "stats": {"byModel": {"unknown-bymodel": {**ZERO_USAGE, "input": 50}}}},
+            {"step": "judge", "model": "opencode:vendor/fee", "time": "2026-12-19T10:03:00Z",
+             "usage": {**ZERO_USAGE, "cost": 0.05}},
+            {"step": "build", "model": "claude-opus-5-5", "time": "2026-12-19T10:04:00Z",
+             "usage": {**ZERO_USAGE, "input": 10},
+             "alsoUsed": [{"model": "rejected-retry", "usage": dict(ZERO_USAGE)}]},
+            {"step": "build", "model": "unknown-corrupt", "time": "2026-12-19T10:05:00Z",
+             "usage": dict(ZERO_USAGE), "stats": {"byModel": {"unknown-corrupt": {"input": "bad"}}}},
+        ]
+        out = board.card_costs({"since": since, "cards": [{"steps": steps}]})
+        got = out["cards"][0]["steps"]
+        self.assertIsNone(got[0]["usd"])
+        self.assertIn("no price for its model: unknown-used", got[0]["unpriced"])
+        self.assertIsNone(got[1]["usd"])
+        self.assertIn("could not be read", got[1]["unpriced"])
+        self.assertIsNone(got[2]["usd"])
+        self.assertIn("unknown-bymodel", got[2]["unpriced"])
+        self.assertEqual(got[3]["usd"], 0.05)
+        self.assertNotIn("unpriced", got[3])
+        self.assertIsNotNone(got[4]["usd"])
+        self.assertIsNone(got[5]["usd"])
+        self.assertIn("unknown-corrupt", got[5]["unpriced"])
+        seen = {x["model"]: x for x in out["seen"]}
+        self.assertEqual(set(seen), {"unknown-used", "unknown-unread", "unknown-bymodel",
+                                     "opencode:vendor/fee", "claude-opus-5-5", "unknown-corrupt"})
+        for m in ("unknown-used", "unknown-unread", "unknown-bymodel", "unknown-corrupt"):
+            self.assertIsNone(seen[m]["as"])
+        self.assertNotIn("rejected-retry", seen)
+
+    def test_work_cost_live_zero_stays_unknown(self):
+        # Bug: a running live session with live.zero=True must stay unpriced (state: unknown), not $0.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        out = board.work_cost({"steps": [], "live": {"step": "build", "model": "bad-slug", "zero": True, "usage": dict(ZERO_USAGE)}})
+        self.assertIsNone(out["usd"])
+        self.assertEqual(out["state"], "unknown")
+        self.assertEqual(out["unpriced"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -723,7 +723,10 @@
   // Keep all five counts together. The focus stays on the filter it was on;
   // when that filter is gone (its last item answered), on the filter shown now (All), and with no filter, on the panel.
   function drawFilters(el, c) {
-    const pilot = el.querySelector('#btn-autopilot-drawer'), a = app.partData(CT.DOCKED)?.autopilot;
+    const pilot = el.querySelector('#btn-autopilot-drawer');
+    const board = app.lacks('board') ? null : app.partData('board');
+    const repo = board ? app.project(board)?.repo : app.projectOnly();
+    const a = CT.autopilotOf(app.partData(CT.DOCKED), repo);
     const label = CT.autopilotLabel(a);
     if (keyed(pilot, [label])) pilot.textContent = label;
     const box = el.querySelector('.dock-filters'), on = c?.all ? CT.DOCK_FILTERS : [];

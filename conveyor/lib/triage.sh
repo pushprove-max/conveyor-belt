@@ -37,6 +37,8 @@ def precedent($rows):
      | [(.question | keywords)[] | select(IN($words[]))] | select(length > 0)
      | {score:length, row:$row}] | max_by(.score).row;
 def choice($label;$action;$args): {label:$label,action:$action,args:$args};
+# Match TEST_ISSUE_BODY in .claude/scripts/dashboard_server_control.py and keep lines printable for comment-retry.
+def comment_body: gsub("\r\n?"; "\n") | gsub("\t"; " ") | gsub("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]"; "") | .[0:2500];
 def diagnose($group;$rows):
   . as $c
   | (.reason // .question // .sentence // .title // .cost // $group) as $why
@@ -63,7 +65,7 @@ def diagnose($group;$rows):
         {kind:"shut-on-main",label:"Shut cards already on main"}]
      elif $group == "blocked" and testblock and
        (any($prior[]; testblock and (.card == $c.card or ($c.issue > 0 and .issue == $c.issue))) | not) then
-       ["Tests blocked the card for the first time.", if .issue > 0 then choice("Comment and retry";"comment-retry";[.issue,.reason])
+       ["Tests blocked the card for the first time.", if .issue > 0 then choice("Comment and retry";"comment-retry";[.issue,(.reason | comment_body)])
          else choice("Retry";"retry";[.card]) end, [$review],true,{kind:"first-test-retry",label:"Retry the first test failure"}]
      elif $group == "heldCards" then
        [$why, choice("Release";"release";[.card]), [choice("Shut";"shut";[.card])]]

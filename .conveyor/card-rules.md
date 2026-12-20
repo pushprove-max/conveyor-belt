@@ -66,6 +66,13 @@
 
 - The test lint checks `loop run`, `loop serve`, `conveyor.sh run` and `conveyor.sh serve` for the `# loop: <why>` comment.
 
+- When a card adds or changes a CLI (`claude`, `codex`, `opencode`, `antigravity`), a `pack.schema.json` enum or setting,
+  a wake kind (`watch_jq.py`, `pending_fresh()`, `stop.py`), a Board control action (`triage.sh`, JS,
+  `dashboard_server_control.py`, `dashboard_server_base.py`), a guard input shape (`MultiEdit`, `apply_patch`), or a
+  path reader touching `records[].main` or SSH wrappers: check every sibling producer and consumer, test the real
+  handoff between them (not hand-crafted single-line or local-only mocks), and verify remote-SSH behavior
+  (`records[].main` not existing locally, non-interactive macOS SSH `PATH`).
+
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).

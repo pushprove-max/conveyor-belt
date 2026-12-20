@@ -652,16 +652,17 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
 # retry and TERM-stop cleanup. Reads caller's how, tools, pm, sb, box (for debug) and stopped; sets rc.
 tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
   local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
-  local _how=${how:-} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() tp='' tx txp k px=''
+  local _how=${how:-} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() txq=() tp='' tx txp k px=''
   if [ "$_how" = debug ]; then _box=("${box[@]}"); else _restrict=("${CLAUDE_RESTRICT[@]}"); fi
+  if [ "$cli" = antigravity ]; then txq=(jq --unbuffered -Rrn "$AGYANSWER"); else txq=(jq --unbuffered -Rrj "$TATEXT"); fi
   rc=0
   # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
   # (loginfallback()): its output is read once it is all written, so each try has its own writer.
   while :; do
     if [ -n "$also" ]; then
-      exec {tx}> >(tee -a "$ev" | jq --unbuffered -Rrj "$TATEXT" | tee -a "$also" >> "$txt"); txp=$!
+      exec {tx}> >(tee -a "$ev" | "${txq[@]}" | tee -a "$also" >> "$txt"); txp=$!
     else
-      exec {tx}> >(tee -a "$ev" | jq --unbuffered -Rrj "$TATEXT" >> "$txt"); txp=$!
+      exec {tx}> >(tee -a "$ev" | "${txq[@]}" >> "$txt"); txp=$!
     fi
     ( unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; export PATH=$CARDS/testactions/bin:$PATH
       [ -z "$px" ] || export PROXY_NOW=1
@@ -682,7 +683,8 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
         codex) cd "$wt" && codexargs && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
           -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
         opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ;;
-        antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
+        antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
+        *) echo "unsupported CLI ${cli:-none} for test action" >&2; exit 1 ;;
       esac ) <<<"$prompt" 1>&"$tx" 2>> "$err" & tp=$!
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then

@@ -27,13 +27,13 @@ mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/da
   "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
   "$SW/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SW/versions/$INST_V/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$SW/versions/$INST_V/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$SW/versions/$INST_V/conveyor/lib/"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/terminal.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/terminal.css"
-printf '#!/usr/bin/env bash\n' > "$SW/versions/$INST_V/.claude/scripts/dashboard_term_service.sh"
+cp "$HERE/dashboard_term_service.sh" "$HERE/dashboard_term_probe.sh" "$SW/versions/$INST_V/.claude/scripts/"
 cat > "$SW/bin/systemctl" <<EOF
 #!/usr/bin/env bash
 if [ "\${2:-}" = restart ]; then
@@ -63,7 +63,7 @@ chmod +x "$SW/data/conveyor/board-venv/bin/python3"
 printf '%s\n' "$OLD_DASH" > "$SW/out/data.js"
 
 # Step 1: dashboard.sh --install scrubs data.js before restart; the stubbed restart forces the old loop to republish.
-env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SW/home" XDG_DATA_HOME="$SW/data" PATH="$SW/bin:$PATH" CONVEYOR_HOST_OS=Linux \
+env -u CONVEYOR_HOOK_FIRE_LOG -u XDG_CONFIG_HOME HOME="$SW/home" XDG_DATA_HOME="$SW/data" PATH="$SW/bin:$PATH" CONVEYOR_HOST_OS=Linux \
   CONVEYOR_MAIN="$SW/proj" CONVEYOR_DASHBOARD_DIR="$SW/out" \
   bash "$SW/versions/$INST_V/.claude/scripts/dashboard.sh" --install >/dev/null \
   || fail "dashboard.sh --install failed during release-switch check"
@@ -77,7 +77,7 @@ run_loop_once() {
   rm -f "$SW/served-data.js" "$SW/served.fifo" "$SW/loop.err"
   mkfifo "$SW/served.fifo"
   python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
-    env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SW/home" XDG_DATA_HOME="$SW/data" PATH="$SW/bin:$PATH" CONVEYOR_HOST_OS=Linux \
+    env -u CONVEYOR_HOOK_FIRE_LOG -u XDG_CONFIG_HOME HOME="$SW/home" XDG_DATA_HOME="$SW/data" PATH="$SW/bin:$PATH" CONVEYOR_HOST_OS=Linux \
     CONVEYOR_MAIN="$SW/proj" CONVEYOR_DASHBOARD_DIR="$SW/out" \
     bash "$SW/versions/$INST_V/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$SW/loop.err" &
   LOOP_PID=$!
@@ -115,14 +115,14 @@ mkdir -p "$LP/main/.claude/scripts" "$LP/main/.claude/dashboard" "$LP/main/conve
 git init -q -b main "$LP/main"
 git -C "$LP/main" config user.name test && git -C "$LP/main" config user.email test@example.com
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/main/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$LP/main/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$LP/main/conveyor/lib/"
 printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LP" > "$LP/main/conveyor/conveyor.sh"
 chmod +x "$LP/main/conveyor/conveyor.sh"
 printf '<html></html>\n' > "$LP/main/.claude/dashboard/index.html"
 git -C "$LP/main" add . && git -C "$LP/main" commit -qm init
 git -C "$LP/main" worktree add -q --detach "$LP/wt"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/inst/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$LP/inst/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$LP/inst/conveyor/lib/"
 mkfifo "$LP/srv.fifo" "$LP/stm.fifo" "$LP/cyc.fifo"
 cat > "$LP/data/conveyor/board-venv/bin/python3" <<EOF
 #!/usr/bin/env bash
@@ -222,13 +222,13 @@ IH_INST=$IH/inst/.claude
 mkdir -p "$IH_INST/scripts" "$IH_INST/dashboard/parts" "$IH/inst/conveyor/lib" \
   "$IH/proj" "$IH/out" "$IH/home" "$IH/bin" "$IH/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$IH_INST/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$IH/inst/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$IH/inst/conveyor/lib/"
 printf '<html></html>\n' > "$IH_INST/dashboard/index.html"
 printf 'body{}\n' > "$IH_INST/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$IH_INST/dashboard/parts/ct-shell.js"
 printf '<html></html>\n' > "$IH_INST/dashboard/terminal.html"
 printf 'body{}\n' > "$IH_INST/dashboard/terminal.css"
-printf '#!/usr/bin/env bash\n' > "$IH_INST/scripts/dashboard_term_service.sh"
+cp "$HERE/dashboard_term_service.sh" "$HERE/dashboard_term_probe.sh" "$IH_INST/scripts/"
 cat > "$IH/bin/systemctl" <<EOF
 #!/usr/bin/env bash
 if [ "\${2:-}" = restart ]; then : > "$IH/restarted"; fi
@@ -261,7 +261,7 @@ IH_PLIST=$IH/home/Library/LaunchAgents/com.conveyor.dashboard.plist
 ih_install() {
   rm -f "$IH_SVC" "$IH_PLIST" "$IH/restarted" "$IH/install.err"
   env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_TMUX_BIN \
-    -u CONVEYOR_DASHBOARD_AUTH -u CONVEYOR_RULING_LOG \
+    -u CONVEYOR_DASHBOARD_AUTH -u CONVEYOR_RULING_LOG -u XDG_CONFIG_HOME -u CONVEYOR_DASHBOARD_PORT \
     HOME="$IH/home" XDG_DATA_HOME="$IH/data" PATH="$IH/bin:$PATH" \
     CONVEYOR_MAIN="$IH/proj" CONVEYOR_DASHBOARD_DIR="$IH/out" \
     "$@" bash "$IH_INST/scripts/dashboard.sh" --install >/dev/null 2>"$IH/install.err"
@@ -346,12 +346,82 @@ grep -qF "<key>CONVEYOR_TERM_SOCKET</key><string>$TERM_SOCK</string>" "$IH_PLIST
 grep -qF "<key>CONVEYOR_TERM_TMUX_BIN</key><string>$TERM_TMUX</string>" "$IH_PLIST" \
   || fail "launchd plist dropped CONVEYOR_TERM_TMUX_BIN: $(cat "$IH_PLIST")"
 
+# Bug it catches (#3783 slice 4, D4): dashboard_service.sh hardcoded $HOME/.config/systemd/user/dashboard.service on
+# install() and uninstall(), wrote unescaped systemd unit values (and accepted newlines), and dropped CONVEYOR_DASHBOARD_PORT.
+# 1. Custom XDG_CONFIG_HOME on install and uninstall (leaving default $HOME/.config decoy untouched).
+IH_XDG=$IH/xdg-cfg
+IH_XDG_SVC=$IH_XDG/systemd/user/dashboard.service
+mkdir -p "${IH_SVC%/*}"
+printf 'decoy\n' > "$IH_SVC"
+rm -f "$IH_XDG_SVC" "$IH/restarted" "$IH/install.err"
+env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_DASHBOARD_PORT -u CONVEYOR_DASHBOARD_AUTH -u CONVEYOR_RULING_LOG \
+  HOME="$IH/home" XDG_CONFIG_HOME="$IH_XDG" XDG_DATA_HOME="$IH/data" PATH="$IH/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$IH/proj" CONVEYOR_DASHBOARD_DIR="$IH/out" \
+  bash "$IH_INST/scripts/dashboard.sh" --install >/dev/null 2>"$IH/install.err" \
+  || fail "Linux install() with custom XDG_CONFIG_HOME failed: $(cat "$IH/install.err")"
+[ -s "$IH_XDG_SVC" ] || fail "install() did not write unit under custom XDG_CONFIG_HOME ($IH_XDG_SVC)"
+[ "$(cat "$IH_SVC")" = decoy ] || fail "install() overwrote $IH_SVC instead of using XDG_CONFIG_HOME"
+grep -qxF "Environment=\"XDG_CONFIG_HOME=$IH_XDG\"" "$IH_XDG_SVC" \
+  || fail "systemd unit omitted XDG_CONFIG_HOME: $(cat "$IH_XDG_SVC")"
+! grep -qE '^Environment="CONVEYOR_DASHBOARD_PORT=' "$IH_XDG_SVC" \
+  || fail "systemd unit included unset CONVEYOR_DASHBOARD_PORT: $(cat "$IH_XDG_SVC")"
+env HOME="$IH/home" XDG_CONFIG_HOME="$IH_XDG" PATH="$IH/bin:$PATH" CONVEYOR_HOST_OS=Linux \
+  bash "$IH_INST/scripts/dashboard.sh" --uninstall >/dev/null 2>&1 \
+  || fail "Linux uninstall() with custom XDG_CONFIG_HOME failed"
+[ ! -e "$IH_XDG_SVC" ] || fail "uninstall() did not remove unit under custom XDG_CONFIG_HOME"
+[ "$(cat "$IH_SVC")" = decoy ] || fail "uninstall() deleted $IH_SVC instead of XDG_CONFIG_HOME unit"
+rm -f "$IH_SVC"
+
+# 2. CONVEYOR_DASHBOARD_PORT forwarding on Linux systemd and macOS launchd (and omitted when unset on macOS).
+ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_PORT=8791 \
+  || fail "Linux install() with CONVEYOR_DASHBOARD_PORT failed: $(cat "$IH/install.err")"
+grep -qxF 'Environment="CONVEYOR_DASHBOARD_PORT=8791"' "$IH_SVC" \
+  || fail "systemd unit dropped CONVEYOR_DASHBOARD_PORT: $(cat "$IH_SVC")"
+ih_install CONVEYOR_HOST_OS=Darwin || fail "Darwin install() with unset CONVEYOR_DASHBOARD_PORT failed: $(cat "$IH/install.err")"
+! grep -qF '<key>CONVEYOR_DASHBOARD_PORT</key>' "$IH_PLIST" \
+  || fail "launchd plist included unset CONVEYOR_DASHBOARD_PORT: $(cat "$IH_PLIST")"
+ih_install CONVEYOR_HOST_OS=Darwin CONVEYOR_DASHBOARD_PORT=8791 \
+  || fail "Darwin install() with CONVEYOR_DASHBOARD_PORT failed: $(cat "$IH/install.err")"
+grep -qF '<key>CONVEYOR_DASHBOARD_PORT</key><string>8791</string>' "$IH_PLIST" \
+  || fail "launchd plist dropped CONVEYOR_DASHBOARD_PORT: $(cat "$IH_PLIST")"
+
+# 3. Systemd value escaping (% in Description, % \ " $ in ExecStart, % \ " in Environment) and newline refusal.
+ESC_ROOT=$IH/'esc%a$b"c\d'
+ESC_OUT=$IH/'out%u$v'
+ESC_HOME=$IH/'home%u$v"q\s'
+ESC_SOCK=$IH/'sock%u$v"q\s'
+ESC_XDG=$IH/'cfg%u'
+ESC_SVC=$ESC_XDG/systemd/user/dashboard.service
+mkdir -p "$ESC_HOME" "$ESC_OUT" "$ESC_XDG"
+cp -r "$IH/inst" "$ESC_ROOT"
+env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_DASHBOARD_AUTH -u CONVEYOR_RULING_LOG -u CONVEYOR_DASHBOARD_PORT \
+  HOME="$ESC_HOME" XDG_CONFIG_HOME="$ESC_XDG" XDG_DATA_HOME="$IH/data" PATH="$IH/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$IH/proj" CONVEYOR_DASHBOARD_DIR="$ESC_OUT" \
+  CONVEYOR_TERM_SOCKET_DIR="$ESC_SOCK" \
+  bash "$ESC_ROOT/.claude/scripts/dashboard.sh" --install >/dev/null 2>"$IH/install.err" \
+  || fail "Linux install() with special systemd characters failed: $(cat "$IH/install.err")"
+grep -qxF "Description=Conveyor dashboard: re-collects $IH/out%%u\$v/data.js every 60 s" "$ESC_SVC" \
+  || fail "systemd Description= did not escape %: $(cat "$ESC_SVC")"
+grep -qxF "ExecStart=\"$BASH\" \"$IH/esc%%a\$\$b\\\"c\\\\d/.claude/scripts/dashboard.sh\" --loop" "$ESC_SVC" \
+  || fail "systemd ExecStart= did not escape % \\ \" \$: $(cat "$ESC_SVC")"
+grep -qxF "Environment=\"HOME=$IH/home%%u\$v\\\"q\\\\s\"" "$ESC_SVC" \
+  || fail "systemd Environment= HOME did not escape % \\ \": $(cat "$ESC_SVC")"
+grep -qxF "Environment=\"CONVEYOR_TERM_SOCKET_DIR=$IH/sock%%u\$v\\\"q\\\\s\"" "$ESC_SVC" \
+  || fail "systemd Environment= CONVEYOR_TERM_SOCKET_DIR did not escape % \\ \": $(cat "$ESC_SVC")"
+rm -f "$IH_SVC" "$IH/restarted" "$IH/install.err"
+! ih_install CONVEYOR_HOST_OS=Linux CONVEYOR_DASHBOARD_PORT=$'8791\nExecStart=/bin/false' \
+  || fail "install() accepted newline in CONVEYOR_DASHBOARD_PORT"
+grep -qF 'dashboard: refusing CONVEYOR_DASHBOARD_PORT containing newline' "$IH/install.err" \
+  || fail "install() error did not report dashboard newline refusal for CONVEYOR_DASHBOARD_PORT: $(cat "$IH/install.err")"
+[ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] \
+  || fail "install() wrote unit or restarted on newline in CONVEYOR_DASHBOARD_PORT"
+
 # Bug it catches (#3764 slice 2): dashboard.sh --loop cleanup() sent SIGTERM to dashboard_server.py and exited
 # immediately without waiting for the 2 s graceful WS close (1012) drain, letting systemd/launchd SIGKILL it mid-drain.
 SD=$T/sigterm-drain
 mkdir -p "$SD/.claude/scripts" "$SD/conveyor/lib" "$SD/proj" "$SD/out" "$SD/home" "$SD/bin" "$SD/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SD/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SD/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$SD/conveyor/lib/"
 mkfifo "$SD/srv.fifo"
 cat > "$SD/data/conveyor/board-venv/bin/python3" <<EOF
 #!/usr/bin/env bash

@@ -82,7 +82,7 @@ class TerminalForemanLauncher(unittest.TestCase):
 
     def test_parse_git_remote_requires_exact_host_owner_and_name(self):
         # Bug: basename-only matching conflated evil/app or gitlab.example.com/org/app with github.com/org/app.
-        parse = ds.term_parse_git_remote
+        parse = ds._term_local_checkout_mod().parse_git_remote
         self.assertEqual(parse('git@github.com:Org/App.git'), ('github.com', 'org', 'app'))
         self.assertEqual(parse('https://github.com/Org/App.git'), ('github.com', 'org', 'app'))
         self.assertEqual(parse('https://github.com:443/org/app/'), ('github.com', 'org', 'app'))
@@ -188,7 +188,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         with mock.patch.object(os, 'lstat', side_effect=lambda p: mock.Mock(
             st_mode=real_lstat(p).st_mode, st_uid=os.getuid() + 1 if p == good else real_lstat(p).st_uid
         )):
-            self.assertIsNone(ds._term_dir_owned_by_me(good))
+            self.assertIsNone(ds._term_local_checkout_mod().owned_main_checkout(good))
 
         # SSH build-host mode: evil/app and gitlab.example.com/org/app sort before good (github.com/org/app)
         # and share basename "app"; exact remote verification must pick good only.
@@ -374,7 +374,7 @@ class TerminalForemanLauncher(unittest.TestCase):
         os.replace(pack, target)
         os.symlink(target, pack)
         self.assertIsNone(ds._term_read_json_nofollow(pack))
-        self.assertIsNone(ds._term_checkout_remote(local_app))
+        self.assertIsNone(ds._term_local_checkout_mod().checkout_remote(local_app))
 
     def test_invalid_foreman_groups_refused_in_get_and_post(self):
         # Bug (F2, #3710 follow-up): malformed or duplicate foreman.groups silently fell back to [], reporting
@@ -691,6 +691,65 @@ class TerminalForemanLauncher(unittest.TestCase):
             ds._term_local_foreman_dir('oneapp', '/remote/oneapp', meta_ssh),
             os.path.join(os.path.realpath(same_https), 'conveyor', 'state', 'foreman'),
         )
+
+    def test_foreman_new_recovery_flag(self):
+        # Bug (#3776): /terminal had no --new recovery path on POST /api/terms to recover from a missing or
+        # unrecoverable prior Foreman conversation.
+        _, _, log = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'new-api'), 'git@github.com:org/new-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'new-api', 'main': api}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        for bad in (
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': 'yes'},
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': 1},
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': None},
+            {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True, 'extra': 1},
+            {'kind': 'shell-local', 'repo': 'new-api', 'new': True},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
+
+        r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True}, jar)
+        self.assertEqual(r.status, 201)
+        sess = r.json()
+        self.assertEqual(sess['new'], True)
+        launch_line = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
+        self.assertIn('foreman --cli codex --new', launch_line)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # External Foreman lock still refuses new: true without takeover: true; succeeds when both are true.
+        fd = os.path.join(api, 'conveyor', 'state', 'foreman')
+        os.makedirs(fd, exist_ok=True)
+        sid = 'fm-codex-' + 'd' * 32
+        dh.write(os.path.join(fd, 'session'), f'{sid} 2026-12-18T12:00:00Z\n')
+        with open(os.path.join(fd, f'{sid}.lock'), 'wb') as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                self.assertEqual(
+                    dh.post('/api/terms', {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True}, jar).status,
+                    409,
+                )
+                r_both = dh.post(
+                    '/api/terms',
+                    {'kind': 'foreman', 'repo': 'new-api', 'cli': 'codex', 'new': True, 'takeover': True},
+                    jar,
+                )
+                self.assertEqual(r_both.status, 201)
+                both = r_both.json()
+                self.assertEqual((both['new'], both['takeover'], both['external']), (True, True, True))
+                both_line = next((ln for ln in dh.lines(log) if f'-s {both["id"]} ' in ln), '')
+                self.assertIn('CONVEYOR_FOREMAN_TAKEOVER=1', both_line)
+                self.assertIn('foreman --cli codex --new', both_line)
+                self.assertEqual(dh.post('/api/terms/kill', {'sessionId': both['id']}, jar).status, 200)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 if __name__ == '__main__':

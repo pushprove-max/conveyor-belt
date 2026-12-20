@@ -18,7 +18,9 @@ Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
 of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
-the checkout that holds the decision ledger and the folders beside the Board's checkout.
+the checkout that holds the decision ledger and the folders beside the Board's checkout. For Fast and Research
+lanes, it also checks the main checkout of a lane worktree recorded in `records[].lanes.research.worktree` or
+`records[].lanes.fast.worktree`.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
 waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
@@ -125,6 +127,13 @@ transfers the Foreman claim and waiter to the new managed session, and leaves th
 ordinary terminal or chat. Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in
 `conveyor-term`. The external row disappears once the managed session is active.
 
+For a project with only a remote build-host target, **+ New terminal** hides **Login shell** and selects
+**Build-host shell (SSH)** by default, except in Fast and Research lanes. In Fast and Research lanes, or for a project
+without a remote build-host target, **Build-host shell (SSH)** stays hidden. Active build-host shell sessions show the
+build host's name in place of `LOCAL` in the status bar and pane header, and in place of `local` in the left rail
+header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
+local and remote sessions, the rail header shows each label separated by a comma.
+
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -139,13 +148,14 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
-- On touch screens, press and hold on the terminal to start a text selection, then drag to extend it.
+- On touch screens, press and hold on the terminal to start a text selection, drag to extend it, and tap **Copy** in the
+  touch bar to copy it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less), the terminal uses smaller text and a touch bar above the status line provides
-  **Esc**, **Ctrl**, **Tab**, arrow keys and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
+  **Esc**, **Ctrl**, **Tab**, arrow keys, **Copy** and **Paste**. At 420 pixels wide or less, the top bar wraps the tab strip onto
   a second row. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
@@ -161,9 +171,10 @@ ordinary terminal or chat. Orca structured chats are not raw PTYs and can only b
   locked).
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
-  **Session exited** banner. In the left rail, exited sessions show an **exited** badge. When the session limit is
-  reached, `conveyor-term` reclaims exited sessions first. If a session is no longer in `conveyor-term`, the banner reads
-  **Session ended.** and offers **Close**.
+  **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
+  **Start fresh** to start a new Foreman conversation (`--new`). In the left rail, exited sessions show an **exited**
+  badge. When the session limit is reached, `conveyor-term` reclaims exited sessions first. If a session is no longer
+  in `conveyor-term`, the banner reads **Session ended.** and offers **Close**.
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
@@ -975,6 +986,7 @@ For a shut dependency, you can close the waiting issue. If its `Depends on:` lin
 you can also remove that dependency and release the waiting issue.
 Conveyor waits for the removal to succeed before it sends the release.
 If another card landed your change on main, choose **Shut card** to close the blocked card.
+For a split part already on main, **Shut card** runs `shut <card> --done`, which lands the part with no commit so the parts that depend on it can start.
 If a whole-feature review failed, follow the issue number to the parent issue. **Dismiss** hides that
 failure until you reload the Board. A new failure appears even if you dismissed the last one.
 

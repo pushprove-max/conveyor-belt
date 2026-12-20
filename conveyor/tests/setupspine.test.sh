@@ -186,3 +186,28 @@ t_setupdesktop() {
   jq -e '.display_name == "Conveyor /pulse" and (.user_config.checkout.description | contains("/pulse")) and (.user_config.checkout.description | contains("/units") | not)' <<<"$mf" > /dev/null \
     || fail "desktopbundle manifest.json did not name /pulse or still named /units: $mf"
 }
+# Bug caught (#3773): conveyor.sh setup --foreman run alone on an already-configured project prompted for --fast-lane,
+# --research-lane and --spine and exited 2 instead of running foreman.sh setup; with no pack it must exit 2 and write none.
+t_setupforemanalone() {
+  local settings
+  doctordone
+  settings=$S/conveyor/state/foreman/settings.json
+  ! jq -e '.test.cardSpine or .fastLane or .researchLane' "$S/.conveyor/project.json" >/dev/null 2>&1 \
+    || fail "fixture pack unexpectedly has cardSpine, fastLane or researchLane"
+  rm -f "$settings"
+  # doctormake omits hooks/ from the fixture code copy; link it so foreman.sh setup can install opencode-foreman.js.
+  [ -e "$D/hooks" ] || ln -s "$SRC/../hooks" "$D/hooks" || fail "hooks dir was not linked into fixture"
+  # lib.sh makes the shared CODEX_HOME read-only; give foreman.sh setup a case-local folder for interactive hooks.
+  RC=0; OUT=$(cd "$S" && CODEX_HOME=$T/$CASE/codex-home CONVEYOR_AGY_HOOKS=$T/$CASE/agy-hooks.json \
+    CONVEYOR_OPENCODE_PLUGINS=$T/$CASE/oc-plugins bash "$X" setup --foreman 2>&1) || RC=$?
+  [ "$RC" = 0 ] || fail "setup --foreman exited $RC on configured project: $OUT"
+  [ -f "$settings" ] && jq -e '.env.CONVEYOR_FOREMAN == "1"' "$settings" >/dev/null \
+    || fail "setup --foreman did not write valid $settings: $OUT"
+  ! grep -qE -- '--fast-lane|--research-lane|--spine' <<<"$OUT" \
+    || fail "setup --foreman prompted for whole-project flags: $OUT"
+  rm -f "$S/.conveyor/project.json" "$settings"
+  RC=0; OUT=$(cd "$S" && CODEX_HOME=$T/$CASE/codex-home CONVEYOR_AGY_HOOKS=$T/$CASE/agy-hooks.json \
+    CONVEYOR_OPENCODE_PLUGINS=$T/$CASE/oc-plugins bash "$X" setup --foreman 2>&1) || RC=$?
+  [ "$RC" = 2 ] && [ ! -e "$settings" ] && grep -q '/conveyor-belt:setup' <<<"$OUT" \
+    || fail "setup --foreman without a pack did not exit 2 cleanly (rc $RC): $OUT"
+}

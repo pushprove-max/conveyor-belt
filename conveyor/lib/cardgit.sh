@@ -40,6 +40,6 @@ cardhung() { # <card> <issue> <worktree> <step, as the reason names it: build, r
   [ -s "$3.githung" ] || return 1
   why=$(<"$3.githung"); rm -f "$3.githung"
   # BLOCKLEAVE: block() runs no more git in a worktree whose git did not end (its own `git add -A` had no time limit
-  # and could hang there in turn); the work stays in the worktree, as endcard() (lib/run.sh) leaves it.
+  # and could hang there in turn); the work stays in the worktree, as endcard() (lib/stuck.sh) leaves it.
   BLOCKLEAVE=1 block "$1" "$2" "$3" "$4: $why"; return 0
 }

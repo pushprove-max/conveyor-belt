@@ -14,7 +14,7 @@
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
-# What block() and gonewt() need, to end a card stuck in flight first (unstick(), lib/run.sh).
+# What block() and gonewt() need, to end a card stuck in flight first (unstick(), lib/stuck.sh).
 . "$HERE/lib/session.sh" || exit 1
 . "$HERE/lib/review.sh" || exit 1
 . "$HERE/lib/testrun.sh" || exit 1
@@ -566,7 +566,7 @@ pickgone() { # <card>
 }
 PICKGONE='pick: its process was gone after its pick, before its first step, and no line said why'
 # An issue's card stuck in flight (its process gone or stopped, or no process of its step for the pack's stuck) is ended first,
-# blocked with its work kept, outside the lock (unstick(), lib/run.sh): retry then takes it as a blocked card. So is one
+# blocked with its work kept, outside the lock (unstick(), lib/stuck.sh): retry then takes it as a blocked card. So is one
 # that ended at its pick (pickgone(), above), as endcard() ends a card whose process is gone. A raise is checked first
 # (usdcheck(), which writes nothing; again under the lock): one refused ends no card. It is checked again in unstick(),
 # once the stuck cards' processes can write no more spend to <card>.spent, before it ends one. Bugs: a refused raise
@@ -597,7 +597,7 @@ stuckalive() { # <issue | card id>
   rm -rf "$f"; return 0
 }
 # The open cards of <issue | card id> whose own process runs in a step that `conveyor.sh shut` leaves open (shutends(),
-# lib/run.sh: its land step, its filing of follow-ups or slices), "<card> TAB <step>" a line: retry() refuses such a
+# lib/stuck.sh: its land step, its filing of follow-ups or slices), "<card> TAB <step>" a line: retry() refuses such a
 # card naming no shut, as that shut would end nothing. Bug: retry told the operator to run `conveyor.sh shut <issue>`
 # for a card filing its follow-ups. Read before the lock, as stuckalive() is.
 shutleaves() { # <issue | card id>

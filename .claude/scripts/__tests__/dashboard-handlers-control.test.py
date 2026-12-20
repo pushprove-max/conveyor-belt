@@ -34,6 +34,10 @@ class ForemanControls(unittest.TestCase):
         card = 'c20250101T000000-sample-42'
         split = card[:-2] + '0'
         note = "Don't expand $(echo shell)".ljust(500, '!')
+        multiline_note = (
+            "the changed tests failed again after their 2 fix rounds (exit 1); nothing landed.\n"
+            + ("FAIL: $(echo shell) line padding\n" * 20)
+        )
         log = Path(h.RULINGS)
         # The Board's audit log cannot supply the rulings that triage reads on the host.
         os.environ.pop('CONVEYOR_RULING_LOG')
@@ -59,7 +63,11 @@ class ForemanControls(unittest.TestCase):
             (['retry', '42', '--no-decision'], None),
             (['decide', card, note], None),
             (['comment-retry', '42', note], ['retry', '42']),
+            # Bug it catches (#3790): multiline/long (>500 char) first-test-failure blocks returned HTTP 400.
+            (['comment-retry', '42', multiline_note], ['retry', '42']),
             (['shut', card], None),
+            # Bug it catches (#3790): shut --done for already-on-main split parts returned HTTP 400.
+            (['shut', split, '--done'], None),
             (['skip-tests', card, 'land'], None),
             (['skip-tests', card, 'fix'], None),
             (['standing', 'first-test-retry', 'on'], ['auto', 'standing', 'first-test-retry', 'on']),
@@ -81,7 +89,7 @@ class ForemanControls(unittest.TestCase):
                 else:
                     self.assertEqual(h.lines(folder / 'conveyor-args'), expected or request)
                 if request[0] == 'comment-retry':
-                    self.assertEqual(h.read(folder / 'gh-argv').split('\0'), ['issue', 'comment', '42', '--body', note, ''])
+                    self.assertEqual(h.read(folder / 'gh-argv').split('\0'), ['issue', 'comment', '42', '--body', request[2], ''])
                     self.assertTrue((folder / 'gh-writes').exists())
                 rows.append(json.loads(h.lines(log)[-1]))
                 self.assertEqual(rows[-1]['question'], 'Board control: ' + ' '.join(request))
@@ -104,14 +112,17 @@ class ForemanControls(unittest.TestCase):
             *[('retry', '42', '--usd', cap) for cap in ('0', '10001', '1.5', '1\n', 1)],
             ('retry', '0', '--fresh'), ('retry', card, '--no-decision'), ('retry', '42', '--usd'),
             ('retry', '42', '--fresh', '--no-decision'), ('decide', '42', note),
-            ('comment-retry', card, note), ('shut', '42'), ('skip-tests', card, 'stop'),
+            ('comment-retry', card, note), ('shut', '42'), ('shut', '42', '--done'),
+            ('shut', card, '--moved'), ('shut', card, '--closed'), ('shut', card, '--done', 'extra'),
+            ('skip-tests', card, 'stop'),
             ('skip-tests', 'bad', 'land'), ('standing', 'unknown', 'on'), ('standing', 'asked-fix', 'yes'),
             ('reserved', 'add', 'x' * 81), ('reserved', 'remove', 'a\0b'), ('reserved', 'replace', 'topic'),
             # Blank or multiline keywords must not reach auto reserved add.
             ('reserved', 'add', '   '), ('reserved', 'add', 'two\nlines'),
             ('undo-auto', 'bad'), ('decide', card, '2'),
-            *[(action, key, text) for action, key in [('decide', card), ('comment-retry', '42')]
-              for text in ('', ' padded', 'two\nlines', note + '!')],
+            *[('decide', card, text) for text in ('', ' padded', 'two\nlines', note + '!')],
+            *[('comment-retry', '42', text)
+              for text in ('', '   ', '\n\n', 'a\x00b', 'a\tb', 'a\rb', 'x' * (h.ds.TEST_ISSUE_BODY + 1))],
         ]:
             with self.subTest(request=request):
                 self.assertEqual(h.ctl(h.act(*request), jar).status, 400)

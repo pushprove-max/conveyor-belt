@@ -241,7 +241,7 @@ window.DASH_APP.panel({
     return { ...Object.fromEntries(Object.entries(itemsOf(d)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.length : 0])), opened: openedShown(d) };
   },
   // The same part drawn again: the walk-through still reads the address (its walk).
-  same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); },
+  same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
@@ -253,13 +253,16 @@ window.DASH_APP.panel({
     // A push failing while the loop tries it again needs nothing of the owner, but is said under the tick: the one calm chip, the pushes as a count tile,
     // and each fix card's issue once a project (the first 3 and "N more", names()), a link when the failing push's issue gives its repository.
     const r = d && Array.isArray(d.retrying) ? d.retrying.filter((x) => x && typeof x === 'object') : [];
-    if (!r.length) return;
-    const seen = new Set(), fixes = r.filter((x) => Number.isInteger(x.fix) && x.fix > 0 && !seen.has(`${x.repo}#${x.fix}`) && seen.add(`${x.repo}#${x.fix}`));
-    const line = ctx.h('p', 'hint needs-retrying fact-row'), href = (i) => { const repo = ctx.text.repoOf(fixes[i]); return repo ? `${repo}/issues/${fixes[i].fix}` : ''; };
-    line.append(ctx.chip('Nothing needs you', 'ok'), ctx.text.count(r.length, `${r.length === 1 ? 'push fails' : 'pushes fail'}, tried again`, 'warn'), ...(fixes.length
-      ? [ctx.h('span', 'fact-label', fixes.length === 1 ? 'Fix card' : 'Fix cards'), ctx.text.names('issue', fixes.map((x) => `#${x.fix}`), href), ctx.chip('on the belt', 'info')] : []));
-    line.setAttribute('role', 'status');
-    el.append(line);
+    if (r.length) {
+      const seen = new Set(), fixes = r.filter((x) => Number.isInteger(x.fix) && x.fix > 0 && !seen.has(`${x.repo}#${x.fix}`) && seen.add(`${x.repo}#${x.fix}`));
+      const line = ctx.h('p', 'hint needs-retrying fact-row'), href = (i) => { const repo = ctx.text.repoOf(fixes[i]); return repo ? `${repo}/issues/${fixes[i].fix}` : ''; };
+      line.append(ctx.chip('Nothing needs you', 'ok'), ctx.text.count(r.length, `${r.length === 1 ? 'push fails' : 'pushes fail'}, tried again`, 'warn'), ...(fixes.length
+        ? [ctx.h('span', 'fact-label', fixes.length === 1 ? 'Fix card' : 'Fix cards'), ctx.text.names('issue', fixes.map((x) => `#${x.fix}`), href), ctx.chip('on the belt', 'info')] : []));
+      line.setAttribute('role', 'status');
+      el.append(line);
+    }
+    window.DASH_APP.needsDrawn?.();
+    if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx });
   },
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Needs you', message)); },
   render(el, d, ctx) {
@@ -911,6 +914,6 @@ window.DASH_APP.panel({
     ctx.behind(el, d.behind);
     // index.html's Action Dock (parts/ct-shell.js) puts its count, filters and sections on the groups drawn now.
     window.DASH_APP.needsDrawn?.();
-    if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx, data: d.autopilot });
+    if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx });
   },
 });

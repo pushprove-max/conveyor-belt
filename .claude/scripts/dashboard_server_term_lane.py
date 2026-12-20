@@ -197,6 +197,7 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
 def _term_resolve_host_main(repo):
     g = globals()
     refuse = g['_term_refuse']
+    lc = g['_term_local_checkout_mod']()
     try:
         meta = g['_term_host_meta']()
         raw_host = g['host_file']()
@@ -205,10 +206,24 @@ def _term_resolve_host_main(repo):
         raise refuse(str(e), 503, 'invalid-repo') from None
     if repo not in meta['recordsMap']:
         raise refuse(f'No project named {repo} is in conveyor/host.json.', 409, 'invalid-repo')
-    main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(meta['recordsMap'][repo]))
+    primary_main = meta['recordsMap'][repo]
+    host_cfg = meta['raw']
+    recs = g['_term_host_records'](meta)
+    if not lc.is_remote_host(host_cfg):
+        main_real = lc.local_checkout(repo, recs, host_cfg)
+        if main_real is None:
+            raise refuse(
+                f'Local checkout for {repo} is missing, a symlink, or not owned by this user.',
+                409, 'invalid-repo',
+            )
+        return raw_host, host_json, main_real
+    expected = g['_term_expected_remote'](primary_main, meta['target'])
+    if expected is None:
+        raise refuse(f'could not verify git remote identity for {repo}', 409, 'invalid-repo')
+    main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=g['board_main'](), expected=expected)
     if main_real is None:
         raise refuse(
-            f'Local checkout for {repo} is missing, a symlink, or not owned by this user.',
+            f'no verified local checkout for {repo} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
             409, 'invalid-repo',
         )
     return raw_host, host_json, main_real
@@ -313,15 +328,23 @@ def _term_read_research_cli(main_real):
 
 
 def term_research_clis():
-    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research."""
+    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.
+    Delegates local and remote-SSH checkout resolution (without SSH) to conveyor/pylib/local_checkout.py."""
     g = globals()
+    lc = g['_term_local_checkout_mod']()
     try:
-        _, _, _, records = g['conveyor_host']()
+        meta = g['_term_host_meta']()
     except ValueError:
         return {}
+    host_cfg = meta['raw']
+    recs = g['_term_host_records'](meta)
+    recs_by_repo = {r.get('repo'): r for r in recs if isinstance(r, dict)}
+    remote = lc.is_remote_host(host_cfg)
+    fb = g['board_main']() if remote else None
     out = {}
-    for repo, main in sorted(records.items()):
-        main_real = g['_term_dir_owned_by_me'](_term_clean_abs_dir(main))
+    for repo in sorted(meta['recordsMap']):
+        wt_mains = lc.lane_worktree_mains(recs_by_repo.get(repo)) if remote else []
+        main_real = wt_mains[0] if wt_mains else lc.local_checkout(repo, recs, host_cfg, fallback_main=fb)
         if main_real is None:
             continue
         cli, err = _term_read_research_cli(main_real)

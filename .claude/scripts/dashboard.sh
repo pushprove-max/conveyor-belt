@@ -516,39 +516,20 @@ lanes() {
 # checkout's conveyor/state for any other (conveyor.sh's ST); the host file's own checkout is the one its main leads to, links followed, as the engine compares them. held: a session holds the role
 # (its folder's mark names one), since: when the mark claimed it; lastWakeAt: when a wake was last relayed (last-wake.txt); waiting: the wakes owed to it, not relayed yet (pending/), the first line of
 # each. The machine part adds its notes on blocked cards at each publish (fmlive, dashboard_panels.sh): with no mark and no note, no Foreman: held false, and the page says so. When the host file names
-# an ssh target and a Foreman's first record's main is not on this machine (the belt runs on the host), the Foreman runs in a checkout here whose remote is that repository (lib.sh's mine and FD), so its
-# folder is read there (checkout_of); with no such checkout, the host file's stateDir for its own checkout, else the Board's own foremen/<first project>/ (no Foreman runs here, and the host's notes need a folder on this machine). A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
+# an ssh target (host_is_remote, conveyor/lib/hostlocal.sh), the Foreman runs in a checkout here whose remote is that
+# repository (host_local_main), so its folder is read there; with no such checkout, the host file's stateDir for its
+# own checkout, else the Board's own foremen/<first project>/ (no Foreman runs here, and the host's notes need a folder
+# on this machine). With an ssh target, the loop on
 # the host notes a model with no built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such note the snapshot of one of the Foreman's projects
 # gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
 # here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here or a snapshot of the Foreman's projects still gives its model a note; while no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for is. A file can hold a filed line beside the note (stop.sh no longer adds one, but an older file can have it): the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
-# checkout_of <repo> [<ledger>]: the main checkout on this machine whose remote the pack names (.remote, default
-# origin) has that repository's name as the last part of its address (lib.sh's repo_name). Try registered Foremen
-# with sessions first, then the other registrations, the ledger and the Board's siblings. Nonzero if none match.
-checkout_of() {
-  local c r u fd active=() other=() cs=() registry=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/foremen
-  if [ -f "$registry" ]; then
-    while IFS= read -r fd || [ -n "$fd" ]; do
-      [ -d "$fd" ] || continue
-      if [ -s "$fd/session" ]; then active+=("$fd"); else other+=("$fd"); fi
-    done 2>/dev/null < "$registry"
-  fi
-  [ -z "${2:-}" ] || other+=("$(dirname -- "$2")")
-  for fd in "${active[@]}" "${other[@]}"; do
-    c=$(git -C "$fd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && cs+=("${c%/.git}")
-  done
-  for c in "${PP_MAIN%/*}"/*/; do cs+=("${c%/}"); done
-  for c in "${cs[@]}"; do
-    [ -d "$c/.git" ] || continue
-    r=$(jq -r '.remote // "origin" | strings' "$c/.conveyor/project.json" 2>/dev/null) && [ -n "$r" ] || r=origin
-    u=$(git -C "$c" remote get-url -- "$r" 2>/dev/null) || continue
-    u=${u%/}; u=${u%.git}; u=${u##*[/:]}
-    [ "$u" != "$1" ] || { printf '%s' "$c"; return 0; }
-  done
-  return 1
+# Resolve a remote host's local checkout for a Foreman group via conveyor/lib/hostlocal.sh.
+foreman_remote_main() { # <host file> <repo>
+  HOSTF=$1 CONVEYOR_MAIN=$PP_MAIN host_local_main "$2" 2>/dev/null
 }
 foremen() { # <conveyor part>
   local status
-  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn
+  local cfg=$HOST_FILE rows projects main hm sd led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0
   # The model a price note (noprice()'s form) names, for each jq program below that reads one.
   local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
   # The copies are made again each read: a Foreman whose notes are gone has none left.
@@ -557,29 +538,26 @@ foremen() { # <conveyor part>
   [ -e "$cfg" ] || { echo '{"foremen":[],"error":null}'; return 0; }
   # hostof's main, ssh target and records (none from a file it cannot read): no records there is Needs you's "project".
   hostof || main='' recs=''
-  rows=$(jq -ec --arg hm "$main" --arg ssh "$target" --argjson dr "${recs:-[]}" '(.records // $dr) as $r | (.foreman.groups // []) as $g
+  HOSTF=$cfg host_is_remote 2>/dev/null && is_rem=1 || is_rem=0
+  rows=$(jq -ec --arg hm "$main" --argjson dr "${recs:-[]}" '(.records // $dr) as $r | (.foreman.groups // []) as $g
       | select(($r | type == "array" and all(type == "object" and (.repo | type == "string") and (.main | type == "string")))
           and ($g | type == "array" and all(type == "array" and all(type == "string"))))
       | (if ([$g[][]] | length == (unique | length)) then $g else [] end) as $g
       | (if $hm == "" then null else $hm end) as $hm | (.stateDir | if type == "string" and . != "" then . else null end) as $sd
-      | ($ssh != "") as $ssh
       | [$r[].repo] as $at
       | [$r[] | .repo as $n | (first($g[] | select(index($n))) // [$n]) | map(select(. as $x | $at | index($x)))]
       | unique_by(.[0]) | sort_by(.[0] as $n | $at | index($n))
       | map(. as $p | first($r[] | select(.repo == $p[0])) as $f
-          | {projects: $p, main: $f.main, hm: ($hm // ""), sd: ($sd // ""), ssh: (if $ssh then "1" else "" end),
+          | {projects: $p, main: $f.main, hm: ($hm // ""), sd: ($sd // ""),
              led: ($f.ledger | strings // "")})' "$cfg" 2>/dev/null) \
     || { jq -cn '{foremen: null, error: "conveyor/host.json records are not understood"}'; return 0; }
   while IFS= read -r -d '' projects && IFS= read -r -d '' main && IFS= read -r -d '' hm && IFS= read -r -d '' sd \
-    && IFS= read -r -d '' ssh && IFS= read -r -d '' led; do
-    # With ssh, the belt runs on the host, whether or not its main is also a path here (the same path on both): the
-    # Foreman is here, and a main not on this machine is the host's, so the Foreman runs in a checkout matched by its remote.
+    && IFS= read -r -d '' led; do
+    # With a remote host (hostlocal.sh), never probe records[].main locally; resolve via host_local_main.
     away='' none=''
-    if [ -n "$ssh" ] && [ -d "$main" ]; then
+    if [ "$is_rem" = 1 ]; then
       away=1
-    elif [ -n "$ssh" ]; then
-      [[ $led != "~/"* ]] || led=$HOME/${led#"~/"}
-      if here=$(checkout_of "$(jq -r '.[0]' <<<"$projects")" "$led"); then main=$here; else none=1; fi; away=1
+      here=$(foreman_remote_main "$cfg" "$(jq -r '.[0]' <<<"$projects")") && main=$here || none=1
     fi
     dir=$main/conveyor/state
     [ -z "$sd" ] || { [ "$main" != "$hm" ] && [ "$(cd "$main" 2>/dev/null && pwd -P)" != "$(cd "$hm" 2>/dev/null && pwd -P || echo "$hm")" ]; } || dir=$sd
@@ -642,7 +620,7 @@ foremen() { # <conveyor part>
         since: ($s | n), lastWakeAt: ($w | n), delivery: $q, waiting: $q.pendingSummary,
         pluginBugs: $nb, pluginBugsFile: (if $nb > 0 then $fb else null end), pluginBugsUrl: (if $nb > 0 then $u | n else null end),
         pluginNotes: (if $nb > 0 then $nt else null end)}]' <<<"$out") || return 1
-  done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .ssh, "\u0000", .led, "\u0000"' <<<"$rows")
+  done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .led, "\u0000"' <<<"$rows")
   jq -c '{foremen: ., error: null}' <<<"$out"
 }
 # foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (a note's since, and the snapshot's foremanNoteAt, which a retry before the snapshot leaves)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it); panels runs it under publish's lock. A file that cannot be read, and a value that is no such time, count as none.
@@ -659,6 +637,9 @@ foreman_notes() { local f=$CACHE/foreman-notes.json new
 # The one parser of a GitHub remote's URL (GHURLRE, GHSLUGJQ), for the repoUrl of each record and the links of --older.
 # shellcheck source=conveyor/lib/ghremote.sh
 . "${HERE%/*/*}/conveyor/lib/ghremote.sh" || exit 1
+# Shared local-checkout helpers for local and remote-SSH host.json setups (host_is_remote, host_local_main).
+# shellcheck source=conveyor/lib/hostlocal.sh
+. "${HERE%/*/*}/conveyor/lib/hostlocal.sh" || exit 1
 
 # publish_lock -- one build of data.js at a time: the cycle's and the feed's (--publish). Uses a bounded flock on a
 # persistent lock file under $CACHE so waiters never spin, the inode is never unlinked while contended, and a killed

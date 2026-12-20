@@ -1129,9 +1129,10 @@ prepares those settings, hooks and environment and runs the CLI directly when th
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each
-project's lanes from there, on the machine it runs on. The record is the one whose `main` is the checkout; with no
-such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
-fails the command.
+project's lanes from there, on the machine it runs on. The command uses the record whose `main` is the checkout. With
+a build machine over SSH, if no record matches locally, it checks each record's git remote over SSH. It uses the one
+record whose remote matches this checkout's remote. With no matching record, it writes nothing and names the entry to
+add by hand. A host file that cannot be written fails the command.
 
 All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
@@ -3039,8 +3040,7 @@ test suite and Push landed, adds one line to `suite-runs.jsonl` in the cards fol
 the next `release-prep` or `release`): its end (for a run found gone, the last time it wrote its record, not when it
 was found), its start, its kind (`release` or
 `full test`), the release's version (null for a full test), the commit, its state (`passed`, `failed`, or `stopped` for
-a run stopped, lost, or a full test run cut at its time limit; a release suite cut at its time limit is recorded as
-`failed`), the cases done and failed, the failed cases
+a run stopped, lost, or cut at its time limit), the cases done and failed, the failed cases
 judged flaky, the files that failed, its seconds, its mode, the files it ran at once and the machine it ran on. A run of Run
 full test suite also names its start in its own record, so the Board shows its failed cases under its line and not
 under another run's. A run that runs no test adds none: a
@@ -3738,7 +3738,10 @@ A pass stands when main moves. A card's tests are not run again only because mai
 checks and tests ran (while it was away, during its tests or before its landing), its change is put on main as it is
 then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
 only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
-also true when the cards that landed since use a test file that its change also uses. A change a session had to rework
+also true when the cards that landed since use a test file that its change also uses. A split part whose parent issue
+has `hidden.json`, and any card whose pre-push hook names `CONVEYOR_PUSH_GATE`, do not take the landing turn: each gets
+a `land` line refused as `stale`, moves onto main, and runs its Test step again there so hidden tests and push checks
+run on the moved commit. A change a session had to rework
 to fit is reviewed and tested again. A change confined to the Markdown files that conflicted can keep its test pass. A card
 whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows

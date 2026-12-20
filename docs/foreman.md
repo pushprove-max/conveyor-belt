@@ -135,7 +135,11 @@ the Foreman stops and names the file. Keep the file until you have checked the o
 
 ## Start it
 
-Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:foreman` in a session in the main
+Set it up once with `/conveyor-belt:setup --foreman`. On a project that already has `.conveyor/project.json`,
+`conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions. If `settings.json` is not in
+the Foreman's folder yet, `conveyor.sh foreman --cli claude` (and **Take over** in `/terminal`) writes it from the
+host file's `foreman.compactAt` and `foreman.subagentModel` and creates `state.md` if missing, without editing
+`.claude/settings.local.json`. Then type `/conveyor-belt:foreman` in a session in the main
 checkout. You can also say "start your role" (or "you are the Foreman") as the whole message. These words do nothing in
 a worktree, or in a checkout that is not a Conveyor project.
 
@@ -577,7 +581,12 @@ seconds again:
 - gh is signed out, GitHub does not answer, or the project gives no snapshot: the wake comes only when three polls in
   a row find it. One or two such polls give no wake. A gap of more than three polls since the last such poll (for
   example, a machine that was asleep) starts the count again at one.
-- No loop runs: the wake is `no loop is running`. When the daily limit also pauses picks (the state is `paused by
+- No loop runs: the wake is `no loop is running`. It comes only when two polls in a row find no loop and a new
+  `conveyor.sh health` read does not report `"loop": true`. If `health` fails to read or leaves out a boolean `loop`,
+  the watcher keeps the wake. Before the Stop hook delivers a pending no-loop wake, it reads `conveyor.sh health` again.
+  When `health` reports `"loop": true`, the hook drops the no-loop line, or the whole wake if no other line remains.
+  When `health` reports `"loop": false`, leaves out a boolean `loop`, or fails to read, the hook keeps the line.
+  When the daily limit also pauses picks (the state is `paused by
   daily limit` or `paused by all-projects daily limit`), the wake says that a loop that you start now picks no card.
   It says this only before midnight on the build host, in that host's time zone: after it, a pause of the day before
   does not count.

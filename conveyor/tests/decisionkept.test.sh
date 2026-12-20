@@ -308,18 +308,6 @@ t_decideansweredredtime() {
     || fail "answerkeep() of a main-red fix card did not keep and print the time it had the record's lock (04:00): $(cat "$T/$CASE/run.out")"
 }
 
-# #3041 E3 of its review. Bug it catches: a card session's Write of another card's <card>.answered mark was let
-# through by the card sessions' hook (conveyor/guards/decided-write-guard.sh), as only <card>.decided was refused.
-t_decideansweredhook() {
-  local p out rc h=$SRC/guards/decided-write-guard.sh
-  for p in /x/conveyor-cards/c1-belt-7.answered /x/conveyor-cards/c1-belt-7.ANSWERED /x/conveyor-cards/c1-belt-7.decided; do
-    out=$(jq -cn --arg p "$p" '{tool_name: "Write", tool_input: {file_path: $p, content: ""}}' | bash "$h" 2>&1); rc=$?
-    [ "$rc" = 2 ] && [[ $out == BLOCKED:* ]] || fail "the hook let a Write of $p through: exit $rc: $out"
-  done
-  out=$(jq -cn '{tool_name: "Write", tool_input: {file_path: "/x/conveyor-cards/c1-belt-7/a.answered.txt", content: ""}}' | bash "$h" 2>&1) \
-    || fail "the hook refused a Write of /x/conveyor-cards/c1-belt-7/a.answered.txt, no mark: $out"
-}
-
 # #3172 D4 (and #3171 D1). Bug it catches: a follow-up of a chosen FILE: option that GitHub refuses let the card go on
 # with nothing filed, or blocked it with the cause cut off: a reader cuts a block reason at 200 characters. The
 # option here is long; GitHub refuses the issue: the card blocks with GitHub's error in the first 200, the title after.

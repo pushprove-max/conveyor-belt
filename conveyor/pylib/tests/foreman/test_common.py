@@ -3,20 +3,25 @@
 (issue 2681): a case for each, with the missing or unreadable file its bash twin handles. Each case runs in a folder of
 its own and puts back the module's globals, the environment and the working folder. Run by conveyor/unit/unit.sh when
 pylib/foreman/common.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import fcntl
 import io
 import json
 import multiprocessing
 import os
 import shutil
 import subprocess
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from unittest import mock
 
 from pylib.foreman import (
     common,
     common_claim,
+    common_local,
+    files,
     main,
     note,
     run,
@@ -360,6 +365,277 @@ class Holder(Base):
             self.assertEqual(common.marked(), "")
             self.assertEqual(main.main(["off", "new"]), 0)
             self.assertIn("Foreman mode is off", out.call_args.args[0])
+
+    def _pack(self, root, data=None):
+        os.makedirs(root + "/.conveyor", exist_ok=True)
+        with open(root + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+            json.dump({} if data is None else data, f)
+
+    def _lib_fd(self, path_prefix=None):
+        lib = os.path.join(common.CODE, "foreman", "lib.sh")
+        env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_FOREMAN_DIR"}
+        if path_prefix:
+            env["PATH"] = path_prefix + ":" + env.get("PATH", "")
+        r = subprocess.run(["bash", "-c", '. "$1" && printf %s "$FD"', "_", lib],
+                           capture_output=True, text=True, timeout=60, check=False, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def _ssh_stub(self, name, body):
+        bin_dir = self.t + "/" + name
+        os.mkdir(bin_dir)
+        with open(bin_dir + "/ssh", "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(bin_dir + "/ssh", 0o755)
+        return bin_dir
+
+    def test_init_remote_ssh_group_shared_fd(self):
+        # Bug caught (#3777): in remote-SSH groups, launching from a non-first member fell back to CONVEYOR_MAIN in
+        # both common.init() and lib.sh instead of resolving the first member's local checkout, splitting state/foreman.
+        ws = self.t + "/ws"
+        alpha = self.main("ws/alpha", "git@example.com:org/alpha.git")
+        beta = self.main("ws/beta", "git@example.com:org/beta.git")
+        empty = self.t + "/empty-alpha"
+        os.mkdir(empty)
+        self._pack(alpha)
+        self._pack(beta)
+        cfg = self.t + "/cfg"
+        os.makedirs(cfg + "/conveyor", exist_ok=True)
+        os.environ.update(XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=self.t + "/data", CONVEYOR_MAIN=beta)
+        host_path = cfg + "/conveyor/host.json"
+
+        def write_host(data):
+            with open(host_path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+
+        want_alpha = alpha + "/conveyor/state/foreman"
+        write_host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
+                    "records": [{"repo": "alpha", "main": empty}, {"repo": "beta", "main": "/mnt/build/beta"}]})
+        with mock.patch.object(common, "askrun", side_effect=AssertionError("init must not run SSH")):
+            common.init()
+        self.assertEqual(common.FD, want_alpha, "common.init() ignores empty placeholder dir and finds sibling")
+        self.assertEqual(self._lib_fd(), want_alpha, "lib.sh resolves the same shared FD as common.init()")
+
+        # Separate parent folder resolved via foreman registry and via records[].ledger.
+        away = self.main("elsewhere/alpha", "https://example.com/org/alpha.git")
+        self._pack(away)
+        shutil.rmtree(ws + "/alpha")
+        os.makedirs(self.t + "/data/conveyor", exist_ok=True)
+        away_fd = away + "/conveyor/state/foreman"
+        os.makedirs(away_fd, exist_ok=True)
+        with open(self.t + "/data/conveyor/foremen", "w", encoding="utf-8") as f:
+            f.write(away_fd + "\n")
+        common.init()
+        self.assertEqual(common.FD, away_fd, "registry candidate resolves non-sibling first member")
+        self.assertEqual(self._lib_fd(), away_fd, "lib.sh matches registry resolution")
+        os.unlink(self.t + "/data/conveyor/foremen")
+        os.makedirs(away + "/.claude/metrics", exist_ok=True)
+        write_host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
+                    "records": [{"repo": "alpha", "main": "/mnt/build/alpha",
+                                 "ledger": away + "/.claude/metrics/decisions.jsonl"},
+                                {"repo": "beta", "main": "/mnt/build/beta"}]})
+        common.init()
+        self.assertEqual(common.FD, away_fd, "nested ledger path resolves first member")
+        self.assertEqual(self._lib_fd(), away_fd, "lib.sh matches ledger resolution")
+
+    def test_init_remote_ssh_group_disambiguates_fork_sibling(self):
+        # Bug caught (#3777 E1/E3): when a fork clone sits next to the first group member, returning None split beta
+        # into its own state/foreman, and calling host_slug() on every init()/lib.sh call flipped FD back to beta
+        # whenever the build host was unreachable. Resolving once and caching in remote-checkouts.json keeps beta
+        # on alpha's FD with no SSH calls even when the host is offline.
+        alpha = self.main("ws/alpha", "https://example.com/org/alpha.git")
+        clash = self.main("ws/alpha-other", "https://example.com/other/alpha.git")
+        beta = self.main("ws/beta", "git@example.com:org/beta.git")
+        for root in (alpha, clash, beta):
+            self._pack(root)
+        cfg = self.t + "/cfg"
+        data = self.t + "/data"
+        os.makedirs(cfg + "/conveyor", exist_ok=True)
+        os.environ.update(XDG_CONFIG_HOME=cfg, XDG_DATA_HOME=data, CONVEYOR_MAIN=beta)
+        common.HOSTF = cfg + "/conveyor/host.json"
+        self.host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
+                   "records": [{"repo": "alpha", "main": "/mnt/build/alpha"}, {"repo": "beta", "main": "/mnt/build/beta"}]})
+        want_alpha = alpha + "/conveyor/state/foreman"
+        cache_path = data + "/conveyor/remote-checkouts.json"
+
+        # Cold start while offline must not persist None, so recovery resolves alpha once SSH answers.
+        with mock.patch.object(common, "host_slug", return_value=None):
+            common.init()
+        self.assertFalse(os.path.exists(cache_path))
+        with mock.patch.object(common, "host_slug", return_value="org/alpha") as hs:
+            common.init()
+        hs.assert_called_once_with("/mnt/build/alpha")
+        self.assertEqual(common.FD, want_alpha, "host_slug disambiguates fork sibling so beta shares alpha's FD")
+        self.assertTrue(os.path.isfile(cache_path))
+
+        # Once cached, both common.init() and lib.sh keep alpha's FD when SSH is unreachable and never call SSH.
+        with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
+            common.init()
+        self.assertEqual(common.FD, want_alpha, "offline init() keeps cached alpha FD without calling SSH")
+        ssh_mark = self.t + "/ssh-called"
+        bin_dir = self._ssh_stub("bin", f": > {ssh_mark!r}\nexit 255\n")
+        self.assertEqual(self._lib_fd(bin_dir), want_alpha, "lib.sh keeps cached alpha FD without calling SSH")
+        self.assertFalse(os.path.exists(ssh_mark), "lib.sh must not invoke ssh once the slug is cached")
+
+        # Removing the matching clone must not silently flip to the remaining fork clone.
+        shutil.rmtree(alpha)
+        with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
+            common.init()
+        self.assertEqual(common.FD, beta + "/conveyor/state/foreman")
+
+        # A remote slug matching neither local clone is neither accepted nor persisted.
+        fresh = self.t + "/data-mismatch"
+        os.environ["XDG_DATA_HOME"] = fresh
+        alpha = self.main("ws/alpha", "https://example.com/org/alpha.git")
+        self._pack(alpha)
+        with mock.patch.object(common, "host_slug", return_value="someone/alpha"):
+            common.init()
+        self.assertEqual(common.FD, beta + "/conveyor/state/foreman")
+        self.assertFalse(os.path.exists(fresh + "/conveyor/remote-checkouts.json"))
+
+        # Cold-start lib.sh with no cache file must disambiguate via SSH and match common.init(), caching the slug.
+        cold = self.t + "/data-cold-lib"
+        os.environ["XDG_DATA_HOME"] = cold
+        ssh_bin = self._ssh_stub("bin-cold", "printf '%s\\n' 'https://example.com/org/alpha.git'\n")
+        self.assertEqual(self._lib_fd(ssh_bin), want_alpha, "cold-start lib.sh must match common.init()")
+        self.assertTrue(os.path.isfile(cold + "/conveyor/remote-checkouts.json"))
+
+    def test_remote_checkout_cache_locks_before_read(self):
+        # Bug caught (#3777 E3): updating remote-checkouts.json without holding its lock before reading loses a
+        # concurrent writer's cached slug entry.
+        alpha = self.main("ws/alpha", "https://example.com/org/alpha.git")
+        alpha_clash = self.main("ws/alpha-other", "https://example.com/other/alpha.git")
+        beta = self.main("ws/beta", "git@example.com:org/beta.git")
+        for root in (alpha, alpha_clash, beta):
+            self._pack(root)
+        data = self.t + "/data"
+        cdir = data + "/conveyor"
+        os.makedirs(cdir, exist_ok=True)
+        os.environ.update(XDG_DATA_HOME=data, CONVEYOR_MAIN=beta)
+        common.CONVEYOR_MAIN = beta
+        self.host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
+                   "records": [{"repo": "alpha", "main": "/mnt/build/alpha"}, {"repo": "beta", "main": "/mnt/build/beta"}]})
+        lock_fd = os.open(cdir + "/" + common_local.CACHE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, lock_fd)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        real_flock = fcntl.flock
+        entering = threading.Event()
+
+        def tracked_flock(fd, op):
+            if fd != lock_fd:
+                entering.set()
+            return real_flock(fd, op)
+
+        with mock.patch.object(common, "host_slug", return_value="org/alpha"), \
+                mock.patch.object(common_local.fcntl, "flock", side_effect=tracked_flock), \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(common_local.local_checkout, "alpha", "/mnt/build/alpha")
+            self.assertTrue(entering.wait(5), "writer did not attempt to lock remote-checkouts.lock")
+            other_key = common_local._cache_key("buildhost", "gamma", "/mnt/build/gamma")
+            with open(cdir + "/" + common_local.CACHE_NAME, "w", encoding="utf-8") as f:
+                json.dump({other_key: "org/gamma"}, f)
+            real_flock(lock_fd, fcntl.LOCK_UN)
+            got = fut.result(5)
+        self.assertEqual(got, alpha)
+        with open(cdir + "/" + common_local.CACHE_NAME, encoding="utf-8") as f:
+            saved = json.load(f)
+        alpha_key = common_local._cache_key("buildhost", "alpha", "/mnt/build/alpha")
+        self.assertEqual(saved, {alpha_key: "org/alpha", other_key: "org/gamma"})
+
+    def test_files_project_remote_ssh_fallback(self):
+        # Bug caught (#3777): files._project() ran git ls-files on remote records[].main without falling back to the
+        # local checkout, rejecting every tracked file read in remote-SSH setups.
+        alpha = self.main("ws/alpha", "git@example.com:org/alpha.git")
+        beta = self.main("ws/beta", "git@example.com:org/beta.git")
+        self._pack(alpha)
+        self._pack(beta)
+        for root, rel in ((alpha, "plan.md"), (beta, "doc.txt")):
+            with open(root + "/" + rel, "w", encoding="utf-8") as f:
+                f.write("ok\n")
+            subprocess.run(["git", "-C", root, "add", rel], check=True)
+        os.environ["XDG_DATA_HOME"] = self.t + "/data"
+        common.CONVEYOR_MAIN = beta
+        self.host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
+                   "records": [{"repo": "alpha", "main": "/mnt/build/alpha"},
+                               {"repo": "beta", "main": "/mnt/build/beta"},
+                               {"repo": "gamma", "main": "/mnt/build/gamma"}]})
+        self.assertEqual(files._project("beta", "doc.txt"), (beta, "doc.txt"))
+        self.assertEqual(files._project("beta", "/mnt/build/beta/doc.txt"), (beta, "doc.txt"))
+        self.assertEqual(files._project("beta", beta + "/doc.txt"), (beta, "doc.txt"))
+        self.assertEqual(files._project("alpha", "plan.md"), (alpha, "plan.md"))
+        self.assertEqual(files._project("alpha", "/mnt/build/alpha/plan.md"), (alpha, "plan.md"))
+        with self.assertRaises(ValueError):
+            files._project("beta", "untracked.txt")
+        with self.assertRaises(ValueError):
+            files._project("gamma", "missing.txt")
+        clash = self.main("ws/alpha-other", "https://example.com/other/alpha.git")
+        self._pack(clash)
+        with mock.patch.object(common, "host_slug", return_value=None), self.assertRaises(ValueError):
+            files._project("alpha", "plan.md")
+        with mock.patch.object(common, "host_slug", return_value="org/alpha"):
+            self.assertEqual(files._project("alpha", "plan.md"), (alpha, "plan.md"))
+        with mock.patch.object(common, "host_slug", side_effect=AssertionError("cached slug must not call SSH")):
+            self.assertEqual(files._project("alpha", "plan.md"), (alpha, "plan.md"))
+
+    def test_group_pin_remote_ssh_and_versions(self):
+        # Bug caught (#3777): remote-SSH group claim_() ran local `cd <remote-path>` and `-ef` checks (always failing),
+        # and local groups failed when one member used its checkout and another used $VERSIONS/<sha>.
+        sha = "a" * 40
+        other_sha = "b" * 40
+        self.main("alpha", "git@example.com:org/alpha.git")
+        self.host({"ssh": "buildhost", "foreman": {"groups": [["alpha", "beta"]]},
+                   "records": [{"repo": "alpha", "main": "/mnt/build/alpha"},
+                               {"repo": "beta", "main": "/mnt/build/beta"}]})
+        real_out = common._out
+
+        def no_remote_local_cd(argv, *a, **kw):
+            self.assertNotIn("/mnt/build/", " ".join(argv), "remote-SSH claim_() must not run local cd on remote path")
+            return real_out(argv, *a, **kw)
+
+        with mock.patch.object(common_claim, "_engine_commit", return_value=sha), \
+                mock.patch.object(common, "_out", side_effect=no_remote_local_cd), \
+                mock.patch.object(common, "askrun", return_value=(0, f"{sha}\n{sha}\n")) as ask:
+            with common_claim.terminal_claim("codex", "") as sid:
+                self.assertTrue(common.holds(sid))
+            self.assertEqual(ask.call_args.kwargs["host"], "buildhost")
+            self.assertIn("/mnt/build/alpha", ask.call_args.args[0])
+            self.assertIn("/mnt/build/beta", ask.call_args.args[0])
+
+        for rc, out, want in ((0, f"{sha}\n{other_sha}\n", "same Conveyor engine"),
+                              (1, "", "same Conveyor engine"),
+                              (255, "", "could not check group Conveyor engines")):
+            with self.subTest(rc=rc, out=out), \
+                    mock.patch.object(common_claim, "_engine_commit", return_value=sha), \
+                    mock.patch.object(common, "askrun", return_value=(rc, out)), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(RuntimeError), common_claim.terminal_claim("codex", sid):
+                    self.fail("mismatched or unreachable remote group claimed")
+                self.assertIn(want, err.getvalue())
+
+        with mock.patch.object(common_claim, "_engine_commit", return_value=None), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(RuntimeError), common_claim.terminal_claim("codex", sid):
+                self.fail("unknown local commit claimed over SSH")
+            self.assertIn("could not determine the local Conveyor engine commit", err.getvalue())
+
+        # Local checkout + $VERSIONS/<sha> at the same commit pass; uninstalled version fails.
+        beta = self.main("beta")
+        os.environ["XDG_DATA_HOME"] = self.t + "/data"
+        ver_eng = f"{self.t}/data/conveyor/versions/{sha}/conveyor/conveyor.sh"
+        self.host({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN}, {"repo": "beta", "main": beta}],
+                   "foreman": {"groups": [["alpha", "beta"]]}})
+        self._pack(common.CONVEYOR_MAIN, {})
+        self._pack(beta, {"plugin": {"commit": sha}})
+        os.symlink(common.CODE, common.CONVEYOR_MAIN + "/conveyor")
+        with mock.patch.object(common_claim, "_engine_commit", return_value=sha), \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(RuntimeError), common_claim.terminal_claim("codex", sid):
+                self.fail("uninstalled version claimed")
+            os.makedirs(os.path.dirname(ver_eng), exist_ok=True)
+            with open(ver_eng, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+            with common_claim.terminal_claim("codex", sid) as sid2:
+                self.assertTrue(common.holds(sid2))
 
     def test_group_pin(self):
         """A mixed group cannot publish a terminal mark. An unrelated pin must not block or lose its holder."""

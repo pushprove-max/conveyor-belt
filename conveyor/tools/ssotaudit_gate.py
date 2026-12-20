@@ -472,22 +472,17 @@ def _paths_have_parse_error(root, sha, paths):
     return False
 
 
-def verify_finding(repo, sha_ref, project, pair_id, canonical_path='', copy_path='',
-                   area=None, max_groups=sa.MAX_GROUPS, max_bytes=sa.MAX_BYTES):
+def verify_finding(repo, sha_ref, project, pair_id, canonical_path='', copy_path='', area=None):
     """Verify whether a landed SSOT finding is Verified, Still present, or Could not verify."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
     short = sha[:12]
-    doc = json.loads(sa.scan_repo(root, sha, project, area, max_groups, max_bytes))
-    for cand in doc.get('candidates') or []:
+    meta, actionable = sa.scan_candidates(root, sha, project, area)
+    for cand in actionable:
         if pair_id in (cand.get('pairIds') or ()):
             return json.dumps({'status': 'Still present', 'sha': sha,
                                'reason': f'pair {pair_id} is still detected at {short}'}, separators=(',', ':')) + '\n'
-    if doc.get('truncated'):
-        tr = doc.get('truncationReason') or 'truncated'
-        return json.dumps({'status': 'Could not verify', 'sha': sha,
-                           'reason': f'scan at {short} was truncated ({tr})'}, separators=(',', ':')) + '\n'
-    if (doc.get('skipped') or {}).get('parseErrors', 0) > 0 and _paths_have_parse_error(root, sha, [canonical_path, copy_path]):
+    if (meta.get('skipped') or {}).get('parseErrors', 0) > 0 and _paths_have_parse_error(root, sha, [canonical_path, copy_path]):
         return json.dumps({'status': 'Could not verify', 'sha': sha,
                            'reason': f'a finding file had a parse error at {short}'}, separators=(',', ':')) + '\n'
     return json.dumps({'status': 'Verified', 'sha': sha,

@@ -114,10 +114,22 @@
     draw();
     return editor;
   }
-  window.DASH_APP.part('needs-autopilot', ({ ctx, data }) => {
+  function targetOf(ctx) {
+    const rawBoard = window.DASH_APP.partData('board');
+    const board = rawBoard ? ctx.project(rawBoard) : rawBoard;
+    const want = ctx.only(), stale = Boolean(want && board?.repo !== want);
+    const repo = stale ? null : board?.repo;
+    const needs = ctx.unfiltered();
+    return {
+      repo,
+      board: stale ? null : board,
+      data: window.CT_SHELL.autopilotOf(needs, stale ? want : repo),
+    };
+  }
+  window.DASH_APP.part('needs-autopilot', ({ ctx }) => {
     const drawer = document.getElementById('needs-autopilot');
     const { h } = ctx;
-    const board = window.DASH_APP.partData('board'), repo = board?.repo;
+    let { repo, board, data } = targetOf(ctx);
     const rules = window.DASH_APP.use('drawer-standing', { ctx, board, standing: data?.standing });
     if (Array.isArray(data?.standing)) data = { ...data, standing: rules.standing };
     // Landed today carries the build machine's day, which can differ from the browser's.

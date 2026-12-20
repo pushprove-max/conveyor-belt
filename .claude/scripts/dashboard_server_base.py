@@ -671,8 +671,8 @@ def suite_plan_ok(a, v):
 
 def suite_file_rest_ok(v, ssot=False):
     """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
-    as a test-issue's, a text of printable lines with a character that is not a space. With ssot, also allows --batch
-    once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
+    allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
     cards, edited, held, prio, batch = False, set(), False, False, False
     while v:
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
@@ -680,7 +680,7 @@ def suite_file_rest_ok(v, ssot=False):
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
               and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip()
               and (not ssot or len(v[3]) <= globals()['TEST_ISSUE_BODY'])
-              and all(x.isprintable() for x in v[3].split('\n'))):
+              and all(c in ('\n', '\t') or c.isprintable() for c in v[3])):
             edited.add(v[1])
             v = v[4:]
         elif ssot and v[0] == '--batch' and not batch:
@@ -694,17 +694,24 @@ def suite_file_rest_ok(v, ssot=False):
     return True
 
 
-def suite_plan_script(action, args, conv, home):
+def portable_path(main):
+    """Shell prefix putting Homebrew's tools (bash 5.1+, jq, gh) first on macOS SSH hosts whose PATH lacks them."""
+    return f'. {globals()["shlex"].quote(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '
+
+
+def suite_plan_script(action, args, conv, home, main):
     """The command of one checked suite plan action, or of a pattern scan or SSOT audit filing. Filing runs in the
     record's checkout <home> (gh finds its repository there), with no Foreman mark, as test-issue's: the owner pressed
-    the button."""
+    the button. Reads NUL-delimited stdin without mapfile so macOS SSH /bin/bash 3.2 succeeds."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     if action == 'suite-plan':  # stop <id> too: testaction suite-plan stop <id>
         return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {" ".join(q(x) for x in args)}'
     cmd = 'ssot-audit' if action == 'ssot-file' else action.removesuffix('-file')
-    return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"'  # suite-plan-file, pattern-scan-file or ssot-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
+    return (f'cd {q(home)} || exit 1; {portable_path(main)}'
+            'a=(); while IFS= read -r -d "" x; do a+=("$x"); done; [ -z "${x:-}" ] || exit 1; '
+            f'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"')  # suite-plan-file, pattern-scan-file or ssot-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

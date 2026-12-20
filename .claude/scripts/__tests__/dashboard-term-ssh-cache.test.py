@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Remote session listing cache and backoff tests for term_host_list_sessions() and GET /api/terms."""
+import json
+import os
+import subprocess
+import unittest
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import ds
+
+TARGET = 'ops@buildbox.example.com'
+OLD_SOCK = '/run/user/1000/conveyor-term/tmux.sock'
+NEW_SOCK = '/run/user/1000/conveyor-term-new/tmux.sock'
+
+
+def _row(sid='ct-0123456789ab', sock=OLD_SOCK, dead=0, exit_status=''):
+    return f'{sid}\t1700000000\t0\tshell-host\tapi\tmax\tapi (buildbox shell)\t\t{sock}\t{dead}\t{exit_status}\n'
+
+
+class RemoteHostListCacheBackoff(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+        remote_cwd = os.path.join(dh.M, 'remote-api')
+        os.makedirs(remote_cwd)
+        data = {'host': 'buildbox', 'ssh': TARGET, 'main': remote_cwd, 'records': [{'repo': 'api', 'main': remote_cwd}]}
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps(data))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, self.jar = dh.login()
+        self.assertEqual(dh.call('POST', '/api/terms/unlock', {}, dh.page(), self.jar, self.jar).status, 200)
+
+    def test_remote_list_sessions_cold_probe_caches_and_reuses_socket(self):
+        # Bug (#3780 D3): term_host_list_sessions() made two uncached SSH calls per GET /api/terms instead of
+        # combining probe+list when cold and reusing _TERM_HOST_SOCK_CACHE when warm.
+        row = _row()
+        now = [100.0]
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{OLD_SOCK}\n{row}', '')
+            r_cold = dh.get('/api/terms', self.jar)
+            self.assertEqual(r_cold.status, 200)
+            self.assertEqual([s['id'] for s in r_cold.json()['sessions']], ['host-ct-0123456789ab'])
+            self.assertEqual(run_ssh.call_count, 1)
+            self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), OLD_SOCK)
+
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, row, '')
+            self.assertEqual([s['id'] for s in dh.get('/api/terms', self.jar).json()['sessions']],
+                             ['host-ct-0123456789ab'])
+            self.assertEqual(run_ssh.call_count, 1)
+            self.assertNotIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+            self.assertIn(OLD_SOCK, run_ssh.call_args.args[0][-1])
+
+            # Cold rc=1 with 'no sessions' still caches the discovered socket and clears backoff.
+            ds._TERM_HOST_SOCK_CACHE.pop(TARGET, None)
+            ds._TERM_HOST_PROBE_BACKOFF[TARGET] = (2, now[0] - 1.0, None)
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 1, f'{NEW_SOCK}\n', 'no sessions\n')
+            self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), NEW_SOCK)
+            self.assertNotIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
+
+    def test_remote_list_sessions_backs_off_and_preserves_host_error(self):
+        # Bug (#3780 D3): unreachable build hosts blocked every GET /api/terms poll/focus event with no backoff,
+        # and silent backoff returns would drop hostError from the Board banner.
+        row = _row()
+        now = [100.0]
+        ds._TERM_HOST_SOCK_CACHE[TARGET] = OLD_SOCK
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            for outcome, wait_s, want_err in (
+                (subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed'), 5.0, 'SSH'),
+                (ds._term_refuse('remote conveyor-term sessions did not finish in time', 504, 'service-unavailable'),
+                 10.0, 'did not finish in time'),
+            ):
+                run_ssh.reset_mock()
+                run_ssh.side_effect = outcome if isinstance(outcome, Exception) else None
+                run_ssh.return_value = None if isinstance(outcome, Exception) else outcome
+                r_err = dh.get('/api/terms', self.jar)
+                self.assertEqual(r_err.status, 200)
+                self.assertIn(want_err, r_err.json().get('hostError', ''))
+                self.assertEqual(run_ssh.call_count, 1)
+                self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), OLD_SOCK)
+                now[0] += wait_s - 0.5
+                r_hold = dh.get('/api/terms', self.jar)
+                self.assertEqual(run_ssh.call_count, 1, f'expected {wait_s}s backoff for {outcome!r}')
+                self.assertIn(want_err, r_hold.json().get('hostError', ''))
+                now[0] += 0.6
+
+            # Explicit remote_sock / require_service=True bypasses active backoff and recovery resets backoff to 5s.
+            run_ssh.reset_mock()
+            run_ssh.side_effect = None
+            run_ssh.return_value = subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed')
+            self.assertIn('SSH', dh.get('/api/terms', self.jar).json().get('hostError', ''))
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, row, '')
+            self.assertEqual(len(ds.term_host_list_sessions(TARGET, 'buildbox', OLD_SOCK, require_service=True)), 1)
+            self.assertEqual(run_ssh.call_count, 2)
+            self.assertNotIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
+
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed')
+            self.assertIn('SSH', dh.get('/api/terms', self.jar).json().get('hostError', ''))
+            now[0] += 4.5
+            self.assertIn('SSH', dh.get('/api/terms', self.jar).json().get('hostError', ''))
+            self.assertEqual(run_ssh.call_count, 1)
+            now[0] += 0.6
+            dh.get('/api/terms', self.jar)
+            self.assertEqual(run_ssh.call_count, 2, 'recovery should have reset backoff to base 5s')
+
+    def test_remote_list_sessions_invalidates_socket_on_absent_errors(self):
+        # Bug (#3780 D3): socket-absent errors left a stale remote_sock cached or wiped backoff when list-panes
+        # failed during dead-session reconciliation and returned [].
+        dead_row = _row(dead=1, exit_status='7')
+        now = [100.0]
+        ds._TERM_HOST_SOCK_CACHE[TARGET] = OLD_SOCK
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            run_ssh.return_value = subprocess.CompletedProcess([], 1, '', f'error connecting to {OLD_SOCK}')
+            r_abs = dh.get('/api/terms', self.jar)
+            self.assertEqual((r_abs.json().get('sessions'), r_abs.json().get('hostError')), ([], None))
+            self.assertNotIn(TARGET, ds._TERM_HOST_SOCK_CACHE)
+            now[0] += 4.5
+            self.assertIsNone(dh.get('/api/terms', self.jar).json().get('hostError'))
+            self.assertEqual(run_ssh.call_count, 1)
+
+            now[0] += 0.6
+            run_ssh.reset_mock()
+            run_ssh.side_effect = [
+                subprocess.CompletedProcess([], 0, f'{NEW_SOCK}\n{dead_row}', ''),
+                subprocess.CompletedProcess([], 1, '', f'error connecting to {NEW_SOCK}'),
+            ]
+            r_panes = dh.get('/api/terms', self.jar)
+            self.assertEqual((r_panes.json().get('sessions'), r_panes.json().get('hostError')), ([], None))
+            self.assertNotIn(TARGET, ds._TERM_HOST_SOCK_CACHE)
+            self.assertIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
+            self.assertEqual(run_ssh.call_count, 2)
+            # list-panes failure incremented backoff from 1 to 2 (10s window) instead of resetting it.
+            now[0] += 9.5
+            self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
+            self.assertEqual(run_ssh.call_count, 2, 'list-panes absent error must preserve 10s backoff')
+
+            now[0] += 0.6
+            run_ssh.reset_mock()
+            run_ssh.side_effect = None
+            run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{NEW_SOCK}\n', '')
+            self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
+            self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), NEW_SOCK)
+
+    def test_remote_pane_dead_backoff_preserves_host_error_and_ignores_not_found(self):
+        # Bug (E1): pane_dead probe wrote error=None into shared _TERM_HOST_PROBE_BACKOFF, so GET /api/terms
+        # dropped remote tabs with hostError=None on SSH failures and on per-session not-found/parse failures.
+        remote_sid = 'host-ct-0123456789ab'
+        row = _row()
+        now = [100.0]
+        ds._TERM_HOST_SOCK_CACHE[TARGET] = OLD_SOCK
+        with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
+                mock.patch.object(ds, '_term_run_isolated_ssh') as run_ssh:
+            # Host-level probe failures (SSH 255, Refused timeout, generic rc=1) keep hostError during backoff.
+            for outcome, wait_s, want_err in (
+                (subprocess.CompletedProcess([], 255, '', 'ssh: connect to host failed'), 5.0, 'SSH'),
+                (ds._term_refuse('remote conveyor-term pane_dead probe timed out', 504, 'service-unavailable'),
+                 10.0, 'timed out'),
+                (subprocess.CompletedProcess([], 1, '', 'unexpected tmux error'), 20.0, 'could not probe'),
+            ):
+                run_ssh.reset_mock()
+                run_ssh.side_effect = outcome if isinstance(outcome, Exception) else None
+                run_ssh.return_value = None if isinstance(outcome, Exception) else outcome
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1)
+                now[0] += wait_s - 0.5
+                r_poll = dh.get('/api/terms', self.jar)
+                self.assertEqual(r_poll.status, 200)
+                self.assertEqual(r_poll.json()['sessions'], [])
+                self.assertIn(want_err, r_poll.json().get('hostError') or '')
+                self.assertEqual(run_ssh.call_count, 1, f'expected {wait_s}s backoff for {outcome!r}')
+                now[0] += 0.6
+
+            # Per-session probe failures (not-found, unparseable output) back off pane_dead only; /api/terms still lists.
+            for probe_out in (
+                subprocess.CompletedProcess([], 1, '', "can't find session: ct-0123456789ab"),
+                subprocess.CompletedProcess([], 0, 'bad\n', ''),
+            ):
+                run_ssh.reset_mock()
+                run_ssh.side_effect = None
+                run_ssh.return_value = probe_out
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1)
+                self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+                self.assertEqual(run_ssh.call_count, 1, f'pane_dead must back off on {probe_out!r}')
+                run_ssh.return_value = subprocess.CompletedProcess([], 0, row, '')
+                r_live = dh.get('/api/terms', self.jar)
+                self.assertEqual([s['id'] for s in r_live.json()['sessions']], [remote_sid])
+                self.assertIsNone(r_live.json().get('hostError'))
+                self.assertEqual(run_ssh.call_count, 2, f'GET /api/terms must not skip listing after {probe_out!r}')
+
+            # Socket-absent probe failure invalidates cache and backs off /api/terms with hostError=None.
+            run_ssh.reset_mock()
+            run_ssh.return_value = subprocess.CompletedProcess([], 1, '', f'error connecting to {OLD_SOCK}')
+            self.assertIsNone(ds.term_host_pane_dead_status(remote_sid))
+            self.assertNotIn(TARGET, ds._TERM_HOST_SOCK_CACHE)
+            r_abs = dh.get('/api/terms', self.jar)
+            self.assertEqual((r_abs.json().get('sessions'), r_abs.json().get('hostError')), ([], None))
+            self.assertEqual(run_ssh.call_count, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

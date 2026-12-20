@@ -265,15 +265,13 @@
   function updatePaneHead(entry) { termChrome.updatePaneHead(entry); }
 
   function fitAndResize(entry) {
-    if (!entry || !entry.adapter) return;
+    if (!entry || !entry.adapter || !isEntryVisible(entry) || (entry.pane && entry.pane.hidden)) return;
+    if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
     const dims = entry.adapter.fit();
-    if (dims && dims.cols && dims.rows) {
-      entry.cols = dims.cols;
-      entry.rows = dims.rows;
-    }
-    if (entry.cols && entry.rows) {
-      sendWsJson(entry, { type: 'resize', cols: entry.cols, rows: entry.rows });
-    }
+    if (!dims || !dims.cols || !dims.rows) return;
+    entry.cols = dims.cols;
+    entry.rows = dims.rows;
+    sendWsJson(entry, { type: 'resize', cols: entry.cols, rows: entry.rows });
     updatePaneHead(entry);
     if (entry.id === state.activeId) termChrome.renderStatusBar();
   }
@@ -467,7 +465,7 @@
         renderChrome();
         return;
       }
-      if (entry.status !== 'error') {
+      if (entry.status !== 'error' || (ev && ev.code === 1006)) {
         entry.errorMessage = '';
         entry.status = state.unlocked ? 'connecting' : 'disconnected';
       }
@@ -768,6 +766,7 @@
   }
 
   function syncViewportLayout() {
+    if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
     const railSheet = window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth);
     const wide = window.DASH_TERM_UI.isSplitViewport(window.innerWidth);
     if (state.splitIds && !wide) {
@@ -882,6 +881,7 @@
     wireModalEvents();
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', () => {
+      if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
       syncViewportLayout();
       renderChrome();
       termChrome.syncAdaptersFontSize();
@@ -901,7 +901,12 @@
       closeAllTabs();
     });
     if (typeof window.ResizeObserver === 'function') {
-      state.resizeObs = new window.ResizeObserver(() => fitVisibleEntries());
+      state.resizeObs = new window.ResizeObserver((entries) => {
+        if (Array.isArray(entries) && entries.length > 0 && entries.every((ev) => (
+          ev && ev.contentRect && window.DASH_TERM_UI.isHiddenViewport(ev.contentRect.width, ev.contentRect.height)
+        ))) return;
+        fitVisibleEntries();
+      });
       state.resizeObs.observe(els.paneHost);
     }
   }
@@ -968,6 +973,9 @@
       fitVisibleEntries,
       syncPanesInert,
       openUnlockModal: () => termModals.openUnlockModal(),
+      canStartFreshForeman: (session) => termModals.canStartFreshForeman(session),
+      isStartingFresh: (session) => termModals.isStartingFresh(session),
+      startFreshForeman: (session) => termModals.startFreshForeman(session),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
     },
   });

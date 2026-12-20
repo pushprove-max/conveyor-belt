@@ -270,23 +270,26 @@ inert board/gen.html" ] || fail "shotstrusted took the wrong pages as trusted: $
 # home moved to a Mac keeps its old systemd unit) read the systemd unit alone, so the launchd agent's Board (mac.html)
 # ran no scripts on the Mac. Bug (h4): shots kept the first line of a service path of two lines (a path with a
 # newline, or two ExecStart lines) and ran the scripts of a Board (sys.html) that the service does not run.
+# Bug (h5): FEED_DIR read only $HOME/.config/systemd/user/dashboard.service, ignoring a custom XDG_CONFIG_HOME.
 t_shotscmdtrustedplugin() {
   local d=$T/$CASE out f p want
   setup '[]'
   # The Board each home's service names on this OS: h1 has the systemd unit alone, h2 the launchd agent alone, h3 both.
   # h4 has both, each naming a path of two lines whose first line is the sys plugin's: no service Board runs.
-  local svc; if [ "$(uname -s)" = Darwin ]; then svc=('' mac mac ''); else svc=(sys '' sys ''); fi
+  # h5 has the systemd unit only under custom XDG_CONFIG_HOME ($d/h5-cfg), not under $HOME/.config.
+  local svc; if [ "$(uname -s)" = Darwin ]; then svc=('' mac mac '' ''); else svc=(sys '' sys '' sys); fi
   for p in "$d/eng" "$d/sys" "$d/a&b"; do
     mkdir -p "$p/conveyor" "$p/.claude/scripts" "$p/.claude/dashboard/parts" \
       && printf '<script src="app.js"></script><!-- %s -->\n' "${p##*/}" > "$p/.claude/dashboard/parts/index.html" || fail "the plugin $p"
   done
   mkdir -p "$ST/dashboard" "$d/h1/.config/systemd/user" "$d/h2/Library/LaunchAgents" "$d/h3" \
-    "$d/h4/.config/systemd/user" "$d/h4/Library/LaunchAgents" \
+    "$d/h4/.config/systemd/user" "$d/h4/Library/LaunchAgents" "$d/h5" "$d/h5-cfg/systemd/user" \
     && cp "$d/eng/.claude/dashboard/parts/index.html" "$ST/dashboard/eng.html" \
     && cp "$d/sys/.claude/dashboard/parts/index.html" "$ST/dashboard/sys.html" \
     && cp "$d/a&b/.claude/dashboard/parts/index.html" "$ST/dashboard/mac.html" \
     && printf '<script src="app.js"></script><!-- other -->\n' > "$ST/dashboard/gen.html" \
     && printf '[Service]\nExecStart="/bin/bash" "%s" --loop\n' "$d/sys/.claude/scripts/dashboard.sh" > "$d/h1/.config/systemd/user/dashboard.service" \
+    && cp "$d/h1/.config/systemd/user/dashboard.service" "$d/h5-cfg/systemd/user/dashboard.service" \
     && printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProgramArguments</key><array><string>/bin/bash</string><string>%s</string><string>--loop</string></array></dict></plist>\n' \
       "$d/a&amp;b/.claude/scripts/dashboard.sh" > "$d/h2/Library/LaunchAgents/com.conveyor.dashboard.plist" \
     && cp -R "$d/h1/.config" "$d/h2/Library" "$d/h3/" \
@@ -297,17 +300,18 @@ t_shotscmdtrustedplugin() {
     || fail "the case's pages"
   # shellcheck disable=SC2034 # MAIN and HERE are read by shotstrusted, in the sourced file.
   out=$(MAIN=$R; HERE=$d/eng/conveyor; . "$SRC/lib/portable.sh" && . "$SRC/commands/shots.sh" || exit 9
-    for h in h1 h2 h3 h4; do
+    for h in h1 h2 h3 h4 h5; do
       for f in eng sys mac gen; do
-        if HOME=$d/$h shotstrusted "$ST/dashboard/$f.html" "$R"; then echo "$h runs $f"; else echo "$h inert $f"; fi
+        if [ "$h" = h5 ]; then xdg=$d/h5-cfg; else xdg=''; fi
+        if HOME=$d/$h XDG_CONFIG_HOME=$xdg shotstrusted "$ST/dashboard/$f.html" "$R"; then echo "$h runs $f"; else echo "$h inert $f"; fi
       done
     done)
-  want=$(for i in 1 2 3 4; do
+  want=$(for i in 1 2 3 4 5; do
       for f in eng sys mac gen; do
         if [ "$f" = eng ] || [ "$f" = "${svc[i - 1]}" ]; then echo "h$i runs $f"; else echo "h$i inert $f"; fi
       done
     done)
-  [ "$out" = "$want" ] || fail "shotstrusted on installed plugin Boards (h1: systemd unit, h2: launchd agent, h3: both, h4: a path of two lines) on $(uname -s) gave: $out"
+  [ "$out" = "$want" ] || fail "shotstrusted on installed plugin Boards (h1: systemd unit, h2: launchd agent, h3: both, h4: a path of two lines, h5: custom XDG_CONFIG_HOME) on $(uname -s) gave: $out"
 }
 
 # Bug it catches: a page shot with no scripts skipped the snapshot's check, so the output of conveyor.sh snapshot (no

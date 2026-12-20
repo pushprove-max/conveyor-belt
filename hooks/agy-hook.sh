@@ -26,7 +26,8 @@ hook=$(jq -c --arg event "$event" '
   (.cwd // "") as $cwd | (.toolCall.name // "") as $raw |
   (if (.toolCall.args | type) == "object" then .toolCall.args else {} end) as $a |
   (if $raw == "run_command" then
-     ["Bash", {command:$a.CommandLine, run_in_background:($a.IsDaemon == true)}]
+     ["Bash", ({command:$a.CommandLine, run_in_background:($a.IsDaemon == true)}
+       + (if ($a.Cwd | type) == "string" and ($a.Cwd | length) > 0 then {workdir:$a.Cwd} else {} end))]
    elif $raw == "write_to_file" or $raw == "write_file" then
      ["Write", {file_path:(($a.TargetFile // $a.Path) | abs($cwd)), content:($a.CodeContent // $a.Content)}]
    elif $raw == "replace_file_content" then
@@ -122,17 +123,15 @@ PY
       case $tool in
         Bash)
           if jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
-            guard_payload=$hook
-            cmd_cwd=$(jq -r '.toolCall.args.Cwd // empty | strings' <<<"$input")
-            if [ -n "$cmd_cwd" ]; then
-              base_cwd=${cwd:?}
-              [[ $cmd_cwd == /* ]] || cmd_cwd=${base_cwd%/}/$cmd_cwd
-              guard_payload=$(jq -c --arg d "$cmd_cwd" '.cwd = $d' <<<"$hook") || guard_payload=$hook
-            fi
+            guard_payload=$(bash_guard_payload PreToolUse) || {
+              jq -cn '{decision:"deny", reason:"Could not read Bash payload."}'
+              exit 0
+            }
             if ! guard_out=$(run_shared_guards Bash "$guard_payload"); then
               jq -cn --arg reason "${guard_out:-Refused by Conveyor guard.}" '{decision:"deny", reason:$reason}'
               exit 0
             fi
+            hook=$guard_payload
             rewrite_cmd=''
             if [ -n "$guard_out" ]; then
               hook=$(jq -c --argjson ti "$guard_out" '.tool_input = $ti' <<<"$hook") || :
@@ -160,11 +159,16 @@ PY
       esac
     else
       if [ "$tool" = Bash ] && jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
-        if reply=$(filing_hook filed); then
-          filed_msg=$(jq -sr '[.[] | objects | .reason, .hookSpecificOutput.additionalContext, .systemMessage]
-            | map(strings | select(length > 0)) | first // empty' <<<"$reply" 2>/dev/null) || filed_msg=$reply
+        if ! resolved=$(bash_guard_payload PostToolUse); then
+          filed_msg='The post-filing hold check failed. Check and hold any issues you filed in Conveyor.'
         else
-          filed_msg=${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}
+          hook=$resolved
+          if reply=$(filing_hook filed); then
+            filed_msg=$(jq -sr '[.[] | objects | .reason, .hookSpecificOutput.additionalContext, .systemMessage]
+              | map(strings | select(length > 0)) | first // empty' <<<"$reply" 2>/dev/null) || filed_msg=$reply
+          else
+            filed_msg=${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}
+          fi
         fi
       fi
       if foreman "$sid" && native_hook; then check; fi

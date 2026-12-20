@@ -787,14 +787,10 @@ class Terms:
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
             return None
-        kind, repo, cli, takeover = body.get('kind'), body.get('repo'), body.get('cli'), body.get('takeover')
+        kind, repo, cli = body.get('kind'), body.get('repo'), body.get('cli')
         repo_ok = isinstance(repo, str) and bool(g['REPO'].fullmatch(repo))
         shell_ok = kind in ('shell-local', 'shell-host') and set(body) == {'kind', 'repo'} and repo_ok
-        foreman_keys_ok = set(body) == {'kind', 'repo', 'cli'} or (
-            set(body) == {'kind', 'repo', 'cli', 'takeover'} and isinstance(takeover, bool)
-        )
-        foreman_ok = (kind == 'foreman' and foreman_keys_ok and repo_ok
-                      and isinstance(cli, str) and cli in g['TERM_FOREMAN_CLIS'])
+        foreman_ok = kind == 'foreman' and repo_ok and g['term_foreman_body_ok'](body)
         lane = g['TERM_LANE_LAUNCHERS'].get(kind) if isinstance(kind, str) else None
         lane_ok = (lane is not None and set(body) == {'kind', 'repo', 'cli'} and repo_ok
                    and isinstance(cli, str) and cli in lane[0])
@@ -802,8 +798,8 @@ class Terms:
             self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         more = {'cli': cli} if (kind == 'foreman' or lane is not None) else {}
-        if kind == 'foreman' and takeover is True:
-            more['takeover'] = True
+        if kind == 'foreman':
+            more.update({k: True for k in ('takeover', 'new') if body.get(k) is True})
         try:
             _, grant = g['term_require_grant'](
                 self.headers.get('Cookie', ''),
@@ -814,7 +810,8 @@ class Terms:
                 store=store,
             )
             if kind == 'foreman':
-                session = g['term_create_foreman'](repo, cli, grant['user'], takeover=(takeover is True))
+                takeover, new = body.get('takeover') is True, body.get('new') is True
+                session = g['term_create_foreman'](repo, cli, grant['user'], takeover=takeover, new=new)
             elif lane is not None:
                 session = lane[1](repo, cli, grant['user'])
             elif kind == 'shell-host':

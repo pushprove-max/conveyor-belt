@@ -47,16 +47,20 @@ t_snaptriage() {
   local s today=2023-11-14
   local -x CONVEYOR_RULING_LOG=$ST/rulings.jsonl CONVEYOR_NOW=1700000000 TZ=UTC
   printf '%s\n' '{"card":"old","issue":5,"step":"blocked","reason":"the changed tests failed again"}' > "$ST/retried.jsonl"
-  keptsnap '{"needsYou":{"blocked":[
+  local long_reason pad
+  printf -v pad '%*s' 2600 ''
+  printf -v long_reason 'the changed tests failed again\r\n\t\033[31mFAIL\033[0m\n%s' "${pad// /x}"
+  keptsnap "$(jq -cn --arg r "$long_reason" '{"needsYou":{"blocked":[
     {"issue":1,"reason":"stopped at the dollar limit of the card: it spent $20 of $20"},
     {"card":"c20261117T100000-r-0","issue":0,"part":{"n":1,"of":2},"onMain":true},
     {"issue":3,"reason":"the changed tests failed again after 2 rounds"},
     {"push":true,"reason":"the push of main keeps failing"},
     {"issue":5,"reason":"the changed tests failed again after 2 rounds"},
-    {"card":"c20261117T100000-r-9","issue":9,"title":"Security check","onMain":true}],
+    {"card":"c20261117T100000-r-9","issue":9,"title":"Security check","onMain":true},
+    {"issue":10,"reason":$r}],
     "engine":{"reason":"Check the engine"},"pipeline":[{"issue":6,"cost":"one test"}],
     "shutDeps":[{"issue":7,"dependency":8,"direct":true},{"issue":7,"dependency":9,"direct":false}],
-    "asks":[{"card":"ask","question":"Which palette should the board use?"}]}}'
+    "asks":[{"card":"ask","question":"Which palette should the board use?"}]}}')"
   # A kept card without a live block disappears when the snapshot checks the records.
   keptline c20261117T100000-r-0 0 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
   keptline c20261117T100000-r-9 9 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
@@ -69,6 +73,9 @@ t_snaptriage() {
       and (.[3] | .safe and .alwaysRule.kind == "push-retry" and .recommended.action == "push-now" and .alternatives[0].action == "merge-pr")
       and .[4].alwaysRule == null and .[4].recommended.action != "comment-retry"
       and .[5].safe == false and .[5].alwaysRule == null)
+    # Bug it catches (#3790): long multiline first-test-failure reasons with CR/tab/ANSI exceeded control limits.
+    and (.blocked[6].triage.recommended | .action == "comment-retry" and .args[0] == 10
+      and (.args[1] | length == 2500 and contains("\n") and (test("[\r\t\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]") | not)))
     and .engine.triage.safe == false and .pipeline[0].triage.safe == false
     and .shutDeps[1].triage.recommended.action == "review"
     and (.shutDeps[0].triage | .recommended.args == ["remove",7,8] and .alternatives[0].action == "release"))' <<<"$s" >/dev/null \

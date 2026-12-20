@@ -65,16 +65,20 @@ def _directories(cli):
     return env
 
 
-def _auth(source, folder):
+def _managed_auth(folder):
     target = Path(folder, "auth.json")
     saved = target.parent.parent / ".foreman-auth.json"
+    if target.is_symlink() and target.readlink() != saved:
+        raise ValueError(f"unexpected credential link at {target}")
+    return target, saved
+
+
+def _auth(source, folder):
     if not source.is_absolute():
         raise ValueError(f"expected an absolute credential path at {source}")
+    target, saved = _managed_auth(folder)
     # A regular auth.json belongs to a private CLI login.
-    if target.is_symlink():
-        if target.readlink() != saved:
-            raise ValueError(f"unexpected credential link at {target}")
-    elif target.exists():
+    if not target.is_symlink() and target.exists():
         return
     try:
         data = source.read_bytes()
@@ -176,5 +180,11 @@ def run_login(cli, binary):
         from . import antigravity
 
         antigravity._isolated(env)
+    elif cli in ("codex", "opencode"):
+        folder = env["CODEX_HOME"] if cli == "codex" else _private(env["XDG_DATA_HOME"], "opencode")
+        target, saved = _managed_auth(folder)
+        if target.is_symlink():
+            target.unlink()
+        saved.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch_root(), prefix="foreman.") as cwd:
         return subprocess.run(argv, cwd=cwd, env=env, umask=0o077, check=False).returncode

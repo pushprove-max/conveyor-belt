@@ -15,7 +15,7 @@ from ..nofollow import (
 )
 from ..nofollow import directory as _directory
 from ..tables import flushed
-from . import client, common, picker, step
+from . import common, picker, step
 
 FOREMAN_SECRET_PARTS = SECRET_PARTS | {".conveyor"}
 
@@ -54,16 +54,22 @@ def _project(root, path):
     checkout = dict(common.mine(quiet=True) or []).get(root)
     if not checkout:
         raise ValueError
-    path = path.removeprefix(checkout + "/")
+    local = common.local_checkout(root, checkout)
+    if not local:
+        raise ValueError
+    for prefix in (local + "/", checkout + "/"):
+        if path.startswith(prefix):
+            path = path.removeprefix(prefix)
+            break
     ext = Path(path).suffix.lower()
     if os.path.isabs(path) or ext in SECRET_EXTS:
         raise ValueError
     tracked = subprocess.run(
-        ["git", "-C", checkout, "--literal-pathspecs", "ls-files", "-z", "--", path],
+        ["git", "-C", local, "--literal-pathspecs", "ls-files", "-z", "--", path],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
     if tracked.returncode or tracked.stdout != os.fsencode(path) + b"\0":
         raise ValueError
-    return checkout, path
+    return local, path
 
 
 def read(history, value):
@@ -162,7 +168,6 @@ def _replace(fd, path, body):
 def edit(value):
     path, old, new = (value[k] for k in ("path", "old", "new"))
     try:
-        client._outside_checkout(common.FD)
         wait = path not in NOTES
         if wait and (not _wait(path) or old or not re.fullmatch(r"-?[1-9][0-9]*\n?", new)):
             return "Use a Foreman note or append one issue number to its project's wait file."

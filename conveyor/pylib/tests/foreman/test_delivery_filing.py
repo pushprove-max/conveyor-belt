@@ -257,6 +257,96 @@ class DeliveryFiling(Interactive):
         self.assertEqual(start_file.read_text().strip(), "queue")
         self.assertIn("Held in Conveyor (alpha: 41)", adopted["hookSpecificOutput"]["additionalContext"])
 
+    def _two_project_filing_setup(self):
+        """Set up alpha (session cwd) and beta (per-command target) with a beta-only body file."""
+        self.interactive_engine()
+        alpha = Path(common.CONVEYOR_MAIN)
+        beta = Path(alpha.parent, "beta")
+        beta.mkdir()
+        beta.chmod(0o755)
+        subprocess.run(["git", "init", "-q", str(beta)], check=True)
+        (beta / ".conveyor").mkdir()
+        (beta / ".conveyor/project.json").write_text("{}\n")
+        (beta / "beta-body.md").write_text(
+            "Benefit: targets beta from command cwd.\n## Done when\n- The issue targets beta.\n"
+        )
+        Path(self.t, "conveyor/host.json").write_text(json.dumps({
+            "records": [{"repo": "alpha", "main": str(alpha)}, {"repo": "beta", "main": str(beta)}],
+        }))
+        Path(common.FD).mkdir(exist_ok=True)
+        Path(common.MARK).write_text("s1\n")
+        starts = {name: Path(self.t, f"start-{name}") for name in ("alpha", "beta")}
+        for path in starts.values():
+            path.write_text("queue\n")
+        calls_file = Path(self.t, "calls")
+        os.environ["CONVEYOR_FOREMAN_ASK"] = (
+            f'echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> {calls_file}; '
+            f'sf={self.t}/start-"$CONVEYOR_REPO"; '
+            f'case $CONVEYOR_CMD in '
+            f'control) printf \'{{"start":"%s"}}\\n\' "$(cat "$sf")" ;; '
+            f"'control start queue'*) [ \"$CONVEYOR_REPO\" = beta ] && exit 1; echo queue > \"$sf\" ;; "
+            f"'control start '*) set -- $CONVEYOR_CMD; echo \"$3\" > \"$sf\" ;; "
+            f"'control adopt'*) echo '{{\"held\":[42]}}' ;; "
+            f"'plugin-issue --judge') echo 'project: own code' ;; esac"
+        )
+        return starts, calls_file, "gh issue create --title Example --body-file beta-body.md"
+
+    def test_antigravity_filing_cwd_propagation(self):
+        """Antigravity PreToolUse and PostToolUse must propagate resolved per-command Cwd into filing payloads."""
+        # Bug caught (#3778): agy-hook.sh dropped resolved Cwd before filing_hook, holding the wrong project and
+        # failing relative --body-file lookup in PreToolUse, and misclassifying left-held records in PostToolUse.
+        starts, calls_file, cmd = self._two_project_filing_setup()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+
+        # Only the installed agy hook exercises Cwd->workdir mapping and filing-hook dispatch end-to-end.
+        def hook(event, **fields):
+            payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
+            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      cwd=self.t, text=True, timeout=30))
+
+        tool = {"name": "run_command", "id": "wd1", "args": {"CommandLine": cmd, "Cwd": "../beta"}}
+        self.assertEqual(hook("PreToolUse", toolCall=tool), {"decision": "allow"})
+        self.assertEqual(starts["alpha"].read_text().strip(), "queue")
+        self.assertEqual(starts["beta"].read_text().strip(), "held")
+
+        reply = hook("PostToolUse", toolCall=tool,
+                     toolResponse={"output": "Created\nhttps://github.com/example/beta/issues/42\n"})
+        self.assertIn("beta control adopt 42", calls_file.read_text().splitlines())
+        msg = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("The filing left beta as it set them", msg)
+        self.assertNotIn("another filing set held", msg)
+        self.assertIn("control start queue", msg)
+
+    def test_codex_filing_cwd_propagation(self):
+        """Codex PreToolUse and PostToolUse must propagate resolved per-command workdir into filing payloads."""
+        # Bug caught (#3778): codex-hook.sh dropped resolved workdir before research_filing_hook, holding the wrong
+        # project and failing relative --body-file lookup in PreToolUse, and misclassifying left-held records in PostToolUse.
+        starts, calls_file, cmd = self._two_project_filing_setup()
+        os.environ["CONVEYOR_CODEX_CMD"] = str(Path(self.t, "missing"))
+        launcher, error = common_claim.codex_hook_launcher()
+        self.assertFalse(error)
+
+        # Only the installed Codex hook exercises workdir resolution and filing-hook dispatch end-to-end.
+        def hook(event, **fields):
+            payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
+            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      cwd=self.t, text=True, timeout=30))
+
+        ti = {"command": cmd, "workdir": "../beta"}
+        self.assertEqual(hook("PreToolUse", tool_name="Bash", tool_use_id="wd1", tool_input=ti), {})
+        self.assertEqual(starts["alpha"].read_text().strip(), "queue")
+        self.assertEqual(starts["beta"].read_text().strip(), "held")
+
+        reply = hook("PostToolUse", tool_name="Bash", tool_use_id="wd1", tool_input=ti,
+                     tool_response={"output": "Created\nhttps://github.com/example/beta/issues/42\n"})
+        self.assertIn("beta control adopt 42", calls_file.read_text().splitlines())
+        self.assertEqual(reply["decision"], "block")
+        msg = reply["reason"]
+        self.assertIn("The filing left beta as it set them", msg)
+        self.assertNotIn("another filing set held", msg)
+        self.assertIn("control start queue", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

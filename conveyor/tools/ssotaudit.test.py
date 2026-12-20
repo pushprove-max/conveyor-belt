@@ -651,6 +651,46 @@ def render_amount(total, code):
                     sa.main(bad_argv)
                 self.assertEqual(cm.exception.code, 2)
 
+    # Bug it catches (#3789): verify_finding() calling capped scan_repo() returned "Could not verify (truncated)"
+    # for both fixed findings and findings ranked past MAX_GROUPS (40) on repos with >40 candidate groups.
+    def test_verify_finding_untruncated_over_40_groups(self):
+        import ssotaudit_gate as gate
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, 'verify-cap-app')
+            init_repo(repo)
+            lines_a = [f'CONTRACT_LIMIT_{i:02d} = {i + 10}' for i in range(45)]
+            lines_b = [f'CONTRACT_LIMIT_{i:02d} = {i + 100}' for i in range(45)]
+            write_files(repo, {'src/a.py': '\n'.join(lines_a) + '\n', 'src/b.py': '\n'.join(lines_b) + '\n'})
+            sha1 = commit_all(repo, '45-groups')
+
+            capped = json.loads(sa.scan_repo(repo, sha1, project='verify-cap-app'))
+            self.assertTrue(capped['truncated'])
+            self.assertEqual(capped['candidateGroupsTotal'], 45)
+            _, full = sa.scan_candidates(repo, sha1, project='verify-cap-app')
+            tail_cand = full[42]
+            tail_pid = tail_cand['pairIds'][0]
+            tail_idx = int(tail_cand['key'].rsplit('_', 1)[1])
+            top_pids = {pid for c in capped['candidates'] for pid in c['pairIds']}
+            self.assertNotIn(tail_pid, top_pids)
+
+            res_present = json.loads(gate.verify_finding(repo, sha1, 'verify-cap-app', tail_pid, 'src/a.py', 'src/b.py'))
+            self.assertEqual(res_present['status'], 'Still present')
+
+            lines_b.pop(tail_idx)
+            write_files(repo, {'src/b.py': '\n'.join(lines_b) + '\n'})
+            sha2 = commit_all(repo, 'fix-tail-group')
+
+            res_fixed = json.loads(gate.verify_finding(repo, sha2, 'verify-cap-app', tail_pid, 'src/a.py', 'src/b.py'))
+            self.assertEqual(res_fixed['status'], 'Verified')
+
+            # CLI path still accepts --max-groups (passed by ssotverifyone) and ignores it when verifying.
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = sa.main(['--repo', repo, '--sha', sha2, '--project', 'verify-cap-app',
+                              '--verify-finding', tail_pid, '--canonical-path', 'src/a.py',
+                              '--copy-path', 'src/b.py', '--max-groups', '1'])
+            self.assertEqual((rc, json.loads(buf.getvalue())['status']), (0, 'Verified'))
+
 
 if __name__ == '__main__':
     unittest.main()

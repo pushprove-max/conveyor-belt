@@ -912,9 +912,9 @@ class SsotAuditControls(unittest.TestCase):
                              ('bbbbbbbbbbbb', 'failed', acts_mod.DEAD_RUN, [], [], []))
 
     def test_ssot_valid_control_routing(self):
-        # Bug it catches (#3671, #3694): valid ssot-audit, ssot-audit-stop, ssot-dismiss, ssot-restore, or NUL-delimited
-        # ssot-file payloads (including --batch, edited title/body, priority, and held/queue flags) refused or misrouted.
-        body_ml = "Line one with 'quotes'\n## Done when\n- Consolidated"
+        # Bug it catches (#3671, #3694, #3789): valid ssot-* actions or NUL-delimited ssot-file payloads (including
+        # --batch, tab-indented edited body, priority, and held/queue flags) refused with 400 or misrouted.
+        body_ml = "Line one with 'quotes'\n\tindented()\n## Done when\n- Consolidated"
         cases = (
             (act('ssot-audit'), ['testaction', 'ssot-audit']),
             (act('ssot-audit', '--area', 'conveyor/lib', '--model', 'claude:claude-opus-5-5:high'),

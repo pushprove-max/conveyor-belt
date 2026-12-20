@@ -231,7 +231,7 @@ PROBLEMS_BODY = r'''
         # commit (timeouts), once a commit: the machine is too busy for the push checks (issue 3161). It says only what
         # happened, never that a push comes again: whether one does rests on the loop, the push rules and holds
         # (owed(), pushturn(), conveyor/lib/push.sh), which this wake cannot see whole. With no loop running it does not
-        # say that nothing is asked: the noloop item asks for a loop in the same poll.
+        # say that nothing is asked: the noloop item asks for a loop once Record.confirm_noloop() confirms no loop.
         elif ($e | type) == "object" and $e.kind == "timeout" then
           ([$e.reason | strings | scan("over budget: killed at ([0-9]+)s")] | last | .[0]?) as $at
           | ([$e.reason | strings | scan("\"load1\":([0-9.]+)")] | last | .[0]?) as $ld

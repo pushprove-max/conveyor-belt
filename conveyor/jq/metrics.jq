@@ -37,7 +37,7 @@
     # The category of blockedSpend (lib/snapshot.sh) a block (.: {reason, class, tail, failed} of a blocked line, as
     # logline() keeps it, jq/rows.jq) counts under, the first that holds: owner-shut (the reason starts with
     # $why.ownshut: OWNSHUT, lib/issues.sh), process-gone (it holds one of $why.gone: GONE and the stopped and stuck
-    # reasons of stuckwhy(), lib/run.sh), askfile (it holds one of $why.asks: ASKSOWNER, NEEDSOWNER, ASKFILE or a refused
+    # reasons of stuckwhy(), lib/stuck.sh), askfile (it holds one of $why.asks: ASKSOWNER, NEEDSOWNER, ASKFILE or a refused
     # ask of askowner(), lib/decision.sh: the session asked the owner), timeout (it holds $why.stall: a build, review or
     # judge session that stalled twice, whatever step's prefix it has), then by its blockclass(): cli-crash (a failed
     # session or an API error, only when the line's spent names the session that failed: block(), lib/push.sh; a review

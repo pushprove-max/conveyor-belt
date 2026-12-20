@@ -165,7 +165,8 @@ def setup(_args):
         return 1
     n, main, fd = " ".join(r for r, _ in m), run.MAIN, common.FD
     if not _pinned(main):
-        _err(f"foreman: the pack of {main} pins no Conveyor commit and follows no release or main. Run /conveyor-belt:setup first")
+        _err(f"foreman: the pack of {main} must set plugin.commit (40-char commit) or plugin.follow "
+             '("releases" or "main"). Run /conveyor-belt:setup first')
         return 1
     # foreman.compactAt and foreman.subagentModel, read before any file is written: a bad value changes none.
     pct, sub = _compact(), _subagent_model()
@@ -585,6 +586,19 @@ def _launch_cli(cli, new, extra):
     return terminal.launch(cli, path, new)
 
 
+def _ensure_settings(fd):
+    """Write the launcher's settings.json from host settings when absent."""
+    if os.path.isfile(fd + "/settings.json"):
+        return True
+    pct, sub = _compact(), _subagent_model()
+    if pct is None or sub is None:
+        return False
+    if not _settings(fd, pct, sub):
+        _err(f"foreman: could not write {fd}/settings.json")
+        return False
+    return True
+
+
 def _claude(args, new):
     """Claude in the main checkout, resuming the marked session when its holder is gone and
     its transcript (Claude Code's, under the main checkout's project folder) is still there; else, or with --new, a
@@ -594,10 +608,7 @@ def _claude(args, new):
     # foreman.mcpConfig, read before the launch file is written, and before the setup test: setup refuses a bad value
     # too, so its instruction alone would not name what to fix.
     mcp = _mcp_config()
-    if mcp is None:
-        return 1
-    if not os.path.isfile(fd + "/settings.json"):
-        _err("foreman: Foreman mode is not set up here; run /conveyor-belt:setup --foreman")
+    if mcp is None or not _ensure_settings(fd):
         return 1
     mcp = _mcp_args(mcp, args)
     try:

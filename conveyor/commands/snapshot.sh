@@ -699,7 +699,7 @@ NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [
         else . end'
 # recordsNow (<r>, recordsnow()) with acts: of each card with a line since (its lines), read from all its lines in the
 # records, {shut, test, begun}, read by the build's own rules (keptacts(), pylib/snapshot/acts.py). shut: `shut` ends
-# it now, as shutopen() decides (lib/run.sh, stuckstep() and shutends()). test: its last start or closing line is its
+# it now, as shutopen() decides (lib/stuck.sh, stuckstep() and shutends()). test: its last start or closing line is its
 # Test step's start (testbegun(), skiprun()'s records part). begun: the step its last line began, or file once it
 # filed its slices (begun(), pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.
 # Fails, printing nothing, when there are none to read.

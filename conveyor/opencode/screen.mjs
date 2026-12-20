@@ -14,10 +14,13 @@ export const abs = (dir, p) => (typeof p === "string" && p !== "" && !isAbsolute
 
 // apply_patch's patch text as the Claude calls that make the same change, read as OpenCode 1.x's parsePatch and
 // Codex's apply_patch read it (an optional heredoc around it, the lines between `*** Begin Patch` and
-// `*** End Patch`): an added file is a Write of its contents, an updated one an Edit of each chunk's old lines to its
-// new ones, and its `*** Move to:` a Write of those new lines to that path, a deleted file a Write of nothing to it.
+// `*** End Patch`): an added file is a Write of its contents, an updated one an Edit for one chunk or a MultiEdit for
+// two or more chunks, a deleted file a Write of nothing to it, and `*** Move to:` adds a Write of the reconstructed
+// post-move content when the source exists or was staged earlier in the patch (else the chunk's added lines). A
+// 0-hunk `*** Move to:` also emits a Write of nothing for the source path so path guards screen it.
 // A patch that does not read as one, or names no file, is refused: its files could not be screened. So is a line the
-// reader does not know, a change line before its update's first `@@` line (OpenCode 2.x applies one), and a marker
+// reader does not know, a change line before its update's first `@@` line (OpenCode 2.x applies one), an empty
+// `*** Move to:` target, a move whose source cannot be read or whose hunks do not match uniquely, and a marker
 // with an indent outside an update's hunks (OpenCode 2.x trims it): each is refused by its line number, as its file
 // could go unscreened. In a hunk, a line that starts with a space is context, whatever follows it (` *** End Patch`
 // too, but on the last line), and a blank line is a context line of nothing, as OpenCode 2.x reads both; a blank line
@@ -34,35 +37,68 @@ export function patchcalls(text, d) {
   const calls = [], head = /^\*\*\* (Add|Delete|Update) File:(.*)$/, end = (i) => lines[i].trim() === "*** End Patch"
   const refuse = (i, why) => { throw new Error(`conveyor: line ${i + 1} of this apply_patch call (${JSON.stringify(lines[i].slice(0, 120))}) ${why}, so its files cannot be screened: refused`) }
   const marked = (i) => { if (/^\s/.test(lines[i]) && /^(?:\*\*\*|@@)/.test(lines[i].trim())) refuse(i, "is an indented patch marker") }
+  // Track content staged by earlier sections of this patch so a move after Add/Update/Delete/Move screens the full target.
+  const state = new Map(), prior = new Map()
+  const readSource = (file, hdr, to) => {
+    try { return readFileSync(file, "utf8") } catch (err) {
+      if (err && err.code === "ENOENT") return null
+      refuse(hdr, `moves ${file} to ${to}, and ${file} cannot be read (${err.code || err.message})`)
+    }
+  }
+  const applyChunks = (base, list, hdr, file, to) => {
+    let out = base
+    for (const c of list) {
+      const oldStr = c.o.join("\n"), newStr = c.n.join("\n")
+      if (oldStr === "") {
+        if (newStr !== "") out = out === "" ? newStr : out + (out.endsWith("\n") ? "" : "\n") + newStr
+        continue
+      }
+      const idx = out.indexOf(oldStr)
+      if (idx < 0) refuse(hdr, `has a hunk that does not match ${file}, so the move to ${to} cannot be screened`)
+      if (out.indexOf(oldStr, idx + 1) >= 0) refuse(hdr, `has a hunk that matches ${file} more than once, so the move to ${to} cannot be screened`)
+      out = out.slice(0, idx) + newStr + out.slice(idx + oldStr.length)
+    }
+    return out
+  }
   let i = b + 1
   for (; i < e; ) {
     if (lines[i].trim() === "") { i++; continue }
     if (end(i)) refuse(lines.findIndex((l, j) => j > i && l.trim() !== ""), "comes after *** End Patch")
     marked(i)
-    const m = lines[i].match(head), path = m && m[2].trim()
+    const hdr = i, m = lines[i].match(head), path = m && m[2].trim()
     if (!path) refuse(i, "is not a file header")
     const file = abs(d, path)
     i++
-    if (m[1] === "Delete") { calls.push(["Write", { file_path: file, content: "" }]); continue }
+    if (m[1] === "Delete") {
+      calls.push(["Write", { file_path: file, content: "" }])
+      state.set(file, null); prior.delete(file)
+      continue
+    }
     if (m[1] === "Add") {
       const c = []
       for (; i < e && !lines[i].startsWith("***") && !end(i); i++) {
         if (lines[i].startsWith("+")) c.push(lines[i].slice(1))
         else if (lines[i] !== "") { marked(i); refuse(i, "is not an added line") }
       }
-      calls.push(["Write", { file_path: file, content: c.join("\n") }])
+      const content = c.join("\n")
+      calls.push(["Write", { file_path: file, content }])
+      state.set(file, content); prior.delete(file)
       continue
     }
     let to = null
-    if (i < e && lines[i].startsWith("*** Move to:")) { to = lines[i].slice("*** Move to:".length).trim(); i++ }
-    const added = []
+    if (i < e && lines[i].startsWith("*** Move to:")) {
+      to = lines[i].slice("*** Move to:".length).trim()
+      if (!to) refuse(i, "is a *** Move to: line with no target path")
+      i++
+    }
+    const added = [], chunks = []
     let chunk = null
-    const close = () => { if (chunk) calls.push(["Edit", { file_path: file, old_string: chunk.o.join("\n"), new_string: chunk.n.join("\n"), replace_all: false }]) }
+    const close = () => { if (chunk) { chunks.push(chunk); chunk = null } }
     for (; i < e && !(lines[i].startsWith("***") && lines[i] !== "*** End of File"); i++) {
       if (!chunk && lines[i].trim() === "") continue
       const l = lines[i] === "" ? " " : lines[i]
       if (l.startsWith("@@")) { close(); chunk = { o: [], n: [] }; continue }
-      if (l === "*** End of File") { close(); chunk = null; continue }
+      if (l === "*** End of File") { close(); continue }
       if (!/^[ +-]/.test(l)) refuse(i, "is not a context, removed or added line")
       if (!chunk) refuse(i, "is a change line before any @@ line")
       if (l.startsWith(" ")) { chunk.o.push(l.slice(1)); chunk.n.push(l.slice(1)) }
@@ -70,7 +106,19 @@ export function patchcalls(text, d) {
       else { chunk.n.push(l.slice(1)); added.push(l.slice(1)) }
     }
     close()
-    if (to) calls.push(["Write", { file_path: abs(d, to), content: added.join("\n") }])
+    if (chunks.length === 1) calls.push(["Edit", { file_path: file, old_string: chunks[0].o.join("\n"), new_string: chunks[0].n.join("\n"), replace_all: false }])
+    else if (chunks.length > 1) calls.push(["MultiEdit", { file_path: file, edits: chunks.map((c) => ({ old_string: c.o.join("\n"), new_string: c.n.join("\n"), replace_all: false })) }])
+    else if (to) calls.push(["Write", { file_path: file, content: "" }])
+    if (to) {
+      const target = abs(d, to)
+      const base = state.has(file) ? state.get(file) : readSource(file, hdr, to)
+      const content = base !== null ? applyChunks(base, [...(prior.get(file) ?? []), ...chunks], hdr, file, to) : added.join("\n")
+      calls.push(["Write", { file_path: target, content }])
+      state.set(file, null); prior.delete(file); state.set(target, content); prior.delete(target)
+    } else if (chunks.length) {
+      const prev = prior.get(file) ?? []
+      prior.set(file, [...prev, ...chunks])
+    }
   }
   if (!calls.length) throw new Error("conveyor: this apply_patch call names no file, so it cannot be screened: refused")
   return calls

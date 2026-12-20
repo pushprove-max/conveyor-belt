@@ -29,7 +29,8 @@ installed() { # <commit> [ro] [folder]
     && [ ${#got[@]} = ${#hs[@]} ] && [ "${got[*]}" = "${hs[*]}" ]; } || return 1
   [ "${2:-}" != ro ] || { w=$(find "$d" ! -type l -perm /222 -print -quit) && [ -z "$w" ]; }
 }
-# Puts this repository (the origin of the checkout this script is in, or the repository given) at <commit> into
+# Puts this repository (the origin of the checkout this script is in, its manifest's repository when it is no clone of
+# its own, or the repository given) at <commit> into
 # VERSIONS/<commit> and marks it read-only. Only a full commit id names a version folder, and the folder is kept only
 # when it is that commit as installed() verifies it: a hook (a Git template's post-checkout) may change the files the
 # checkout wrote. A new commit put in place runs leansettings() and autoupdate().
@@ -37,7 +38,7 @@ install() { # <commit> [<repository>]
   local c=$1 d=$VERSIONS/$1 src=${2:-} m=$VERSIONS/mirror.git rc p
   [[ $c =~ ^[0-9a-f]{40}$ ]] || { echo "conveyor: $c is not a full commit id: an install cannot be verified against it" >&2; return 1; }
   if [ ! -e "$d" ]; then
-    [ -n "$src" ] || src=$(git -C "$HERE" remote get-url origin 2>/dev/null) || { echo "conveyor: $HERE is in no git checkout with an origin to clone" >&2; return 1; }
+    [ -n "$src" ] || { ownclone && src=$(git -C "$HERE" remote get-url origin 2>/dev/null); } || src=$(manifestrepo) || return 1
     mkdir -p "$VERSIONS" || return 1
     # The repository's branches and tags are fetched into one bare mirror kept in VERSIONS (mirror.git, never pruned),
     # so a new commit costs only the objects the mirror lacks, not a whole download; the version folder is then a local
@@ -87,13 +88,17 @@ install() { # <commit> [<repository>]
   installed "$c" || { echo "conveyor: $d is there and is not commit $c as it was cloned" >&2; return 1; }
   chmod -R a-w "$d" && echo "conveyor: $c is installed in $d, read-only"
 }
+# Valid 40-hex .commit from an engine record (<file>, default ENGINE); fails when missing, unreadable or invalid.
+enginecommit() { # [<engine json>]
+  jq -ser 'select(length == 1) | .[0] | objects | .commit | strings | select(test("\\A[0-9a-f]{40}\\z"))' "${1:-$ENGINE}" 2>/dev/null
+}
 # The commit the project runs on this machine: the pack's pin, or, for a pack that follows the plugin's main, the
 # newest commit taken here (ENGINE; empty while none is). The second variable, when named, is set to the branch the
 # pack follows (empty for a pin). Fails when the pack does not read.
 enginepin() { # <commit variable> [<follow variable>]
   local ep_c ep_f # names packget's own locals (f_, v_...) do not shadow
   packget plugin.commit ep_c plugin.follow ep_f || return 1
-  [ -z "$ep_f" ] || ep_c=$(jq -r '.commit | strings | select(test("^[0-9a-f]{40}$"))' "$ENGINE" 2>/dev/null) || ep_c=''
+  [ -z "$ep_f" ] || ep_c=$(enginecommit "$ENGINE") || ep_c=''
   printf -v "$1" %s "$ep_c"; [ -z "${2:-}" ] || printf -v "$2" %s "$ep_f"
 }
 # True when this process runs from an install and the pack pins another commit (or, following the plugin's main, the
@@ -294,7 +299,7 @@ taken() {
     { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$h" --arg n "$n" '((input? | objects) // {}) + {head: {commit: $c, name: $n}}' > "$t" \
       && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
   fi
-  if [ "$h" != "$(jq -r '.commit // ""' "$ENGINE" 2>/dev/null)" ] && [ "$h" != "$(jq -r '.refused.commit // ""' "$ENGINE" 2>/dev/null)" ]; then
+  if [ "$h" != "$(enginecommit "$ENGINE" || :)" ] && [ "$h" != "$(jq -r '.refused.commit // ""' "$ENGINE" 2>/dev/null)" ]; then
     why=$(install "$h" "$u" 2>&1 >/dev/null) || { echo "conveyor: Conveyor commit $h of the plugin's $n could not be installed: $why" >&2; return 1; }
     # An install that worked writes stderr only for the lean settings (leansettings(), lib/lean.sh) and auto-update
     # for Conveyor's marketplace (autoupdate(), lib/lean.sh): shown.
@@ -381,19 +386,20 @@ foremanon() { # <dir>
 }
 # The engine commits the cards in flight of the card records <file> run on (each worktree line's engine), one a line.
 inflight() { jq -rs 'group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not)) | .[].engine // empty' "$1" 2>/dev/null; }
-# The Conveyor services of this machine, the machine's and any per-project one of before: each systemd user unit or
-# launchd agent whose start runs a conveyor.sh, one a line, "<its file>\t<the conveyor.sh it runs>", with systemd's
-# quotes and $$, %% and \ escapes, or the plist's &lt; &gt; &amp;, undone. For prune() and doctor.
+# The Conveyor services of this machine, the machine's, any per-project one of before, and conveyor-term: each systemd
+# user unit or launchd agent whose start runs a conveyor.sh or dashboard_term_service.sh, one a line,
+# "<its file>\t<the script it runs>", with systemd's quotes and $$, %% and \ escapes, or the plist's &lt; &gt; &amp;,
+# undone. For prune() and doctor.
 services() {
   local o s
   for o in "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/conveyor*.service; do
     [ -f "$o" ] || continue
-    s=$(sed -nE 's/^ExecStart=(.*[ =])?("[^"]*conveyor\.sh"|[^" ]*conveyor\.sh)( .*)?$/\2/p' "$o" | head -1 | sed 's/^"//; s/"$//; s/\\\(.\)/\1/g; s/%%/%/g; s/\$\$/$/g')
+    s=$(sed -nE 's/^ExecStart=(.*[ =])?("[^"]*(conveyor\.sh|dashboard_term_service\.sh)"|[^" ]*(conveyor\.sh|dashboard_term_service\.sh))( .*)?$/\2/p' "$o" | sed -n '1p' | sed 's/^"//; s/"$//; s/\\\(.\)/\1/g; s/%%/%/g; s/\$\$/$/g')
     [ -z "$s" ] || printf '%s\t%s\n' "$o" "$s"
   done
-  for o in "$HOME"/Library/LaunchAgents/conveyor[.-]*.plist; do
+  for o in "$HOME"/Library/LaunchAgents/conveyor[.-]*.plist "$HOME"/Library/LaunchAgents/com.conveyor.term.plist; do
     [ -f "$o" ] || continue
-    s=$(sed -n 's/.*<string>\([^<]*conveyor\.sh\)<\/string>.*/\1/p' "$o" | head -1 | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g')
+    s=$(sed -nE 's/.*<string>([^<]*(conveyor\.sh|dashboard_term_service\.sh))<\/string>.*/\1/p' "$o" | sed -n '1p' | sed 's/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g')
     [ -z "$s" ] || printf '%s\t%s\n' "$o" "$s"
   done
 }
@@ -493,11 +499,11 @@ installservice() {
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: install-service runs in the checkout of a project to serve" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
-  # A pack that follows the plugin's main runs its current engine on this machine, taken first when it has none.
-  [ -z "$f" ] || { [ -s "$repo/.git/conveyor-engine.json" ] || CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(jq -r '.commit // empty' "$repo/.git/conveyor-engine.json" 2>/dev/null); }
+  # A pack that follows the plugin's main runs its current engine on this machine, taken first when it has no valid commit.
+  [ -z "$f" ] || { pin=$(enginecommit "$repo/.git/conveyor-engine.json") || { CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(enginecommit "$repo/.git/conveyor-engine.json") || pin=''; }; }
   # A pack that pins and follows nothing, its project served by a service of before from its own checkout's code (the
   # plugin's own belt): that code runs the machine's Conveyor, and the project is recorded as run from its checkout.
-  [ -n "$pin$f" ] || code=$(services | while IFS=$'\t' read -r _ s; do [ "$(ownckout "$s")" = "$repo" ] && { echo "$s"; break; }; done)
+  [ -n "$pin$f" ] || code=$(services | while IFS=$'\t' read -r _ s; do [[ $s == */conveyor.sh ]] && [ "$(ownckout "$s")" = "$repo" ] && { echo "$s"; break; }; done)
   if [ -n "$pin$f" ] || [ -z "$code" ]; then
     code=$VERSIONS/$pin/conveyor/conveyor.sh
     installed "$pin" ro && [ -f "$code" ] \
@@ -638,24 +644,41 @@ boardpkgs_ok() { # [requirements.txt]
   done
 }
 # Ensures the Board's virtualenv exists with pip and every package in BOARD_PKGS, filling from <req> with hashes
-# verified. Pass "force" (as setup() does) to run pip even when every package in BOARD_PKGS already imports.
+# verified. Re-syncs when <req>'s content hash differs from the recorded stamp (including version bumps or packages not
+# in BOARD_PKGS). Pass "force" (as setup() does) to run pip even when the stamp matches and every package imports.
 boardvenv_sync() { # <requirements.txt> [force]
-  local req=${1:-$BOARD_REQ} force=${2:-}
-  if [ "$force" != force ] && [ -x "$BOARD_VENV/bin/python3" ] && boardpkgs_ok "$req" >/dev/null 2>&1; then
+  local req=${1:-$BOARD_REQ} force=${2:-} stamp=$BOARD_VENV/.requirements.sha256 h='' tmp=''
+  [ -f "$req" ] || { echo "conveyor: the Board's requirements file $req is missing" >&2; return 1; }
+  h=$(p_sha256 < "$req") || { echo "conveyor: the Board's requirements file $req could not be hashed" >&2; return 1; }
+  if [ "$force" != force ] && [ -x "$BOARD_VENV/bin/python3" ] \
+    && [ -f "$stamp" ] && [ "$(<"$stamp")" = "$h" ] 2>/dev/null \
+    && boardpkgs_ok "$req" >/dev/null 2>&1; then
     return 0
   fi
-  [ -f "$req" ] || { echo "conveyor: the Board's requirements file $req is missing" >&2; return 1; }
   # A virtualenv with no pip is what python3 -m venv leaves when ensurepip fails (no python3-venv): it is made again.
   { "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null || python3 -m venv --clear "$BOARD_VENV"; } \
     && "$BOARD_VENV/bin/python3" -m pip install -q --require-hashes -r "$req" \
     || { echo "conveyor: the Board's virtualenv $BOARD_VENV could not be filled from $req" >&2; return 1; }
   boardpkgs_ok "$req" || return 1
+  tmp=$(mktemp "$stamp.XXXXXX") && printf '%s\n' "$h" > "$tmp" && mv -f "$tmp" "$stamp" \
+    || { [ -z "${tmp:-}" ] || rm -f "$tmp"; echo "conveyor: the Board's requirements stamp $stamp could not be written" >&2; return 1; }
+}
+# Returns the .claude/scripts directory for conveyor-term: the installed $VERSIONS/<commit> copy when present,
+# else this checkout's copy.
+termservice_scripts() { # [<commit>]
+  local c=${1:-}
+  [ -n "$c" ] || enginepin c 2>/dev/null || c=''
+  if [ -n "$c" ] && [ -f "$VERSIONS/$c/.claude/scripts/dashboard_term_service.sh" ]; then
+    printf '%s\n' "$VERSIONS/$c/.claude/scripts"
+  else
+    printf '%s\n' "${HERE%/*}/.claude/scripts"
+  fi
 }
 # Ensures the conveyor-term user service is installed and up to date when terminal mode is not off and tmux passes
-# probe and -D checks. Warns without failing on malformed policy, missing jq, incompatible tmux, or install failure,
-# so Board restarts and setup finish.
+# probe and -D checks. Records the installed unit/plist in USES so prune() protects its engine version. Warns without
+# failing on malformed policy, missing jq, incompatible tmux, or install failure, so Board restarts and setup finish.
 termservice_ensure() { # <scripts-dir>
-  local scripts=${1:-} svc mode rc=0 f out bin='' line qsvc
+  local scripts=${1:-} svc mode rc=0 f out bin='' line qsvc unit=''
   [ -n "$scripts" ] && svc=$scripts/dashboard_term_service.sh
   [ -n "${svc:-}" ] && [ -f "$svc" ] || return 0
   declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh" || return 0
@@ -685,6 +708,14 @@ termservice_ensure() { # <scripts-dir>
     echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $qsvc install" >&2
     return 0
   fi
+  # shellcheck source=/dev/null # $svc is chosen at run time (versioned or checkout dashboard_term_service.sh)
+  if unit=$(set --; . "$svc" 2>&1 && term_unit_path 2>&1) && [ -n "$unit" ]; then
+    mkdir -p "${USES%/*}" 2>/dev/null || :
+    grep -qxF "$unit" "$USES" 2>/dev/null || echo "$unit" >> "$USES" \
+      || echo "warning: could not record $unit in $USES for prune() protection" >&2
+  else
+    echo "warning: could not resolve conveyor-term unit path from $svc${unit:+ (${unit//$'\n'/; })} for prune() protection" >&2
+  fi
   echo "conveyor: ensured the conveyor-term service from $svc"
 }
 # `conveyor.sh board`, in a project's checkout: the Board installed as this user's service (dashboard.sh --install),
@@ -695,7 +726,7 @@ termservice_ensure() { # <scripts-dir>
 # the password the user typed in Claude Code's prompt), board adds the admin `admin` with it, or sets it for an `admin`
 # that has none, on stdin, never on a command line, and removes the file first, whatever happens next.
 # The service names the install by its path: listed in USES, so prune() keeps it.
-# shellcheck disable=SC2120 # the password file comes from commands/board.sh; boardrenew, here, passes none
+# shellcheck disable=SC2120 # the password file comes from commands/board.sh
 board() { # [password file]
   local repo pin f s pw=''
   if [ -n "${1-}" ]; then
@@ -705,7 +736,7 @@ board() { # [password file]
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: board runs in the checkout of a project" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
-  [ -z "$f" ] || { [ -s "$repo/.git/conveyor-engine.json" ] || CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(jq -r '.commit // empty' "$repo/.git/conveyor-engine.json" 2>/dev/null); }
+  [ -z "$f" ] || { pin=$(enginecommit "$repo/.git/conveyor-engine.json") || { CONVEYOR_MAIN=$repo "$BASH" "$HERE/conveyor.sh" take wait; pin=$(enginecommit "$repo/.git/conveyor-engine.json") || pin=''; }; }
   s=$VERSIONS/$pin/.claude/scripts
   installed "$pin" ro && [ -f "$s/dashboard.sh" ] \
     || { echo "conveyor: the pack of $repo names Conveyor commit ${pin:-(none)}, which is not installed and verified with a Board: run /conveyor-belt:setup" >&2; return 1; }
@@ -721,7 +752,7 @@ board() { # [password file]
     fi
   fi
   CONVEYOR_MAIN=$repo "$BASH" "$s/dashboard.sh" --install </dev/null || return 1
-  if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=$HOME/.config/systemd/user/dashboard.service; fi
+  if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service; fi
   grep -qxF "$f" "$USES" 2>/dev/null || echo "$f" >> "$USES" || return 1
   termservice_ensure "$s" || :
   echo "conveyor: the Board runs from $s for $repo, at $(boardurl)"
@@ -848,10 +879,10 @@ boardold() {
   done < <(boardloops)
 }
 # A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
-# install: board() rewrites its service and restarts it, and an old loop still running after that (one no service
-# runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is old. Not while
-# a release run of any project of the machine is under way, or may be (relanywhere()): a run started from the Board ends with
-# its service; it says what to run once the run ends.
+# install: that install's `board` command rewrites its service and restarts it, and an old loop still running after that
+# (one no service runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is
+# old. Not while a release run of any project of the machine is under way, or may be (relanywhere()): a run started
+# from the Board ends with its service; it says what to run once the run ends.
 boardrenew() {
   local old pid c p r
   BOARD_RENEWED=0
@@ -862,7 +893,9 @@ boardrenew() {
     return 0
   elif [ $? = 2 ]; then echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a restart could end a release run of a project of $HOST, whose records do not read: correct them, then run conveyor.sh board in $MAIN to start it on $p" >&2; return 0; fi
   echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
-  CALLED=$MAIN board </dev/null || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
+  [[ $p =~ ^[0-9a-f]{40}$ ]] && [ -f "$VERSIONS/$p/conveyor/conveyor.sh" ] \
+    && (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$VERSIONS/$p/conveyor/conveyor.sh" board </dev/null) \
+    || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
   # shellcheck disable=SC2034 # BOARD_RENEWED is read by setup() in lib/setup.sh
   BOARD_RENEWED=1
   while IFS=$'\t' read -r pid c _; do

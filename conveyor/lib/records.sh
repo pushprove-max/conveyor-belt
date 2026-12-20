@@ -63,11 +63,11 @@ lockstamp() { clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)
 reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
 # <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
 # reviewer's calls (its sec, which already holds a failed first attempt's firstTry.spent.sec: BOTHTRIES in reviewed(),
-# lib/review.sh, so that is not taken off again) and its judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# lib/review.sh, so that is not taken off again) and its judge's calls (judge.sec and firstTry.spent.judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
 # line that reviewlines() (lib/card.sh) and nochange() (lib/followups.sh) write, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
 # number or one later than now, or a line that is not one JSON object, <review line> as it is.
 bookstamp() { # <review line>
-  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
+  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.judge | objects | .sec), (.firstTry.spent.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
 }
 # <line> with what <jq program> sets from $us, the microseconds since <clock> (an EPOCHREALTIME without its point):
 # lockstamp() and bookstamp(). With an empty clock, one that is not a number or one later than now, or a line that is
@@ -365,13 +365,13 @@ heldpick() { # <card>
 }
 # The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh, turnchecks()) names, for the Board, the fit or lint work a card runs before a
 # review (at the review gate, including after its lint fix) or between its review and its Test or Land step; one of a lint run before any review has
-# stood is marked before "review", and the Board keeps that card on the step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
-# shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
+# stood is marked before "review", and the Board keeps that card on the step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() (lib/run.sh) and stuckcard() (lib/stuck.sh) read past it (stepline): a landing card is still landing.
+# shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh and lib/stuck.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
 # Of a card's lines (a jq array), the one that names its process: the last worktree line, or split judge's start line
 # (splitpid(), lib/slices.sh), with a number pid and a text started; null when none has. The one rule of stuckcard()
-# (lib/run.sh) and cardprocs() (lib/partwait.sh).
-# shellcheck disable=SC2034 # PIDLINE: read in lib/run.sh and lib/partwait.sh
+# (lib/stuck.sh) and cardprocs() (lib/partwait.sh).
+# shellcheck disable=SC2034 # PIDLINE: read in lib/stuck.sh and lib/partwait.sh
 PIDLINE='def pidline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last;'
 betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"${4:+,\"before\":\"review\"}}"; } # <card> <issue> <fit | lint> [<anything: before the card's first review>]
 # A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
@@ -581,10 +581,29 @@ stepsusd() {
 # line counts once.
 # shellcheck disable=SC2034 # read by usdcheck() in commands/retry.sh and repeatcount() in lib/repeats.sh
 ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)) as $k | map(select($k["\(.card)\t\(.step)\t\(.time)"] == null));'
+# Records a review's judge line (step judge, of review: model, effort, sec, tokens, usage, cacheFirst, stats, unread,
+# judgedAt and cli; unread when sec is set with no usage object; result failed when failed is set) when .judge holds a
+# non-empty model. With soft, uses line()+locked append so block() and stopuse() never recurse into block().
+reviewjudge() { # <card> <issue> <fields json> [soft]
+  local j r l
+  j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
+  [ -n "$j" ] || return 0
+  r=$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")
+  if [ "${4:-}" = soft ]; then
+    l=$(line "$1" "$2" judge "$r" "$j" 2>/dev/null) && locked append "$l" || echo "conveyor: cannot record $1 judge: the append failed" >&2
+  else
+    record "$1" "$2" judge "$r" "$j"
+  fi
+}
 # shellcheck disable=SC2034 # SPENTSTEPS is read by repeatcount() in lib/repeats.sh
-SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review" then .j[$x.card | tostring] else null end) | .j |= (del(.[$x.card | tostring]) | if $x.step == "judge" and $x.of == "review" then .[$x.card | tostring] = $x.time else . end); .t as $jt | $x | .time as $t
-  | (if (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
-  | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: ($jt // $t)}))]'
+SPENTSTEPS='reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
+  | ($x.step == "review" and ($x.judge | type) == "object" and ($x.judge | has("sec"))) as $pair
+  | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [{step: "judge", model: $p.model, usage: $p.usage, tokens: $p.tokens, time: $p.time}] else . end)
+  | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
+  | ([$x | .time as $t
+    | (if (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+    | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: (if $pair and $p != null then $p.time else $t end)})]) as $em
+  | .out += $em) | .out + [.j[] | select(has("sec")) | {step: "judge", model, usage, tokens, time}]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the
 # line and the field named on stderr; a field or step only a newer engine knows passes. With CONVEYOR_STDB_SOCK set

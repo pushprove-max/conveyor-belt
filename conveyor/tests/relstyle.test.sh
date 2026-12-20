@@ -284,3 +284,64 @@ t_relnotesbound() {
     && ! grep -qF 'BODY-START' "$T/$CASE/prompt-zero" \
     || fail "zero-body relnotes prompt lost issues/subjects or kept body text"
 }
+
+# Bug (#3784): reltested() looped `while relnotesck ...; do relrewrite ...; done` without release.notesStyle in the
+# rewrite prompt, so a style-breaking rewrite turned the loop condition false and silently exited 0. Covers the real
+# caller (release-prep -> relnotes -> reltested) on rewrite 1, plus direct reltested() checks for a style-breaking
+# rewrite 2, an initial style failure (rc=1 still skipped), and a style-check error (rc=2 fails non-zero).
+t_reltestedstyle() {
+  local out d
+  relsetup true nonotes; rsstyle ''
+  printf '{"docs/releases/1.1.0.md": ["a.test.sh"]}\n' > "$R/.conveyor/test-links.json" \
+    && printf 'exit 1\n' > "$R/a.test.sh" \
+    && git -C "$R" add -f .conveyor/test-links.json a.test.sh \
+    && git -C "$R" commit -qm 'test: link draft check' \
+    && git -C "$R" push -q origin HEAD:main \
+    && tune '.test.fileCommand = "bash \"$STUB/draft-test\""' || fail "the fixture could not be made"
+  printf '#!/usr/bin/env bash\necho "draft rejected" >&2; exit 1\n' > "$STUB/draft-test"
+  O=$(git -C "$T/$CASE/origin" rev-parse refs/heads/main)
+  relmodels $'# 1.1.0\n\nCards can be held. [#5]\n\n### Cards\n\n- **Hold**: a card can wait for you. [#5]' \
+    $'# 1.1.0\n\nCards can be held. [#5]\n\n### Cards\n\n- **Hold**: see lib/run.sh. [#5]'
+  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep exited 0 on a style-breaking rewrite: $out"
+  grep -qF 'the draft broke the release notes style after rewrite 1:' <<<"$out" \
+    && grep -qF 'a path or file name' <<<"$out" \
+    || fail "release-prep did not report the style violation after rewrite 1: $out"
+  grep -qF "# The layout of this project's release notes" "$STUB/notes-prompt.2" \
+    && grep -qF STYLE-MARK "$STUB/notes-prompt.2" \
+    || fail "reltested rewrite prompt omitted release.notesStyle: $(cat "$STUB/notes-prompt.2" 2>&1)"
+  d=$(loop state-dir)/release/1.1.0.md
+  [ ! -e "$d" ] && [ ! -e "$STUB/full-at" ] || fail "draft stayed or suite ran after style-breaking rewrite: $out"
+  # Rewrite 2 breaks style after a clean rewrite 1; rewrite prompts include release.notesStyle.
+  printf '# 1.1.0\n\n### Cards\n\n- **Hold**: clean draft.\n' > "$T/$CASE/d2.md"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relstyle.sh"; . "$HERE/lib/reltests.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    reltests() { echo "test failed"; return 1; }
+    relrewrite() {
+      local k; k=$(( $(cat "'"$T/$CASE"'/rw.n" 2>/dev/null || echo 0) + 1 )); echo "$k" > "'"$T/$CASE"'/rw.n"
+      if [ "$k" = 1 ]; then printf "# 1.1.0\n\n### Cards\n\n- **Hold**: still clean.\n" > "$5"
+      else printf "# 1.1.0\n\n### Cards\n\n- **Hold**: mentions #12.\n" > "$5"; fi
+    }
+    reltested 1.1.0 "'"$O"'" "'"$T/$CASE"'/d2.md"'
+  [ "$RC" = 1 ] && grep -qF 'the draft broke the release notes style after rewrite 2:' "$T/$CASE/run.out" \
+    && grep -qF 'an issue or pull request number' "$T/$CASE/run.out" \
+    || fail "style-breaking rewrite 2 was not rejected (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Initial draft already failing style (rc=1) is still skipped without calling reltests.
+  printf '# 1.1.0\n\n- bad lib/run.sh\n' > "$T/$CASE/bad0.md"
+  rm -f "$T/$CASE/tested"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relstyle.sh"; . "$HERE/lib/reltests.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    reltests() { touch "'"$T/$CASE"'/tested"; return 1; }
+    reltested 1.1.0 "'"$O"'" "'"$T/$CASE"'/bad0.md"'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/tested" ] \
+    || fail "initial style failure was not skipped cleanly (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Initial relnotesck error (rc=2) fails non-zero instead of silently exiting 0.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relstyle.sh"; . "$HERE/lib/reltests.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relnotesck() { echo "style file missing"; return 2; }
+    reltested 1.1.0 "'"$O"'" "'"$T/$CASE"'/d2.md"'
+  [ "$RC" = 1 ] && grep -qF 'style file missing' "$T/$CASE/run.out" \
+    || fail "initial relnotesck rc=2 did not fail non-zero (exit $RC): $(cat "$T/$CASE/run.out")"
+}

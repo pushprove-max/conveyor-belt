@@ -151,7 +151,7 @@ t_ssotdismissrestore() {
 }
 
 # Bug it catches: ssot-audit file not reusing card filing/recording Filed, or ssot-audit verify misclassifying
-# Still present, Could not verify (parse error / truncated scan), or Verified after a card lands.
+# Still present, Could not verify (parse error), or Verified after a card lands.
 t_ssotfileverify() {
   tasetup; : > "$STUB/ta-go"
   local pid id ta=$ST/testactions out card sha1 sha2
@@ -513,9 +513,9 @@ t_ssotfilebatchrefuse() {
   [ ! -s "$STUB/filed" ] && [ ! -s "$ta/cards.json" ] || fail "refused batch commands filed something"
 }
 
-# Bug it catches (#3694): `ssot-audit file --batch` filing one separate issue per finding instead of area-grouped,
-# rules.batchsize-bounded batch issues, failing to record the shared ref on every bundled card in .filed and
-# ssot/findings.json, or failing to transition all bundled findings to Landed together via ssotland().
+# Bug it catches (#3694, #3789): `ssot-audit file --batch` filing one separate issue per finding instead of area-grouped,
+# rules.batchsize-bounded batch issues, dropping `:startLine-endLine` from Canonical/Copy locations, failing to record the
+# shared ref on every bundled card in .filed and ssot/findings.json, or failing to land bundled findings together.
 t_ssotfilebatch() {
   tasetup
   local ta=$ST/testactions id=abcdef012345 sha out b1body b2body
@@ -537,11 +537,14 @@ t_ssotfilebatch() {
     || fail "batch issue titles/labels wrong: $(cat "$STUB/filed")"
   b1body=$(jq -sr '.[0].body' "$STUB/filed")
   grep -Fq "commit \`$sha\`" <<<"$b1body" && grep -Fq '### F1: Consolidate parse_tok' <<<"$b1body" && grep -Fq '### F2: Use api_get in sync' <<<"$b1body" \
+    && grep -Fq -- '- Canonical: `src/api/auth.py:1-8` (`parse_tok`)' <<<"$b1body" && grep -Fq -- '- Copy: `src/api/login.py:10-17` (`read_tok`)' <<<"$b1body" \
+    && grep -Fq -- '- Canonical: `src/api/http.py:20-30` (`api_get`)' <<<"$b1body" && grep -Fq -- '- Copy: `src/api/sync.py:40-48` (`sync_now`)' <<<"$b1body" \
     && grep -Fq '# keep fenced comment' <<<"$b1body" && grep -Fq -- '- F1: src/api/login.py calls parse_tok.' <<<"$b1body" \
     && grep -Fq -- '- F2: src/api/sync.py calls api_get.' <<<"$b1body" || fail "batch 1 body missing expected sections: $b1body"
   b2body=$(jq -sr '.[1].body' "$STUB/filed")
-  grep -Fq '### F1: Custom title 2' <<<"$b2body" && grep -Fq -- '- F1: Edited item 2' <<<"$b2body" \
-    || fail "batch 2 body missing --edit override: $b2body"
+  grep -Fq '### F1: Custom title 2' <<<"$b2body" && grep -Fq -- '- Canonical: `src/api/cfg.py:3` (`API_TIMEOUT`)' <<<"$b2body" \
+    && grep -Fq -- '- Copy: `src/api/client.py:5` (`API_TIMEOUT`)' <<<"$b2body" && grep -Fq -- '- F1: Edited item 2' <<<"$b2body" \
+    || fail "batch 2 body missing --edit override or line numbers: $b2body"
   jq -e '.filed["1"] == "#100101" and .filed["3"] == "#100101" and .filed["2"] == "#100102" and .filed["4"] == "#100103" and .filed["5"] == "#100103"' "$ta/$id.json" > /dev/null \
     || fail "record .filed map missing shared batch refs: $(jq -c .filed "$ta/$id.json")"
   jq -e 'any(.findings[]; .pairId == "duplicate-helper:1111111111111111" and .status == "Filed" and .filedIssue == 100101)

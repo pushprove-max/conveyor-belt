@@ -596,12 +596,13 @@ prstate() { # <number> <jq filter, with $t the time> [jq arguments]
 # from LANDING is named there, with its link (one opened before $LANDPR was kept too), and with none open, the one it
 # names as open is closed (merged or closed on GitHub, not here), so the Board shows no Merge for it, and merged, with
 # GitHub's time, when GitHub shows it merged (closed unmerged, the one from LANDING merged on GitHub after that close is
-# named merged instead, with its cards carried, at this sync or a later one); one open that $LANDPR does not name has its carried cards worked out
+# named merged instead, with its cards carried, at this sync or a later one); when a merge is observed and no release
+# run holds RELHOLD, prmain() brings local $BRANCH to $REMOTE/$BRANCH. One open that $LANDPR does not name has its carried cards worked out
 # (prcarried()). Skipped while a push or a merge holds the push lock (each writes $LANDPR itself), and when GitHub does not answer. With Land as main
 # it still asks while $LANDPR names one open: a pull request left open when the rule changed is merged or closed on
 # GitHub later, and the Board must not keep showing it.
 prsync() {
-  local lk out n u car
+  local lk out n u car merged=''
   [ "$(landas 2>/dev/null)" = pr ] || jq -e 'objects | .merged == null and .closed == null and (.number | type) == "number"' "$LANDPR" > /dev/null 2>&1 || return 0
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null || return 0
   if flock -n "$lk"; then
@@ -616,6 +617,9 @@ prsync() {
       # sync that saw the close.
       elif n=$(jq -er 'objects | select(.merged == null) | .number | numbers' "$LANDPR" 2>/dev/null); then
         prclosed "$n"
+        if [ -n "$merged" ] && ! relheld; then
+          out=$(prmain {lk}>&-) || echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $out" >&2
+        fi
       fi
     fi
   fi
@@ -623,7 +627,7 @@ prsync() {
 }
 # prsync() with none open from LANDING: pull request <n>, which $LANDPR names open or closed unmerged, brought to
 # GitHub's state, under prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
-# with GitHub's time, so health's landingMerged names it (lib/views.sh). A lookup that fails (GitHub does not answer, or
+# with GitHub's time, so health's landingMerged names it (lib/views.sh), and sets merged=1 for prsync() to call prmain(). A lookup that fails (GitHub does not answer, or
 # the card records cannot be read) leaves $LANDPR as it is, so the next sync asks again. One recorded closed is asked
 # of again at each sync until a merge is found, and keeps the time it was first recorded closed.
 prclosed() { # <n>
@@ -640,10 +644,14 @@ prclosed() { # <n>
       && m=$(jq -c --arg c "$c" 'arrays | map(select(.isCrossRepository == false and (.mergedAt | strings) >= $c)) | max_by(.mergedAt)
         | if . == null then . else {number, mergedAt} end' <<<"$m" 2>/dev/null) && [ -n "$m" ] || return 0
   fi
-  if [ "$m" = null ]; then prstate "$n" '.closed = (.closed // $t) | .merged = (if $m == "" then null else $m end)' --arg m "$u"; return; fi
+  if [ "$m" = null ]; then
+    prstate "$n" '.closed = (.closed // $t) | .merged = (if $m == "" then null else $m end)' --arg m "$u" || return 0
+    [ -z "$u" ] || merged=1
+    return
+  fi
   car=$(stdb ask lines cards 2>/dev/null) && car=$(jq -cs --argjson n "$n" --slurpfile x "$LANDPR" \
     '[.[] | select(.step == "pushed" and .pr == $n) | .card] + ($x[0].carried // [] | arrays) | unique' <<<"$car" 2>/dev/null) || return 0
-  prstate "$(jq -r .number <<<"$m")" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car"
+  prstate "$(jq -r .number <<<"$m")" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car" && merged=1
 }
 # The rule "Merge PR" (docs/configuration.md): who merges the pull request of Land as pr. button (the default): only the
 # owner, with the Board's Merge or `conveyor.sh pr merge`; release: `release` merges it before it tags; idle: the loop
@@ -802,9 +810,10 @@ idlemerge() {
   idleone {lk}>&- {hk}>&-; rc=$?; exec {lk}>&- {hk}>&-; return $rc
 }
 # Merge PR idle holds now: the rule is idle, Land as pr, every card in the card records is closed (filed, landed,
-# closed or blocked), and no open issue or no-issue card waits to be picked under the dry release limit (idlequeue():
-# one released while the run before the merge ran has no card yet). Open issues or queue state that cannot be read hold
-# the merge too. The open issues read are kept in IDLEOPEN, for the read again before the merge (mergecall()).
+# closed or blocked), and no open issue or no-issue card waits to be picked under the dry release limit (or, with
+# IDLENOREL=1 from relbranch(), no ready no-issue card waits regardless of the release limit; idlequeue(): one released
+# while the run before the merge ran has no card yet). Open issues or queue state that cannot be read hold the merge
+# too. The open issues read are kept in IDLEOPEN, for the read again before the merge (mergecall()).
 idlenow() {
   idlerule || return 1
   IDLEOPEN=$(openissues "$FIELDS" 2>/dev/null) && idlequeue
@@ -815,15 +824,19 @@ idlerule() {
   stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
     | all(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")))' > /dev/null
 }
-# No issue of IDLEOPEN or unheld no-issue card of TACARDS waits to be picked under the dry release limit, as the
-# control record has it now. Fails closed if the release limit, queue or no-issue cards cannot be read.
+# No issue of IDLEOPEN or unheld no-issue card of TACARDS waits to be picked under the dry release limit (when
+# relbranch() sets IDLENOREL=1, the release limit still applies to upnext, while testpick checks TACARDS with no
+# release limit), as the control record has it now. Fails closed if TACARDS, testpick, the release limit, queue or
+# no-issue cards are unavailable or cannot be read.
 idlequeue() {
-  local rel u tc='[]' k=''
-  [ -z "${TACARDS:-}" ] || [ ! -e "$TACARDS" ] || tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || return 1
+  local rel u tc='[]' k='' trel=''
+  [ -n "${TACARDS:-}" ] && declare -F testpick > /dev/null || return 1
+  [ ! -e "$TACARDS" ] || tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || return 1
   rel=$(DRYPICK=1 rellimit "$IDLEOPEN" 2>/dev/null) || return 1
   u=$(RELONLY=$rel upnext "$IDLEOPEN" 2>/dev/null) && jq -e 'length == 0' <<<"$u" > /dev/null || return 1
-  [ "$tc" = '[]' ] || { [ -n "$rel" ] && jq -e '.cards == []' <<<"$rel" > /dev/null 2>&1; } \
-    || { k=$(LOCKHELD='' NOWCARDS='' TCKEPT='' TCKEEP='' PICKPASS='' RELONLY=$rel TCPROBE=1 testpick "$IDLEOPEN" 2>/dev/null) && [ -z "$k" ]; }
+  [ -n "${IDLENOREL:-}" ] || trel=$rel
+  [ "$tc" = '[]' ] || { [ -n "$trel" ] && jq -e '.cards == []' <<<"$trel" > /dev/null 2>&1; } \
+    || { k=$(LOCKHELD='' NOWCARDS='' TCKEPT='' TCKEEP='' PICKPASS='' RELONLY=$trel TCPROBE=1 testpick "$IDLEOPEN" 2>/dev/null) && [ -z "$k" ]; }
 }
 idlecard() {
   stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
@@ -929,9 +942,9 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
   fi
   [ "$count" != 0 ] || { echo "$sha"; return 0; }
   if [ "${3:-}" = idle ]; then
-    if card=$(idlecard) && read -r c i <<<"$card" && idlenow \
-      && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && idlenow; then
-      prmerge idle "$n" >&2 || rc=$?
+    if card=$(idlecard) && read -r c i <<<"$card" && IDLENOREL=1 idlenow \
+      && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && IDLENOREL=1 idlenow; then
+      IDLENOREL=1 prmerge idle "$n" >&2 || rc=$?
       if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && sha=$(prfetch) && git merge-base --is-ancestor "$head" "$sha"; then
         echo "$sha"; return 0
       fi
@@ -1580,7 +1593,7 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
 # After the lock goes, a blocked product change keeps its screenshots (keepshots()) or those of the same
 # patch on a retry (keptshots()), then pairs them with Before screenshots (beforeshots()).
-# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
+# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/stuck.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
 # its work stays in the worktree, which is left where it is, and no patch of it is made.
 # A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
 # (<worktree>.patch and .base, the landing's), as a held one does: after a rebuild that left no change, that patch is
@@ -1610,7 +1623,7 @@ blockspent() { # <worktree>
 }
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d=0 size=null sp named=null err ws=null bl hb
-  # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
+  # One block of a card at a time: `retry` or `shut` (endcard(), lib/stuck.sh) and the loop (turnended(), revive()) can
   # end the same card at once. Each holds the card's lock (<cards>/<card>.block) through record(), and leaves a card that has
   # a blocked or closed line by then (exit 2): a second block would stage the worktree the first one removes, and
   # remove the patch the first one kept. A card that landed is still blocked when its findings at the follow-up depth cap cannot be
@@ -1685,6 +1698,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .bugproved, .covered, .outside, .effects, .stabilised, .assumed]"; }
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced; its .out.unpriced goes here, once for each branch below.
   sp=$(blockspent "$3") || sp=null; rm -f "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step and the last hidden record did not already have seen true (lib/hidden.sh)
+  local j1; j1=$(jq -c '.firstTry.spent | objects | select(.judge | type == "object")' <<<"$sp" 2>/dev/null) || j1=''; [ -z "$j1" ] || reviewjudge "$1" "$2" "$j1" soft
   reading fresh >/dev/null 2>&1
   # The tail comes on stdin: it can be more than one argument can hold. The line is on disk (RECSYNC: a failed sync ends this process in record(), the worktree kept) before the worktree goes, as the kept patch and base are (stdb sync, above): bug, a power cut kept the removal and lost the line or the kept work.
   RECSYNC=1 record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" --argjson hb "$hb" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)

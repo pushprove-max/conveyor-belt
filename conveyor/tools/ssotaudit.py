@@ -367,11 +367,8 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
     return _serialize(manifest)
 
 
-def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES,
-              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES):
-    """Run deterministic SSOT drift pre-scan at pinned SHA and return compact JSON string."""
-    root = ca.git(repo, 'rev-parse', '--show-toplevel')
-    sha = ca.revision(root, sha_ref, '--sha')
+def scan_candidates(root, sha, project=None, area=None, exclude_ids=None):
+    """Run deterministic SSOT drift detectors at pinned SHA; return (doc_meta, actionable)."""
     proj = project or os.path.basename(root) or 'repo'
     files, skipped = load_files(root, sha, area)
     prepared, parse_errors = scan.prepare_files(files)
@@ -383,7 +380,7 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROU
     candidates.sort(key=lambda c: (-c['score'], c['kind'], c['key'], c['id']))
     total = len(candidates)
     actionable, handled_groups = filter_handled(candidates, exclude_ids or frozenset())
-    doc = {
+    meta = {
         'version': VERSION,
         'project': proj,
         'sha': sha,
@@ -392,6 +389,20 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROU
         'skipped': skipped,
         'candidateGroupsTotal': total,
         'handledGroups': handled_groups,
+    }
+    return meta, actionable
+
+
+def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES,
+              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES):
+    """Run deterministic SSOT drift pre-scan at pinned SHA and return compact JSON string."""
+    root = ca.git(repo, 'rev-parse', '--show-toplevel')
+    sha = ca.revision(root, sha_ref, '--sha')
+    meta, actionable = scan_candidates(root, sha, project, area, exclude_ids)
+    total = meta['candidateGroupsTotal']
+    handled_groups = meta['handledGroups']
+    doc = {
+        **meta,
         'includedGroups': 0,
         'truncated': False,
         'truncationReason': None,
@@ -450,7 +461,7 @@ def main(argv=None):
         elif a.verify_finding:
             import ssotaudit_gate as gate
             text = gate.verify_finding(a.repo, a.sha, a.project, a.verify_finding,
-                                       a.canonical_path, a.copy_path, a.area, a.max_groups, a.max_bytes)
+                                       a.canonical_path, a.copy_path, a.area)
         else:
             exclude_ids = _load_exclude_file(a.exclude_file) if a.exclude_file else None
             text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes,

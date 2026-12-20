@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751), _pinned/_launch_ok (issue 3771),
-launch's MCP flags (McpConfig, issue 3133), and the subagents' model (SubagentModel, issue 3134). AskPlanMockup and
-AskReleaseSkip live in test_main_ask.py. The Foreman read all of procedures.md (12.7K
+and the subagents' model (SubagentModel, issue 3134), and Claude Code takeover (ClaudeTakeover, issue 3773).
+AskPlanMockup and AskReleaseSkip live in test_main_ask.py; McpConfig lives in test_main_mcp.py. The Foreman read all of procedures.md (12.7K
 characters) at each step that needed one section of it, and each read stayed in its context. Each case calls
 main.procedures on the plugin's own procedures.md, with stdout and stderr caught, and puts them back. Run by
 conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
@@ -86,6 +86,28 @@ class Words(Base):
             say.assert_not_called()
             self.assertEqual(common.marked(), "successor")
             run.SID = "old"
+            self.assertEqual(start.words(), 0)
+            self.assertEqual(common.marked(), "old")
+            self.assertTrue(start.running("old"))
+            self.assertFalse(common_claim._free(common.FD + "/waiter.lock", 0))
+            self.assert_prompt_notice(say, "ended session successor", "watchers restarted")
+
+    def test_missing_waiter_pid_reclaim(self):
+        # Bug caught (#3778): _reclaim() returned 0 as a no-op when a dead holder had no waiter.pid entry.
+        os.environ.update(HOME=self.t, XDG_STATE_HOME=self.t, CLAUDE_CONFIG_DIR=self.t,
+                          CONVEYOR_MAIN=common.CONVEYOR_MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+                          CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()))
+        self.addCleanup(common_claim._waiter_stop, "")
+        self.assertEqual(common_claim.claim("old"), 0)
+        self.assertEqual(common_claim.claim("successor"), 0)
+        Path(common.FD, "waiter.pid").unlink(missing_ok=True)
+        with mock.patch.object(start, "inmain", return_value=True), mock.patch.object(run, "say") as say, \
+                mock.patch.multiple(run, SID="old", WORDS=True):
+            with Path(common.FD, "waiter.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(start.words(), 0)
+            say.assert_not_called()
+            self.assertEqual(common.marked(), "successor")
             self.assertEqual(start.words(), 0)
             self.assertEqual(common.marked(), "old")
             self.assertTrue(start.running("old"))
@@ -593,129 +615,6 @@ class PinAndLaunchOk(unittest.TestCase):
         self.assertNotIn("main checkout root", err_missing)
 
 
-class McpConfig(unittest.TestCase):
-    """foreman.mcpConfig and --strict-mcp-config (issue 3133): the Foreman loaded every user MCP server's tools, about
-    9.6K tokens a turn it never used. Each case runs main.launch (os.execvp caught, so no claude starts) or main.setup
-    on a scratch Foreman folder, with the host file's value and the claude --help answer (_strict_ok) given."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.fd = os.path.join(self.tmp.name, "fd")
-        self.addCleanup(os.chdir, os.getcwd())  # launch goes to the main checkout
-        for p in (mock.patch.dict(os.environ), mock.patch.object(common, "FD", self.fd),
-                  mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
-                  mock.patch.object(main, "_launch_ok", return_value=True),
-                  mock.patch.object(common, "marked", return_value="")):
-            p.start()
-            self.addCleanup(p.stop)
-
-    def launch(self, value, args=(), strict=True, set_up=True):
-        """(rc, the argv claude got or None, stderr) of a launch with foreman.mcpConfig <value> (... for none)."""
-        os.makedirs(self.fd, exist_ok=True)
-        if set_up:
-            with open(self.fd + "/settings.json", "w", encoding="utf-8") as f:
-                f.write('{"env": {}}')
-        host = {"foreman": {} if value is ... else {"mcpConfig": value}}
-        calls, err = [], io.StringIO()
-        with mock.patch.object(common, "_hostjson", return_value=host), \
-                mock.patch.object(main, "_strict_ok", return_value=strict), \
-                mock.patch("os.execvp", side_effect=lambda f, a: calls.append(a)), mock.patch("sys.stderr", err):
-            rc = main.launch(list(args))
-        return rc, (calls[0] if calls else None), err.getvalue()
-
-    def base(self, *mcp):
-        return ["claude", "--settings", self.fd + "/settings.json", *mcp]
-
-    def test_default_strict(self):
-        # Bug it catches: a launch with no setting loading every user MCP server.
-        self.assertEqual(self.launch(...)[1], self.base("--strict-mcp-config"))
-        self.assertEqual(self.launch(None)[1], self.base("--strict-mcp-config"), "null is the default")
-
-    def test_inherit(self):
-        # Bug it catches: "inherit" still cutting off the user's MCP servers.
-        self.assertEqual(self.launch("inherit")[1], self.base())
-
-    def test_file_path_with_tilde(self):
-        # Bug it catches: a ~ path passed on unexpanded, or the file's servers not given with the strict flag.
-        home = os.path.join(self.tmp.name, "home")
-        os.makedirs(home)
-        with open(home + "/mcp.json", "w", encoding="utf-8") as f:
-            f.write("{}")
-        with mock.patch.dict(os.environ, {"HOME": home}):
-            _, argv, err = self.launch("~/mcp.json")
-        self.assertEqual((argv, err), (self.base("--strict-mcp-config", "--mcp-config", home + "/mcp.json"), ""))
-
-    def test_relative_path_from_main_checkout(self):
-        # Bug it catches: a relative path of a readable file in the main checkout refused, so the Foreman could not
-        # start; or read from the folder the command ran in, not the main checkout.
-        with open(os.path.join(self.tmp.name, "mcp.json"), "w", encoding="utf-8") as f:
-            f.write("{}")
-        os.makedirs(self.tmp.name + "/elsewhere")
-        os.chdir(self.tmp.name + "/elsewhere")  # the folder the command ran in has no mcp.json
-        _, argv, err = self.launch("mcp.json")
-        self.assertEqual((argv, err), (self.base("--strict-mcp-config", "--mcp-config", self.tmp.name + "/mcp.json"), ""))
-
-    def test_bad_values_fail_launch(self):
-        # Bug it catches: a bad value started claude with all user servers, or with a path claude cannot read.
-        gone = os.path.join(self.tmp.name, "none.json")
-        # An unreadable regular file: only the reader's os.access test refuses it (isfile passes). Root reads any
-        # file, so os.access is patched to say no for it, as it does for a user who is not root.
-        unread = os.path.join(self.tmp.name, "unread.json")
-        with open(unread, "w", encoding="utf-8") as f:
-            f.write("{}")
-        os.chmod(unread, 0)
-        real = os.access
-        no_read = mock.patch("os.access", lambda p, m, **k: p != unread and real(p, m, **k))
-        for v in (True, 3, [], {}, "", gone, self.tmp.name, unread, "none.json"):
-            with no_read:
-                rc, argv, err = self.launch(v)
-            self.assertEqual((rc, argv), (1, None), f"foreman.mcpConfig {v!r}")
-            self.assertIn("foreman.mcpConfig in /host.json is " + json.dumps(v, separators=(",", ":")), err)
-            self.assertFalse(os.path.exists(self.fd + "/launch"), f"foreman.mcpConfig {v!r} wrote the launch file")
-
-    def test_bad_value_named_before_setup_instruction(self):
-        # Bug it catches: with no Foreman set up, launch said only "run setup", and setup then failed on the value.
-        rc, argv, err = self.launch(False, set_up=False)
-        self.assertEqual((rc, argv), (1, None))
-        self.assertIn("foreman.mcpConfig in /host.json is false", err)
-
-    def test_caller_mcp_flags_win(self):
-        # Bug it catches: the default --strict-mcp-config added on top of the caller's own MCP flags.
-        for args in (["--mcp-config=x.json"], ["--mcp-config", "x.json"], ["--strict-mcp-config"]):
-            self.assertEqual(self.launch(..., args)[1], self.base(*args), f"launch {args}")
-
-    def test_flag_text_after_double_dash_is_prompt(self):
-        # Bug it catches: a prompt after "--" that reads as an MCP flag dropped the default --strict-mcp-config.
-        args = ["-p", "--", "--strict-mcp-config"]
-        self.assertEqual(self.launch(..., args)[1], self.base("--strict-mcp-config", *args))
-
-    def test_old_claude_without_the_flag(self):
-        # Bug it catches: an older claude, whose --help has no --strict-mcp-config, refusing the flag and not starting.
-        self.assertEqual(self.launch(..., strict=False)[1], self.base())
-
-    def test_strict_ok_reads_help(self):
-        # Bug it catches: the help read as a match on part of another flag's name.
-        for out, want in ((b"  --strict-mcp-config  Only use MCP servers\n", True),
-                          (b"  --strict-mcp-config-x\n", False), (b"", False)):
-            r = subprocess.CompletedProcess([], 0, stdout=out)
-            with mock.patch("subprocess.run", return_value=r):
-                self.assertEqual(main._strict_ok(), want, out)
-
-    def test_bad_value_fails_setup_with_no_file(self):
-        # Bug it catches: setup writing the launcher's settings for a value launch then refuses.
-        err = io.StringIO()
-        with mock.patch.object(common, "mine", return_value=[("alpha", self.tmp.name)]), \
-                mock.patch.object(main, "_pinned", return_value=True), \
-                mock.patch.object(common, "_hostjson", return_value={"foreman": {"mcpConfig": False}}), \
-                mock.patch("sys.stderr", err):
-            rc = main.setup([])
-        self.assertEqual(rc, 1)
-        self.assertIn("foreman.mcpConfig in /host.json is false", err.getvalue())
-        self.assertFalse(os.path.exists(self.fd + "/settings.json"))
-        self.assertFalse(os.path.exists(self.tmp.name + "/.claude"))
-
-
 class SubagentModel(unittest.TestCase):
     """foreman.subagentModel and CLAUDE_CODE_SUBAGENT_MODEL (issue 3134): the Foreman's subagents ran on its own top
     model. Each case runs main.setup or main.launch (os.execvp caught) on a scratch Foreman folder and main checkout,
@@ -934,6 +833,154 @@ class SubagentModel(unittest.TestCase):
                         "CLAUDE_CODE_SUBAGENT_MODEL"))):
                 main.launch([])
             self.assertEqual(seen, [want], f"settings.json env {env}")
+
+
+class ClaudeTakeover(unittest.TestCase):
+    """End-to-end Claude Code launch and takeover without a pre-existing settings.json (issue 3773)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.repo = os.path.realpath(os.path.join(self.tmp.name, "repo"))
+        self.home = os.path.join(self.tmp.name, "home")
+        self.fd = os.path.join(self.repo, "conveyor", "state", "foreman")
+        self.bindir = os.path.join(self.tmp.name, "bin")
+        self.cc = os.path.join(self.home, ".claude")
+        self.hostf = os.path.join(self.home, "conveyor", "host.json")
+        os.makedirs(os.path.join(self.repo, ".conveyor"), exist_ok=True)
+        os.makedirs(self.fd, exist_ok=True)
+        os.makedirs(self.bindir, exist_ok=True)
+        os.makedirs(os.path.join(self.cc, "sessions"), exist_ok=True)
+        os.makedirs(os.path.dirname(self.hostf), exist_ok=True)
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        Path(self.repo, ".conveyor", "project.json").write_text(
+            json.dumps({"plugin": {"follow": "releases"}}), encoding="utf-8")
+        Path(self.fd, "state.md").write_text("# Foreman: saved state\n", encoding="utf-8")
+        Path(self.fd, "session").write_text("old-sid\n", encoding="utf-8")
+        # Live session file so start.running("old-sid") treats the external Foreman as active.
+        Path(self.cc, "sessions", f"{os.getpid()}.json").write_text(
+            json.dumps({"pid": os.getpid(), "sessionId": "old-sid", "startedAt": 1700000000000}), encoding="utf-8")
+        self.write_host({"compactAt": 72, "subagentModel": "claude-haiku-5-5"})
+        self.seen = os.path.join(self.tmp.name, "claude-seen.json")
+        # stub: replaces real claude so execvp invokes foreman.sh start with the launcher's env and argv.
+        self.claude = os.path.join(self.bindir, "claude")
+        Path(self.claude).write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, subprocess, sys\n"
+            "if sys.argv[1:] == ['--help']:\n"
+            "    print('  --strict-mcp-config  Only use MCP servers')\n"
+            "    sys.exit(0)\n"
+            f"with open({self.seen!r}, 'w', encoding='utf-8') as f:\n"
+            "    json.dump({'argv': sys.argv[1:], 'env': {k: os.environ.get(k) for k in ("
+            "'CONVEYOR_FOREMAN', 'CONVEYOR_FOREMAN_DIR', 'CONVEYOR_FOREMAN_TAKEOVER', "
+            "'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', 'CLAUDE_CODE_SUBAGENT_MODEL')}}, f)\n"
+            f"r = subprocess.run(['bash', {os.path.join(common.CODE, 'foreman', 'foreman.sh')!r}, 'start'], "
+            "input=json.dumps({'session_id': 'new-sid', 'source': 'startup', 'cwd': os.environ['CONVEYOR_MAIN']}), "
+            "text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)\n"
+            "if r.returncode != 0:\n"
+            "    sys.stderr.write(r.stderr)\n"
+            "    sys.exit(r.returncode)\n",
+            encoding="utf-8",
+        )
+        os.chmod(self.claude, 0o755)
+        env = {
+            "HOME": self.home,
+            "XDG_CONFIG_HOME": self.home,
+            "XDG_DATA_HOME": self.home,
+            "XDG_STATE_HOME": self.home,
+            "CLAUDE_CONFIG_DIR": self.cc,
+            "CONVEYOR_MAIN": self.repo,
+            "PATH": self.bindir + os.pathsep + os.environ.get("PATH", ""),
+        }
+        for p in (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(common, "FD", self.fd),
+            mock.patch.object(common, "HOSTF", self.hostf),
+            mock.patch.object(common, "CONVEYOR_MAIN", self.repo),
+            mock.patch.object(common, "NAME", "Foreman"),
+            mock.patch.object(common, "MARK", self.fd + "/session"),
+            mock.patch.object(common, "PENDING", self.fd + "/pending"),
+            mock.patch.object(run, "MAIN", self.repo),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop("CONVEYOR_CARD", None)
+        os.environ.pop("CONVEYOR_LANE", None)
+        os.environ.pop("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", None)
+        os.environ.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
+        os.chdir(self.repo)
+
+    def write_host(self, foreman):
+        Path(self.hostf).write_text(json.dumps({
+            "records": [{"repo": "alpha", "main": self.repo}],
+            "foreman": foreman,
+        }), encoding="utf-8")
+
+    def test_takeover_writes_settings_and_transfers_claim(self):
+        # Bug caught (#3773): launching Claude Code with CONVEYOR_FOREMAN_TAKEOVER=1 failed when settings.json was
+        # missing instead of auto-writing settings.json from host.json and transferring the active claim.
+        os.environ["CONVEYOR_FOREMAN_TAKEOVER"] = "1"
+        err = io.StringIO()
+        exec_calls = []
+
+        def fake_execvp(file, argv):
+            exec_calls.append((file, argv))
+            r = subprocess.run([self.claude, *argv[1:]], check=False)
+            if r.returncode != 0:
+                raise AssertionError(f"stub claude failed with {r.returncode}")
+
+        with mock.patch("os.execvp", side_effect=fake_execvp), mock.patch("sys.stderr", err), \
+                mock.patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+            rc = main.launch(["--cli", "claude"])
+        self.assertEqual((rc, err.getvalue()), (None, ""))
+        self.assertEqual(len(exec_calls), 1)
+        settings_path = self.fd + "/settings.json"
+        self.assertTrue(os.path.isfile(settings_path))
+        settings = json.loads(Path(settings_path).read_text(encoding="utf-8"))["env"]
+        self.assertEqual(settings["CONVEYOR_FOREMAN"], "1")
+        self.assertEqual(settings["CONVEYOR_FOREMAN_DIR"], self.fd)
+        self.assertEqual(settings["CLAUDE_CODE_PROMPT_CACHE_TTL"], "1h")
+        self.assertEqual(settings["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "72")
+        self.assertEqual(settings["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-haiku-5-5")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".claude", "settings.local.json")))
+        seen = json.loads(Path(self.seen).read_text(encoding="utf-8"))
+        self.assertEqual(seen["argv"][:2], ["--settings", settings_path])
+        self.assertEqual(seen["env"]["CONVEYOR_FOREMAN_TAKEOVER"], "1")
+        self.assertEqual(seen["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "72")
+        self.assertEqual(seen["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-haiku-5-5")
+        self.assertEqual(common.marked(), "new-sid")
+        self.assertTrue(any(line.split()[:1] == ["old-sid"]
+                            for line in Path(self.fd, "former").read_text(encoding="utf-8").splitlines()))
+
+    def test_missing_settings_refuses_invalid_host_values(self):
+        # Bug caught (#3773): auto-writing settings.json on launch must still fail cleanly before creating files when
+        # foreman.compactAt or foreman.subagentModel is invalid.
+        for key, bad in (("compactAt", 150), ("subagentModel", "bad model")):
+            self.write_host({key: bad})
+            err = io.StringIO()
+            with mock.patch("os.execvp") as execvp, mock.patch("sys.stderr", err), \
+                    mock.patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                rc = main.launch(["--cli", "claude"])
+            self.assertEqual(rc, 1, key)
+            self.assertIn(f"foreman.{key}", err.getvalue())
+            self.assertFalse(os.path.exists(self.fd + "/settings.json"), key)
+            self.assertFalse(os.path.exists(self.fd + "/launch"), key)
+            execvp.assert_not_called()
+
+    def test_setup_unpinned_error_names_releases_and_main(self):
+        # Bug caught (#3773): setup() printed "follows no release or main" instead of naming plugin.commit and
+        # plugin.follow ("releases" or "main").
+        err = io.StringIO()
+        with mock.patch.object(common, "mine", return_value=[("alpha", self.repo)]), \
+                mock.patch.object(main, "_pinned", return_value=False), \
+                mock.patch("sys.stderr", err):
+            rc = main.setup([])
+        self.assertEqual(rc, 1)
+        self.assertIn('"releases"', err.getvalue())
+        self.assertIn('"main"', err.getvalue())
+        self.assertIn("plugin.commit", err.getvalue())
+        self.assertIn("plugin.follow", err.getvalue())
 
 
 if __name__ == "__main__":

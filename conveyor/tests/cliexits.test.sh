@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the exit-path table of the agent CLIs (helpers/cliredact.sh, .conveyor/rules/cli-adapters.md) run on a
-# build session, session() (lib/session.sh), and on a review, review() (lib/review.sh): each CLI ends on each exit path
+# build session, session() (lib/session.sh), on a review, review() (lib/review.sh), and on the hidden-test author,
+# hiddenauthor() (lib/hiddenauthor.sh): each CLI ends on each exit path
 # with a bearer token in its words; a step that fails is then blocked with its reason by block() (lib/push.sh), as the
 # card's steps do. The token must show in neither the engine's log (what it prints) nor the record (the step's fields,
 # the card's lines and the comment on its issue). One case for each step and CLI of the table, as cases run side by side.
@@ -82,7 +83,7 @@ ce_key() {
 # closes the load-time LOGFD so each cell subshell binds its own real LOGFD to its stderr.
 ce_ensure() { # <cli>
   local stdb='' pack='' ctl='' key role=builder oldpwd=$PWD
-  [ "$CE_STEP" = build ] || role=reviewer
+  [ "$CE_STEP" = build ] || [ "$CE_STEP" = hiddenauthor ] || role=reviewer
   if zyg_ok; then stdb=$(zyg_stdb); else stdb='unset CONVEYOR_STDB_SOCK'; fi
   [ -r "$R/.conveyor/project.json" ] && pack=$(<"$R/.conveyor/project.json") || return 9
   [ -r "$ST/control.json" ] && ctl=$(<"$ST/control.json") || return 9
@@ -210,6 +211,50 @@ t_cliexitrevclaude() { ce_table review claude; }
 t_cliexitrevcodex() { ce_table review codex; }
 t_cliexitrevopencodev2() { ce_table review opencode-v2; }
 t_cliexitrevagy() { ce_table review agy; }
+
+# The table's runner for hiddenauthor() (lib/hiddenauthor.sh): runs hiddenauthor() with no CONVEYOR_HIDDEN_AUTHOR_CMD
+# on a fresh card c<n>-7, writing both the pilot artifact ($ST/kept/<c>/<c>.hiddenauthor.json) and the card's
+# hiddenauthor step record ($ST/cards.jsonl) into <record file>. On exit 0, status must be empty (parsed
+# {"candidates":[]}); on any other exit, status must be failed with a non-blank "author call failed: ..." reason.
+ce_harun() { # <cli> <stub> <record file> <exit>
+  local c iss af
+  CE_N=$((${CE_N:-0} + 1)); c=c$CE_N-7; af=$ST/kept/$c/$c.hiddenauthor.json
+  iss=$(jq -cn '{number: 7, title: "Fix bug", body: "Bug.\n\n## Done when\n- works", labels: [{name: "bug"}], milestone: null}')
+  ce_ensure "$1" || { echo "ce_harun: hiddenauthor of $c did not run (exit $?)" >&2; return 1; }
+  ( exec {LOGFD}>&2
+    unset CONVEYOR_HIDDEN_AUTHOR_CMD
+    w=$CONVEYOR_CARDS/$c
+    git -C "$CONVEYOR_MAIN" worktree add -q --detach "$w" && echo '{}' > "$w.settings" || exit 9
+    hiddenauthor "$c" 7 "$w" "$iss" ) 2>&1 || { echo "ce_harun: hiddenauthor of $c failed (exit $?)" >&2; return 1; }
+  [ -s "$af" ] || { echo "ce_harun: no pilot artifact for $c ($1 exit $4)" >&2; : > "$3"; return 1; }
+  if [ "$4" = 0 ]; then
+    jq -e '.status == "empty"' "$af" >/dev/null 2>&1 \
+      || { echo "ce_harun: hiddenauthor on $1 exit 0 did not finish empty: $(cat "$af")" >&2; : > "$3"; return 1; }
+  else
+    jq -e '.status == "failed" and (.reason | type == "string" and startswith("author call failed: ") and length > 20)' "$af" >/dev/null 2>&1 \
+      || { echo "ce_harun: hiddenauthor on $1 exit $4 did not record a non-blank failure reason: $(cat "$af")" >&2; : > "$3"; return 1; }
+  fi
+  cat "$af" > "$3"
+  jq -c --arg c "$c" 'select(.card == $c)' "$ST/cards.jsonl" >> "$3"
+}
+# ce_ha <cli>: the table's row of <cli> on hiddenauthor(), with the shared stub returning {"candidates":[]}.
+ce_ha() { # <cli>
+  local e CE_STEP=hiddenauthor
+  ce_row "$1" model
+  case $1 in
+    claude) printf '%s\n' '{"type":"result","is_error":false,"result":"{\"candidates\":[]}","usage":{"input_tokens":10,"output_tokens":5}}' > "$STUB/claude-usage" ;;
+    codex) echo '{"candidates":[]}' > "$STUB/codex-answer" ;;
+    opencode-v2) echo '{"candidates":[]}' > "$STUB/opencode-answer" ;;
+    agy) ce_agy '{"candidates":[]}' 4 || fail "the agy stub" ;;
+  esac
+  e=$(cr_check ce_harun "$T/$CASE/table" "$1" 2>&1) || fail "hiddenauthor on $1: $(tr '\n' ' ' <<<"$e")"
+}
+# Bug: hiddenauthorcall() recorded raw/unsanitized CLI words (events and stderr via cliwords) or dropped failure
+# diagnostics on exit != 0 (including timeout, SIGTERM and crash) across claude, codex, opencode-v2 and agy.
+t_cliexithaclaude() { ce_ha claude; }
+t_cliexithacodex() { ce_ha codex; }
+t_cliexithaopencodev2() { ce_ha opencode-v2; }
+t_cliexithaagy() { ce_ha agy; }
 
 # Bug: a Claude fix session that hit the account's usage limit ended on exit 1 with the result "You've hit your weekly
 # limit · resets ..." (the CLI's rate_limit error, no "API Error: 429" in its words), which APIERROR (lib/session.sh)

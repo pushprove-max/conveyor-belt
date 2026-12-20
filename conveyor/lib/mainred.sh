@@ -407,7 +407,7 @@ repairproof() { # <card> <worktree>
 }
 # One run of <command> in <worktree> in a clean harness (repairproof()): a session of its own (p_setsid), no file
 # descriptor above 2 of the loop's (closefds), and a minimal environment: the loop's PATH, HOME, USER, LOGNAME, LANG,
-# LC_ALL, TMPDIR and XDG_CONFIG_HOME, the card's mark (CONVEYOR_CARDRUN: leftin(), lib/run.sh), core.fsmonitor=false (nofsmonitor()), the run's git config (testgit()), and the variables a run is given (README.md), with the load factor
+# LC_ALL, TMPDIR and XDG_CONFIG_HOME, the card's mark (CONVEYOR_CARDRUN: leftin(), lib/stuck.sh), core.fsmonitor=false (nofsmonitor()), the run's git config (testgit()), and the variables a run is given (README.md), with the load factor
 # (CONVEYOR_LOAD_FACTOR: loadfactor(), lib/loadfactor.sh) as testonce() gives it. CONVEYOR_TEST_SLOTS names the
 # worktree's own conveyor/lib/slots.sh when it has one (the engine's own repository: the harness the change may
 # repair), else the running engine's. It holds no test slot of the loop's: the runners take their own. Output in

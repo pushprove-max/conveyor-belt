@@ -64,8 +64,8 @@ found and where.
   `/terminal` (enabled by default in `local` mode on loopback when `dashboard-term.json` is absent, or when set to `local`
   or `admin-mfa` in `dashboard-term.json` beside the Board's login store). `/conveyor-belt:setup` installs `tmux` and
   the `conveyor-term` user service. Board installs and updates refresh the Board's virtualenv when a required Python
-  package is missing and install or refresh `conveyor-term` when terminal mode is not `off` and `tmux` 3.2 or newer is
-  available. If `tmux` is missing, lacks `-D` support, or `dashboard-term.json` is invalid or cannot be read without
+  package is missing or `requirements.txt` changes, and install or refresh `conveyor-term` when terminal mode is not
+  `off` and `tmux` 3.2 or newer is available. If `tmux` is missing, lacks `-D` support, or `dashboard-term.json` is
   `jq` during an install or update, Conveyor prints a warning and leaves the Board running.
   When `dashboard-term.json` is absent, setup and `conveyor.sh doctor` report that standalone terminals default to
   `local` on loopback and check `tmux` and `conveyor-term`. When terminal mode is `off`, setup and `conveyor.sh doctor`
@@ -426,11 +426,14 @@ Conveyor gives `codexProxy` to each Codex session as Codex's own provider settin
 `config.toml`.
 
 `conveyor.sh doctor` shows each role's route, and checks it as the machine's service runs it: it reads the key from
-the places that the service reads, not from your shell. Then it makes one real call on each part of the route that
-the role uses: the CLI's own login, the proxy through the CLI, or the API with the key.
+the places that the service reads, not from your shell. For Claude and Codex, it then makes one real call on each part
+of the route that the role uses: the CLI's own login, the proxy through the CLI, or the API with the key. For
+Antigravity, it reports the route (direct, its own login, the `GOOGLE_GEMINI_BASE_URL` environment variable, the Gemini
+API, or a proxy) and checks that the service can read any required key, with no call.
 
 Then setup writes the pack, sets the project to follow the plugin's releases, installs the newest release, adds the
-project to the host file, adds `/conveyor/state/` to `.git/info/exclude` so that git does not list the state folder,
+project to the host file (unless the host file names a remote build machine), adds `/conveyor/state/` to
+`.git/info/exclude` so that git does not list the state folder,
 creates the labels the pack names and runs `conveyor.sh doctor`. When the pack, `.conveyor/project.json`, is not
 committed or setup changed it, setup shows you the change and asks "Commit the Conveyor pack (.conveyor/project.json)
 on <default branch> now?". On yes, it commits only that file, and the exempt file of a size entry, on your default branch, in your main checkout, and
@@ -467,7 +470,8 @@ skips it. Setup never changes a `CLAUDE.md` or an `AGENTS.md` that is already th
 a card changes `CLAUDE.md`, `AGENTS.md`, or a file they link only to correct text that its change made wrong, or where
 the issue asks for that change.
 
-- `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md).
+- `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md). On a project that already has
+  `.conveyor/project.json`, `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions.
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).
 
 From a shell, in your project's checkout, the same steps are
@@ -654,13 +658,17 @@ run `/conveyor-belt:setup` again in your project's checkout and answer yes.
 The Board makes its certificate again each time it starts and finds the certificate missing or damaged. It writes one
 line to its log that says so. A browser that trusted the old certificate shows a warning once for the new one.
 
-When Conveyor runs on a build machine, the host file names it with `ssh` and a `host` that is not this machine. If a
-record has your project's name (the name of its checkout's folder), `doctor` prints `ok: the project <name> is served
+When Conveyor runs on a build machine, the host file names it with `ssh` and a `host` that is not this machine. On a
+client machine, setup does not change that host file: it prints
+`conveyor: <file> targets the build machine <host>: did not add <checkout> to its records` and leaves the records as
+they are. If a record has your project's name (the name of its checkout's folder), `doctor` prints `ok: the project <name> is served
 on the build machine <host>`. It prints the same line when a record of any name has a `main` that is this checkout's
-path, as when the build machine keeps the checkout at the same path. That record's `main` is the checkout on the build machine, so `doctor` prints no
-`missing:` line for this checkout. Do not add a record for this checkout: Conveyor on this machine would then run a
-second loop on the same repository. Setup does not ask to start Conveyor as this machine's service. It says once that
-Conveyor for this project runs on the build machine.
+path, as when the build machine keeps the checkout at the same path. That record's `main` is the checkout on the build
+machine, so `doctor` prints no `missing:` line for this checkout. When no record names this project on the build
+machine, `doctor` prints a `missing:` line that tells you to add the project's record with its checkout path on the
+build machine to the host file on both machines. Do not add a record for this client checkout's path: Conveyor on this
+machine would then run a second loop on the same repository. Setup does not ask to start Conveyor as this machine's
+service. It says once that Conveyor for this project runs on the build machine.
 
 Before it adds the project to the host file, setup writes the project's control record. By default, new issues start
 held, and each issue that is open at setup is held. Thus the first loop builds nothing: it does not queue the backlog
@@ -740,7 +748,7 @@ git config --global url."https://github.com/pushprove-max/conveyor-belt".instead
    `launchctl bootout gui/$(id -u)/conveyor-machine` on macOS. Then delete that unit or agent file
    (`install-service` printed its path).
 2. Stop the Board: `systemctl --user disable --now dashboard.service` on Linux, then delete
-   `~/.config/systemd/user/dashboard.service`; or `launchctl bootout gui/$(id -u)/com.conveyor.dashboard` on macOS,
+   `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service`; or `launchctl bootout gui/$(id -u)/com.conveyor.dashboard` on macOS,
    then delete `~/Library/LaunchAgents/com.conveyor.dashboard.plist`.
 3. Remove the plugin: `/plugin uninstall conveyor-belt@conveyor-belt` in Claude Code.
 4. Remove the installed commits (they are read-only) and the host file:

@@ -60,9 +60,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    of the style, the command says so, and a note at the top of the draft lists the lines the check refuses, with
    their line numbers in the draft as saved. Delete that note when you fix the lines. A draft in the style then goes
    to the tests that a change of `docs/releases/<version>.md` runs, with the draft at that path. When a test fails,
-   the model rewrites the lines from the test's output, Conveyor checks the rewrite against its issues and commits,
-   and the tests run again. The model rewrites the draft 2 times at most. When a test still fails, the command stops
-   with the test's output as its reason, keeps no draft and runs no suite.
+   the model rewrites the lines from the test's output, Conveyor checks the rewrite against its issues and commits and
+   against the release notes style, and the tests run again. The model rewrites the draft 2 times at most. When a
+   rewrite breaks the style or a test still fails, the command stops with those findings as its reason, keeps no draft
+   and runs no suite.
    The draft is in `release/<version>.md` in the state folder (`conveyor/state/` of the main checkout, unless the
    host file names another). No card adds it to `main`, and the command does not wait for the notes: it goes on to
    step 4 at once. When the state folder already has notes for the version, the command keeps them and writes no
@@ -171,17 +172,17 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 
    When the suite fails, this step runs each failed case again one time on the same commit, as **Run full test
-   suite** does. The reruns start at once, also on a busy machine. In parallel mode, the reruns of different cases go
+   suite** does. A suite that stops at its time limit does not run any case again: it ends as cut, posts a failing
+   status, and stops the release. The reruns start at once, also on a busy machine. In parallel mode, the reruns of different cases go
    side by side, each on its own test slot. In serial mode, they go one after another. Each rerun starts from the files of the commit: Conveyor undoes the
    changes that the suite or an earlier run made to tracked files, such as a quarantine row that your test runner
    added to a tracked list (the rows of the commit stay), and removes the untracked files that they added. Ignored files, such as linked dependencies, stay. Only an engine case or a case of a node test file runs by itself: a Python or other shell test file
-   runs whole, and after a suite that timed out the whole suite runs. A case that passes its rerun is flaky. It
-   goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. A
-   file that the suite stopped at its time limit and that then passes does not stop the release either, and it does
-   not go on the flaky-test record: it hung only because the machine was busy. When
+   runs whole. A case that passes its rerun is flaky. It
+   goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. When
    the flaky-test record has this case from enough runs, Conveyor files an issue to make it stable, as it does after a
-   full test run. When each failed case is flaky, the suite passes. The status then names the flaky cases, and the
-   Release panel lists them in its step 2. A case that fails its rerun too stops the release, and the output gives the
+   full test run. When each failed case is flaky and every selected file ran and ended, the suite passes. The status then names the flaky cases, and the
+   Release panel lists them in its step 2. A run that ends fewer files than it selected fails, even when it exits 0 or
+   every failed case passes its rerun. A case that fails its rerun too stops the release, and the output gives the
    result of its rerun.
 
    When the suite has passed and the pack sets `coverageMap`, this step then runs its `command` on the machine that ran
@@ -274,7 +275,8 @@ pull request from `conveyor/landing` holds commits that `main` lacks. If it cann
 either branch, it names what it could not read and stops before the suite.
 
 - With `idle`, Conveyor runs the linked test files if the push check calls for them, then tries to merge the pull
-  request. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
+  request. It holds the merge while a ready card with no GitHub issue waits to start, or when the queue or those cards
+  cannot be read. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
 - With `button`, Conveyor leaves the merge to you.
 
 If the merge is refused or left to you, `release-prep` stops before the suite. It gives the pull request number,
@@ -283,6 +285,9 @@ the number of commits missing from the default branch and the branch name. Run `
 
 With `idle` or `button`, `release` checks again before it tags. If the default branch on GitHub still lacks
 commits from the open pull request, `release` gives the same message and stops without merging or tagging.
+When you merge the landing pull request on GitHub, Conveyor fast-forwards your local `main` to `main` on GitHub
+when no release run holds the release lock. When local `main` is still clean and behind the tested head of `main`
+on GitHub, `release` fast-forwards it before checking the checkout.
 
 With Land as `pr` and the rule Merge PR set to `release`, the cards wait in
 the pull request from `conveyor/landing`. While that pull request is open, step 4 runs the suite on the head of

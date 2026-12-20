@@ -673,7 +673,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
     # (open), and those a stopped card closed for the files its slices take, as growafter() hands them (bugs: a stop
     # before growafter() left the replacement unheld; an edited slice of other files, or a file moved out of the slice
     # before its close, took the hold), and the files of each slice it files (slices: growopen(), growleft()). A split
-    # part's line has none, and is written all the same (shutopen(), lib/run.sh). Bug: stop left a part's first slice card queued.
+    # part's line has none, and is written all the same (shutopen(), lib/stuck.sh). Bug: stop left a part's first slice card queued.
     elif ! RECSYNC=1 began "$1" "$2" file "$(if [ -n "$part" ]; then echo '{"replaces":[]}'; else jq -c --argjson s "$(jq -c '[.slices[].files[]]' <<<"$g")" --argjson l "$(jq -c '.slices | map({files})' <<<"$g")" '{replaces: map(if .open then {n, files, open} else {n, files: [.files[] | select(IN($s[]))]} | select(.files != []) end), slices: $l}' <<<"$u"; fi)"; then
       g=$(jq -c '.why += "; no slice is filed, so the change is kept whole: the start of the filing could not be recorded"' <<<"$g")
     elif [ -z "$part" ] && ! nums=$(growclose "$1" "$2" "$o"); then

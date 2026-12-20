@@ -306,9 +306,9 @@ EOF
     || fail "what the agy judge used is not on the review's fields: $(jf 7 '.judge | tojson')"
 }
 
-# Bugs: a test action on an antigravity Tests seat is set at an effort agy does not take, runs on another CLI or with
-# a tool that writes, never starts as its hooks file cannot be written in the read-only copy it reads, or its text and
-# verdict are not read; with no effort it gives agy one all the same.
+# Bugs: a test action on an antigravity Tests seat is set at an effort agy does not take, runs on another CLI, without
+# --sandbox (agyro) or with a tool that writes, never starts as its hooks file cannot be written in the read-only copy,
+# or drops streamed text_delta output when .result.response is empty; with no effort it gives agy one all the same.
 t_agytests() {
   local out id
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
@@ -319,14 +319,16 @@ t_agytests() {
   cat > "$STUB/agy-cmd" <<'EOF'
 cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/hooks.json)
 jq -cn '{toolCall: {name: "write_to_file", args: {TargetFile: "a.txt", CodeContent: "x"}}}' | bash -c "$cmd" > "$STUB/agy-guard" 2>/dev/null
-jq -cn '{event: "result", result: {status: "SUCCESS", response: "It runs fast.\nVERDICT: keep", num_turns: 1, usage: {input_tokens: 10, output_tokens: 2}}}'
+jq -cn '{event: "step_update", step_update: {step_type: "agent_response", text_delta: "It runs fast.\n"}}'
+jq -cn '{event: "step_update", step_update: {step_type: "agent_response", text_delta: "VERDICT: keep"}}'
+jq -cn '{event: "result", result: {status: "SUCCESS", response: "", num_turns: 1, usage: {input_tokens: 10, output_tokens: 2}}}'
 EOF
   id=$(loop testaction judge tests/x.test.sh 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the judge on antigravity did not start: $id"
   # wait_until: the action's session runs in the background, as the Board starts one; only its record says it ended.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the agy test action did not end done"
-  [ "$(tarec "$id" '[.cli, .model, .effort, .verdict] | tojson')" = '["antigravity","gem-1","","keep"]' ] && grep -q 'It runs fast' "$ST/testactions/$id.txt" \
+  [ "$(tarec "$id" '[.cli, .model, .effort, .verdict] | tojson')" = '["antigravity","gem-1","","keep"]' ] && [ "$(cat "$ST/testactions/$id.txt")" = $'It runs fast.\nVERDICT: keep' ] \
     || fail "the agy test action's text or verdict was not read: $(cat "$ST/testactions/$id.json" "$ST/testactions/$id.txt")"
-  [[ $(cat "$STUB/agy-dir") == */testactions/$id ]] && ! grep -qx -- '--effort' "$STUB/agy-args" || fail "agy did not run in the action's copy, or was given an effort: $(cat "$STUB/agy-dir" "$STUB/agy-args")"
+  [[ $(cat "$STUB/agy-dir") == */testactions/$id ]] && grep -qx -- '--sandbox' "$STUB/agy-args" && ! grep -qx -- '--effort' "$STUB/agy-args" || fail "agy did not run via agyro in the action's copy, or was given an effort: $(cat "$STUB/agy-dir" "$STUB/agy-args")"
   grep -qF '{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' "$STUB/agy-guard" \
     || fail "the call write_to_file {TargetFile: a.txt} of a test action was let through: $(cat "$STUB/agy-guard")"
 }

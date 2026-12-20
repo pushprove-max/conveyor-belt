@@ -869,7 +869,7 @@ cacheenv() {
 # slash command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(),
 # lib/review.sh), CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue
 # limits leave, usdstop() in lib/records.sh: builder(), lib/session.sh), and CLAUDE_RESTRICT holds --restricted when it
-# takes that one (claudebare(), reviewtools(), planexec(), healsrun(), and non-debug tasess()). Any one of the answers
+# takes that one (claudebare(), reviewtools(), planexec(), read-only healsrun(), and non-debug tasess()). Any one of the answers
 # not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
@@ -1005,14 +1005,18 @@ cliproxy() { # <antigravity|opencode>
     jq -cn --arg k "$k" '{kind:"api", keyFile:$k}'
   fi
 }
+# The base URL of a cliproxy() object: empty for direct kind api, validated http(s) URL for proxy; fails on any other shape.
+cliproxyurl() { # <route JSON>
+  jq -er 'if .kind == "api" and .baseUrl == null then ""
+    elif .kind == "proxy" or (has("kind") | not) then .baseUrl | strings | select(test("^https?://[^/\\s@]+(/[^\\s]*)?$"))
+    else empty end' <<<"$1"
+}
 # Apply the selected route in the process that will exec the CLI.
 clifallback() { # <antigravity|opencode> [opencode:provider/model]
   [ -n "${PROXY_NOW:-}" ] || [ "$(proxyroute "$1")" = proxy ] || return 0
   local p b provider KEY_V KEY_FROM
   p=$(cliproxy "$1") && [ -n "$p" ] || { echo "no $1 fallback route" >&2; return 1; }
-  b=$(jq -er 'if .kind == "api" and .baseUrl == null then ""
-    elif .kind == "proxy" or (has("kind") | not) then .baseUrl | strings | select(test("^https?://[^/\\s@]+(/[^\\s]*)?$"))
-    else empty end' <<<"$p") || { echo "check ${1}Proxy kind and baseUrl in $HOST" >&2; return 1; }
+  b=$(cliproxyurl "$p") || { echo "check ${1}Proxy kind and baseUrl in $HOST" >&2; return 1; }
   routekey "$p"
   if [ -z "$KEY_V" ]; then
     [ -n "$b" ] && jq -e 'has("keyFile") or has("keyEnv") | not' <<<"$p" >/dev/null || { echo "$KEY_FROM" >&2; return 1; }
@@ -1468,15 +1472,15 @@ routecheck() { # <claude|codex> <model> <login|route> [<route JSON>]
   [ "$s" = works ]
 }
 # Whether the host file sets <cli>'s route to its own login only ({kind: "subscription"}, as setup writes it).
-routesub() { # <claude|codex>
-  jq -e --arg n "$([ "$1" = claude ] && echo claudeProxy || echo codexProxy)" '.[$n].kind? == "subscription"' "$HOST" >/dev/null 2>&1
+routesub() { # <claude|codex|antigravity>
+  jq -e --arg n "${1}Proxy" '.[$n].kind? == "subscription"' "$HOST" >/dev/null 2>&1
 }
 # For doctor: each role's model and its route, direct or through which proxy or API; a route the host file or the pack
 # sets, its own login only included, is checked as the service runs it (routecheck()). The builder's seat runs build,
 # fix and rebase. A Claude role is checked on the account its cards run on (cardaccts()): the builder's the control
 # record's account, the reviewer's its reviewAccount, else that account.
 routes() {
-  local r s m a p name base env rc=0 PROXY_ROLE w c l k v CALL_ACCT
+  local r s m a p b name base env rc=0 PROXY_ROLE w c l k v CALL_ACCT KEY_V KEY_FROM
   proxypack; k=$(ctl 2>/dev/null) || k=null
   for r in builder reviewer; do
     PROXY_ROLE=$r
@@ -1497,7 +1501,23 @@ routes() {
       elif [ -n "${ANTHROPIC_BASE_URL:-}" ]; then echo "$r: $m (claude) through $ANTHROPIC_BASE_URL, from the environment Conveyor runs in"
       else echo "$r: $m (claude) direct"; fi
     elif [ "$a" = opencode ]; then p=${m#opencode:}; echo "$r: $m (opencode) through its provider ${p%%/*}, as OpenCode's own config and sign-in set it"
-    else
+    elif [ "$a" = antigravity ]; then
+      p=$(cliproxy antigravity 2>/dev/null) || { echo "$r: $m (antigravity): could not read antigravityProxy in $HOST"; rc=1; continue; }
+      if [ -z "$p" ]; then
+        if routesub antigravity; then echo "$r: $m (antigravity) on its own login"
+        elif [ -n "${GOOGLE_GEMINI_BASE_URL:-}" ]; then echo "$r: $m (antigravity) through $GOOGLE_GEMINI_BASE_URL, from the environment Conveyor runs in"
+        else echo "$r: $m (antigravity) direct"; fi
+        continue
+      fi
+      w=$(proxyrole antigravity 2>/dev/null) || { echo "$r: $m (antigravity): check antigravityProxy in $HOST"; rc=1; continue; }
+      if [ "$w" = subscription ]; then echo "$r: $m (antigravity) on its own login"; continue; fi
+      b=$(cliproxyurl "$p" 2>/dev/null) || { echo "$r: $m (antigravity): check antigravityProxy kind and baseUrl in $HOST"; rc=1; continue; }
+      routekey "$p" service; c=''
+      if [ -n "$KEY_V" ]; then c=", key in $KEY_FROM"
+      elif [ -z "$b" ] || jq -e 'has("keyFile") or has("keyEnv")' <<<"$p" >/dev/null; then c="; the service finds no key: $KEY_FROM"; rc=1
+      else c=' (no key)'; fi
+      echo "$r: $m (antigravity) $([ "$w" != fallback ] || echo "on its own login, then when its login fails ")through ${b:-the Gemini API}$c"
+    elif [ "$a" = codex ]; then
       name='' base='' env=''; IFS=$'\037' read -r name base env < <(codexproxy)
       if [ -n "${CODEXMODEL_V[$r:$m]:-}" ]; then # "<codexmodel's exit status>\037<what it printed>"
         v=${CODEXMODEL_V[$r:$m]}; m=${v#*$'\037'}; [ "${v%%$'\037'*}" = 0 ] || { echo "$r: $m"; rc=1; continue; }
@@ -1513,6 +1533,8 @@ routes() {
         elif [ -n "$c" ]; then echo "$r: $m (codex) on its own login$c"
         else echo "$r: $m (codex) direct"; fi
       fi
+    else
+      echo "$r: $m ($a): unsupported CLI"; rc=1; continue
     fi
     # A missing: line fails doctor, as every one does, a fallback's whose login works too.
     [[ ${c:-} != *$'\nmissing: '* ]] || rc=1

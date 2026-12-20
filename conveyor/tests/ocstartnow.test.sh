@@ -156,3 +156,66 @@ t_ocstartnowheals() {
   [ "$(grep '^retried' "$T/$CASE/run.out")" = 'retried c20261209T020000-p-0' ] \
     || fail "startagain() did not put back e1's Self-heals batch card alone (e2's was put back once already): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug (#3782): routes() had no antigravity branch, so antigravity builder/reviewer seats fell into Codex and ran
+# `codex exec -m <gemini-model>` whenever codexProxy was set, or printed (codex) direct and ignored antigravityProxy.
+t_agyroutes() {
+  local d=$T/$CASE/ar
+  setup '[]'
+  agystub
+  mkdir -p "$d/bin" "$XDG_CONFIG_HOME/conveyor/keys"
+  tune '.models.allowed.antigravity = ["gem-1"] | .models.allowed.claude = [] | .models.allowed.codex = [] | .models.allowed["claude-reviewer"] = []'
+  # stub: fail and record if routes() ever falls through to Codex for an antigravity seat
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/codex-called"\nexit 99\n' "$d" > "$d/bin/codex" && chmod +x "$d/bin/codex"
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  PATH=$d/bin:$PATH fx_in '
+    unset GOOGLE_GEMINI_BASE_URL
+    # 1. codexProxy set, no antigravityProxy or key: direct, never invokes codex.
+    echo "{\"codexProxy\":{\"kind\":\"subscription\"}}" > "$HOST"
+    routes > "'"$d"'/direct.out" 2>&1 || exit 11
+    [ ! -e "'"$d"'/codex-called" ] || exit 12
+    # 2. GOOGLE_GEMINI_BASE_URL in env.
+    GOOGLE_GEMINI_BASE_URL=http://localhost:5151 routes > "'"$d"'/env.out" 2>&1 || exit 13
+    # 3. antigravityProxy subscription overrides keys/antigravity.key.
+    (umask 077; echo gem-key > "${HOST%/*}/keys/antigravity.key")
+    echo "{\"antigravityProxy\":{\"kind\":\"subscription\"},\"codexProxy\":{\"kind\":\"subscription\"}}" > "$HOST"
+    routes > "'"$d"'/sub.out" 2>&1 || exit 14
+    # 4. Keyless antigravityProxy: fallback (default) for builder, proxy for reviewer.
+    echo "{\"antigravityProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://localhost:4141\",\"roles\":{\"reviewer\":\"proxy\"}}}" > "$HOST"
+    routes > "'"$d"'/px.out" 2>&1 || exit 15
+    # 5. Direct keys/antigravity.key mode 600 passes; mode 644 fails.
+    echo "{}" > "$HOST"
+    routes > "'"$d"'/key600.out" 2>&1 || exit 16
+    chmod 644 "${HOST%/*}/keys/antigravity.key"
+    ! routes > "'"$d"'/key644.out" 2>&1 || exit 17
+    chmod 600 "${HOST%/*}/keys/antigravity.key"
+    # 6. Explicit keyFile missing fails.
+    echo "{\"antigravityProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://localhost:4141\",\"keyFile\":\"/nonexistent/agy.key\"}}" > "$HOST"
+    ! routes > "'"$d"'/nokey.out" 2>&1 || exit 18
+    # 7. Invalid kind/baseUrl shape fails.
+    echo "{\"antigravityProxy\":{\"kind\":\"api\",\"baseUrl\":\"http://localhost:4141\"}}" > "$HOST"
+    ! routes > "'"$d"'/badurl.out" 2>&1 || exit 19
+    # 8. Non-object antigravityProxy fails.
+    echo "{\"antigravityProxy\":\"bad\"}" > "$HOST"
+    ! routes > "'"$d"'/badobj.out" 2>&1 || exit 20
+    # 9. Invalid JSON host file fails.
+    echo "[" > "$HOST"
+    ! routes > "'"$d"'/badjson.out" 2>&1 || exit 21
+  '
+  [ "$RC" = 0 ] || fail "t_agyroutes failed (exit $RC): $(cat "$T/$CASE/run.out" "$d"/*.out 2>/dev/null)"
+  [ ! -e "$d/codex-called" ] || fail "routes() invoked codex for antigravity: $(cat "$d/codex-called")"
+  grep -qxF 'builder: gem-1 (antigravity) direct' "$d/direct.out" \
+    && grep -qxF 'reviewer: gem-1 (antigravity) direct' "$d/direct.out" \
+    && grep -qxF 'builder: gem-1 (antigravity) through http://localhost:5151, from the environment Conveyor runs in' "$d/env.out" \
+    && grep -qxF 'builder: gem-1 (antigravity) on its own login' "$d/sub.out" \
+    && grep -qxF 'reviewer: gem-1 (antigravity) on its own login' "$d/sub.out" \
+    && grep -qxF 'builder: gem-1 (antigravity) on its own login, then when its login fails through http://localhost:4141 (no key)' "$d/px.out" \
+    && grep -qxF 'reviewer: gem-1 (antigravity) through http://localhost:4141 (no key)' "$d/px.out" \
+    && grep -qF 'builder: gem-1 (antigravity) on its own login, then when its login fails through the Gemini API, key in the key file ' "$d/key600.out" \
+    && grep -qF 'mode 644' "$d/key644.out" \
+    && grep -qF 'the service finds no key: the key file /nonexistent/agy.key is not there' "$d/nokey.out" \
+    && grep -qF 'check antigravityProxy kind and baseUrl' "$d/badurl.out" \
+    && grep -qF 'could not read antigravityProxy in ' "$d/badobj.out" \
+    && grep -qF 'could not read antigravityProxy in ' "$d/badjson.out" \
+    || fail "unexpected antigravity route output: $(head -n 20 "$d"/*.out)"
+}

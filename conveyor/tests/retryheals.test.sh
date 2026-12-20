@@ -145,3 +145,52 @@ t_retryyesrelbody() {
   [[ $out == *"its next card stops again for "* && $out != *"built from nothing"* ]] \
     || fail "retry 7 did not say, from the body the owner released, that its next card stops again for the yes: $out"
 }
+
+# Runs locked retry 7 with a stalled gh issue view stub and a timeout wrapper that records args and shrinks 20s to 1s so
+# the case verifies real timeout termination without waiting 20s.
+rhghbound() { # <label for failure messages>
+  local real_timeout out
+  real_timeout=$(command -v timeout) && [ -n "$real_timeout" ] || fail "timeout is not on PATH"
+  rm -f "$STUB/gh.args" "$STUB/gh.done" "$STUB/timeout.args"
+  # stub: stalls on gh issue view to verify retry() bounds it under the $STATE lock
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nsleep 2\n: > %q\n' "$STUB/gh.args" "$STUB/gh.done" > "$STUB/gh" # sleep: gh stub stalls longer than the wrapper's 1s timeout so timeout must kill it before gh.done is created
+  chmod +x "$STUB/gh" || fail "the gh stub could not be written"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n[ "$1" = 20 ] && [ "${2:-}" = gh ] && set -- 1 "${@:2}"\nexec %q "$@"\n' "$STUB/timeout.args" "$real_timeout" > "$STUB/timeout" \
+    && chmod +x "$STUB/timeout" || fail "the timeout wrapper could not be written"
+  fx_in 'hash -r; locked retry 7'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] || fail "retry 7 ($1) failed with exit $RC: $out"
+  grep -qxF 'issue view 7 --json number,title,body,labels,milestone' "$STUB/gh.args" 2>/dev/null \
+    || fail "retry 7 ($1) did not reach gh issue view: $(cat "$STUB/gh.args" 2>/dev/null)"
+  # fixed limit: asserts the exact timeout 20 bound that retry() passes (matching lib/issues.sh:213)
+  grep -qxF '20 gh issue view 7 --json number,title,body,labels,milestone' "$STUB/timeout.args" 2>/dev/null || fail "retry 7 ($1) ran gh issue view without timeout 20: $(cat "$STUB/timeout.args" 2>/dev/null)"
+  [ ! -e "$STUB/gh.done" ] || fail "retry 7 ($1) let gh issue view finish instead of timing it out"
+  [[ $out == *"its next card starts from the kept patch "* ]] \
+    || fail "retry 7 ($1) did not fall back to the generic kept-patch message after timeout: $out"
+  jq -e 'select(.card == "c1-7" and .step == "blocked")' "$ST/retried.jsonl" >/dev/null \
+    || fail "retry 7 ($1) did not move c1-7 to retried.jsonl: $(cat "$ST/retried.jsonl" 2>/dev/null)"
+  ( flock -n 9 ) 9>>"$ST/cards.jsonl" || fail "retry 7 ($1) left the \$STATE lock held"
+}
+
+# Bug it catches: retry() ran an unbounded gh issue view on the yeskept branch (lib/issues.sh:142) while holding the
+# global $STATE flock 9 lock, so a stalled GitHub response locked the whole belt.
+t_retryyesghbound() {
+  local yes
+  resumesetup 7
+  fx_in 'printf %s "$YES"'; yes=$(<"$T/$CASE/run.out")
+  [[ $yes == "visible to customers or staff: needs "* ]] || fail "the engine's yes reason could not be read: $yes"
+  portkept 7 c1-7 "${yes}guests see a new Pay button" 'echo pay > pay.txt' "$YES"$'\nVERDICT: GO'
+  jq -cn '{number: 7, title: "title 7", body: "Do X.", labels: [], milestone: null}' > "$K/c1-7.body" \
+    || fail "the kept body could not be written"
+  rhghbound yeskept
+}
+
+# Bug it catches: retry() ran an unbounded gh issue view on the rebase-conflict branch (lib/issues.sh:161) while holding
+# the global $STATE flock 9 lock, so a stalled GitHub response locked the whole belt.
+t_retryconfghbound() {
+  resumesetup 7
+  portkept 7 c1-7 'rebase onto main conflicts: CONFLICT (content): Merge conflict in a.txt' 'echo pay > pay.txt'
+  jq -cn '{number: 7, title: "title 7", body: "Do X.", labels: [], milestone: null}' > "$K/c1-7.body" \
+    || fail "the kept body could not be written"
+  rhghbound conflict
+}

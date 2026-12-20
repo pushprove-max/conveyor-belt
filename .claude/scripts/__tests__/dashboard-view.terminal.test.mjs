@@ -1986,14 +1986,13 @@ test('error state from ticket failure and WS error shows persisted message and R
     await settle();
     assert.equal(sockets.length, 1);
     sockets[0].dispatchEvent(new Event('error'));
-    sockets[0].close(1006, 'connection failed');
     await settle();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
     assert.equal(doc.getElementById('banner-disc').hidden, false);
     assert.match(doc.getElementById('banner-disc-text').textContent, /WebSocket connection failed/i);
 
-    // Retry after error + close(1006) keeps the Error banner and opens a new socket.
+    // Retry after WS error (with entry.ws still non-null) closes the failed socket and opens a new one.
     doc.getElementById('btn-reconnect').click();
     await settle();
     await settle();
@@ -3240,6 +3239,125 @@ test('reconcileClosedSession falls back to Disconnected banner when /api/terms o
   }
 });
 
+// Bug it catches (#3779): real browsers fire WebSocket error right before close(1006), leaving entry.status === 'error'
+// so close skipped reconcileClosedSession and scheduleReconnect permanently.
+test('WS error followed by close(1006) reconciles /api/terms and schedules backoff reconnect', async () => {
+  const sessions = [{ id: 's-e1006', kind: 'shell-local', repo: 'api', label: 'drop shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  let termsCalls = 0;
+  let ticketCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketCalls += 1;
+        return jsonResp({ ticket: `tok-e1006-${ticketCalls}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-e1006"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termsBefore = termsCalls;
+    const timersBefore = timers.length;
+
+    sockets[0].dispatchEvent(new Event('error'));
+    sockets[0].close(1006, 'connection failed');
+    await settle();
+    await settle();
+
+    assert.equal(termsCalls, termsBefore + 1, 'close(1006) after error must reconcile via /api/terms');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    const activeTimers = timers.slice(timersBefore).filter((t) => !t.cleared);
+    assert.equal(activeTimers.length, 1, 'close(1006) after error must schedule a reconnect timer');
+    assert.equal(activeTimers[0].ms, 1000);
+
+    activeTimers[0].fn();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3779): relaxing error guard for close(1006) must not turn non-1006 closes after error
+// (such as protocol error 1002) into silent reconnect loops.
+test('WS error followed by non-1006 close keeps Error banner without reconnecting', async () => {
+  const sessions = [{ id: 's-e1002', kind: 'shell-local', repo: 'api', label: 'proto shell' }];
+  const timers = [];
+  let nextTimerId = 1;
+  let termsCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        termsCalls += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-e1002' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      w.setTimeout = (fn, ms) => {
+        const rec = { id: nextTimerId++, fn, ms, cleared: false };
+        timers.push(rec);
+        return rec.id;
+      };
+      w.clearTimeout = (id) => {
+        const rec = timers.find((t) => t.id === id);
+        if (rec) rec.cleared = true;
+      };
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-e1002"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termsBefore = termsCalls;
+    const timersBefore = timers.length;
+
+    sockets[0].dispatchEvent(new Event('error'));
+    sockets[0].close(1002, 'protocol error');
+    await settle();
+    await settle();
+
+    assert.equal(termsCalls, termsBefore, 'non-1006 close after error must not reconcile /api/terms');
+    assert.equal(timers.slice(timersBefore).filter((t) => !t.cleared).length, 0, 'non-1006 close after error must not schedule reconnect');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.match(doc.getElementById('banner-disc-text').textContent, /WebSocket connection failed/i);
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (F3, #3765 follow-up): switching away from tab A during reconnect backoff set A to idle,
 // and ending tab B via removeSession promoted A without reconnecting it.
 test('ending active tab B reconnects idle tab A promoted by removeSession', async () => {
@@ -3371,6 +3489,347 @@ test('pruning active tab B on focus reconnects idle tab A promoted by applyCapab
     assert.match(sockets[2].url, /\/s-a$/);
     sockets[2].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3776): an exited Foreman pane offered only End session with no way to relaunch with --new.
+test('exited Foreman banner shows Start fresh and posts new:true while keeping shell-local hidden', async () => {
+  const sessions = [
+    { id: 'fm-dead', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', dead: true, exitStatus: 1 },
+    { id: 'sh-dead', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 1 },
+  ];
+  const created = { id: 'fm-fresh', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', new: true };
+  const posts = [];
+  let resolvePost = null;
+  let failPost = false;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms' && method === 'POST') {
+        posts.push(JSON.parse(opts.body));
+        if (failPost) return jsonResp({ error: 'external running' }, 409);
+        return new Promise((resolve) => { resolvePost = () => resolve(jsonResp(created, 201)); });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-fresh' });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    // Non-Foreman exited session hides Start fresh.
+    doc.querySelector('#srail-list .sitem[data-session-id="sh-dead"]').click();
+    await settle();
+    assert.equal(doc.getElementById('btn-banner-new').hidden, true);
+    assert.equal(doc.getElementById('btn-banner-end').hidden, false);
+
+    // Exited Foreman shows Start fresh; failure surfaces notice and keeps exited pane visible.
+    doc.querySelector('#srail-list .sitem[data-session-id="fm-dead"]').click();
+    await settle();
+    const btn = doc.getElementById('btn-banner-new');
+    assert.equal(btn.hidden, false);
+    assert.equal(btn.disabled, false);
+
+    failPost = true;
+    btn.click();
+    await settle();
+    assert.deepEqual(posts, [{ kind: 'foreman', repo: 'api', cli: 'codex', new: true }]);
+    assert.equal(btn.disabled, false);
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.match(doc.getElementById('term-notice').textContent, /external running/);
+
+    // Successful click disables while in flight, ignores double click, and activates the new session.
+    failPost = false;
+    btn.click();
+    btn.click();
+    assert.equal(btn.disabled, true);
+    assert.equal(posts.length, 2);
+    resolvePost();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.match(sockets[0].url, /\/fm-fresh$/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3780 slice 2): remote-only repos left shell-local enabled/selected in New terminal
+// (including ?open=shell-local&repo=remote) and active shell-host sessions rendered LOCAL/local in chrome.
+test('remote-only repos disable shell-local, default to shell-host, and render session.host in chrome', async () => {
+  const targets = [
+    { kind: 'shell-host', repo: 'remote', label: 'remote (buildbox shell)' },
+    { kind: 'shell-local', repo: 'local', label: 'local shell' },
+  ];
+  const sessions = [
+    { id: 'host-ct-1', kind: 'shell-host', repo: 'remote', host: 'buildbox', label: 'remote (buildbox shell)' },
+    { id: 'ct-local-1', kind: 'shell-local', repo: 'local', label: 'local shell' },
+  ];
+  const page = await bootPage('https://localhost:8443/terminal?open=shell-local&repo=remote', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets, foremen: [] });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-host', expiresIn: 15 });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const projSel = doc.getElementById('new-project');
+    const cliSel = doc.getElementById('new-cli');
+    const localOpt = [...cliSel.options].find((o) => o.value === 'shell-local');
+    const hostOpt = doc.getElementById('new-cli-host');
+
+    // Opening ?open=shell-local&repo=remote on a remote-only repo disables shell-local and defaults to shell-host.
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(projSel.value, 'remote');
+    assert.equal(localOpt.disabled, true);
+    assert.equal(localOpt.hidden, true);
+    assert.equal(hostOpt.disabled, false);
+    assert.equal(hostOpt.hidden, false);
+    assert.equal(cliSel.value, 'shell-host');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Switching to local-only repo re-enables shell-local and hides/disables shell-host.
+    projSel.value = 'local';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(localOpt.disabled, false);
+    assert.equal(localOpt.hidden, false);
+    assert.equal(hostOpt.disabled, true);
+    assert.equal(hostOpt.hidden, true);
+    assert.equal(cliSel.value, 'shell-local');
+
+    // Switching back to remote-only repo defaults back to shell-host and disables shell-local.
+    projSel.value = 'remote';
+    projSel.dispatchEvent(new w.Event('change'));
+    assert.equal(localOpt.disabled, true);
+    assert.equal(cliSel.value, 'shell-host');
+
+    // Reopening with no openSpec after selecting claude still defaults remote-only repo to shell-host.
+    cliSel.value = 'claude';
+    doc.getElementById('new-close').click();
+    doc.getElementById('btn-new').click();
+    assert.equal(projSel.value, 'remote');
+    assert.equal(localOpt.disabled, true);
+    assert.equal(cliSel.value, 'shell-host');
+    doc.getElementById('new-close').click();
+
+    // Rail headers render buildbox for remote repo and local for local repo.
+    const heads = [...doc.querySelectorAll('.srail-head')].map((h) => [...h.children].map((c) => c.textContent));
+    assert.deepEqual(heads, [['remote', 'buildbox'], ['local', 'local']]);
+
+    // Activating the shell-host session renders buildbox in status bar and pane head.
+    doc.querySelector('#srail-list .sitem[data-session-id="host-ct-1"]').click();
+    await settle();
+    assert.equal(doc.getElementById('sbar-session').textContent, 'buildbox · remote');
+    assert.match(doc.querySelector('.pane[data-session-id="host-ct-1"] .pane-head').textContent, / · buildbox · remote/);
+
+    // Activating the local session still renders LOCAL in status bar and pane head.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-local-1"]').click();
+    await settle();
+    assert.equal(doc.getElementById('sbar-session').textContent, 'LOCAL · local');
+    assert.match(doc.querySelector('.pane[data-session-id="ct-local-1"] .pane-head').textContent, / · LOCAL · local/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3779 D3): finishEndKill skipped removeSession on HTTP 404 for inactive or unopened sessions,
+// stranding externally killed ghost sessions in tabs and rail.
+test('404 on End session removes inactive and unopened ghost sessions from tabs and rail', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'one' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'two' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'three' },
+    { id: 's-4', kind: 'shell-local', repo: 'db', label: 'four' },
+  ];
+  const killCalls = [];
+  let rejectKillS4 = null;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        killCalls.push(sessionId);
+        if (sessionId === 's-4') {
+          return new Promise((_, reject) => {
+            rejectKillS4 = () => reject(Object.assign(new Error('not found'), { status: 404 }));
+          });
+        }
+        return jsonResp({ error: 'not found' }, 404);
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    // Open s-1, s-2, and s-4, leaving s-3 unopened and s-1 active.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-4"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-sel').click();
+    await settle();
+
+    // 404 on unopened rail session s-3 removes it from tabs and rail without disturbing s-1.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-3"] .sitem-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, true);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-3"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'), null);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+
+    // 404 on inactive mounted tab s-2 removes it from tabs and rail, disposes its adapter, and keeps s-1 active.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-2"] .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(doc.getElementById('modal-end').hidden, true);
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-2"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'), null);
+    assert.equal(adapters[1].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+
+    // Start End on active s-4, switch to s-1 before 404 arrives -> s-4 is non-active at completion and removed.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-4"] .gtab-sel').click();
+    await settle();
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    doc.getElementById('end-cancel').click();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"] .gtab-sel').click();
+    await settle();
+    rejectKillS4();
+    await settle();
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="s-4"]'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem[data-session-id="s-4"]'), null);
+    assert.equal(adapters[2].disposed, true);
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').classList.contains('active'));
+    assert.equal(sockets[0].readyState, 1);
+    assert.deepEqual(killCalls, ['s-3', 's-2', 's-4']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3779 D4): mobile touch selection had no Copy action in #touch-bar, or Copy sent PTY input,
+// wrote empty selections, failed to report denied clipboard writes, or clobbered notices after tab switch.
+test('mobile touch bar Copy copies selected terminal text with feedback and handles empty, denied, and stale writes', async () => {
+  const sessions = [
+    { id: 's-m1', kind: 'shell-local', repo: 'api', label: 'phone-1' },
+    { id: 's-m2', kind: 'shell-local', repo: 'web', label: 'phone-2' },
+  ];
+  const writes = [];
+  let writeMode = 'ok';
+  let resolveWrite = null;
+  const clipboard = {
+    writeText(text) {
+      writes.push(text);
+      if (writeMode === 'reject') return Promise.reject(new Error('denied'));
+      if (writeMode === 'pending') {
+        return new Promise((resolve) => { resolveWrite = resolve; });
+      }
+      return Promise.resolve();
+    },
+  };
+  const page = await bootTerminalPage({
+    width: 390,
+    clipboard,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    const copyBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Copy"]');
+    const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
+    const notice = doc.getElementById('term-notice');
+    assert.ok(copyBtn, 'expected Copy button in #touch-bar');
+    assert.equal(copyBtn.disabled, true);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-m1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(copyBtn.disabled, false);
+
+    // Tapping Copy with empty selection shows guidance and skips clipboard write.
+    copyBtn.click();
+    await settle();
+    assert.deepEqual(writes, []);
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'No text selected. Press and hold on the terminal to select text.');
+
+    // Tapping Copy with selected text copies it, shows feedback, disarms Ctrl, and sends no PTY input.
+    const sentBefore = sockets[0].sent.length;
+    ctrlBtn.click();
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
+    adapters[0].selectedText = 'hello from touch';
+    copyBtn.click();
+    await settle();
+    assert.deepEqual(writes, ['hello from touch']);
+    assert.equal(notice.textContent, 'Copied selected text.');
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(sockets[0].sent.length, sentBefore);
+
+    // Rejected clipboard write shows error notice.
+    writeMode = 'reject';
+    adapters[0].selectedText = 'denied text';
+    copyBtn.click();
+    await settle();
+    assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
+
+    // Stale async clipboard completion after switching tabs does not overwrite the new tab's notice.
+    writeMode = 'pending';
+    adapters[0].selectedText = 'stale text';
+    copyBtn.click();
+    await settle();
+    doc.querySelector('#tab-list .gtab[data-session-id="s-m2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    notice.textContent = 'current tab notice';
+    resolveWrite();
+    await settle();
+    assert.equal(notice.textContent, 'current tab notice');
+
+    // Missing clipboard API shows unavailable notice without throwing.
+    Object.defineProperty(page.w.navigator, 'clipboard', { configurable: true, value: undefined });
+    adapters[1].selectedText = 'no api text';
+    copyBtn.click();
+    await settle();
+    assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
   } finally {
     page.close();
   }

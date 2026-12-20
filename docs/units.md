@@ -13,6 +13,8 @@ Press **m** to open or close **Machine** at the bottom. It shows the Foreman's w
 When you change the light or dark theme in another Board or Pulse tab or frame, `/pulse` updates its theme at once.
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.
 When you open `/pulse` on its own, those links open in the same tab.
+If your session expires or your device is revoked, standalone `/pulse` checks `/me` when the live feed fails and opens
+`/login` so you return to the same Pulse view after you sign in.
 
 On `/terminal`, select **Pulse** to open Pulse in a right-hand dock beside your terminals.
 You can also open `/terminal?pulse=1`. Switch between **All projects** and **This repo** inside the dock header,
@@ -843,7 +845,7 @@ The live feed. Where the Board runs, it keeps `stream.json` in its own folder fr
 per record, the same stream the Board shows, and beside it `units-feed.json`: the same, with each snapshot cut to the
 parts `/pulse` and the pane draw, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way
 `.claude/scripts/dashboard.sh` does, from the Board job installed on this machine (the Mac's
-`~/Library/LaunchAgents/com.conveyor.dashboard.plist`, else `~/.config/systemd/user/dashboard.service`), with the job's
+`~/Library/LaunchAgents/com.conveyor.dashboard.plist`, else `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service`), with the job's
 own settings, not the session's: the Board's folder in its project's state folder. When it cannot be named (no Board
 job here, or no state folder), each poll asks again, the board is read from the host, and a line under it says
 `units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host`.

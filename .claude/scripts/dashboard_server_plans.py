@@ -257,7 +257,7 @@ for i in range(int(sys.argv[2])):
     return prep + f'id=$({conv} plan start --cli {q(body["cli"])} --model {q(body["model"])} --effort {q(body["effort"])}{args} {msg}) || exit'
 
 
-def plan_script(act, conv, plan, body):
+def plan_script(act, conv, plan, body, main):
     """The host's command for a checked act of the plan (None for a start). conv is the record's conveyor.sh. A start,
     step, draft or resume then prints the plan's id and the number of the run it started, from the plan's record in the
     state folder (`conveyor.sh state-dir`, lib/planrun.sh's PLANS)."""
@@ -278,11 +278,11 @@ def plan_script(act, conv, plan, body):
     if act == 'pick':
         return f'{conv} plan pick {q(plan)} {q(body["decision"])} {q(body["option"])} --rev {int(body["rev"])}'
     if act == 'review':
-        return plan_review_script(conv, plan, body)
-    return plan_launch_script(act, conv, plan, body)
+        return plan_review_script(conv, plan, body, main)
+    return plan_launch_script(act, conv, plan, body, main)
 
 
-def plan_launch_script(act, conv, plan, body):
+def plan_launch_script(act, conv, plan, body, main):
     q = shlex.quote
     if act in ('start', 'shots'):
         head = plan_upload_script(act, conv, plan, body)
@@ -295,11 +295,11 @@ def plan_launch_script(act, conv, plan, body):
         if 'message' in body:
             arg += ' -'
         head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
-    return (head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
+    return (globals()['portable_path'](main) + head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
             f'd=$({conv} state-dir) && printf "%s\\n" "$id" && jq -r .run "$d/plans/$id/plan.json"')
 
 
-def plan_review_script(conv, plan, body):
+def plan_review_script(conv, plan, body, main):
     """The host's command for a checked review: `plan review` started in the background, as its round runs to its end
     (prvreview(), minutes), with HUP ignored so it outlives the ssh session. The command waits, at most
     PLAN_REVIEW_WAIT checks, for the round.json that names the review's pid (prvfreeze() writes it, as the round
@@ -308,7 +308,8 @@ def plan_review_script(conv, plan, body):
     seats = ' '.join(f'--seat {q(",".join((s["cli"], s["model"], s["effort"], s["lens"])))}' for s in body['seats'])
     j = body.get('judge')
     judge = f' --judge {q(",".join((j["cli"], j["model"], j["effort"])))}' if j else ''
-    return (f'trap "" HUP; d=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+    return (f'trap "" HUP; {globals()["portable_path"](main)}'
+            f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
             f'p="$d/plans/"{q(plan)}; e=$(mktemp) || exit 1; '
             f'{conv} plan review {q(plan)} --rev {int(body["rev"])} {seats}{judge} > /dev/null 2> "$e" < /dev/null & k=$!; '
             f'for _ in $(seq {PLAN_REVIEW_WAIT}); do kill -0 "$k" 2> /dev/null; a=$?; '
@@ -355,7 +356,7 @@ def plan_events(out, cursor):
 
 def plan_mockup_limit(conv, main):
     s = shlex.quote(main + '/conveyor/commands/mockup.sh')
-    return (f'. {shlex.quote(main + "/conveyor/lib/portable.sh")} || exit 1; '
+    return (f'{globals()["portable_path"](main)}'
             f's={s}; l=$(grep -n "^MOCKUP_MAX=" "$s"); '
             r"re='^[0-9]+:MOCKUP_MAX=(\$\(\(([0-9]+( \* [0-9]+)*)\)\)|([0-9]+))$'; [[ $l =~ $re ]] "
             '|| { echo "$s: one MOCKUP_MAX line of a known shape expected, not: ${l:-no line}" >&2; exit 1; }; '
@@ -746,7 +747,8 @@ class Plans:
                                          {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'}))
 
     def plan_issues(self, rec):
-        script = (f'cd -- {shlex.quote(rec[4])} && . {shlex.quote(rec[3] + "/conveyor/lib/grow.sh")} '
+        script = (f'cd -- {shlex.quote(rec[4])} || exit 1; {globals()["portable_path"](rec[3])}'
+                  f'. {shlex.quote(rec[3] + "/conveyor/lib/grow.sh")} '
                   '&& ghissues open number,title,labels,body')
         run = self.plan_host(rec[0], rec[1], script, 15)
         if run is None:
@@ -901,7 +903,7 @@ class Plans:
             given = ''.join(shot['data'] + '\n' for shot in shots) + body.get('message', '')
         if act == 'edit':
             given = json.dumps({k: body[k] for k in ('markdown', 'issues')}, separators=(',', ':'), ensure_ascii=False)
-        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], given)
+        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body, rec[3]), PLAN_LIMITS[act], given)
         if run is None:
             return None
         if act == 'copy' and not PLAN_ID.fullmatch(run.stdout.strip()):

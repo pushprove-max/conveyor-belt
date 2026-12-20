@@ -107,6 +107,14 @@ setup() { # as SETUP_USAGE
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
   # question.
   [ "$#:${1-}" != 2:--lean-settings ] || alone=1
+  # --foreman given alone sets up the Foreman on an already-configured project without asking whole-project questions.
+  if [ "$#:${1-}" = 1:--foreman ]; then
+    [ -f "$PACK" ] || { echo "conveyor: $MAIN has no pack ($PACK); run /conveyor-belt:setup first" >&2; return 2; }
+    CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" setup || return 1
+    boardrenew || return 1
+    [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts)" || :
+    return 0
+  fi
   while [ $# -gt 0 ]; do
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
@@ -252,12 +260,21 @@ setup() { # as SETUP_USAGE
   if [ -e "$PACK" ]; then
     [ -n "$sv" ] || { packget test.firstSurvey first || return 1; [ -n "$first" ] || sv=no; }
     [ ${#need[@]} = 0 ] || { printf 'conveyor: setup needs:%s\n' "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
+    packget plugin.commit p plugin.follow f || return 1
   else
     [ -n "$owner" ] || need+=("--owner <whose yes a visible change needs>")
     [ ${#prods[@]} -gt 0 ] || need+=("--product <a path prefix of product code> (one for each)")
     [ -n "$test" ] || need+=("--test <the command that runs a change's tests>")
     [ -n "$sv" ] || sv=no
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
+    p='' f=''
+  fi
+  if [ -z "$p$f" ] && [ -n "$pin" ]; then
+    ownclone || { echo "conveyor: the pin could not be written: $HERE is in no git checkout of its own; remove --pin to follow releases" >&2; return 1; }
+    pin=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) && [[ $pin =~ ^[0-9a-f]{40}$ ]] \
+      || { echo "conveyor: the pin could not be written: $HERE has no commit at HEAD; remove --pin to follow releases" >&2; return 1; }
+  fi
+  if [ ! -e "$PACK" ]; then
     b=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) && b=${b#origin/} \
       || b=$(timeout 60 git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
     [ -n "$b" ] || { echo "conveyor: origin's default branch could not be read; add the remote origin (git remote add origin <url>), then run setup again" >&2; return 1; }
@@ -267,9 +284,8 @@ setup() { # as SETUP_USAGE
       && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
     echo "conveyor: wrote the pack $PACK"
   fi
-  packget plugin.commit p plugin.follow f || return 1
   if [ -z "$p$f" ] && [ -n "$pin" ]; then
-    p=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) || { echo "conveyor: the pin could not be written: $HERE is in no git checkout, so its commit cannot be read" >&2; return 1; }
+    p=$pin
     jq --arg c "$p" '.plugin = {commit: $c}' "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" \
       || { rm -f "$PACK.new"; echo "conveyor: the pin could not be written" >&2; return 1; }
     echo "conveyor: pinned Conveyor commit $p"
@@ -387,7 +403,7 @@ setup() { # as SETUP_USAGE
   # A Board left on older Conveyor would keep running it (it may not read the host file just written): started again
   # (which calls termservice_ensure()).
   boardrenew
-  [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "${HERE%/*}/.claude/scripts" || :
+  [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts "$p")" || :
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || :
   agentfiles
   # Last of the writes, so the first count sees the files setup wrote (.conveyor/test-machine.sh, say)
@@ -1275,11 +1291,26 @@ testcheck() {
 # its record says so ("engine": "checkout"), the record already there too.
 hostadd() { mlocked hostput "$@"; }
 hostput() { # [checkout]
-  local p n t i e=${1:-}
+  local p n t i e=${1:-} c r h err f
   p=$(cd "$MAIN" && pwd -P) || return 1
+  if [ -e "$HOST" ]; then
+    jq -e 'type == "object" and (.records == null or (.records | type == "array"))' "$HOST" >/dev/null 2>&1 \
+      || { echo "conveyor: the host file $HOST does not read as an object with a records list: this project is not added to the machine's Conveyor" >&2; return 1; }
+  fi
+  # A host file targeting a remote build machine (hostfile.sh: local false) holds the remote's records, not this client's.
+  c=${HERE%/*}/.claude/scripts/hostfile.sh
+  if [ -f "$c" ] && { [ -e "$HOST" ] || [ -e "$MAIN/conveyor/host.json" ]; }; then
+    r=$(bash "$c" "$MAIN" 2>/dev/null) || :
+    if [ "$(jq -r '.local' <<<"$r" 2>/dev/null)" = false ]; then
+      f=$HOST; [ -e "$HOST" ] || f=$MAIN/conveyor/host.json
+      err=$(jq -r '.error // empty' <<<"$r" 2>/dev/null)
+      [ -z "$err" ] || { echo "conveyor: the host file $f targets a remote build machine, but $err" >&2; return 1; }
+      h=$(jq -r '.host' <<<"$r")
+      echo "conveyor: $f targets the build machine $h: did not add $MAIN to its records"
+      return 0
+    fi
+  fi
   [ -e "$HOST" ] || { mkdir -p "${HOST%/*}" && echo '{}' > "$HOST"; } || return 1
-  jq -e 'type == "object" and (.records == null or (.records | type == "array"))' "$HOST" >/dev/null 2>&1 \
-    || { echo "conveyor: the host file $HOST does not read as an object with a records list: this project is not added to the machine's Conveyor" >&2; return 1; }
   while IFS=$'\t' read -r i n; do
     [ "$(cd "$n" 2>/dev/null && pwd -P)" = "$p" ] || continue
     [ -n "$e" ] && ! jq -e --argjson i "$i" '.records[$i].engine == "checkout"' "$HOST" >/dev/null || return 0
@@ -1566,7 +1597,7 @@ doctormerge() {
 # main is this checkout (links followed) serves it: with none, the machine's Conveyor does not (setup adds none when
 # another record has its folder's name). Returns 1 when no record serves it. Needs jq.
 doctorrecord() {
-  local p e='' t c h=''
+  local p e='' hit='' t c r='' rem='' h='' err=''
   p=$(cd "$MAIN" 2>/dev/null && pwd -P) && while IFS= read -r t; do
     [ "$(cd "$t" 2>/dev/null && pwd -P)" != "$p" ] || { e=1; break; }
   done < <(jq -r '.records | arrays | .[] | objects | .main | strings' "$HOST")
@@ -1575,10 +1606,23 @@ doctorrecord() {
   # or, on a checkout at the same path there, is a record of this checkout's path under a name given by hand (setup's
   # name collision): that record serves this checkout, and a record of this checkout here would start a second engine
   # on the repository. setup (commands/setup.md) offers no service on this machine when doctor prints this ok line.
+  # When no record names this project on a remote build machine, do not tell the user to run setup (hostput skips it)
+  # or to add this client checkout's path.
   t=${MAIN##*/}; t=${t//[^A-Za-z0-9._-]/-}; c=${HERE%/*}/.claude/scripts/hostfile.sh
-  [ ! -f "$c" ] || { [ -z "$e" ] && ! jq -e --arg n "$t" 'any(.records | arrays | .[] | objects; .repo == $n)' "$HOST" >/dev/null; } \
-    || h=$(bash "$c" "$MAIN" 2>/dev/null | jq -r 'select(.local == false) | .host | strings')
-  if [ -n "$h" ]; then echo "ok: the project $t is served on the build machine $h (its record of the host file $HOST): Conveyor for it runs there, not on this machine"
+  if [ -n "$e" ] || jq -e --arg n "$t" 'any(.records | arrays | .[] | objects; .repo == $n)' "$HOST" >/dev/null; then hit=1; fi
+  if [ -f "$c" ]; then
+    r=$(bash "$c" "$MAIN" 2>/dev/null) || :
+    if [ "$(jq -r '.local' <<<"$r" 2>/dev/null)" = false ]; then
+      rem=1
+      h=$(jq -r '.host | strings' <<<"$r" 2>/dev/null)
+      err=$(jq -r '.error // empty' <<<"$r" 2>/dev/null)
+    fi
+  fi
+  if [ -n "$h" ] && [ -n "$hit" ]; then echo "ok: the project $t is served on the build machine $h (its record of the host file $HOST): Conveyor for it runs there, not on this machine"
+  elif [ -n "$rem" ]; then
+    if [ -n "$err" ]; then echo "missing: a record of the host file $HOST for this project on the build machine${h:+ $h} ($err); fix: correct $HOST, and add {\"repo\": \"$t\", \"main\": \"<its main checkout on ${h:-the build machine}>\"} to its records"
+    else echo "missing: a record of the host file $HOST for this project on the build machine $h (the build machine's Conveyor serves only the checkouts its records name); fix: add {\"repo\": \"$t\", \"main\": \"<its main checkout on $h>\"} to the host file's records on $h and in $HOST"; fi
+    return 1
   elif [ -z "$e" ]; then echo "missing: a record of the host file $HOST for this checkout $MAIN (the machine's Conveyor serves only the checkouts its records name); fix: run /conveyor-belt:setup; when it says another record has this checkout's name, add {\"repo\": \"<name>\", \"main\": \"$MAIN\"} to the host file's records by hand"
     return 1; fi
 }
@@ -1778,11 +1822,17 @@ doctor() {
   if [ -n "$s" ]; then ok "cores kept for you (the host file's reserveCores): not available on this machine, as $s"
   elif s=$(slot_keep); then ok "cores kept for you (the host file's reserveCores): cores $(slot_reserved | paste -sd, -); card sessions and test runs run on cores $s, and $sl"
   else ok "no cores kept for you (the host file's reserveCores is 0): $sl"; fi
-  # A Conveyor service whose conveyor.sh is gone (an install removed under it): its loop may run now, on code it moved
-  # to, but a restart or a reboot does not start it.
+  # A Conveyor or conveyor-term service whose script is gone (an install removed under it): it may still run now, but
+  # a restart or a reboot does not start it.
   while IFS=$'\t' read -r t c; do
-    [ -f "$c" ] || no "the file $c that the service $t starts (a restart or a reboot does not start its loop)" \
-      "run conveyor.sh install-service in the project's checkout, which writes the machine's service on an installed commit"
+    [ ! -f "$c" ] || continue
+    if [[ $c == */dashboard_term_service.sh ]]; then
+      no "the file $c that the service $t starts (a restart or a reboot does not start conveyor-term)" \
+        "run conveyor.sh board in the project's checkout, which writes the conveyor-term service on an installed commit"
+    else
+      no "the file $c that the service $t starts (a restart or a reboot does not start its loop)" \
+        "run conveyor.sh install-service in the project's checkout, which writes the machine's service on an installed commit"
+    fi
   done < <(services)
   # setup makes the virtualenv with python3 -m venv, which Debian and Ubuntu leave out of python3 (python3-venv); there,
   # it leaves a virtualenv with a python3 but no pip, which counts as no virtualenv.

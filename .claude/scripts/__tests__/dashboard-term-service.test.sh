@@ -220,16 +220,19 @@ EOF
   lc_log=$(<"$d/launchctl.log")
   check_has "$lc_log" 'bootstrap ' "macos install bootstraps unloaded agent"
 
-  # Reinstall with unchanged plist while already loaded must NOT bootout or re-bootstrap (preserves live shells).
+  # Reinstall with unchanged plist while already loaded and active must NOT bootout or re-bootstrap (preserves live shells).
   : > "$d/loaded"
   : > "$d/launchctl.log"
+  python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(sys.argv[1]); s.close()' \
+    "$d/home&mac/Library/Caches/conveyor-term/tmux.sock"
   env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
     CONVEYOR_HOST_OS=Darwin HOME="$d/home&mac" XDG_CONFIG_HOME="$d/config" \
     CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
     LANG=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LC_ALL=C.UTF-8 SHELL=/bin/zsh \
     bash "$SCRIPT" install || { fail "macos reinstall while loaded failed"; return; }
   lc_log=$(<"$d/launchctl.log")
-  check_lacks "$lc_log" 'bootout|bootstrap' "macos reinstall must not bootout/bootstrap loaded agent"
+  check_lacks "$lc_log" 'bootout|bootstrap' "macos reinstall must not bootout/bootstrap loaded active agent"
+  rm -f "$d/home&mac/Library/Caches/conveyor-term/tmux.sock"
 
   # Relative TMUX_BIN must be rejected so launchd never writes a non-absolute binary path.
   local err='' rc=0
@@ -735,6 +738,7 @@ case_launchd_env_reload_and_headless
 case_probe_cleanup_trap
 case_service_lock
 case_probe_cache
+case_live_reload_and_macos_recovery
 
 [ "$fails" -eq 0 ] || exit 1
 # Emit `ok <case>` so testfails() pairs passes with `FAIL [dashboard-term-service]:` in bug-proof checks.

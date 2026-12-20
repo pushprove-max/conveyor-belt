@@ -58,6 +58,21 @@ test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
   assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — auto-handled · Rules');
 });
+// Bug it catches (#3790): reading needs.autopilot directly leaked the steered project's data into non-steered views;
+// autopilotOf selects byRepo[repo].autopilot, refuses unknown/prototype keys with null, and falls back only without byRepo.
+test('autopilotOf selects per-repo data and never leaks steered autopilot when byRepo is present', () => {
+  const alpha = { on: true, handledToday: 1 }, beta = { on: false, handledToday: 3 };
+  const needs = { autopilot: alpha, byRepo: { alpha: { autopilot: alpha }, beta: { autopilot: beta }, empty: { autopilot: null } } };
+  assert.deepEqual(plain(CT.autopilotOf(needs, 'alpha')), alpha);
+  assert.deepEqual(plain(CT.autopilotOf(needs, 'beta')), beta);
+  assert.equal(CT.autopilotOf(needs, 'empty'), null);
+  assert.equal(CT.autopilotOf(needs, 'gamma'), null);
+  assert.equal(CT.autopilotOf(needs, '__proto__'), null);
+  assert.equal(CT.autopilotOf(needs, 'toString'), null);
+  assert.equal(CT.autopilotOf(needs, null), null);
+  assert.deepEqual(plain(CT.autopilotOf({ autopilot: alpha }, 'sample')), alpha);
+  assert.equal(CT.autopilotOf(null, 'sample'), null);
+});
 const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
 
 // Bug it catches: DESTS out of the owner's order moves a shortcut (4 not Plan, 9 not Benchmarks), or 0 and other keys

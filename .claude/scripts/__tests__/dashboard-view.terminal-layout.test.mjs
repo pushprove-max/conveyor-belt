@@ -3,7 +3,7 @@
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
 import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, jsonResp, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, jsonResp, makeFakeTermAdapter, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -760,6 +760,149 @@ test('tabs expose role="tab" with synced aria-selected and #sendkey-summary trac
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     assert.equal(menu.open, false);
     assert.equal(summary.getAttribute('aria-expanded'), 'false');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3779 slice 1): hiding the embedded Terminal tab shrank #term-frame to 0x0,
+// which cleared Split mode, dropped font size to 12, and sent 2x1 resize frames via window.resize,
+// ResizeObserver, or openExitedSession on a hidden pane.
+test('hiding the terminal viewport to 0x0 preserves Split mode and font size and skips resize frames', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const observers = [];
+  const rawAdapters = [];
+  const baseFactory = makeFakeTermAdapter(rawAdapters);
+  let forceNullFit = false;
+  const termAdapter = {
+    createTermAdapter() {
+      const a = baseFactory.createTermAdapter();
+      const realFit = a.fit.bind(a);
+      a.fit = () => (forceNullFit ? null : realFit());
+      return a;
+    },
+  };
+  const page = await bootTerminalPage({
+    width: 1280,
+    termAdapter,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      if (target.includes('/history')) {
+        return jsonResp({ lines: ['done'] });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+      w.ResizeObserver = class FakeResizeObserver {
+        constructor(cb) {
+          this.cb = cb;
+          this.targets = [];
+          observers.push(this);
+        }
+        observe(el) { this.targets.push(el); }
+        disconnect() {}
+        trigger(entries) { this.cb(entries); }
+      };
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const adapters = rawAdapters;
+    const shell = doc.getElementById('term-shell');
+    const splitBtn = doc.getElementById('btn-split');
+    const paneHost = doc.getElementById('pane-host');
+    const obs = observers.find((o) => o.targets.includes(paneHost));
+    assert.ok(obs, 'expected ResizeObserver on #pane-host');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    splitBtn.click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(splitBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].mountOpts.terminalOptions.fontSize, 15);
+    assert.equal(adapters[1].mountOpts.terminalOptions.fontSize, 15);
+
+    const resizeAtZero = (width, height) => {
+      setViewportWidth(w, width);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: height });
+      w.dispatchEvent(new w.Event('resize'));
+    };
+
+    const fits0Before = adapters[0].fitCalls;
+    const fits1Before = adapters[1].fitCalls;
+    const sent0Before = sockets[0].sent.length;
+    const sent1Before = sockets[1].sent.length;
+    const font0Before = adapters[0].fontSizeCalls.length;
+    const font1Before = adapters[1].fontSizeCalls.length;
+
+    // Simulate switching away from the Terminal tab (#term-view hidden -> iframe 0x0).
+    resizeAtZero(0, 0);
+    obs.trigger([{ target: paneHost, contentRect: { width: 0, height: 0 } }]);
+
+    assert.equal(shell.classList.contains('split-mode'), true, 'Split mode must survive 0x0 resize');
+    assert.equal(splitBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].fontSizeCalls.length, font0Before, 'font size must not change on 0x0 resize');
+    assert.equal(adapters[1].fontSizeCalls.length, font1Before, 'font size must not change on 0x0 resize');
+    assert.equal(adapters[0].fitCalls, fits0Before, 'pane 1 must not refit while 0x0');
+    assert.equal(adapters[1].fitCalls, fits1Before, 'pane 2 must not refit while 0x0');
+    assert.equal(sockets[0].sent.length, sent0Before, 'pane 1 must not send resize while 0x0');
+    assert.equal(sockets[1].sent.length, sent1Before, 'pane 2 must not send resize while 0x0');
+
+    // Switching back to the Terminal tab keeps Split mode and font size 15, and refits both panes.
+    resizeAtZero(1280, 800);
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(splitBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].fontSizeCalls.at(-1), 15);
+    assert.equal(adapters[1].fontSizeCalls.at(-1), 15);
+    assert.equal(adapters[0].fitCalls, fits0Before + 1);
+    assert.equal(adapters[1].fitCalls, fits1Before + 1);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sent0Before]), { type: 'resize', cols: 120, rows: 36 });
+    assert.deepEqual(JSON.parse(sockets[1].sent[sent1Before]), { type: 'resize', cols: 120, rows: 36 });
+
+    // ResizeObserver firing with a 0x0 or 800x0 contentRect while viewport is non-zero must still no-op.
+    const fitsAfterRestore = adapters[0].fitCalls;
+    const sentAfterRestore = sockets[0].sent.length;
+    obs.trigger([{ target: paneHost, contentRect: { width: 0, height: 0 } }]);
+    obs.trigger([{ target: paneHost, contentRect: { width: 800, height: 0 } }]);
+    assert.equal(adapters[0].fitCalls, fitsAfterRestore);
+    assert.equal(sockets[0].sent.length, sentAfterRestore);
+
+    // openExitedSession on a hidden pane must not refit or send resize even when banner visibility is unchanged.
+    const pane2 = doc.querySelector('.pane[data-session-id="s-2"]');
+    pane2.hidden = true;
+    const fits2Hidden = adapters[1].fitCalls;
+    const sent2Hidden = sockets[1].sent.length;
+    sockets[1].receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    await settle();
+    await settle();
+    assert.equal(adapters[1].fitCalls, fits2Hidden, 'hidden exited pane must not refit');
+    assert.equal(sockets[1].sent.length, sent2Hidden, 'hidden exited pane must not send resize');
+
+    // If adapter.fit() returns null (hidden/0x0 container), fitAndResize must not send a stale resize frame.
+    const origFit = adapters[0].fitCalls;
+    const sent0Null = sockets[0].sent.length;
+    forceNullFit = true;
+    resizeAtZero(1280, 800);
+    assert.equal(adapters[0].fitCalls, origFit);
+    assert.equal(sockets[0].sent.length, sent0Null, 'null fit() must not send resize frame');
   } finally {
     page.close();
   }

@@ -680,6 +680,42 @@ class IssueAndDay(unittest.TestCase):
                           [None, "judge", "2026-11-01T05:00:03Z"], ["c4", "review", "2026-11-01T05:00:04Z"], [None, "judge", "2026-11-01T05:00:04Z"]],
                          f"day r 1793534400 (EST5) of the lines: {data}")
 
+    def test_unpaired_review_judge_lines_are_counted_once(self):
+        """Bug caught (#3785): views.py:steps() and SPENTSTEPS dropped any step:judge (of:review) line not immediately
+        paired with a review line holding judge.sec, losing attempt 1's cost on a DONE-WHEN review retry (whether attempt
+        2 also ran a judge, ran none, blocked, or EOF followed). Paired judge lines still date their review's judge and
+        are never double-counted."""
+        j1 = {"model": "j1", "sec": 5, "usage": {"input": 100}, "tokens": {"claude": 100}}
+        j2 = {"model": "j2", "sec": 3, "usage": {"input": 50}, "tokens": {"claude": 50}}
+        data = "\n".join([
+            line("judge", time="2026-11-01T06:00:01Z", card="c1", of="review", **j1),
+            line("judge", time="2026-11-01T06:00:02Z", card="c1", of="review", **j2),
+            line("review", time="2026-11-01T06:00:03Z", card="c1", result="GO", judge=j2),
+            line("judge", time="2026-11-01T06:00:04Z", card="c2", of="review", **j1),
+            line("review", time="2026-11-01T06:00:05Z", card="c2", result="GO"),
+            line("judge", time="2026-11-01T06:00:06Z", card="c3", of="review", **j1),
+            line("blocked", time="2026-11-01T06:00:07Z", card="c3", spent={"step": "review", "model": "r"}),
+            line("judge", time="2026-11-01T06:00:08Z", card="c4", of="review", **j1),
+            "",
+        ])
+        code, out, err = run("steps", data=data)
+        self.assertEqual((code, err), (0, ""))
+        got = [[x["step"], x.get("model"), x["time"]] for x in json.loads(out)]
+        self.assertEqual(got, [
+            ["judge", "j1", "2026-11-01T06:00:01Z"],
+            ["review", None, "2026-11-01T06:00:03Z"],
+            ["judge", "j2", "2026-11-01T06:00:02Z"],
+            ["judge", "j1", "2026-11-01T06:00:04Z"],
+            ["review", None, "2026-11-01T06:00:05Z"],
+            ["judge", "j1", "2026-11-01T06:00:06Z"],
+            ["review", "r", "2026-11-01T06:00:07Z"],
+            ["judge", "j1", "2026-11-01T06:00:08Z"],
+        ])
+        records = os.path.join(CONVEYOR, "lib", "records.sh")
+        jq = subprocess.run(["bash", "-c", 'eval "$(sed -n "/^SPENTSTEPS=/,/]\'$/p" "$1")"; jq -cs "$SPENTSTEPS"', "_", records],
+                            input=data, capture_output=True, text=True, check=True)
+        self.assertEqual(jq.stdout, out, "SPENTSTEPS and views.py:steps() disagreed on unpaired judge lines")
+
     def test_day_is_the_local_day_of_now(self):
         """Bug caught: a step that ended before the local midnight (EST5: 04:30Z is 23:30 the day before) counts toward
         today, or one after it does not; a blocked line's spent is dated by its own time when it names one; a time

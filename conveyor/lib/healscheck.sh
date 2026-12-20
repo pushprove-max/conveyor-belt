@@ -318,7 +318,7 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # CLI's own output. A TERM (healscheckkill()) is passed to the CLI, and the files are still left. Exits with the CLI's
 # exit (124: its timeout).
 healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
-  local agent model effort d p='' term='' rc tools=Read,Grep,Glob pm=default sb=()
+  local agent model effort d p='' term='' rc tools=Read,Grep,Glob pm=default sb=() restrict=()
   exec > "$3.out" 2> "$3.err" < /dev/null
   [ -z "${HCLOCK:-}" ] || exec {HCLOCK}>&-
   [ -z "${HFLOCK:-}" ] || exec {HFLOCK}>&-
@@ -326,7 +326,7 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
   jqget "$1" agent agent model model effort effort || exit 1
   if [ "${6:-}" != write ]; then
     codexsb read-only sandbox
-    sb=("${CODEX_SB[@]}")
+    sb=("${CODEX_SB[@]}") restrict=("${CLAUDE_RESTRICT[@]}")
   else
     tools=Read,Grep,Glob,Edit pm=acceptEdits
     codexsb workspace-write
@@ -338,7 +338,7 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
     claude) d=$(acctenv "${HCACCT:-}") || { echo "$d" >&2; exit 1; }
       (cd "$2" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$4" claude -p --model "$model" --effort "$effort" \
         --permission-mode "$pm" --tools "$tools" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json \
-        "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${CLAUDE_RESTRICT[@]}") < "$3.ask" & p=$! ;;
+        "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${restrict[@]}") < "$3.ask" & p=$! ;;
     codex) model=$(codexmodel "$model") || { echo "$model" >&2; exit 1; }
       (cd "$2" && codexargs && exec timeout --kill-after=30 "$4" codex exec --json --skip-git-repo-check "${sb[@]}" "${CODEX_PX[@]}" \
         -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$3.ans" -) < "$3.ask" & p=$! ;;

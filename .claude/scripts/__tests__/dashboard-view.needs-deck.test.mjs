@@ -396,3 +396,33 @@ test('Needs You keeps untriaged cards, separates push failures and refreshes the
   assert.equal(pilot.textContent, 'Autopilot ON · 5 auto-handled · Rules');
   assert.ok(pilot.classList.contains('active'));
 });
+
+test('Row Shut card sends --done only for an already-on-main split part', async () => {
+  // Bug it catches (#3790): row 'Shut card' dropped '--done' on already-on-main split parts.
+  const d = full(), data = d.panels.needs.data;
+  const repo = 'sample';
+  data.cards.waiting = [];
+  data.decisions = [];
+  data.cards.asks = [];
+  data.cards.blocked = [
+    {
+      repo, issue: 0, card: 'c2-part-0', title: 'Split part on main', onMain: true, part: { n: 1, of: 2 },
+      triage: { safe: true, diag: 'Already on main.', recommended: { action: 'shut', args: ['c2-part-0', '--done'], label: 'Shut' } },
+    },
+    {
+      repo, issue: 0, card: 'c2-plain-0', title: 'Plain card on main', onMain: true,
+      triage: { safe: false, diag: 'Already on main.', recommended: { action: 'shut', args: ['c2-plain-0'], label: 'Shut' } },
+    },
+  ];
+  const w = live({ open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const rows = () => deck.querySelectorAll('[data-group="blocked"] .rows > li');
+  assert.equal(rows().length, 2);
+  rows()[0].querySelector('.rec-btn').click();
+  await settle();
+  rows()[1].querySelector('.rec-btn').click();
+  await settle();
+  assert.deepEqual(w.posts, [
+    { url: 'control', body: { repo, action: 'shut', args: ['c2-part-0', '--done'] } },
+    { url: 'control', body: { repo, action: 'shut', args: ['c2-plain-0'] } },
+  ]);
+});

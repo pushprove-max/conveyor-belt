@@ -36,6 +36,7 @@
     Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
     Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
     Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
+    Object.freeze({ id: 'Copy', label: 'Copy', bytes: null }),
     Object.freeze({ id: 'Paste', label: 'Paste', bytes: null }),
   ]);
   const TOUCH_KEY_MAP = Object.freeze(
@@ -113,6 +114,11 @@
     return Number(width) <= PHONE_MAX_WIDTH;
   }
 
+  function isHiddenViewport(width, height) {
+    return (typeof width === 'number' && width <= 0)
+      || (typeof height === 'number' && height <= 0);
+  }
+
   function termFontSizeForWidth(width) {
     return isPhoneViewport(width) ? MOBILE_FONT_SIZE : DESKTOP_FONT_SIZE;
   }
@@ -176,6 +182,7 @@
       bannerDiscText: byId('banner-disc-text'),
       btnReconnect: byId('btn-reconnect'),
       btnUnlockReconnect: byId('btn-unlock-reconnect'),
+      btnBannerNew: byId('btn-banner-new'),
       btnBannerEnd: byId('btn-banner-end'),
       btnBannerClose: byId('btn-banner-close'),
       historyOv: byId('history-ov'),
@@ -349,6 +356,9 @@
       const canRetry = info.kind === 'disconnected' || info.kind === 'error';
       ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
       ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
+      const canFresh = info.kind === 'exited' && ctx.actions.canStartFreshForeman(session);
+      ctx.els.btnBannerNew.hidden = !canFresh;
+      ctx.els.btnBannerNew.disabled = !canFresh || ctx.actions.isStartingFresh(session);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
       ctx.els.btnBannerEnd.disabled = ctx.ui.killingIds.has(entry.id);
       ctx.els.btnBannerClose.hidden = info.kind !== 'ended';
@@ -516,6 +526,36 @@
     entry.adapter.paste(info.text);
   }
 
+  async function writeClipboardText(text) {
+    const clip = window.navigator && window.navigator.clipboard;
+    if (!clip || typeof clip.writeText !== 'function') return false;
+    try {
+      await clip.writeText(text);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  async function handleTouchCopy(ctx) {
+    const { state, actions } = ctx;
+    const entry = activeEntryOf(state);
+    if (isInputBlocked(ctx) || !isEntryConnected(entry) || !entry.adapter) return;
+    const targetId = entry.id;
+    const text = entry.adapter.getSelection();
+    if (!text) {
+      actions.showNotice('No text selected. Press and hold on the terminal to select text.');
+      return;
+    }
+    const copied = await writeClipboardText(text);
+    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
+    if (!copied) {
+      actions.showNotice('Clipboard write is unavailable. Allow clipboard access and try again.', null, true);
+      return;
+    }
+    actions.showNotice('Copied selected text.');
+  }
+
   async function handleTouchPaste(ctx) {
     const { state, actions } = ctx;
     const entry = activeEntryOf(state);
@@ -555,6 +595,10 @@
       return;
     }
     setCtrlArmed(ctx, false);
+    if (id === 'Copy') {
+      handleTouchCopy(ctx);
+      return;
+    }
     if (id === 'Paste') {
       handleTouchPaste(ctx);
       return;
@@ -633,12 +677,15 @@
       ui.endSessionId = null;
       actions.setModalState(els.modalEnd, false);
     }
-    if (notFound && targetEntry && !targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
-      targetEntry.status = 'ended';
-    }
     if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
-    if (notFound) actions.renderChrome();
-    else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) actions.removeSession(sid);
+    if (notFound && targetEntry && state.activeId === sid) {
+      if (!targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
+        targetEntry.status = 'ended';
+      }
+      actions.renderChrome();
+    } else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) {
+      actions.removeSession(sid);
+    }
   }
 
   async function handleEndConfirm(ctx) {
@@ -727,132 +774,11 @@
     const session = activeSessionOf(state);
     const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
     if (!cmd) return;
-    const clip = window.navigator && window.navigator.clipboard;
-    if (!clip || typeof clip.writeText !== 'function') {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
-      return;
-    }
-    try {
-      await clip.writeText(cmd);
-    } catch {
+    if (!(await writeClipboardText(cmd))) {
       actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
     actions.showNotice('Copied attach command. Run it in a native terminal to share this session.');
-  }
-
-  async function loadExitOutput(ctx, entry) {
-    if (!entry || entry.disposed || entry.exitOutputLoaded || !entry.adapter) return;
-    entry.exitOutputLoaded = true;
-    let data;
-    try {
-      data = await ctx.actions.fetchJson(
-        `/api/terms/${encodeURIComponent(entry.id)}/history?lines=${HISTORY_DEFAULT_LINES}`,
-      );
-    } catch (err) {
-      if (entry.disposed) return;
-      entry.exitOutputLoaded = false;
-      ctx.actions.showNotice(err && err.message ? err.message : 'Could not load exited session output.');
-      return;
-    }
-    if (entry.disposed || ctx.state.tabs.get(entry.id) !== entry || !entry.adapter) return;
-    const lines = Array.isArray(data && data.lines) ? data.lines : [];
-    if (lines.length === 0) return;
-    // Reset screen and scrollback (RIS) before replaying capture-pane output so live lines do not duplicate.
-    const prefix = entry.hasOutput ? '\x1bc' : '';
-    const bytes = new window.TextEncoder().encode(prefix + lines.join('\r\n'));
-    entry.hasOutput = true;
-    entry.adapter.write(bytes);
-  }
-
-  function parseWsControlMessage(rawText) {
-    let msg;
-    try {
-      msg = JSON.parse(rawText);
-    } catch {
-      return null;
-    }
-    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.type !== 'exited') return null;
-    if (!Object.keys(msg).every((k) => k === 'type' || k === 'exitStatus')) return null;
-    const rawStatus = msg.exitStatus;
-    if (rawStatus !== undefined && rawStatus !== null && !Number.isInteger(rawStatus)) return null;
-    return { type: 'exited', exitStatus: Number.isInteger(rawStatus) ? rawStatus : null };
-  }
-
-  function handleWsMessage(ctx, entry, ev) {
-    if (typeof ev.data === 'string') {
-      const msg = parseWsControlMessage(ev.data);
-      if (!msg) return;
-      entry.exitStatus = msg.exitStatus;
-      const session = ctx.state.sessions.find((s) => s.id === entry.id);
-      if (session) {
-        session.dead = true;
-        session.exitStatus = msg.exitStatus;
-      }
-      openExitedSession(ctx, entry);
-      return;
-    }
-    if (!entry.adapter || !ev.data) return;
-    const bytes = window.ArrayBuffer.isView(ev.data)
-      ? new window.Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
-      : (Object.prototype.toString.call(ev.data) === '[object ArrayBuffer]'
-        ? new window.Uint8Array(ev.data)
-        : null);
-    if (!bytes || bytes.byteLength === 0) return;
-    const len = bytes.byteLength;
-    entry.hasOutput = true;
-    entry.adapter.write(bytes, () => ctx.actions.sendWsJson(entry, { type: 'ack', bytes: len }));
-  }
-
-  async function openExitedSession(ctx, entry) {
-    if (entry.ws) {
-      const ws = entry.ws;
-      entry.ws = null;
-      try { ws.close(); } catch { /* closing */ }
-    }
-    entry.status = 'exited';
-    const bannerWasHidden = ctx.els.bannerDisc.hidden;
-    ctx.actions.renderChrome();
-    if (bannerWasHidden === ctx.els.bannerDisc.hidden) {
-      ctx.actions.fitAndResize(entry);
-    }
-    await loadExitOutput(ctx, entry);
-  }
-
-  async function reconcileClosedSession(ctx, entry) {
-    const { state, actions } = ctx;
-    if (!state.unlocked || entry.disposed || state.tabs.get(entry.id) !== entry) return;
-    let data;
-    try {
-      data = await actions.fetchJson('/api/terms');
-    } catch {
-      actions.scheduleReconnect(entry);
-      return;
-    }
-    if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
-    if (data && data.unlocked === false) {
-      actions.applyCapability(data, { keepId: entry.id });
-      actions.renderChrome();
-      return;
-    }
-    if (!data || !Array.isArray(data.sessions)) {
-      entry.status = 'disconnected';
-      actions.renderChrome();
-      return;
-    }
-    actions.applyCapability(data, { keepId: entry.id });
-    if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
-    const session = state.sessions.find((s) => s.id === entry.id);
-    if (!session) {
-      entry.status = 'ended';
-      actions.renderChrome();
-      return;
-    }
-    if (session.dead) {
-      await openExitedSession(ctx, entry);
-      return;
-    }
-    actions.scheduleReconnect(entry);
   }
 
   async function handleBannerEnd(ctx) {
@@ -904,6 +830,7 @@
       if (entry) actions.retryEntry(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
+    els.btnBannerNew.addEventListener('click', () => actions.startFreshForeman(activeSessionOf(state)));
     els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
     els.btnBannerClose.addEventListener('click', () => {
       const entry = activeEntryOf(state);
@@ -945,9 +872,9 @@
       resetCtrl: () => setCtrlArmed(ctx, false),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
-      handleWsMessage: (entry, ev) => handleWsMessage(ctx, entry, ev),
-      openExitedSession: (entry) => openExitedSession(ctx, entry),
-      reconcileClosedSession: (entry) => reconcileClosedSession(ctx, entry),
+      handleWsMessage: (entry, ev) => window.DASH_TERM_WS.handleWsMessage(ctx, entry, ev),
+      openExitedSession: (entry) => window.DASH_TERM_WS.openExitedSession(ctx, entry),
+      reconcileClosedSession: (entry) => window.DASH_TERM_WS.reconcileClosedSession(ctx, entry),
     };
   }
 
@@ -973,6 +900,7 @@
     isSplitViewport,
     isRailSheetViewport,
     isPhoneViewport,
+    isHiddenViewport,
     termFontSizeForWidth,
     buildTermTheme,
     readTermTheme,
@@ -985,7 +913,7 @@
     exitedBannerText,
     bannerKindForStatus,
     endHeading,
-    parseWsControlMessage,
+    parseWsControlMessage: (rawText) => window.DASH_TERM_WS.parseWsControlMessage(rawText),
     createTermUi,
   });
 })();

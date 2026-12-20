@@ -11,6 +11,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
 # Bug (issue 3122): a look of the loop that held the restart of release-prep 1.1.0 for fix #20's commit, which the
 # remote did not have yet, wrote no hold and printed nothing, so nobody could tell why the run did not start or that it
@@ -152,6 +153,61 @@ t_relprepnotrun() {
   loop release-run prep 9.9.9 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
     && jq -e '.step == "release-prep" and .state == "failed" and .suiteResult == "failed"' "$run" > /dev/null \
     || fail "release prep with skip.test not run and its only failed case flaky did not fail: $(cat "$run" "$T/$CASE/out" "${run%/*}/run.log" 2>/dev/null)"
+}
+
+# Issue 3784 (D1). Bug it catches: relsuite() had no rc = 124 guard, so when test.full timed out partway through and
+# testfails() emitted timeout.file/stopped without notRun, fulljudge() reran the killed file; if it passed alone,
+# relsuite() promoted the timed-out suite to green, posted success, and let releasego() run release <v>.
+t_relpreptimeout() {
+  local lock=$T/$CASE/cards/release/lock wh=$T/$CASE/cards/suite-runs.jsonl
+  runsetup '
+    log=$CONVEYOR_TEST_LOG/run.log
+    if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then echo rerun >> "$STUB/reruns"; echo "== slow.test" | tee -a "$log"; echo "ok slow"; echo "-- ok slow.test" >> "$log"; exit 0; fi
+    printf "%s\n" "TESTRUN files=2" "== slow.test" | tee -a "$log"
+    exit 124'
+  # The real command runs release-prep then release only if release-prep passed, holding the release lock to its end.
+  loop release-run 1.1.0 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "release-run 1.1.0 did not start or finish (exit $?): $(cat "$T/$CASE/out" "${RUN%/*}/run.log" 2>/dev/null)"
+  jq -e '.step == "release-prep" and .state == "failed" and .suiteResult == "failed" and (.alone | length > 0 and all(.[]; .verdict == "cut" and .runs == []))' "$RUN" > /dev/null \
+    || fail "timed-out release-prep did not fail with cut verdicts and no reruns: $(cat "$RUN" "${RUN%/*}/run.log" 2>/dev/null)"
+  [ ! -e "$STUB/reruns" ] \
+    || fail "timed-out release-prep reran the killed file instead of cutting: $(cat "$STUB/reruns" "${RUN%/*}/run.log" 2>/dev/null)"
+  grep -q 'state=failure' "$STUB/gh-calls" && ! grep -q 'state=success' "$STUB/gh-calls" \
+    || fail "timed-out release-prep did not post failure status (or posted success): $(cat "$STUB/gh-calls" 2>/dev/null)"
+  ! grep -q '^release ' "$STUB/gh-calls" && [ "$(git -C "$T/$CASE/origin" tag -l)" = v1.0.0 ] \
+    || fail "timed-out release-prep triggered release 1.1.0: $(cat "$STUB/gh-calls" 2>/dev/null) $(git -C "$T/$CASE/origin" tag -l)"
+  jq -se 'any(.[]; .kind == "release" and .version == "1.1.0" and .state == "stopped")' "$wh" > /dev/null \
+    || fail "timed-out release-prep did not record a stopped line in suite-runs.jsonl: $(cat "$wh" 2>/dev/null)"
+}
+
+# Issue 3784 (D1). Bug it catches: relsuite() promoted an incomplete suite run (files.done < files.of) to green when
+# exit 1's failed case passed rerun alone, and allowed an exit 0 run with files.done < files.of to pass.
+t_relprepincomplete() {
+  local lock=$T/$CASE/cards/release/lock
+  runsetup '
+    log=$CONVEYOR_TEST_LOG/run.log
+    if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then echo "== flaky.test" | tee -a "$log"; echo "ok flips"; echo "-- ok flaky.test" >> "$log"; exit 0; fi
+    printf "%s\n" "TESTRUN files=2" "== flaky.test" "FAIL [flips]: at random" "-- FAIL flaky.test" | tee -a "$log"
+    exit 1'
+  # Real release-run: verifies failure status, run record, and that release 1.1.0 is not triggered.
+  loop release-run 1.1.0 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "release-run 1.1.0 (exit 1 incomplete) did not finish: $(cat "$T/$CASE/out" "${RUN%/*}/run.log" 2>/dev/null)"
+  jq -e '.step == "release-prep" and .state == "failed" and .suiteResult == "failed"' "$RUN" > /dev/null \
+    && grep -q 'the suite was not promoted to green: files ended: 1 of 2' "${RUN%/*}/run.log" \
+    && grep -q 'state=failure' "$STUB/gh-calls" && ! grep -q 'state=success' "$STUB/gh-calls" \
+    && ! grep -q '^release ' "$STUB/gh-calls" \
+    || fail "incomplete exit-1 suite with flaky failure was promoted or triggered release: $(cat "$RUN" "${RUN%/*}/run.log" "$STUB/gh-calls" 2>/dev/null)"
+  # Exit 0 with only 1 of 2 files ended must also fail and post failure.
+  rm -f "$STUB/gh-calls" "$STUB/statuses"
+  printf '%s\n' 'git rev-parse HEAD > "$STUB/full-at"' 'log=$CONVEYOR_TEST_LOG/run.log' \
+    'printf "%s\n" "TESTRUN files=2" "== a.test" "-- ok a.test" | tee -a "$log"' 'exit 0' > "$STUB/full-cmd"
+  loop release-run 1.1.0 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "release-run 1.1.0 (exit 0 incomplete) did not finish: $(cat "$T/$CASE/out" "${RUN%/*}/run.log" 2>/dev/null)"
+  jq -e '.step == "release-prep" and .state == "failed" and .suiteResult == "failed"' "$RUN" > /dev/null \
+    && grep -q 'the suite exited 0 after only 1 of 2 files; it is not a pass' "${RUN%/*}/run.log" \
+    && grep -q 'state=failure' "$STUB/gh-calls" && ! grep -q 'state=success' "$STUB/gh-calls" \
+    && ! grep -q '^release ' "$STUB/gh-calls" \
+    || fail "incomplete exit-0 suite passed or triggered release: $(cat "$RUN" "${RUN%/*}/run.log" "$STUB/gh-calls" 2>/dev/null)"
 }
 
 # Issue 3685. Bug it catches: under rules.pushbatch: true with pushbatchwhen unmet, pushturn() held landed fix commits

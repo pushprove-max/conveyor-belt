@@ -3,22 +3,15 @@
 # dashboard_server_term_ws.py, not a module of its own: typed Foreman launcher (POST /api/terms {kind: 'foreman',
 # repo, cli}), verified local checkout resolution (directory ownership, main git checkout, exact host/owner/name
 # git remote identity, and foreman.groups primary project), external-terminal detection, and GET /api/terms foreman
-# status reporting.
-import ipaddress
+# status reporting. Local checkout resolution delegates to conveyor/pylib/local_checkout.py.
 import json
 import os
-import re
 import shlex
 import stat
 import subprocess
 import sys
-import urllib.parse
 
 TERM_FOREMAN_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
-TERM_GIT_SEG_RE = re.compile(r'^[a-z0-9._-]+$')
-TERM_GIT_HOST_RE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
-TERM_GIT_SCHEMES = {'https': 443, 'http': 80, 'ssh': 22, 'git': 9418, 'git+ssh': 22}
-TERM_SCP_RE = re.compile(r'^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(.+)$')
 TERM_FOREMAN_TIMEOUT = 10
 _TERM_FOREMAN_RUNNING_CODE = (
     'import sys; '
@@ -31,67 +24,12 @@ _TERM_FOREMAN_RUNNING_CODE = (
 )
 
 
-def _term_norm_git_host(raw_host, port=None, default_port=None):
-    if not isinstance(raw_host, str) or not raw_host:
-        return None
-    low = raw_host.strip('[]').lower()
-    try:
-        ip = ipaddress.ip_address(low)
-        host = f'[{ip.compressed}]' if ip.version == 6 else ip.compressed
-    except ValueError:
-        if not TERM_GIT_HOST_RE.fullmatch(low):
-            return None
-        host = low
-    if port is None or port == default_port:
-        return host
-    return f'{host}:{port}'
-
-
-def _term_parse_git_path(raw_path):
-    path = raw_path.strip('/')
-    if not path or '\\' in path or '?' in path or '#' in path:
-        return None
-    path = path.removesuffix('.git')
-    parts = [p.lower() for p in path.split('/')]
-    if len(parts) < 2:
-        return None
-    if any(not p or p in ('.', '..') or not TERM_GIT_SEG_RE.fullmatch(p) for p in parts):
-        return None
-    return '/'.join(parts[:-1]), parts[-1]
-
-
-def term_parse_git_remote(url):
-    """Strict allowlist parser for a git remote URL into canonical (host[:port], owner_path, name) in lowercase,
-    or None for local paths, file:// URLs, or malformed remotes. Never drops host or owner identity."""
-    if not isinstance(url, str):
-        return None
-    raw = url.strip()
-    if not raw or any(ord(c) <= 32 or ord(c) >= 127 for c in raw):
-        return None
-    if raw.startswith(('/', '.', '~')):
-        return None
-    if '://' in raw:
-        parsed = urllib.parse.urlsplit(raw)
-        scheme = parsed.scheme.lower()
-        if scheme not in TERM_GIT_SCHEMES or parsed.query or parsed.fragment or '\\' in raw:
-            return None
-        try:
-            port = parsed.port
-        except ValueError:
-            return None
-        host = _term_norm_git_host(parsed.hostname, port=port, default_port=TERM_GIT_SCHEMES[scheme])
-        path_pair = _term_parse_git_path(parsed.path)
-        if host is None or path_pair is None:
-            return None
-        return host, path_pair[0], path_pair[1]
-    match = TERM_SCP_RE.fullmatch(raw)
-    if not match:
-        return None
-    host = _term_norm_git_host(match.group(1), port=None, default_port=22)
-    path_pair = _term_parse_git_path(match.group(2))
-    if host is None or path_pair is None:
-        return None
-    return host, path_pair[0], path_pair[1]
+def _term_local_checkout_mod():
+    conveyor_dir = os.path.join(globals()['PLUGIN_ROOT'], 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+    from pylib import local_checkout
+    return local_checkout
 
 
 def _term_read_json_nofollow(path):
@@ -182,11 +120,30 @@ def _term_host_meta():
         'target': host_data['target'],
         'records': records,
         'recordsMap': dict(records),
+        'recordsFull': raw_recs if isinstance(raw_recs, list) else None,
+        'raw': raw,
         'groups': groups,
         'stateDir': state_dir,
         'stateOwner': _term_state_owner(raw),
         'ledgers': ledgers,
     }
+
+
+def _term_host_records(meta, override=None):
+    raw_recs = meta.get('recordsFull')
+    if isinstance(raw_recs, list) and raw_recs:
+        recs = [dict(r) for r in raw_recs if isinstance(r, dict)]
+    else:
+        recs = [{'repo': r, 'main': m} for r, m in meta['records']]
+    if override is not None:
+        repo, main = override
+        for rec in recs:
+            if rec.get('repo') == repo:
+                rec['main'] = main
+                break
+        else:
+            recs.append({'repo': repo, 'main': main})
+    return recs
 
 
 def _term_state_owner(raw):
@@ -227,65 +184,8 @@ def _term_foreman_dir_for(checkout, meta):
     return os.path.join(checkout, 'conveyor', 'state', 'foreman')
 
 
-def _term_dir_owned_by_me(path):
-    """Return realpath iff path is an existing, non-symlink directory owned by this uid, a main git checkout, and
-    holds .conveyor/project.json; else None."""
-    g = globals()
-    if not (isinstance(path, str) and os.path.isabs(path) and not g['CONTROL_CHAR'].search(path)):
-        return None
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return None
-    me = os.getuid()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != me:
-        return None
-    real = os.path.realpath(path)
-    try:
-        rst = os.lstat(real)
-    except OSError:
-        return None
-    if not stat.S_ISDIR(rst.st_mode) or rst.st_uid != me:
-        return None
-    pack = os.path.join(real, '.conveyor', 'project.json')
-    if not os.path.isfile(pack):
-        return None
-    try:
-        run = g['run_script'](
-            ['git', '-C', real, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-            TERM_FOREMAN_TIMEOUT,
-            stdin='',
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    common_dir = run.stdout.strip()
-    if run.returncode != 0 or not common_dir:
-        return None
-    if os.path.realpath(common_dir) != os.path.realpath(os.path.join(real, '.git')):
-        return None
-    return real
-
-
-def _term_checkout_remote(path):
-    """Parse canonical (host[:port], owner_path, name) of the remote named by .conveyor/project.json (.remote)."""
-    g = globals()
-    pack = _term_read_json_nofollow(os.path.join(path, '.conveyor', 'project.json'))
-    if not isinstance(pack, dict):
-        return None
-    remote = pack.get('remote')
-    if not (isinstance(remote, str) and remote and not remote.startswith('-') and not g['CONTROL_CHAR'].search(remote)):
-        remote = 'origin'
-    try:
-        run = g['run_script'](['git', '-C', path, 'remote', 'get-url', '--', remote], TERM_FOREMAN_TIMEOUT, stdin='')
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if run.returncode != 0:
-        return None
-    return term_parse_git_remote(run.stdout.strip())
-
-
 def _term_expected_remote(primary_main, target):
-    """Read the build host checkout's remote URL over SSH and parse its exact (host[:port], owner_path, name)."""
+    """Read the build host checkout's remote URL via run_script SSH and parse with local_checkout.parse_git_remote."""
     g = globals()
     cmd = (
         f'cd {shlex.quote(primary_main)} || exit 1; '
@@ -302,68 +202,14 @@ def _term_expected_remote(primary_main, target):
         return None
     if run.returncode != 0:
         return None
-    return term_parse_git_remote(run.stdout.strip())
-
-
-def _term_registry_candidates():
-    """Local checkout roots from registered Foremen (live non-empty session first), matching dashboard.sh."""
-    g = globals()
-    base = os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')
-    reg = os.path.join(base, 'conveyor', 'foremen')
-    active, other = [], []
-    for line in _term_read_text_nofollow(reg, limit=65536).splitlines():
-        fd = line.strip()
-        if not fd or not os.path.isabs(fd) or not os.path.isdir(fd):
-            continue
-        sess = os.path.join(fd, 'session')
-        if os.path.isfile(sess) and os.path.getsize(sess) > 0:
-            active.append(fd)
-        else:
-            other.append(fd)
-    out = []
-    for fd in (*active, *other):
-        try:
-            run = g['run_script'](
-                ['git', '-C', fd, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                TERM_FOREMAN_TIMEOUT,
-                stdin='',
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        common_dir = run.stdout.strip()
-        if run.returncode == 0 and common_dir.endswith('/.git'):
-            out.append(common_dir[:-5])
-    return out
-
-
-def _term_remote_candidates(primary_main, ledger):
-    g = globals()
-    cands = _term_registry_candidates()
-    if ledger:
-        cands.append(os.path.dirname(ledger))
-    parent = os.path.dirname(g['board_main']())
-    try:
-        for name in sorted(os.listdir(parent)):
-            path = os.path.join(parent, name)
-            if os.path.isdir(path):
-                cands.append(path)
-    except OSError:
-        pass
-    if isinstance(primary_main, str) and os.path.isabs(primary_main):
-        cands.append(primary_main)
-    seen, out = set(), []
-    for path in cands:
-        key = os.path.realpath(path) if os.path.exists(path) else path
-        if key not in seen:
-            seen.add(key)
-            out.append(path)
-    return out
+    return _term_local_checkout_mod().parse_git_remote(run.stdout.strip())
 
 
 def _term_resolve_foreman_checkout(repo):
-    """Resolve and verify the local main checkout for repo (or its group's first project)."""
+    """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py."""
     g = globals()
     refuse = g['_term_refuse']
+    lc = _term_local_checkout_mod()
     try:
         meta = _term_host_meta()
     except ValueError as e:
@@ -374,8 +220,10 @@ def _term_resolve_foreman_checkout(repo):
     primary = projects[0]
     primary_main = meta['recordsMap'][primary]
     is_group = len(projects) > 1
-    if not meta['target']:
-        real = _term_dir_owned_by_me(primary_main)
+    host_cfg = meta['raw']
+    recs = _term_host_records(meta)
+    if not lc.is_remote_host(host_cfg):
+        real = lc.local_checkout(primary, recs, host_cfg)
         if real is None:
             raise refuse(f'verified local checkout for {primary} is missing or not owned by this user',
                          409, 'invalid-repo')
@@ -386,30 +234,27 @@ def _term_resolve_foreman_checkout(repo):
             'cwd': real,
             'foremanDir': _term_foreman_dir_for(real, meta),
             'engine': meta['engine'],
-            'remote': _term_checkout_remote(real),
+            'remote': lc.checkout_remote(real),
         }
     expected = _term_expected_remote(primary_main, meta['target'])
     if expected is None:
         raise refuse(f'could not verify git remote identity for {primary}', 409, 'invalid-repo')
-    for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(primary)):
-        real = _term_dir_owned_by_me(cand)
-        if real is None:
-            continue
-        if _term_checkout_remote(real) == expected:
-            return {
-                'primaryRepo': primary,
-                'projects': projects,
-                'group': is_group,
-                'cwd': real,
-                'foremanDir': _term_foreman_dir_for(real, meta),
-                'engine': None,
-                'remote': expected,
-            }
-    raise refuse(
-        f'no verified local checkout for {primary} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
-        409,
-        'invalid-repo',
-    )
+    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=g['board_main'](), expected=expected)
+    if real is None:
+        raise refuse(
+            f'no verified local checkout for {primary} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
+            409,
+            'invalid-repo',
+        )
+    return {
+        'primaryRepo': primary,
+        'projects': projects,
+        'group': is_group,
+        'cwd': real,
+        'foremanDir': _term_foreman_dir_for(real, meta),
+        'engine': None,
+        'remote': expected,
+    }
 
 
 def _term_foreman_running(foreman_dir, sid):
@@ -448,25 +293,16 @@ def term_foreman_external(foreman_dir, managed_sessions, projects):
 
 
 def _term_local_foreman_dir(primary, primary_main, meta):
-    """Find this machine's Foreman folder for read-only GET /api/terms without SSH, mirroring dashboard.sh.
-    Requires _term_dir_owned_by_me(primary_main) directly; in SSH mode, requires an unambiguous full
-    (host, owner, name) remote identity across owned local candidates matching primary."""
-    real_primary = _term_dir_owned_by_me(primary_main)
-    if real_primary is not None:
-        return _term_foreman_dir_for(real_primary, meta)
-    if meta['target']:
-        matches = []
-        for cand in _term_remote_candidates(primary_main, meta['ledgers'].get(primary)):
-            real = _term_dir_owned_by_me(cand)
-            if real is None:
-                continue
-            remote = _term_checkout_remote(real)
-            if remote is not None and remote[2] == primary.lower():
-                matches.append((real, remote))
-        if matches and len({remote for _, remote in matches}) == 1:
-            return _term_foreman_dir_for(matches[0][0], meta)
-        if meta['stateDir'] and _term_state_owner_matches(primary_main, meta['stateOwner']):
-            return os.path.join(meta['stateDir'], 'foreman')
+    """Find this machine's Foreman folder for read-only GET /api/terms without SSH, via local_checkout.py."""
+    lc = _term_local_checkout_mod()
+    host_cfg = meta['raw']
+    recs = _term_host_records(meta, override=(primary, primary_main))
+    remote = lc.is_remote_host(host_cfg)
+    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=globals()['board_main']() if remote else None)
+    if real is not None:
+        return _term_foreman_dir_for(real, meta)
+    if remote and meta['stateDir'] and _term_state_owner_matches(primary_main, meta['stateOwner']):
+        return os.path.join(meta['stateDir'], 'foreman')
     return None
 
 
@@ -513,11 +349,24 @@ def _term_foreman_script(cwd):
     return None
 
 
-def term_create_foreman(repo, cli, owner, *, takeover=False):
+def term_foreman_body_ok(body):
+    """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional boolean takeover/new."""
+    keys = set(body)
+    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new'}):
+        return False
+    if 'takeover' in body and not isinstance(body['takeover'], bool):
+        return False
+    if 'new' in body and not isinstance(body['new'], bool):
+        return False
+    cli = body.get('cli')
+    return isinstance(cli, str) and cli in TERM_FOREMAN_CLIS
+
+
+def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
     """Validate cli and repo, resolve verified local checkout (or group's first project), enforce MAX_TERM_SESSIONS,
     detect external Foremen (refusing with 409 when external and takeover is False), and start the official
-    `foreman --cli <cli>` inside conveyor-term tmux. When takeover is True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the
-    official launcher transfers the active claim under claim.lock."""
+    `foreman --cli <cli>` (with `--new` when new is True) inside conveyor-term tmux. When takeover is True, sets
+    CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
     g = globals()
     refuse = g['_term_refuse']
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
@@ -531,10 +380,15 @@ def term_create_foreman(repo, cli, owner, *, takeover=False):
     env_args = [f"CONVEYOR_MAIN={info['cwd']}"]
     if takeover:
         env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
-    cmd = shlex.join(['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli])
+    argv = ['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli]
+    if new:
+        argv.append('--new')
+    cmd = shlex.join(argv)
     extra_fields = {'cli': cli, 'group': info['group'], 'projects': info['projects']}
     if takeover:
         extra_fields['takeover'] = True
+    if new:
+        extra_fields['new'] = True
 
     def before_create(existing):
         external = term_foreman_external(info['foremanDir'], existing, info['projects'])
