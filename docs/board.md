@@ -157,7 +157,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Copy** and **Paste**. On those screens, the terminal keeps
+  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
   **Keyboard** to open the on-screen keyboard and focus the terminal, and select it again to close the keyboard. Opening
   **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. On phones (700 pixels wide or

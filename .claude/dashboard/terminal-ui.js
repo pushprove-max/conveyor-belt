@@ -37,6 +37,7 @@
     Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
     Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
     Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
+    Object.freeze({ id: 'Enter', label: 'Enter', bytes: '\r' }),
     Object.freeze({ id: 'Copy', label: 'Copy', bytes: null }),
     Object.freeze({ id: 'Paste', label: 'Paste', bytes: null }),
   ]);

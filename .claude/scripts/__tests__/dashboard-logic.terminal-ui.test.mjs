@@ -149,6 +149,8 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   assert.equal(ui.touchBytesForKey('Down'), '\x1b[B');
   assert.equal(ui.touchBytesForKey('Left'), '\x1b[D');
   assert.equal(ui.touchBytesForKey('Right'), '\x1b[C');
+  // Bug it catches (#3837): Enter touch key must map to '\r'.
+  assert.equal(ui.touchBytesForKey('Enter'), '\r');
   assert.equal(ui.touchBytesForKey('Ctrl'), null);
   assert.equal(ui.touchBytesForKey('toString'), null);
   assert.equal(ui.ctrlByteForChar('c'), '\x03');
