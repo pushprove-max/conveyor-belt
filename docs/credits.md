@@ -10,7 +10,8 @@ them:
   rule ([Review and the judge](cards.md#review-and-the-judge)).
 - [three.js](https://threejs.org) by the three.js authors, MIT licence (`.claude/dashboard/vendor/three/LICENSE`): the
   Board's 3D belt view, a copy in `.claude/dashboard/vendor/three/`.
-- [xterm.js](https://xtermjs.org) (`@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-web-links`) by the xterm.js
+- [xterm.js](https://xtermjs.org) (`@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-web-links`,
+  `@xterm/addon-unicode11`) by the xterm.js
   authors, MIT licence (`.claude/dashboard/vendor/xterm/LICENSE`): the Board's terminal emulator, a copy in
   `.claude/dashboard/vendor/xterm/`.
 

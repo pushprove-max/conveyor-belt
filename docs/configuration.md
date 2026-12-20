@@ -1825,8 +1825,8 @@ host must run its own `conveyor-term` service.
 
 ### xterm.js isolation
 
-`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `@xterm/addon-web-links` 0.12.0 are vendored under
-`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page keeps `script-src 'self'` with no
+`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0, `@xterm/addon-web-links` 0.12.0 and `@xterm/addon-unicode11` 0.9.0 are
+vendored under `.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page keeps `script-src 'self'` with no
 `'wasm-unsafe-eval'`, allows `'unsafe-inline'` in `style-src` on `/terminal` only for xterm.js styles, and sends
 `frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it.
 

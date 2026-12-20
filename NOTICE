@@ -8,7 +8,7 @@ Copyright © 2010-2024 three.js authors, licensed under the MIT License
 (see .claude/dashboard/vendor/three/LICENSE).
 
 This product includes xterm.js 6.0.0 (@xterm/xterm 6.0.0, @xterm/addon-fit 0.11.0,
-@xterm/addon-web-links 0.12.0; https://xtermjs.org), in .claude/dashboard/vendor/xterm/,
+@xterm/addon-web-links 0.12.0, @xterm/addon-unicode11 0.9.0; https://xtermjs.org), in .claude/dashboard/vendor/xterm/,
 Copyright (c) 2017-2019, The xterm.js authors, licensed under the MIT License
 (see .claude/dashboard/vendor/xterm/LICENSE).
 

@@ -11,6 +11,7 @@ const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', i
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
+const UNICODE11_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-unicode11.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -56,6 +57,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   const terms = [];
   const fits = [];
   const webLinks = [];
+  const unicode11s = [];
 
   class FakeTerminal {
     constructor(opts) {
@@ -80,6 +82,11 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.selectedText = '';
       this.selections = [];
       this.customKeyHandler = null;
+      this.unicode = {
+        activeVersion: '6',
+        registered: null,
+        register(provider) { this.registered = provider; },
+      };
       this.buffer = { active: { viewportY: 0 } };
       this.listenerCounts = new Map();
       this._core = {
@@ -192,12 +199,22 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     dispose() { this.disposed = true; }
   }
 
+  class FakeUnicode11Addon {
+    constructor() { this.activated = false; this.disposed = false; unicode11s.push(this); }
+    activate(t) {
+      this.activated = Boolean(t);
+      t.unicode.register({ version: '11' });
+    }
+    dispose() { this.disposed = true; }
+  }
+
   const makeAdapter = (extra = {}) => window.CT_TERM.createTermAdapter({
     win: window,
     doc,
     Terminal: FakeTerminal,
     FitAddon: FakeFitAddon,
     WebLinksAddon: FakeWebLinksAddon,
+    Unicode11Addon: FakeUnicode11Addon,
     encode: (s) => new TextEncoder().encode(s),
     ...extra,
   });
@@ -215,7 +232,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   };
 
   return {
-    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks,
+    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s,
     focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
     setClipboard: (next) => { clipboardImpl = next; },
@@ -910,6 +927,7 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     window.eval(XTERM_JS);
     window.eval(FIT_JS);
     window.eval(WEBLINKS_JS);
+    window.eval(UNICODE11_JS);
     window.eval(SRC);
     let mountedTerm = null;
     class SpyTerminal extends window.Terminal {
@@ -933,12 +951,23 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     assert.deepEqual(plain(dims), { cols: 80, rows: 24 });
     assert.ok(window.document.querySelector('#host .xterm'), 'xterm root element must mount');
     assert.equal(mountedTerm.options.cursorBlink, true, 'real xterm.js must mount with cursorBlink enabled by default');
+    assert.equal(mountedTerm.options.allowProposedApi, true, 'Unicode11Addon requires allowProposedApi on xterm.js 6.0.0');
+    assert.equal(mountedTerm.unicode.activeVersion, '11', 'real xterm.js must activate Unicode 11');
 
     const enc = new TextEncoder();
     await new Promise((resolve) => {
       adapter.write(enc.encode(`${ESC}]2;xterm-title-ok\x07`), resolve);
     });
     assert.deepEqual(titles, ['xterm-title-ok']);
+
+    // Verify Unicode 11 width rules are active: U+1F973 (partying face, added in Unicode 11.0) takes 2 cells.
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}[H\u{1F973}Z`), resolve);
+    });
+    const emojiLine = mountedTerm.buffer.active.getLine(0);
+    assert.equal(emojiLine.getCell(0).getChars(), '\u{1F973}');
+    assert.equal(emojiLine.getCell(0).getWidth(), 2, 'Unicode 11 emoji must occupy 2 cells');
+    assert.equal(emojiLine.getCell(2).getChars(), 'Z', 'text after Unicode 11 emoji must start at column 2');
 
     // DECRQM and OSC 11 queries run inside xterm's async setTimeout write buffer, so inWrite is false
     // when xterm emits the replies; they must still route to onTermReply and never onUserInput.
@@ -1195,5 +1224,46 @@ test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux scree
     assert.equal(adapter.blur(), false);
   } finally {
     window.close();
+  }
+});
+
+// Bug it catches (#3843): CT_TERM fails to load Unicode11Addon, omits allowProposedApi required by xterm.js 6.0.0,
+// leaves unicode.activeVersion on '6', crashes when the addon global is absent, or leaks the addon on error/dispose.
+test('Unicode11Addon loads once, activates version 11, skips safely when absent, and disposes cleanly', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    assert.equal(env.unicode11s.length, 1);
+    assert.equal(env.unicode11s[0].activated, true);
+    assert.equal(env.terms[0].opts.allowProposedApi, true);
+    assert.equal(env.terms[0].unicode.registered.version, '11');
+    assert.equal(env.terms[0].unicode.activeVersion, '11');
+    assert.equal(env.unicode11s[0].disposed, false);
+    adapter.dispose();
+    assert.equal(env.unicode11s[0].disposed, true);
+    adapter.dispose();
+    assert.equal(env.unicode11s.length, 1);
+
+    // Absent addon global (for example a unit test stub): skips cleanly and leaves allowProposedApi unset.
+    const noAddon = env.makeAdapter({ Unicode11Addon: null });
+    await noAddon.mount(env.host);
+    assert.equal(env.unicode11s.length, 1);
+    assert.equal(Object.hasOwn(env.terms[1].opts, 'allowProposedApi'), false);
+    assert.equal(env.terms[1].unicode.activeVersion, '6');
+    noAddon.dispose();
+
+    // Error during a later addon load still disposes the already-loaded Unicode11Addon.
+    class FailingFitAddon {
+      activate() { throw new Error('fit failed'); }
+      dispose() {}
+    }
+    const failing = env.makeAdapter({ FitAddon: FailingFitAddon });
+    await assert.rejects(() => failing.mount(env.host), /fit failed/);
+    assert.equal(env.unicode11s.length, 2);
+    assert.equal(env.unicode11s[1].disposed, true);
+    assert.equal(env.terms[2].disposed, true);
+  } finally {
+    env.cleanup();
   }
 });

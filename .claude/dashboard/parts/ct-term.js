@@ -105,7 +105,10 @@
     const WebLinksAddon = deps && deps.WebLinksAddon !== undefined
       ? deps.WebLinksAddon
       : (win && win.WebLinksAddon && win.WebLinksAddon.WebLinksAddon) || null;
-    return { Terminal, FitAddon, WebLinksAddon };
+    const Unicode11Addon = deps && deps.Unicode11Addon !== undefined
+      ? deps.Unicode11Addon
+      : (win && win.Unicode11Addon && win.Unicode11Addon.Unicode11Addon) || null;
+    return { Terminal, FitAddon, WebLinksAddon, Unicode11Addon };
   }
 
   function notifySet(listeners, payload) {
@@ -604,7 +607,7 @@
     trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon) {
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
@@ -614,12 +617,14 @@
     for (const sub of state.disposables.splice(0)) {
       if (sub && typeof sub.dispose === 'function') sub.dispose();
     }
+    if (unicode11Addon && typeof unicode11Addon.dispose === 'function') unicode11Addon.dispose();
     if (webLinksAddon && typeof webLinksAddon.dispose === 'function') webLinksAddon.dispose();
     if (fitAddon && typeof fitAddon.dispose === 'function') fitAddon.dispose();
     if (term && typeof term.dispose === 'function') term.dispose();
     state.term = null;
     state.fitAddon = null;
     state.webLinksAddon = null;
+    state.unicode11Addon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
@@ -644,14 +649,21 @@
     const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
     const termOpts = buildTermOptions(state, dims, opts);
+    if (runtime.Unicode11Addon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
     let fitAddon = null;
     let webLinksAddon = null;
+    let unicode11Addon = null;
     try {
       term.open(el);
       wireTerminal(state, term);
       installLinkDragGuard(state, term, el);
       installTouchSelection(state, term, el);
+      if (runtime.Unicode11Addon) {
+        unicode11Addon = new runtime.Unicode11Addon();
+        loadAddon(term, unicode11Addon);
+        term.unicode.activeVersion = '11';
+      }
       if (runtime.WebLinksAddon) {
         webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
         loadAddon(term, webLinksAddon);
@@ -664,6 +676,7 @@
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       state.fitAddon = fitAddon;
       state.webLinksAddon = webLinksAddon;
+      state.unicode11Addon = unicode11Addon;
       state.container = el;
       state.cols = dims.cols;
       state.rows = dims.rows;
@@ -671,7 +684,7 @@
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, fitAddon, webLinksAddon);
+      cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon);
       throw err;
     }
   }
@@ -838,7 +851,7 @@
     state.replyListeners.clear();
     state.titleListeners.clear();
     resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon);
   }
 
   function addListener(state, set, cb) {
@@ -855,7 +868,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
