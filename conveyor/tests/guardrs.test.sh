@@ -55,9 +55,52 @@ guardrs_run() {
     || fail "conveyor/guard-rs cargo test failed"
 }
 
+# Runs guardrs_run with HOST_CARGO_HOME/HOST_RUSTUP_HOME (captured by lib.sh before HOME moves) when sourced.
+guardrs_call() {
+  (
+    [ -n "${CARGO_HOME:-}" ] || [ -z "${HOST_CARGO_HOME:-}" ] || export CARGO_HOME=$HOST_CARGO_HOME
+    [ -n "${RUSTUP_HOME:-}" ] || [ -z "${HOST_RUSTUP_HOME:-}" ] || export RUSTUP_HOME=$HOST_RUSTUP_HOME
+    guardrs_run
+  )
+}
+
 # Catches any regression in conveyor/guard-rs unit or parity tests across dispatch, run, and eval.
 t_guardrs() {
-  guardrs_run
+  guardrs_call
+}
+
+# Bug: catches conveyor.test.sh --per-file-report (used by test.full) losing ~/.cargo and ~/.rustup when it sources
+# guardrs.test.sh without executing its top-level guardrs_cenv(), or leaking HOST_CARGO_HOME/HOST_RUSTUP_HOME.
+t_guardrssourced() {
+  local d=$T/$CASE out
+  mkdir -p "$d/real/.cargo" "$d/real/.rustup" "$d/empty" "$d/cfg" "$d/tmp" "$d/custom-c" "$d/custom-r" || fail "setup"
+  # 1. lib.sh captures existing ~/.cargo and ~/.rustup before moving HOME, without exporting CARGO_HOME/RUSTUP_HOME.
+  out=$(env -u CARGO_HOME -u RUSTUP_HOME HOME="$d/real" XDG_CONFIG_HOME="$d/cfg" TMPDIR="$d/tmp" \
+    bash -c '. "$1/tests/lib.sh" && printf "%s|%s|%s|%s|%s\n" "$HOME" "${HOST_CARGO_HOME:-}" "${HOST_RUSTUP_HOME:-}" "${CARGO_HOME:-<unset>}" "${RUSTUP_HOME:-<unset>}"' _ "$SRC" 2>&1) \
+    || fail "lib.sh failed with ~/.cargo present: $out"
+  [[ $out != "$d/real|"* && $out == *"|$d/real/.cargo|$d/real/.rustup|<unset>|<unset>" ]] \
+    || fail "lib.sh did not capture HOST_CARGO_HOME/HOST_RUSTUP_HOME unexported before moving HOME: $out"
+  # 2. Missing ~/.cargo and ~/.rustup leave HOST_CARGO_HOME/HOST_RUSTUP_HOME empty.
+  out=$(env -u CARGO_HOME -u RUSTUP_HOME HOME="$d/empty" XDG_CONFIG_HOME="$d/cfg" TMPDIR="$d/tmp" \
+    bash -c '. "$1/tests/lib.sh" && printf "%s|%s\n" "${HOST_CARGO_HOME:-}" "${HOST_RUSTUP_HOME:-}"' _ "$SRC" 2>&1) \
+    || fail "lib.sh failed with ~/.cargo absent: $out"
+  [ "$out" = "|" ] || fail "lib.sh set HOST_CARGO_HOME/HOST_RUSTUP_HOME though ~/.cargo and ~/.rustup were absent: $out"
+  # 3. Caller-supplied CARGO_HOME/RUSTUP_HOME are preserved.
+  out=$(env CARGO_HOME="$d/custom-c" RUSTUP_HOME="$d/custom-r" HOME="$d/real" XDG_CONFIG_HOME="$d/cfg" TMPDIR="$d/tmp" \
+    bash -c '. "$1/tests/lib.sh" && printf "%s|%s\n" "${HOST_CARGO_HOME:-}" "${HOST_RUSTUP_HOME:-}"' _ "$SRC" 2>&1) \
+    || fail "lib.sh failed with caller CARGO_HOME/RUSTUP_HOME: $out"
+  [ "$out" = "$d/custom-c|$d/custom-r" ] || fail "lib.sh did not preserve caller CARGO_HOME/RUSTUP_HOME: $out"
+  # 4. guardrs_call forwards HOST_CARGO_HOME/HOST_RUSTUP_HOME to guardrs_run without leaking or overriding caller env.
+  out=$(
+    unset CARGO_HOME RUSTUP_HOME
+    HOST_CARGO_HOME=$d/real/.cargo HOST_RUSTUP_HOME=$d/real/.rustup
+    guardrs_run() { printf 'run:%s|%s\n' "${CARGO_HOME:-<unset>}" "${RUSTUP_HOME:-<unset>}"; }
+    guardrs_call
+    printf 'after:%s|%s\n' "${CARGO_HOME:-<unset>}" "${RUSTUP_HOME:-<unset>}"
+    CARGO_HOME=$d/custom-c RUSTUP_HOME=$d/custom-r guardrs_call
+  ) 2>&1 || fail "guardrs_call stub check failed: $out"
+  [ "$out" = $'run:'"$d"$'/real/.cargo|'"$d"$'/real/.rustup\nafter:<unset>|<unset>\nrun:'"$d"$'/custom-c|'"$d"$'/custom-r' ] \
+    || fail "guardrs_call did not forward HOST_CARGO_HOME/HOST_RUSTUP_HOME cleanly: $out"
 }
 
 # Bug: catches t_guardrs silently returning 0 when cargo is absent from PATH (and CARGO_HOME is unset),
