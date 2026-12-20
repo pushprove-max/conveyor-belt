@@ -3,7 +3,8 @@
 # Conveyor: one issue = one card. Pick, build in a fresh worktree, review, land, record.
 # The state is in the state folder (`conveyor.sh state-dir`), its files and its database as state.py's header says;
 # `conveyor.sh snapshot` reads it out for the Board.
-# Usage: the command table below; `conveyor.sh` with no command, or with one the table does not hold, prints it.
+# Usage: the command table below (`version` and the optional `login` hook run before initialization); `conveyor.sh`
+# with no command, or with one no entry holds, prints it.
 # The rules are in README.md beside this script: the review rule, a landing conflict, an issue already fixed, the
 # changed tests, a visible change, the push, land-branch, a blocked card's kept work, the marks, the live record, the
 # stream, the control record and what is measured. The large jq programs are in jq/.
@@ -52,7 +53,27 @@ git() {
   fi
   command git "$@" 8>&-
 }
-# The engine, one file a concern under lib/. Every command runs these two first: the main checkout, the installs, the
+# Checkout-independent commands run before paths.sh (no git checkout or host.json lookup), the handoff check, and
+# records.sh (no state folder created and no cd to MAIN).
+case ${1:-} in
+  version)
+    [ $# = 1 ] || { echo "usage: conveyor.sh version" >&2; exit 2; }
+    # shellcheck source=commands/version.sh
+    . "$HERE/commands/version.sh"
+    exit ;;
+  login)
+    if [ -e "$HERE/commands/login.sh" ] || [ -L "$HERE/commands/login.sh" ]; then
+      [ -f "$HERE/commands/login.sh" ] && [ -r "$HERE/commands/login.sh" ] \
+        || { echo "conveyor: $HERE/commands/login.sh is not a readable file" >&2; exit 1; }
+      # shellcheck disable=SC1091 # optional hook script added by the login command change
+      . "$HERE/commands/login.sh"
+      exit
+    fi
+    echo "conveyor: login is not available in this build of Conveyor; sign in with your CLI directly" >&2
+    exit 2 ;;
+esac
+# The engine, one file a concern under lib/. Every command except the checkout-independent ones above runs these two
+# first: the main checkout, the installs, the
 # host file, the state and cards folders, the accounts (paths.sh); the state folder made, the move into the main
 # checkout, the record lines (records.sh). The command's script (commands/, below) then sources the other engine files
 # it uses, each in this order, into this one shell: slots, busy, prompts, control, views, snapshot, issues, pick, session,
@@ -113,6 +134,8 @@ unset ASKRESUME ASKSEAT
 # The command table, one line a command: `cmd <command> <its script under commands/> <its part of the usage message>`
 # (- for a command the message leaves out). The line of the command given runs its script, in this shell, with this
 # script's arguments; with no command, or one no line names, the usage message is built from the lines, in order.
+# `version` and the optional `login` hook are dispatched before initialization above; `version` keeps a `cmd` line for
+# usage and closure.sh, and `login` is appended to CMD_USAGE only when commands/login.sh is installed.
 CMD_RUN=; CMD_USAGE=
 cmd() { [ "$3" = - ] || CMD_USAGE+=${CMD_USAGE:+ | }$3; [ "$1" != "${CMD_ARG-}" ] || CMD_RUN=$2; }
 CMD_ARG=${1:-}
@@ -199,6 +222,10 @@ cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --co
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
 cmd plan plan.sh 'plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | -> | plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | -> | plan mockup <id> [--rev <planRev>] <message file | -> | plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->] | plan update-issue <id> --rev <planRev> | plan read-draft <id> | plan edit <id> --rev <planRev> - | plan rename <id> --rev <planRev> - [--description <text>] | plan copy <id> --rev <planRev> - | plan resume <id> [--rev <planRev>] | plan stop <id> [--rev <planRev>] [<run> | --round <n>] | plan pick <id> <decision> <option | none> [--rev <planRev>] | plan list [--all] | plan shots add <id> <name> <file> | plan shots list <id> | plan shots remove <id> <shotId> | plan archive|unarchive|purge <id> --rev <planRev> | plan delete <id> --rev <planRev> | plan restore <id> --rev <planRev> | plan artifact <id> decision|mockup <name> <file | -> | plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>] | plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]] | plan gate <id> | plan preflight <id> [--rev <planRev>] | plan file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed]'
+cmd version version.sh 'version'
+if [ -f "$HERE/commands/login.sh" ] && [ -r "$HERE/commands/login.sh" ]; then
+  CMD_USAGE+=${CMD_USAGE:+ | }login
+fi
 cmd tuning tuning.sh 'tuning --json'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }

@@ -352,7 +352,10 @@
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
 the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
-it cannot find the project's main checkout.
+it cannot find the project's main checkout. `version` runs before checkout lookup, handoff checks, and state folder
+creation, so it works outside any git checkout and prints this copy's version and commit. `login` uses the same early
+dispatch when present; if this build does not include it yet, it stops with exit 2 and asks you to sign in with your CLI
+directly.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the

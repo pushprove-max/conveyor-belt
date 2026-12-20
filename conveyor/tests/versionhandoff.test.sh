@@ -412,3 +412,117 @@ t_shimpinhandoff() {
       || fail "shim->conveyor single handoff changed: $(cat "$log")"
   ) || exit 1
 }
+
+_vh_iso() { # sets nogit, iso, ie
+  nogit=$T/$CASE/nogit; iso=$T/$CASE/iso
+  mkdir -p "$nogit" "$iso"
+  ie=(HOME="$iso/home" XDG_DATA_HOME="$iso/data" XDG_CONFIG_HOME="$iso/config")
+}
+
+_vh_assert_clean_iso() { # asserts pre-init dispatch left nogit and isolated HOME/XDG empty
+  [ -z "$(ls -A "$nogit")" ] && [ -z "$(ls -A "$iso")" ] \
+    || fail "pre-init dispatch created files: nogit=$(ls -A "$nogit") iso=$(ls -A "$iso")"
+}
+
+# Bug caught: conveyor.sh ran paths.sh or records.sh before version, failing outside a Git checkout or creating state dirs.
+t_preinitsource() {
+  local nogit iso out rc want_ver want_head
+  local -a ie=()
+  _vh_iso
+  want_ver=$(jq -er '.version' "$SRC/../.claude-plugin/plugin.json") || fail "could not read plugin.json version"
+  want_head=$(git -C "$SRC/.." rev-parse HEAD) || fail "could not read repo HEAD"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$SRC/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor $want_ver ($want_head)" ] \
+    || fail "source version outside git failed: rc=$rc out=$out"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$SRC/conveyor.sh" version extra 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ "$out" = 'usage: conveyor.sh version' ] \
+    || fail "version with extra arg did not return usage error: rc=$rc out=$out"
+  _vh_assert_clean_iso
+}
+
+# Bug caught: a plain plugin copy without .git failed version or ignored a malformed plugin.json instead of failing loudly.
+t_preinitplaincopy() {
+  local nogit iso plain out rc want_ver
+  local -a ie=()
+  _vh_iso; plain=$T/$CASE/plain
+  mkdir -p "$plain/.claude-plugin"
+  want_ver=$(jq -er '.version' "$SRC/../.claude-plugin/plugin.json") || fail "could not read plugin.json version"
+  copy_engine "$plain/conveyor" || fail "copy_engine plain failed"
+  cp "$SRC/../.claude-plugin/plugin.json" "$plain/.claude-plugin/plugin.json" || fail "copy plugin.json failed"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$plain/conveyor/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor $want_ver" ] \
+    || fail "plain copy version failed: rc=$rc out=$out"
+  printf '%s' '{bad json' > "$plain/.claude-plugin/plugin.json"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$plain/conveyor/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"plugin.json: cannot read version"* ]] \
+    || fail "malformed plugin.json did not fail loudly: rc=$rc out=$out"
+  _vh_assert_clean_iso
+}
+
+# Bug caught: a stripped copy failed version, missed the absent-login exit 2 message, ran login after init, or tolerated a dangling login.sh.
+t_preinitstripped() {
+  local nogit iso stripped out rc
+  local -a ie=()
+  _vh_iso; stripped=$T/$CASE/stripped
+  copy_engine "$stripped/conveyor" || fail "copy_engine stripped failed"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = 'conveyor unknown' ] \
+    || fail "stripped copy version failed: rc=$rc out=$out"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" login 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *login* && $out == *"sign in with your CLI"* ]] \
+    || fail "absent login hook point failed unexpectedly: rc=$rc out=$out"
+  cat > "$stripped/conveyor/commands/login.sh" <<'EOF'
+printf 'cwd=%s|main=%s|st=%s|state=%s|called=%s|args=%s\n' \
+  "$PWD" "${MAIN-<unset>}" "${ST-<unset>}" "${STATE-<unset>}" "${CALLED-<unset>}" "$*"
+exit 7
+EOF
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN -u MAIN -u ST -u STATE -u CALLED "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" login --flag val 2>&1); rc=$?
+  [ "$rc" = 7 ] && [ "$out" = "cwd=$nogit|main=<unset>|st=<unset>|state=<unset>|called=<unset>|args=login --flag val" ] \
+    || fail "login hook point did not run pre-init with args/exit preserved: rc=$rc out=$out"
+  rm -f "$stripped/conveyor/commands/login.sh" && ln -s "$T/$CASE/nonexistent" "$stripped/conveyor/commands/login.sh"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" login 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"login.sh is not a readable file"* ]] \
+    || fail "dangling login.sh symlink did not fail loudly: rc=$rc out=$out"
+  _vh_assert_clean_iso
+}
+
+# Bug caught: version on a plain copy nested inside an unrelated Git repo leaked the outer repo's HEAD.
+t_preinitnested() {
+  local nogit iso outer nested out rc want_ver
+  local -a ie=()
+  _vh_iso; outer=$T/$CASE/outer; nested=$outer/cache/plugin
+  mkdir -p "$nested/.claude-plugin"
+  want_ver=$(jq -er '.version' "$SRC/../.claude-plugin/plugin.json") || fail "could not read plugin.json version"
+  git init -q -b main "$outer" && git -C "$outer" config user.email t@example.com && git -C "$outer" config user.name T \
+    && git -C "$outer" commit -q --allow-empty -m outer || fail "could not init outer repo"
+  copy_engine "$nested/conveyor" || fail "copy_engine nested failed"
+  cp "$SRC/../.claude-plugin/plugin.json" "$nested/.claude-plugin/plugin.json" || fail "copy nested plugin.json failed"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$nested/conveyor/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor $want_ver" ] \
+    || fail "nested plain copy leaked outer HEAD: rc=$rc out=$out"
+  _vh_assert_clean_iso
+}
+
+# Bug caught: installed copy handed off version or read a malformed pack for login, created $ST pre-init, or omitted version from no-arg usage.
+t_preinitinstalled() {
+  local nogit iso log out rc
+  local -a ie=()
+  setup '[]'; coderepo
+  _vh_iso; log=$T/$CASE/spy.log
+  _vh_clone "$A" "$V/$A"; _vh_spy "$V/$B/conveyor/conveyor.sh" "$log" B
+  rm -rf "$ST"
+  # coderepo's copy_engine fixture omits .claude-plugin/plugin.json, so installed version prints commit only.
+  _vh_pack "$R" '{plugin:{commit:$c}}' --arg c "$B"
+  out=$(cd "$nogit" && CONVEYOR_MAIN="$R" XDG_DATA_HOME="$XDG_DATA_HOME" HOME="$iso/home" bash "$V/$A/conveyor/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor ($A)" ] && [ ! -e "$log" ] && [ ! -e "$ST" ] \
+    || fail "installed version handed off to spy B or created ST: rc=$rc out=$out"
+  _vh_rawpack "$R" '{bad json'
+  out=$(cd "$nogit" && CONVEYOR_MAIN="$R" XDG_DATA_HOME="$XDG_DATA_HOME" HOME="$iso/home" bash "$V/$A/conveyor/conveyor.sh" login 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *login* ]] && [ ! -e "$ST" ] \
+    || fail "installed login failed on malformed pack or created ST: rc=$rc out=$out"
+  _vh_assert_clean_iso
+  # No-command usage names version (listed in cmd table) and omits absent login.
+  out=$(env -u CONVEYOR_RERAN CONVEYOR_MAIN="$R" XDG_DATA_HOME="$XDG_DATA_HOME" HOME="$iso/home" bash "$V/$A/conveyor/conveyor.sh" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh '* && $out == *' | version | '* && $out != *' | login'* ]] \
+    || fail "no-command usage missing version or advertising absent login: rc=$rc out=$out"
+}
