@@ -38,6 +38,12 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=${XDG_CONFIG_HO
 # and the engine they load looks for no folder of the machine's (its versions folder, VERSIONS in lib/paths.sh).
 # shellcheck disable=SC2034 # read by the cases that call the page server
 BOARDPY=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
+# Existing ~/.cargo and ~/.rustup, named before HOME changes, for guardrs.test.sh when sourced by conveyor.test.sh
+# (--per-file-report or a direct case run, where guardrs.test.sh's top-level guardrs_cenv() does not run).
+# shellcheck disable=SC2034 # read by guardrs.test.sh
+HOST_CARGO_HOME=${CARGO_HOME:-}; [ -n "$HOST_CARGO_HOME" ] || [ ! -d "$HOME/.cargo" ] || HOST_CARGO_HOME=$HOME/.cargo
+# shellcheck disable=SC2034 # read by guardrs.test.sh
+HOST_RUSTUP_HOME=${RUSTUP_HOME:-}; [ -n "$HOST_RUSTUP_HOME" ] || [ ! -d "$HOME/.rustup" ] || HOST_RUSTUP_HOME=$HOME/.rustup
 unset XDG_DATA_HOME
 export HOME=$T/home; mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconfig" || { echo "lib.sh: the cases' git config $T/gitconfig could not be made" >&2; exit 1; }

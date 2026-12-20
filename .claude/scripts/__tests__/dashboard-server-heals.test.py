@@ -873,7 +873,7 @@ class SsotAuditControls(unittest.TestCase):
             sys.path.insert(0, conv)
         heals = importlib.import_module('pylib.snapshot.heals')
         acts_mod = importlib.import_module('pylib.snapshot.acts')
-        fake_f = lambda st: types.SimpleNamespace(st=st, cards='', main=st, pack='', healsdefault=None, healsfixre=None, healsfixest=None, o={}, get=lambda _k: None)
+        fake_f = lambda st: types.SimpleNamespace(st=st, cards='', main=st, pack='', healsdefault=None, healsfixre=None, healsfixest=None, o={}, get=lambda _k: None, clock=lambda: 0.0)
         with tempfile.TemporaryDirectory() as st, mock.patch.object(heals, 'areamap', lambda _f: None), mock.patch.object(heals, 'healsmap', lambda _f: None):
             self.assertEqual(heals.healssnap(fake_f(st))['ssot'], {'run': None, 'coverage': None, 'open': [], 'dismissed': [], 'filed': []})
             cov = {'scannedFiles': 12, 'skipped': {'vendored': 3}, 'candidateGroupsTotal': 4, 'includedGroups': 2, 'truncated': True, 'truncationReason': 'max_groups'}

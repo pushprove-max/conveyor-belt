@@ -117,8 +117,8 @@ t_doctornopack() {
 t_doctortools() {
   local X out; doctor_sample
   echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && CONVEYOR_MAIN=$S PATH=$(without jq git gh) bash "$X" doctor 2>&1) && fail "doctor passed with no jq, git or gh: $out"
-  grep -q '^missing: jq 1.8 or newer (none on PATH); fix: run /conveyor-belt:setup, which installs it' <<<"$out" \
-    && grep -q '^missing: git (none on PATH); fix: run /conveyor-belt:setup' <<<"$out" && grep -q '^missing: gh, the GitHub CLI (none on PATH); fix: run /conveyor-belt:setup' <<<"$out" \
+  grep -q '^missing: jq 1.8 or newer (none on PATH); fix: run conveyor setup, which installs it' <<<"$out" \
+    && grep -q '^missing: git (none on PATH); fix: run conveyor setup' <<<"$out" && grep -q '^missing: gh, the GitHub CLI (none on PATH); fix: run conveyor setup' <<<"$out" \
     && grep -q '^not checked: the pack' <<<"$out" && grep -q '^not checked: the host file' <<<"$out" && ! grep -q 'host file.*fix' <<<"$out" \
     || fail "doctor with no jq, git or gh: $out"
 }
@@ -161,7 +161,7 @@ t_doctorold() {
   local X out d=$T/$CASE/oldjq; doctor_ro
   mkdir -p "$d" && printf '#!/bin/sh\n[ "$1" != --version ] || { echo jq-1.7.1-apple; exit 0; }\nexec %s "$@"\n' "$(type -P jq)" > "$d/jq" && chmod +x "$d/jq" || fail "the jq stub was not made"
   out=$(cd "$S" && PATH=$d:$PATH bash "$X" doctor 2>&1) && fail "doctor passed with jq 1.7.1 first on PATH: $out"
-  grep -qxF "missing: jq 1.8 or newer (found 1.7.1 at $d/jq); fix: run /conveyor-belt:setup, which installs it" <<<"$out" \
+  grep -qxF "missing: jq 1.8 or newer (found 1.7.1 at $d/jq); fix: run conveyor setup, which installs it" <<<"$out" \
     || fail "doctor did not name jq 1.7.1, and where it is: $out"
 }
 # Issue 800. Bug caught: a Claude judge whose call with no tools exits 0 with an empty result (as on one machine)
@@ -347,9 +347,9 @@ t_doctorbuildcustom() {
     || fail "doctor gave no build-machine line for a record named custom whose main is the checkout $S: $out"
 }
 
-# Issue 3700 (D1), updated for #3739. Bug caught: termdoctor() returned 0 early when dashboard-term.json is absent
-# (instead of checking tmux/conveyor-term under default local mode), or ran tmux/conveyor-term checks when
-# dashboard-term.json sets mode "off".
+# Issue 3700 (D1), updated for #3739 and #3803. Bug caught: termdoctor() returned 0 early when dashboard-term.json is
+# absent (instead of checking tmux/conveyor-term under default local mode), or ran tmux/conveyor-term checks when
+# dashboard-term.json sets mode "off", or req_need_tmux() still required tmux when mode is "off".
 t_doctortermoff() {
   local X out p notmux; doctor_ro
   p=$(dirname "$CONVEYOR_DASHBOARD_AUTH")/dashboard-term.json
@@ -360,6 +360,7 @@ t_doctortermoff() {
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
     && fail "doctor passed without tmux when terminal policy file is absent (default local): $out"
   grep -qF "ok: standalone terminals default to local on loopback ($p is absent;" <<<"$out" \
+    && grep -q '^missing: tmux 3\.2 or newer, for standalone terminals (none on PATH);' <<<"$out" \
     && grep -q '^missing: tmux, for standalone terminals ' <<<"$out" \
     || fail "doctor did not report default local and check tmux when policy file is absent: $out"
   mkdir -p "$(dirname "$p")" && printf '{"mode":"off"}\n' > "$p" || fail "off policy file was not written"
@@ -371,10 +372,9 @@ t_doctortermoff() {
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] \
     || fail "termdoctor ran checks or failed when terminal mode is off (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
-    && fail "doctor passed without required tmux on PATH: $out"
-  ! grep -qiE 'ok: standalone terminals default|conveyor-term|tmux-256color|^missing: tmux, ' <<<"$out" \
-    && grep -q '^missing: tmux 3.2 or newer, for standalone terminals (none on PATH);' <<<"$out" \
-    || fail "doctor ran terminal checks or skipped requirement check for tmux when mode is off: $out"
+    || fail "doctor failed without tmux when terminal mode is off: $out"
+  ! grep -qiE 'ok: standalone terminals default|conveyor-term|tmux-256color|^(ok|missing): tmux(,| )' <<<"$out" \
+    || fail "doctor ran terminal or tmux requirement checks when mode is off: $out"
 }
 
 # Issue 3700 (D2). Bug caught: when terminal mode is enabled (local or admin-mfa) in dashboard-term.json beside the
