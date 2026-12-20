@@ -31,8 +31,8 @@
 #             file's records[].lanes.fast.worktree and records[].lanes.research.worktree name.
 #   foremen   each Foreman of this machine (foremen()): a project's, or a group's of the host file's foreman.groups.
 #
-# The data contract, {updatedAt, panels} with one part per panel of the page, is in dashboard_panels.sh, beside the jq
-# program that cuts the parts (PANELS_JQ).
+# The data contract, {updatedAt, panels} with one part per panel of the page, is in dashboard_panels.sh, beside the
+# Python panel builder call (pylib.snapshot.panels) and its standalone jq fallback (PANELS_JQ).
 # Test seams: CONVEYOR_DASHBOARD_DIR, CONVEYOR_MAIN, CONVEYOR_WORKSPACES, CONVEYOR_SCRATCH, CONVEYOR_HOST_OS,
 # XDG_CONFIG_HOME (where the host file is).
 # Standalone (plan A9): the Board sources no support script of the project's (paths.sh, host-services.sh,
@@ -654,7 +654,7 @@ foreman_notes_merge() {
   { printf '%s\n' "$new" > "$f.$$" && mv -f "$f.$$" "$f"; } || { rm -f "$f.$$"; return 1; }
 }
 
-# The data contract, the jq program that cuts the page's parts (PANELS_JQ) and the builds of data.js.
+# The data contract, the panel builder (pylib.snapshot.panels with standalone jq fallback PANELS_JQ) and the builds of data.js.
 . "$HERE/dashboard_panels.sh" || exit 1
 # The one parser of a GitHub remote's URL (GHURLRE, GHSLUGJQ), for the repoUrl of each record and the links of --older.
 # shellcheck source=conveyor/lib/ghremote.sh
@@ -699,7 +699,7 @@ ledger_key() {
   jq -ce '[.records[] | {repo, h: .snap.historySum, day: .snap.day}] | select(all(.[]; .h | type == "string"))' "$1"
 }
 history() {
-  panels_jq_init history || return 1
+  panels_use_py || panels_jq_init history || return 1
   local host main engine target recs why remote cmd f=$CACHE/history.json k=$CACHE/history.key at key='' live=''
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   stream_conv > "$RUN/conveyor.json" && live=1 && key=$(ledger_key "$RUN/conveyor.json") || key=''

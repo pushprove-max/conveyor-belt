@@ -493,4 +493,21 @@ touch -d '2026-12-09 12:00:00.223456789 UTC' "$PUBDIR/t2"
 ns_res=$(HERE=$HERE bash -c 'set -euo pipefail; . "$HERE/../../conveyor/lib/portable.sh"; . "$HERE/dashboard_panels.sh"; printf "%s %s %s\n" "$(mtime_ns_max "$1/missing")" "$(mtime_ns_max "$1/t1")" "$(mtime_ns_max "$1/t1" "$1/t2")"' _ "$PUBDIR")
 [ "$ns_res" = "0 1796817600123456789 1796817600223456789" ] || fail "mtime_ns_max wrong: $ns_res"
 
+# Bug it catches (#3816): panels() in a full checkout must run pylib.snapshot.panels directly without invoking awk
+# or jq, and must propagate failures instead of silently falling back to jq when panels.py is present.
+PYBIN=$T/pybin
+mkdir -p "$PYBIN"
+printf '#!/usr/bin/env bash\necho "unexpected awk" >&2; exit 99\n' > "$PYBIN/awk"
+printf '#!/usr/bin/env bash\necho "unexpected jq" >&2; exit 99\n' > "$PYBIN/jq"
+chmod +x "$PYBIN/awk" "$PYBIN/jq"
+parts '{"limit": null}' "$(snap)"
+for mode in "" "limit" "history"; do
+  py_out=$(PATH="$PYBIN:$PATH" panels ${mode:+"$mode"}) || fail "panels ${mode:-full} invoked awk or jq when pylib/snapshot/panels.py is present"
+  [ -n "$py_out" ] || fail "panels ${mode:-full} returned empty output"
+done
+printf '{not json' > "$RUN/conveyor.json"
+rc=0; py_err=$(panels 2>&1 >/dev/null) || rc=$?
+[ "$rc" -ne 0 ] && [[ $py_err == *"dashboard: panel assembly failed:"* ]] \
+  || fail "panels() did not propagate pylib.snapshot.panels failure: rc=$rc err=$py_err"
+
 echo "dashboard-panels: ok"
