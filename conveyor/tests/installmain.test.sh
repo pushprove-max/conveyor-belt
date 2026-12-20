@@ -262,7 +262,7 @@ t_termprune() {
   local c3=3333333333333333333333333333333333333333 c4=4444444444444444444444444444444444444444
   local c5=5555555555555555555555555555555555555555
   setup '[]'; codeenv
-  mkdir -p "$b" "$d/rulings" "$d/home/Library/LaunchAgents" "$d/cfg/systemd/user" \
+  mkdir -p "$b" "$d/rulings" "$d/homedir/Library/LaunchAgents" "$d/cfg/systemd/user" \
     "$V/$c1/.claude/scripts" "$V/$c2" "$V/$c3/.claude/scripts" "$V/$c4" "$V/$c5"
   # stub: sources real dashboard_term_service.sh for term_unit_path; stubs probe/install to avoid systemctl/launchctl.
   printf '#!/usr/bin/env bash\n. "%s"\nif [ "${BASH_SOURCE[0]}" = "$0" ]; then\n  case "${1:-}" in probe) printf "tmux=%%s\\nno_start=yes\\nwindow_size_latest=yes\\ndefault_terminal=tmux-256color\\n" "%s";; install) exit 0;; esac\nfi\n' \
@@ -275,7 +275,7 @@ t_termprune() {
   jq -n --arg c1 "$c1" --arg c2 "$c2" --arg c3 "$c3" --arg c4 "$c4" --arg c5 "$c5" \
     '{commit: $c5, taken: [$c1, $c2, $c3, $c4, $c5]}' > "$R/.git/conveyor-engine.json"
   # shellcheck disable=SC2016 # expanded inside fx_in
-  PATH=$b:$PATH CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json HOME=$d/home XDG_CONFIG_HOME=$d/cfg fx_in '
+  PATH=$b:$PATH CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json HOME=$d/homedir XDG_CONFIG_HOME=$d/cfg fx_in '
     . "$HERE/lib/install.sh" || exit 9
     [ "$(termservice_scripts "'"$c1"'")" = "$VERSIONS/'"$c1"'/.claude/scripts" ] || exit 11
     [ "$(termservice_scripts "'"$c2"'")" = "${HERE%/*}/.claude/scripts" ] || exit 12
@@ -285,10 +285,10 @@ t_termprune() {
     CONVEYOR_HOST_OS=Darwin HOME="relative/bad" termservice_ensure "$VERSIONS/'"$c3"'/.claude/scripts" > "'"$d"'/bad.out" 2>&1 || exit 21
     ! grep -qF "relative/bad" "$USES" || exit 22
     printf "[Service]\nExecStart=\"/bin/bash\" \"%s\" run --service\n" "$VERSIONS/'"$c1"'/.claude/scripts/dashboard_term_service.sh" > "'"$d"'/cfg/systemd/user/conveyor-term.service"
-    printf "<array><string>/bin/bash</string><string>%s</string></array>\n" "$VERSIONS/'"$c3"'/.claude/scripts/dashboard_term_service.sh" > "'"$d"'/home/Library/LaunchAgents/com.conveyor.term.plist"
+    printf "<array><string>/bin/bash</string><string>%s</string></array>\n" "$VERSIONS/'"$c3"'/.claude/scripts/dashboard_term_service.sh" > "'"$d"'/homedir/Library/LaunchAgents/com.conveyor.term.plist"
     services > "'"$d"'/svc.out" || exit 16
     [ "$(grep -cF "'"$d"'/cfg/systemd/user/conveyor-term.service" "$USES")" = 1 ] || exit 17
-    [ "$(grep -cF "'"$d"'/home/Library/LaunchAgents/com.conveyor.term.plist" "$USES")" = 1 ] || exit 18
+    [ "$(grep -cF "'"$d"'/homedir/Library/LaunchAgents/com.conveyor.term.plist" "$USES")" = 1 ] || exit 18
     # Clear USES to prove services() alone also protects conveyor-term units in prune().
     : > "$USES"
     prune > "'"$d"'/prune.out" 2>&1 || exit 19
@@ -301,7 +301,7 @@ t_termprune() {
   grep -qF 'refusing unsafe path' "$d/bad.out" \
     || fail "termservice_ensure did not use term_unit_path path-safety check: $(cat "$d/bad.out")"
   grep -qF "$d/cfg/systemd/user/conveyor-term.service"$'\t'"$V/$c1/.claude/scripts/dashboard_term_service.sh" "$d/svc.out" \
-    && grep -qF "$d/home/Library/LaunchAgents/com.conveyor.term.plist"$'\t'"$V/$c3/.claude/scripts/dashboard_term_service.sh" "$d/svc.out" \
+    && grep -qF "$d/homedir/Library/LaunchAgents/com.conveyor.term.plist"$'\t'"$V/$c3/.claude/scripts/dashboard_term_service.sh" "$d/svc.out" \
     || fail "services() did not list conveyor-term systemd and launchd units: $(cat "$d/svc.out")"
   [ -d "$V/$c1" ] && [ -d "$V/$c3" ] && [ ! -e "$V/$c2" ] \
     || fail "prune() did not keep conveyor-term versions ($c1, $c3) and drop unreferenced $c2: $(cat "$d/prune.out")"
