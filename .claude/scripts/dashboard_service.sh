@@ -77,7 +77,7 @@ install() {
   local script=$BOARD/scripts/$NAME.sh lib=${BOARD%/*}/conveyor/lib f
   for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
     "$BOARD/scripts/dashboard_term_probe.sh" \
-    "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" \
+    "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" "$lib/efforts.json" "$lib/mockup-max.json" \
     "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
     "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
@@ -183,7 +183,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py conveyor/host.json)
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service
 # when one of RESTART_FILES changed. A checkout on another branch, with a merge in progress or with commits

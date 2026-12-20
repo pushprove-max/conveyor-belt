@@ -24,10 +24,10 @@ export const flush = () => new Promise(r => setImmediate(r))
 // A loaded mod and its fake engine. fetch(mode): the fetch's answer to one mode (the argument list after the script), a
 // string, or null for a failed run; each call is kept in `asked`. files: path -> { text, at }.
 let loads = 0
-export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
+export const load = async ({ options = { pane: 'on' }, fetch, files = {}, caps = 'capabilities\tact\t--from\tfile\tstamp\n' }) => {
   const { register } = await import(`./units.tsx?helpers=${++loads}`)
   const asked = [], clocks = [], toasts = [], commands = []
-  const has = p => Object.hasOwn(files, p)
+  const has = p => Object.hasOwn(files, p) && files[p] != null
   const $ = {
     plugin: { root: ROOT },
     session: { root: async () => MAIN, id: async () => 'session-1' },
@@ -41,7 +41,13 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
     process: {
       run: async argv => {
         if (argv[0] === 'git') return { exitCode: 0, stdout: `${MAIN}/.git\n${MAIN}/.git\n${MAIN}\n` }
-        if (argv[1] === '-c') return argv[3] === 'units-feed' && has(`${FEED}/.named`) ? { exitCode: 0, stdout: `${FEED}\n` } : { exitCode: 4, stdout: '' }
+        if (argv[1] === '-c' && argv[3] === 'units-caps') {
+          assert.equal(argv[4], FETCH, `the mod ran ${JSON.stringify(argv)}`)
+          if (caps === null) return { exitCode: 1, stdout: '' }
+          if (typeof caps === 'function') return caps(argv)
+          return { exitCode: 0, stdout: caps }
+        }
+        if (argv[1] === `${ROOT}/hooks/units-feed-dir.sh`) return has(`${FEED}/.named`) ? { exitCode: 0, stdout: `${FEED}\n` } : { exitCode: 4, stdout: '' }
         assert.equal(argv[1], FETCH, `the mod ran ${JSON.stringify(argv)}`)
         const mode = argv.slice(2).join(' ')
         asked.push(mode)
@@ -53,7 +59,7 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
     ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: t => { toasts.push(t) }, scroll: async () => undefined },
   }
   files[`${MAIN}/.conveyor/project.json`] ??= { text: '{}' }
-  files[FETCH] ??= { text: 'if [ "$mode" = stamp ]; then' }
+  if (!Object.hasOwn(files, FETCH)) files[FETCH] = { text: '', at: T + loads }
   const hooks = []
   const on = (event, a, b) => { hooks.push({ event, filter: b ? a : {}, fn: b ?? a }); return { catch: () => undefined } }
   register(on, options)

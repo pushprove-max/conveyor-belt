@@ -32,8 +32,9 @@
 # ssh to the host file's ssh target. A record whose snapshot fails prints null; the others still print. how: local or
 # ssh, else why nothing was asked: nofile (no host file; the line then names the two paths looked at) or config (it
 # is not understood).
-# Usage: units-fetch.sh [feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman
-# | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> shot <name>]. act: one of the Board's actions, run on the
+# Usage: units-fetch.sh [capabilities | feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman
+# | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> shot <name>]. capabilities:
+# prints `capabilities <token>...` (tab-separated) for the modes this script supports, and exits 0. act: one of the Board's actions, run on the
 # host (below). file: a picture of a card waiting for a yes, found or copied to read (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
 # with no engine and no host line; it reads the map even when the feed carries it, and prints the maprec and maphost
@@ -50,9 +51,14 @@
 # kept ones. stamp: the short check alone (below), which prints `stamps <local | ssh | none>`, then <repo> <checksum>
 # for every record, and exits 1 when the host did not answer.
 set -uo pipefail
+mode=${1:-}; [ $# = 0 ] || shift
+if [ "$mode" = capabilities ]; then
+  [ $# = 0 ] || { echo 'usage: units-fetch.sh capabilities' >&2; exit 2; }
+  printf 'capabilities\tact\t--from\tfile\tstamp\n'
+  exit 0
+fi
 . "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" && p_tools
 here=$PWD
-mode=${1:-}; [ $# = 0 ] || shift
 feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/null}
 # The Foreman (conveyor/foreman/lib.sh FD, the folder its own hooks name): printed only where one is expected, its
 # folder holding a role mark (session) that names a session, or its launcher's settings (settings.json). The line:
@@ -223,8 +229,8 @@ recat() {
 # reason on stderr: control_cli.py's, or the host's (the last line of the command's stderr, as the Board shows it).
 # The wait is the one the server gives the action (control_timeout), which control_cli.py --timeout prints first.
 if [ "$mode" = act ]; then
-  # /units sends --from only to a fetch with this line (units-actions.tsx send).
   from=() n=2
+  # /units checks `capabilities` for --from (units-actions.tsx send); older plugins inspect the line below.
   if [ "${1:-}" = --from ]; then n=5; fi
   [ $# -ge "$n" ] || { echo 'usage: units-fetch.sh act [--from <ssh target> <main>] <repo> <action> [<arg>...]' >&2; exit 2; }
   [ "$n" = 2 ] || { from=("$2" "$3"); shift 3; }
@@ -291,7 +297,7 @@ fi
 # there are (each card's <card>.live and each bug card's proof run, mainrun/<card>.unfixed.live, views.sh proofs()),
 # and the step and the card waited on that each card's names, as a step that only a live record writes shows (a fix
 # after a GO, a wait, a proof run). A live record's other fields, rewritten as the step runs, are not read.
-# hooks/units.tsx (knowsStamp) reads the next line's text to know that this script has the check: keep it as it is.
+# hooks/units.tsx checks `capabilities` for stamp; older plugins read the next line's text.
 if [ "$mode" = stamp ]; then
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { printf 'stamps\tnone\n'; exit 0; }
   # Each record's state folder is kept, on the machine that names it, in a file under its cache folder, with a key of

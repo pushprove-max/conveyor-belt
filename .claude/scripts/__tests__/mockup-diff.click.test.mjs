@@ -17,7 +17,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { click, items, load, shotViews, snapshotOf } from '../mockup-diff.mjs';
+import { click, items, limitOf, load, shotViews, snapshotOf } from '../mockup-diff.mjs';
 import { cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -152,7 +152,7 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
   const here = path.dirname(fileURLToPath(import.meta.url));
   try {
     for (const [from, to] of [['../mockup-diff.mjs', 'p/.claude/scripts/mockup-diff.mjs'], ['../mockup-run.mjs', 'p/.claude/scripts/mockup-run.mjs'], ['../../../hooks/cells.js', 'p/hooks/cells.js'],
-      ['../../../conveyor/commands/mockup.sh', 'p/conveyor/commands/mockup.sh']]) {
+      ['../../../conveyor/lib/mockup-max.json', 'p/conveyor/lib/mockup-max.json']]) {
       fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
       fs.copyFileSync(path.join(here, from), path.join(dir, to));
     }
@@ -167,6 +167,16 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
     fs.writeFileSync(path.join(dir, 'scripted.html'), '<button onclick="x()">Go</button>');
     assert.throws(() => copied(path.join(dir, 'scripted.html')), { message: 'jsdom is required to draw a scripted mockup' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Bug it catches: limitOf() accepted malformed, non-integer, or extra-key JSON or fell back silently instead of
+// enforcing conveyor/lib/mockup-max.json's strict {"bytes": <positive integer>} schema.
+test('limitOf reads valid mockup-max.json and rejects invalid shapes', () => {
+  assert.equal(limitOf('{"bytes": 8}'), 8);
+  for (const bad of ['', '{bad}', '[]', '{}', '{"bytes": 0}', '{"bytes": -1}', '{"bytes": 8.5}',
+    '{"bytes": true}', '{"bytes": "8"}', '{"bytes": 8, "extra": 1}']) {
+    assert.throws(() => limitOf(bad), /mockup-max\.json/, `accepted invalid limit JSON: ${bad}`);
+  }
 });
 
 // Bug it catches (review E1 of the plan/mockup snapshot key): the snapshot's plan/mockup was one text, served for every

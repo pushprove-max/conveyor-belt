@@ -93,8 +93,8 @@ class PlanRoutes(unittest.TestCase):
         dh.write(os.path.join(HM, 'conveyor', 'conveyor.sh'), PLAN_STUB.replace('"F/', f'"{F}/'), 0o755)
         fresh_control()
         dh.write(os.path.join(F, 'state', 'plans', ID, 'plan.json'), '{"run":1}')
-        with open(os.path.join(dh.ROOT, 'conveyor', 'commands', 'mockup.sh'), encoding='utf-8') as f:  # the host's MOCKUP_MAX
-            dh.write(os.path.join(HM, 'conveyor', 'commands', 'mockup.sh'), f.read())
+        with open(os.path.join(dh.ROOT, 'conveyor', 'lib', 'mockup-max.json'), encoding='utf-8') as f:  # the host's mockup limit
+            dh.write(os.path.join(HM, 'conveyor', 'lib', 'mockup-max.json'), f.read())
         self.adm = dh.login(trust=True, label='plan-test')[1]
         self.addCleanup(self.end_runner)
 
@@ -815,17 +815,24 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
                 self.assertEqual(got, want, f'mockup_clean_{name}: of {page!r} gave {got!r}')
 
     def test_mockup_limit_is_the_hosts_mockup_max(self):
-        # Bug it catches: the Board serving by a size limit of its own, not the MOCKUP_MAX line the host stores by, or
-        # serving by a line of a shape it does not read.
-        sh = os.path.join(HM, 'conveyor', 'commands', 'mockup.sh')
+        # Bug it catches: the Board serving by a size limit of its own instead of conveyor/lib/mockup-max.json, or
+        # silently falling back when mockup-max.json is missing, malformed, or schema-invalid.
+        j = os.path.join(HM, 'conveyor', 'lib', 'mockup-max.json')
         dh.write(MOCKUP, '<p>ninebytes</p>')
-        dh.write(sh, 'MOCKUP_MAX=$((2 * 4))\n')
+        dh.write(j, '{"bytes": 8}\n')
         r = dh.get(mockup_get('<p>ninebytes</p>'), self.adm)
         self.assertEqual((r.status, r.text), (409, 'the mockup is over 8 bytes'), f'mockup_over_host_max: GET {MOCKUP_GET} answered {r!r}')
-        dh.write(sh, 'MOCKUP_MAX=$(( 8 ))\n')
+        for bad in ('{"bytes": 8.5}\n', '{"bytes": true}\n', '{"bytes": 0}\n', '{"bytes": 8, "extra": 1}\n',
+                    '{bad}\n', '{"bytes": 8}{"bytes": 8}\n'):
+            with self.subTest(bad=bad):
+                dh.write(j, bad)
+                r = dh.get(mockup_get('<p>ninebytes</p>'), self.adm)
+                self.assertEqual((r.status, r.text), (409, f'{j}: expected JSON object {{"bytes": <positive integer>}}'),
+                                 f'mockup_max_shape_refused: GET {MOCKUP_GET} answered {r!r}')
+        os.unlink(j)
         r = dh.get(mockup_get('<p>ninebytes</p>'), self.adm)
-        self.assertEqual((r.status, r.text), (409, f'{sh}: one MOCKUP_MAX line of a known shape expected, not: 1:MOCKUP_MAX=$(( 8 ))'),
-                         f'mockup_max_shape_refused: GET {MOCKUP_GET} answered {r!r}')
+        self.assertEqual((r.status, r.text), (409, f'{j}: expected JSON object {{"bytes": <positive integer>}}'),
+                         f'mockup_max_missing_refused: GET {MOCKUP_GET} answered {r!r}')
 
     def test_plan_studio_actions_find_brew_jq_and_gh_over_minimal_macos_ssh_path(self):
         # Bug it catches (#3791): plan_launch_script, plan_review_script, plan_preview_script (via plan_mockup_limit),

@@ -6,16 +6,18 @@
 # with a reason line, exit 1 and nothing stored: a file over MOCKUP_MAX bytes, or one that does not start with `<`
 # after any blank space (not an HTML document). A card of the issue gets a copy as it starts (cardmockup(), lib/mockup.sh).
 # Sourced by conveyor.sh, and by commands/parts.sh for mockupnot() alone (only `conveyor.sh mockup` stores a file).
-# .claude/scripts/mockup-diff.mjs reads its file limit from the MOCKUP_MAX line below (limitOf()), and the Board's
-# GET /plan/mockup the most bytes it serves (plan_mockup_script(), .claude/scripts/dashboard_server_plans.py).
-MOCKUP_MAX=$((5 * 1024 * 1024))
+# .claude/scripts/mockup-diff.mjs (limitOf()), the Board's GET /plan/mockup (plan_mockup_limit(),
+# .claude/scripts/dashboard_server_plans.py), and conveyor/pylib/foreman/filing_plan.py (_mockup_max()) read the same
+# shared JSON file, conveyor/lib/mockup-max.json.
+MOCKUP_MAX=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["bytes"] and (.bytes | type == "number" and floor == . and . > 0 and isfinite and . <= 9007199254740991)) | .bytes' "$CODE/lib/mockup-max.json" 2>/dev/null) \
+  || { echo "conveyor: the mockup limit $CODE/lib/mockup-max.json is missing or invalid" >&2; return 1; }
 # mockupnot <file>: why the file is no mockup that mockupput stores (over MOCKUP_MAX bytes, or no HTML document), as the
 # rest of a sentence that starts with its name, and exit 1; nothing and exit 0 when it is one. planissues --mockup
 # (commands/parts.sh) applies the same limits.
 mockupnot() { # <file>
   local n c
   n=$(wc -c < "$1") n=${n//[[:space:]]/}
-  [ "$n" -le "$MOCKUP_MAX" ] || { echo "is larger than $MOCKUP_MAX bytes (5 MB)"; return 1; }
+  [ "$n" -le "$MOCKUP_MAX" ] || { echo "is larger than $MOCKUP_MAX bytes"; return 1; }
   c=$(LC_ALL=C awk '{ sub(/^[[:space:]]+/, "") } $0 != "" { print substr($0, 1, 1); exit }' "$1")
   [ "$c" = '<' ] || { echo "does not start with < after its blank space, so it is not an HTML document"; return 1; }
 }

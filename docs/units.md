@@ -790,7 +790,7 @@ When a record's checksum changes, a fetch starts at once, and that record's snap
 (`conveyor.sh snapshot --fresh`), so a card started, a step, a landing or a block shows within about 5 seconds, plus
 the time that build takes. If that fetch fails or brings no snapshot for the record, the next check asks for it
 again, though its checksum has not changed since. Any other check that finds no change fetches nothing. When a project is pinned to an older engine
-whose fetch script has no `stamp` mode, the mod skips this check for it.
+whose fetch script has no `stamp` mode or no `capabilities` subcommand (including v1.60.0), the mod skips this check for it.
 
 The Foreman row follows the Foreman's folder at once: each second the mod looks at the write times of its role mark
 (`session`), `waiter.pid`, `watchers.pid` and `watchers.down`, and when one of them changes it reads the Foreman line

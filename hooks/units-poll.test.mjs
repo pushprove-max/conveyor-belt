@@ -252,8 +252,7 @@ test('with the pane off a named key fetches its own project fresh, not the kept 
   // As units-fetch.sh does, `fresh <repo>...` builds only the records it names fresh: a fresh fetch of another
   // project (`fresh oven`) still prints bakery's kept snapshot, so the key must name its own project.
   const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false }).replace('"snap":{', '"snap":{"control":{"mode":"pause"},') },
-    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
-    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') } }
   const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes('bakery') ? resumed : kept }
   const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
     fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : mode.startsWith('act') ? 'paused after current\n'
@@ -271,8 +270,7 @@ test('with the pane off a named key fetches its own project fresh even while the
   // off no feed draw follows, so the fresh fetch's board is the one the key reads.
   const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
   const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: true }).replace('"snap":{', '"snap":{"control":{"mode":"pause"},') },
-    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
-    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') } }
   const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes('bakery') ? resumed : kept }
   const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
     fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : mode.startsWith('act') ? 'paused after current\n'
@@ -287,8 +285,7 @@ test('with the pane off a named key after the host file renames the record fetch
   // Bug: the key asked fresh for the name the last fetch gave (bakery); the host file had renamed the record to oven,
   // so the fetch built no fresh snapshot, printed oven's kept one (paused), and the key refused Pause after current.
   const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
-  const files = { [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
-    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+  const files = { [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') } }
   let name = 'bakery'
   // As units-fetch.sh does: the paths line names the record by the host file's name now, and only a record `fresh`
   // names is built fresh.
@@ -369,4 +366,55 @@ test("a clocked ssh feed's older kept snapshot with a skewed host clock leaves t
   await fire(60_000)
   assert.equal(polls, 2, 'second refresh did not run')
   assert.deepEqual((await state())?.testMap, MAP2, 'second refresh with no testmap line did not keep fetched map')
+})
+
+test('an older fetch lacking capabilities fails closed for stamp checks and named actions', async () => {
+  // Bug: without a capabilities subcommand, an older fetch falls through to a full fetch; /pulse must fail closed
+  // instead of probing `stamp` in collect/checkTick or running `act` for a named key.
+  const files = { [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') } }
+  const { asked, toasts, fire, hook, $ } = await load({
+    files,
+    options: { pane: 'on', unitsPauseAfterCurrent: 'ctrl+x p' },
+    caps: `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify({ ...SNAP, control: { mode: 'run' } })}\n`,
+    fetch: mode => `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify({ ...SNAP, control: { mode: 'run' } })}\n`,
+  })
+  assert.ok(!asked.includes('stamp'), `opening fetch ran stamp without capability: ${JSON.stringify(asked)}`)
+  await fire(5000)
+  assert.ok(!asked.includes('stamp'), `checkTick ran stamp without capability: ${JSON.stringify(asked)}`)
+  await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined)
+  for (let i = 0; i < 5 && !toasts.length; i++) await flush()
+  assert.ok(!asked.some(m => m.startsWith('act')), `named key ran act without capability: ${JSON.stringify(asked)}`)
+  assert.ok(toasts.some(t => t.includes('has no act mode')), `missing refusal toast: ${JSON.stringify(toasts)}`)
+})
+
+test('an unreadable fetch fails closed for stamp checks without calling stamp', async () => {
+  // Bug: if stat fails on the fetch script, capabilities cannot be keyed by (path, mtimeMs) and must not assume stamp.
+  const { asked, fire } = await load({
+    files: { [`${MAIN}/.conveyor/project.json`]: { text: '{}' }, [FETCH]: null },
+    caps: () => { throw new Error('capabilities must not run when stat fails') },
+    fetch: () => `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(SNAP)}\n`,
+  })
+  assert.ok(!asked.includes('stamp'), `opening fetch ran stamp when stat failed: ${JSON.stringify(asked)}`)
+  await fire(5000)
+  assert.ok(!asked.includes('stamp'), `checkTick ran stamp when stat failed: ${JSON.stringify(asked)}`)
+})
+
+test('capabilities are cached per (fetch path, mtimeMs) and re-queried when mtimeMs changes', async () => {
+  // Bug: polling without caching would spawn a subprocess on every check; ignoring mtimeMs would keep stale caps after an upgrade.
+  const files = { [FETCH]: { text: '', at: T + 10_000 } }
+  let calls = 0, capsLine = 'capabilities\t\n'
+  const { asked, fire } = await load({
+    files,
+    caps: () => { calls++; return { exitCode: 0, stdout: capsLine } },
+    fetch: mode => (mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(SNAP)}\n`),
+  })
+  assert.equal(calls, 1)
+  assert.ok(!asked.includes('stamp'))
+  await fire(5000)
+  assert.equal(calls, 1, 'same (fetch path, mtimeMs) re-queried capabilities')
+  files[FETCH].at = T + 11_000
+  capsLine = 'capabilities\tact\t--from\tfile\tstamp\n'
+  await fire(5000)
+  assert.equal(calls, 2, 'changed mtimeMs did not re-query capabilities')
+  assert.ok(asked.includes('stamp'), 'updated capabilities did not enable stamp')
 })

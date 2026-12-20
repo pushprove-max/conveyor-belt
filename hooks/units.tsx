@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { actionsEl, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
+import { actionsEl, fetchCaps, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
@@ -95,41 +95,9 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
   else if (f.mapHost === null) f.testMap = null
 }
 
-// The Board's folder, named as the plugin's dashboard.sh names its OUT, from the Board job installed on this
-// machine (`dashboard.sh --install`: the Mac's launchd plist, else the systemd user unit): the job's script and the
-// overrides the job keeps, never this session's. The job's CONVEYOR_DASHBOARD_DIR; else dashboard/ in the state folder
-// that the engine beside the Board's files (`conveyor.sh state-dir`) gives for the Board's primary checkout: the job's
-// CONVEYOR_MAIN, else the git common dir of the Board's scripts folder. Not this session's checkout: a Board run from
-// the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
-// Keep in step with dashboard.sh's PP_MAIN, OUT and install. board_dir_ in conveyor/guards/lib/board-open.sh and
-// feed_dir in desktop/units-mcp/server.py run this script, taken from this file: keep its first and last lines.
-// With the argument service it prints the job's script (its dashboard.sh) in place of the folder, exit 4 with none:
-// board_service_ in conveyor/guards/lib/board-open.sh, for shotsboards in conveyor/commands/shots.sh.
-const FEED_DIR = String.raw`
-cfg=$XDG_CONFIG_HOME
-[ -n "$cfg" ] || cfg=$HOME/.config
-unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
-keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
-if [ "$(uname -s)" = Darwin ]; then
-  j=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist
-  s=$(plutil -extract ProgramArguments.1 raw -o - "$j" 2>/dev/null) || exit 4
-  for k in $keys; do v=$(plutil -extract "EnvironmentVariables.$k" raw -o - "$j" 2>/dev/null) && export "$k=$v"; done
-else
-  j=$cfg/systemd/user/dashboard.service
-  s=$(sed -n 's/^ExecStart="[^"]*" "\(.*\)" --loop$/\1/p' "$j" 2>/dev/null)
-  for k in $keys; do v=$(sed -n "s/^Environment=\"$k=\(.*\)\"\$/\1/p" "$j" 2>/dev/null) && [ -n "$v" ] && export "$k=$v"; done
-fi
-[ "$1" != service ] || { [ -n "$s" ] || exit 4; printf '%s\n' "$s"; exit 0; }
-[ -z "$CONVEYOR_DASHBOARD_DIR" ] || { printf '%s\n' "$CONVEYOR_DASHBOARD_DIR"; exit 0; }
-case $s in /*/scripts/dashboard.sh) h=$(dirname "$s") ;; *) exit 4 ;; esac
-m=$CONVEYOR_MAIN
-if [ -z "$m" ]; then
-  m=$(git -C "$h" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  case $m in */.git) m=$(dirname "$m") ;; *) exit 4 ;; esac
-fi
-d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 4
-printf '%s/dashboard\n' "$d"
-`
+// The Board's folder, named by the shared hooks/units-feed-dir.sh helper (also invoked by desktop/units-mcp/server.py
+// and conveyor/guards/lib/board-open.sh). Prints the folder; exits 4 when it cannot be named.
+const FEED_DIR_SCRIPT = 'hooks/units-feed-dir.sh'
 // The Board's address that this machine's browser opens, from board_url in conveyor/guards/lib/board-open.sh, the one
 // place that builds it (the session's port, else the Board's default port). Named once a begin, as the session's
 // environment does not change; a run that fails, or prints anything but one such address, leaves it '' and the next
@@ -296,11 +264,11 @@ const readFeed = async ($: EngineInterface): Promise<{ board: Board; at: number;
   return board ? { board, at: st.mtimeMs, key } : null
 }
 
-// feedDir from FEED_DIR: a run that fails, or prints anything but one absolute path, leaves it unnamed. One run at a
-// time: begin starts it without waiting, and the first poll waits on that same run.
+// feedDir from FEED_DIR_SCRIPT: a run that fails, or prints anything but one absolute path, leaves it unnamed. One run
+// at a time: begin starts it without waiting, and the first poll waits on that same run.
 let naming: Promise<void> | undefined
 const nameFeedDir = ($: EngineInterface, cwd: string) => (naming ??= (async () => {
-  const r = await $.process.run(['bash', '-c', FEED_DIR, 'units-feed'], { cwd, timeoutMs: 5000 }).catch(() => undefined)
+  const r = await $.process.run(['bash', `${$.plugin.root}/${FEED_DIR_SCRIPT}`], { cwd, timeoutMs: 5000 }).catch(() => undefined)
   const d = r && r.exitCode === 0 ? r.stdout.trim() : ''
   feedDir = d.startsWith('/') && !d.includes('\n') ? d : undefined
 })().finally(() => { naming = undefined }))
@@ -339,19 +307,18 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   const dir0 = foremanDir
   const key0 = dir0 ? await foremanKey($, dir0) : null
   // With no feed, the checksums are taken as the opening fetch starts: a record that changes after it and before the
-  // first check is then seen to have moved (the first check had nothing to compare with). Only from a fetch that knows
-  // `stamp`: an older one runs the whole snapshot for it, and the two would build every record's snapshot at once.
+  // first check is then seen to have moved (the first check had nothing to compare with). Only from a fetch that reports
+  // `stamp` in `capabilities`: an older one runs the whole snapshot for it, and the two would build every record's snapshot at once.
+  const fetch = await fetchPath($, cwd)
   let taking: Promise<Map<string, string> | undefined> | null = null
   if (!fed0 && !stamps && !noStamp) {
-    const knows = await knowsStamp($, cwd)
-    if (knows === false) noStamp = true
-    else if (knows) taking = readStamps($, cwd)
+    if (await knowsStamp($, fetch)) taking = readStamps($, cwd, fetch)
   }
   // When the fetch begins: a testmap line it prints is read after this (mapAt).
   const fetchAt = await $.clock.now()
   // The script gives the host 50 s; the engine's own 30 s default would cut a slow answer short.
   const [r, taken] = await Promise.all([
-    $.process.run(['bash', await fetchPath($, cwd), ...mode], { cwd, timeoutMs: 75_000 }).catch(() => undefined),
+    $.process.run(['bash', fetch, ...mode], { cwd, timeoutMs: 75_000 }).catch(() => undefined),
     taking,
   ])
   if (taken) stamps ??= taken
@@ -537,23 +504,21 @@ const drawFeed = async ($: EngineInterface, got: { board: Board; at: number; key
 // Every CHECK_MS while no live feed runs (the feed is drawn within the second already): the fetch's `stamp`, one
 // checksum a record (one command, over ssh with a build machine). A record whose checksum moved since the last check is
 // fetched at once, fresh; a check that finds none moved fetches nothing. A fetch that prints no stamps (an install
-// older than the check, which takes it for a whole fetch) stops the checks for this load: the minute's fetch stays. So
-// does a fetch script with no `stamp` mode, seen as the opening fetch starts: it is never asked.
+// older than the check, which takes it for a whole fetch) stops the checks for this load: the minute's fetch stays. A
+// fetch that reports no `stamp` capability (or cannot be probed) is never asked for `stamp`.
 // No check runs while a poll is queued or running: there it would run beside that poll's fetch, and on such an older
 // install both would build every record's snapshot at once.
 let checkBusy = false
 let noStamp = false
 let stamps: Map<string, string> | null = null
 const freshFor = new Set<string>()
-// Whether the fetch has the short check, from its script's text (units-fetch.sh's `if [ "$mode" = stamp ]`): a fetch
-// older than the check takes `stamp` for a whole fetch. Undefined when the script cannot be read.
-const knowsStamp = async ($: EngineInterface, cwd: string): Promise<boolean | undefined> => {
-  const text = await $.fs.read(await fetchPath($, cwd)).catch(() => undefined)
-  return typeof text === 'string' ? text.includes('"$mode" = stamp') : undefined
-}
+// Whether the fetch reports the `stamp` capability (cached per (fetch path, mtimeMs) in fetchCaps).
+// Fails closed to false when `capabilities` is missing, unreadable, or omits `stamp`.
+const knowsStamp = async ($: EngineInterface, fetch: string): Promise<boolean> =>
+  (await fetchCaps($, fetch)).has('stamp')
 // The short check's checksums, a record each; undefined when it failed or printed no stamps (that stops the checks).
-const readStamps = async ($: EngineInterface, cwd: string): Promise<Map<string, string> | undefined> => {
-  const r = await $.process.run(['bash', await fetchPath($, cwd), 'stamp'], { cwd, timeoutMs: 15_000 }).catch(() => undefined)
+const readStamps = async ($: EngineInterface, cwd: string, fetch: string): Promise<Map<string, string> | undefined> => {
+  const r = await $.process.run(['bash', fetch, 'stamp'], { cwd, timeoutMs: 15_000 }).catch(() => undefined)
   if (!r || r.exitCode !== 0) return undefined
   const lines = r.stdout.split('\n').filter(Boolean)
   if (!lines[0]?.startsWith('stamps\t')) { noStamp = true; return undefined }
@@ -568,7 +533,9 @@ const checkTick = ($: EngineInterface) => {
     // snapshot (parseStream refuses it), and the host's records then move with no feed to show it.
     const fed = await readFeed($).catch(() => null)
     if (fed && 'board' in fed && fed.board?.snap) return
-    const now = await readStamps($, cwd)
+    const fetch = await fetchPath($, cwd)
+    if (!stamps && !(await knowsStamp($, fetch))) return
+    const now = await readStamps($, cwd, fetch)
     if (!now) return
     const was = stamps
     stamps = now

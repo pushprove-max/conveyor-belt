@@ -66,7 +66,7 @@ def fixture(d):
     return st, [f"main={main}", f"cards={cards}", "repo=example/ex", f"host={d}/host.json", f"home={d}", f"github={gh}",
                 f"now={NOW}", "tz=UTC", f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner",
                 "engshut=shut by the engine", "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3",
-                f"efforts={snapfix.quoted('lib/paths.sh', 'EFFORTS')}", "snapkeep=20", "pushkeep=100", "flakydays=14", "locklimit=5", "tamax=3",
+                f"efforts={snapfix.efforts()}", "snapkeep=20", "pushkeep=100", "flakydays=14", "locklimit=5", "tamax=3",
                 "tadebugmax=3", "tadebuglimit=2700", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]',
                 "nowmax=3", "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}',
                 "clinames=", "clibin={}", "clittl=600", "limitcmd=false", f"bwhy={json.dumps(snapfix.BWHY)}"]

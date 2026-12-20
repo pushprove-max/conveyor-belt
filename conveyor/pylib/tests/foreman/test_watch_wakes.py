@@ -124,14 +124,14 @@ class PollLog(Watcher):
     def test_poll_work_does_not_add_to_the_minute_between_starts(self):
         self.addCleanup(setattr, R, "GAP", R.GAP)
         # Only the real pollwait.sh shows whether both branches pass the remaining time to sleep.
-        self.put("env", 'if [[ $0 == units-feed ]]; then echo "$BOARD"; exit; fi\n'
-                        'sleep() { echo "$1" >> "$CONVEYOR_FOREMAN_DIR/delays"; }\n')
+        self.put("env", 'if [[ $0 == */units-feed-dir.sh ]]; then echo "$BOARD"; exit; fi\n'
+                        'sleep() { echo "${FUNCNAME[1]:-} $1" >> "$CONVEYOR_FOREMAN_DIR/delays"; }\n')
         with mock.patch.object(W.time, "monotonic", return_value=125), \
                 mock.patch.dict(os.environ, BASH_ENV=self.t + "/env", BOARD=self.t, HOME=self.t):
             W.waitpoll(100)
             os.environ["BOARD"] = ""
             W.waitpoll(50)
-            self.assertEqual(common._read(self.t + "/delays").splitlines(), ["35", "0"])
+            self.assertEqual(common._read(self.t + "/delays").splitlines(), ["pause 35", "waitpoll 0"])
 
     def test_new_block_wakes_and_log_identifies_the_snapshot_and_count_per_project(self):
         # A late wake could not be traced to a stale snapshot or a block the watcher had already seen.

@@ -278,30 +278,27 @@ class PatternScan(unittest.TestCase):
                     self.assertIn(p, str(e.exception))
 
     def test_efforts_reader_takes_one_shape(self):
-        # Bug it catches: the --model check built from an EFFORTS line of paths.sh it cannot read (each CLI's efforts
-        # lost, so every effort passes or none does) in silence: each other shape is a ValueError naming the file and line.
+        # Bug it catches: the --model check built from a missing, malformed, or schema-invalid efforts.json (each CLI's
+        # efforts lost, so every effort passes or none does) in silence: each bad input raises ValueError naming path.
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, 'paths.sh')
-            dh.write(p, 'X=1\nEFFORTS=\'{"claude":["low","high"],"codex":["minimal"]}\'\n')
+            p = os.path.join(d, 'efforts.json')
+            with self.assertRaises(ValueError, msg='missing efforts.json must raise ValueError') as e:
+                dh.ds.cli_efforts(p)
+            self.assertIn(p, str(e.exception))
+            dh.write(p, '{"claude":["low","high"],"codex":["minimal"]}\n')
             self.assertEqual(dh.ds.cli_efforts(p), {'claude': frozenset({'low', 'high'}), 'codex': frozenset({'minimal'})},
-                             'efforts_reader: the one EFFORTS line of a CLI each')
-            for text, said in (('X=1\n', 'found 0'), ('EFFORTS=\'{"claude":["low"]}\'\nEFFORTS=\'{"claude":["low"]}\'\n', 'found 2'),
-                               ("X=1\nEFFORTS='{nope}'\n", f'{p}:2:'), ('EFFORTS="{\\"claude\\":[\\"low\\"]}"\n', f'{p}:1:'),
-                               ('EFFORTS=\'{"claude":"low"}\'\n', f'{p}:1:'), ("EFFORTS='{}'\n", f'{p}:1:'),
-                               ('EFFORTS=\'{"claude":[]}\'\n', f'{p}:1:'), ('EFFORTS=\'{"claude":["low",3]}\'\n', f'{p}:1:'),
-                               ("EFFORTS='[\"low\"]'\n", f'{p}:1:')):
+                             'efforts_reader: valid efforts.json maps each CLI to its efforts')
+            for text in ('', '{nope}', '{"claude":"low"}', '{}', '{"claude":[]}', '{"claude":["low",3]}',
+                         '["low"]', '{"":["low"]}', '{"claude":[""]}'):
                 with self.subTest(text=text):
                     dh.write(p, text)
-                    with self.assertRaises(ValueError, msg=f'efforts_reader_refuses: paths.sh {text!r} was read') as e:
+                    with self.assertRaises(ValueError, msg=f'efforts_reader_refuses: efforts.json {text!r} was read') as e:
                         dh.ds.cli_efforts(p)
-                    self.assertIn(said, str(e.exception), f'efforts_reader_names_the_line: paths.sh {text!r}')
+                    self.assertIn(p, str(e.exception), f'efforts_reader_names_path: efforts.json {text!r}')
 
-    def test_release_folder_has_no_efforts(self):
-        # Bug it catches: the server read conveyor/lib/paths.sh as it started, so a Board run from its release folder
-        # (no paths.sh) died before it served a page; and then, with no CLI list, it refused every --model, so the Tests
-        # page could not start a scan with the model the owner picked. With no paths.sh it takes each seat CLI with any
-        # effort of the base list, and the host checks the rest. The server is loaded from a copy of its own files in a
-        # folder with no conveyor/lib, as the release folder is, so a load that reads paths.sh fails here.
+    def test_release_folder_loads_bundled_efforts_and_fails_closed(self):
+        # Bug it catches: a standalone Board install (no paths.sh) silently falling back to guessed efforts when
+        # conveyor/lib/efforts.json is missing, or failing to load when efforts.json is bundled without paths.sh.
         with tempfile.TemporaryDirectory() as d:
             scripts = os.path.join(d, '.claude', 'scripts')
             panels = os.path.join(d, '.claude', 'dashboard', 'panels')
@@ -311,17 +308,22 @@ class PatternScan(unittest.TestCase):
                 if (name.startswith('dashboard_server') and name.endswith('.py')) or name == 'dashboard_hostcache.py':
                     shutil.copy(os.path.join(dh.SCRIPTS, name), scripts)
             shutil.copy(os.path.join(dh.VIEW, 'panels', 'tests.js'), panels)
+            spec = importlib.util.spec_from_file_location('dashboard_server_release_missing', os.path.join(scripts, 'dashboard_server.py'))
+            rel_missing = importlib.util.module_from_spec(spec)
+            with self.assertRaises(ValueError, msg='standalone Board without efforts.json must fail closed') as e:
+                spec.loader.exec_module(rel_missing)
+            self.assertIn(os.path.join(d, 'conveyor', 'lib', 'efforts.json'), str(e.exception))
+            eff = os.path.join(d, 'conveyor', 'lib', 'efforts.json')
+            dh.write(eff, '{"claude":["high"],"codex":["minimal"]}\n')
             spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
             rel = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(rel)
-            self.assertEqual(rel.PLUGIN_ROOT, d, 'release_folder_efforts: the copy did not load as a release folder')
-            # Codex too, not claude alone: a fallback of claude only refused the codex model the Board offers.
+            self.assertEqual(rel.PLUGIN_ROOT, d, 'standalone Board copy did not resolve PLUGIN_ROOT')
             for m in ('claude:claude-opus-5-5:high', 'codex:gpt-6.1-sol:minimal'):
-                self.assertTrue(rel.pattern_scan_model_ok(m), f'release_folder_efforts: a picked --model {m} refused with no paths.sh')
-            for m in ('gemini:m:high', 'claude:m:ultra', 'claude::high'):
-                self.assertFalse(rel.pattern_scan_model_ok(m), f'release_folder_efforts: --model {m} passed with no paths.sh')
-            dh.write(os.path.join(d, 'conveyor', 'lib', 'paths.sh'), 'EFFORTS=\'{"claude":["high"]}\'\n')
-            self.assertEqual(dh.ds.plugin_efforts(d), {'claude': frozenset({'high'})}, 'release_folder_efforts: a checkout\'s paths.sh is read')
+                self.assertTrue(rel.pattern_scan_model_ok(m), f'standalone Board refused bundled effort for {m}')
+            for m in ('claude:claude-opus-5-5:low', 'gemini:m:high', 'claude:m:ultra', 'claude::high'):
+                self.assertFalse(rel.pattern_scan_model_ok(m), f'standalone Board passed disallowed effort/CLI for {m}')
+            self.assertEqual(dh.ds.plugin_efforts(d), {'claude': frozenset({'high'}), 'codex': frozenset({'minimal'})})
 
     def test_filing_works_without_mapfile_and_with_separate_record(self):
         # Bug it catches (#3791): suite_plan_script ran `mapfile -d "" -t a` in the outer SSH bash before

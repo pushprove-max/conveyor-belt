@@ -4,6 +4,10 @@
 // actions.json read) and restores the presses atom it changed.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import './units-load.helpers.mjs'
 
@@ -22,16 +26,27 @@ const flush = () => new Promise(r => setImmediate(r))
 // Every node of a drawn tree (globalThis.h's nodes), depth first.
 const nodes = el => (el && typeof el === 'object' ? (Array.isArray(el) ? el.flatMap(nodes) : [el, ...(el.children ?? []).flatMap(nodes)]) : [])
 const buttonsOf = el => nodes(el).filter(n => n.type === 'Button')
-// The fetch script the press runs: it has an act mode; acts: each act's argument list, as the fake runs it.
+// The fetch script the press runs: it reports all capabilities; acts: each non-capabilities argument list, as the fake runs it.
 const FETCH = '/w/units-fetch.sh'
-const fakeEngine = (acts, onAct = () => undefined) => {
+const ALL_CAPS = 'capabilities\tact\t--from\tfile\tstamp\n'
+const fakeEngine = (acts, onAct = () => undefined, { caps = ALL_CAPS, mtimeMs = 1 } = {}) => {
   let t = NOW
   const toasts = []
   const $ = {
     plugin: { root: ROOT },
     clock: { now: async () => (t += 10), after: () => undefined },
-    fs: { read: async f => (f === FETCH ? 'if [ "$mode" = act ]' : (await import('node:fs/promises')).readFile(f, 'utf8')) },
-    process: { run: async argv => { acts.push(argv.slice(2)); onAct(argv); return { exitCode: 0, stdout: 'done\n', stderr: '' } } },
+    fs: {
+      stat: async f => { if (f === FETCH) return { mtimeMs }; throw new Error(`no ${f}`) },
+      read: async f => (f === FETCH ? '' : (await import('node:fs/promises')).readFile(f, 'utf8')),
+    },
+    process: {
+      run: async (argv, opts) => {
+        if (argv[1] === '-c' && argv[3] === 'units-caps') return typeof caps === 'function' ? caps(argv, opts) : caps === null ? { exitCode: 1, stdout: '', stderr: '' } : { exitCode: 0, stdout: caps, stderr: '' }
+        acts.push(argv.slice(2))
+        onAct(argv)
+        return { exitCode: 0, stdout: 'done\n', stderr: '' }
+      },
+    },
     ui: { toast: async s => { toasts.push(s) } },
   }
   return { $, toasts }
@@ -187,3 +202,113 @@ test('the full test suite line skips a newer release that ran no suite', async (
   assert.equal(await fullTail([FULL_7D, relRec('1.4.0', 1)]), 'failed 168h 0m ago')
   assert.equal(await fullTail([FULL_7D, relRec('1.4.0', 1, { suiteResult: 'passed', reused: { ran: [], kept: 9 } })]), 'failed 168h 0m ago')
 })
+
+// Bug it catches: source-text checks broke on innocuous shell refactors, and older engines lacking `capabilities` or
+// reporting malformed output must fail closed without invoking `act` or `file`.
+test('fetchCaps caches by (path, mtimeMs) and fails closed on missing, non-zero, or malformed responses', async () => {
+  const { fetchCaps } = await import('./units-actions.tsx?case=caps')
+  let calls = 0, mtime = 10, reply = { exitCode: 0, stdout: ALL_CAPS, stderr: '' }
+  const make$ = (statFn = async () => ({ mtimeMs: mtime })) => ({
+    fs: { stat: statFn },
+    process: { run: async () => { calls++; return reply } },
+  })
+  const $ = make$()
+  assert.deepEqual([...await fetchCaps($, FETCH)].sort(), ['--from', 'act', 'file', 'stamp'])
+  assert.deepEqual([...await fetchCaps($, FETCH)].sort(), ['--from', 'act', 'file', 'stamp'])
+  assert.equal(calls, 1, 'same (path, mtimeMs) was not cached')
+
+  mtime = 11
+  reply = { exitCode: 0, stdout: 'paths\t\t/home/u\tbakery\nhost\tbox\tlocal\t0\n', stderr: '' }
+  assert.deepEqual([...await fetchCaps($, FETCH)], [], 'old-engine full fetch output was accepted')
+  assert.equal(calls, 2, 'changed mtimeMs did not re-query capabilities')
+
+  mtime = 12
+  reply = { exitCode: 0, stdout: 'capabilities\tact file\n', stderr: '' }
+  assert.deepEqual([...await fetchCaps($, FETCH)], [], 'space-separated tokens were accepted')
+
+  mtime = 13
+  reply = { exitCode: 0, stdout: 'capabilities\tact\nextra\n', stderr: '' }
+  assert.deepEqual([...await fetchCaps($, FETCH)], [], 'multi-line output was accepted')
+
+  mtime = 14
+  reply = { exitCode: 1, stdout: ALL_CAPS, stderr: '' }
+  assert.deepEqual([...await fetchCaps($, FETCH)], [], 'non-zero exit was accepted')
+
+  const noStat = make$(async () => { throw new Error('ENOENT') })
+  assert.deepEqual([...await fetchCaps(noStat, FETCH)], [], 'unreadable fetch was accepted')
+  assert.equal(calls, 5, 'capabilities ran even though stat failed')
+
+  // A different path misses cache even at the same mtimeMs.
+  reply = { exitCode: 0, stdout: 'capabilities\tfile\n', stderr: '' }
+  assert.deepEqual([...await fetchCaps($, '/other/units-fetch.sh')], ['file'])
+  assert.equal(calls, 6, 'different fetch path did not re-query capabilities')
+})
+
+// Bug it catches: probing an older engine's units-fetch.sh in the project checkout with the user's host file and
+// Foreman folder runs a full snapshot fetch (and waits up to CAPS_MS) instead of exiting `nofile` right away.
+test('fetchCaps isolates capabilities probe from host file, project file and Foreman folder', async () => {
+  const { fetchCaps } = await import('./units-actions.tsx?case=caps-probe')
+  const dir = mkdtempSync(join(tmpdir(), 'units-caps-probe-'))
+  try {
+    const script = join(dir, 'old-fetch.sh')
+    writeFileSync(script, '#!/usr/bin/env bash\nprintf "pwd=%s home=%s xdg=%s fd=%s arg=%s\\n" "$PWD" "$HOME" "$XDG_CONFIG_HOME" "$CONVEYOR_FOREMAN_DIR" "$1"\n')
+    let got = null
+    const $ = {
+      fs: { stat: async () => ({ mtimeMs: 1 }) },
+      process: {
+        run: async (argv, opts) => {
+          assert.equal(opts?.cwd, '/', 'capabilities probe must run from /')
+          got = execFileSync(argv[0], argv.slice(1), { cwd: opts.cwd, encoding: 'utf8' })
+          return { exitCode: 0, stdout: got, stderr: '' }
+        },
+      },
+    }
+    assert.deepEqual([...await fetchCaps($, script)], [], 'old-engine probe output must fail closed')
+    assert.equal(got, 'pwd=/ home=/dev/null xdg=/dev/null fd=/dev/null arg=capabilities\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// Bug it catches: actionsEl or fileOf calling `act` or `file` on an older engine that lacks the required capability.
+test('actionsEl and fileOf fail closed when capabilities omit act, --from, or file', () => keep(async () => {
+  const { actionsEl, fileOf, presses } = await import('./units-actions.tsx?case=caps-refuse')
+  const snap = snapOf({ control: { mode: 'run' } })
+  const ui = { Box: 'Box', Text: 'Text', Button: 'Button' }
+  const acts = []
+  const { $ } = fakeEngine(acts, undefined, { caps: 'capabilities\tfile\tstamp\n', mtimeMs: 100 })
+  const pause = buttonsOf(await actionsEl($, ui, snap, NOW, 80, ctx)).find(b => b.props.label === 'Pause after current')
+  assert.ok(pause, 'expected Pause after current button')
+  pause.props.onPress()
+  for (let i = 0; i < 5; i++) await flush()
+  assert.deepEqual(acts, [], `act ran without act capability: ${JSON.stringify(acts)}`)
+  assert.match((await read($, presses)).said['loop:bookstore']?.text ?? '', /has no act mode/)
+
+  const noFile = []
+  const { $: $noFile } = fakeEngine(noFile, undefined, { caps: 'capabilities\tact\n', mtimeMs: 101 })
+  const miss = await fileOf($noFile, FETCH, '/w', { card: 'c1', from: null }, 'bookstore', 'shot', `${'a'.repeat(40)}.png`)
+  assert.ok('why' in miss && miss.why.includes('has no file mode'))
+  assert.deepEqual(noFile, [], `file ran without file capability: ${JSON.stringify(noFile)}`)
+
+  const withFile = []
+  const { $: $file } = fakeEngine(withFile, undefined, { caps: 'capabilities\tfile\n', mtimeMs: 102 })
+  const hit = await fileOf($file, FETCH, '/w', { card: 'c1', from: null }, 'bookstore', 'shot', `${'a'.repeat(40)}.png`)
+  assert.deepEqual(hit, { path: 'done' })
+  assert.deepEqual(withFile.map(a => a[0]), ['file'])
+
+  // --from check: live-feed card action (Approve is a two-press action) must refuse when capabilities has act but not --from.
+  const noFromActs = []
+  const { $: $noFrom } = fakeEngine(noFromActs, undefined, { caps: 'capabilities\tact\n', mtimeMs: 103 })
+  const feedSnap = snapOf({ needsYou: { waiting: [{ card: 'c1', issue: 1, title: 'T', text: 'change' }], blocked: [] } })
+  feedSnap.needs[0].from = { ssh: 'lab', main: '/w/bookstore' }
+  const approve = buttonsOf(await actionsEl($noFrom, ui, feedSnap, NOW, 80, ctx)).find(b => b.props.label === 'Approve')
+  assert.ok(approve, 'expected Approve button for waiting card')
+  approve.props.onPress()
+  await flush()
+  const confirm = buttonsOf(await actionsEl($noFrom, ui, feedSnap, NOW, 80, ctx)).find(b => b.props.label.startsWith('Click again'))
+  assert.ok(confirm, 'expected armed Approve button after first press')
+  confirm.props.onPress()
+  for (let i = 0; i < 5; i++) await flush()
+  assert.deepEqual(noFromActs, [], `act ran with --from missing: ${JSON.stringify(noFromActs)}`)
+  assert.match((await read($noFrom, presses)).said['need:bookstore/c1']?.text ?? '', /cannot check where this row was read/)
+}))

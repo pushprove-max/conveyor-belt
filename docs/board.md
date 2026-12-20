@@ -4220,7 +4220,10 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   When there are more than 50 matching dropped entries, it shows the newest 50 rows first. A line at the bottom shows
   "Showing N of M" and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open
   rows and page size. When you change the filter or pick another project in **Show**, the list returns to the first 50
-  rows. The **Moved up to harm, 30 days** tile and section read all M dropped entries. Each dropped row shows its
+  rows. The live snapshot keeps all 30-day **Moved up to harm** entries, every row from the latest fix run, and the
+  newest 200 remaining dropped entries. The badge and header show the exact total count; when entries are left out, the
+  header also shows how many are loaded and the footer shows how many are not loaded. The **Moved up to harm, 30 days**
+  tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). Each dropped row shows its
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
   and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason

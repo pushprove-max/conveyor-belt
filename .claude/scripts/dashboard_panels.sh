@@ -69,7 +69,7 @@
 #           area, finding, why, effect, heal (its healof mark, else null), from, seen, sightings, expired (the dropped mark it had before a sighting took it
 #           back to the list), file (the file its finding names, as the batch groups it; null for none), check and fix (the marks of the last
 #           `heals check` and `heals fix`, else null); docs entries without the last seven), batched ({id: the batch card
-#           that holds it} of each line a batch card holds), docs (its docs list, {areas, batched, entries} alike), dropped (the
+#           that holds it} of each line a batch card holds, plus fixed-by-batch dropped entries), docs (its docs list, {areas, batched, entries} alike), dropped (the
 #           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check and fix as above),
 #           check and fix (the records of the last `heals check` and `heals fix`, else null) fixable ({ids, estimate} of a start of `heals fix`, else null), stepModels (the default model of each step, else null), settings (the control record's heals, else null), seats (the project's modelSettings reviewer and builder, whose models a step takes, else null) and ssot (the SSOT drift audit payload {run, coverage, open, dismissed, filed}, else null)}.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
@@ -266,13 +266,15 @@ _PANELS_HISTORY_DEFS_JQ='
        # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries fill heal via healof (HEALOFJQ).
        # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
        # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
+       # droppedTotal: the count of dropped entries before capping (null on an older snapshot or a malformed value).
        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null), ssot: (.ssot // null),
            entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof,
              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
            batched: (.batched | objects // {}),
            docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof}]}) // {areas: [], batched: {}, entries: []},
-           dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end;
+           dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}],
+           droppedTotal: (.droppedTotal | if type == "number" and . >= 0 and . == floor then . else null end)}]}} end;
   def panel_cost($R; $cerr; $lim): if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
      else {error: null, data: {
        cards: (if $R == null then null else
@@ -761,19 +763,34 @@ stream_conv() {
   jq -ce 'select(objects and (.records | type == "array") and (.stream | type == "object"))' "$f" 2>/dev/null
 }
 
-# Samples every source into a private folder, then publishes data.js with one rename. A failure keeps the last good
-# data.js and exits nonzero. The two slow reads (ssh, the usage read) run beside the rest. Conveyor's part is the live
-# feed's, taken as data.js is built, so a cycle never publishes an older one than the feed did; only with no feed
-# running is Conveyor read here, by the one ssh command, and that part is marked as no live one (stream.live false,
-# heardAt the time of the read).
+# mtime_ns_max <file>... -- prints the newest mtime as epoch nanoseconds among readable files (0 when none exists).
+mtime_ns_max() {
+  local m
+  m=$(p_mtimens "$@" | sort -n | tail -n 1) || m=''
+  printf '%s' "${m:-0}"
+}
+
+# Samples every source into a private folder, then builds and publishes data.js with one rename. A failure keeps the
+# last good data.js and exits nonzero. The two slow reads (ssh, the usage read) run beside the rest. Conveyor's part
+# is the live feed's, refreshed outside .publish.lock before panels() runs; only with no feed running is Conveyor read
+# here, by the one ssh command, and marked as no live one (stream.live false, heardAt the time of the read).
 render() {
   panels_jq_init || return 1
   NOW=$(date +%s)
   mkdir -p "$CACHE" || return 1
-  RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
+  RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
   cd "$PP_MAIN" || return 1
-  local rc=0 a='' b k conv why
-  stream_conv > "$RUN/conveyor.json" || { conveyor > "$RUN/conveyor.json" & a=$!; }
+  local rc=0 a='' b k why c_ns c_ns2 conv_ns parts_ns conv_mode=stream live_ns=0 l_ns2
+  c_ns=$(mtime_ns_max "$OUT/stream.json")
+  live_ns=$(mtime_ns_max "$OUT/stream.json" "$OUT/stream-alive.json")
+  if stream_conv > "$RUN/conveyor.json"; then
+    conv_ns=$c_ns
+  else
+    conv_mode=cycle
+    conv_ns=$(date +%s%N)
+    live_ns=$conv_ns
+    conveyor > "$RUN/conveyor.json" & a=$!
+  fi
   limit > "$RUN/limit.json" & b=$!
   decisions > "$RUN/decisions.json" || rc=1
   lanes > "$RUN/lanes.json" || rc=1
@@ -795,15 +812,28 @@ render() {
   for k in limit decisions lanes foremen; do
     cp "$RUN/$k.json" "$CACHE/.part-$k.json.$$" && mv -f "$CACHE/.part-$k.json.$$" "$CACHE/part-$k.json" || return 1
   done
-  publish_lock || return 1
-  if conv=$(stream_conv); then printf '%s\n' "$conv" > "$RUN/conveyor.json"; fi
-  publish
+  parts_ns=$(mtime_ns_max "$CACHE"/part-{limit,decisions,lanes,foremen}.json)
+  c_ns=$(mtime_ns_max "$OUT/stream.json")
+  l_ns2=$(mtime_ns_max "$OUT/stream.json" "$OUT/stream-alive.json")
+  if stream_conv > "$RUN/conveyor.stream"; then
+    c_ns2=$(mtime_ns_max "$OUT/stream.json")
+    if [ "$c_ns2" != "$c_ns" ]; then
+      l_ns2=$(mtime_ns_max "$OUT/stream.json" "$OUT/stream-alive.json")
+      if stream_conv > "$RUN/conveyor.stream"; then c_ns=$c_ns2; else rm -f "$RUN/conveyor.stream"; fi
+    fi
+    if [ -s "$RUN/conveyor.stream" ]; then
+      mv -f "$RUN/conveyor.stream" "$RUN/conveyor.json"
+      conv_ns=$c_ns; live_ns=$l_ns2; conv_mode=stream
+    fi
+  fi
+  rm -f "$RUN/conveyor.stream"
+  publish "$conv_ns" "$parts_ns" "$conv_mode" "$live_ns"
 }
 
 # panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
 # not read}), from the same jq run. With `history`, only the four historical panels (landed, metrics, cost, declined),
-# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
+# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: once the kept parts exist, a --publish runs jq 3 times (up to 5 if stream.json changes mid-read and foreman_notes_merge() must re-merge).
 # A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes
 # before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
@@ -832,33 +862,69 @@ board_install() {
   if [[ $n =~ ^[0-9a-f]{40}$ ]]; then echo "${n:0:12}"; else echo install; fi
 }
 
-# publish -- data.js from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json), with one rename, and limit.json beside it, with one rename of its own: the usage limit
-# alone, for the plugin's pane in Claude Code, which never reads data.js (data.js grows with the projects and their tests, past any cap a reader can set). Each part was checked once before it
-# is here, so it is not checked again: render checks what it read, stream_conv gives only a whole stream.json, and a kept part was checked by the cycle that kept it. data.js is panels' one jq
-# output, so it is not parsed again either.
+# publish [<conv_ns> <parts_ns> [<mode> [<live_ns>]]] -- build data.js and limit.json into temp files outside
+# .publish.lock, then take .publish.lock only for the staleness check (dropping strictly older builds when data.js
+# exists; a quiet live stream with a fresher alive file supersedes a fallback cycle), foreman-notes merge, atomic
+# renames, and stamp update. Each part was checked once before it is here, so it is not checked again.
 publish() {
-  PUB=$(mktemp "$OUT/.data.js.XXXXXX") || return 1
-  { panels limit | { IFS= read -r l && printf '%s\n' "$l" > "$RUN/limit.out" && printf 'window.DASH = ' && cat; } || exit 1; } > "$PUB" \
+  local conv_ns=${1:-0} parts_ns=${2:-0} mode=${3:-stream} live_ns=${4:-${1:-0}} tmp_lim cur_c=0 cur_p=0 cur_m=stream stale=0
+  PUB=$(mktemp "$OUT/.data.js.$$.XXXXXX") || return 1
+  tmp_lim="$RUN/limit.out"
+  { panels limit | { IFS= read -r l && printf '%s\n' "$l" > "$tmp_lim" && printf 'window.DASH = ' && cat; } || exit 1; } > "$PUB" \
     || { echo "dashboard: the page parts could not be built" >&2; return 1; }
   printf ';\n' >> "$PUB"
-  chmod 644 "$PUB" && mv -f "$PUB" "$OUT/data.js" || return 1
-  chmod 644 "$RUN/limit.out" && mv -f "$RUN/limit.out" "$OUT/limit.json" || return 1
+  chmod 644 "$PUB" "$tmp_lim" || return 1
+  publish_lock || return 1
+  if [ -e "$OUT/data.js" ] && [ -s "$CACHE/.publish.stamp" ] && { [ "$conv_ns" != 0 ] || [ "$parts_ns" != 0 ]; }; then
+    read -r cur_c cur_p cur_m < "$CACHE/.publish.stamp" || { cur_c=0; cur_p=0; cur_m=stream; }
+    [[ $cur_c =~ ^[0-9]+$ ]] || cur_c=0
+    [[ $cur_p =~ ^[0-9]+$ ]] || cur_p=0
+    [ "$cur_m" = cycle ] || cur_m=stream
+    if [ "$mode" = stream ] && [ "$cur_m" = cycle ]; then
+      if (( 10#$live_ns < 10#$cur_c )); then stale=1; fi
+    elif (( 10#$conv_ns < 10#$cur_c || (10#$conv_ns == 10#$cur_c && 10#$parts_ns < 10#$cur_p) )); then
+      stale=1
+    fi
+    if [ "$stale" = 1 ]; then
+      rm -rf "$RUN" "$PUB"; RUN='' PUB=''
+      publish_unlock
+      return 0
+    fi
+  fi
+  foreman_notes_merge || echo "dashboard: could not update foreman-notes.json" >&2
+  mv -f "$PUB" "$OUT/data.js" || { publish_unlock; return 1; }
+  mv -f "$tmp_lim" "$OUT/limit.json" || { publish_unlock; return 1; }
+  if [ "$conv_ns" != 0 ] || [ "$parts_ns" != 0 ]; then
+    printf '%s %s %s\n' "$conv_ns" "$parts_ns" "$mode" > "$CACHE/.publish.stamp.$$" \
+      && mv -f "$CACHE/.publish.stamp.$$" "$CACHE/.publish.stamp" \
+      || rm -f "$CACHE/.publish.stamp.$$"
+  fi
   rm -rf "$RUN"; RUN='' PUB=''
   publish_unlock
 }
 
 # --publish: data.js again from the live feed's stream.json and the parts the last cycle kept. When neither stream.json
-# nor stream-alive.json is fresh (stream_conv) it does nothing: the cycle publishes. A part no cycle has kept yet (the first start, its slow reads still
-# out) goes on the page as "not read yet", so the feed's first card events never wait for those reads. stream.json is
-# read once, under the lock, so no build publishes an older one than the build before it did.
+# nor stream-alive.json is fresh (stream_conv) it does nothing: the cycle publishes. A part no cycle has kept yet (the
+# first start, its slow reads still out) goes on the page as "not read yet", so the feed's first card events never wait
+# for those reads. stream_conv() and panels() run outside .publish.lock; publish() acquires the lock only to check
+# the (conv_ns, parts_ns, mode) stamp and atomically swap data.js and limit.json.
 republish() {
   panels_jq_init || return 1
   NOW=$(date +%s)
-  RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
+  RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
+  local p_ns c_ns c_ns2 l_ns
+  p_ns=$(mtime_ns_max "$CACHE"/part-{limit,decisions,lanes,foremen}.json)
   kept_parts || return 1
-  publish_lock || return 1
-  stream_conv > "$RUN/conveyor.json" || return 0  # not fresh: the EXIT trap removes $RUN and the lock
-  publish
+  c_ns=$(mtime_ns_max "$OUT/stream.json")
+  l_ns=$(mtime_ns_max "$OUT/stream.json" "$OUT/stream-alive.json")
+  stream_conv > "$RUN/conveyor.json" || return 0  # not fresh: the EXIT trap removes $RUN
+  c_ns2=$(mtime_ns_max "$OUT/stream.json")
+  if [ "$c_ns2" != "$c_ns" ]; then
+    l_ns=$(mtime_ns_max "$OUT/stream.json" "$OUT/stream-alive.json")
+    stream_conv > "$RUN/conveyor.json" || return 0
+    c_ns=$c_ns2
+  fi
+  publish "$c_ns" "$p_ns" stream "$l_ns"
 }
 
 # kept_parts [part ...] -- the parts the last cycle kept (default: limit, decisions, lanes, foremen) into $RUN; one no cycle has kept yet

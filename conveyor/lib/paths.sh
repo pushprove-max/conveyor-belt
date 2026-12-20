@@ -444,7 +444,8 @@ CAP0=6
 # each provider's own: OpenCode refuses one the model has not, "Variant unavailable", read as a session that did not start, nostart()).
 # agy's --effort (an Antigravity builder's) takes those its model offers, from low to max.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/modelpick.sh, which conveyor.sh sources beside this file
-EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low","medium","high","xhigh"],"opencode":["minimal","low","medium","high","xhigh","max"],"antigravity":["low","medium","high","xhigh","max"]}'
+EFFORTS=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and length > 0 and (to_entries | all((.key | length > 0) and (.value | type == "array" and length > 0 and all(type == "string" and length > 0)))))' "$CODE/lib/efforts.json" 2>/dev/null) \
+  || { echo "conveyor: the efforts list $CODE/lib/efforts.json is missing or invalid" >&2; exit 1; }
 # The pack's own models for a seat, by the program that runs them, from its models.allowed: the seed's (the first
 # of them) and the program of a seat the control record names by its model alone (no cli). They limit nothing the
 # record names with its CLI (seatnow()): any CLI installed here runs any model named, listed by it or not. The builder's

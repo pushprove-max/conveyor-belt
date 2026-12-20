@@ -76,9 +76,15 @@ const ui = { Box: 'Box', Text: 'Text', Button: 'Button', Image: 'Image' }
 const FETCH = '/nonexistent/units-fetch.sh'
 const $ = {
   plugin: { root: '/nonexistent' }, clock: { now: async () => NOW },
-  fs: { read: async (f, o) => (f === FETCH ? 'if [ "$mode" = file ]' : o?.as === 'bytes' && f === `/pics/${BEFORE}` ? { base64: PNG_BEFORE }
-    : o?.as === 'bytes' && f === `/pics/${AFTER}` ? { base64: PNG_AFTER } : Promise.reject(new Error('no file'))) },
-  process: { run: async argv => (argv[2] === 'file' ? { exitCode: 0, stdout: `/pics/${argv.at(-1)}\n`, stderr: '' } : Promise.reject(new Error('no run'))) },
+  fs: {
+    stat: async f => (f === FETCH ? { mtimeMs: 1 } : Promise.reject(new Error('no file'))),
+    read: async (f, o) => (o?.as === 'bytes' && f === `/pics/${BEFORE}` ? { base64: PNG_BEFORE }
+      : o?.as === 'bytes' && f === `/pics/${AFTER}` ? { base64: PNG_AFTER } : Promise.reject(new Error('no file'))),
+  },
+  process: {
+    run: async argv => (argv[1] === '-c' && argv[3] === 'units-caps' ? { exitCode: 0, stdout: 'capabilities\tact\t--from\tfile\tstamp\n', stderr: '' }
+      : argv[2] === 'file' ? { exitCode: 0, stdout: `/pics/${argv.at(-1)}\n`, stderr: '' } : Promise.reject(new Error('no run'))),
+  },
 }
 const ctx = { main: '/r/main', fetch: async () => FETCH }
 // As units.tsx draws a Line: one Text a run.

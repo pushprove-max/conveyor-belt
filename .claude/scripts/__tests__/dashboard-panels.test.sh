@@ -358,6 +358,18 @@ parts '{"limit": null}' "$BATCH_SNAP"
 q '.panels.tests.data.healsBatched' '{"h111111111111":"c-batch-1","d222222222222":42,"h333333333333":"c-batch-2"}' \
   "tests panel must expose healsBatched from selfheals.batched, docs.batched and fixed-batch dropped entries"
 
+# Bug it catches (#3820): panel_declined dropped selfheals.droppedTotal or leaked malformed values instead of
+# normalizing them to null, breaking exact badge/header counts for bounded live snapshots.
+parts '{"limit": null}' \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": 5500}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": []}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": -1}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": 1.5}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": "5"}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": true}}')"
+q '[.panels.declined.data.heals[].droppedTotal]' '[5500,null,null,null,null,null]' \
+  "panel_declined must pass through non-negative integer droppedTotal and normalize missing or malformed values to null"
+
 # Bug it catches: panels() omitted the control-defaults.json suiteMachine fallback or failed to drop empty and
 # non-string values from snapshot suiteDefaults, so older or malformed snapshots lost defaults or leaked bad entries.
 SD0=$(jq -ce '.defaults.suiteMachine | objects | select(length > 0)' "$SOURCE/conveyor/lib/control-defaults.json") \
@@ -395,7 +407,7 @@ echo colliding > "$LDIR/fast/notes.md"
 LZ=$T/lazy
 mkdir -p "$LZ/.claude/scripts" "$LZ/conveyor/lib" "$LZ/cfg/conveyor" "$LZ/main" "$LZ/out/cache" "$LZ/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$LZ/.claude/scripts/"
-cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$LZ/conveyor/lib/"
+cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$SOURCE/conveyor/lib/portable.sh" "$LZ/conveyor/lib/"
 printf '# malformed heals.sh with no HEALOFJQ\n' > "$LZ/conveyor/lib/heals.sh"
 printf '%s\n' '{"host":"devbox","main":"/srv/p0","ssh":"devbox","records":[{"repo":"p0","main":"/srv/p0"}]}' > "$LZ/cfg/conveyor/host.json"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/awk-calls"\nexit 99\n' "$LZ" > "$LZ/bin/awk"
@@ -423,5 +435,62 @@ for sub in "" "--publish" "--history"; do
   [ "$rc" -ne 0 ] && [[ $err == *"dashboard: HEALOFJQ not found in $LZ/conveyor/lib/heals.sh"* ]] \
     || fail "malformed HEALOFJQ did not fail dashboard.sh ${sub:-<render>} with expected error: rc=$rc err=$err"
 done
+
+# Bug it catches (#3819): publish() held .publish.lock during panels() jq execution, and an older build finishing
+# second overwrote a newer build's data.js, limit.json and .publish.stamp; concurrent foreman_notes() also lost writes.
+PUBDIR=$T/puborder
+mkdir -p "$PUBDIR/out/cache" "$PUBDIR/run-old" "$PUBDIR/run-new" "$PUBDIR/run-same"
+# Build helper that runs dashboard.sh's real publish/publish_lock/foreman_notes against $PUBDIR/out.
+pub_call() {
+  local run=$1 host=$2 pct=$3 c_ns=$4 p_ns=$5 note_at=${6:-} mode=${7:-stream} live_ns=${8:-$4}
+  mkdir -p "$run"
+  jq -cn --arg h "$host" --arg now "$AT" --arg na "$note_at" --argjson p "$pct" \
+    '{host: $h, reachable: true, error: null, records: [{repo: $h, steered: true, snap: ({time: $now, day: ($now | .[:10]), needsYou: {waiting: [], blocked: [], before: []}, belt: [], queue: {next: []}, landed: [], landedCount: 0, health: {time: $now, loop: true, newest: $now, blocked: [], waiting: [], stuck: [], unpushed: [], builderCap: 3}, cost: {today: 0, week: 0, perLanded: null, landedAfter: {"1": 0, "2": 0, "3": 0, more: 0}, unpricedSteps: 0, cards: []}} + (if $na != "" then {foremanNoteAt: $na} else {} end))}]}' > "$run/conveyor.json"
+  jq -cn --argjson p "$pct" '{limit: {usedPct: $p, resetsAt: null, history: []}, error: null}' > "$run/limit.json"
+  echo '{"decisions": null, "unsent": []}' > "$run/decisions.json"
+  echo '{"error": null, "records": []}' > "$run/lanes.json"
+  echo '{"error": null, "foremen": []}' > "$run/foremen.json"
+  CONVEYOR_MAIN="$T" CONVEYOR_DASHBOARD_DIR="$PUBDIR/out" bash -c '
+    set -euo pipefail
+    eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$0")"
+    ensure_out; panels_jq_init; NOW=1796817600; RUN=$1
+    publish "$2" "$3" "$4" "$5"
+  ' "$HERE/dashboard.sh" "$run" "$c_ns" "$p_ns" "$mode" "$live_ns"
+}
+# Commit newer build first (with note for p-new), then finish older build (with note for p-old) second.
+pub_call "$PUBDIR/run-new" p-new 77 2000000000000000000 1000000000000000000 "2026-12-09T12:00:00Z" || fail "newer publish failed"
+pub_call "$PUBDIR/run-old" p-old 11 1000000000000000000 1000000000000000000 "2026-12-09T11:00:00Z" || fail "stale publish exited non-zero"
+grep -qF '"p-new"' "$PUBDIR/out/data.js" || fail "older publish overwrote newer data.js"
+[ "$(jq -r '.limit.usedPct' "$PUBDIR/out/limit.json")" = 77 ] || fail "older publish overwrote newer limit.json"
+[ "$(cat "$PUBDIR/out/cache/.publish.stamp")" = "2000000000000000000 1000000000000000000 stream" ] || fail "older publish overwrote .publish.stamp"
+[ ! -e "$PUBDIR/run-old" ] && [ -z "$(find "$PUBDIR/out" -maxdepth 1 -name '.data.js.*')" ] || fail "stale publish leaked temp files"
+flock -n "$PUBDIR/out/cache/.publish.lock" true || fail "stale publish left .publish.lock held"
+# A fallback cycle is superseded by a quiet stream with a fresher alive file, not by a stream read before the cycle.
+pub_call "$PUBDIR/run-same" p-cycle 33 2500000000000000000 1000000000000000000 "" cycle || fail "cycle publish failed"
+pub_call "$PUBDIR/run-old" p-stale-stream 44 2000000000000000000 1000000000000000000 "" stream 2400000000000000000 || fail "pre-cycle stream publish exited non-zero"
+grep -qF '"p-cycle"' "$PUBDIR/out/data.js" || fail "pre-cycle stream build overwrote fallback cycle"
+pub_call "$PUBDIR/run-same" p-quiet-stream 55 2000000000000000000 1000000000000000000 "" stream 2600000000000000000 || fail "quiet stream publish failed"
+grep -qF '"p-quiet-stream"' "$PUBDIR/out/data.js" || fail "quiet stream with fresh alive file did not supersede fallback cycle"
+# Same stream mtime with older parts must be dropped; newer parts must update data.js and limit.json.
+pub_call "$PUBDIR/run-old" p-old-parts 22 2000000000000000000 500000000000000000 || fail "older-parts publish exited non-zero"
+[ "$(jq -r '.limit.usedPct' "$PUBDIR/out/limit.json")" = 55 ] || fail "older-parts publish overwrote newer limit.json"
+pub_call "$PUBDIR/run-same" p-new-parts 88 2000000000000000000 1500000000000000000 "2026-12-09T12:05:00Z" || fail "newer-parts publish failed"
+[ "$(jq -r '.limit.usedPct' "$PUBDIR/out/limit.json")" = 88 ] || fail "newer-parts publish did not update limit.json"
+# Concurrent foreman_notes() snapshots merged under .publish.lock preserve both projects' timestamps.
+mkdir -p "$PUBDIR/run-fn-a" "$PUBDIR/run-fn-b"
+printf '{"p-a":"2026-12-09T10:00:00Z"}\n' > "$PUBDIR/run-fn-a/foreman-notes.json"
+printf '{"p-b":"2026-12-09T10:05:00Z"}\n' > "$PUBDIR/run-fn-b/foreman-notes.json"
+CONVEYOR_MAIN="$T" CONVEYOR_DASHBOARD_DIR="$PUBDIR/out" bash -c '
+  set -euo pipefail
+  eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$0")"
+  ensure_out; RUN=$1; foreman_notes_merge; RUN=$2; foreman_notes_merge
+' "$HERE/dashboard.sh" "$PUBDIR/run-fn-a" "$PUBDIR/run-fn-b" || fail "foreman_notes_merge failed"
+[ "$(jq -c '{a: ."p-a", b: ."p-b", n: ."p-new"}' "$PUBDIR/out/cache/foreman-notes.json")" = '{"a":"2026-12-09T10:00:00Z","b":"2026-12-09T10:05:00Z","n":"2026-12-09T12:00:00Z"}' ] \
+  || fail "foreman_notes_merge lost a concurrent project note: $(cat "$PUBDIR/out/cache/foreman-notes.json")"
+# mtime_ns_max returns 0 for missing files and strictly increases across distinct nanosecond writes.
+touch -d '2026-12-09 12:00:00.123456789 UTC' "$PUBDIR/t1"
+touch -d '2026-12-09 12:00:00.223456789 UTC' "$PUBDIR/t2"
+ns_res=$(HERE=$HERE bash -c 'set -euo pipefail; . "$HERE/../../conveyor/lib/portable.sh"; . "$HERE/dashboard_panels.sh"; printf "%s %s %s\n" "$(mtime_ns_max "$1/missing")" "$(mtime_ns_max "$1/t1")" "$(mtime_ns_max "$1/t1" "$1/t2")"' _ "$PUBDIR")
+[ "$ns_res" = "0 1796817600123456789 1796817600223456789" ] || fail "mtime_ns_max wrong: $ns_res"
 
 echo "dashboard-panels: ok"

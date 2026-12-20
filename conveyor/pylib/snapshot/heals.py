@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
-newest first with its areas, the lines a batch card holds (batched), the dropped entries, the last sort, the record of the last `heals check` (check;
+newest first with its areas, the lines a batch card holds (batched, plus fixed-by-batch dropped {id: filed} entries so
+capping dropped keeps batch-fix history), the bounded dropped entries (all 30-day harm entries from dropped or expired
+marks, all entries from the latest heals fix run, and up to the newest DROPPED_CAP remaining entries) with
+droppedTotal (the count of dropped entries before capping), the last sort, the record of the last `heals check` (check;
 each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), what a start
 of `heals fix` takes now (fixable), and the default model of each step (stepModels). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
@@ -8,6 +11,7 @@ lib/areas.sh), the line of it, and the test files the test map gives that file (
 lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
 HEALOFJQ, lib/heals.sh). None when the shell's jq stops on a value it cannot read."""
 import json
+import math
 import os
 import re
 import subprocess
@@ -22,6 +26,7 @@ from .jqv import (
     JqError,
     each,
     enc,
+    fromdate_or,
     g,
     group_by,
     isnum,
@@ -298,6 +303,59 @@ def harmends(es, en):
     return out
 
 
+DROPPED_CAP = 200
+HARM_DAYS = 30
+
+
+def _id_ok(v):
+    """True when v is a non-empty string or a finite JSON number (matching dashboard_panels.sh and heals-sheet.js)."""
+    return (isinstance(v, str) and v != "") or (isnum(v) and math.isfinite(v))
+
+
+def _is_harm_30d(x, cutoff):
+    """True when x's primary harm mark (_harms(x), matching harmMark() in heals-page.js) has a valid time >= cutoff."""
+    ks = _harms(x)
+    if not ks:
+        return False
+    mt = x[ks[0]].get("time")
+    ts = fromdate_or(mt) if isinstance(mt, str) else None
+    return ts is not None and ts >= cutoff
+
+
+def _bound_dropped(xs, now, fix_id):
+    """Keep all 30-day harm entries (matching harmMark(): dropped first, else expired), all entries from the latest
+    heals fix run (fix.run == fix_id), and up to the newest DROPPED_CAP remaining entries; returns
+    (kept_newest_first, total, dropped_batched), where total counts entries with a dropped object before capping and
+    dropped_batched maps {id: filed} for every dropped fixed-by-batch entry so capping never drops batch-fix state."""
+    # Sort valid ISO timestamps ahead of malformed strings (e.g. "not-a-date") so bad dates cannot displace real rows.
+    def sort_key(x):
+        raw = g(x, "dropped", "time")
+        s = raw if raw not in (None, False) else ""
+        ts = fromdate_or(s) if isinstance(s, str) else None
+        return [1, ts, s] if ts is not None else [0, 0, s]
+
+    ordered = sort_by(xs, sort_key)[::-1]
+    cutoff = now - HARM_DAYS * 86400
+    kept, rest, total, dropped_batched = [], 0, 0, {}
+    for x in ordered:
+        d = x.get("dropped")
+        is_entry = isinstance(d, dict)
+        if is_entry:
+            total += 1
+            if (isinstance(x.get("id"), str) and d.get("why") == "fixed"
+                    and _id_ok(d.get("batch")) and _id_ok(d.get("filed"))):
+                dropped_batched.setdefault(x["id"], d["filed"])
+        is_harm_30d = is_entry and _is_harm_30d(x, cutoff)
+        fx = x.get("fix")
+        is_fix_run = bool(fix_id) and isinstance(fx, dict) and fx.get("run") == fix_id
+        if is_harm_30d or is_fix_run:
+            kept.append(x)
+        elif rest < DROPPED_CAP:
+            kept.append(x)
+            rest += 1
+    return kept, total, dropped_batched
+
+
 def healssnap(f, cards=(), ended=None, snap=None):
     """healssnap(): the selfheals part, with the card lines cards and the ended list's text ended (the snapshot's copy
     of each) for whether each move up to harm's card has ended, and the snapshot record snap ($d/out: its inFlight,
@@ -311,14 +369,18 @@ def healssnap(f, cards=(), ended=None, snap=None):
     try:
         nm = healsnamed(tm)
         es, xs = [checkby(x) for x in stream(sh)], [checkby(x) for x in stream(os.path.join(f.st, "healsdropped.jsonl"))]
-        en = healsended(f, xs + es, cards, ended, snap)
+        fix = fixpart(f)
+        fix_id = fix.get("id") if isinstance(fix, dict) and isinstance(fix.get("id"), str) and fix["id"] else None
+        kept, dropped_total, dropped_batched = _bound_dropped(xs, f.clock(), fix_id)
+        en = healsended(f, kept + es, cards, ended, snap)
         o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
         o = harmends([{**x, "heal": healof(x)} for x in o], en)
         ds = stream(os.path.join(f.st, "docsdrift.jsonl"))
         do = [{**x, "heal": healof(x)} for x in _open(ds)]
-        dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
-        return {"entries": o, "areas": _areas(o), "batched": _held(es), "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
-                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f),
+        dropped = harmends(kept, en)
+        return {"entries": o, "areas": _areas(o), "batched": {**dropped_batched, **_held(es)}, "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
+                "droppedTotal": dropped_total,
+                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fix,
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f), "ssot": ssotpart(f)}
     except JqError:
         return None

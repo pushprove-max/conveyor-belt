@@ -391,7 +391,8 @@ HARNESS = r'''
 R=$1 S=$2
 HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds HOST=$S/host.json
 eval "$(sed -n "/^PYMOD='/,/^import runpy/p" "$R/lib/records.sh")"
-for v in CAP0 EFFORTS CLINAMES OKMODELS MISSING; do eval "$(awk -v v="$v" 'index($0, v "=") == 1 { on = 1 } on { print } on && /'"'"'$/ { exit }' "$R/lib/paths.sh")"; done
+for v in CAP0 CLINAMES OKMODELS MISSING; do eval "$(awk -v v="$v" 'index($0, v "=") == 1 { on = 1 } on { print } on && /'"'"'$/ { exit }' "$R/lib/paths.sh")"; done
+EFFORTS=$(jq -ce . "$R/lib/efforts.json") || exit 99
 eval "$(awk '/^acctdir\(\) \{/ { on = 1 } /^acctnames\(\)/ { on = 0 } /^acctenv\(\) \{/ { on = 1 } /^# <folder from acctenv>/ { on = 0 } on' "$R/lib/paths.sh")"
 . "$R/lib/control.sh" || exit 99
 names() { :; }; endedrecs() { :; }; turncards() { :; }; movedlocked() { :; }; blockclear() { :; }; signinback() { :; }

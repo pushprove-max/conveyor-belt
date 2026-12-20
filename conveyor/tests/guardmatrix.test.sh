@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine contract case: shared write-guard attack matrix running Write, Edit, MultiEdit (benign top-level file_path with
-# sensitive edits[].file_path), 0-hunk apply_patch *** Move to:, *** Move to: onto package.json, and valid multi-hunk
-# apply_patch on package.json through both conveyor/opencode/screen.mjs (patchcalls() + screen()) and
-# conveyor/guard-dispatch.sh (stock command form so fast() is exercised) against bugfix-test-lock.sh,
-# dependency-addition-guard.sh, decided-write-guard.sh, and plan-before-edit.sh.
+# Engine contract cases: shared write-guard attack matrix (Write, Edit, MultiEdit, apply_patch) and guard-dispatch.sh /
+# opencode/guard.sh parity characterization tests (mixed text/JSON outputs, continue: false, rewrite conflicts vs
+# cross-group forwarding, interleaved blocking/nonblocking ordering, and refusals vs guardfail counts).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # occardhooks()
 
 # Write one per-guard settings file for screen.mjs -> guard.sh so no earlier guard short-circuits a later one.
 gm_settings() {
@@ -189,4 +188,286 @@ EOF
     || fail "guard attack matrix failed: $out"
   [ ! -e "$wt.guardfail" ] || fail "guard-dispatch.sh recorded a guard crash: $(cat "$wt.guardfail")"
   [[ $out == 'ok '* ]] || fail "unexpected matrix output: $out"
+}
+
+gp_hook() { # <path> <body line>...
+  local f=$1; shift
+  printf '%s\n' '#!/usr/bin/env bash' "$@" > "$f" && chmod +x "$f"
+}
+
+gp_disp() { # <wt> <payload> <timeout> <cmd> [...]
+  local wt=$1 p=$2; shift 2
+  GP_RC=0
+  printf '%s' "$p" | CLAUDE_PROJECT_DIR=$wt CONVEYOR_PROJECT_DIR=$wt bash "$SRC/guard-dispatch.sh" "$@" \
+    > "$T/$CASE/gp.out" 2> "$T/$CASE/gp.err" || GP_RC=$?
+  GP_OUT=$(cat "$T/$CASE/gp.out"; printf x); GP_OUT=${GP_OUT%x}
+  GP_ERR=$(cat "$T/$CASE/gp.err"; printf x); GP_ERR=${GP_ERR%x}
+}
+
+gp_oc() { # <wt> <settings> <payload>
+  GP_RC=0
+  printf '%s' "$3" | CLAUDE_PROJECT_DIR=$1 CONVEYOR_PROJECT_DIR=$1 bash "$SRC/opencode/guard.sh" "$2" \
+    > "$T/$CASE/gp.out" 2> "$T/$CASE/gp.err" || GP_RC=$?
+  GP_OUT=$(cat "$T/$CASE/gp.out"; printf x); GP_OUT=${GP_OUT%x}
+  GP_ERR=$(cat "$T/$CASE/gp.err"; printf x); GP_ERR=${GP_ERR%x}
+}
+
+gp_eq() { # <label> <want rc> <want out> <want err>
+  [ "$GP_RC" = "$2" ] && [ "$GP_OUT" = "$3" ] && [ "$GP_ERR" = "$4" ] \
+    || fail "$1: want rc=$2 out=$(printf %q "$3") err=$(printf %q "$4"), got rc=$GP_RC out=$(printf %q "$GP_OUT") err=$(printf %q "$GP_ERR")"
+}
+
+gp_card() { # <main> <hooks json> <settings out>
+  local pre
+  pre=$(occardhooks "$1" "$2") || fail "cardsettings() failed: $pre"
+  jq -n --argjson pre "$pre" '{hooks: {PreToolUse: $pre}}' > "$3"
+}
+
+gp_call='{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo orig"}}'
+
+# Bug: catches unintended changes to how guard-dispatch.sh routes single/multi plain text, mixed text+JSON,
+# non-object/multi-object JSON, merged context JSON, and allowing-hook stderr on later refusal, or to how
+# opencode/guard.sh currently ignores plain text, context JSON, mixed text+JSON stdout, and dispatcher text-on-stderr.
+t_guardmixed() {
+  local d=$T/$CASE wt=$T/$CASE/wt s1 j1 j2 j3 hooks
+  mkdir -p "$wt"
+  gp_hook "$d/txt1.sh" "printf 'note1\n'"
+  gp_hook "$d/txt2.sh" "printf 'note2\n'"
+  gp_hook "$d/errallow.sh" "printf 'allow-err\n' >&2"
+  gp_hook "$d/deny2.sh" "printf 'deny-err\n' >&2; exit 2"
+  j1='{"hookSpecificOutput":{"additionalContext":"ctx1"},"systemMessage":"sys1","extra":1}'
+  j2='{"hookSpecificOutput":{"additionalContext":"ctx2"},"systemMessage":"sys2","other":2}'
+  j3='{"decision":"block","reason":"after-block"}'
+  gp_hook "$d/json1.sh" "printf 'e1\n' >&2" "printf '%s\n' '$j1'"
+  gp_hook "$d/json2.sh" "printf '%s\n' '$j2'"
+  gp_hook "$d/arr.sh" "printf '[1,2]'"
+  gp_hook "$d/two.sh" "printf '{\"a\":1}{\"b\":2}'"
+  gp_hook "$d/okjson.sh" "printf '{\"ok\":true}'"
+  gp_hook "$d/mixone.sh" "printf 'lead\n{\"decision\":\"block\",\"reason\":\"hidden\"}\n'"
+  gp_hook "$d/blk.sh" "printf 'deny-err\n' >&2" "printf '%s\n' '$j3'"
+
+  gp_disp "$wt" "$gp_call" 10 "'$d/txt1.sh'"
+  gp_eq "single text" 0 $'note1\n' ''
+  gp_disp "$wt" "$gp_call" 10 "'$d/txt1.sh'" 10 "'$d/txt2.sh'"
+  gp_eq "two texts" 0 $'note1\nnote2\n' ''
+  gp_disp "$wt" "$gp_call" 10 "'$d/txt1.sh'" 10 "'$d/json1.sh'" 10 "'$d/json2.sh'"
+  s1='{"hookSpecificOutput":{"additionalContext":"ctx1\nctx2"},"systemMessage":"sys1\nsys2","extra":1,"other":2}'$'\n'
+  gp_eq "mixed text+json" 0 "$s1" $'e1\nnote1\n'
+  gp_disp "$wt" "$gp_call" 10 "'$d/arr.sh'" 10 "'$d/two.sh'" 10 "'$d/okjson.sh'"
+  gp_eq "non-object and multi-object as text" 0 $'{"ok":true}\n' '[1,2]{"a":1}{"b":2}'
+  [ ! -e "$wt.refusals" ] && [ ! -e "$wt.guardfail" ] || fail "unexpected refusal/guardfail on allow outputs"
+  gp_disp "$wt" "$gp_call" 10 "'$d/errallow.sh'" 10 "'$d/deny2.sh'"
+  gp_eq "allow stderr dropped on exit 2" 2 '' $'deny-err\n'
+  gp_disp "$wt" "$gp_call" 10 "'$d/errallow.sh'" 10 "'$d/blk.sh'"
+  gp_eq "allow stderr dropped on JSON block" 0 "$j3"$'\n' $'deny-err\n'
+  [ "$(paste -sd, "$wt.refusals")" = "deny2.sh,blk.sh" ] && [ ! -e "$wt.guardfail" ] || fail "expected deny2.sh,blk.sh refusals"
+  rm -f "$wt.refusals"
+
+  jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/txt1.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/json1.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/mixone.sh'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/direct.json"
+  gp_oc "$wt" "$d/direct.json" "$gp_call"
+  gp_eq "opencode direct ignores text, context JSON, and mixed stdout" 0 '' ''
+
+  hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/txt1.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/json1.sh'\''"),onFailure:"block",timeout:10}]}]}}')
+  gp_card "$d/main" "$hooks" "$d/disp.json"
+  gp_oc "$wt" "$d/disp.json" "$gp_call"
+  gp_eq "opencode dispatched ignores dispatcher stderr text and context JSON" 0 '' ''
+  [ ! -e "$wt.refusals" ] && [ ! -e "$wt.guardfail" ] || fail "unexpected refusal/guardfail on allow outputs"
+}
+
+# Bug: catches unintended changes to current continue: false parity (guard-dispatch.sh treats bare continue: false as
+# a refusal and records .refusals, while opencode/guard.sh currently ignores bare continue: false even behind the
+# dispatcher, yet denies continue: false + permissionDecision: deny, decision: block, and permissionDecision: ask).
+t_guardcontinue() {
+  local d=$T/$CASE wt=$T/$CASE/wt bare withdeny blk ask hooks
+  mkdir -p "$wt"
+  bare='{"continue":false,"stopReason":"halt session"}'
+  withdeny='{"continue":false,"stopReason":"halt","hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"stopped by deny"}}'
+  blk='{"decision":"block","reason":"blocked by reason"}'
+  ask='{"hookSpecificOutput":{"permissionDecision":"ask"}}'
+  gp_hook "$d/stoponly.sh" "printf '%s\n' '$bare'"
+  gp_hook "$d/stopdeny.sh" "printf '%s\n' '$withdeny'"
+  gp_hook "$d/blk.sh" "printf '%s\n' '$blk'"
+  gp_hook "$d/ask.sh" "printf '%s\n' '$ask'"
+  gp_hook "$d/after.sh" "echo ran >> '$d/after'"
+
+  gp_disp "$wt" "$gp_call" 10 "'$d/stoponly.sh'" 10 "'$d/after.sh'"
+  gp_eq "dispatch bare continue:false" 0 "$bare"$'\n' ''
+  [ ! -e "$d/after" ] || fail "dispatch ran later hook after bare continue:false"
+  [ "$(cat "$wt.refusals")" = stoponly.sh ] && [ ! -e "$wt.guardfail" ] || fail "dispatch bare continue:false counts wrong"
+
+  jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/stoponly.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/after.sh'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/direct.json"
+  gp_oc "$wt" "$d/direct.json" "$gp_call"
+  gp_eq "opencode direct allows bare continue:false" 0 '' ''
+  [ -f "$d/after" ] || fail "opencode direct skipped later hook on bare continue:false"
+
+  rm -f "$d/after" "$wt.refusals"
+  hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/stoponly.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/after.sh'\''"),onFailure:"block",timeout:10}]}]}}')
+  gp_card "$d/main" "$hooks" "$d/disp.json"
+  gp_oc "$wt" "$d/disp.json" "$gp_call"
+  gp_eq "opencode dispatched allows bare continue:false" 0 '' ''
+  [ ! -e "$d/after" ] && [ "$(cat "$wt.refusals")" = stoponly.sh ] || fail "dispatched continue:false did not stop group or record refusal"
+
+  rm -f "$wt.refusals"
+  gp_disp "$wt" "$gp_call" 10 "'$d/stopdeny.sh'"
+  gp_eq "dispatch continue:false with deny" 0 "$withdeny"$'\n' ''
+  gp_disp "$wt" "$gp_call" 10 "'$d/blk.sh'"
+  gp_eq "dispatch decision:block" 0 "$blk"$'\n' ''
+  gp_disp "$wt" "$gp_call" 10 "'$d/ask.sh'"
+  gp_eq "dispatch permissionDecision:ask" 0 "$ask"$'\n' ''
+  [ "$(paste -sd, "$wt.refusals")" = "stopdeny.sh,blk.sh,ask.sh" ] || fail "refusals mismatch: $(cat "$wt.refusals")"
+
+  for pair in "stopdeny.sh:stopped by deny" "blk.sh:blocked by reason" "ask.sh:refused, with no reason given"; do
+    jq -n --arg d "$d" --arg h "${pair%%:*}" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+      {type:"command",command:("'\''"+$d+"/"+$h+"'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/one.json"
+    gp_oc "$wt" "$d/one.json" "$gp_call"
+    gp_eq "opencode direct ${pair%%:*}" 2 '' "${pair#*:}"$'\n'
+  done
+  [ ! -e "$wt.guardfail" ] || fail "unexpected guardfail in t_guardcontinue"
+}
+
+# Bug: catches regressions where two updatedInput rewrites in one group stop refusing (or leak into .refusals/.guardfail),
+# where a second hook in one group receives a rewritten input instead of the original, or where cross-group rewrites stop
+# forwarding through opencode/guard.sh.
+t_guardrewrite() {
+  local d=$T/$CASE wt=$T/$CASE/wt r1 r2 hooks
+  mkdir -p "$wt"
+  r1='{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"echo one","from":"rw1"}}}'
+  r2='{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"echo two","from":"rw2"}}}'
+  gp_hook "$d/rw1.sh" "printf '%s\n' '$r1'"
+  gp_hook "$d/rw2.sh" "cat > '$d/rw2.in'" "printf '%s\n' '$r2'"
+
+  gp_disp "$wt" "$gp_call" 10 "'$d/rw1.sh'"
+  gp_eq "single rewrite dispatch passthrough" 0 "$r1"$'\n' ''
+
+  gp_disp "$wt" "$gp_call" 10 "'$d/rw1.sh'" 10 "'$d/rw2.sh'"
+  gp_eq "within-group rewrite conflict" 2 '' $'conveyor: the guards rw1.sh rw2.sh each rewrote the call, and only one rewrite can run: the call is refused\n'
+  [ "$(jq -c .tool_input "$d/rw2.in")" = '{"command":"echo orig"}' ] || fail "second hook in group saw rewritten input: $(cat "$d/rw2.in")"
+  [ ! -e "$wt.refusals" ] && [ ! -e "$wt.guardfail" ] || fail "rewrite conflict wrote .refusals or .guardfail"
+
+  hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/rw1.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/rw2.sh'\''"),onFailure:"block",timeout:10}]}]}}')
+  gp_card "$d/same" "$hooks" "$d/same.json"
+  gp_oc "$wt" "$d/same.json" "$gp_call"
+  gp_eq "opencode within-group rewrite conflict" 2 '' $'conveyor: the guards rw1.sh rw2.sh each rewrote the call, and only one rewrite can run: the call is refused\n'
+
+  hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[
+    {matcher:"Bash",hooks:[{type:"command",command:("'\''"+$d+"/rw1.sh'\''"),onFailure:"block",timeout:10}]},
+    {matcher:"Bash",hooks:[{type:"command",command:("'\''"+$d+"/rw2.sh'\''"),onFailure:"block",timeout:10}]}]}}')
+  gp_card "$d/cross" "$hooks" "$d/cross.json"
+  rm -f "$d/rw2.in"
+  gp_oc "$wt" "$d/cross.json" "$gp_call"
+  gp_eq "opencode cross-group dispatched rewrite forward" 0 $'{"updatedInput":{"command":"echo two","from":"rw2"}}\n' ''
+  [ "$(jq -c .tool_input "$d/rw2.in")" = '{"command":"echo one","from":"rw1"}' ] || fail "group 2 missed group 1 rewrite: $(cat "$d/rw2.in")"
+
+  rm -f "$d/rw2.in"
+  printf '%s\n' "$hooks" > "$d/cross-direct.json"
+  gp_oc "$wt" "$d/cross-direct.json" "$gp_call"
+  gp_eq "opencode cross-group direct rewrite forward" 0 $'{"updatedInput":{"command":"echo two","from":"rw2"}}\n' ''
+  [ "$(jq -c .tool_input "$d/rw2.in")" = '{"command":"echo one","from":"rw1"}' ] || fail "direct group 2 missed group 1 rewrite: $(cat "$d/rw2.in")"
+  [ ! -e "$wt.refusals" ] && [ ! -e "$wt.guardfail" ] || fail "cross-group rewrite wrote .refusals or .guardfail"
+}
+
+# Bug: catches regressions where cardsettings() stops grouping interleaved blocking hooks at the first blocking hook's
+# index ahead of later nonblocking hooks, or where un-dispatched opencode/guard.sh stops running hooks in strict file order.
+t_guardorder() {
+  local d=$T/$CASE wt=$T/$CASE/wt hooks
+  mkdir -p "$wt"
+  for n in nb1 b1 nb2 b2 nb3; do
+    gp_hook "$d/$n.sh" "echo $n >> '$d/order'" '[ "${GP_STOP:-}" != "'"$n"'" ] || { echo "stop-'"$n"'" >&2; exit 2; }'
+  done
+  hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/nb1.sh'\''"),timeout:10},
+    {type:"command",command:("'\''"+$d+"/b1.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/nb2.sh'\''"),timeout:10},
+    {type:"command",command:("'\''"+$d+"/b2.sh'\''"),onFailure:"block",timeout:10},
+    {type:"command",command:("'\''"+$d+"/nb3.sh'\''"),timeout:10}]}]}}')
+  gp_card "$d/main" "$hooks" "$d/disp.json"
+
+  gp_oc "$wt" "$d/disp.json" "$gp_call"
+  gp_eq "dispatched interleaved allow" 0 '' ''
+  [ "$(paste -sd' ' "$d/order")" = "nb1 b1 b2 nb2 nb3" ] || fail "unexpected dispatched order: $(cat "$d/order")"
+
+  : > "$d/order"
+  GP_STOP=b2 gp_oc "$wt" "$d/disp.json" "$gp_call"
+  gp_eq "dispatched b2 refusal" 2 '' $'stop-b2\n'
+  [ "$(paste -sd' ' "$d/order")" = "nb1 b1 b2" ] && [ "$(cat "$wt.refusals")" = b2.sh ] \
+    || fail "b2 refusal order/refusals wrong: $(paste -sd' ' "$d/order") / $(cat "$wt.refusals" 2>&1)"
+
+  : > "$d/order"; rm -f "$wt.refusals"
+  GP_STOP=nb1 gp_oc "$wt" "$d/disp.json" "$gp_call"
+  gp_eq "dispatched nb1 refusal" 2 '' $'stop-nb1\n'
+  [ "$(paste -sd' ' "$d/order")" = "nb1" ] && [ ! -e "$wt.refusals" ] \
+    || fail "nb1 refusal order/refusals wrong: $(paste -sd' ' "$d/order")"
+
+  : > "$d/order"
+  printf '%s\n' "$hooks" > "$d/direct.json"
+  gp_oc "$wt" "$d/direct.json" "$gp_call"
+  gp_eq "direct interleaved allow" 0 '' ''
+  [ "$(paste -sd' ' "$d/order")" = "nb1 b1 nb2 b2 nb3" ] || fail "unexpected direct order: $(cat "$d/order")"
+}
+
+# Bug: catches regressions where refusals increment .guardfail, where crashes or missing scripts increment .refusals,
+# where an unscripted command leaks text into .refusals, where direct opencode/guard.sh writes either file, or where a
+# hook's second failure stops emitting the session-stop deny.
+t_guardcounts() {
+  local d=$T/$CASE wt=$T/$CASE/wt wt2=$T/$CASE/wt2 hooks msg1 msg2
+  mkdir -p "$wt" "$wt2"
+  gp_hook "$d/ok.sh" "exit 0"
+  gp_hook "$d/refuse2.sh" "printf 'no2\n' >&2; exit 2"
+  gp_hook "$d/refusejson.sh" "printf '{\"decision\":\"block\",\"reason\":\"nojson\"}\n'"
+  gp_hook "$d/crash.sh" "printf 'boom\n' >&2; exit 1"
+
+  gp_disp "$wt" "$gp_call" 10 "'$d/ok.sh'" 10 "'$d/refuse2.sh'"
+  gp_eq "exit 2 refusal" 2 '' $'no2\n'
+  gp_disp "$wt" "$gp_call" 10 "'$d/refusejson.sh'"
+  gp_eq "JSON refusal" 0 $'{"decision":"block","reason":"nojson"}\n' ''
+  gp_disp "$wt" "$gp_call" 10 "echo nope >&2; exit 2"
+  gp_eq "inline unscripted refusal" 2 '' $'nope\n'
+  [ "$(paste -sd, "$wt.refusals")" = "refuse2.sh,refusejson.sh,other" ] && [ ! -e "$wt.guardfail" ] \
+    || fail "refusals polluted or leaked to guardfail: $(cat "$wt.refusals" 2>&1)"
+
+  msg1='conveyor: the guard crash.sh failed to run: it crashed with exit 1: boom. The call is refused.'
+  gp_disp "$wt" "$gp_call" 10 "'$d/crash.sh'"
+  gp_eq "first crash" 2 '' "$msg1"$'\n'
+  gp_disp "$wt" "$gp_call" 10 "'$d/crash.sh'"
+  msg2="$msg1 It failed for the second time in this session, so the session stops and the card blocks."
+  [ "$GP_RC" = 0 ] && [ -z "$GP_ERR" ] && jq -e --arg m "$msg2" \
+    '.continue == false and .stopReason == $m and .hookSpecificOutput.permissionDecision == "deny" and .hookSpecificOutput.permissionDecisionReason == $m' \
+    <<<"$GP_OUT" >/dev/null || fail "second crash did not emit stop JSON: rc=$GP_RC out=$GP_OUT err=$GP_ERR"
+  gp_disp "$wt" "$gp_call" 10 "'$d/nosuch.sh'"
+  [ "$GP_RC" = 2 ] && [[ $GP_ERR == "conveyor: the guard nosuch.sh failed to run: its file is missing ("* ]] \
+    || fail "missing hook mismatch: rc=$GP_RC err=$GP_ERR"
+  [ "$(wc -l < "$wt.refusals")" = 3 ] && [ "$(wc -l < "$wt.guardfail")" = 3 ] \
+    && [ "$(awk -F'\t' '{print $1}' "$wt.guardfail" | paste -sd,)" = "crash.sh,crash.sh,nosuch.sh" ] \
+    || fail "counts mismatch: refusals=$(cat "$wt.refusals") guardfail=$(cat "$wt.guardfail")"
+
+  jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/refuse2.sh'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/dref.json"
+  gp_oc "$wt2" "$d/dref.json" "$gp_call"
+  gp_eq "opencode direct exit 2 refusal" 2 '' $'no2\n'
+  jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/crash.sh'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/dcrash.json"
+  gp_oc "$wt2" "$d/dcrash.json" "$gp_call"
+  gp_eq "opencode direct blocking crash" 2 '' $'conveyor: the guard crash.sh exited 1 and the guard settings mark its failure as blocking: the call is refused. boom\n'
+  [ ! -e "$wt2.refusals" ] && [ ! -e "$wt2.guardfail" ] || fail "direct opencode wrote .refusals or .guardfail"
+
+  hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
+    {type:"command",command:("'\''"+$d+"/crash.sh'\''"),onFailure:"block",timeout:10}]}]}}')
+  gp_card "$d/main" "$hooks" "$d/disp.json"
+  gp_oc "$wt2" "$d/disp.json" "$gp_call"
+  gp_eq "opencode dispatched 1st crash" 2 '' "$msg1"$'\n'
+  gp_oc "$wt2" "$d/disp.json" "$gp_call"
+  gp_eq "opencode dispatched 2nd crash" 2 '' "$msg2"$'\n'
+  [ ! -e "$wt2.refusals" ] && [ "$(wc -l < "$wt2.guardfail")" = 2 ] \
+    || fail "dispatched opencode crash counts wrong"
 }

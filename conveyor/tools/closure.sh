@@ -56,8 +56,8 @@ ENTRY+=(hooks/agy-hook.sh hooks/codex-hook.sh hooks/interactive.sh)
 ENTRY+=(hooks/relay.sh hooks/codex-relay.sh)
 ENTRY+=(hooks/opencode-hook.sh hooks/opencode-foreman.js)
 # The /units pane: its FETCH (a table, below) names the fetch it runs, which the engine's Board cases run from the
-# install too.
-ENTRY+=(hooks/units.tsx)
+# install too; units-feed-dir.sh is invoked by units.tsx, desktop/units-mcp/server.py and board-open.sh.
+ENTRY+=(hooks/units.tsx hooks/units-feed-dir.sh)
 # Foreman mode: hooks/hooks.json runs its scripts (PLUGIN, below), and they reach one another through lib.sh's FHERE
 # (read below as the foreman folder), so only the files the walk reaches ship, with the folder's tests and the plugin
 # commands that set it up (its test checks them for private names).

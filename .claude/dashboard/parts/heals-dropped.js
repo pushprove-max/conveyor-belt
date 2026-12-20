@@ -77,6 +77,21 @@
     });
   }
 
+  function drawMore(ui, page, omitted, truncated) {
+    const paged = page.total > cards.DROPPED_PAGE;
+    ui.more.hidden = !paged && !truncated;
+    if (paged) {
+      const done = page.remaining <= 0;
+      const tail = truncated ? ` loaded (${omitted} not loaded)` : '';
+      S.ctx.setText(ui.moreCount, done ? `Showing all ${page.total}${tail}` : `Showing ${page.shown} of ${page.total}${tail}`);
+      if (ui.moreBtn.hidden !== done) ui.moreBtn.hidden = done;
+      if (!done) S.ctx.setText(ui.moreBtn, `Show ${page.next} more`);
+    } else if (truncated) {
+      S.ctx.setText(ui.moreCount, `${omitted} not loaded`);
+      if (!ui.moreBtn.hidden) ui.moreBtn.hidden = true;
+    }
+  }
+
   function draw(m, active) {
     const gone = m.dropped;
     if (!gone.length) S.dropLimit = null;
@@ -96,25 +111,19 @@
     else if (ui.harmList.childNodes.length) ui.harmList.replaceChildren();
 
     // 2. Filterable, paginated dropped history.
-    ctx.setText(ui.histCount, String(gone.length));
+    const total = m.lists.reduce((n, r) => n + window.CT_SHELL.droppedCount(r), 0);
+    const truncated = total > gone.length, omitted = total - gone.length;
+    ctx.setText(ui.histCount, truncated ? `${total} (${gone.length} loaded)` : String(total));
     if (ui.q.value !== S.dropQ) ui.q.value = S.dropQ;
     drawChips(ui.chips, gone);
     const filtered = cards.filterDropped(gone, { q: S.dropQ, why: S.dropWhy });
     const page = cards.droppedPage(filtered, S.dropLimit);
     ui.noneEl.hidden = page.total > 0;
-    if (page.total === 0) ctx.setText(ui.noneEl, gone.length ? 'No dropped entry matches this search or reason.' : 'No dropped entry yet.');
+    if (page.total === 0) ctx.setText(ui.noneEl, gone.length ? 'No dropped entry matches this search or reason.' : truncated ? 'Dropped entries not loaded.' : 'No dropped entry yet.');
     ui.listEl.hidden = page.total === 0;
     if (page.total > 0) patch(ui.listEl, page.items.map(goneEl));
     else if (ui.listEl.childNodes.length) ui.listEl.replaceChildren();
-
-    const paged = page.total > cards.DROPPED_PAGE;
-    ui.more.hidden = !paged;
-    if (paged) {
-      const done = page.remaining <= 0;
-      ctx.setText(ui.moreCount, done ? `Showing all ${page.total}` : `Showing ${page.shown} of ${page.total}`);
-      if (ui.moreBtn.hidden !== done) ui.moreBtn.hidden = done;
-      if (!done) ctx.setText(ui.moreBtn, `Show ${page.next} more`);
-    }
+    drawMore(ui, page, omitted, truncated);
   }
 
   window.DASH_APP.part('heals-dropped', (shared) => {
