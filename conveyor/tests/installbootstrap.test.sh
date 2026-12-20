@@ -338,3 +338,140 @@ sys.exit(rc)
   leftover=$(find "$IB_TMP" -maxdepth 1 -name 'conveyor-install.*')
   [ -z "$leftover" ] || fail "install.sh left temp dir(s) behind: $leftover"
 }
+
+_ib_check_formula_ruby() {
+  local formula=$1 out rc
+  ruby -c "$formula" >/dev/null 2>&1 || fail "Formula/conveyor.rb failed ruby -c"
+  out=$(ruby -e '
+    require "fileutils"
+    require "pathname"
+    require "shellwords"
+    require "tmpdir"
+    class Formula
+      class << self
+        def desc(v); end
+        def homepage(v); end
+        def head(*a, **k); end
+        def license(v); end
+        def depends_on(v); (@deps ||= []) << v; end
+        def on_macos; yield; end
+        def deps; @deps || []; end
+        def test(&b); @test_block = b; end
+      end
+      attr_reader :bin, :prefix, :libexec, :opt_bin, :testpath, :build
+      def initialize(root)
+        @prefix = Pathname.new(File.join(root, "prefix"))
+        @bin = @prefix/"bin"
+        @libexec = @prefix/"libexec"
+        @opt_bin = @bin
+        @testpath = Pathname.new(File.join(root, "testpath"))
+        @build = Struct.new(:head?).new(true)
+        FileUtils.mkdir_p([@prefix.to_s, @bin.to_s, @testpath.to_s])
+      end
+      def odie(msg); raise msg; end
+    end
+    load ARGV[0]
+    raise "formula must not define post_install (macOS sandbox + stripped XDG_DATA_HOME)" if Conveyor.method_defined?(:post_install)
+    %w[bash git jq coreutils findutils flock gnu-sed grep].each do |dep|
+      raise "missing depends_on #{dep}" unless Conveyor.deps.include?(dep)
+    end
+    Dir.mktmpdir do |d|
+      f = Conveyor.new(d)
+      Dir.chdir(ARGV[1]) { f.install }
+      files = Dir.glob(File.join(f.prefix.to_s, "**", "*"), File::FNM_DOTMATCH).select { |p| File.file?(p) }.map { |p| p.sub("#{f.prefix}/", "") }
+      raise "expected only bin/conveyor in prefix, got #{files.inspect}" unless files == ["bin/conveyor"]
+      launcher = f.bin/"conveyor"
+      raise "generated launcher failed bash -n" unless system("bash", "-n", launcher.to_s)
+      FileUtils.cp(launcher.to_s, ARGV[2])
+      FileUtils.chmod(0755, ARGV[2])
+      cav = f.caveats
+      raise "caveats missing per-user versions path" unless cav.include?("conveyor/versions/<sha>")
+      raise "caveats missing install.sh --no-launcher" unless cav.include?("install.sh --no-launcher")
+      raise "caveats missing XDG_DATA_HOME" unless cav.include?("XDG_DATA_HOME")
+    end
+  ' "$formula" "$SRC/.." "$2" 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "Formula/conveyor.rb DSL harness failed (rc=$rc): $out"
+}
+
+_ib_check_formula_static() {
+  local formula=$1 out_launcher=$2
+  # Fallback when ruby is absent: evaluate def install's preamble directly from the formula with an
+  # allowlist so changed formula flags still reach the launcher test. Does not replace ruby -c.
+  echo "note: ruby not found; Formula/conveyor.rb was not checked with ruby -c (using fallback check)" >&2
+  python3 "$SRC/tests/helpers/formula_check.py" "$formula" "$SRC/../bin/conveyor" "$out_launcher" 2>&1 \
+    || fail "Formula/conveyor.rb static check failed"
+  chmod 755 "$out_launcher" || fail "chmod generated launcher failed"
+  bash -n "$out_launcher" || fail "generated Homebrew launcher failed bash -n"
+}
+
+# Bug caught: Formula/conveyor.rb placed an engine checkout inside Homebrew's prefix, ran post_install inside
+# Homebrew's macOS sandbox with stripped XDG_DATA_HOME (E1/E2), wrote a duplicate ~/.local/bin/conveyor launcher,
+# triggered bootstrap on malformed or symlink default-version, or broke formula syntax.
+t_ibhomebrew() {
+  local IB_REPO IB_A IB_B IB_TAG_A IB_TAG_B IB_HOME IB_DATA IB_CFG IB_TMP IB_V IB_CLAUDE IB_NOGIT
+  local formula=$SRC/../Formula/conveyor.rb launcher=$T/$CASE/brew-conveyor fakebin=$T/$CASE/fakebin
+  local gitlog=$T/$CASE/git.log out rc dv uses realgit leftover
+  _ib_env
+  [ -f "$formula" ] || fail "Formula/conveyor.rb is missing"
+  [ "$(head -n 1 "$formula")" = "# SPDX-License-Identifier: Apache-2.0" ] \
+    || fail "Formula/conveyor.rb is missing SPDX-License-Identifier: Apache-2.0 header"
+
+  if command -v ruby >/dev/null 2>&1; then
+    _ib_check_formula_ruby "$formula" "$launcher"
+  else
+    _ib_check_formula_static "$formula" "$launcher"
+  fi
+
+  # Rewrite only the formula's GitHub URL to the local fixture repo so the real generated launcher runs hermetically.
+  realgit=$(command -v git) || fail "git missing"
+  mkdir -p "$fakebin"
+  cat > "$fakebin/git" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$gitlog"
+args=''
+for a in "\$@"; do
+  if [ "\$a" = "https://github.com/pushprove-max/conveyor-belt" ]; then a="$IB_REPO"; fi
+  args="\${args}\$(printf "'%s' " "\$(printf '%s' "\$a" | sed "s/'/'\\\\\\\\''/g")")"
+done
+eval "exec '$realgit' \$args"
+EOF
+  chmod 755 "$fakebin/git" || fail "chmod git shim failed"
+
+  # First run with custom XDG_DATA_HOME and no default-version bootstraps into $XDG_DATA_HOME/conveyor, never ~/.local/share.
+  grep -qF -- 'sh "$tmp/repo/install.sh" --repo https://github.com/pushprove-max/conveyor-belt --ref main --no-launcher < /dev/null' "$launcher" \
+    || fail "generated launcher did not invoke install.sh with --repo, --ref main, and --no-launcher"
+  out=$(cd "$IB_NOGIT" && env -u CONVEYOR_MAIN HOME="$IB_HOME" XDG_DATA_HOME="$IB_DATA" XDG_CONFIG_HOME="$IB_CFG" \
+    CLAUDE_CONFIG_DIR="$IB_CLAUDE" TMPDIR="$IB_TMP" PATH="$fakebin:$PATH" "$launcher" version 2>"$T/$CASE/boot.err"); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor 2.0.0 ($IB_B)" ] \
+    || fail "Homebrew launcher first-run bootstrap failed: rc=$rc out=$out err=$(cat "$T/$CASE/boot.err")"
+  [ ! -e "$IB_HOME/.local/share/conveyor" ] || fail "bootstrap ignored XDG_DATA_HOME and wrote ~/.local/share/conveyor"
+  [ ! -e "$IB_HOME/.local/bin/conveyor" ] || fail "bootstrap created duplicate ~/.local/bin/conveyor"
+  ! grep -qF 'export PATH="$HOME/.local/bin:$PATH"' "$T/$CASE/boot.err" \
+    || fail "launcher bootstrap printed ~/.local/bin PATH hint: $(cat "$T/$CASE/boot.err")"
+  grep -qF -- 'clone --depth 1 --branch main -- https://github.com/pushprove-max/conveyor-belt ' "$gitlog" \
+    || fail "launcher bootstrap did not clone canonical repo with --branch main: $(cat "$gitlog")"
+  ( . "$SRC/lib/install.sh"; VERSIONS=$IB_V installed "$IB_B" ro ) \
+    || fail "$IB_V/$IB_B failed installed ro verification after launcher bootstrap"
+  dv=$IB_DATA/conveyor/default-version; uses=$IB_DATA/conveyor/uses
+  [ "$(cat "$dv")" = "versions/$IB_B/" ] || fail "default-version did not hold versions/$IB_B/"
+  [ "$(grep -cxF -- "$dv" "$uses")" = 1 ] || fail "USES did not register $dv once"
+  leftover=$(find "$IB_TMP" -maxdepth 1 -name 'conveyor-bootstrap.*')
+  [ -z "$leftover" ] || fail "launcher bootstrap left temp dir(s) behind: $leftover"
+
+  # Second run with default-version present must not clone again.
+  : > "$gitlog"
+  out=$(cd "$IB_NOGIT" && env -u CONVEYOR_MAIN HOME="$IB_HOME" XDG_DATA_HOME="$IB_DATA" XDG_CONFIG_HOME="$IB_CFG" \
+    TMPDIR="$IB_TMP" PATH="$fakebin:$PATH" "$launcher" version 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor 2.0.0 ($IB_B)" ] && ! grep -qE '(^| )clone( |$)' "$gitlog" \
+    || fail "launcher re-ran bootstrap with valid default-version: rc=$rc out=$out gitlog=$(cat "$gitlog")"
+
+  # Malformed or broken-symlink default-version must fail loudly without triggering bootstrap.
+  printf 'bad\n' > "$dv"; : > "$gitlog"
+  out=$(HOME="$IB_HOME" XDG_DATA_HOME="$IB_DATA" PATH="$fakebin:$PATH" "$launcher" version 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"invalid default version pointer"* ]] && [ ! -s "$gitlog" ] \
+    || fail "launcher triggered bootstrap on malformed default-version: rc=$rc out=$out gitlog=$(cat "$gitlog")"
+  rm -f "$dv" && ln -s "$T/$CASE/no-such-target" "$dv"; : > "$gitlog"
+  out=$(HOME="$IB_HOME" XDG_DATA_HOME="$IB_DATA" PATH="$fakebin:$PATH" "$launcher" version 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"cannot read default version pointer"* ]] && [ ! -s "$gitlog" ] \
+    || fail "launcher triggered bootstrap on broken symlink default-version: rc=$rc out=$out gitlog=$(cat "$gitlog")"
+}

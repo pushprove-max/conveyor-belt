@@ -6,7 +6,7 @@
 # annotated tags identically to conveyor/lib/install.sh releaseof(), invokes conveyor/conveyor.sh install <sha> from the
 # temporary canonical checkout so installed() passes without writing directly into $VERSIONS/<sha>, and installs the
 # thin conveyor launcher into ~/.local/bin/conveyor.
-# Usage: install.sh [--repo <url>] [--ref <tag|branch|sha>]
+# Usage: install.sh [--repo <url>] [--ref <tag|branch|sha>] [--no-launcher]
 set -eu
 
 _ins_tmp=''
@@ -30,7 +30,7 @@ _ins_die() {
 }
 
 _ins_usage() {
-  printf 'usage: install.sh [--repo <url>] [--ref <tag|branch|sha>]\n' >&2
+  printf 'usage: install.sh [--repo <url>] [--ref <tag|branch|sha>] [--no-launcher]\n' >&2
   exit 2
 }
 
@@ -286,6 +286,7 @@ _ins_install_launcher() {
 _ins_main() {
   _ins_repo=https://github.com/pushprove-max/conveyor-belt
   _ins_ref=''
+  _ins_launcher=1
   while [ $# -gt 0 ]; do
     case $1 in
       --repo)
@@ -294,6 +295,8 @@ _ins_main() {
       --ref)
         [ $# -ge 2 ] && [ -n "$2" ] || _ins_usage
         _ins_ref=$2; shift 2 ;;
+      --no-launcher)
+        _ins_launcher=0; shift ;;
       -h | --help)
         _ins_usage ;;
       *)
@@ -351,7 +354,9 @@ _ins_main() {
     XDG_CONFIG_HOME="$_ins_cfg" CONVEYOR_MAIN="$_ins_co" "$_ins_eng_bash" "$_ins_co/conveyor/conveyor.sh" install "$_ins_sha" < /dev/null
   ) || _ins_die "conveyor.sh install failed for $_ins_sha"
 
-  _ins_install_launcher "$_ins_co/bin/conveyor"
+  if [ "$_ins_launcher" -eq 1 ]; then
+    _ins_install_launcher "$_ins_co/bin/conveyor"
+  fi
   printf 'conveyor-install: done (commit %s)\n' "$_ins_sha"
 }
 

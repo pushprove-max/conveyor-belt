@@ -99,6 +99,14 @@ line to add. The plugin files (`.claude-plugin/`, `hooks/`, `commands/`) stay in
 Claude Code plugin activation stays optional. An existing pinned project and any running loop stay on their pinned
 commit until you move them.
 
+To install with Homebrew, run `brew tap pushprove-max/conveyor-belt https://github.com/pushprove-max/conveyor-belt`,
+then `brew install --HEAD pushprove-max/conveyor-belt/conveyor`. The formula installs only the `conveyor` launcher
+under Homebrew's prefix and keeps no engine checkout there. On first run, when no per-user default pointer exists
+yet, the launcher runs `install.sh --no-launcher` from a temporary clone (outside Homebrew's sandbox, using your
+current `XDG_DATA_HOME`) to bootstrap your first engine into
+`${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/<commit>`. You can pass `--no-launcher` when running
+`install.sh` directly to leave launcher management to Homebrew.
+
 Setup turns on auto-update for the `conveyor-belt` marketplace, so Claude Code gets each new release. It writes
 `extraKnownMarketplaces.conveyor-belt.autoUpdate: true` in `~/.claude/settings.json` (or `settings.json` in
 `$CLAUDE_CONFIG_DIR`), with the marketplace's `source`. When that file is a link, setup writes the file that the link
