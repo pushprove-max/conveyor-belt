@@ -522,8 +522,9 @@ ownckout() {
   [ -n "$1" ] && g=$(git -C "${1%/*}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && s=$(cd "$g/.." && pwd -P) \
     && [ "${s%/*}" != "$(cd "$VERSIONS" 2>/dev/null && pwd -P)" ] && echo "$s"
 }
+. "${BASH_SOURCE[0]%/*}/installsystemd.sh" || return 1
 installservice() {
-  local repo pin code name=conveyor-machine f o m s uid why re='' ck=0 i left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config}
+  local repo pin code name=conveyor-machine f o m s uid why re='' ck=0 i host_mode='' sd_rc=0 base board_s term_s left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config}
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: install-service runs in the checkout of a project to serve" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
@@ -538,12 +539,21 @@ installservice() {
       || { echo "conveyor: the pack of $repo pins Conveyor commit ${pin:-(none)}, which is not installed and verified: run conveyor install <commit>" >&2; return 1; }
     machined "$code" \
       || { echo "conveyor: the pack of $repo pins Conveyor commit $pin, which has no machine's Conveyor to run: pin a newer commit; no service was changed" >&2; return 1; }
-    MAIN=$repo hostadd || return 1
   else
     machined "$code" \
       || { echo "conveyor: $repo runs Conveyor from its own checkout's $code, which has no machine's Conveyor to run: update that checkout, or pin a commit in its pack; no service was changed" >&2; return 1; }
-    MAIN=$repo hostadd checkout || return 1
+    host_mode=checkout
   fi
+  systemd_user_ok || sd_rc=$?
+  [ "$sd_rc" -ne 2 ] || return 1
+  if [ "$sd_rc" -ne 0 ]; then
+    base=${code%/conveyor/conveyor.sh}
+    board_s=$base/.claude/scripts/dashboard.sh
+    term_s=$base/.claude/scripts/dashboard_term_service.sh
+    nosystemd_hint "$repo" "$code" "$board_s" "$term_s"
+    return 1
+  fi
+  MAIN=$repo hostadd ${host_mode:+"$host_mode"} || return 1
   # The commit of a machine's loop running older Conveyor than the pin: it is started again on the pin.
   [ -z "$pin" ] || { re=$(machinecommit) && olderthan "$re" "$pin"; } || re=''
   # Per system: the services of before (olds), and how one is stopped (oldstop: 1 when it could not be; one not
@@ -731,6 +741,15 @@ termservice_ensure() { # <scripts-dir>
     echo "warning: conveyor-term was not installed because tmux does not support -D${out:+ (${out//$'\n'/; })}; fix: install tmux 3.2 or newer (brew install tmux, or sudo apt install tmux)" >&2
     return 0
   fi
+  local sd_rc=0
+  systemd_user_ok || sd_rc=$?
+  [ "$sd_rc" -ne 2 ] || return 0
+  if [ "$sd_rc" -ne 0 ]; then
+    printf -v qsvc '%q' "$svc"
+    echo "warning: conveyor-term was not installed because systemd --user is not available; no unit was written or service stopped" >&2
+    echo "warning: run conveyor-term in the foreground instead: bash $qsvc run" >&2
+    return 0
+  fi
   if ! out=$(bash "$svc" install </dev/null 2>&1); then
     printf -v qsvc '%q' "$svc"
     echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $qsvc install" >&2
@@ -756,7 +775,7 @@ termservice_ensure() { # <scripts-dir>
 # The service names the install by its path: listed in USES, so prune() keeps it.
 # shellcheck disable=SC2120 # the password file comes from commands/board.sh
 board() { # [password file]
-  local repo pin f s pw=''
+  local repo pin f s pw='' sd_rc=0
   if [ -n "${1-}" ]; then
     IFS= read -r pw < "$1"; rm -f -- "$1"
     [ -n "$pw" ] || { echo "conveyor: the password file $1 was empty or could not be read" >&2; return 1; }
@@ -778,6 +797,13 @@ board() { # [password file]
     else
       printf '%s\n%s\n' "$pw" "$pw" | CONVEYOR_MAIN=$repo "$BOARD_VENV/bin/python3" "$s/dashboard_server.py" add-user admin --admin || return 1
     fi
+  fi
+  systemd_user_ok || sd_rc=$?
+  [ "$sd_rc" -ne 2 ] || return 1
+  if [ "$sd_rc" -ne 0 ]; then
+    CONVEYOR_MAIN=$repo "$BOARD_VENV/bin/python3" "$s/dashboard_server.py" can-open || return 1
+    nosystemd_hint "$repo" "" "$s/dashboard.sh" "$s/dashboard_term_service.sh"
+    return 1
   fi
   CONVEYOR_MAIN=$repo "$BASH" "$s/dashboard.sh" --install </dev/null || return 1
   if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service; fi

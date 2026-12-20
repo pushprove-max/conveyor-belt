@@ -265,7 +265,13 @@ case_socket_symlink_owner_mode_guards() {
   mkdir -p "$d/home/Library/Caches" "$d/config" "$d/run" "$d/target" "$d/bin"
   make_tmux_stub "$d/bin/tmux" ok
   make_infocmp_stub "$d/bin/infocmp" 0
-  printf '#!/usr/bin/env bash\necho "SHOULD NOT RUN" > "%s/ran"\nexit 0\n' "$d" > "$d/bin/systemctl"
+  # Read-only show-environment probe passes; any mutating systemctl call fails this symlink guard test.
+  cat > "$d/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" show-environment "*) exit 0 ;; esac
+echo "SHOULD NOT RUN: \$*" > "$d/ran"
+exit 0
+EOF
   printf '#!/usr/bin/env bash\necho "SHOULD NOT RUN" > "%s/ran"\nexit 0\n' "$d" > "$d/bin/launchctl"
   chmod +x "$d/bin/systemctl" "$d/bin/launchctl"
 
@@ -725,6 +731,38 @@ case_term_ensure_server_systemd() {
   [ ! -e "$d/tmux-start.log" ] || fail "ensure spawned tmux inside dashboard.service without systemd-run"
 }
 
+# Case 15 (D3, #3809): Linux term_install probes systemd --user before creating socket dir, config, or unit file.
+# Bug it catches: term_install creating socket dir/config/unit files or invoking systemctl daemon-reload/enable/start
+# when systemd --user is absent (e.g. WSL2 without systemd=true) instead of printing the foreground run command.
+case_systemd_absent_install() {
+  local d=$T/no-systemd err='' rc=0 script_real
+  script_real=$(cd "$(dirname "$SCRIPT")" && pwd -P)/${SCRIPT##*/}
+  mkdir -p "$d/home" "$d/config" "$d/bin"
+  cat > "$d/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" show-environment "*) exit 1 ;; esac
+echo "\$*" >> "$d/mutated"
+exit 1
+EOF
+  chmod +x "$d/bin/systemctl"
+
+  rc=0
+  err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_CONFIG \
+    CONVEYOR_HOST_OS=Linux HOME="$d/home" XDG_CONFIG_HOME="$d/config" XDG_RUNTIME_DIR="$d/run" \
+    PATH="$d/bin:$PATH" bash "$SCRIPT" install 2>&1) || rc=$?
+  check_eq "$rc" "1" "term_install exits 1 when systemd --user is absent"
+  check_has "$err" 'systemd --user is not available' "term_install explains systemd --user is absent"
+  check_has "$err" "bash $script_real run" "term_install prints foreground run command"
+  checks=$((checks + 1))
+  [ ! -e "$d/mutated" ] || fail "term_install ran mutating systemctl: $(cat "$d/mutated")"
+  checks=$((checks + 1))
+  [ ! -e "$d/run/conveyor-term" ] || fail "term_install created socket dir without systemd --user"
+  checks=$((checks + 1))
+  [ ! -e "$d/config/conveyor/conveyor-term.conf" ] || fail "term_install wrote config without systemd --user"
+  checks=$((checks + 1))
+  [ ! -e "$d/config/systemd/user/conveyor-term.service" ] || fail "term_install wrote unit file without systemd --user"
+}
+
 case_systemd_unit_and_install
 case_launchd_unit_and_install
 case_socket_symlink_owner_mode_guards
@@ -739,6 +777,7 @@ case_probe_cleanup_trap
 case_service_lock
 case_probe_cache
 case_live_reload_and_macos_recovery
+case_systemd_absent_install
 
 [ "$fails" -eq 0 ] || exit 1
 # Emit `ok <case>` so testfails() pairs passes with `FAIL [dashboard-term-service]:` in bug-proof checks.
