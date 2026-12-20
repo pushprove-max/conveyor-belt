@@ -307,8 +307,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
         pack_path = os.path.join(api, '.conveyor', 'project.json')
 
-        # Default pack falls back to MODELS0 (no codex-builder or opencode models).
-        models0_got = dh.get('/api/terms', jar).json()['models']['api']
+        # Default pack falls back to MODELS0 (no codex-builder or opencode models) and omits researchModels.
+        init_cap = dh.get('/api/terms', jar).json()
+        models0_got = init_cap['models']['api']
+        self.assertEqual(init_cap['researchModels'], {})
         self.assertIn('claude-opus-5-5', models0_got['claude'])
         self.assertEqual(models0_got['codex'], [])
         self.assertEqual(models0_got['opencode'], [])
@@ -328,7 +330,9 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 'antigravity': ['gem-1', '-bad-agy'],
             }},
         }))
-        self.assertEqual(dh.get('/api/terms', jar).json()['models']['api'], {
+        cap = dh.get('/api/terms', jar).json()
+        self.assertEqual(cap['researchModels'], {'api': 'cl-1'})
+        self.assertEqual(cap['models']['api'], {
             'claude': ['cl-1'],
             'codex': ['cx-build'],
             'opencode': ['opencode:p/m'],
@@ -378,6 +382,12 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         ):
             r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'model': bad_model}, jar)
             self.assertEqual(r.status, 400, f'should reject {cli}/{bad_model!r}: {r.status} {r.body!r}')
+
+        # Invalid lanes.research.model is omitted from researchModels while valid cli stays in researchClis.
+        dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'claude', 'model': '-bad', 'effort': 'low'}}}))
+        bad_rm = dh.get('/api/terms', jar).json()
+        self.assertEqual(bad_rm['researchClis'], {'api': 'claude'})
+        self.assertEqual(bad_rm['researchModels'], {})
 
         # Malformed models.allowed omits repo from models and refuses model requests with 400.
         dh.write(pack_path, json.dumps({

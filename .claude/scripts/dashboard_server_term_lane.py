@@ -318,9 +318,9 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None):
     )
 
 
-def _term_read_research_cli(main_real):
-    """Read lanes.research.cli (default 'claude') from main_real/.conveyor/project.json.
-    Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid')."""
+def _term_read_research(main_real):
+    """Read lanes.research dict from main_real/.conveyor/project.json.
+    Returns (research_dict, None) when configured, or (None, 'missing' | 'invalid')."""
     pack = _term_foreman._term_read_json_nofollow(os.path.join(main_real, '.conveyor', 'project.json'))
     if not isinstance(pack, dict):
         return None, 'missing'
@@ -334,11 +334,31 @@ def _term_read_research_cli(main_real):
         return None, 'missing'
     if not isinstance(research, dict):
         return None, 'invalid'
+    return research, None
+
+
+def _term_read_research_cli(main_real):
+    """Read lanes.research.cli (default 'claude') from main_real/.conveyor/project.json.
+    Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid')."""
+    research, err = _term_read_research(main_real)
+    if err is not None:
+        return None, err
     raw_cli = research.get('cli')
     lane_cli = 'claude' if raw_cli is None else raw_cli
     if not (isinstance(lane_cli, str) and lane_cli in TERM_LANE_RESEARCH_CLIS):
         return None, 'invalid'
     return lane_cli, None
+
+
+def _term_read_research_model(main_real):
+    """Read a valid lanes.research.model string from main_real/.conveyor/project.json, or None."""
+    research, err = _term_read_research(main_real)
+    if err is not None:
+        return None
+    raw_model = research.get('model')
+    if isinstance(raw_model, str) and _term_foreman._term_seats_mod().MODEL.fullmatch(raw_model):
+        return raw_model
+    return None
 
 
 def _term_local_repo_checkouts():
@@ -371,6 +391,17 @@ def term_research_clis():
         cli, err = _term_read_research_cli(main_real)
         if err is None:
             out[repo] = cli
+    return out
+
+
+def term_research_models():
+    """Return {repo: model} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.model."""
+    _, checkouts = _term_local_repo_checkouts()
+    out = {}
+    for repo, main_real in checkouts:
+        model = _term_read_research_model(main_real)
+        if model is not None:
+            out[repo] = model
     return out
 
 

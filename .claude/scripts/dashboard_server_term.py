@@ -709,6 +709,7 @@ class Terms:
             **_term_foreman.term_foreman_status_fields(sessions),
             **({'hostError': host_error} if host_error else {}),
             'researchClis': _term_lane.term_research_clis(),
+            'researchModels': _term_lane.term_research_models(),
             'models': _term_lane.term_repo_models(),
         }, {'Cache-Control': 'no-store'})
 
