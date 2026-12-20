@@ -570,9 +570,6 @@ class PlanRoutes(unittest.TestCase):
         self.assert_nothing_ran('retired routes')
 
     def test_issues_include_open_records_beyond_the_default_30(self):
-        pylib = os.path.join(HM, 'conveyor', 'pylib')  # grow.sh resolves the issue form reader here.
-        os.symlink(os.path.join(dh.ROOT, 'conveyor', 'pylib'), pylib)
-        self.addCleanup(os.unlink, pylib)
         rows = [{'number': n, 'title': 'Queue', 'labels': [{'name': 'bug'}], 'body': 'Order'} for n in range(1, 32)]
         dh.write(os.path.join(F, 'issues'), json.dumps(rows))
         gh = os.path.join(dh.BIN, 'gh')
@@ -838,9 +835,6 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
         # Bug it catches (#3791): plan_launch_script, plan_review_script, plan_preview_script (via plan_mockup_limit),
         # and plan_issues called bare jq or gh without sourcing portable.sh && p_path, failing over macOS SSH whose
         # default PATH lacks Homebrew's bin folder.
-        pylib = os.path.join(HM, 'conveyor', 'pylib')
-        os.symlink(os.path.join(dh.ROOT, 'conveyor', 'pylib'), pylib)
-        self.addCleanup(os.unlink, pylib)
         with tempfile.TemporaryDirectory() as d:
             sysdir, brewbin = os.path.join(d, 'sys'), os.path.join(d, 'bin')
             os.makedirs(sysdir)
