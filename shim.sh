@@ -126,12 +126,14 @@ cached() {
   commit=$c main=$m follow=$w
 }
 cached && hit=1
+follow_ref='' pin_mode='' pin_err=''
 if [ -z "$hit" ]; then
-  commit=$(jq -r '.plugin.commit // empty' "$pack" 2>/dev/null)
+  . "$here/conveyor/lib/pluginpin.sh" || off "cannot load $here/conveyor/lib/pluginpin.sh"
+  pluginpin "$pack" pin_mode commit follow_ref pin_err || off "$pin_err"
+  [ "$pin_mode" != follow ] || follow=1
   # The project's main checkout (empty outside a git checkout): the command run below works on it, not on the version
   # folder it runs from, which has no .git (CONVEYOR_MAIN, lib/paths.sh).
   main=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=${main%/.git} || main=''
-  [ -z "$commit" ] && [ -n "$(jq -r '.plugin.follow // empty' "$pack" 2>/dev/null)" ] && follow=1
 fi
 if [ "$follow" = 1 ]; then
   [ -n "$main" ] || off "$top is no git checkout: its engine cannot be found"
@@ -203,7 +205,7 @@ if [ "$follow" = 1 ]; then
   elif [ -z "$commit" ]; then
     touch "$look"; CONVEYOR_MAIN=$main bash "$first" take wait < /dev/null >&2; commit=$(engine)
   fi
-  [ -n "$commit" ] || off "this project follows the plugin's $(jq -r .plugin.follow "$pack") and has taken no commit of it on this machine; run /conveyor-belt:setup"
+  [ -n "$commit" ] || off "this project follows the plugin's ${follow_ref:-$(jq -r .plugin.follow "$pack")} and has taken no commit of it on this machine; run /conveyor-belt:setup"
 fi
 # A pin names a version folder, so only a full commit id may: anything else could name a path outside versions/.
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || off "this project pins no Conveyor Belt commit; run /conveyor-belt:setup"
@@ -216,7 +218,7 @@ if [ -n "$look" ] && [ ! -e "$dir" ]; then
   touch "$look"; logged "$first" "plugin copy" "the project's commit $commit was not installed, so the plugin copy's take ran in the foreground" wait
   was=$commit; commit=$(engine)
   [[ $commit =~ ^[0-9a-f]{40}$ ]] && dir=${dir%/*}/$commit && [ -f "$dir/$1" ] \
-    && echo "conveyor: the project's Conveyor commit $was was not installed; the plugin's $(jq -r .plugin.follow "$pack") was taken again, and this runs on $commit" >&2
+    && echo "conveyor: the project's Conveyor commit $was was not installed; the plugin's ${follow_ref:-$(jq -r .plugin.follow "$pack")} was taken again, and this runs on $commit" >&2
 fi
 # Pins from before the guard move have the same hooks under .claude/hooks.
 if [ -n "${CONVEYOR_HOOK:-}" ] && [[ $1 == conveyor/guards/*.sh ]] && [ ! -f "$dir/$1" ]; then
@@ -227,7 +229,7 @@ fi
 # passes with no notice (bug: it said the guards were off), and a skill fails with what is missing.
 if [ ! -f "$dir/$1" ] && [ -f "$dir/conveyor/conveyor.sh" ]; then
   [ -z "${CONVEYOR_HOOK:-}" ] || exit 0
-  if [ "$follow" = 1 ]; then echo "conveyor: the project's Conveyor commit $commit has no $1; it comes with a newer commit of the plugin's $(jq -r .plugin.follow "$pack"), which the loop takes once it is published" >&2
+  if [ "$follow" = 1 ]; then echo "conveyor: the project's Conveyor commit $commit has no $1; it comes with a newer commit of the plugin's ${follow_ref:-$(jq -r .plugin.follow "$pack")}, which the loop takes once it is published" >&2
   else echo "conveyor: the project's Conveyor commit $commit has no $1; set plugin.commit in .conveyor/project.json to a newer commit that has it" >&2; fi
   exit 1
 fi

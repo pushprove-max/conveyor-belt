@@ -62,7 +62,7 @@ git() {
 # A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
 # issue back to the queue, its older record check set records aside) runs on the project's install instead, before it
 # reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
-# this order: packruns()'s (lib/packread.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
+# this order: pluginpin()'s (lib/pluginpin.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
 # check), or, for a pack with no plugin key, the checkout's HEAD, whose code is the checkout's conveyor/conveyor.sh,
 # as engine_at() (foreman/lib.sh) picks (none when the checkout holds no engine, as a host project's), then the commit of the running loop (SAYS), while its pid lives (a loop that ended leaves its record), whose
 # code is its checkout's conveyor.sh when the record names one (a loop run from a checkout has no install). Older:
@@ -75,14 +75,16 @@ git() {
 # macOS regex library refuses one.
 if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] && [ -n "${1:-}" ] \
   && ! [[ $1 =~ ^(install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
-  . "$HERE/lib/packread.sh" || exit 1
-  ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0
-  if jq -e '.plugin == null' "$PACK" > /dev/null 2>&1; then
-    [ ! -f "$MAIN/conveyor/conveyor.sh" ] || ol+=("$(git -C "$MAIN" rev-parse HEAD 2>/dev/null)" "$MAIN/conveyor/conveyor.sh")
-  else
-    ol_c=$(packruns)
-    ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh")
-  fi
+  . "$HERE/lib/pluginpin.sh" || exit 1
+  ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0 ol_m='' ol_err=''
+  pluginpin "$MAIN/.conveyor/project.json" ol_m ol_c '' ol_err || { echo "conveyor: $ol_err" >&2; exit 1; }
+  case $ol_m in
+    none) [ ! -f "$MAIN/conveyor/conveyor.sh" ] || ol+=("$(git -C "$MAIN" rev-parse HEAD 2>/dev/null)" "$MAIN/conveyor/conveyor.sh") ;;
+    commit) ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh") ;;
+    follow)
+      ol_c=$(enginecommit "$ENGINE") || ol_c=''
+      ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh") ;;
+  esac
   if IFS=$'\t' read -r ol_p ol_t ol_c < <(jq -r '[.pid, .started, .commit // ""] | @tsv' "$SAYS" 2>/dev/null) \
     && [[ $ol_p =~ ^[1-9][0-9]*$ ]] && p_alive "$ol_p" "$ol_t"; then
     ol_h=$(jq -r '.checkout | strings' "$SAYS" 2>/dev/null) || ol_h=''
@@ -100,7 +102,7 @@ if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z
     [ -f "$ol_e" ] || { echo "conveyor: this is Conveyor commit ${OWN:0:7}, older than ${ol_c:0:7}, which this project runs; nothing changed" >&2; exit 1; }
     CONVEYOR_MAIN=$MAIN CONVEYOR_RERAN=1 exec bash "$ol_e" "$@"
   done
-  unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i
+  unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i ol_m ol_err
 fi
 unset CONVEYOR_RERAN
 # ASKRESUME and ASKSEAT are askowner()'s alone (lib/decision.sh), for the one session its answer resumes: one this

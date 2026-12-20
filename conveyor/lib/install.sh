@@ -107,10 +107,8 @@ default_version_set() { # <commit>
     mv -fT -- "$tmp" "$DEFAULT_VERSION" || { rm -f -- "$tmp"; exit 1; }
   ) 9>>"$DEFAULT_VERSION.lock"
 }
-# Valid 40-hex .commit from an engine record (<file>, default ENGINE); fails when missing, unreadable or invalid.
-enginecommit() { # [<engine json>]
-  jq -ser 'select(length == 1) | .[0] | objects | .commit | strings | select(test("\\A[0-9a-f]{40}\\z"))' "${1:-$ENGINE}" 2>/dev/null
-}
+# enginecommit() lives in lib/pluginpin.sh so conveyor.sh, packread.sh and install.sh share one engine-record reader.
+declare -F enginecommit >/dev/null || . "${BASH_SOURCE[0]%/*}/pluginpin.sh" || return 1
 # The commit the project runs on this machine: the pack's pin, or, for a pack that follows the plugin's main, the
 # newest commit taken here (ENGINE; empty while none is). The second variable, when named, is set to the branch the
 # pack follows (empty for a pin). Fails when the pack does not read.

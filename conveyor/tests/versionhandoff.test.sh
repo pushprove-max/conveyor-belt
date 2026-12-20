@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# Characterization tests for conveyor.sh and shim.sh version resolution and handoff (issue #3802, slice 1).
-# Records current behavior verbatim for missing/malformed explicit pins, checkout-backed loops, PID/start-time checks,
-# and single handoff. Each case uses isolated temp state under $T/$CASE with no sleep polls and no browser.
+# Tests for conveyor.sh and shim.sh shared plain-JSON pin/follow resolution and handoff (issue #3805, slice 1).
+# Verifies missing/malformed explicit pins fail loudly instead of falling back, plus checkout-backed loops,
+# PID/start-time checks, and single handoff. Each case uses isolated temp state under $T/$CASE with no sleep polls and no browser.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
@@ -31,6 +31,17 @@ _vh_rawpack() { # <repo> <raw text>
   printf '%s' "$2" > "$1/.conveyor/project.json" || fail "could not write raw pack"
 }
 
+_vh_check_pinerr() { # <who> <label> <rc> <out>
+  local want='set plugin.commit (40 lowercase hex chars) or plugin.follow ("main" or "releases"), or run /conveyor-belt:setup'
+  if [ "$2" = missing-pack ]; then
+    [ "$3" = 1 ] && [ "$4" = "conveyor: $R/.conveyor/project.json: cannot read project pack; run /conveyor-belt:setup" ] \
+      || fail "$1 $2: expected exit 1 with setup step, got rc=$3 out=$4"
+  else
+    [ "$3" = 1 ] && [[ $4 == "conveyor: $R/.conveyor/project.json: "*"; $want" ]] \
+      || fail "$1 $2: expected exit 1 with pack diagnostic and action step, got rc=$3 out=$4"
+  fi
+}
+
 _vh_run() { # <env...> -- <conveyor.sh> <args...> (sets VOUT, VRC)
   local -a ev=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do ev+=("$1"); shift; done
@@ -55,9 +66,9 @@ t_conveyorpinned() {
   local -a e=(CONVEYOR_MAIN="$R" XDG_DATA_HOME="$XDG_DATA_HOME" HOME="$T/$CASE/home")
   mkdir -p "$T/$CASE/home"
 
-  # Missing/malformed explicit pins and unreadable pack skip handoff and run locally.
+  # Missing/malformed explicit pins and unreadable pack fail loudly (exit 1) with an actionable step instead of falling back.
   local raw label
-  for label in empty-plugin bad-json short-sha upper-sha traversal num-commit; do
+  for label in empty-plugin bad-json short-sha upper-sha traversal num-commit empty-commit trailing-newline both-keys empty-commit-and-follow bad-follow non-object-plugin multi-doc missing-pack; do
     case $label in
       empty-plugin) raw='{"plugin":{}}' ;;
       bad-json) raw='{bad json' ;;
@@ -65,18 +76,32 @@ t_conveyorpinned() {
       upper-sha) raw="{\"plugin\":{\"commit\":\"${B^^}\"}}" ;;
       traversal) raw='{"plugin":{"commit":"../../outside"}}' ;;
       num-commit) raw='{"plugin":{"commit":123}}' ;;
+      empty-commit) raw='{"plugin":{"commit":""}}' ;;
+      trailing-newline) raw="{\"plugin\":{\"commit\":\"$B\\n\"}}" ;;
+      both-keys) raw="{\"plugin\":{\"commit\":\"$B\",\"follow\":\"main\"}}" ;;
+      empty-commit-and-follow) raw='{"plugin":{"commit":"","follow":"main"}}' ;;
+      bad-follow) raw='{"plugin":{"follow":"nightly"}}' ;;
+      non-object-plugin) raw='{"plugin":"abc"}' ;;
+      multi-doc) raw='{"plugin":{"commit":"'"$B"'"}} {}' ;;
+      missing-pack) rm -f "$R/.conveyor/project.json" ;;
     esac
-    _vh_rawpack "$R" "$raw"
+    [ "$label" = missing-pack ] || _vh_rawpack "$R" "$raw"
     _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
-    _vh_assert_usage "OWN=A $label"
+    _vh_check_pinerr "OWN=A" "$label" "$VRC" "$VOUT"
   done
+  # Existing non-file/unreadable pack path names readability and setup instead of failing silently.
+  rm -f "$R/.conveyor/project.json" && mkdir -p "$R/.conveyor/project.json"
+  _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
+  rmdir "$R/.conveyor/project.json"
+  [ "$VRC" = 1 ] && [ "$VOUT" = "conveyor: $R/.conveyor/project.json: cannot read project pack; check that it is a readable file, or run /conveyor-belt:setup" ] \
+    || fail "OWN=A dir-pack: expected exit 1 with readability step, got rc=$VRC out=$VOUT"
   [ ! -e "$log" ] || fail "malformed/missing pin handed off: $(cat "$log")"
 
-  # Current behavior: packruns() uses command substitution, so a trailing newline in JSON commit is stripped and matches.
-  _vh_rawpack "$R" "{\"plugin\":{\"commit\":\"$B\\n\"}}"
+  # Extra future key inside .plugin is tolerated in plain-JSON mode so older copies can still hand off.
+  _vh_rawpack "$R" "{\"plugin\":{\"commit\":\"$B\",\"future\":true}}"
   _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
   [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'B\treran=1\tmain='"$R"$'\targs=no-such-cmd' ] \
-    || fail "trailing-newline commit behavior changed: rc=$VRC out=$VOUT log=$(cat "$log" 2>/dev/null)"
+    || fail "extra future .plugin key did not hand off: rc=$VRC out=$VOUT log=$(cat "$log" 2>/dev/null)"
   rm -f "$log"
 
   # Uninstalled 40-hex commit fails verbatim for both OWN set and no-commit plugin copy (OWN="", RAN="").
@@ -93,7 +118,7 @@ t_conveyorpinned() {
   rm -f "$R/.git/conveyor-engine.json"
   _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
   _vh_assert_usage "follow missing engine file"
-  for raw in '{bad' '{"commit":123}' '{"commit":"deadbeef"}'; do
+  for raw in '{bad' '{"commit":123}' '{"commit":"deadbeef"}' "{\"commit\":\"$B\\n\"}"; do
     printf '%s' "$raw" > "$R/.git/conveyor-engine.json"
     _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
     _vh_assert_usage "follow bad engine ($raw)"
@@ -102,6 +127,11 @@ t_conveyorpinned() {
   _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
   [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'B\treran=1\tmain='"$R"$'\targs=no-such-cmd' ] \
     || fail "follow valid engine did not hand off: rc=$VRC out=$VOUT log=$(cat "$log" 2>/dev/null)"
+  rm -f "$log"
+  _vh_pack "$R" '{plugin:{follow:"releases"}}'
+  _vh_run "${e[@]}" -- "$V/$A/conveyor/conveyor.sh" no-such-cmd
+  [ "$VRC" = 0 ] && [ "$(cat "$log")" = $'B\treran=1\tmain='"$R"$'\targs=no-such-cmd' ] \
+    || fail "follow=releases valid engine did not hand off: rc=$VRC out=$VOUT log=$(cat "$log" 2>/dev/null)"
   rm -f "$log"
 
   # Ancestry: same commit skips; newer OWN (B) does not hand off to older pin (A).
@@ -292,18 +322,17 @@ t_shimpinhandoff() {
   setup '[]'; coderepo
   pdir=$T/$CASE/plugin; log=$T/$CASE/shim.log; co=$T/$CASE/co/conveyor
   mkdir -p "$pdir/conveyor/lib" "$T/$CASE/home" "$T/$CASE/state" "$T/$CASE/shm" "$T/$CASE/tmp" "$co"
-  cp "$SRC/../shim.sh" "$pdir/shim.sh" && cp "$SRC/lib/nofsmonitor.sh" "$pdir/conveyor/lib/nofsmonitor.sh" \
+  cp "$SRC/../shim.sh" "$pdir/shim.sh" && cp "$SRC/lib/nofsmonitor.sh" "$SRC/lib/pluginpin.sh" "$pdir/conveyor/lib/" \
     || fail "could not copy shim.sh fixture"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n' "$T/$CASE/take.log" > "$pdir/conveyor/conveyor.sh"
   chmod +x "$pdir/conveyor/conveyor.sh"
   local -a se=(XDG_DATA_HOME="$XDG_DATA_HOME" XDG_STATE_HOME="$T/$CASE/state" HOME="$T/$CASE/home"
     CONVEYOR_TEST_SHM="$T/$CASE/shm" TMPDIR="$T/$CASE/tmp" CLAUDE_PROJECT_DIR="$R")
-  local want_pin='conveyor: this project pins no Conveyor Belt commit; run /conveyor-belt:setup'
   local want_msg='{"systemMessage":"Conveyor'"'"'s guards are off in this project until /conveyor-belt:setup installs its commit"}'
 
-  # Missing and malformed explicit pins refuse non-hooks verbatim.
+  # Missing and malformed explicit pins refuse non-hooks loudly (exit 1 with pack diagnostic and action step).
   local label raw
-  for label in empty-plugin bad-json short-sha upper-sha traversal num-commit empty-commit; do
+  for label in empty-plugin bad-json short-sha upper-sha traversal num-commit empty-commit trailing-newline both-keys empty-commit-and-follow bad-follow non-object-plugin multi-doc missing-pack; do
     case $label in
       empty-plugin) raw='{"plugin":{}}' ;;
       bad-json) raw='{bad json' ;;
@@ -312,11 +341,23 @@ t_shimpinhandoff() {
       traversal) raw='{"plugin":{"commit":"../../outside"}}' ;;
       num-commit) raw='{"plugin":{"commit":123}}' ;;
       empty-commit) raw='{"plugin":{"commit":""}}' ;;
+      trailing-newline) raw="{\"plugin\":{\"commit\":\"$A\\n\"}}" ;;
+      both-keys) raw="{\"plugin\":{\"commit\":\"$A\",\"follow\":\"main\"}}" ;;
+      empty-commit-and-follow) raw='{"plugin":{"commit":"","follow":"main"}}' ;;
+      bad-follow) raw='{"plugin":{"follow":"nightly"}}' ;;
+      non-object-plugin) raw='{"plugin":"abc"}' ;;
+      multi-doc) raw='{"plugin":{"commit":"'"$A"'"}} {}' ;;
+      missing-pack) rm -f "$R/.conveyor/project.json" ;;
     esac
-    _vh_rawpack "$R" "$raw"
+    [ "$label" = missing-pack ] || _vh_rawpack "$R" "$raw"
     out=$(env -u CONVEYOR_HOOK -u CONVEYOR_MAIN "${se[@]}" bash "$pdir/shim.sh" conveyor/conveyor.sh state-dir 2>&1); rc=$?
-    [ "$rc" = 1 ] && [ "$out" = "$want_pin" ] || fail "shim $label changed: rc=$rc out=$out"
+    _vh_check_pinerr shim "$label" "$rc" "$out"
   done
+  # Valid empty object with no plugin key still reports unpinned commit verbatim for non-hooks.
+  _vh_rawpack "$R" '{}'
+  out=$(env -u CONVEYOR_HOOK -u CONVEYOR_MAIN "${se[@]}" bash "$pdir/shim.sh" conveyor/conveyor.sh state-dir 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = 'conveyor: this project pins no Conveyor Belt commit; run /conveyor-belt:setup' ] \
+    || fail "shim no-plugin-key error changed: rc=$rc out=$out"
 
   # Hook shows systemMessage once per session and stays silent without valid session_id.
   _vh_rawpack "$R" '{"plugin":{}}'
@@ -343,10 +384,10 @@ t_shimpinhandoff() {
   out=$(echo '{"session_id":"s2"}' | env CONVEYOR_HOOK=1 "${se[@]}" CLAUDE_PROJECT_DIR="$T/$CASE/plain" bash "$pdir/shim.sh" conveyor/conveyor.sh state-dir 2>&1); rc=$?
   [ "$rc" = 0 ] && [ -z "$out" ] || fail "shim hook outside project was not silent: rc=$rc out=$out"
 
-  # Valid pin: preserves trailing-newline stripping, exports/keeps CONVEYOR_MAIN, blocks path escape, and hands off once.
+  # Valid pin (including extra future .plugin key): exports/keeps CONVEYOR_MAIN, blocks path escape, and hands off once.
   _vh_clone "$A" "$V/$A"
   printf 'outside\n' > "$V/outside"
-  _vh_rawpack "$R" "{\"plugin\":{\"commit\":\"$A\\n\"}}"
+  _vh_rawpack "$R" "{\"plugin\":{\"commit\":\"$A\",\"future\":true}}"
   out=$(env -u CONVEYOR_HOOK -u CONVEYOR_MAIN "${se[@]}" bash "$pdir/shim.sh" ../outside 2>&1); rc=$?
   [ "$rc" = 2 ] && [ "$out" = 'conveyor: the path ../outside leaves the plugin' ] \
     || fail "shim path-escape error changed: rc=$rc out=$out"

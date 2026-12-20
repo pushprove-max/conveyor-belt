@@ -77,7 +77,7 @@ install() {
   local script=$BOARD/scripts/$NAME.sh lib=${BOARD%/*}/conveyor/lib f
   for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
     "$BOARD/scripts/dashboard_term_probe.sh" \
-    "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" "$lib/efforts.json" "$lib/mockup-max.json" \
+    "$lib/portable.sh" "$lib/pluginpin.sh" "$lib/install.sh" "$lib/doctor.sh" "$lib/efforts.json" "$lib/mockup-max.json" \
     "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
     "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
