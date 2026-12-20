@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
 
+const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
@@ -16,6 +17,7 @@ const UNICODE11_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-un
 const WEBGL_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-webgl.js', import.meta.url), 'utf8');
 const SEARCH_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-search.js', import.meta.url), 'utf8');
 const IMAGE_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-image.js', import.meta.url), 'utf8');
+const LIGATURES_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-ligatures.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -55,6 +57,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   window.clearTimeout = (id) => { timers.delete(id); };
 
   vm.runInNewContext(TERMINAL_UI_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERM_OSC52_SRC, { window, document: doc, URL });
   vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
@@ -292,6 +295,7 @@ function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
     window.eval(WEBLINKS_JS);
     window.eval(UNICODE11_JS);
     for (const s of scripts) window.eval(s);
+    window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(SRC);
   } catch (err) {
@@ -1533,6 +1537,7 @@ test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex
     window.eval(FIT_JS);
     window.eval(WEBLINKS_JS);
     window.eval(SEARCH_JS);
+    window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(SRC);
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
@@ -1668,6 +1673,7 @@ test('real vendored addon-image.js mounts through CT_TERM with size reports disa
     window.eval(FIT_JS);
     window.eval(WEBLINKS_JS);
     window.eval(IMAGE_JS);
+    window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(SRC);
     let mountedTerm = null;
@@ -1691,6 +1697,211 @@ test('real vendored addon-image.js mounts through CT_TERM with size reports disa
     assert.equal(mountedTerm.options.windowOptions?.getCellSizePixels, undefined);
     assert.equal(mountedTerm.options.windowOptions?.getWinSizeChars, undefined);
     adapter.dispose();
+  } finally {
+    window.close();
+  }
+});
+
+function setFakeLocalStorage(win, impl) {
+  Object.defineProperty(win, 'localStorage', { configurable: true, get: impl });
+}
+
+// Bug it catches (#3845): LigaturesAddon loaded without opt-in, on corrupt/non-boolean/throwing localStorage,
+// or reading conveyor-terminal-prefs-1 more than once or enabling allowProposedApi by default.
+test('ligatures addon stays disabled by default and ignores invalid or throwing localStorage prefs', async () => {
+  const cases = [
+    () => ({ getItem: () => null }),
+    () => ({ getItem: () => '' }),
+    () => ({ getItem: () => '{bad json' }),
+    () => ({ getItem: () => '[]' }),
+    () => ({ getItem: () => JSON.stringify({ ligatures: false }) }),
+    () => ({ getItem: () => JSON.stringify({ ligatures: 'true' }) }),
+    () => ({ getItem: () => JSON.stringify({ ligatures: 1 }) }),
+    () => { throw new Error('storage blocked'); },
+  ];
+  const env = makeEnv();
+  try {
+    let constructs = 0;
+    class FakeLigaturesAddon {
+      constructor() { constructs += 1; }
+      activate() {}
+      dispose() {}
+    }
+    for (let i = 0; i < cases.length; i += 1) {
+      const storageFactory = cases[i];
+      let reads = 0;
+      setFakeLocalStorage(env.window, () => {
+        const store = storageFactory();
+        return {
+          getItem(key) {
+            assert.equal(key, 'conveyor-terminal-prefs-1');
+            reads += 1;
+            return store.getItem(key);
+          },
+        };
+      });
+      // Omit Unicode11Addon/SearchAddon so allowProposedApi reflects only ligatures.
+      const adapter = env.makeAdapter({
+        Unicode11Addon: null,
+        SearchAddon: null,
+        LigaturesAddon: FakeLigaturesAddon,
+      });
+      await adapter.mount(env.host);
+      assert.equal(constructs, 0);
+      assert.equal(env.terms[i].opts.allowProposedApi, undefined);
+      assert.ok(reads <= 1, `expected at most 1 localStorage read, got ${reads}`);
+      adapter.dispose();
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3845): opt-in ligatures fails to enable allowProposedApi, constructs more than one
+// LigaturesAddon, reads localStorage repeatedly, or leaks the addon on unmount or mount rollback.
+test('ligatures addon loads once when opted in and disposes on unmount and mount rollback', async () => {
+  const env = makeEnv();
+  const instances = [];
+  let reads = 0;
+  class FakeLigaturesAddon {
+    constructor() {
+      this.activated = false;
+      this.disposed = false;
+      instances.push(this);
+    }
+    activate(t) { this.activated = Boolean(t); }
+    dispose() { this.disposed = true; }
+  }
+  setFakeLocalStorage(env.window, () => ({
+    getItem(key) {
+      assert.equal(key, 'conveyor-terminal-prefs-1');
+      reads += 1;
+      return JSON.stringify({ ligatures: true });
+    },
+  }));
+  try {
+    // Omit Unicode11Addon/SearchAddon so allowProposedApi is proven to come from ligatures.
+    const adapter = env.makeAdapter({
+      Unicode11Addon: null,
+      SearchAddon: null,
+      LigaturesAddon: FakeLigaturesAddon,
+    });
+    await adapter.mount(env.host);
+    assert.equal(reads, 1);
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].activated, true);
+    assert.equal(instances[0].disposed, false);
+    assert.equal(env.terms[0].opts.allowProposedApi, true);
+    adapter.dispose();
+    assert.equal(instances[0].disposed, true);
+
+    // Mount rollback: if a step after ligatures load throws, the addon is disposed during rollback.
+    const rollbackAdapter = env.makeAdapter({
+      LigaturesAddon: FakeLigaturesAddon,
+      Terminal: class extends env.terms[0].constructor {
+        open(el) {
+          super.open(el);
+          Object.defineProperty(this, 'textarea', {
+            configurable: true,
+            get() { throw new Error('textarea boom'); },
+          });
+        }
+      },
+    });
+    await assert.rejects(() => rollbackAdapter.mount(env.host, { inputMode: 'none' }), /textarea boom/);
+    assert.equal(instances.length, 2);
+    assert.equal(instances[1].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3845): a throwing LigaturesAddon constructor or loadAddon/activate breaks terminal mount
+// or leaks a half-activated addon without disposing it.
+test('ligatures addon constructor and activation errors fall back cleanly without breaking mount', async () => {
+  const env = makeEnv();
+  setFakeLocalStorage(env.window, () => ({
+    getItem: () => JSON.stringify({ ligatures: true }),
+  }));
+  try {
+    class CtorThrowsAddon {
+      constructor() { throw new Error('missing font access'); }
+      activate() {}
+      dispose() {}
+    }
+    const a1 = env.makeAdapter({ LigaturesAddon: CtorThrowsAddon });
+    await a1.mount(env.host);
+    assert.equal(env.terms[0].opened, true);
+    assert.equal(env.fits[0].activated, true);
+    a1.dispose();
+    assert.equal(env.terms[0].disposed, true);
+
+    let failedDisposed = 0;
+    class ActivateThrowsAddon {
+      constructor() { this.disposed = false; }
+      activate() { throw new Error('renderer incompatible'); }
+      dispose() { this.disposed = true; failedDisposed += 1; }
+    }
+    const a2 = env.makeAdapter({ LigaturesAddon: ActivateThrowsAddon });
+    await a2.mount(env.host);
+    assert.equal(env.terms[1].opened, true);
+    assert.equal(failedDisposed, 1, 'half-activated addon must be disposed on load failure');
+    a2.dispose();
+    assert.equal(failedDisposed, 1, 'failed addon must not be disposed a second time');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3845): vendored addon-ligatures.js fails to load or activate against vendored xterm.js 6.0.0,
+// omits fontFeatureSettings, or leaks its character joiner on dispose.
+test('real vendored xterm.js loads, activates, and disposes vendored addon-ligatures.js when opted in', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'dangerously',
+    url: 'https://board.example.com/terminal',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  window.ResizeObserver = class { observe() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  window.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ ligatures: true }));
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(LIGATURES_JS);
+    window.eval(TERM_OSC52_SRC);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(SRC);
+    const joinerCalls = [];
+    const deregisterCalls = [];
+    const RealTerminal = window.Terminal;
+    class TrackingTerminal extends RealTerminal {
+      registerCharacterJoiner(handler) {
+        const id = super.registerCharacterJoiner(handler);
+        joinerCalls.push(id);
+        return id;
+      }
+      deregisterCharacterJoiner(id) {
+        deregisterCalls.push(id);
+        return super.deregisterCharacterJoiner(id);
+      }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, Terminal: TrackingTerminal });
+    await adapter.mount(window.document.getElementById('host'), {
+      cols: 80,
+      rows: 24,
+      terminalOptions: { fontFamily: 'Fira Code, monospace' },
+    });
+    const el = window.document.querySelector('#host .xterm');
+    assert.ok(el, 'expected mounted .xterm element');
+    assert.equal(el.style.fontFeatureSettings, '"calt"');
+    assert.equal(joinerCalls.length, 1);
+    assert.equal(deregisterCalls.length, 0);
+    adapter.dispose();
+    assert.equal(el.style.fontFeatureSettings, '');
+    assert.deepEqual(deregisterCalls, joinerCalls);
   } finally {
     window.close();
   }

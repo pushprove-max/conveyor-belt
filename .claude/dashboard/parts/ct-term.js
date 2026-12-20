@@ -25,11 +25,9 @@
   const TOUCH_HOLD_MS = 350;
   const TOUCH_MOVE_CANCEL_PX = 8;
   const MAX_KITTY_STACK = 16;
-  const MAX_OSC52_BYTES = 64 * 1024;
-  const MAX_OSC52_B64_LEN = Math.ceil(MAX_OSC52_BYTES / 3) * 4;
-  const MAX_OSC52_CODE_LEN = 4;
-  const MAX_OSC52_PC_LEN = 16;
-  const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+  const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
+  const TERM_OSC52 = window.CT_TERM_OSC52;
+  const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
   const TERM_SEARCH = window.CT_TERM_SEARCH;
   const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
   const IMAGE_OPTIONS = Object.freeze({
@@ -121,7 +119,19 @@
       WebglAddon: resolveAddon(deps, win, 'WebglAddon'),
       SearchAddon: resolveAddon(deps, win, 'SearchAddon'),
       ImageAddon: resolveAddon(deps, win, 'ImageAddon'),
+      LigaturesAddon: resolveAddon(deps, win, 'LigaturesAddon'),
     };
+  }
+
+  function readLigaturesPref(win) {
+    try {
+      const raw = win && win.localStorage && win.localStorage.getItem(PREFS_STORE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ligatures === true);
+    } catch {
+      return false;
+    }
   }
 
   function notifySet(listeners, payload) {
@@ -149,165 +159,10 @@
     if (entry.onDone) entry.onDone();
   }
 
-  function createOsc52State() {
-    return { mode: 'idle', code: '', pc: '', pd: '' };
-  }
-
-  function resetOsc52(osc) {
-    osc.mode = 'idle';
-    osc.code = '';
-    osc.pc = '';
-    osc.pd = '';
-  }
-
-  function skipOsc52(osc) {
-    osc.mode = 'skip';
-    osc.code = '';
-    osc.pc = '';
-    osc.pd = '';
-  }
-
-  function isOsc52SelByte(b) {
-    return b === 0x63 || b === 0x70 || b === 0x73 || (b >= 0x30 && b <= 0x37);
-  }
-
-  function isBase64Byte(b) {
-    return (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a)
-      || (b >= 0x30 && b <= 0x39) || b === 0x2b || b === 0x2f || b === 0x3d;
-  }
-
-  function decodeOsc52Base64(b64, win) {
-    if (b64 === '') return '';
-    if (!b64 || b64.length > MAX_OSC52_B64_LEN || !BASE64_RE.test(b64)) return null;
-    if (!win || typeof win.atob !== 'function' || typeof win.TextDecoder !== 'function') return null;
-    let bin;
-    try {
-      bin = win.atob(b64);
-    } catch {
-      return null;
-    }
-    if (bin.length > MAX_OSC52_BYTES) return null;
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    try {
-      return new win.TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      return null;
-    }
-  }
-
-  function writeOsc52Clipboard(win, b64) {
-    const clip = win && win.navigator && win.navigator.clipboard;
-    if (!clip || typeof clip.writeText !== 'function') return;
-    const text = decodeOsc52Base64(b64, win);
-    if (text === null) return;
-    try {
-      const res = clip.writeText(text);
-      if (res && typeof res.catch === 'function') res.catch(() => {});
-    } catch {
-      // Missing clipboard permission or unfocused document; leave terminal stream intact.
-    }
-  }
-
-  function isOsc52Abort(b) {
-    return b === 0x18 || b === 0x1a;
-  }
-
-  function stepOsc52Esc(osc, b) {
-    if (b === 0x5d) {
-      osc.mode = 'code';
-      osc.code = '';
-    } else if (b !== 0x1b) {
-      resetOsc52(osc);
-    }
-  }
-
-  function stepOsc52Skip(osc, b) {
-    if (b === 0x07 || isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x1b) osc.mode = 'esc';
-  }
-
-  function stepOsc52Code(osc, b) {
-    if (b === 0x07 || isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x1b) { resetOsc52(osc); osc.mode = 'esc'; }
-    else if (b === 0x3b) {
-      if (osc.code === '52') { osc.mode = 'pc'; osc.pc = ''; }
-      else skipOsc52(osc);
-    } else if (b >= 0x30 && b <= 0x39 && osc.code.length < MAX_OSC52_CODE_LEN) {
-      osc.code += String.fromCharCode(b);
-    } else {
-      skipOsc52(osc);
-    }
-  }
-
-  function stepOsc52Pc(osc, b) {
-    if (b === 0x07 || isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x1b) { resetOsc52(osc); osc.mode = 'esc'; }
-    else if (b === 0x3b) {
-      if (osc.pc === '' || osc.pc.includes('c')) { osc.mode = 'pd'; osc.pd = ''; }
-      else skipOsc52(osc);
-    } else if (isOsc52SelByte(b) && osc.pc.length < MAX_OSC52_PC_LEN) {
-      osc.pc += String.fromCharCode(b);
-    } else {
-      skipOsc52(osc);
-    }
-  }
-
-  function stepOsc52Pd(osc, b, win) {
-    if (isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x07) {
-      const payload = osc.pd;
-      resetOsc52(osc);
-      writeOsc52Clipboard(win, payload);
-    } else if (b === 0x1b) {
-      osc.mode = 'pd_esc';
-    } else if (b === 0x0d || b === 0x0a) {
-      // Allow line-wrapped base64 payloads emitted by multiplexers and CLI tools.
-    } else if (isBase64Byte(b) && osc.pd.length < MAX_OSC52_B64_LEN) {
-      osc.pd += String.fromCharCode(b);
-    } else {
-      // Rejects '?' read queries, invalid bytes, and oversized payloads in O(1) space.
-      skipOsc52(osc);
-    }
-  }
-
-  function stepOsc52PdEsc(osc, b, win) {
-    const payload = osc.pd;
-    resetOsc52(osc);
-    if (b === 0x5c) writeOsc52Clipboard(win, payload);
-    else if (b === 0x5d) osc.mode = 'code';
-    else if (b === 0x1b) osc.mode = 'esc';
-  }
-
-  const OSC52_STEPS = {
-    esc: stepOsc52Esc,
-    skip: stepOsc52Skip,
-    code: stepOsc52Code,
-    pc: stepOsc52Pc,
-    pd: stepOsc52Pd,
-    pd_esc: stepOsc52PdEsc,
-  };
-
-  // Scans raw PTY bytes for 7-bit OSC 52 write-only copy sequences (ESC ] 52 ; <Pc> ; <Pd> BEL|ESC \).
-  // Ignores 8-bit C1 controls so UTF-8 continuation bytes (0x9c/0x9d) never trigger or end parsing.
-  function scanOsc52Chunk(state, chunk) {
-    const osc = state.osc52;
-    for (let i = 0; i < chunk.byteLength; i += 1) {
-      if (osc.mode === 'idle') {
-        const nextEsc = chunk.indexOf(0x1b, i);
-        if (nextEsc === -1) break;
-        osc.mode = 'esc';
-        i = nextEsc;
-        continue;
-      }
-      OSC52_STEPS[osc.mode](osc, chunk[i], state.win);
-    }
-  }
-
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    scanOsc52Chunk(state, entry.chunk);
+    TERM_OSC52.scanOsc52Chunk(state, entry.chunk);
     // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
     if (state.hiddenPaused) {
       state.inWrite = true;
@@ -596,13 +451,16 @@
     }
   }
 
-  function buildTermOptions(state, dims, opts) {
+  function buildTermOptions(state, dims, opts, useLigatures) {
     const allowed = opts && opts.terminalOptions;
     const base = allowed && typeof allowed === 'object' ? Object.assign({}, allowed) : {};
     base.cursorBlink = typeof base.cursorBlink === 'boolean' ? base.cursorBlink : true;
     base.scrollback = SCROLLBACK_LINES;
     base.cols = dims.cols;
     base.rows = dims.rows;
+    if (useLigatures && typeof base.allowProposedApi !== 'boolean') {
+      base.allowProposedApi = true;
+    }
     base.linkHandler = {
       allowNonHttpProtocols: false,
       activate: (ev, uri) => openSafeLink(state, ev, uri),
@@ -633,7 +491,7 @@
     if (obj && typeof obj.dispose === 'function') obj.dispose();
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon) {
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
@@ -645,6 +503,7 @@
     disposeOne(imageAddon);
     if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
     disposeOne(searchAddon);
+    disposeOne(ligaturesAddon);
     disposeOne(unicode11Addon);
     disposeOne(webLinksAddon);
     disposeOne(fitAddon);
@@ -655,6 +514,7 @@
     state.unicode11Addon = null;
     state.searchAddon = null;
     state.imageAddon = null;
+    state.ligaturesAddon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
@@ -669,6 +529,20 @@
   function loadAddon(term, addon) {
     if (typeof term.loadAddon === 'function') term.loadAddon(addon);
     else if (typeof addon.activate === 'function') addon.activate(term);
+  }
+
+  function tryLoadLigatures(term, LigaturesAddon) {
+    let addon = null;
+    try {
+      addon = new LigaturesAddon();
+      loadAddon(term, addon);
+      return addon;
+    } catch {
+      if (addon && typeof addon.dispose === 'function') {
+        try { addon.dispose(); } catch { /* ignore cleanup failure from rejected addon */ }
+      }
+      return null;
+    }
   }
 
   function loadImageAddon(runtime, term) {
@@ -699,7 +573,7 @@
     }
   }
 
-  function loadAddons(state, term, runtime, addons) {
+  function loadAddons(state, term, runtime, addons, useLigatures) {
     if (runtime.Unicode11Addon) {
       addons.unicode11Addon = new runtime.Unicode11Addon();
       loadAddon(term, addons.unicode11Addon);
@@ -712,6 +586,9 @@
     if (runtime.FitAddon) {
       addons.fitAddon = new runtime.FitAddon();
       loadAddon(term, addons.fitAddon);
+    }
+    if (useLigatures) {
+      addons.ligaturesAddon = tryLoadLigatures(term, runtime.LigaturesAddon);
     }
     if (runtime.SearchAddon) {
       addons.searchAddon = new runtime.SearchAddon();
@@ -727,23 +604,24 @@
     if (opts && typeof opts.onBackpressure === 'function') state.onBackpressure = opts.onBackpressure;
     const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
-    const termOpts = buildTermOptions(state, dims, opts);
+    const useLigatures = readLigaturesPref(state.win) && typeof runtime.LigaturesAddon === 'function';
+    const termOpts = buildTermOptions(state, dims, opts, useLigatures);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
-    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null };
+    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null };
     try {
       term.open(el);
       wireTerminal(state, term);
       installLinkDragGuard(state, term, el);
       installTouchSelection(state, term, el);
-      loadAddons(state, term, runtime, addons);
+      loadAddons(state, term, runtime, addons, useLigatures);
       state.term = term;
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon);
+      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon);
       throw err;
     }
   }
@@ -909,8 +787,8 @@
     state.inputListeners.clear();
     state.replyListeners.clear();
     state.titleListeners.clear();
-    resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon);
+    TERM_OSC52.resetOsc52(state.osc52);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon);
   }
 
   function addListener(state, set, cb) {
@@ -927,7 +805,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
@@ -935,7 +813,7 @@
       linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, startX: 0, startY: 0, startCell: null },
-      osc52: createOsc52State(),
+      osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(),
     };
