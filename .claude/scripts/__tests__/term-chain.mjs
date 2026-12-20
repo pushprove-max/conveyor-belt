@@ -252,8 +252,8 @@ async function bootRealTerminal(origin, width = 1280) {
   const pageResp = await rpc('http', { method: 'GET', url: '/terminal' });
   assert.equal(pageResp.status, 200, 'GET /terminal must return 200 for signed-in user');
   assert.equal(pageResp.headers['content-security-policy'], "frame-ancestors 'self'");
-  assert.match(pageResp.body, /script-src 'self';/);
-  assert.doesNotMatch(pageResp.body, /wasm-unsafe-eval/);
+  assert.match(pageResp.body, /script-src 'self' 'wasm-unsafe-eval';/);
+  assert.match(pageResp.body, /img-src 'self' blob:;/);
 
   const dom = new JSDOM(pageResp.body, { url: `${origin}/terminal`, runScripts: 'outside-only' });
   const w = dom.window;

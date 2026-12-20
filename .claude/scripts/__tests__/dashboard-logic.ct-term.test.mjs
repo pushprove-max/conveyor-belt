@@ -15,6 +15,7 @@ const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web
 const UNICODE11_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-unicode11.js', import.meta.url), 'utf8');
 const WEBGL_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-webgl.js', import.meta.url), 'utf8');
 const SEARCH_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-search.js', import.meta.url), 'utf8');
+const IMAGE_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-image.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -1558,6 +1559,137 @@ test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex
     assert.equal(adapter.clearSearch(), true);
     assert.equal(adapter.getSelection(), '');
 
+    adapter.dispose();
+  } finally {
+    window.close();
+  }
+});
+
+// Bug it catches (#3844): ImageAddon mounted with unbounded or wrong options (e.g. sixelMaxSize instead of
+// sixelSizeLimit), shared mutable option object across panes, enabled windowOptions size reports, or leaked on dispose.
+test('mount loads one ImageAddon with bounded options, isolates option copies, and disposes it once', async () => {
+  const env = makeEnv();
+  try {
+    const images = [];
+    class FakeImageAddon {
+      constructor(opts) {
+        this.opts = { ...opts };
+        opts.storageLimit = 9999; // Mutate to prove mount passes a fresh copy per pane.
+        this.activated = false;
+        this.disposeCalls = 0;
+        images.push(this);
+      }
+      activate(t) { this.activated = Boolean(t); }
+      dispose() { this.disposeCalls += 1; }
+    }
+    const wantOpts = {
+      storageLimit: 64,
+      pixelLimit: 16777216,
+      sixelSizeLimit: 16 * 1024 * 1024,
+      iipSizeLimit: 16 * 1024 * 1024,
+      enableSizeReports: false,
+    };
+
+    const adapter1 = env.makeAdapter({ ImageAddon: FakeImageAddon });
+    const adapter2 = env.makeAdapter({ ImageAddon: FakeImageAddon });
+    await adapter1.mount(env.host);
+    await adapter2.mount(env.host);
+
+    assert.equal(images.length, 2);
+    assert.equal(env.terms[0].addons.filter((a) => a instanceof FakeImageAddon).length, 1);
+    assert.deepEqual(plain(images[0].opts), wantOpts);
+    assert.deepEqual(plain(images[1].opts), wantOpts);
+    assert.equal(images[0].activated, true);
+    assert.equal(images[1].activated, true);
+
+    adapter1.dispose();
+    adapter1.dispose();
+    assert.equal(images[0].disposeCalls, 1);
+    assert.equal(images[1].disposeCalls, 0);
+    adapter2.dispose();
+    assert.equal(images[1].disposeCalls, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3844): missing ImageAddon, constructor throw, or loadAddon/activate throw prevented terminal
+// mounting or leaked a partially activated ImageAddon instance.
+test('mount falls back cleanly when ImageAddon is missing or throws during construction or activation', async () => {
+  const env = makeEnv();
+  try {
+    // 1. Missing addon (explicit null disables fallback to window.ImageAddon).
+    env.window.ImageAddon = { ImageAddon: class { constructor() { throw new Error('must not be called'); } } };
+    const missing = env.makeAdapter({ ImageAddon: null });
+    await missing.mount(env.host);
+    assert.equal(env.terms[0].opened, true);
+    missing.dispose();
+
+    // 2. Constructor throw leaves terminal mounted and functional.
+    class ThrowingCtorAddon {
+      constructor() { throw new Error('wasm blocked'); }
+    }
+    const ctorFail = env.makeAdapter({ ImageAddon: ThrowingCtorAddon });
+    await ctorFail.mount(env.host);
+    assert.equal(env.terms[1].opened, true);
+    assert.equal(ctorFail.write('ok'), true);
+    ctorFail.dispose();
+
+    // 3. Activation throw disposes the partially constructed addon before clearing it.
+    let partialDisposes = 0;
+    class ThrowingActivateAddon {
+      activate() { throw new Error('activate failed'); }
+      dispose() { partialDisposes += 1; }
+    }
+    const activateFail = env.makeAdapter({ ImageAddon: ThrowingActivateAddon });
+    await activateFail.mount(env.host);
+    assert.equal(env.terms[2].opened, true);
+    assert.equal(partialDisposes, 1);
+    activateFail.dispose();
+    assert.equal(partialDisposes, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3844): real vendored addon-image.js fails to load through CT_TERM with xterm.js 6.0.0,
+// turns on windowOptions size reports, or throws during disposal.
+test('real vendored addon-image.js mounts through CT_TERM with size reports disabled and disposes cleanly', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(IMAGE_JS);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(SRC);
+    let mountedTerm = null;
+    let imageInstance = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(opts) { super(opts); mountedTerm = this; }
+    }
+    class SpyImageAddon extends window.ImageAddon.ImageAddon {
+      constructor(opts) { super(opts); imageInstance = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window,
+      doc: window.document,
+      Terminal: SpyTerminal,
+      ImageAddon: SpyImageAddon,
+    });
+    await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
+    assert.ok(imageInstance, 'real vendored ImageAddon must instantiate');
+    assert.equal(imageInstance.storageLimit, 64);
+    assert.equal(mountedTerm.options.windowOptions?.getWinSizePixels, undefined);
+    assert.equal(mountedTerm.options.windowOptions?.getCellSizePixels, undefined);
+    assert.equal(mountedTerm.options.windowOptions?.getWinSizeChars, undefined);
     adapter.dispose();
   } finally {
     window.close();

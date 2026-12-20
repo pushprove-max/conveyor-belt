@@ -32,6 +32,13 @@
   const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
   const TERM_SEARCH = window.CT_TERM_SEARCH;
   const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
+  const IMAGE_OPTIONS = Object.freeze({
+    storageLimit: 64,
+    pixelLimit: 16777216,
+    sixelSizeLimit: 16 * 1024 * 1024,
+    iipSizeLimit: 16 * 1024 * 1024,
+    enableSizeReports: false,
+  });
 
   function clampInt(value, min, max, fallback) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -113,6 +120,7 @@
       Unicode11Addon: resolveAddon(deps, win, 'Unicode11Addon'),
       WebglAddon: resolveAddon(deps, win, 'WebglAddon'),
       SearchAddon: resolveAddon(deps, win, 'SearchAddon'),
+      ImageAddon: resolveAddon(deps, win, 'ImageAddon'),
     };
   }
 
@@ -615,34 +623,38 @@
   function disposeWebgl(state) {
     const sub = state.webglLossSub;
     state.webglLossSub = null;
-    if (sub && typeof sub.dispose === 'function') sub.dispose();
+    disposeOne(sub);
     const addon = state.webglAddon;
     state.webglAddon = null;
-    if (addon && typeof addon.dispose === 'function') addon.dispose();
+    disposeOne(addon);
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon) {
+  function disposeOne(obj) {
+    if (obj && typeof obj.dispose === 'function') obj.dispose();
+  }
+
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
         item.target.removeEventListener(item.type, item.fn, item.opts);
       }
     }
-    for (const sub of state.disposables.splice(0)) {
-      if (sub && typeof sub.dispose === 'function') sub.dispose();
-    }
+    for (const sub of state.disposables.splice(0)) disposeOne(sub);
     disposeWebgl(state);
+    disposeOne(imageAddon);
     if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
-    if (searchAddon && typeof searchAddon.dispose === 'function') searchAddon.dispose();
-    if (unicode11Addon && typeof unicode11Addon.dispose === 'function') unicode11Addon.dispose();
-    if (webLinksAddon && typeof webLinksAddon.dispose === 'function') webLinksAddon.dispose();
-    if (fitAddon && typeof fitAddon.dispose === 'function') fitAddon.dispose();
-    if (term && typeof term.dispose === 'function') term.dispose();
+    disposeOne(searchAddon);
+    disposeOne(unicode11Addon);
+    disposeOne(webLinksAddon);
+    disposeOne(fitAddon);
+    disposeOne(term);
     state.term = null;
     state.fitAddon = null;
     state.webLinksAddon = null;
     state.unicode11Addon = null;
     state.searchAddon = null;
+    state.imageAddon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
@@ -657,6 +669,19 @@
   function loadAddon(term, addon) {
     if (typeof term.loadAddon === 'function') term.loadAddon(addon);
     else if (typeof addon.activate === 'function') addon.activate(term);
+  }
+
+  function loadImageAddon(runtime, term) {
+    if (!runtime.ImageAddon) return null;
+    let candidate = null;
+    try {
+      candidate = new runtime.ImageAddon(Object.assign({}, IMAGE_OPTIONS));
+      loadAddon(term, candidate);
+      return candidate;
+    } catch {
+      disposeOne(candidate);
+      return null;
+    }
   }
 
   function loadWebglAddon(state, term, WebglAddon) {
@@ -692,9 +717,9 @@
       addons.searchAddon = new runtime.SearchAddon();
       loadAddon(term, addons.searchAddon);
     }
+    addons.imageAddon = loadImageAddon(runtime, term);
     loadWebglAddon(state, term, runtime.WebglAddon);
   }
-
   async function mountAdapter(state, el, opts) {
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
     if (state.mounted) throw new Error('Terminal adapter is already mounted');
@@ -705,7 +730,7 @@
     const termOpts = buildTermOptions(state, dims, opts);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
-    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null };
+    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null };
     try {
       term.open(el);
       wireTerminal(state, term);
@@ -718,7 +743,7 @@
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon);
+      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon);
       throw err;
     }
   }
@@ -885,7 +910,7 @@
     state.replyListeners.clear();
     state.titleListeners.clear();
     resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon);
   }
 
   function addListener(state, set, cb) {
@@ -902,7 +927,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
