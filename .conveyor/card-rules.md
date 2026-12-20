@@ -73,6 +73,8 @@
   handoff between them (not hand-crafted single-line or local-only mocks), and verify remote-SSH behavior
   (`records[].main` not existing locally, non-interactive macOS SSH `PATH`).
 
+- Before adding logic or probes, check for an existing rule or helper and reuse it instead of copying it (even across languages), and stub any newly called host command in every existing test that runs that path.
+
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).
