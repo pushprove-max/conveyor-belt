@@ -2,33 +2,90 @@
 # SPDX-License-Identifier: Apache-2.0
 # What Conveyor needs on this machine (docs/setup.md, Requirements), each at its minimum version, checked and installed.
 #   requires.sh check: one `ok:` or `missing:` line for each requirement; exit 1 when one is missing.
-#   requires.sh install [--password-file <file>]: installs each requirement that is missing or too old, with Homebrew
-#     on macOS and apt-get or dnf on Linux (npm for the Claude Code and Codex CLIs), then checks it again. Exit 0 when
-#     every one is there; 1, naming the requirement and the reason, when an install fails or leaves it missing; 3 when
-#     a Linux install needs sudo and sudo asks for a password: /conveyor-belt:setup asks the user for it and runs this
+#   requires.sh install [--password-file <file>]: installs each core or enabled requirement that is missing or too old,
+#     with Homebrew on macOS and apt-get or dnf on Linux, then checks it again. AI CLIs are optional and not installed.
+#     Exit 0 when every one is there; 1, naming the requirement and the reason, when an install fails or leaves it
+#     missing; 3 when a Linux install needs sudo and sudo asks for a password: setup asks the user for it and runs this
 #     again with it in <file>, which is read and deleted before anything else is done.
 #   requires.sh run <command> [args]: runs <command> on the PATH the checks read (Homebrew's folders first on macOS), so
-#     a CLI the install put there (gh, codex) is found though the caller's PATH does not have it.
+#     a CLI the install put there (gh) is found though the caller's PATH does not have it.
 # Each check reads the program the engine and the Board run: the first on PATH once p_path (lib/portable.sh) has put
 # Homebrew's folders first on macOS, as conveyor.sh does. A newer copy further on PATH, or off it, does not count.
-# /conveyor-belt:setup runs this before conveyor.sh, which needs bash 5.1, so it must run in macOS's bash 3.2: no
-# associative arrays, no mapfile, no empty arrays under set -u. Its functions are named req_*; doctor (lib/setup.sh)
-# sources this file for req_report and req_guards.
+# Setup runs this before conveyor.sh, which needs bash 5.1, so it must run in macOS's bash 3.2: no associative arrays,
+# no mapfile, no empty arrays under set -u. Its functions are named req_*; doctor (lib/setup.sh) sources this file for
+# req_report, req_guards and req_pulse, and guarded Claude session launches call req_guards --require.
 REQ_HERE=.; [[ ${BASH_SOURCE[0]} != */* ]] || REQ_HERE=${BASH_SOURCE[0]%/*}
 . "$REQ_HERE/portable.sh" || exit 1
 
-# The requirements, in the order they are installed. The GNU tools are macOS's only.
+# Fix hint command: /conveyor-belt:setup only inside plugin invocations (CLAUDE_PLUGIN_ROOT set), else `conveyor setup`.
+req_fixcmd() {
+  if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then echo /conveyor-belt:setup
+  else echo 'conveyor setup'; fi
+}
+# True unless dashboard-term.json sets terminal mode to off (reuses termpolicy/termmode from lib/doctor.sh).
+# Invalid policy or missing jq keeps tmux required so an unreadable policy never hides a missing dependency.
+req_need_tmux() {
+  local f mode rc=0
+  declare -F termmode >/dev/null || . "$REQ_HERE/doctor.sh" || return 0
+  f=$(termpolicy 2>/dev/null) || return 0
+  mode=$(termmode "$f" 2>/dev/null) || rc=$?
+  [ "$rc" = 0 ] && [ "$mode" = off ] && return 1
+  return 0
+}
+# State folder for <main>, matching ST resolution in lib/paths.sh via hostlocal.sh (bash 3.2-safe, remote-SSH-safe).
+req_state_dir() { # <main>
+  local main=$1 host=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json st=''
+  if ! p_absent "$host" && type -P python3 >/dev/null && [ -r "$REQ_HERE/hostlocal.sh" ]; then
+    declare -F host_state_dir >/dev/null || . "$REQ_HERE/hostlocal.sh" || { printf '%s/conveyor/state\n' "$main"; return 0; }
+    st=$(host_state_dir "$main" "$host" 2>/dev/null) || st=''
+  fi
+  printf '%s\n' "${st:-$main/conveyor/state}"
+}
+# True when Codex or Antigravity guards are enabled: Codex builder/fix/testFix/research, or any Antigravity seat/research.
+# Uses seat()/ctl() inside doctor() and reads control.json/project.json with jq when run standalone.
+req_need_node() {
+  local t c p cf main
+  type -P jq >/dev/null || return 1
+  if declare -F seat >/dev/null && declare -F ctl >/dev/null; then
+    for t in builder fix testFix; do
+      c=$(seat "$t" 2>/dev/null) || continue
+      case $(jq -r '.agent // empty' <<<"$c" 2>/dev/null) in codex|antigravity) return 0 ;; esac
+    done
+    for t in reviewer judge; do
+      c=$(seat "$t" 2>/dev/null) || continue
+      [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && return 0
+    done
+    c=$(ctl 2>/dev/null) && [ "$(jq -r '.tests.cli? // empty' <<<"$c" 2>/dev/null)" = antigravity ] && return 0
+    p=${PACK:-}
+  else
+    main=${CONVEYOR_MAIN:-$PWD}
+    p=${PACK:-$main/.conveyor/project.json}
+    cf=${CONTROL:-$(req_state_dir "$main")/control.json}
+    [ -r "$cf" ] && jq -e '
+      (.model.cli? == "codex" or .model.cli? == "antigravity"
+        or .fix.cli? == "codex" or .fix.cli? == "antigravity"
+        or .testFix.cli? == "codex" or .testFix.cli? == "antigravity"
+        or .reviewer.cli? == "antigravity" or .judge.cli? == "antigravity" or .tests.cli? == "antigravity")
+    ' "$cf" >/dev/null 2>&1 && return 0
+  fi
+  [ -n "$p" ] && [ -r "$p" ] && jq -e '(.lanes.research.cli? == "codex" or .lanes.research.cli? == "antigravity")' "$p" >/dev/null 2>&1 && return 0
+  return 1
+}
+# The requirements, in the order they are installed. AI CLIs are optional globally; tmux and node are conditional;
+# the GNU tools are macOS's only.
 req_names() {
-  echo bash jq git flock python3 gh claude codex openssl tmux
+  echo bash jq git flock python3 gh openssl
+  ! req_need_tmux || echo tmux
+  ! req_need_node || echo node
   [ "$(uname -s)" != Darwin ] || echo coreutils findutils gnu-sed grep
 }
 # What a requirement is, as its lines name it.
 req_desc() {
   case $1 in
     bash) echo "bash $(req_min bash) or newer" ;; jq) echo "jq $(req_min jq) or newer" ;; python3) echo "Python 3 with venv" ;;
-    gh) echo "gh, the GitHub CLI" ;; claude) echo "the Claude Code CLI (claude) $(req_min claude) or newer" ;;
-    codex) echo "the Codex CLI (codex)" ;; openssl) echo "openssl, with -addext" ;;
+    gh) echo "gh, the GitHub CLI" ;; openssl) echo "openssl, with -addext" ;;
     tmux) echo "tmux $(req_min tmux) or newer, for standalone terminals" ;;
+    node) echo "Node.js (node), for the Codex or Antigravity guard hooks" ;;
     coreutils|findutils|gnu-sed|grep) echo "Homebrew's $1" ;; *) echo "$1" ;;
   esac
 }
@@ -58,9 +115,9 @@ req_state() { # <name>
   # type -P: the file, never the engine's own function of that name (git).
   p=$(type -P "$1") || { REQ_WHY="none on PATH"; return 0; }
   REQ_AT=$p
-  if [ "$1" = openssl ]; then REQ_VER=$("$p" version 2>/dev/null)
-  elif [ "$1" = tmux ]; then REQ_VER=$("$p" -V 2>/dev/null)
-  else REQ_VER=$("$p" --version 2>/dev/null); fi
+  if [ "$1" = openssl ]; then REQ_VER=$("$p" version 2>/dev/null) || REQ_VER=''
+  elif [ "$1" = tmux ]; then REQ_VER=$("$p" -V 2>/dev/null) || REQ_VER=''
+  else REQ_VER=$("$p" --version 2>/dev/null) || REQ_VER=''; fi
   REQ_VER=$(printf '%s\n' "$REQ_VER" | sed -n '1s/^[^0-9]*\([0-9][0-9]*\(\.[0-9][0-9]*\)*\).*/\1/p')
   m=$(req_min "$1")
   if [ -n "$m" ] && { [ -z "$REQ_VER" ] || ! req_vge "$REQ_VER" "$m"; }; then REQ_WHY="found ${REQ_VER:-no version} at $p"
@@ -75,31 +132,46 @@ req_found() { # <name>
 # One line for each requirement, `ok: <program> <version>, at <file>` or `missing: <what> (<why>); fix: ...`. 1 when
 # one is missing.
 req_report() {
-  local n bad=0
+  local n bad=0 fix
+  fix=$(req_fixcmd)
   for n in $(req_names); do
     req_state "$n"
     if [ -z "$REQ_WHY" ]; then echo "ok: $(req_found "$n")"
-    else echo "missing: $(req_desc "$n") ($REQ_WHY); fix: run /conveyor-belt:setup, which installs it"; bad=1; fi
+    else echo "missing: $(req_desc "$n") ($REQ_WHY); fix: run $fix, which installs it"; bad=1; fi
   done
   return $bad
 }
 # A card's guard hooks (card-settings.json) carry "onFailure": "block", so a guard that fails to run blocks the call;
 # Claude Code before 2.1.329 ignores the field and lets the call through. One missing: line when the claude found is
-# older (none when it is not there: req_report names that); 1 then.
-req_guards() {
+# unreadable or older (with --require, also when claude is absent); 1 then.
+req_guards() { # [--require]
+  local req=0
+  [ "${1:-}" != --require ] || req=1
   req_state claude
-  [ -n "$REQ_AT" ] && [ -n "$REQ_VER" ] && ! req_vge "$REQ_VER" 2.1.329 || return 0
-  echo "missing: Claude Code 2.1.329 or later for the card guards (found $REQ_VER at $REQ_AT): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: run $REQ_AT update"
+  if [ -z "$REQ_AT" ]; then
+    [ "$req" = 1 ] || return 0
+    echo "missing: Claude Code 2.1.329 or later for the card guards (none on PATH): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: install it (npm install -g @anthropic-ai/claude-code)"
+    return 1
+  fi
+  [ -n "$REQ_VER" ] && req_vge "$REQ_VER" 2.1.329 && return 0
+  echo "missing: Claude Code 2.1.329 or later for the card guards (found ${REQ_VER:-no version} at $REQ_AT): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: run $REQ_AT update"
+  return 1
+}
+# The optional /pulse plugin pane needs Claude Code 2.1.337 or newer. Warns only when claude is present, readable, and older.
+req_pulse() {
+  req_state claude
+  [ -n "$REQ_AT" ] && [ -n "$REQ_VER" ] && ! req_vge "$REQ_VER" "$(req_min claude)" || return 0
+  echo "warning: the optional /pulse plugin pane needs Claude Code $(req_min claude) or newer (found $REQ_VER at $REQ_AT); fix: run $REQ_AT update"
   return 1
 }
 
-# The system's package for a requirement: Homebrew's formula, or apt-get's or dnf's packages; none for the npm ones.
+# The system's package for a requirement: Homebrew's formula, or apt-get's or dnf's packages.
 req_pkg() { # brew|apt-get|dnf <name>
   case $2 in
-    claude|codex) return 0 ;;
     flock) [ "$1" = brew ] && echo flock || echo util-linux ;;
     python3) case $1 in brew) echo python ;; apt-get) echo python3 python3-venv ;; *) echo python3 ;; esac ;;
     openssl) [ "$1" = brew ] && echo openssl@3 || echo openssl ;;
+    node) [ "$1" = brew ] && echo node || echo nodejs ;;
     *) echo "$2" ;;
   esac
 }
@@ -115,18 +187,9 @@ req_root() { # <command>...
   elif [ -n "${REQ_PW:-}" ]; then printf '%s\n' "$REQ_PW" | sudo -k -S -p '' "$@"
   else sudo -n "$@"; fi
 }
-# 0 when installing <name> needs root: a Linux system package, or an npm install whose global folder is not writable.
+# 0 when installing <name> needs root: a Linux system package.
 req_needsroot() { # <name>
-  local d
-  [ "$(uname -s)" != Darwin ] || return 1
-  case $1 in
-    claude) [ -z "$REQ_AT" ] || return 1 ;; # a Claude Code CLI too old updates itself
-  esac
-  case $1 in
-    claude|codex) type -P npm >/dev/null || return 0
-      d=$(npm prefix -g 2>/dev/null) && [ -w "$d" ] && return 1; return 0 ;;
-  esac
-  return 0
+  [ "$(uname -s)" != Darwin ]
 }
 # Runs one install command, saying so; on failure says which requirement failed, and why, on stderr.
 req_run() { # <name> <command>...
@@ -138,27 +201,19 @@ req_run() { # <name> <command>...
   echo "conveyor: the install of $(req_desc "$n") failed: $c exited $rc" >&2
   return 1
 }
-# Installs one requirement with the machine's installer. REQ_AT is what req_state found.
+# Installs one requirement with the machine's installer.
 req_install() { # <name>
-  local n=$1 pm pkgs
+  local n=$1 pm
   pm=$(req_pm)
   [ -n "$pm" ] || { echo "conveyor: $(req_desc "$n") could not be installed: no $([ "$(uname -s)" = Darwin ] && echo "Homebrew (brew)" || echo "apt-get or dnf") on this machine" >&2; return 1; }
-  case $n in
-    claude|codex)
-      # A Claude Code CLI there but too old: its own update. Else npm, installed first when it is not there.
-      [ "$n" != claude ] || [ -z "$REQ_AT" ] || { req_run "$n" "$REQ_AT" update; return; }
-      type -P npm >/dev/null || req_syspkg npm || return 1
-      pkgs=$([ "$n" = claude ] && echo @anthropic-ai/claude-code || echo @openai/codex)
-      if req_needsroot "$n"; then req_run "$n" req_root npm install -g "$pkgs"; else req_run "$n" npm install -g "$pkgs"; fi ;;
-    *) req_syspkg "$n" ;;
-  esac
+  req_syspkg "$n"
 }
-# Installs the system package of <name> (npm: node's).
+# Installs the system package of <name>.
 REQ_UPDATED=''
 req_syspkg() { # <name>
   local pm pkgs
   pm=$(req_pm)
-  case $1 in npm) [ "${pm##*/}" = brew ] && pkgs=node || pkgs=npm ;; *) pkgs=$(req_pkg "${pm##*/}" "$1") ;; esac
+  pkgs=$(req_pkg "${pm##*/}" "$1")
   case ${pm##*/} in
     brew) req_run "$1" "$pm" install $pkgs ;;
     apt-get)

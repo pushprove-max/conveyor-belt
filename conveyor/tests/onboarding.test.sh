@@ -13,9 +13,10 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Build a complete hermetic bin dir of fake minimum-passing tools for requires.sh (excluding bash so scripts run cleanly).
 req_goodbin() { # <dir>
-  local b=$1
+  local b=$1 realjq
+  realjq=$(type -P jq) || fail "jq is not on PATH"
   mkdir -p "$b" || fail "could not create stub bin dir $b"
-  printf '#!/bin/sh\necho jq-1.8\n' > "$b/jq"
+  printf '#!/bin/sh\n[ "${1:-}" = --version ] && { echo jq-1.8; exit 0; }\nexec "%s" "$@"\n' "$realjq" > "$b/jq"
   printf '#!/bin/sh\necho "git version 2.45.0"\n' > "$b/git"
   printf '#!/bin/sh\necho "flock from util-linux 2.40"\n' > "$b/flock"
   printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Python 3.12.1"; exit 0; }\n[ "$1 $2" = "-c import venv, ensurepip" ] && exit 0\nexit 1\n' > "$b/python3"
@@ -53,58 +54,136 @@ t_requiresusage() {
     || fail "requires.sh run did not pass args and exit code (rc=$RC, out=$OUT)"
 }
 
-# Bug caught: requires.sh regressed req_vge boundary checks, openssl version/-addext probing, python3 venv probing,
-# jq minimum enforcement, missing-tool reporting, or the 2.1.329 vs 2.1.337 split between req_guards and req_report.
+# Bug caught: requires.sh regressed core-vs-AI split, conditional tmux/node gating, standalone vs plugin fix hints,
+# req_vge/openssl/python3/jq checks, unreadable/missing Claude refusal in req_guards, or the 2.1.329 vs 2.1.337 split.
 t_requireschecks() {
-  local r=$SRC/lib/requires.sh b=$T/$CASE/bin p
+  local r=$SRC/lib/requires.sh b=$T/$CASE/bin d=$T/$CASE/cfg p auth term ctlf packf
+  mkdir -p "$d/conveyor/state" "$d/.conveyor"
+  auth=$d/dashboard-auth.json
+  term=$d/dashboard-term.json
+  ctlf=$d/conveyor/state/control.json
+  packf=$d/.conveyor/project.json
   req_goodbin "$b"
-  p=$(without gh jq python3 openssl claude codex git flock tmux uname id) || fail "without failed"
-  # 1. All requirements present and meeting minimums -> exit 0 and ok: lines.
-  ob_run env PATH="$b:$p" bash "$r" check
+  p=$(without gh jq python3 openssl claude codex node git flock tmux uname id) || fail "without failed"
+  # 1. Core checks pass with NO AI CLI installed and NO node when no Codex/Antigravity guards are enabled.
+  rm -f "$b/claude" "$b/codex"
+  ob_run env -u CLAUDE_PLUGIN_ROOT CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
   [ "$RC" = 0 ] && grep -qxF "ok: jq 1.8, at $b/jq" <<<"$OUT" \
     && grep -qxF "ok: openssl 3.0.13, at $b/openssl" <<<"$OUT" \
     && grep -qxF "ok: python3 3.12.1, at $b/python3" <<<"$OUT" \
-    && grep -qxF "ok: claude 2.1.337, at $b/claude" <<<"$OUT" \
     && grep -qxF "ok: tmux 3.6, at $b/tmux" <<<"$OUT" \
-    || fail "requires.sh check did not report all ok (rc=$RC): $OUT"
-  # 2. req_vge dotted-version boundary checks.
+    && ! grep -qE '^(ok|missing): (claude|codex|node) ' <<<"$OUT" \
+    || fail "requires.sh check did not pass core checks without AI CLIs or node (rc=$RC): $OUT"
+  # 2. Conditional tmux: skipped when dashboard-term.json sets mode=off; kept when policy is invalid.
+  printf '{"mode":"off"}\n' > "$term"
+  rm -f "$b/tmux"
+  ob_run env -u CLAUDE_PLUGIN_ROOT CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 0 ] && ! grep -qE '^(ok|missing): tmux ' <<<"$OUT" \
+    || fail "requires.sh check did not skip tmux when terminal mode is off (rc=$RC): $OUT"
+  printf '{not json\n' > "$term"
+  ob_run env -u CLAUDE_PLUGIN_ROOT CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 1 ] && grep -qxF "missing: tmux 3.2 or newer, for standalone terminals (none on PATH); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    || fail "requires.sh check did not keep tmux required on invalid terminal policy (rc=$RC): $OUT"
+  rm -f "$term"
+  # 3. Conditional node: flagged only when Codex or Antigravity guards are enabled; standalone vs plugin fix hints.
+  printf '{"mode":"off"}\n' > "$term"
+  printf '{"model":{"cli":"codex","model":"gpt-5"}}\n' > "$ctlf"
+  ob_run env -u CLAUDE_PLUGIN_ROOT CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 1 ] && grep -qxF "missing: Node.js (node), for the Codex or Antigravity guard hooks (none on PATH); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    || fail "requires.sh check did not flag missing node for Codex builder (rc=$RC): $OUT"
+  printf '{"reviewer":{"cli":"codex","model":"gpt-5"}}\n' > "$ctlf"
+  ob_run env -u CLAUDE_PLUGIN_ROOT CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 0 ] && ! grep -qE '^(ok|missing): node ' <<<"$OUT" \
+    || fail "requires.sh check flagged node for Codex reviewer alone (rc=$RC): $OUT"
+  printf '{"lanes":{"research":{"cli":"antigravity","model":"gem-1","effort":"low"}}}\n' > "$packf"
+  ob_run env CLAUDE_PLUGIN_ROOT="$SRC/.." CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 1 ] && grep -qxF "missing: Node.js (node), for the Codex or Antigravity guard hooks (none on PATH); fix: run /conveyor-belt:setup, which installs it" <<<"$OUT" \
+    || fail "requires.sh check did not flag node with plugin fix hint for Antigravity research lane (rc=$RC): $OUT"
+  rm -f "$packf" "$ctlf" "$term"
+  # 4. req_vge dotted-version boundary checks.
   ob_run env PATH="$b:$p" bash -c '
     . "$1" || exit 9
     req_vge 5.1 5.1 && req_vge 5.1.0 5.1 && req_vge 2.1.337 2.1.337 && req_vge 2.1.400 2.1.337 \
       && req_vge 2.1.329 2.1.329 && ! req_vge 1.7.1 1.8 && ! req_vge 2.1.336 2.1.337 && ! req_vge 2.1.328 2.1.329
   ' _ "$r"
   [ "$RC" = 0 ] || fail "req_vge boundary check failed (rc=$RC): $OUT"
-  # 3. Failing states: missing gh, old jq 1.7.1, python3 without venv, openssl without -addext, claude 2.1.336.
+  # 5. Failing core states: missing gh, old jq 1.7.1, python3 without venv, openssl without -addext; standalone fix hint.
   rm -f "$b/gh"
   printf '#!/bin/sh\necho jq-1.7.1-apple\n' > "$b/jq"
   printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Python 3.12.1"; exit 0; }\nexit 1\n' > "$b/python3"
   printf '#!/bin/sh\ncase "$1" in version) echo "LibreSSL 3.3.6";; req) echo "usage: req";; *) exit 1;; esac\n' > "$b/openssl"
-  # stub: claude 2.1.336 sits between req_guards (2.1.329) and req_report (2.1.337).
+  # stub: claude 2.1.336 sits between req_guards (2.1.329) and req_pulse (2.1.337).
   printf '#!/bin/sh\necho "2.1.336 (Claude Code)"\n' > "$b/claude"
   chmod +x "$b/jq" "$b/python3" "$b/openssl" "$b/claude"
-  ob_run env PATH="$b:$p" bash "$r" check
+  ob_run env -u CLAUDE_PLUGIN_ROOT CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
   [ "$RC" = 1 ] \
-    && grep -qxF "missing: jq 1.8 or newer (found 1.7.1 at $b/jq); fix: run /conveyor-belt:setup, which installs it" <<<"$OUT" \
-    && grep -qxF "missing: Python 3 with venv (found 3.12.1 at $b/python3, with no venv); fix: run /conveyor-belt:setup, which installs it" <<<"$OUT" \
-    && grep -qxF "missing: gh, the GitHub CLI (none on PATH); fix: run /conveyor-belt:setup, which installs it" <<<"$OUT" \
-    && grep -qxF "missing: the Claude Code CLI (claude) 2.1.337 or newer (found 2.1.336 at $b/claude); fix: run /conveyor-belt:setup, which installs it" <<<"$OUT" \
-    && grep -qxF "missing: openssl, with -addext (found 3.3.6 at $b/openssl, whose req takes no -addext); fix: run /conveyor-belt:setup, which installs it" <<<"$OUT" \
-    || fail "requires.sh check did not report expected missing lines (rc=$RC): $OUT"
-  # req_guards passes on 2.1.336, fails on 2.1.328 with exact message, and stays silent when claude is absent.
+    && grep -qxF "missing: jq 1.8 or newer (found 1.7.1 at $b/jq); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    && grep -qxF "missing: Python 3 with venv (found 3.12.1 at $b/python3, with no venv); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    && grep -qxF "missing: gh, the GitHub CLI (none on PATH); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    && grep -qxF "missing: openssl, with -addext (found 3.3.6 at $b/openssl, whose req takes no -addext); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    && ! grep -qE '^(ok|missing): claude ' <<<"$OUT" \
+    || fail "requires.sh check did not report expected core missing lines (rc=$RC): $OUT"
+  # 6. req_guards: 2.1.336 passes (req_pulse warns); 2.1.328 and unreadable fail; absent passes without --require, fails with --require.
   ob_run env PATH="$b:$p" bash -c '. "$1" && req_guards' _ "$r"
   [ "$RC" = 0 ] && [ -z "$OUT" ] || fail "req_guards did not pass silently for claude 2.1.336 (rc=$RC): $OUT"
+  ob_run env PATH="$b:$p" bash -c '. "$1" && req_pulse' _ "$r"
+  [ "$RC" = 1 ] && [ "$OUT" = "warning: the optional /pulse plugin pane needs Claude Code 2.1.337 or newer (found 2.1.336 at $b/claude); fix: run $b/claude update" ] \
+    || fail "req_pulse mismatch for claude 2.1.336 (rc=$RC): $OUT"
+  # stub: claude 2.1.337 satisfies req_pulse silently.
+  printf '#!/bin/sh\necho "2.1.337 (Claude Code)"\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$p" bash -c '. "$1" && req_pulse' _ "$r"
+  [ "$RC" = 0 ] && [ -z "$OUT" ] || fail "req_pulse did not pass silently for claude 2.1.337 (rc=$RC): $OUT"
   # stub: claude 2.1.328 is below req_guards minimum 2.1.329.
   printf '#!/bin/sh\necho "2.1.328 (Claude Code)"\n' > "$b/claude" && chmod +x "$b/claude"
   ob_run env PATH="$b:$p" bash -c '. "$1" && req_guards' _ "$r"
   [ "$RC" = 1 ] && [ "$OUT" = "missing: Claude Code 2.1.329 or later for the card guards (found 2.1.328 at $b/claude): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: run $b/claude update" ] \
     || fail "req_guards mismatch for claude 2.1.328 (rc=$RC): $OUT"
+  # stub: unreadable claude version text must be rejected by req_guards.
+  printf '#!/bin/sh\necho "Claude Code (unknown)"\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$p" bash -c '. "$1" && req_guards' _ "$r"
+  [ "$RC" = 1 ] && [ "$OUT" = "missing: Claude Code 2.1.329 or later for the card guards (found no version at $b/claude): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: run $b/claude update" ] \
+    || fail "req_guards did not reject unreadable claude version (rc=$RC): $OUT"
+  # stub: claude --version exiting non-zero while printing a version must be rejected.
+  printf '#!/bin/sh\necho "2.1.337 (Claude Code)"; exit 1\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$p" bash -c '. "$1" && req_guards --require' _ "$r"
+  [ "$RC" = 1 ] && grep -qF "(found no version at $b/claude)" <<<"$OUT" \
+    || fail "req_guards --require did not reject failing claude --version (rc=$RC): $OUT"
   rm -f "$b/claude"
   ob_run env PATH="$b:$p" bash -c '. "$1" && req_guards' _ "$r"
   [ "$RC" = 0 ] && [ -z "$OUT" ] || fail "req_guards did not pass silently when claude is missing (rc=$RC): $OUT"
+  ob_run env -u CLAUDE_PLUGIN_ROOT PATH="$b:$p" bash -c '. "$1" && req_guards --require' _ "$r"
+  [ "$RC" = 1 ] && grep -qF "(none on PATH)" <<<"$OUT" && grep -qF 'npm install -g @anthropic-ai/claude-code' <<<"$OUT" && ! grep -qF 'conveyor setup' <<<"$OUT" \
+    || fail "req_guards --require did not refuse missing claude with npm install hint (rc=$RC): $OUT"
 }
 
-# Bug caught: requires.sh install leaked --password-file, skipped sudo exit-3 signaling before running apt-get, failed
-# to exit 1 when sudo is missing, or ran npm instead of `<claude> update` for an existing older Claude CLI.
+# Bug caught: standalone req_need_node ignored local host.json stateDir, read another checkout's stateDir, or read
+# a remote-SSH host.json's stateDir.
+t_requiresstatedir() {
+  local r=$SRC/lib/requires.sh b=$T/$CASE/bin d=$T/$CASE/cfg xdg=$T/$CASE/xdg ext=$T/$CASE/extstate other=$T/$CASE/other p auth term realpy
+  mkdir -p "$d" "$xdg/conveyor" "$ext" "$other/conveyor/state"
+  auth=$d/dashboard-auth.json; term=$d/dashboard-term.json
+  req_goodbin "$b"
+  realpy=$(type -P python3) || fail "python3 is not on PATH"
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Python 3.12.1"; exit 0; }\n[ "$1 $2" = "-c import venv, ensurepip" ] && exit 0\nexec "%s" "$@"\n' "$realpy" > "$b/python3"
+  chmod +x "$b/python3"
+  p=$(without gh jq python3 openssl claude codex node git flock tmux uname id) || fail "without failed"
+  printf '{"mode":"off"}\n' > "$term"
+  printf '{"main":"%s","stateDir":"%s"}\n' "$d" "$ext" > "$xdg/conveyor/host.json"
+  printf '{"model":{"cli":"codex","model":"gpt-5"}}\n' > "$ext/control.json"
+  ob_run env -u CLAUDE_PLUGIN_ROOT -u CONTROL XDG_CONFIG_HOME="$xdg" CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 1 ] && grep -qxF "missing: Node.js (node), for the Codex or Antigravity guard hooks (none on PATH); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    || fail "requires.sh check did not read host.json stateDir control.json (rc=$RC): $OUT"
+  ob_run env -u CLAUDE_PLUGIN_ROOT -u CONTROL XDG_CONFIG_HOME="$xdg" CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$other" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 0 ] && ! grep -qE '^(ok|missing): node ' <<<"$OUT" \
+    || fail "requires.sh check read another checkout's host.json stateDir (rc=$RC): $OUT"
+  printf '{"host":"remote.example.com","ssh":"builder@remote.example.com","records":[{"repo":"r","main":"/nonexistent/remote/repo"}],"stateDir":"%s"}\n' "$ext" > "$xdg/conveyor/host.json"
+  ob_run env -u CLAUDE_PLUGIN_ROOT -u CONTROL XDG_CONFIG_HOME="$xdg" CONVEYOR_DASHBOARD_AUTH="$auth" CONVEYOR_MAIN="$d" PATH="$b:$p" bash "$r" check
+  [ "$RC" = 0 ] && ! grep -qE '^(ok|missing): node ' <<<"$OUT" \
+    || fail "requires.sh check read remote-SSH host.json stateDir (rc=$RC): $OUT"
+}
+
+# Bug caught: requires.sh install leaked --password-file, skipped sudo exit-3 signaling before running apt-get, or failed
+# to exit 1 when sudo is missing.
 t_requiresinstall() {
   local r=$SRC/lib/requires.sh b=$T/$CASE/bin d=$T/$CASE/log p pw=$T/$CASE/pw
   mkdir -p "$d"
@@ -134,13 +213,6 @@ t_requiresinstall() {
   [ "$RC" = 3 ] && [ ! -e "$pw" ] && [ ! -e "$d/apt" ] \
     && grep -qxF "conveyor: sudo refused the password given; installing jq needs this user's sudo password" <<<"$OUT" \
     || fail "install with refused password did not delete pw file and exit 3 (rc=$RC): $OUT"
-  # 5. Existing older claude updates itself via `$REQ_AT update` without requiring root or apt-get.
-  # stub: claude stub records update invocation so req_install is checked without network or host claude.
-  printf '#!/bin/sh\necho "claude $*" >> "%s/claude"\n[ "$1" = --version ] && echo "2.1.336 (Claude Code)"\nexit 0\n' "$d" > "$b/claude"
-  chmod +x "$b/claude"
-  ob_run env PATH="$b:$p" bash -c '. "$1" && req_state claude && req_install claude' _ "$r"
-  [ "$RC" = 0 ] && [ ! -e "$d/apt" ] && grep -qxF 'claude update' "$d/claude" \
-    || fail "req_install claude did not run self-update (rc=$RC): $OUT $(cat "$d/claude" 2>/dev/null)"
 }
 
 # Bug caught: setup.sh / commands/board.sh accepted invalid scripted flags, bad enums, orphan dependent flags, or bad
@@ -291,4 +363,48 @@ t_setupboardonly() {
   [ "$RC" = 0 ] && [ "$(cat "$S/.conveyor/project.json")" = "$p0" ] \
     && [ "$(cat "$auth")" = "$abody" ] && [ "$(cat "$term")" = "$tbody" ] \
     || fail "setup rerun modified existing pack or Board-only files (rc=$RC): $OUT"
+}
+
+# Bug caught: guarded Claude session launch (claudeready) accepted missing/unreadable/<2.1.329 Claude, doctor failed on
+# Claude 2.1.336 instead of warning for /pulse only, or doctor's seat()-based req_need_node mis-gated missing node.
+t_claudereadydoctor() {
+  local X b=$T/$CASE/bin p nonode
+  doctor_sample
+  mkdir -p "$b"
+  nonode=$(without claude node) || fail "without claude node failed"
+  # 1. claudeready refuses missing, unreadable, and 2.1.328; accepts 2.1.329 and 2.1.336.
+  ob_run env PATH="$nonode" bash -c 'HERE=$2 CODE=$2; . "$1" && claudeready' _ "$SRC/lib/session.sh" "$SRC"
+  [ "$RC" = 1 ] && grep -qF '(none on PATH)' <<<"$OUT" \
+    || fail "claudeready did not refuse missing claude (rc=$RC): $OUT"
+  # stub: unreadable claude version output.
+  printf '#!/bin/sh\necho "not-a-version"\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$nonode" bash -c 'HERE=$2 CODE=$2; . "$1" && claudeready' _ "$SRC/lib/session.sh" "$SRC"
+  [ "$RC" = 1 ] && grep -qF '(found no version at ' <<<"$OUT" \
+    || fail "claudeready did not refuse unreadable claude (rc=$RC): $OUT"
+  # stub: claude 2.1.328 is below the 2.1.329 guard minimum.
+  printf '#!/bin/sh\necho "2.1.328 (Claude Code)"\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$nonode" bash -c 'HERE=$2 CODE=$2; . "$1" && claudeready' _ "$SRC/lib/session.sh" "$SRC"
+  [ "$RC" = 1 ] && grep -qF '(found 2.1.328 at ' <<<"$OUT" \
+    || fail "claudeready did not refuse claude 2.1.328 (rc=$RC): $OUT"
+  # stub: claude 2.1.329 and 2.1.336 both satisfy the card guard minimum.
+  printf '#!/bin/sh\necho "2.1.329 (Claude Code)"\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$nonode" bash -c 'HERE=$2 CODE=$2; . "$1" && claudeready' _ "$SRC/lib/session.sh" "$SRC"
+  [ "$RC" = 0 ] && [ -z "$OUT" ] || fail "claudeready refused claude 2.1.329 (rc=$RC): $OUT"
+  # stub: claude 2.1.336 passes card guards and triggers only a warning for /pulse in doctor.
+  printf '#!/bin/sh\necho "2.1.336 (Claude Code)"\n' > "$b/claude" && chmod +x "$b/claude"
+  ob_run env PATH="$b:$nonode" bash -c 'HERE=$2 CODE=$2; . "$1" && claudeready' _ "$SRC/lib/session.sh" "$SRC"
+  [ "$RC" = 0 ] && [ -z "$OUT" ] || fail "claudeready refused claude 2.1.336 (rc=$RC): $OUT"
+  # 2. doctor warns (does not mark missing) for claude 2.1.336 and skips node with default Claude builder.
+  ob_run env -u CLAUDE_PLUGIN_ROOT PATH="$b:$nonode" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  grep -qF "warning: the optional /pulse plugin pane needs Claude Code 2.1.337 or newer (found 2.1.336 at $b/claude)" <<<"$OUT" \
+    && ! grep -qE '^missing: (Claude Code|the Claude Code CLI|Node\.js)' <<<"$OUT" \
+    || fail "doctor mishandled claude 2.1.336 or default node gating (rc=$RC): $OUT"
+  # 3. doctor flags missing node when builder seat runs on Codex.
+  ob_run bash -c 'cd "$1" && bash "$2" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin' _ "$S" "$X"
+  [ "$RC" = 0 ] || fail "setup failed before codex builder doctor check (rc=$RC): $OUT"
+  jq '.model = {cli: "codex", model: "gpt-5"}' "$S/conveyor/state/control.json" > "$T/$CASE/ctl.tmp" \
+    && mv "$T/$CASE/ctl.tmp" "$S/conveyor/state/control.json" || fail "could not update control.json"
+  ob_run env -u CLAUDE_PLUGIN_ROOT PATH="$b:$nonode" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  grep -qxF "missing: Node.js (node), for the Codex or Antigravity guard hooks (none on PATH); fix: run conveyor setup, which installs it" <<<"$OUT" \
+    || fail "doctor did not flag missing node for Codex builder (rc=$RC): $OUT"
 }

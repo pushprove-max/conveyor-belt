@@ -1018,8 +1018,8 @@ date.
 | `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
 | `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
 | `claude --help` | `lib/control.sh`: `claudedyn()` | 2.1.334 | 2026-12-02 |
-| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` | 2.1.334 | 2026-12-02 |
-| `claude update` | `lib/requires.sh`: `req_install()` | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
+| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()` | 2.1.334 | 2026-12-02 |
+| `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
 | `claude plugin install <plugin>` | `lib/setup.sh`: `setup()` | none | not run, as it changes the installed plugins; `claude plugin --help` of 2.1.334 lists `install` |
 | `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |

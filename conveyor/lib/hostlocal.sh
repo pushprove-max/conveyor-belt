@@ -82,6 +82,27 @@ print(got)
 ' "$_HOSTLOCAL_ENGINE" "$cfg" "${CONVEYOR_MAIN:-}" "$repo" "$main"
 }
 
+# host_state_dir <main> [<host_file>]: print paths.sh's local state directory for <main> via
+# local_checkout.state_dir_for_main (never reading remote stateDir or probing remote records[].main).
+# Exits 2 (with an error on stderr) when the host file cannot be read or fails validation.
+host_state_dir() {
+  local main=${1:-} cfg
+  [ -n "$main" ] || return 1
+  if [ $# -ge 2 ]; then cfg=$2; else cfg=$(_hostlocal_file); fi
+  if [ ! -e "$cfg" ] && [ ! -L "$cfg" ]; then printf '%s/conveyor/state\n' "$main"; return 0; fi
+  python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib import local_checkout
+try:
+    cfg = local_checkout.load_host_config(sys.argv[2])
+except (OSError, TypeError, ValueError) as exc:
+    print(f"{sys.argv[2]}: {exc}", file=sys.stderr)
+    sys.exit(2)
+print(local_checkout.state_dir_for_main(sys.argv[3], cfg))
+' "$_HOSTLOCAL_ENGINE" "$cfg" "$main"
+}
+
 # host_ssh_target [<host_file>]: print the validated SSH target when the host file targets a remote SSH host,
 # exit 1 when local, missing, or without a valid target, or exit 2 (with an error on stderr) when unreadable/invalid.
 host_ssh_target() {

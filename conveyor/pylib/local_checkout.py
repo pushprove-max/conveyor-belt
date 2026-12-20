@@ -504,3 +504,23 @@ def local_checkout(repo, records, host_cfg, fallback_main=None, worktree=None, *
     if not is_remote_host(host_cfg):
         return owned_main_checkout(rec.get("main"))
     return _resolve_remote(repo, rec, host_cfg, fallback_main, worktree, expected, verify_remote)
+
+
+def state_dir_for_main(main, host_cfg):
+    """Return paths.sh's local state directory for main, or <main>/conveyor/state on remote/non-matching hosts."""
+    default = os.path.join(main, "conveyor", "state")
+    if is_remote_host(host_cfg):
+        return default
+    sd = host_cfg.get("stateDir")
+    if not isinstance(sd, str) or not sd:
+        return default
+    owner = host_cfg.get("main")
+    if owner is None:
+        recs = host_cfg.get("records")
+        if isinstance(recs, list) and recs and isinstance(recs[0], dict):
+            owner = recs[0].get("main")
+    if owner is None or owner == main:
+        return sd
+    if isinstance(owner, str) and owner and os.path.realpath(owner) == os.path.realpath(main):
+        return sd
+    return default

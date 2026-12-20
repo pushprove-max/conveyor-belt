@@ -145,6 +145,8 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity>
 cliwire() {
   case $cli in
     claude)
+      local rq
+      rq=$(. "$HERE/../lib/requires.sh" && req_guards --require) || { echo "conveyor: $rq" >&2; return 1; }
       claudesettings || return 1
       settings=$w/.claude/settings.local.json
       launch=(claude --strict-mcp-config --mcp-config /dev/null) ;;

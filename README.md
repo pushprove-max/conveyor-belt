@@ -617,7 +617,7 @@ Picks the skill or ordered skills from `mattpocock-skills` for your task and tel
 
 ## Requirements
 
-A default setup runs on macOS or Linux and needs bash 5.1 or newer, jq 1.8 or newer, git, `flock`, Python 3 (with `python3-venv` on Debian or Ubuntu), the GitHub CLI (`gh`, signed in), the Claude Code CLI (2.1.337 or newer) and the Codex CLI. On macOS, setup uses Homebrew and installs coreutils, findutils, gnu-sed and grep. The Codex CLI runs the default reviewer, and Conveyor can run sessions on Claude Code, Codex, OpenCode or Antigravity (`agy`). `/conveyor-belt:setup` installs missing or outdated requirements and installs `ast-grep` for syntax-aware code search ([Requirements](docs/setup.md#requirements)).
+A default setup runs on macOS or Linux and needs bash 5.1 or newer, jq 1.8 or newer, git, `flock`, Python 3 (with `python3-venv` on Debian or Ubuntu), the GitHub CLI (`gh`, signed in), `openssl` (with `-addext`), `tmux` 3.2 or newer when standalone terminals are enabled, and `node` when Codex or Antigravity guards are enabled. On macOS, setup uses Homebrew and installs coreutils, findutils, gnu-sed and grep. The AI CLIs (`claude`, `codex`, `opencode`, `agy`) are optional and setup does not install them: guarded Claude sessions need Claude Code 2.1.329 or newer (2.1.337 or newer only for the optional `/pulse` plugin pane), and the Codex CLI runs the default reviewer. `/conveyor-belt:setup` installs missing or outdated core requirements and installs `ast-grep` for syntax-aware code search; standalone fix hints point to `conveyor setup` ([Requirements](docs/setup.md#requirements)).
 
 ### Built-in language support
 

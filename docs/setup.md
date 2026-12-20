@@ -5,16 +5,18 @@ This page lists what Conveyor needs, and how to install, set up, run and remove 
 
 ## Requirements
 
-`/conveyor-belt:setup` checks each requirement below at its minimum version. It installs each one that is missing or
-too old, with Homebrew on macOS and with the system's package manager (`apt-get` or `dnf`) on Linux. It installs the
-Claude Code CLI and the Codex CLI with `npm`. When the package manager needs `sudo` and `sudo` asks for a password,
-setup asks you for it in Claude Code. On macOS, setup needs Homebrew.
+`/conveyor-belt:setup` checks each requirement below at its minimum version. It installs each core requirement that is
+missing or too old, with Homebrew on macOS and with the system's package manager (`apt-get` or `dnf`) on Linux. It does
+not install the AI CLIs (`claude`, `codex`, `opencode`, `agy`). When the package manager needs `sudo` and `sudo` asks
+for a password, setup asks you for it in Claude Code. On macOS, setup needs Homebrew.
 
 Setup checks the copy of each program that Conveyor runs: the first one on Conveyor's PATH. On macOS, Conveyor, its
 service and the Board put Homebrew's folders first on their PATH, before `/usr/bin`. A newer copy in another folder
 does not count. When an install fails, or leaves a program below its minimum version, setup stops and names the
-requirement and the reason. `conveyor.sh doctor` names each requirement below its minimum version, with the version it
-found and where.
+requirement and the reason. Standalone fix hints point to `conveyor setup`; plugin invocations point to
+`/conveyor-belt:setup`. `conveyor.sh doctor` names each requirement below its minimum version, with the version it
+found and where. The AI CLIs (`claude`, `codex`, `opencode`, `agy`) are each optional globally: core checks pass with
+no AI CLI installed.
 
 - bash 5.1 or newer.
 - jq 1.8 or newer. Apple's `/usr/bin/jq` 1.7.1 is too old.
@@ -25,12 +27,18 @@ found and where.
   each imports. When terminal mode is `off`, setup, Board installs and `conveyor.sh doctor` do not require `wsproto` or
   `h11`, and `conveyor.sh doctor` reports them as `not checked:` instead of `missing:`.
 - The GitHub CLI, `gh`, signed in. When it is not signed in, setup starts `gh auth login`.
-- The Claude Code CLI, 2.1.337 or newer, signed in (`npm install -g @anthropic-ai/claude-code`). When it is not
-  signed in, setup starts `claude auth login`. The card's guard hooks need Claude Code 2.1.329 or newer. On those
-  versions, a guard that fails to run (it crashes, times out or is missing) blocks the call. An older version lets
-  the call through, and `conveyor.sh doctor` says that the card guards need 2.1.329 or later.
-- The Codex CLI, signed in, for the Codex reviewer and the Codex builder models (`npm install -g @openai/codex`). When
-  it is not signed in, setup starts `codex login`.
+- The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded
+  Claude sessions need Claude Code 2.1.329 or newer: on those versions, a guard that fails to run (it crashes, times
+  out or is missing) blocks the call. Launching a guarded Claude session refuses a missing, unreadable or older
+  version. `conveyor.sh doctor` fails when an installed `claude` is unreadable or older than 2.1.329. Claude Code
+  2.1.337 or newer is needed only for the optional `/pulse` plugin pane (`conveyor.sh doctor` warns when an installed
+  `claude` is between 2.1.329 and 2.1.336). When `claude` is installed and not signed in, setup starts
+  `claude auth login`.
+- The Codex CLI, optional globally, signed in, for the Codex reviewer and the Codex builder models (`npm install -g
+  @openai/codex`). When `codex` is installed and not signed in, setup starts `codex login`.
+- Node.js (`node`), only when Codex or Antigravity guards are enabled: a Codex builder, fix, test-fix or research
+  lane, or any Antigravity seat or research lane. Setup and `conveyor.sh doctor` skip `node` when none of those guards
+  are enabled.
 - For the Board, an `openssl` whose `req` takes `-addext`: OpenSSL 1.1.1 or newer, or the LibreSSL in macOS's `/usr/bin/openssl`. It makes the Board's certificate.
 - On macOS, Homebrew's coreutils, findutils, gnu-sed and grep. To install the Homebrew requirements by hand:
   `brew install bash jq coreutils findutils gnu-sed grep flock tmux`.
@@ -69,8 +77,7 @@ found and where.
   `jq` during an install or update, Conveyor prints a warning and leaves the Board running.
   When `dashboard-term.json` is absent, setup and `conveyor.sh doctor` report that standalone terminals default to
   `local` on loopback and check `tmux` and `conveyor-term`. When terminal mode is `off`, setup and `conveyor.sh doctor`
-  skip the `tmux` and `conveyor-term` terminal checks (while `conveyor.sh doctor` still checks `tmux` as a
-  requirement). `conveyor.sh doctor` fails if `dashboard-term.json` is not valid (including an incomplete policy or
+  skip `tmux` and the `conveyor-term` terminal checks. `conveyor.sh doctor` fails if `dashboard-term.json` is not valid (including an incomplete policy or
   `admin-mfa` with no `origin`), `tmux` is missing, not executable, or lacks `-D` or `-N` support, or `conveyor-term`
   is stopped. When the `tmux-256color` terminfo entry is missing,
   `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).

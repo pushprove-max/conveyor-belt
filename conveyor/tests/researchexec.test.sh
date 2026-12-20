@@ -14,6 +14,7 @@ researchexec_stubs() {
 #!/usr/bin/env bash
 set -euo pipefail
 name=${1:?}; shift
+if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
 if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0'; exit 0; fi
 if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
 if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
@@ -54,6 +55,20 @@ EOF
   done
 }
 
+# Verify guarded Claude research lane exec refuses Claude < 2.1.329, then restore the recording wrapper.
+researchexec_oldclaude() { # <worktree>
+  # stub: old claude 2.1.328 to verify guarded Claude research launch enforces 2.1.329.
+  printf '#!/usr/bin/env bash\n[ "${1:-}" = --version ] && { echo "2.1.328 (Claude Code)"; exit 0; }\nexit 9\n' > "$STUB/claude"
+  chmod +x "$STUB/claude"
+  local out
+  out=$(cd "$1" && loop lane research exec --cli claude 2>&1) && fail "claude exec accepted 2.1.328: $out"
+  grep -qF 'Claude Code 2.1.329 or later for the card guards (found 2.1.328' <<<"$out" \
+    || fail "claude exec did not report 2.1.329 refusal: $out"
+  # stub: restore recording claude wrapper for the rest of the test.
+  printf '#!/usr/bin/env bash\nexec "%s/record-cli" claude "$@"\n' "$STUB" > "$STUB/claude"
+  chmod +x "$STUB/claude"
+}
+
 # Bug caught (#3712): `conveyor/lanes/research.sh` only printed a launch command after cliwire(), so there was no
 # exec subcommand that prepares per-CLI settings/hooks/env and execs Claude, Codex, OpenCode, or Antigravity directly
 # without parsing printed shell strings.
@@ -82,6 +97,7 @@ t_researchexec() {
   rec=$STUB/exec-claude.json
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$rec" >/dev/null \
     || fail "claude exec wrong cwd or argv: $(cat "$rec")"
+  researchexec_oldclaude "$w"
   jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports" --arg ld "$ld" \
     '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}
      and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
