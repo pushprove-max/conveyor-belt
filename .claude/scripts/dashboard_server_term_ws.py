@@ -447,28 +447,39 @@ class _TermWsPump:
                 return
             del self.pty_in[:written]
 
+    def _read_pty_batch(self):
+        """Drain immediately-available nonblocking PTY bytes up to chunk_size; return (bytes, close_pty)."""
+        buf = bytearray()
+        close_pty = False
+        while len(buf) < self.chunk_size:
+            try:
+                chunk = os.read(self.master_fd, self.chunk_size - len(buf))
+            except BlockingIOError:
+                break
+            except OSError as e:
+                if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                if e.errno in (errno.EIO, errno.EBADF):
+                    close_pty = True
+                    break
+                raise
+            if not chunk:
+                close_pty = True
+                break
+            buf.extend(chunk)
+        return bytes(buf), close_pty
+
     def _read_pty(self):
         if not self.pty_open or self.pty_paused or self.closing:
             return
-        try:
-            data = os.read(self.master_fd, self.chunk_size)
-        except BlockingIOError:
-            return
-        except OSError as e:
-            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
-                return
-            if e.errno in (errno.EIO, errno.EBADF):
-                self._close_pty()
-                self._begin_close(1000, 'session detached', 'pty-eof')
-                return
-            raise
-        if not data:
+        data, close_pty = self._read_pty_batch()
+        if data and self._queue_event(self.ws_events.BytesMessage(data=data)):
+            self.unacked_bytes += len(data)
+            if not close_pty:
+                self._update_backpressure()
+        if close_pty:
             self._close_pty()
             self._begin_close(1000, 'session detached', 'pty-eof')
-            return
-        if self._queue_event(self.ws_events.BytesMessage(data=data)):
-            self.unacked_bytes += len(data)
-            self._update_backpressure()
 
     def _update_fd(self, target, old_mask, new_mask, label):
         if new_mask == old_mask:
