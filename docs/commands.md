@@ -1283,8 +1283,8 @@ Lanes and the Foreman:
   that `create` prints to keep the session from calling your MCP servers.
 - `foreman [--new] [<claude argument>...]` starts Claude Code by default. Run it at the root of the main checkout,
   outside a card or lane. The project must have a pack and a record in the host file.
-  Use `foreman --cli <name> [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)
-  for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
+  Use `foreman --cli <name> [--model <name>] [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)
+  and an optional model for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
   It resumes the last session if it can, unless you give `--new`.
   For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
   folder. Conveyor checks the [minimum version](foreman.md) before the CLI takes the role.

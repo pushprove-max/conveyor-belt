@@ -517,6 +517,51 @@ class Terminal(Base):
         self.assertEqual(start.off("live"), 1)
         self.assertEqual(common.marked(), "successor")
 
+    def test_model_handoff_and_reload(self):
+        # Bug (E3): terminal.launch() passed model to neither _connect() nor _reload(), dropping --model on launch
+        # (including post-login retry) and across install reloads.
+        new_id = "b" * 40
+        folder = os.path.join(self.t, "conveyor", "versions", new_id, "conveyor", "foreman")
+        os.makedirs(folder, exist_ok=True)
+        for name in ("waiter.sh", "foreman.sh"):
+            with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\n")
+
+        for extra, expected_model, expected_tail in (
+            (("--model", "cx-1"), "cx-1", [os.path.join(folder, "foreman.sh"), "launch", "--cli", "codex", "--model", "cx-1"]),
+            ((), None, [os.path.join(folder, "foreman.sh"), "launch", "--cli", "codex"]),
+        ):
+            with self.subTest(extra=extra):
+                if os.path.exists(common.MARK):
+                    os.remove(common.MARK)
+                seen = []
+
+                def fake_driver(path, model=None, _seen=seen, _expected=expected_model):
+                    _seen.append(model)
+                    if _expected is not None and len(_seen) == 1:
+                        raise step.LoginRequired("codex", "login needed")
+                    return self.driver, self.reader
+
+                def fake_exec(_bash, argv, _env, _tail=expected_tail):
+                    self.assertEqual(argv[1:], _tail)
+                    raise EOFError
+
+                tty_in = mock.Mock(isatty=lambda: True)
+                tty_out = io.StringIO()
+                tty_out.isatty = lambda: True
+                with mock.patch.dict(terminal.DRIVERS, {"codex": fake_driver}), \
+                        mock.patch("sys.stdin", tty_in), mock.patch("sys.stdout", tty_out), \
+                        mock.patch("builtins.input", return_value="y"), \
+                        mock.patch.object(terminal.client, "run_login", return_value=0), \
+                        mock.patch.object(terminal, "_session", side_effect=terminal._Reload(new_id)), \
+                        mock.patch("os.execvpe", side_effect=fake_exec) as exec_mock:
+                    self.assertEqual(main.launch(["--cli", "codex", *extra]), 0)
+                exec_mock.assert_called_once()
+                if expected_model is not None:
+                    self.assertEqual(seen, [expected_model, expected_model])
+                else:
+                    self.assertEqual(seen, [None])
+
 
 if __name__ == "__main__":
     unittest.main()

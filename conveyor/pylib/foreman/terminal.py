@@ -275,7 +275,7 @@ def _turns(driver, reader, record, checks, parts, resume, ready, modes):
     return 1
 
 
-def _reload(cli, sid, move):
+def _reload(cli, sid, move, model=None):
     folder = Path(common_claim.launcher_path()).parent / "versions" / str(move) / "conveyor/foreman"
     fd = common_claim._terminal_fd
     if fd is None or not common.holds(sid):
@@ -284,14 +284,20 @@ def _reload(cli, sid, move):
         raise step.Pause(f"Install {move} is missing. Pending work is saved.") from move
     print(f"Reloading {cli} from {move}.", flush=True)
     os.set_inheritable(fd, True)
-    os.execvpe("bash", ["bash", str(folder / "foreman.sh"), "launch", "--cli", cli],
+    argv = ["bash", str(folder / "foreman.sh"), "launch", "--cli", cli]
+    if model:
+        argv.extend(["--model", model])
+    os.execvpe("bash", argv,
                dict(os.environ, CONVEYOR_FOREMAN_RELOAD_FD=str(fd),
                     CONVEYOR_FOREMAN_RELOAD_AWAY="1" if move.away else ""))
 
 
-def _connect(cli, path):
+def _connect(cli, path, model=None):
+    def _open():
+        return DRIVERS[cli](path, model=model) if model else DRIVERS[cli](path)
+
     try:
-        return DRIVERS[cli](path)
+        return _open()
     except step.LoginRequired as exc:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise
@@ -308,13 +314,13 @@ def _connect(cli, path):
         rc = client.run_login(cli, path)
         if rc != 0:
             raise step.Pause(f"{cli} sign-in exited with status {rc}.\n{exc}")
-        return DRIVERS[cli](path)
+        return _open()
 
 
-def launch(cli, path, new):
+def launch(cli, path, new, model=None):
     root = common._real(run.MAIN)
     try:
-        driver, reader = _connect(cli, path)
+        driver, reader = _connect(cli, path, model=model)
         if driver.cli != cli:
             raise step.Pause("The driver does not match the selected CLI.")
         takeover = os.environ.pop("CONVEYOR_FOREMAN_TAKEOVER", "") == "1"
@@ -332,7 +338,7 @@ def launch(cli, path, new):
             try:
                 return _session(driver, reader, {"mark": sid, "cli": cli, "root": root, "nativeId": native})
             except _Reload as move:
-                _reload(cli, sid, move)
+                _reload(cli, sid, move, model=model)
     except EOFError:
         return 0
     except (OSError, RuntimeError, ValueError, step.Pause) as exc:

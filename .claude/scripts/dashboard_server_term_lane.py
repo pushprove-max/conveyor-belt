@@ -275,10 +275,10 @@ def _term_resolve_research_lane(repo):
     return main_real, _term_verify_research_lane_worktree(main_real, clean, repo)
 
 
-def term_create_lane_fast(repo, cli, owner, *, mode=None):
-    """Validate cli and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the selected
+def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None):
+    """Validate cli, model, and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the selected
     CLI (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux. The POST handler validates
-    mode once (and refuses mode on shell-local)."""
+    mode and model once (and refuses both on shell-local)."""
     refuse = _term_grants._term_refuse
     mode_mod = _term_foreman._term_mode_mod()
     if not (isinstance(cli, str) and cli in TERM_LANE_FAST_CLIS):
@@ -287,6 +287,8 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None):
             400, 'bad-body',
         )
     main_real, lane_real = _term_resolve_fast_lane(repo)
+    if model:
+        _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta())
     label_cli = 'shell' if cli == 'shell-local' else cli
     label = f'{repo} fast lane ({label_cli})'
     env_args = _term_lane_env_args(main_real)
@@ -297,9 +299,13 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None):
     else:
         perm_mode = mode_mod.TERM_DEFAULT_MODE if mode is None else mode
         binary = 'agy' if cli == 'antigravity' else cli
-        command = shlex.join([*env_args, binary, *mode_mod.cli_mode_args(cli, perm_mode)])
+        model_args = ['--model', _term_foreman.term_model_flag_value(cli, model)] if model else []
+        command = shlex.join([*env_args, binary, *model_args, *mode_mod.cli_mode_args(cli, perm_mode)])
         extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', perm_mode))
         extra_fields['mode'] = perm_mode
+        if model:
+            extra_options += (('@conveyor_model', model),)
+            extra_fields['model'] = model
     return _term._term_create_session(
         kind='lane-fast',
         repo=repo,
@@ -335,35 +341,56 @@ def _term_read_research_cli(main_real):
     return lane_cli, None
 
 
-def term_research_clis():
-    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.
-    Delegates local and remote-SSH checkout resolution (without SSH) to conveyor/pylib/local_checkout.py."""
+def _term_local_repo_checkouts():
+    """Return (meta, [(repo, main_real), ...]) for owned local main checkouts without running SSH.
+    Delegates local and remote-SSH checkout resolution to conveyor/pylib/local_checkout.py."""
     lc = _term_foreman._term_local_checkout_mod()
     try:
         meta = _term_foreman._term_host_meta()
     except ValueError:
-        return {}
+        return None, []
     host_cfg = meta['raw']
     recs = _term_foreman._term_host_records(meta)
     recs_by_repo = {r.get('repo'): r for r in recs if isinstance(r, dict)}
     remote = lc.is_remote_host(host_cfg)
     fb = _control.board_main() if remote else None
-    out = {}
+    out = []
     for repo in sorted(meta['recordsMap']):
         wt_mains = lc.lane_worktree_mains(recs_by_repo.get(repo)) if remote else []
         main_real = wt_mains[0] if wt_mains else lc.local_checkout(repo, recs, host_cfg, fallback_main=fb)
-        if main_real is None:
-            continue
+        if main_real is not None:
+            out.append((repo, main_real))
+    return meta, out
+
+
+def term_research_clis():
+    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research."""
+    _, checkouts = _term_local_repo_checkouts()
+    out = {}
+    for repo, main_real in checkouts:
         cli, err = _term_read_research_cli(main_real)
         if err is None:
             out[repo] = cli
     return out
 
 
-def term_create_lane_research(repo, cli, owner, *, mode='auto'):
-    """Validate cli and repo, verify repo's detached Research lane worktree and pack CLI, and launch
-    exclusively through `conveyor.sh lane research exec --cli <cli> --mode <mode>` so all research guards and env
-    stay intact. The POST handler validates mode once."""
+def term_repo_models():
+    """Return {repo: {claude, codex, opencode, antigravity}} from okmodels('builder') for owned local checkouts."""
+    meta, checkouts = _term_local_repo_checkouts()
+    if meta is None:
+        return {}
+    out = {}
+    for repo, main_real in checkouts:
+        models = _term_foreman.term_allowed_models(main_real, meta)
+        if models is not None:
+            out[repo] = models
+    return out
+
+
+def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None):
+    """Validate cli, model, and repo, verify repo's detached Research lane worktree and lanes.research config, and
+    launch exclusively through `conveyor.sh lane research exec --cli <cli> [--model <model>] --mode <mode>` so all
+    research guards and env stay intact. The POST handler validates mode and model once."""
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_LANE_RESEARCH_CLIS):
         raise refuse(
@@ -371,10 +398,12 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto'):
             400, 'bad-body',
         )
     main_real, lane_real = _term_resolve_research_lane(repo)
+    if model:
+        _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta())
     conveyor_sh = _term_foreman._term_foreman_script(main_real)
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    pack_cli, cli_err = _term_read_research_cli(main_real)
+    _, cli_err = _term_read_research_cli(main_real)
     if cli_err == 'missing':
         raise refuse(
             f'Research lane for {repo} is not configured in .conveyor/project.json. '
@@ -387,17 +416,16 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto'):
             'Set lanes.research.cli to claude, codex, opencode, or antigravity.',
             409, 'invalid-repo',
         )
-    if cli != pack_cli:
-        raise refuse(
-            f'Research lane for {repo} is set to {pack_cli} in .conveyor/project.json, not {cli}. '
-            f'Select {pack_cli} or update lanes.research.',
-            409, 'invalid-repo',
-        )
     label = f'{repo} research lane ({cli})'
-    command = shlex.join([
-        *_term_lane_env_args(main_real), 'bash', conveyor_sh, 'lane', 'research', 'exec',
-        '--cli', cli, '--mode', mode,
-    ])
+    exec_args = ['lane', 'research', 'exec', '--cli', cli]
+    extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
+    extra_fields = {'cli': cli, 'mode': mode}
+    if model:
+        exec_args.extend(['--model', model])
+        extra_options += (('@conveyor_model', model),)
+        extra_fields['model'] = model
+    exec_args.extend(['--mode', mode])
+    command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, *exec_args])
     return _term._term_create_session(
         kind='lane-research',
         repo=repo,
@@ -405,8 +433,8 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto'):
         owner=owner,
         cwd=lane_real,
         command=command,
-        extra_options=(('@conveyor_cli', cli), ('@conveyor_mode', mode)),
-        extra_fields={'cli': cli, 'mode': mode},
+        extra_options=extra_options,
+        extra_fields=extra_fields,
     )
 
 

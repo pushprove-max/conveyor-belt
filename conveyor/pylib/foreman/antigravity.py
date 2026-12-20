@@ -78,8 +78,9 @@ def _event(line, sid):
 class Antigravity:
     cli = "antigravity"
 
-    def __init__(self, path):
+    def __init__(self, path, model=None):
         self.path = path
+        self.model = model
         self.command = client.command(path)
 
     def _probe(self, cwd, env, *args, auth=False):
@@ -101,7 +102,8 @@ class Antigravity:
     def argv(self, native):
         if native is not None and not step.valid_id(native):
             raise step.Pause("Invalid agy conversation ID")
-        return [*self.command, *_ARGS] + (["--conversation", native] if native else [])
+        model = ["--model", self.model] if self.model else []
+        return [*self.command, *_ARGS, *model] + (["--conversation", native] if native else [])
 
     def inspect(self, argv, cwd, env):
         native = argv[-1] if argv[-2] == "--conversation" else None
@@ -150,8 +152,8 @@ class Antigravity:
         yield {"id": sid, "finished": True, "text": final, "error": False}
 
 
-def connect(path):
-    driver = Antigravity(path)
+def connect(path, model=None):
+    driver = Antigravity(path, model=model)
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
         driver._check(cwd, client.profile(driver.cli))
     return driver, lambda request: None
