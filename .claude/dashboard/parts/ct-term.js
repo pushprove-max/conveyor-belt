@@ -30,6 +30,8 @@
   const MAX_OSC52_CODE_LEN = 4;
   const MAX_OSC52_PC_LEN = 16;
   const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+  const TERM_SEARCH = window.CT_TERM_SEARCH;
+  const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
 
   function clampInt(value, min, max, fallback) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -110,6 +112,7 @@
       WebLinksAddon: resolveAddon(deps, win, 'WebLinksAddon'),
       Unicode11Addon: resolveAddon(deps, win, 'Unicode11Addon'),
       WebglAddon: resolveAddon(deps, win, 'WebglAddon'),
+      SearchAddon: resolveAddon(deps, win, 'SearchAddon'),
     };
   }
 
@@ -618,7 +621,7 @@
     if (addon && typeof addon.dispose === 'function') addon.dispose();
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon) {
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
@@ -629,6 +632,8 @@
       if (sub && typeof sub.dispose === 'function') sub.dispose();
     }
     disposeWebgl(state);
+    if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
+    if (searchAddon && typeof searchAddon.dispose === 'function') searchAddon.dispose();
     if (unicode11Addon && typeof unicode11Addon.dispose === 'function') unicode11Addon.dispose();
     if (webLinksAddon && typeof webLinksAddon.dispose === 'function') webLinksAddon.dispose();
     if (fitAddon && typeof fitAddon.dispose === 'function') fitAddon.dispose();
@@ -637,6 +642,7 @@
     state.fitAddon = null;
     state.webLinksAddon = null;
     state.unicode11Addon = null;
+    state.searchAddon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
@@ -668,6 +674,27 @@
     }
   }
 
+  function loadAddons(state, term, runtime, addons) {
+    if (runtime.Unicode11Addon) {
+      addons.unicode11Addon = new runtime.Unicode11Addon();
+      loadAddon(term, addons.unicode11Addon);
+      term.unicode.activeVersion = '11';
+    }
+    if (runtime.WebLinksAddon) {
+      addons.webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
+      loadAddon(term, addons.webLinksAddon);
+    }
+    if (runtime.FitAddon) {
+      addons.fitAddon = new runtime.FitAddon();
+      loadAddon(term, addons.fitAddon);
+    }
+    if (runtime.SearchAddon) {
+      addons.searchAddon = new runtime.SearchAddon();
+      loadAddon(term, addons.searchAddon);
+    }
+    loadWebglAddon(state, term, runtime.WebglAddon);
+  }
+
   async function mountAdapter(state, el, opts) {
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
     if (state.mounted) throw new Error('Terminal adapter is already mounted');
@@ -676,43 +703,22 @@
     const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
     const termOpts = buildTermOptions(state, dims, opts);
-    if (runtime.Unicode11Addon) termOpts.allowProposedApi = true;
+    if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
-    let fitAddon = null;
-    let webLinksAddon = null;
-    let unicode11Addon = null;
+    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null };
     try {
       term.open(el);
       wireTerminal(state, term);
       installLinkDragGuard(state, term, el);
       installTouchSelection(state, term, el);
-      if (runtime.Unicode11Addon) {
-        unicode11Addon = new runtime.Unicode11Addon();
-        loadAddon(term, unicode11Addon);
-        term.unicode.activeVersion = '11';
-      }
-      if (runtime.WebLinksAddon) {
-        webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
-        loadAddon(term, webLinksAddon);
-      }
-      if (runtime.FitAddon) {
-        fitAddon = new runtime.FitAddon();
-        loadAddon(term, fitAddon);
-      }
-      loadWebglAddon(state, term, runtime.WebglAddon);
+      loadAddons(state, term, runtime, addons);
       state.term = term;
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
-      state.fitAddon = fitAddon;
-      state.webLinksAddon = webLinksAddon;
-      state.unicode11Addon = unicode11Addon;
-      state.container = el;
-      state.cols = dims.cols;
-      state.rows = dims.rows;
-      state.mounted = true;
+      Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon);
+      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon);
       throw err;
     }
   }
@@ -879,7 +885,7 @@
     state.replyListeners.clear();
     state.titleListeners.clear();
     resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon);
   }
 
   function addListener(state, set, cb) {
@@ -896,7 +902,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
@@ -932,6 +938,9 @@
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
+      findNext: (query, opts) => TERM_SEARCH.runSearch(state, 'findNext', query, opts),
+      findPrevious: (query, opts) => TERM_SEARCH.runSearch(state, 'findPrevious', query, opts),
+      clearSearch: () => TERM_SEARCH.clearSearchAdapter(state),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       blur: () => blurAdapter(state),
@@ -952,5 +961,6 @@
     MIN_ROWS,
     MAX_ROWS,
     MAX_OSC52_BYTES,
+    MAX_SEARCH_LEN,
   });
 })();

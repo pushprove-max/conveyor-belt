@@ -1,10 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-// WebSocket message handling, exited-session output replay, and disconnect reconciliation for /terminal.
+// WebSocket transport helpers, message handling, exited-session output replay, and disconnect reconciliation for /terminal.
 (() => {
   'use strict';
 
   const ACK_FLUSH_BYTES = 16384;
   const ACK_FLUSH_DELAY_MS = 100;
+
+  function sendWsJson(entry, payload) {
+    const ws = entry && entry.ws;
+    if (!ws || ws.readyState !== 1) return;
+    ws.send(JSON.stringify(payload));
+  }
+
+  function sendWsBinary(entry, bytes) {
+    const ws = entry && entry.ws;
+    if (!ws || ws.readyState !== 1) return;
+    ws.send(bytes);
+  }
+
+  function clearReconnectTimer(entry) {
+    if (!entry || entry.reconnectTimer === null) return;
+    window.clearTimeout(entry.reconnectTimer);
+    entry.reconnectTimer = null;
+  }
 
   function clearPendingAck(entry) {
     if (!entry) return;
@@ -13,6 +31,16 @@
       entry.ackTimer = null;
     }
     entry.pendingAckBytes = 0;
+  }
+
+  function closeEntryWs(entry) {
+    if (!entry) return false;
+    clearPendingAck(entry);
+    if (!entry.ws) return false;
+    const ws = entry.ws;
+    entry.ws = null;
+    try { ws.close(); } catch { /* closing */ }
+    return true;
   }
 
   function flushPendingAck(ctx, entry) {
@@ -98,12 +126,7 @@
   }
 
   async function openExitedSession(ctx, entry) {
-    clearPendingAck(entry);
-    if (entry.ws) {
-      const ws = entry.ws;
-      entry.ws = null;
-      try { ws.close(); } catch { /* closing */ }
-    }
+    closeEntryWs(entry);
     entry.status = 'exited';
     const bannerWasHidden = ctx.els.bannerDisc.hidden;
     ctx.actions.renderChrome();
@@ -153,7 +176,11 @@
   window.DASH_TERM_WS = Object.freeze({
     ACK_FLUSH_BYTES,
     ACK_FLUSH_DELAY_MS,
+    sendWsJson,
+    sendWsBinary,
+    clearReconnectTimer,
     clearPendingAck,
+    closeEntryWs,
     loadExitOutput,
     parseWsControlMessage,
     handleWsMessage,

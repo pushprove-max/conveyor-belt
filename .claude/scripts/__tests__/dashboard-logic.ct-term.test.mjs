@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
 
+const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
@@ -13,6 +14,7 @@ const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js',
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
 const UNICODE11_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-unicode11.js', import.meta.url), 'utf8');
 const WEBGL_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-webgl.js', import.meta.url), 'utf8');
+const SEARCH_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-search.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -52,6 +54,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   window.clearTimeout = (id) => { timers.delete(id); };
 
   vm.runInNewContext(TERMINAL_UI_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
@@ -59,6 +62,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   const fits = [];
   const webLinks = [];
   const unicode11s = [];
+  const searches = [];
 
   class FakeTerminal {
     constructor(opts) {
@@ -82,6 +86,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.selectionActive = false;
       this.selectedText = '';
       this.selections = [];
+      this.clearSelectionCalls = 0;
       this.customKeyHandler = null;
       this.unicode = {
         activeVersion: '6',
@@ -163,6 +168,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     }
     hasSelection() { return this.selectionActive; }
     getSelection() { return this.selectedText; }
+    clearSelection() { this.clearSelectionCalls += 1; this.selectedText = ''; this.selections = []; }
     select(col, row, length) { this.selections.push({ col, row, length }); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
@@ -209,6 +215,31 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     dispose() { this.disposed = true; }
   }
 
+  class FakeSearchAddon {
+    constructor() {
+      this.activated = false;
+      this.disposed = false;
+      this.calls = [];
+      this.cleared = 0;
+      this.returnVal = true;
+      this.throwErr = null;
+      searches.push(this);
+    }
+    activate(t) { this.activated = Boolean(t); }
+    findNext(term, opts) {
+      this.calls.push({ method: 'findNext', term, opts: opts ? { ...opts } : undefined });
+      if (this.throwErr) throw this.throwErr;
+      return this.returnVal;
+    }
+    findPrevious(term, opts) {
+      this.calls.push({ method: 'findPrevious', term, opts: opts ? { ...opts } : undefined });
+      if (this.throwErr) throw this.throwErr;
+      return this.returnVal;
+    }
+    clearDecorations() { this.cleared += 1; }
+    dispose() { this.disposed = true; }
+  }
+
   const makeAdapter = (extra = {}) => window.CT_TERM.createTermAdapter({
     win: window,
     doc,
@@ -216,6 +247,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     FitAddon: FakeFitAddon,
     WebLinksAddon: FakeWebLinksAddon,
     Unicode11Addon: FakeUnicode11Addon,
+    SearchAddon: FakeSearchAddon,
     encode: (s) => new TextEncoder().encode(s),
     ...extra,
   });
@@ -233,7 +265,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   };
 
   return {
-    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s,
+    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s, searches,
     focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
     setClipboard: (next) => { clipboardImpl = next; },
@@ -259,6 +291,7 @@ function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
     window.eval(WEBLINKS_JS);
     window.eval(UNICODE11_JS);
     for (const s of scripts) window.eval(s);
+    window.eval(TERM_SEARCH_SRC);
     window.eval(SRC);
   } catch (err) {
     window.close();
@@ -1290,7 +1323,8 @@ test('WebglAddon constructor and loadAddon throws fall back cleanly to DOM witho
     assert.equal(env.fits[0].activated, true);
     assert.equal(env.webLinks[0].activated, true);
     assert.equal(env.unicode11s[0].activated, true);
-    assert.equal(env.terms[0].addons.length, 3);
+    assert.equal(env.searches[0].activated, true);
+    assert.equal(env.terms[0].addons.length, 4);
     adapter1.dispose();
     assert.equal(ctorCalls, 1);
 
@@ -1405,8 +1439,8 @@ test('Unicode11Addon loads once, activates version 11, skips safely when absent,
     adapter.dispose();
     assert.equal(env.unicode11s.length, 1);
 
-    // Absent addon global (for example a unit test stub): skips cleanly and leaves allowProposedApi unset.
-    const noAddon = env.makeAdapter({ Unicode11Addon: null });
+    // Absent proposed-API addon globals (for example a unit test stub): skip cleanly and leave allowProposedApi unset.
+    const noAddon = env.makeAdapter({ Unicode11Addon: null, SearchAddon: null });
     await noAddon.mount(env.host);
     assert.equal(env.unicode11s.length, 1);
     assert.equal(Object.hasOwn(env.terms[1].opts, 'allowProposedApi'), false);
@@ -1425,5 +1459,107 @@ test('Unicode11Addon loads once, activates version 11, skips safely when absent,
     assert.equal(env.terms[2].disposed, true);
   } finally {
     env.cleanup();
+  }
+});
+
+// Bug it catches (#3842): CT_TERM failed to load SearchAddon, dropped options or decoration colors,
+// allowed >500-char regex queries, threw on invalid regex, or skipped clearing/disposing decorations.
+test('CT_TERM forwards findNext/findPrevious with 500-char cap, catches errors, picks theme decorations, and disposes SearchAddon', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 80, rows: 24, terminalOptions: { theme: { background: '#0b0e14' } } });
+    const search = env.searches[0];
+    const term = env.terms[0];
+    assert.equal(search.activated, true);
+    assert.equal(term.opts.allowProposedApi, true);
+
+    assert.equal(adapter.findNext('needle', { caseSensitive: true, regex: true, incremental: true }), true);
+    assert.equal(search.calls[0].method, 'findNext');
+    assert.equal(search.calls[0].term, 'needle');
+    assert.equal(search.calls[0].opts.caseSensitive, true);
+    assert.equal(search.calls[0].opts.regex, true);
+    assert.equal(search.calls[0].opts.incremental, true);
+    assert.match(search.calls[0].opts.decorations.matchBackground, /^#[0-9a-f]{6}$/i);
+    assert.match(search.calls[0].opts.decorations.activeMatchBackground, /^#[0-9a-f]{6}$/i);
+    const darkBg = search.calls[0].opts.decorations.matchBackground;
+
+    // findPrevious omits incremental and uses light decoration colors after switching to a light theme.
+    adapter.setTheme({ background: '#fbfcfe' });
+    assert.equal(adapter.findPrevious('a'.repeat(650), { incremental: true }), true);
+    assert.equal(search.calls[1].method, 'findPrevious');
+    assert.equal(search.calls[1].term.length, env.CT.MAX_SEARCH_LEN);
+    assert.equal(search.calls[1].opts.incremental, undefined);
+    assert.notEqual(search.calls[1].opts.decorations.matchBackground, darkBg);
+
+    // Empty query clears decorations and selection without invoking findNext.
+    const callsBeforeEmpty = search.calls.length;
+    assert.equal(adapter.findNext(''), false);
+    assert.equal(search.calls.length, callsBeforeEmpty);
+    assert.equal(search.cleared, 1);
+    assert.equal(term.clearSelectionCalls, 1);
+
+    // Invalid regex error thrown by SearchAddon is caught and clears stale decorations/selection.
+    search.throwErr = new SyntaxError('invalid regex');
+    assert.equal(adapter.findNext('[unclosed', { regex: true }), false);
+    assert.equal(search.cleared, 2);
+    assert.equal(term.clearSelectionCalls, 2);
+
+    // dispose() clears decorations and disposes SearchAddon; subsequent calls return false safely.
+    adapter.dispose();
+    assert.equal(search.cleared, 3);
+    assert.equal(search.disposed, true);
+    assert.equal(adapter.findNext('needle'), false);
+    assert.equal(adapter.clearSearch(), false);
+  } finally {
+    env.window.close();
+  }
+});
+
+// Bug it catches (#3842): vendored @xterm/addon-search failed to load under window.SearchAddon.SearchAddon,
+// broke case/regex matching, threw on malformed regex, or left selection after clearSearch().
+test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex, invalid-regex safety, and clear', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = (cb) => window.setTimeout(cb, 0);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(SEARCH_JS);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(SRC);
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
+    await new Promise((resolve) => {
+      adapter.write('Alpha beta ALPHA gamma\r\nerror err-42 happened\r\n', resolve);
+    });
+
+    assert.equal(adapter.findNext('alpha', { caseSensitive: false }), true);
+    assert.equal(adapter.getSelection(), 'Alpha');
+    assert.equal(adapter.findNext('alpha', { caseSensitive: false }), true);
+    assert.equal(adapter.getSelection(), 'ALPHA');
+    assert.equal(adapter.findPrevious('alpha', { caseSensitive: true }), false);
+    assert.equal(adapter.findNext('err-\\d+', { regex: true }), true);
+    assert.equal(adapter.getSelection(), 'err-42');
+
+    // Malformed regex must not throw and must clear the active selection.
+    assert.equal(adapter.findNext('[unclosed', { regex: true }), false);
+    assert.equal(adapter.getSelection(), '');
+
+    // clearSearch() clears the active selection after a successful match.
+    assert.equal(adapter.findNext('gamma'), true);
+    assert.equal(adapter.getSelection(), 'gamma');
+    assert.equal(adapter.clearSearch(), true);
+    assert.equal(adapter.getSelection(), '');
+
+    adapter.dispose();
+  } finally {
+    window.close();
   }
 });

@@ -35,6 +35,7 @@ export function makeFakeWsClass(sockets) {
 
 export function makeFakeTermAdapter(adapters) {
   return {
+    MAX_SEARCH_LEN: 500,
     createTermAdapter() {
       const inputCbs = new Set();
       const replyCbs = new Set();
@@ -54,6 +55,9 @@ export function makeFakeTermAdapter(adapters) {
         pasteCalls: [],
         selectedText: '',
         getSelectionCalls: 0,
+        findCalls: [],
+        findResult: true,
+        clearSearchCalls: 0,
         bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
@@ -107,6 +111,15 @@ export function makeFakeTermAdapter(adapters) {
           return true;
         },
         getSelection() { rec.getSelectionCalls += 1; return rec.selectedText; },
+        findNext(query, opts) {
+          rec.findCalls.push({ dir: 'next', query, opts: opts ? { ...opts } : undefined });
+          return typeof rec.findResult === 'function' ? Boolean(rec.findResult('next', query, opts)) : Boolean(rec.findResult);
+        },
+        findPrevious(query, opts) {
+          rec.findCalls.push({ dir: 'prev', query, opts: opts ? { ...opts } : undefined });
+          return typeof rec.findResult === 'function' ? Boolean(rec.findResult('prev', query, opts)) : Boolean(rec.findResult);
+        },
+        clearSearch() { rec.clearSearchCalls += 1; return true; },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };
@@ -187,6 +200,7 @@ export async function bootTerminalPage({
   });
   w.eval(read('terminal-ws.js'));
   w.eval(read('terminal-paste.js'));
+  w.eval(read('terminal-find.js'));
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-chrome.js'));
   w.eval(read('terminal-modals.js'));

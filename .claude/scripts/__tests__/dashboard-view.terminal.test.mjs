@@ -4552,3 +4552,206 @@ test('closing #modal-new resets Mode to Auto', async () => {
     page.close();
   }
 });
+
+// Bug it catches (#3842): Find bar hijacked plain Ctrl+F or non-macOS Cmd+F, fired outside the pane,
+// missed case/regex/Enter/Shift+Enter/invalid-regex handling, or left decorations on Escape, tab switch, or History.
+test('live Find bar scopes Ctrl+Shift+F, passes plain Ctrl+F through, handles toggles and invalid regex, and clears on close/switch', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    setup(w) {
+      Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'Linux x86_64' });
+    },
+    fetchHandler(url, opts) {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-find', expiresIn: 15 });
+      }
+      if (url.startsWith('/api/terms/s-1/history')) {
+        return jsonResp({ lines: ['line'], alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const findBar = doc.getElementById('find-bar');
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    const btnFind = doc.getElementById('btn-find');
+    assert.equal(findInput.getAttribute('maxlength'), '500');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Add a focusable element inside the mounted pane to simulate xterm's textarea.
+    const termArea = doc.createElement('textarea');
+    adapters[0].el.appendChild(termArea);
+    termArea.focus();
+
+    // Plain Ctrl+F and Linux Cmd+F must pass through untouched.
+    const plainCtrlF = new w.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    termArea.dispatchEvent(plainCtrlF);
+    assert.equal(plainCtrlF.defaultPrevented, false);
+    assert.equal(findBar.hidden, true);
+    const linuxCmdF = new w.KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true });
+    termArea.dispatchEvent(linuxCmdF);
+    assert.equal(linuxCmdF.defaultPrevented, false);
+    assert.equal(findBar.hidden, true);
+
+    // Ctrl+Shift+F outside #pane-host must not open the Find bar.
+    const outsideBtn = doc.getElementById('btn-new');
+    outsideBtn.focus();
+    const outsideShortcut = new w.KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    outsideBtn.dispatchEvent(outsideShortcut);
+    assert.equal(outsideShortcut.defaultPrevented, false);
+    assert.equal(findBar.hidden, true);
+
+    // Ctrl+Shift+F inside the terminal pane opens and focuses the Find bar.
+    termArea.focus();
+    const openEv = new w.KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    termArea.dispatchEvent(openEv);
+    assert.equal(openEv.defaultPrevented, true);
+    assert.equal(findBar.hidden, false);
+    assert.equal(btnFind.getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.activeElement, findInput);
+
+    // Typing searches incrementally; Enter searches forward; Shift+Enter and buttons search backward/forward.
+    findInput.value = 'foo';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.deepEqual(adapters[0].findCalls.at(-1), {
+      dir: 'next',
+      query: 'foo',
+      opts: { caseSensitive: false, regex: false, incremental: true },
+    });
+    assert.equal(findStatus.hidden, true);
+
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert.deepEqual(adapters[0].findCalls.at(-1), {
+      dir: 'next',
+      query: 'foo',
+      opts: { caseSensitive: false, regex: false },
+    });
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }));
+    assert.deepEqual(adapters[0].findCalls.at(-1), {
+      dir: 'prev',
+      query: 'foo',
+      opts: { caseSensitive: false, regex: false },
+    });
+    doc.getElementById('btn-find-prev').click();
+    assert.equal(adapters[0].findCalls.at(-1).dir, 'prev');
+    doc.getElementById('btn-find-next').click();
+    assert.equal(adapters[0].findCalls.at(-1).dir, 'next');
+
+    // Case and regex toggles re-run with updated options.
+    doc.getElementById('btn-find-case').click();
+    doc.getElementById('btn-find-regex').click();
+    assert.deepEqual(adapters[0].findCalls.at(-1), {
+      dir: 'next',
+      query: 'foo',
+      opts: { caseSensitive: true, regex: true, incremental: true },
+    });
+
+    // Invalid regex clears decorations and shows "Invalid regex" without calling findNext.
+    const countBeforeBad = adapters[0].findCalls.length;
+    const clearsBeforeBad = adapters[0].clearSearchCalls;
+    findInput.value = '[bad';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(adapters[0].findCalls.length, countBeforeBad);
+    assert.equal(adapters[0].clearSearchCalls, clearsBeforeBad + 1);
+    assert.equal(findStatus.hidden, false);
+    assert.equal(findStatus.textContent, 'Invalid regex');
+    assert.ok(findStatus.classList.contains('err'));
+
+    // No-match result shows "No matches" without error styling.
+    adapters[0].findResult = false;
+    findInput.value = 'nope';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(findStatus.hidden, false);
+    assert.equal(findStatus.textContent, 'No matches');
+    assert.equal(findStatus.classList.contains('err'), false);
+
+    // Escape closes the bar, clears decorations, and restores focus to the terminal adapter.
+    const clearsBeforeEsc = adapters[0].clearSearchCalls;
+    const focusesBeforeEsc = adapters[0].focusCalls;
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(findBar.hidden, true);
+    assert.equal(btnFind.getAttribute('aria-expanded'), 'false');
+    assert.equal(adapters[0].clearSearchCalls, clearsBeforeEsc + 1);
+    assert.equal(adapters[0].focusCalls, focusesBeforeEsc + 1);
+
+    // Clicking Find toggles open/closed; opening History closes Find and clears decorations.
+    btnFind.click();
+    assert.equal(findBar.hidden, false);
+    const clearsBeforeHist = adapters[0].clearSearchCalls;
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.equal(findBar.hidden, true);
+    assert.equal(adapters[0].clearSearchCalls, clearsBeforeHist + 1);
+    doc.getElementById('btn-history-close').click();
+
+    // Switching tabs closes Find and clears decorations on the previous pane.
+    btnFind.click();
+    assert.equal(findBar.hidden, false);
+    const clearsBeforeSwitch = adapters[0].clearSearchCalls;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-2"]').click();
+    await settle();
+    await settle();
+    assert.equal(findBar.hidden, true);
+    assert.equal(adapters[0].clearSearchCalls, clearsBeforeSwitch + 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3842): macOS Cmd+F failed to open the Find bar or stopped passing plain Ctrl+F through.
+test('live Find bar binds Cmd+F on macOS while leaving plain Ctrl+F untouched', async () => {
+  const sessions = [{ id: 's-mac', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    setup(w) {
+      Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'MacIntel' });
+    },
+    fetchHandler(url, opts) {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-mac', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const termArea = doc.createElement('textarea');
+    adapters[0].el.appendChild(termArea);
+    termArea.focus();
+
+    const plainCtrlF = new w.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    termArea.dispatchEvent(plainCtrlF);
+    assert.equal(plainCtrlF.defaultPrevented, false);
+    assert.equal(doc.getElementById('find-bar').hidden, true);
+
+    const cmdF = new w.KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true });
+    termArea.dispatchEvent(cmdF);
+    assert.equal(cmdF.defaultPrevented, true);
+    assert.equal(doc.getElementById('find-bar').hidden, false);
+    assert.equal(doc.activeElement, doc.getElementById('find-input'));
+  } finally {
+    page.close();
+  }
+});

@@ -192,6 +192,15 @@
       btnSplit: byId('btn-split'),
       srailBackdrop: byId('srail-backdrop'),
       touchBar: byId('touch-bar'),
+      btnFind: byId('btn-find'),
+      findBar: byId('find-bar'),
+      findInput: byId('find-input'),
+      btnFindCase: byId('btn-find-case'),
+      btnFindRegex: byId('btn-find-regex'),
+      btnFindPrev: byId('btn-find-prev'),
+      btnFindNext: byId('btn-find-next'),
+      btnFindClose: byId('btn-find-close'),
+      findStatus: byId('find-status'),
       btnHistory: byId('btn-history'),
       sendkeyMenu: byId('sendkey-menu'),
       sendkeySummary: byId('sendkey-summary'),
@@ -470,6 +479,7 @@
     els.btnSplit.classList.toggle('on', splitOn);
     els.btnSplit.setAttribute('aria-pressed', String(splitOn));
     syncTouchBar(ctx);
+    if (window.DASH_TERM_FIND) window.DASH_TERM_FIND.syncFindUi(ctx);
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
     els.btnSbarDisconnect.hidden = !connected;
@@ -615,6 +625,7 @@
     if (!ctx.ui.ctrlArmed || isInputBlocked(ctx)) return false;
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
     if (isEditableOutsidePanes(ctx, ev.target)) return false;
+    if (ctx.els.findBar && ctx.els.findBar.contains(ev.target)) return false;
     const mapped = ctrlByteForChar(ev.key);
     if (mapped === null) return false;
     const entry = activeEntryOf(ctx.state);
@@ -724,6 +735,7 @@
       closeHistory(ctx, true);
       return true;
     }
+    if (window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleEscape(ctx)) return true;
     return false;
   }
 
@@ -849,12 +861,18 @@
         historyLines: [],
         historySeq: 0,
         historyLoaded: false,
+        searchOpen: false,
+        searchSessionId: null,
+        searchQuery: '',
+        searchCase: false,
+        searchRegex: false,
         endSessionId: null,
         killingIds: new Set(),
         ctrlArmed: false,
         keyboardOpen: false,
       },
     };
+    if (window.DASH_TERM_FIND) window.DASH_TERM_FIND.wireFindEvents(ctx);
     wireHistoryEvents(ctx);
     wireControlEvents(ctx);
     wireLifecycleEvents(ctx);
@@ -865,6 +883,7 @@
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
+      handleFindShortcut: (ev) => Boolean(window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleShortcut(ctx, ev)),
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,
       desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
@@ -913,6 +932,8 @@
     activeEntryOf,
     isEntryConnected,
     isInputBlocked,
+    setCtrlArmed,
+    setSendkeyOpen,
     splitPasteLines,
     filterHistoryLines,
     formatHistoryTitle,

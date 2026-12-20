@@ -143,12 +143,13 @@ class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
         for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-ws.js', 'terminal-paste.js',
-                     'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js',
+                     'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)
             if os.path.exists(src):
                 shutil.copy2(src, os.path.join(dh.OUT, name))
         os.makedirs(os.path.join(dh.OUT, 'parts'), exist_ok=True)
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-search.js'), os.path.join(dh.OUT, 'parts', 'ct-term-search.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 

@@ -11,7 +11,7 @@ them:
 - [three.js](https://threejs.org) by the three.js authors, MIT licence (`.claude/dashboard/vendor/three/LICENSE`): the
   Board's 3D belt view, a copy in `.claude/dashboard/vendor/three/`.
 - [xterm.js](https://xtermjs.org) (`@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-web-links`,
-  `@xterm/addon-unicode11`, `@xterm/addon-webgl`) by the xterm.js authors, MIT licence
+  `@xterm/addon-unicode11`, `@xterm/addon-webgl`, `@xterm/addon-search`) by the xterm.js authors, MIT licence
   (`.claude/dashboard/vendor/xterm/LICENSE`): the Board's terminal emulator, a copy in `.claude/dashboard/vendor/xterm/`.
 
 Conveyor features are built on these works, which Conveyor does not copy:

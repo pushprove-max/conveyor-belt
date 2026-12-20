@@ -788,6 +788,7 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
   const baseFactory = makeFakeTermAdapter(rawAdapters);
   let forceNullFit = false;
   const termAdapter = {
+    ...baseFactory,
     createTermAdapter() {
       const a = baseFactory.createTermAdapter();
       const realFit = a.fit.bind(a);

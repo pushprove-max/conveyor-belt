@@ -139,6 +139,12 @@ build host's name in place of `LOCAL` in the status bar and pane header, and in 
 header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
 local and remote sessions, the rail header shows each label separated by a comma.
 
+- **Find** opens a live search bar over the active terminal (`@xterm/addon-search`). With focus in the terminal pane,
+  press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
+  terminal. Press `Enter` for the next match and `Shift+Enter` for the previous match. Select `Aa` to match case, or
+  `.*` to search by regular expression. The search bar limits queries to 500 characters. Invalid regular expressions
+  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar, clear
+  highlights, and return focus to the terminal.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the

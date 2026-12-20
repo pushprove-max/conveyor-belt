@@ -293,6 +293,7 @@ async function bootRealTerminal(origin, width = 1280) {
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
   // Load the real parts/ct-term.js adapter and fake only the xterm.js core constructors.
+  w.eval(read('parts/ct-term-search.js'));
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
   const fakeCore = makeXtermCoreFake(w.document, adapters);
@@ -300,7 +301,7 @@ async function bootRealTerminal(origin, width = 1280) {
     ...realCT,
     createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, ...fakeCore }),
   });
-  for (const name of ['terminal-ws.js', 'terminal-paste.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
+  for (const name of ['terminal-ws.js', 'terminal-paste.js', 'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
     w.eval(read(name));
   }
   await waitForCondition(
