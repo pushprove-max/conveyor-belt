@@ -1116,3 +1116,73 @@ test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on deskto
     window.close();
   }
 });
+
+// Bug it catches (#3830): CT_TERM left term.textarea inputmode unset with no setInputMode/blur control,
+// so mobile browsers raised the soft keyboard whenever xterm focused the textarea on tmux mouse taps.
+test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux screen mousedown, toggles modes, and blurs active textarea', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(SRC);
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    await adapter.mount(window.document.getElementById('host'), {
+      cols: 80,
+      rows: 24,
+      inputMode: 'none',
+    });
+    const ta = window.document.querySelector('#host .xterm-helper-textarea');
+    const screen = window.document.querySelector('#host .xterm-screen');
+    assert.ok(ta && screen, 'expected xterm textarea and screen');
+    assert.equal(ta.inputMode, 'none');
+    assert.equal(ta.getAttribute('inputmode'), 'none');
+    assert.equal(ta.readOnly, false);
+
+    // Simulating a tap on a tmux UI button keeps inputmode="none" and readOnly=false even after xterm focuses.
+    screen.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    screen.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+    assert.equal(window.document.activeElement, ta);
+    assert.equal(ta.inputMode, 'none');
+    assert.equal(ta.getAttribute('inputmode'), 'none');
+    assert.equal(ta.readOnly, false);
+
+    // Switching to 'text' updates both property and attribute; invalid modes are rejected; '' removes attribute.
+    assert.equal(adapter.setInputMode('text'), true);
+    assert.equal(adapter.setInputMode('text'), false);
+    assert.equal(ta.inputMode, 'text');
+    assert.equal(ta.getAttribute('inputmode'), 'text');
+    assert.equal(adapter.setInputMode('numeric'), false);
+    assert.equal(ta.getAttribute('inputmode'), 'text');
+    assert.equal(adapter.setInputMode(''), true);
+    assert.equal(ta.inputMode, '');
+    assert.equal(ta.getAttribute('inputmode'), null);
+
+    // blur() blurs only when the terminal textarea is activeElement.
+    let blurs = 0;
+    const origBlur = ta.blur.bind(ta);
+    ta.blur = () => { blurs += 1; origBlur(); };
+    const other = window.document.createElement('button');
+    window.document.body.appendChild(other);
+    other.focus();
+    assert.equal(window.document.activeElement, other);
+    assert.equal(adapter.blur(), false);
+    assert.equal(blurs, 0);
+    ta.focus();
+    assert.equal(adapter.blur(), true);
+    assert.equal(blurs, 1);
+
+    adapter.dispose();
+    assert.equal(adapter.setInputMode('none'), false);
+    assert.equal(adapter.blur(), false);
+  } finally {
+    window.close();
+  }
+});

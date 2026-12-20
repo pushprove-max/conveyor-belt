@@ -157,7 +157,7 @@
       if (state.activeId === id) {
         clearNotice();
         if (termUi) {
-          termUi.resetCtrl();
+          termUi.resetTouch();
           termUi.closeHistory(false);
         }
       }
@@ -355,6 +355,7 @@
       try {
         dims = await adapter.mount(entry.canvas, {
           terminalOptions: termChrome.mountOptions(entry),
+          inputMode: termUi.desiredInputMode(entry.id),
         });
       } catch (err) {
         safeDisposeAdapter(adapter);
@@ -543,7 +544,7 @@
     entry.errorMessage = '';
     closeEntryWs(entry);
     if (termUi && (state.activeId === entry.id || termUi.historySessionId() === entry.id)) {
-      termUi.resetCtrl();
+      termUi.resetTouch();
       termUi.closeHistory(false);
     }
     clearExternalNotice(entry.id);
@@ -590,7 +591,7 @@
   function focusSplitPane(id) {
     if (!state.splitIds || !state.splitIds.includes(id) || state.activeId === id) return;
     if (termUi) {
-      termUi.resetCtrl();
+      termUi.resetTouch();
       termUi.closeHistory(false);
     }
     clearNotice();
@@ -631,7 +632,7 @@
     if (prevId && prevId !== id) {
       const prevEntry = state.tabs.get(prevId);
       if (termUi) {
-        termUi.resetCtrl();
+        termUi.resetTouch();
         termUi.closeHistory(false);
       }
       clearNotice();
@@ -671,7 +672,7 @@
 
   function closeAllTabs() {
     if (termUi) {
-      termUi.resetCtrl();
+      termUi.resetTouch();
       termUi.closeHistory(false);
     }
     state.splitIds = null;

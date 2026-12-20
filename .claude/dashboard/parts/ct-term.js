@@ -682,6 +682,7 @@
         loadAddon(term, fitAddon);
       }
       state.term = term;
+      if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       state.fitAddon = fitAddon;
       state.webLinksAddon = webLinksAddon;
       state.container = el;
@@ -786,6 +787,30 @@
     return typeof text === 'string' ? text : '';
   }
 
+  function applyInputMode(state, mode) {
+    if (state.disposed || !state.term || !state.term.textarea) return false;
+    const next = typeof mode === 'string' ? mode : '';
+    if (next !== '' && next !== 'none' && next !== 'text') return false;
+    const ta = state.term.textarea;
+    if (next) {
+      if (ta.getAttribute('inputmode') === next) return false;
+      ta.setAttribute('inputmode', next);
+    } else {
+      if (!ta.hasAttribute('inputmode')) return false;
+      ta.removeAttribute('inputmode');
+    }
+    return true;
+  }
+
+  function blurAdapter(state) {
+    if (state.disposed || !state.term) return false;
+    const target = state.term.textarea || state.term.element || state.container;
+    if (!target || typeof target.blur !== 'function') return false;
+    if (!state.doc || state.doc.activeElement !== target) return false;
+    target.blur();
+    return true;
+  }
+
   function focusAdapter(state) {
     if (state.disposed || !state.term) return;
     const target = state.term.textarea || state.term.element || state.container;
@@ -883,11 +908,13 @@
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),
       setFontSize: (size) => setFontSizeAdapter(state, size),
+      setInputMode: (mode) => applyInputMode(state, mode),
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
+      blur: () => blurAdapter(state),
       pause: () => { state.manualPaused = true; syncPause(state); },
       resume: () => { state.manualPaused = false; syncPause(state); },
       dispose: () => disposeAdapter(state),

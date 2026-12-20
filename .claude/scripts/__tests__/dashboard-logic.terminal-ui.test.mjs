@@ -493,3 +493,31 @@ test('isHiddenViewport flags non-positive viewport dimensions and ignores positi
   assert.equal(ui.isHiddenViewport(undefined, undefined), false);
   assert.equal(ui.isHiddenViewport(Number.NaN, 800), false);
 });
+
+// Bug it catches (#3830): touch/phone detection ignored (pointer: coarse) or left inputmode unset on touch viewports.
+test('isCoarsePointer, isTouchViewport, and inputModeForViewport handle phone width, coarse pointer, and keyboard toggle', () => {
+  const ui = loadUi();
+  const fineWin = (w) => ({
+    innerWidth: w,
+    matchMedia: () => ({ matches: false }),
+  });
+  const coarseWin = (w) => ({
+    innerWidth: w,
+    matchMedia: (q) => ({ matches: q === '(pointer: coarse)' }),
+  });
+  assert.equal(ui.isCoarsePointer(null), false);
+  assert.equal(ui.isCoarsePointer({ innerWidth: 1280 }), false);
+  assert.equal(ui.isCoarsePointer(fineWin(1280)), false);
+  assert.equal(ui.isCoarsePointer(coarseWin(1280)), true);
+
+  assert.equal(ui.isTouchViewport(fineWin(1280)), false);
+  assert.equal(ui.isTouchViewport(fineWin(701)), false);
+  assert.equal(ui.isTouchViewport(fineWin(700)), true);
+  assert.equal(ui.isTouchViewport(fineWin(390)), true);
+  assert.equal(ui.isTouchViewport(coarseWin(1024)), true);
+
+  assert.equal(ui.inputModeForViewport(false, false), '');
+  assert.equal(ui.inputModeForViewport(false, true), '');
+  assert.equal(ui.inputModeForViewport(true, false), 'none');
+  assert.equal(ui.inputModeForViewport(true, true), 'text');
+});

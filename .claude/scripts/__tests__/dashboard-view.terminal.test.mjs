@@ -3834,3 +3834,171 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     page.close();
   }
 });
+
+function makeTouchBarFetch() {
+  const sessions = [
+    { id: 's-k1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-k2', kind: 'shell-local', repo: 'web', label: 'web shell' },
+  ];
+  return (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      const { sessionId } = JSON.parse(opts.body);
+      return jsonResp({ ticket: `tok-${sessionId}`, sessionId });
+    }
+    if (url.endsWith('/history?lines=2000') && method === 'GET') {
+      return jsonResp({ lines: ['line 1'], alternateOn: false });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+}
+
+// Bug it catches (#3830): tapping #touch-bar buttons on phone viewports unconditionally focused
+// term.textarea with inputmode unset, popping up the mobile soft keyboard with no keyboard toggle.
+test('phone viewport defaults inputMode to none, skips touch-bar focus while Keyboard is off, and toggles cleanly', async () => {
+  // Phone viewport (390px): defaults inputMode='none', skips focusEntry on Ctrl/Esc/arrows while off,
+  // raises keyboard on toggle on, preserves Ctrl across Keyboard toggle, blurs on toggle off, and resets on History/tab switch.
+  const phone = await bootTerminalPage({ width: 390, fetchHandler: makeTouchBarFetch() });
+  try {
+    const { doc, sockets, adapters } = phone;
+    const keyBtn = (id) => doc.querySelector(`#touch-bar .touch-key[data-touch-key="${id}"]`);
+    const kbdBtn = keyBtn('Keyboard');
+    const ctrlBtn = keyBtn('Ctrl');
+    assert.ok(kbdBtn, 'expected Keyboard toggle button in #touch-bar');
+    assert.equal(doc.querySelector('#touch-bar .touch-key'), kbdBtn, 'Keyboard toggle should be first in #touch-bar for 390px visibility');
+    assert.equal(kbdBtn.disabled, true);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(kbdBtn.disabled, false);
+    assert.equal(adapters[0].inputMode, 'none');
+
+    // Tapping Ctrl, Esc, Tab, and arrows with Keyboard off does not call focusEntry.
+    const focusBefore = adapters[0].focusCalls;
+    ctrlBtn.click();
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].focusCalls, focusBefore);
+    keyBtn('Esc').click();
+    keyBtn('Tab').click();
+    keyBtn('Up').click();
+    assert.equal(adapters[0].focusCalls, focusBefore);
+    assert.equal(adapters[0].inputMode, 'none');
+
+    // Arm Ctrl, then toggle Keyboard on -> inputMode switches to 'text', focuses textarea, and keeps Ctrl armed.
+    ctrlBtn.click();
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(kbdBtn.classList.contains('on'));
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.equal(adapters[0].focusCalls, focusBefore + 1);
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
+    adapters[0].emitInput('c');
+    assert.equal(JSON.parse(sockets[0].sent.at(-1)).data, '\x03');
+
+    // While Keyboard is on, tapping Ctrl/Esc preserves focus for typing.
+    ctrlBtn.click();
+    assert.equal(adapters[0].focusCalls, focusBefore + 2);
+    keyBtn('Esc').click();
+    assert.equal(adapters[0].focusCalls, focusBefore + 3);
+
+    // Turning Keyboard off switches inputMode back to 'none' and blurs textarea.
+    const blursBefore = adapters[0].blurCalls;
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(adapters[0].blurCalls, blursBefore + 1);
+
+    // Opening History while Keyboard is on resets toggle to off and inputMode to 'none' so closing does not pop keyboard.
+    kbdBtn.click();
+    assert.equal(adapters[0].inputMode, 'text');
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].inputMode, 'none');
+    doc.getElementById('btn-history-close').click();
+    assert.equal(adapters[0].inputMode, 'none');
+
+    // Switching tabs resets Keyboard toggle and leaves the previous tab at inputMode='none'.
+    kbdBtn.click();
+    assert.equal(adapters[0].inputMode, 'text');
+    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(adapters[1].inputMode, 'none');
+  } finally {
+    phone.close();
+  }
+});
+
+// Bug it catches (#3830): wide coarse-pointer tablets did not default inputMode to none or react to pointer media query changes.
+test('coarse-pointer tablet viewport defaults inputMode to none, skips focus, and updates on pointer change', async () => {
+  // Coarse-pointer tablet (1024px): defaults inputMode='none', skips focus, and responds to pointer media query change.
+  let coarse = true;
+  const mqListeners = new Set();
+  const tablet = await bootTerminalPage({
+    width: 1024,
+    fetchHandler: makeTouchBarFetch(),
+    setup: (w) => {
+      w.matchMedia = (q) => ({
+        get matches() { return q === '(pointer: coarse)' ? coarse : false; },
+        addEventListener(type, fn) { if (type === 'change' && q === '(pointer: coarse)') mqListeners.add(fn); },
+        removeEventListener(type, fn) { if (type === 'change' && q === '(pointer: coarse)') mqListeners.delete(fn); },
+      });
+    },
+  });
+  try {
+    const { doc, sockets, adapters, w } = tablet;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(adapters[0].inputMode, 'none');
+    const focusBefore = adapters[0].focusCalls;
+    doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]').click();
+    assert.equal(adapters[0].focusCalls, focusBefore);
+
+    // Switching from coarse to fine pointer resets inputMode to '' and preserves desktop focus behavior.
+    coarse = false;
+    for (const fn of [...mqListeners]) fn({ matches: false });
+    assert.equal(adapters[0].inputMode, '');
+    doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]').click();
+    assert.equal(adapters[0].focusCalls, focusBefore + 1);
+
+    // pagehide removes the pointer media query listener.
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal(mqListeners.size, 0);
+  } finally {
+    tablet.close();
+  }
+});
+
+// Bug it catches (#3830): desktop fine-pointer viewports must keep inputmode unset and keep focusEntry on touch-bar clicks.
+test('desktop fine-pointer viewport keeps inputMode empty and focuses on touch-bar clicks', async () => {
+  // Desktop viewport (1280px, fine pointer): keeps inputMode='' and preserves focusEntry on handleTouchKeyClick().
+  const desktop = await bootTerminalPage({ width: 1280, fetchHandler: makeTouchBarFetch() });
+  try {
+    const { doc, sockets, adapters } = desktop;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(adapters[0].inputMode, '');
+    const focusBefore = adapters[0].focusCalls;
+    doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]').click();
+    assert.equal(adapters[0].focusCalls, focusBefore + 1);
+    doc.querySelector('#touch-bar .touch-key[data-touch-key="Esc"]').click();
+    assert.equal(adapters[0].focusCalls, focusBefore + 2);
+  } finally {
+    desktop.close();
+  }
+});
