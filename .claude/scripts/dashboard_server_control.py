@@ -685,7 +685,7 @@ def control_script(action, args, main, today, record=None, user=None):
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
-        return f'''MAIN={q(record or main)}
+        return f'''{globals()['portable_path'](main)}MAIN={q(record or main)}
 HERE={q(main + '/conveyor')}
 . "$HERE/lib/standing.sh" || exit 1
 state=$({conv} state-dir) && [ -n "$state" ] || exit 1
