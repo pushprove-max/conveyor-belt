@@ -275,8 +275,8 @@ t_guardbinrefuse() {
 }
 
 # Bug: catches regressions where CONVEYOR_GUARD_BIN=rust leaks from the caller into testonce(), .conveyor/test-file.sh,
-# or the hook tests that call guard-dispatch.sh directly (causing dependency-addition-guard.test.sh:113 to fail on a
-# missing binary and adversarial-review-gate.test.sh:53 to pass on exit 2 without running the review gate).
+# or the hook tests that call guard-dispatch.sh directly (causing dependency-addition-guard.test.sh:115 to fail on a
+# missing binary and adversarial-review-gate.test.sh:56 to pass on exit 2 without running the review gate).
 t_guardbinenv() {
   local d=$T/$CASE repo=${SRC%/*} out rc
   setup '[]'

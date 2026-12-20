@@ -263,8 +263,12 @@
 #   tests, the line it clusters by and the test files it pairs with (healspos(), lib/healspos.sh; null and []), and heal,
 #   its way of healing (healof, lib/heals.sh; null for none); areas, [{area (null for none), count}] of those lines, the
 #   most first; batched, {id: the issue number or card id of the batch card that holds it} of each line a batch card
-#   holds; docs, the docs list (DOCSDRIFT) as {entries (each with its heal), areas, batched} alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
-#   dropped: {time, why}, the latest first. Each harm mark of both (dropped or expired, why harm, with filed: the card
+#   holds, plus {id: filed} for each dropped fixed-by-batch entry so capping dropped keeps batch-fix state; docs,
+#   the docs list (DOCSDRIFT) as {entries (each with its heal), areas, batched} alike; dropped, the entries that left
+#   the list (HEALSDROPPED, healsexpire()), each as its line is with dropped: {time, why}, newest first, bounded to
+#   all 30-day harm entries (dropped or expired marks), all entries from the latest `heals fix` run, and up to the
+#   newest DROPPED_CAP remaining entries; droppedTotal, the count of entries with a dropped object before capping.
+#   Each harm mark of both (dropped or expired, why harm, with filed: the card
 #   that move up to harm filed) has ended: true when that card has ended, else false (healsended()), and state: landed,
 #   closed, in flight, queued, blocked or no record (healsended(), from the card lines and inFlight, belt, queue and needsYou); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
 #   sorted), moved (how many went to a list), failed (the judge's failure, when it failed)}, null when none ran; check,

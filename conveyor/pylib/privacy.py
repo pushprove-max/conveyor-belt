@@ -79,7 +79,7 @@ def parse_args(argv):
 
 
 def read_terms(path):
-    """Read private terms once, whole, matching bash eachterm() line numbering and case: prefix.
+    """Read private terms once, whole, preserving 1-based line numbering and the case: prefix.
 
     The terms file holds one private term per line (blank lines and lines starting with # are skipped). A term matches
     as a whole word, case-insensitively; a line starting with `case:` holds a term matched case-sensitively, for a word
