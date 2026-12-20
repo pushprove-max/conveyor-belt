@@ -4914,8 +4914,6 @@ test('program status badges render via textContent on tabs and rail while connec
     await settle();
     assertNoProgramStatus();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-    adapter.emitProgramStatus({ state: 'working', label: 'stale' });
-    assertNoProgramStatus();
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -4967,10 +4965,29 @@ test('program status badges render via textContent on tabs and rail while connec
     assert.ok(afterErr.t.querySelector('.dot').classList.contains('dot-ok'));
     assert.ok(afterErr.i.querySelector('.dot').classList.contains('dot-ok'));
 
+    // Status emitted while disconnected is ignored by setProgramStatus and must not reappear on reconnect.
+    ws4.close(1000, 'attachment evicted');
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    assertNoProgramStatus();
+    adapter.emitProgramStatus({ state: 'working', label: 'stale' });
+    assertNoProgramStatus();
+
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    const ws5 = sockets[4];
+    ws5.open();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    const afterStale = assertNoProgramStatus();
+    assert.ok(afterStale.t.querySelector('.dot').classList.contains('dot-ok'));
+    assert.ok(afterStale.i.querySelector('.dot').classList.contains('dot-ok'));
+
     // Session exit clears program status display and keeps exited authoritative.
     adapter.emitProgramStatus({ state: 'working', label: 'building' });
     assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working');
-    ws4.receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    ws5.receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
     await settle();
     assertNoProgramStatus();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (0)');
