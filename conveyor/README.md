@@ -2571,7 +2571,9 @@ refuses any path inside the `versions` directory under that Conveyor data folder
 unset, if the file is missing or not executable, or if `exec` fails. There is no fallback to the shell wrapper before
 or after `exec`. To install the prototype binary, run
 `cargo build --release --manifest-path conveyor/guard-rs/Cargo.toml --locked` and copy
-`conveyor/guard-rs/target/release/conveyor-guard` to that path.
+`conveyor/guard-rs/target/release/conveyor-guard` to that path. To compare this prototype against Bash with and without
+`sh-accel`, run `python3 conveyor/guard-rs/bench.py --breakdown`; recorded results and platform notes are in
+`conveyor/guard-rs/BENCHMARK.md`.
 
 `card-settings.json` sets `BASH_MAX_TIMEOUT_MS` in its `env` next to `CLAUDE_CODE_PROMPT_CACHE_TTL`. This is the
 longest time a Claude card session's Bash tool waits for a command in the foreground. With the `5m` cache time, a
