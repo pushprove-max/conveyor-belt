@@ -406,5 +406,96 @@ t_claudereadydoctor() {
     && mv "$T/$CASE/ctl.tmp" "$S/conveyor/state/control.json" || fail "could not update control.json"
   ob_run env -u CLAUDE_PLUGIN_ROOT PATH="$b:$nonode" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
   grep -qxF "missing: Node.js (node), for the Codex or Antigravity guard hooks (none on PATH); fix: run conveyor setup, which installs it" <<<"$OUT" \
-    || fail "doctor did not flag missing node for Codex builder (rc=$RC): $OUT"
+    && grep -qxF 'board readiness: ready' <<<"$OUT" \
+    && grep -qxF 'build readiness: not ready' <<<"$OUT" \
+    || fail "doctor did not flag missing node as build-only for Codex builder (rc=$RC): $OUT"
+}
+
+# Bug caught: setup lacked an explicit --board-only mode (it probed AI CLIs, asked for build-only flags, and wrote
+# default active model entries instead of holding new projects), or doctor failed to report Board and build readiness
+# separately (or failed Board-only doctor when AI CLIs and mattpocock-skills were absent).
+t_setupboardonlymode() {
+  local X b=$T/$CASE/nocli cleanpath log=$T/$CASE/cli.log ctl0
+  doctor_sample
+  mkdir -p "$b"
+  : > "$log"
+  cleanpath=$(without claude codex opencode agy) || fail "without clis failed"
+  # Ensure mattpocock-skills is absent so we verify Board-only mode skips it.
+  printf '{"plugins":{}}\n' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+  # stub: fail and record any non-version call so Board-only setup/doctor prove zero AI CLI probes or auth calls.
+  printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo "2.1.337 (Claude Code)"; exit 0; fi\necho "claude $*" >> "%s"\nexit 1\n' "$log" > "$b/claude"
+  # stub: fail and record any codex call so Board-only setup/doctor prove zero codex probes or auth calls.
+  printf '#!/bin/sh\necho "codex $*" >> "%s"\nexit 1\n' "$log" > "$b/codex"
+  chmod +x "$b/claude" "$b/codex"
+  # 1. Fresh checkout with --board-only skips build-only prompts and still requires pack fields (no dummy pack values).
+  ob_run env PATH="$b:$cleanpath" bash -c 'cd "$1" && bash "$2" setup --board-only --pin' _ "$S" "$X"
+  [ "$RC" = 2 ] \
+    && grep -qF -- '--owner <' <<<"$OUT" \
+    && grep -qF -- '--product <' <<<"$OUT" \
+    && grep -qF -- '--test <' <<<"$OUT" \
+    && ! grep -qE -- '--(fast-lane|research-lane|spine|matt-skills|builder-route|reviewer-route) ' <<<"$OUT" \
+    && [ ! -e "$S/.conveyor/project.json" ] && [ ! -e "$S/conveyor/state/control.json" ] \
+    || fail "setup --board-only missing-pack check failed (rc=$RC): $OUT"
+  # 2. Board-only setup succeeds with zero AI CLIs authenticated and writes an explicit hold state with null seats.
+  printf '[{"number":50,"state":"closed"},{"number":42,"state":"open"},{"number":7,"state":"open"}]\n' > "$G/issues"
+  ob_run env PATH="$b:$cleanpath" bash -c 'cd "$1" && bash "$2" setup --board-only --owner Dana --product src/ --test t --pin' _ "$S" "$X"
+  [ "$RC" = 0 ] \
+    && [ ! -s "$log" ] \
+    && jq -e '.mode == "pause" and ((.signin // "") | startswith("Board-only setup:")) and .start == "held" and .startHeld == [{"from":50,"to":null}] and .held == [7, 42] and .model == null and .reviewer == null and .judge == null' "$S/conveyor/state/control.json" >/dev/null \
+    && jq -e --arg m "$S" 'any(.records[]?; .main == $m)' "$XDG_CONFIG_HOME/conveyor/host.json" >/dev/null \
+    && grep -qF 'Board-only setup finished; the project is held until seats are configured' <<<"$OUT" \
+    || fail "setup --board-only failed (rc=$RC, cli_log=$(cat "$log")): $OUT"
+  # Verify state() returns paused and pauselift() refuses to lift a Board-only hold even after a failed release run.
+  R=$S PATH="$b:$cleanpath" fx_in '
+    . "$HERE/lib/control.sh" && . "$HERE/lib/relfix.sh" || exit 1
+    mkdir -p "$CARDS/release" || exit 1
+    printf "{\"state\":\"failed\",\"ended\":\"2026-12-20T00:00:00Z\",\"restarted\":null,\"waitStopped\":null}\n" > "$CARDS/release/run.json" || exit 1
+    c=$(ctl) || exit 1
+    [ "$(state "$c" "")" = paused ] || { echo "state!=paused: $(state "$c" "")"; exit 1; }
+    [ "$(pauselift "$c")" = "$c" ] || { echo "pauselift lifted board-only hold"; exit 1; }
+  '
+  [ "$RC" = 0 ] || fail "Board-only hold did not stay paused across state()/pauselift() (rc=$RC): $(cat "$T/$CASE/run.out" 2>/dev/null)"
+  # 3. Doctor reports Board ready and build held separately with zero AI CLI probes/auth and exits 0.
+  ob_run env PATH="$b:$cleanpath" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  [ "$RC" = 0 ] \
+    && [ ! -s "$log" ] \
+    && grep -qF 'ok: Board-only hold is active (Board-only setup:' <<<"$OUT" \
+    && grep -qF 'not checked: AI CLIs, seats, routes, and judge/reviewer calls (Board-only hold; seats are not configured yet)' <<<"$OUT" \
+    && grep -qxF 'board readiness: ready' <<<"$OUT" \
+    && grep -qxF 'build readiness: not ready (Board-only hold; seats are not configured yet)' <<<"$OUT" \
+    || fail "doctor on Board-only project mismatch (rc=$RC, cli_log=$(cat "$log")): $OUT"
+  # 4. Rerun setup --board-only preserves an existing custom control record byte-for-byte.
+  jq -c '.mode = "run" | .signin = null | .held = [99] | .model = {cli: "claude", model: "claude-opus-5-5", effort: "low"}' "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" \
+    && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json" || fail "could not write custom control.json"
+  ctl0=$(cat "$S/conveyor/state/control.json")
+  ob_run env PATH="$b:$cleanpath" bash -c 'cd "$1" && bash "$2" setup --board-only --pin' _ "$S" "$X"
+  [ "$RC" = 0 ] && [ ! -s "$log" ] && [ "$(cat "$S/conveyor/state/control.json")" = "$ctl0" ] \
+    && grep -qF "Board-only setup finished; the existing control record $S/conveyor/state/control.json was kept unchanged" <<<"$OUT" \
+    && ! grep -qF 'the project is held until seats are configured' <<<"$OUT" \
+    || fail "setup --board-only overwrote existing control.json or falsely claimed it was held (rc=$RC, cli_log=$(cat "$log")): $OUT"
+  # 5. Non-Board-only control record with Board OK and missing mattpocock-skills reports board ready / build not ready.
+  ob_run env PATH="$cleanpath" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  [ "$RC" = 1 ] \
+    && grep -qxF 'board readiness: ready' <<<"$OUT" \
+    && grep -qxF 'build readiness: not ready' <<<"$OUT" \
+    || fail "doctor did not split board ready / build not ready (rc=$RC): $OUT"
+  # 6. Missing host record marks both Board and build readiness not ready (not only exit code 1).
+  local host0; host0=$(cat "$XDG_CONFIG_HOME/conveyor/host.json")
+  printf '{"records":[]}\n' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  ob_run env PATH="$cleanpath" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  [ "$RC" = 1 ] \
+    && grep -qF "missing: a record of the host file $XDG_CONFIG_HOME/conveyor/host.json for this checkout " <<<"$OUT" \
+    && grep -qxF 'board readiness: not ready' <<<"$OUT" \
+    && grep -qxF 'build readiness: not ready' <<<"$OUT" \
+    || fail "doctor did not report board and build not ready for missing host record (rc=$RC): $OUT"
+  # 7. Broken Board virtualenv on a Board-only project reports board not ready and build held.
+  printf '%s\n' "$host0" > "$XDG_CONFIG_HOME/conveyor/host.json"
+  jq -c '.mode = "pause" | .signin = "Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume"' "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" \
+    && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json" || fail "could not restore Board-only control.json"
+  echo pip > "$G/nopkg"
+  ob_run env PATH="$b:$cleanpath" bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  [ "$RC" = 1 ] \
+    && grep -qxF 'board readiness: not ready' <<<"$OUT" \
+    && grep -qxF 'build readiness: not ready (Board-only hold; seats are not configured yet)' <<<"$OUT" \
+    || fail "doctor did not report board not ready with broken venv (rc=$RC): $OUT"
 }

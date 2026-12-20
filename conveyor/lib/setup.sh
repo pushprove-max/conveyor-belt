@@ -100,9 +100,17 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
 LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
+BOARDONLY_HOLD_PREFIX='Board-only setup:'
+# Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
+boardonlyhold() {
+  type -P jq >/dev/null && [ -s "$CONTROL" ] || return 1
+  ctlcheck "$CONTROL" 2>/dev/null | jq -er --arg p "$BOARDONLY_HOLD_PREFIX" \
+    'select(.mode == "pause" and ((.signin // "") | type == "string" and startswith($p))) | .signin' 2>/dev/null
+}
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
   # question.
@@ -116,6 +124,7 @@ setup() { # as SETUP_USAGE
     return 0
   fi
   while [ $# -gt 0 ]; do
+    [ "$1" != --board-only ] || { bo=1; shift; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
     case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-} ;;
@@ -160,6 +169,9 @@ setup() { # as SETUP_USAGE
   [ "$sp" = yes ] || [ ${#spf[@]} = 0 ] || set -- x
   [ $# = 0 ] || { echo "usage: conveyor.sh $SETUP_USAGE" >&2; return 2; }
   [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leanset "$lns"; return; }
+  if [ -n "$bo" ]; then
+    fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
+  fi
   [ -z "$lc" ] || [ ${#lfs[@]} -gt 0 ] || need+=("--lint-files <a git pathspec of the files the lint command reads> (one for each)")
   [ -z "$sz" ] || [ "$sz" = no ] || [ ${#szf[@]} -gt 0 ] || need+=("--size-files <a git pathspec of the files that the size limit reads> (one for each)")
   # The two lanes are asked on every run, before anything is changed: there is no saved answer.
@@ -167,11 +179,11 @@ setup() { # as SETUP_USAGE
   [ -n "$rl" ] || need+=("--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>")
   # Asked only while the plugin is missing: once it is installed, setup does not ask, and a given answer changes nothing.
   [ -n "$mts" ] || mpsinstalled || need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>")
-  # So are the two roles' routes, while a CLI with none set has a second route.
-  routeask || return
+  # So are the two roles' routes, while a CLI with none set has a second route (skipped in --board-only mode).
+  [ -n "$bo" ] || routeask || return
   # The dependency folders, while the pack neither links nor installs them.
   [ ! -e "$PACK" ] || packget linkFromMain lf worktree.setup wsx || return 1
-  if [ -z "$wsx" ] && [ "$(jq 'length' <<<"${lf:-[]}")" = 0 ]; then
+  if [ -z "$bo" ] && [ -z "$wsx" ] && [ "$(jq 'length' <<<"${lf:-[]}")" = 0 ]; then
     mapfile -t dds < <(depdirs "$MAIN")
     if [ ${#dds[@]} -gt 0 ] && [ -z "$lk$ws" ]; then
       lks=$(git -C "$MAIN" ls-files -z | tr '\0' '\n' | grep -xE "(.*/)?($(IFS='|'; echo "${LOCKFILES[*]//./\\.}"))" | head -n 5 | paste -sd, - | sed 's/,/, /g')
@@ -213,7 +225,7 @@ setup() { # as SETUP_USAGE
   # tracked file is a test file by the patterns this run leaves in the pack: asked, as the lanes are, on every run, as
   # no answer is saved. On yes, the first list spinepropose() (lib/spine.sh) gives is asked as --spine-files, which the
   # owner confirms or edits; setupspine() writes it. spp is that proposal, empty when the question is not asked.
-  if ! jq -e '.test.cardSpine | arrays | length > 0' "$PACK" >/dev/null 2>&1; then
+  if [ -z "$bo" ] && ! jq -e '.test.cardSpine | arrays | length > 0' "$PACK" >/dev/null 2>&1; then
     x=$(jq -c '.tests.patterns // empty' "$PACK" 2>/dev/null) || x=''
     [ "$tpa" != yes ] || [ -z "$tp" ] || x=$(jq -c 'map(.p)' <<<"$tp") || return 1
     [ -n "$x" ] || x=$(jq -c '.properties.tests.properties.patterns.default' "$SCHEMA") || return 1
@@ -242,7 +254,7 @@ setup() { # as SETUP_USAGE
   # The ready lint entries, while the pack has no lint field: asked once for all that are offered, naming each tool
   # and its config; the pyproject.toml that holds ruff's config is asked of apart, for lint.policy. lro is the offer,
   # [] when no tool's config is there; empty when the pack has a lint field, and nothing is asked.
-  if ! jq -e '.lint' "$PACK" >/dev/null 2>&1; then
+  if [ -z "$bo" ] && ! jq -e '.lint' "$PACK" >/dev/null 2>&1; then
     lro=$(lintready "$MAIN") || return 1
     if [ "$lro" != '[]' ] && [ "$lra" != no ]; then
       [ -n "$lra" ] || need+=("--lint-ready <yes or no: write the ready lint entries, $(jq -r 'map("\(.tool) (for \(.entry.triggers | join(", ")))") | join(", ")' <<<"$lro"), in the pack's lint.commands? Each reads the files only, adds no rule, and is skipped while its tool is not installed>")
@@ -301,7 +313,7 @@ setup() { # as SETUP_USAGE
   if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
   else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
-  heldstart || return 1
+  heldstart "$([ -n "$bo" ] && echo board-only || :)" || return 1
   # With the control record there: Serena installed and the rule Serena set on --serena yes (serenasetup(), lib/serena.sh).
   serenasetup "$se" || return 1
   # The machine's lean settings on --lean-settings yes|no (leanset(), lib/lean.sh): a settings file it cannot change
@@ -341,17 +353,17 @@ setup() { # as SETUP_USAGE
   # Yes runs the whole suite under coverage now and writes the map, saying what it mapped and how long it took; a run
   # that fails says so, and the cards' tests are found by name. No writes test.map off, so it is not asked again.
   [ -z "$tmw" ] || echo "conveyor: no test map: $tmw; a card's tests are found by name"
-  filehint
-  machineoffer "$tmc" || return 1
+  [ -n "$bo" ] || filehint
+  [ -n "$bo" ] || machineoffer "$tmc" || return 1
   if [ "$tma" = yes ] && [ -n "$tmt" ]; then mapbuild "$MAIN" || :
-  elif [ "$tma" = no ] && ! jq -e '.test.map' "$PACK" >/dev/null 2>&1; then
+  elif [ -z "$bo" ] && [ "$tma" = no ] && ! jq -e '.test.map' "$PACK" >/dev/null 2>&1; then
     jq '.test.map = "off"' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.map could not be written" >&2; return 1; }
     echo "conveyor: wrote the pack's test.map: off; a card's tests are found by name"
   fi
   # How Conveyor reads the test times from the runner's own report (test.report, reportguess()), while the pack names
   # no format: written again each run, so a report option added to the test command since is found.
-  if ! jq -e '.test.report.format' "$PACK" >/dev/null 2>&1 && packget test.command x && x=$(reportguess "$x") && [ -n "$x" ] \
+  if [ -z "$bo" ] && ! jq -e '.test.report.format' "$PACK" >/dev/null 2>&1 && packget test.command x && x=$(reportguess "$x") && [ -n "$x" ] \
     && ! jq -e --argjson r "$x" '.test.report == $r' "$PACK" >/dev/null 2>&1; then
     jq --argjson r "$x" '.test.report = $r' "$PACK" > "$PACK.new" && "$HERE/lib/pack.sh" check "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.report could not be written" >&2; return 1; }
@@ -360,12 +372,12 @@ setup() { # as SETUP_USAGE
         else "whose output gives no test times Conveyor can read; its option \(.option) would" end' <<<"$x"
   fi
   # After test.fileCommand is written (above): the reporters go into the command a card runs its test files with.
-  progresswire "$p" "$tpg" || return 1
+  [ -n "$bo" ] || progresswire "$p" "$tpg" || return 1
   # A failed install is not a failed setup: doctor names the plugin missing, with its install command, until it is there.
-  if [ "$mts" = yes ] && ! mpsinstalled; then
+  if [ -z "$bo" ] && [ "$mts" = yes ] && ! mpsinstalled; then
     { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
       || echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2
-  elif [ "$mts" = no ] && ! mpsinstalled; then
+  elif [ -z "$bo" ] && [ "$mts" = no ] && ! mpsinstalled; then
     echo "conveyor: the plugin $MPS was not installed; /conveyor-belt:plan needs it (claude plugin install $MPS)"
   fi
   boardvenv_sync "$BOARD_REQ" force || return 1
@@ -381,7 +393,7 @@ setup() { # as SETUP_USAGE
       || { rm -f "$PACK.new"; echo "conveyor: the answer to the first test-speed survey could not be saved in the pack" >&2; return 1; }
     echo "conveyor: saved the answer to the first test-speed survey ($sv) as the pack's test.firstSurvey"
   fi
-  timinghint || return 1
+  [ -n "$bo" ] || timinghint || return 1
   # The default state folder, conveyor/state in the checkout, is never committed: git's exclude file for the
   # repository (read by every worktree of it, as deps() in lib/push.sh uses it) names it, once.
   x=$(git -C "$MAIN" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
@@ -410,9 +422,17 @@ setup() { # as SETUP_USAGE
   # and no stop after the entry leaves it without its exemptions (sizeself(), run by setupsize()). Each run says the
   # languages the entry covers (lintother()), one the pack has already too.
   [ "${#szf[@]}" = 0 ] || setupsize "$p" "$sz" "${szf[@]}" || return 1
-  lintother "$MAIN" || return 1
-  packget test.full full || return 1
-  echo "conveyor: landed cards wait for Push landed on the Board until push is turned on in the Rules tab$([ -n "$full" ] || echo "; Push landed needs the pack's test.full, the full test suite: add it")"
+  [ -n "$bo" ] || lintother "$MAIN" || return 1
+  if [ -n "$bo" ]; then
+    if boardonlyhold >/dev/null; then
+      echo "conveyor: Board-only setup finished; the project is held until seats are configured and resumed (conveyor.sh control resume)"
+    else
+      echo "conveyor: Board-only setup finished; the existing control record $CONTROL was kept unchanged"
+    fi
+  else
+    packget test.full full || return 1
+    echo "conveyor: landed cards wait for Push landed on the Board until push is turned on in the Rules tab$([ -n "$full" ] || echo "; Push landed needs the pack's test.full, the full test suite: add it")"
+  fi
 }
 # The control record, when the project has none (no file, or an empty one, which reads as the defaults): new issues
 # start held (as `control start held` sets it, from the newest issue's number) and every issue open now is held, so
@@ -423,15 +443,22 @@ setup() { # as SETUP_USAGE
 # offered before it is there. A record already there, with the owner's later `start queue` and releases, is never
 # changed. No lock: no loop serves the project yet, and the record is written whole beside its place and moved in.
 # A hold time left beside it (CONTROL.heldat, ctlstamp()) goes first: the record's own file time then dates its lists.
-heldstart() {
-  local top open new
+heldstart() { # [board-only]
+  local top open new bo=''
+  [ "${1-}" != board-only ] || bo=1
   [ ! -s "$CONTROL" ] || return 0
   top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
     && open=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null | jq -ce 'map(.number | numbers) | unique') \
-    && new=$(jq -c --argjson top "$top" --argjson open "$open" '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = $open' <<<"$CTL0") \
+    && new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
+      '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = $open
+       | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$CTL0") \
     && [ -n "$new" ] && mkdir -p "${CONTROL%/*}" && rm -f "$CONTROL.heldat" && printf '%s\n' "$new" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL" \
     || { rm -f "$CONTROL.new"; echo "conveyor: the control record $CONTROL could not be written with the open issues held (gh issue list, or the folder); run setup again" >&2; return 1; }
-  echo "conveyor: wrote the control record $CONTROL: new issues start held; $(heldline "$(jq length <<<"$open")")"
+  if [ -n "$bo" ]; then
+    echo "conveyor: wrote the control record $CONTROL: Board-only hold (no seats configured); new issues start held; $(heldline "$(jq length <<<"$open")")"
+  else
+    echo "conveyor: wrote the control record $CONTROL: new issues start held; $(heldline "$(jq length <<<"$open")")"
+  fi
 }
 # `conveyor.sh setup desktop`: /pulse for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
 # folder's desktop/: a zip of manifest.json (written here), the plugin's desktop/units-mcp/server.py and view.html, the
@@ -1780,15 +1807,40 @@ askcheck() {
   return $rc
 }
 doctor() {
-  local bad=0 p e t c h f s v
-  ok() { echo "ok: $1"; }; no() { echo "missing: $1; fix: $2"; bad=1; }
+  local bad=0 board_bad=0 build_bad=0 build_held='' build_nc='' bo_hold='' p e t c h f s v
+  ok() { echo "ok: $1"; }
+  no() { echo "missing: $1; fix: $2"; bad=1; board_bad=1; build_bad=1; }
+  no_board() { echo "missing: $1; fix: $2"; bad=1; board_bad=1; }
+  no_build() { echo "missing: $1; fix: $2"; bad=1; build_bad=1; }
+  readiness() {
+    local br bl
+    if [ "$board_bad" = 0 ]; then br=ready; else br="not ready"; fi
+    if [ -n "$build_held" ]; then bl="not ready (Board-only hold; seats are not configured yet)"
+    elif [ -n "$build_nc" ]; then bl="not checked (jq and git are required)"
+    elif [ "$build_bad" = 0 ]; then bl=ready
+    else bl="not ready"; fi
+    echo "board readiness: $br"
+    echo "build readiness: $bl"
+  }
+  # Detect a whole control record carrying an explicit Board-only hold so AI-only checks do not fail Board-only doctor runs.
+  if bo_hold=$(boardonlyhold); then build_held=1; else bo_hold=''; fi
   # Each requirement at its minimum version, as the engine runs it: the version found, and where (lib/requires.sh).
-  req_report || bad=1
-  if req_guards; then req_pulse || :; else bad=1; fi
+  t=$(req_report) || {
+    bad=1
+    while IFS= read -r e; do
+      case $e in
+        "missing: $(req_desc node) "*) build_bad=1 ;;
+        'missing: '*) board_bad=1; build_bad=1 ;;
+      esac
+    done <<<"$t"
+  }
+  [ -z "$t" ] || printf '%s\n' "$t"
+  if req_guards; then req_pulse || :; else bad=1; build_bad=1; fi
   if ! command -v gh >/dev/null; then : # named by req_report
   elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
-  if mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
-  else no "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
+  if [ -n "$build_held" ]; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (Board-only hold; seats are not configured yet)"
+  elif mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
+  else no_build "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
   ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
   spindoctor # each childless fork of the loop over SPINCPU processor seconds (lib/views.sh): a warning, the loop runs on
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
@@ -1799,13 +1851,13 @@ doctor() {
   elif ! type -P jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
   elif ! jq -e 'type == "object"' "$HOST" >/dev/null 2>&1; then no "a readable host file at $HOST" "make it a JSON object"
   else ok "the host file $HOST"
-    doctorrecord || bad=1
+    doctorrecord || { bad=1; board_bad=1; build_bad=1; }
     # The Board reads the project as the host file says, by its own reader (dashboard.sh --check): on this machine, or
     # over ssh on a build machine the host file names. When it cannot, every Board panel says so: this names why.
     f=${HERE%/*}/.claude/scripts/dashboard.sh
     if [ ! -f "$f" ]; then echo "not checked: the Board reading the project: this copy of Conveyor has no $f"
     elif t=$(CONVEYOR_MAIN=$MAIN bash "$f" --check 2>&1); then ok "the Board reads the project ${t##*$'\n'}"
-    else no "the Board reading the project (${t//$'\n'/; })" \
+    else no_board "the Board reading the project (${t//$'\n'/; })" \
       "correct the host file $HOST as that says; on one machine it needs no host, main or ssh, only its records"; fi
     # The settings of the machine room, which is removed (issue 346): read with them ignored, and said once, in one line.
     t=$(jq -r '[keys[] | select(IN("pressure", "maxLoad", "minFreeMemMB"))] | join(", ")' "$HOST" 2>/dev/null)
@@ -1814,7 +1866,7 @@ doctor() {
     [ "$(jq 'has("steer")' "$HOST" 2>/dev/null)" != true ] \
       || echo "warning: the host file $HOST sets steer, which no longer does anything: card sessions, reviews and test runs run at normal priority; remove it"
   fi
-  ! type -P jq >/dev/null || doctorloops || bad=1
+  ! type -P jq >/dev/null || doctorloops || { bad=1; build_bad=1; }
   # The cores kept for the user (the host file's reserveCores, lib/slots.sh slot_reserved), and the test slots left.
   local sl='the test-slot pool cannot be read'
   ! slot_pool >/dev/null 2>&1 || sl="the test-slot pool has $SLOT_N slots"
@@ -1827,10 +1879,10 @@ doctor() {
   while IFS=$'\t' read -r t c; do
     [ ! -f "$c" ] || continue
     if [[ $c == */dashboard_term_service.sh ]]; then
-      no "the file $c that the service $t starts (a restart or a reboot does not start conveyor-term)" \
+      no_board "the file $c that the service $t starts (a restart or a reboot does not start conveyor-term)" \
         "run conveyor.sh board in the project's checkout, which writes the conveyor-term service on an installed commit"
     else
-      no "the file $c that the service $t starts (a restart or a reboot does not start its loop)" \
+      no_build "the file $c that the service $t starts (a restart or a reboot does not start its loop)" \
         "run conveyor.sh install-service in the project's checkout, which writes the machine's service on an installed commit"
     fi
   done < <(services)
@@ -1838,13 +1890,13 @@ doctor() {
   # it leaves a virtualenv with a python3 but no pip, which counts as no virtualenv.
   local tmode='' tf=''
   { declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && tf=$(termpolicy 2>/dev/null) && tmode=$(termmode "$tf" 2>/dev/null) || tmode=''
-  if ! "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null; then no "the Board's virtualenv $BOARD_VENV" \
+  if ! "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null; then no_board "the Board's virtualenv $BOARD_VENV" \
     "run /conveyor-belt:setup, which makes it (on Debian or Ubuntu, first install python3-venv: sudo apt install python3-venv)"
   else for p in $BOARD_PKGS; do
     if "$BOARD_VENV/bin/python3" -c "import $p" 2>/dev/null; then ok "$p, in the Board's virtualenv $BOARD_VENV"
     elif [ "$tmode" = off ] && { [ "$p" = wsproto ] || [ "$p" = h11 ]; }; then
       echo "not checked: $p, for standalone terminals (terminal mode is off)"
-    else no "$p, for the Board, in its virtualenv $BOARD_VENV" "run /conveyor-belt:setup, which installs it there"; fi
+    else no_board "$p, for the Board, in its virtualenv $BOARD_VENV" "run /conveyor-belt:setup, which installs it there"; fi
   done; fi
   # ast-grep, which the plugin's bin/ast-grep runs, is optional: sessions without it search code by text only.
   if [ -x "$BOARD_VENV/bin/ast-grep" ]; then ok "ast-grep, in the Board's virtualenv $BOARD_VENV"
@@ -1854,29 +1906,30 @@ doctor() {
   # host file setup writes, and shows no card.
   e=$(boardold | head -n 1)
   if [ -n "$e" ]; then IFS=$'\t' read -r _ t c <<<"$e"
-    no "the Board runs engine $t but the project has $c" "run /conveyor-belt:setup, which starts it again on $c, or conveyor.sh board in the project's checkout"
+    no_board "the Board runs engine $t but the project has $c" "run /conveyor-belt:setup, which starts it again on $c, or conveyor.sh board in the project's checkout"
   elif ! command -v curl >/dev/null; then echo "not checked: the Board: it is checked with curl"
   elif boardup; then ok "the Board, running at $(boardurl)"
   elif boardcert; then echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit $BOARD_CURL); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board"
   else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
-  { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || bad=1
+  { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || { bad=1; board_bad=1; }
   agentfiles
   if ! type -P jq >/dev/null || ! type -P git >/dev/null; then
-    echo "not checked: the pack, its models' programs, the pin and the terms file: they are read with jq and git"; return 1
+    echo "not checked: the pack, its models' programs, the pin and the terms file: they are read with jq and git"
+    bad=1; board_bad=1; build_nc=1; readiness; return 1
   fi
-  git -C "$CALLED" rev-parse --git-dir >/dev/null 2>&1 || { no "a git checkout of the project at $CALLED" "run conveyor.sh doctor in the project's checkout"; return 1; }
+  git -C "$CALLED" rev-parse --git-dir >/dev/null 2>&1 || { no "a git checkout of the project at $CALLED" "run conveyor.sh doctor in the project's checkout"; readiness; return 1; }
   # A main checkout set to bare: each git command that needs a work tree fails in it (rev-parse --git-dir does not), so no card lands (land(), lib/claim.sh).
   [ "$(git -C "$MAIN" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
-    || no "a working main checkout: $MAIN is not one (core.bare is true), so no card can land" "run git -C $MAIN config core.bare false"
+    || no_build "a working main checkout: $MAIN is not one (core.bare is true), so no card can land" "run git -C $MAIN config core.bare false"
   doctorgraph
-  if [ ! -e "$PACK" ]; then no "the pack $PACK" "run /conveyor-belt:setup"; return 1; fi
+  if [ ! -e "$PACK" ]; then no "the pack $PACK" "run /conveyor-belt:setup"; readiness; return 1; fi
   # A field this engine does not know, in a pack for a newer commit (packnewer(), lib/packread.sh): the pack is right,
   # and the fix is to run the commit it names, not to correct the pack.
   if ! e=$("$HERE/lib/pack.sh" check "$PACK" 2>&1); then
     t=$(packnewer "$e"); t=${t#"conveyor pack: $PACK: "}
     if [ -n "$t" ]; then no "a pack this Conveyor reads: ${t%%; run conveyor.sh install-service *}" "run ${t#*; run }"
     else no "a valid pack" "correct what the check names: ${e//$'\n'/; }"; fi
-    return 1
+    readiness; return 1
   fi
   ok "the pack $PACK"
   # A field the pack still holds that no Conveyor reads now (PACKGONE, lib/pack.sh): the check took it, so say it is unused.
@@ -1885,61 +1938,66 @@ doctor() {
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
   { declare -F relversionwarn >/dev/null || . "${BASH_SOURCE[0]%/*}/relversion.sh"; } && relversionwarn
   # The pack's release.notesStyle, as release-prep and release read it (lib/relstyle.sh): nothing when it is not set.
-  { declare -F relstyledoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/relstyle.sh"; } && relstyledoctor || bad=1
+  { declare -F relstyledoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/relstyle.sh"; } && relstyledoctor || { bad=1; build_bad=1; }
   # The pack's test-file globs: they must find the project's tests (testcheck()).
-  testcheck || bad=1
+  testcheck || { bad=1; build_bad=1; }
   # The Card Spine (test.cardSpine): a file of it git does not track, no card running it, a slow one (spinedoctor()).
-  spinedoctor || bad=1
+  spinedoctor || { bad=1; build_bad=1; }
   # Each of the pack's lint commands, tried once (lintdoctor(), lib/lint.sh): nothing when the pack has no lint field.
-  lintdoctor || bad=1
+  lintdoctor || { bad=1; build_bad=1; }
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
   elif c=$(ctl 2>/dev/null) && e=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null | jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length'); then
     ok "$(heldline "$e")"
   fi
+  [ -z "$build_held" ] || ok "Board-only hold is active ($bo_hold)"
   # The pack names test.main and the rule nightly is off (nightlyoff(), lib/control.sh): a note, as nothing is wrong.
   ! nightlyoff || echo "note: $NIGHTLYOFF"
   # Card records an older engine left in another state folder (strays()): the belt, retry and health do not read them.
   while IFS= read -r f; do
     e=$(jq -Rnr '[inputs | fromjson? | objects] | group_by(.card)[] | select(map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked")
       | "#\(.[0].issue)"' "$f/cards.jsonl" 2>/dev/null | sort -u | paste -sd' ' -)
-    no "card records only in the state folder $ST: $f holds others, written by an older engine (blocked there: ${e:-none})" \
+    no_build "card records only in the state folder $ST: $f holds others, written by an older engine (blocked there: ${e:-none})" \
       "this belt never reads them; for each blocked issue you want built, run \`conveyor.sh control release <issue>\` if it is held, then move $f away"
   done < <(strays)
-  local used=''
-  used=" $(usedclis "" cards 2>/dev/null | tr '\n' ' ') "
-  for p in $(progs); do
-    # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.
-    if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
-      no "OpenCode 2.x, for the OpenCode models: $v" "install a 2.x release (npm install -g @opencode/cli), or take its models out of models.allowed"
-    elif command -v "$p" >/dev/null; then ok "$p, for the default models the pack names for it"
-    elif [[ $used == *" $p "* ]]; then no "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
-      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"
-    else echo "warning: $p is listed in models.allowed, is not installed, and no effective seat uses it; install it or take its models out of models.allowed"; fi
-  done
-  # agy on PATH: every seat can run on antigravity (control model, reviewer, judge, judgeLight, fix, testFix or tests),
-  # so its sign-in is checked (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on
-  # antigravity: else a warning, so setup still offers to start the service on a project whose seats need no agy.
-  # While a seat runs on antigravity, agy's global MCP servers, hooks and plugins are warnings (agyglobal(), lib/agy.sh).
-  s=''; [[ $used != *" antigravity "* ]] || s=1
-  if command -v agy >/dev/null; then
-    if e=$(agysignin); then echo "$e"
-    elif [ -n "$s" ]; then echo "$e"; bad=1
-    else echo "warning: no seat runs on antigravity now, so agy needs no sign-in yet: ${e#missing: }"; fi
+  if [ -n "$build_held" ]; then
+    echo "not checked: AI CLIs, seats, routes, and judge/reviewer calls (Board-only hold; seats are not configured yet)"
+  else
+    local used=''
+    used=" $(usedclis "" cards 2>/dev/null | tr '\n' ' ') "
+    for p in $(progs); do
+      # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.
+      if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
+        no_build "OpenCode 2.x, for the OpenCode models: $v" "install a 2.x release (npm install -g @opencode/cli), or take its models out of models.allowed"
+      elif command -v "$p" >/dev/null; then ok "$p, for the default models the pack names for it"
+      elif [[ $used == *" $p "* ]]; then no_build "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
+        codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"
+      else echo "warning: $p is listed in models.allowed, is not installed, and no effective seat uses it; install it or take its models out of models.allowed"; fi
+    done
+    # agy on PATH: every seat can run on antigravity (control model, reviewer, judge, judgeLight, fix, testFix or tests),
+    # so its sign-in is checked (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on
+    # antigravity: else a warning, so setup still offers to start the service on a project whose seats need no agy.
+    # While a seat runs on antigravity, agy's global MCP servers, hooks and plugins are warnings (agyglobal(), lib/agy.sh).
+    s=''; [[ $used != *" antigravity "* ]] || s=1
+    if command -v agy >/dev/null; then
+      if e=$(agysignin); then echo "$e"
+      elif [ -n "$s" ]; then echo "$e"; bad=1; build_bad=1
+      else echo "warning: no seat runs on antigravity now, so agy needs no sign-in yet: ${e#missing: }"; fi
+    fi
+    [ -z "$s" ] || agyglobal
+    modelswarn
+    # All 7 effective seats (and per-card overrides): one whose CLI is not installed or whose local route is invalid
+    # does not start (seatready), and the loop starts no card, so doctor names that seat.
+    local _dr_pr
+    while IFS=$'\t' read -r t _dr_pr c; do
+      [ -n "$t" ] && [ -n "$c" ] || continue
+      e=$(seatready "$t" "$c" 2>/dev/null) || no_build "a $t that can start (${e%%: the $t does not start;*})" \
+        "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
+    done < <(seatseffective "" cards)
+    routes || { bad=1; build_bad=1; }
+    askcheck || { bad=1; build_bad=1; }
   fi
-  [ -z "$s" ] || agyglobal
-  modelswarn
-  # All 7 effective seats (and per-card overrides): one whose CLI is not installed or whose local route is invalid
-  # does not start (seatready), and the loop starts no card, so doctor names that seat.
-  local _dr_pr
-  while IFS=$'\t' read -r t _dr_pr c; do
-    [ -n "$t" ] && [ -n "$c" ] || continue
-    e=$(seatready "$t" "$c" 2>/dev/null) || no "a $t that can start (${e%%: the $t does not start;*})" \
-      "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
-  done < <(seatseffective "" cards)
-  routes || bad=1
-  askcheck || bad=1
   # A pack that follows the plugin's main or its releases: the commit it is on here, how far behind main that is (or
   # the release it is and whether a newer one is published), and a newer commit that failed its check (take()); then
   # that commit's install is checked as a pin's is.
@@ -1993,10 +2051,11 @@ doctor() {
   narrowwarn
   if packok && [ "$(privmode)" = public ]; then
     if t=$(termsfile); then ok "the terms file $t"
-    elif termsnamed; then no "a readable terms file (the host file $HOST names one, or does not read, and the repository is public on GitHub)" "make the file it names readable, or take \"terms\" out of $HOST"
+    elif termsnamed; then no_build "a readable terms file (the host file $HOST names one, or does not read, and the repository is public on GitHub)" "make the file it names readable, or take \"terms\" out of $HOST"
     else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
   fi
-  doctordeps || bad=1
-  doctormerge || bad=1
+  doctordeps || { bad=1; build_bad=1; }
+  doctormerge || { bad=1; build_bad=1; }
+  readiness
   return $bad
 }

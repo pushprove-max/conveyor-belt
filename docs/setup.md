@@ -488,10 +488,24 @@ the issue asks for that change.
 
 - `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md). On a project that already has
   `.conveyor/project.json`, `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions.
+- `--board-only` sets up the project for the Board with zero AI CLIs authenticated. It skips AI CLI probes, route
+  checks, `mattpocock-skills`, and build-only setup questions. It keeps an existing control record unchanged. For a new
+  project with no control record, it pauses the project with a reason, leaves the seats unset, holds the open issues,
+  and starts new issues held before registering the project in the host file, so no card starts until you configure
+  seats and run `conveyor.sh control resume`. When the project has no pack yet, `--board-only` still requires
+  `--owner`, `--product`, and `--test`.
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).
 
+`conveyor.sh doctor` ends with two separate status lines:
+
+- `board readiness: ready` or `board readiness: not ready`
+- `build readiness: ready`, `build readiness: not ready`, `build readiness: not ready (Board-only hold; seats are not configured yet)`, or `build readiness: not checked (jq and git are required)`
+
+When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, route, `mattpocock-skills`, and live
+judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
+
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+`conveyor.sh setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`.
 
 In Claude Code, run [`/pulse`](units.md#in-claude-code) to see the board.
