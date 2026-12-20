@@ -129,6 +129,31 @@ export function setViewportWidth(w, width) {
   Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: width });
 }
 
+export function installFakeTimers(w) {
+  let nextId = 1;
+  const timers = [];
+  w.setTimeout = (fn, ms) => {
+    const rec = { id: nextId++, fn, ms, cleared: false, ran: false };
+    timers.push(rec);
+    return rec.id;
+  };
+  w.clearTimeout = (id) => {
+    const rec = timers.find((t) => t.id === id);
+    if (rec) rec.cleared = true;
+  };
+  return {
+    timers,
+    flush(delayMs) {
+      for (const rec of timers) {
+        if (!rec.cleared && !rec.ran && (delayMs === undefined || rec.ms <= delayMs)) {
+          rec.ran = true;
+          rec.fn();
+        }
+      }
+    },
+  };
+}
+
 export async function bootTerminalPage({
   url = 'https://localhost:8443/terminal',
   width,

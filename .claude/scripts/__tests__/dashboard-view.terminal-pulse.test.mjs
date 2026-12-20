@@ -2,7 +2,7 @@
 // jsdom tests for the collapsible, resizable /pulse dock on /terminal (#3718).
 import assert from 'node:assert/strict';
 import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, jsonResp, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -489,7 +489,12 @@ test('Split uses pulse-overlay when remaining width < 1100px and docks at >= 110
 // or let closing a modal clear inert from #panes while the sheet remained open.
 test('phone viewport renders Pulse sheet with terminal inert while WS writes and acks stay live', async () => {
   const sessions = [{ id: 's-p', kind: 'shell-local', repo: 'api', label: 'Phone shell' }];
-  const page = await bootPulsePage({ width: 390, sessions });
+  let fakeTimers;
+  const page = await bootPulsePage({
+    width: 390,
+    sessions,
+    setup: (w) => { fakeTimers = installFakeTimers(w); },
+  });
   try {
     const { w, doc, sockets, adapters } = page;
     const shell = doc.getElementById('term-shell');
@@ -509,11 +514,12 @@ test('phone viewport renders Pulse sheet with terminal inert while WS writes and
     assert.equal(resizer.hidden, true);
     assert.equal(panes.hasAttribute('inert'), true);
 
-    // WebSocket output still renders and sends backpressure acks while sheet is open.
+    // WebSocket output still renders and sends batched backpressure acks while sheet is open.
     const sentBefore = sockets[0].sent.length;
     const bytes = new TextEncoder().encode('still live');
     sockets[0].receive(bytes.buffer);
     assert.deepEqual(adapters[0].writes, ['still live']);
+    fakeTimers.flush(100);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), { type: 'ack', bytes: bytes.byteLength });
 
     // Opening and closing a modal while sheet is open keeps #panes inert.

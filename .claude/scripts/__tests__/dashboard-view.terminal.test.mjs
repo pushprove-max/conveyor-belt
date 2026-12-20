@@ -4,12 +4,12 @@
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
 import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
-function bootPage(url, fetchHandler, termAdapter) {
-  return bootTerminalPage({ url, fetchHandler, termAdapter });
+function bootPage(url, fetchHandler, termAdapter, setup) {
+  return bootTerminalPage({ url, fetchHandler, termAdapter, setup });
 }
 
 function findButton(doc, text) {
@@ -20,6 +20,7 @@ function findButton(doc, text) {
 // Start terminal sent unsupported keys or failed to open the tab, or the WS stream did not render/ack.
 test('unlock loads sessions, Start terminal opens tab, and WS stream renders at end of ws open', async () => {
   let unlocked = false;
+  let fakeTimers;
   const sessions = [{ id: 's-existing', kind: 'shell-local', repo: 'web', label: 'web shell' }];
   const targets = [
     { kind: 'shell-local', repo: 'api', label: 'api (local checkout + buildbox)' },
@@ -47,6 +48,8 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
       return jsonResp({ ticket: 'tok-123', sessionId: 's-new', expiresIn: 15 });
     }
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  }, undefined, (w) => {
+    fakeTimers = installFakeTimers(w);
   });
   try {
     const { doc, calls, sockets, adapters } = page;
@@ -99,6 +102,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     const payload = new TextEncoder().encode('hello ghostty');
     sockets[0].receive(payload.buffer);
     assert.deepEqual(adapters[0].writes, ['hello ghostty']);
+    fakeTimers.flush(100);
     assert.deepEqual(JSON.parse(sockets[0].sent[1]), { type: 'ack', bytes: payload.byteLength });
 
     // User input refreshes idle TTL (userInput JSON); terminal replies travel as raw binary frames.

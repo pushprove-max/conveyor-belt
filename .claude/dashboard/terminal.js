@@ -305,6 +305,7 @@
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
       ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
       exitOutputLoaded: false, hasOutput: false, exitStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+      pendingAckBytes: 0, ackTimer: null,
     };
     state.tabs.set(session.id, entry);
     updatePaneHead(entry);
@@ -456,6 +457,7 @@
       if (entry.ws !== ws) return;
       entry.ws = null;
       clearReconnectTimer(entry);
+      window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
       if (ev && (ev.code === 1008 || (ev.code === 1000 && ev.reason === 'attachment evicted'))) {
         entry.reconnectAttempts = 0;
@@ -529,7 +531,9 @@
   }
 
   function closeEntryWs(entry) {
-    if (!entry || !entry.ws) return false;
+    if (!entry) return false;
+    window.DASH_TERM_WS.clearPendingAck(entry);
+    if (!entry.ws) return false;
     const ws = entry.ws;
     entry.ws = null;
     try { ws.close(); } catch { /* closing */ }

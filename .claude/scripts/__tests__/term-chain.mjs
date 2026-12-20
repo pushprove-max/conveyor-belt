@@ -363,7 +363,7 @@ async function run() {
       adapter.emitInput('echo "CHAIN_"$(echo "OK_42")\r');
       await adapter.waitForOutput('CHAIN_OK_42');
       assert.ok(ws.sent.some((m) => typeof m === 'string' && JSON.parse(m).type === 'userInput'));
-      assert.ok(ws.sent.some((m) => typeof m === 'string' && JSON.parse(m).type === 'ack'));
+      await waitForCondition(() => ws.sent.some((m) => typeof m === 'string' && JSON.parse(m).type === 'ack'), 'batched ack');
       return;
     }
 
