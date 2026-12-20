@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "conveyor/schema/pack.schema.json",
   "title": "Conveyor project pack (.conveyor/project.json)",
-  "description": "What Conveyor knows of one project. conveyor/lib/pack.sh checks a pack against this file with jq, so it may use only the keywords pack.sh lists; a field with a default may be left out.",
+  "description": "What Conveyor knows of one project. conveyor/jq/packcheck.jq (run through conveyor/pylib/pack.py and conveyor/lib/pack.sh) checks a pack against this file with jq, so it may use only the keywords conveyor/jq/packcheck.jq lists; a field with a default may be left out.",
   "type": "object",
   "required": ["owner", "labels", "productPaths", "test", "linkFromMain", "push", "remote", "defaultBranch", "models"],
   "additionalProperties": false,

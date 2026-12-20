@@ -442,8 +442,9 @@ def control_setup():
     """The control host HM with its stubs (written by this test, as the real conveyor.sh, gh and ssh would act on a
     real host and GitHub), and the host file naming it, after fresh()."""
     if not os.path.isdir(os.path.join(HM, 'conveyor', 'lib')):
-        for d in ('lib', 'schema'):
-            shutil.copytree(os.path.join(ROOT, 'conveyor', d), os.path.join(HM, 'conveyor', d))
+        for d in ('lib', 'schema', 'jq', 'pylib'):
+            shutil.copytree(os.path.join(ROOT, 'conveyor', d), os.path.join(HM, 'conveyor', d),
+                            ignore=shutil.ignore_patterns('tests', '__pycache__'))
         pack(HM, 'Quinn')
     # stub: the host's conveyor.sh, gh and ssh record their arguments instead of acting on a real host or GitHub.
     write(os.path.join(HM, 'conveyor', 'conveyor.sh'), CONVEYOR_STUB.replace('"F/', f'"{F}/'), 0o755)

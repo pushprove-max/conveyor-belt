@@ -557,7 +557,7 @@ SCHEMA = {"type": "object", "required": ["a"], "additionalProperties": False, "p
 
 class Pack(unittest.TestCase):
     def test_packcheck(self):
-        # Each mismatch of the pack against the schema, as lib/pack.sh's CHECK words it: a pack read with one is
+        # Each mismatch of the pack against the schema, as jq/packcheck.jq words it: a pack read with one is
         # refused, so a wrong word or a missed check changes what a project may run.
         v = {"a": 0.5, "s": "y", "l": ["p", "z"], "m": {"k": 1}, "x": 1, "judge": {}, "plugin": {"commit": "c", "follow": "main"},
              "lint": {"commands": [{"run": "a", "size": 1}, {}]}, "pick": {"builder": {"opus": {"min": "high", "max": "low"}}}}
@@ -592,8 +592,8 @@ class Pack(unittest.TestCase):
                 self.assertIn(said, str(e.exception))
 
     def test_packcheck_reviews(self):
-        # A maximum, and review.minReviews over review.maxReviews (each its default when left out), as lib/pack.sh's
-        # CHECK words them. Bugs: the schema's maximum is refused as a keyword pack.sh does not check, so no snapshot
+        # A maximum, and review.minReviews over review.maxReviews (each its default when left out), as jq/packcheck.jq
+        # words them. Bugs: the schema's maximum is refused as a keyword pack.sh does not check, so no snapshot
         # reads the pack; or a pack with a review limit over 50, or a least over a most, is read as passing.
         n = {"type": "integer", "minimum": 1, "maximum": 50}
         s = {"type": "object", "properties": {"review": {"type": "object", "properties": {

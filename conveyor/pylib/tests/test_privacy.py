@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Unit and CLI parity tests for conveyor/pylib/privacy.py."""
+from __future__ import annotations
+
+import importlib
+import io
+import os
+import pty
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+privacy = importlib.import_module("pylib.privacy")
+CHECK_SH = os.path.join(CONVEYOR, "privacy", "check.sh")
+
+# Built dynamically so this test file contains no literal emails, home paths, or tokens.
+AT = "@"
+H = "/home"
+U = "/Users"
+
+
+class PrivacyTests(unittest.TestCase):
+    def _run_main(self, argv, stdin_bytes=b""):
+        orig_in, orig_out, orig_err = sys.stdin, sys.stdout, sys.stderr
+        out_buf, err_buf = io.BytesIO(), io.BytesIO()
+        in_w = io.TextIOWrapper(io.BytesIO(stdin_bytes), encoding="utf-8")
+        out_w = io.TextIOWrapper(out_buf, encoding="utf-8", write_through=True)
+        err_w = io.TextIOWrapper(err_buf, encoding="utf-8", write_through=True)
+        sys.stdin, sys.stdout, sys.stderr = in_w, out_w, err_w
+        try:
+            rc = privacy.main(list(argv))
+            out_w.flush()
+            err_w.flush()
+        finally:
+            sys.stdin, sys.stdout, sys.stderr = orig_in, orig_out, orig_err
+        return rc, out_buf.getvalue(), err_buf.getvalue()
+
+    def test_builtin_patterns_exceptions_and_terms(self):
+        # Bug it catches: regex/exception drift or leaking matched secrets/terms in output.
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "f.txt")
+            terms = os.path.join(d, "terms")
+            tok = "ghp_" + "a" * 36
+            lines = [
+                "clean",
+                f"someone{AT}gmail.com",
+                f"x{AT}users.noreply.github.com",
+                f"t{AT}example.com",
+                f"x{AT}ci.example.org, y{AT}EXAMPLE.NET.",
+                f"t{AT}example.com and x{AT}example.com.mail.io",
+                f"x{AT}notexample.com",
+                f"git{AT}github.com: Permission denied",
+                f"someone{AT}github.com",
+                f"support{AT}github.com: the bot",
+                f"user{AT}1000.service by someone{AT}gmail.com",
+                f"{H}/alice/x",
+                f"{H}/dev/x and {U}/dev.",
+                f"{H}/.claude",
+                f"PATH={H}/dev:{H}/alice/bin",
+                f"$C{H}/hf tmp{H}/x",
+                "task-django__django-15347",
+                tok,
+                "Zed said",
+                "zed",
+                "Zedd",
+                "Ann",
+            ]
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("case:Zed\n# a note\n\nann\nnowhere\n")
+
+            rc, out, err = self._run_main(["--terms", terms, f])
+            self.assertEqual(rc, 1)
+            self.assertEqual(err, b"")
+            want = "\n".join([
+                f"{f}:2: email",
+                f"{f}:6: email",
+                f"{f}:7: email",
+                f"{f}:9: email",
+                f"{f}:11: email",
+                f"{f}:12: home path",
+                f"{f}:15: home path",
+                f"{f}:18: token",
+                f"{f}:19: private term (terms file line 1)",
+                f"{f}:22: private term (terms file line 4)",
+            ]) + "\n"
+            self.assertEqual(out.decode("utf-8"), want)
+            self.assertNotIn("Zed", out.decode("utf-8"))
+            self.assertNotIn(tok, out.decode("utf-8"))
+
+    def test_binary_nul_home_and_media_exemption(self):
+        # Bug it catches: non-binary-safe grep dropping hits after NUL, or media exemption applying to stdin.
+        with tempfile.TemporaryDirectory() as d:
+            bf = os.path.join(d, "f.bin")
+            with open(bf, "wb") as fh:
+                fh.write(f"x\n{H}/dev\0y\n{H}/alice\0z\n".encode("ascii"))
+            rc, out, err = self._run_main([bf])
+            self.assertEqual(rc, 1)
+            self.assertEqual(out.decode("utf-8"), f"{bf}:3: home path\n")
+            self.assertEqual(err, b"")
+
+            terms = os.path.join(d, "terms")
+            gif = os.path.join(d, "a.GIF")
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("case:Zed\n")
+            with open(gif, "wb") as fh:
+                fh.write(f"GIF89a\0xQ{AT}fs.gt\n{H}/alice/x\nZed\n".encode("ascii"))
+
+            rc, out, _ = self._run_main(["--terms", terms, gif])
+            self.assertEqual(rc, 1)
+            self.assertEqual(out.decode("utf-8"), f"{gif}:2: home path\n")
+
+            with open(gif, "rb") as fh:
+                raw_gif = fh.read()
+            rc, out, _ = self._run_main(["--terms", terms, "-"], stdin_bytes=raw_gif)
+            self.assertEqual(rc, 1)
+            self.assertIn("-:3: private term (terms file line 1)", out.decode("utf-8"))
+
+    def test_mask_mode(self):
+        # Bug it catches: --mask failing on regex metachars, case sensitivity, nested fields, or empty case: terms.
+        with tempfile.TemporaryDirectory() as d:
+            terms = os.path.join(d, "terms")
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("# hosts\n\nbuildbox\nv1.2+\ncase:Zed\ncase:\n")
+            payload = (
+                b'{"title":"buildbox","nested":{"a":"BuildBox v1.2+ Zed zed buildboxes v1x2+"},'
+                b'"keep":"buildbox"}\n'
+            )
+            rc, out, err = self._run_main(["--terms", terms, "--mask", "nested"], stdin_bytes=payload)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(
+                out.decode("utf-8"),
+                '{"title":"buildbox","nested":{"a":"[private] [private] [private] zed buildboxes v1x2+"},"keep":"buildbox"}\n',
+            )
+
+            rc, _, _ = self._run_main(["--terms", terms, "--mask", "nested"], stdin_bytes=b"{bad")
+            self.assertEqual(rc, 2)
+
+    def test_errors_socket_and_clean_stdin(self):
+        # Bug it catches: unreadable/dir/socket terms file passing clean.
+        with tempfile.TemporaryDirectory() as d:
+            ok = os.path.join(d, "ok")
+            with open(ok, "w", encoding="utf-8") as fh:
+                fh.write("clean\n")
+            sock = os.path.join(d, "sock")
+            s = socket.socket(socket.AF_UNIX)
+            try:
+                s.bind(sock)
+                for args in (
+                    ("--terms", os.path.join(d, "missing"), ok),
+                    ("--terms", d, ok),
+                    ("--terms", sock, ok),
+                    (d,),
+                    ("--mask", "a"),
+                    ("--terms", ok, "--mask"),
+                ):
+                    with self.subTest(args=args):
+                        rc, out, err = self._run_main(args)
+                        self.assertEqual(rc, 2, (args, out, err))
+            finally:
+                s.close()
+
+            rc, out, _ = self._run_main([], stdin_bytes=b"clean\n")
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, b"")
+
+    def test_check_sh_cli_and_tty_smoke(self):
+        # Bug it catches: check.sh PYMOD loader failing to run pylib.privacy, or bare TTY call hanging.
+        p = subprocess.run(
+            ["bash", CHECK_SH],
+            input=f"someone{AT}gmail.com\n".encode("ascii"),
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(p.stdout, b"-:1: email\n")
+        self.assertEqual(p.stderr, b"")
+
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(
+            ["bash", CHECK_SH],
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            close_fds=True,
+            start_new_session=True,
+        )
+        os.close(slave)
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            os.close(master)
+            proc.communicate(timeout=5)
+            self.fail("TTY check.sh hung instead of exiting 2")
+        os.close(master)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(out, b"")
+        self.assertIn(b"usage: check.sh", err)
+
+    def test_error_paths_exit_2_not_1(self):
+        # Bug it catches: temp-dir, unexpected Python, or PYMOD-loader failures exiting 1 with empty stdout, which
+        # callers such as gh_write() treat as a clean scan and post unscanned text.
+        with tempfile.TemporaryDirectory() as d:
+            ok = os.path.join(d, "ok")
+            terms = os.path.join(d, "terms")
+            with open(ok, "w", encoding="utf-8") as fh:
+                fh.write("clean\n")
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("secret\n")
+
+            with mock.patch.object(
+                privacy.tempfile, "TemporaryDirectory",
+                side_effect=FileNotFoundError("No usable temporary directory found"),
+            ):
+                for args, payload in (([ok], b""), (["--terms", terms, "--mask", "k"], b'{"k":"secret"}\n')):
+                    with self.subTest(args=args):
+                        rc, out, err = self._run_main(args, stdin_bytes=payload)
+                        self.assertEqual(rc, 2)
+                        self.assertEqual(out, b"")
+                        self.assertIn(b"No usable temporary directory found", err)
+
+            with mock.patch.object(privacy, "scan_file", side_effect=RuntimeError("boom secret")):
+                rc, out, err = self._run_main([ok])
+                self.assertEqual(rc, 2)
+                self.assertEqual(out, b"")
+                self.assertEqual(err, b"privacy: unexpected error (RuntimeError)\n")
+
+            fake_priv = os.path.join(d, "privacy")
+            fake_lib = os.path.join(d, "lib")
+            os.makedirs(fake_priv)
+            os.makedirs(fake_lib)
+            fake_check = os.path.join(fake_priv, "check.sh")
+            shutil.copy2(CHECK_SH, fake_check)
+            with open(os.path.join(fake_lib, "records.sh"), "w", encoding="utf-8") as fh:
+                fh.write("# no PYMOD here\n")
+            p = subprocess.run(["bash", fake_check, ok], capture_output=True, check=False)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertEqual(p.stdout, b"")
+            self.assertIn(b"no PYMOD", p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
