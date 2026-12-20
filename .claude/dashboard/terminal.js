@@ -95,6 +95,7 @@
 
   function setEntryError(entry, msg) {
     entry.status = 'error';
+    entry.programStatus = null;
     entry.errorMessage = msg;
   }
 
@@ -292,7 +293,7 @@
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
       ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null,
-      exitOutputLoaded: false, hasOutput: false, exitStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+      exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
       pendingAckBytes: 0, ackTimer: null,
     };
     state.tabs.set(session.id, entry);
@@ -327,6 +328,7 @@
       window.DASH_TERM_WS.sendWsBinary(entry, new window.TextEncoder().encode(data))
     ));
     entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
+    termChrome.bindProgramStatus(entry, adapter);
     termChrome.syncAdapterTheme(entry);
   }
 
@@ -442,6 +444,7 @@
       if (entry.ws !== ws) return;
       entry.ws = null;
       entry.progress = null;
+      entry.programStatus = null;
       window.DASH_TERM_WS.clearReconnectTimer(entry);
       window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
@@ -521,6 +524,7 @@
     cancelPendingConnect(entry);
     entry.reconnectAttempts = 0;
     entry.status = 'disconnected';
+    entry.programStatus = null;
     entry.errorMessage = '';
     window.DASH_TERM_WS.closeEntryWs(entry);
     if (termUi && (state.activeId === entry.id || termUi.historySessionId() === entry.id)) {

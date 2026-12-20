@@ -4849,3 +4849,132 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
     page.close();
   }
 });
+
+// Bug it catches (#3848): OSC 7501 program status was not rendered safely via textContent on .gtab and .sitem,
+// leaked HTML into badges/labels, replaced Connected on the status bar, stayed visible after disconnect/exit,
+// or left a stale entry.programStatus that reappeared on reconnect after ws close, Disconnect, or ws error.
+test('program status badges render via textContent on tabs and rail while connected and clear on disconnect, error, and exit', async () => {
+  const sessions = [{ id: 's-ps', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let ticketSeq = 0;
+  const page = await bootPage('https://localhost:8443/terminal?session=s-ps', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      ticketSeq += 1;
+      return jsonResp({ ticket: `tok-ps-${ticketSeq}` });
+    }
+    if (url.startsWith('/api/terms/s-ps/history') && method === 'GET') {
+      return jsonResp({ lines: ['done'] });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { doc, sockets, adapters } = page;
+    const assertNoProgramStatus = () => {
+      const t = doc.querySelector('#tab-list .gtab[data-session-id="s-ps"]');
+      const i = doc.querySelector('#srail-list .sitem[data-session-id="s-ps"]');
+      assert.equal(t.querySelector('.pstatus-badge'), null);
+      assert.equal(i.querySelector('.pstatus-badge'), null);
+      assert.equal(t.querySelector('.gtab-pstatus'), null);
+      assert.equal(i.querySelector('.sitem-pstatus'), null);
+      return { t, i };
+    };
+    const ws = sockets[0];
+    const adapter = adapters[0];
+    ws.open();
+    await settle();
+
+    // Emitting working status with HTML-like label renders literal text with no injected elements.
+    const xssLabel = '<img src=x onerror=1> running task';
+    adapter.emitProgramStatus({ state: 'working', progress: 42, label: xssLabel });
+    const tab = doc.querySelector('#tab-list .gtab[data-session-id="s-ps"]');
+    const item = doc.querySelector('#srail-list .sitem[data-session-id="s-ps"]');
+    assert.ok(tab.querySelector('.dot').classList.contains('dot-info'));
+    assert.ok(item.querySelector('.dot').classList.contains('dot-info'));
+    assert.equal(tab.querySelector('.pstatus-badge').textContent, 'working 42%');
+    assert.equal(item.querySelector('.pstatus-badge').textContent, 'working 42%');
+    assert.equal(tab.querySelector('.gtab-pstatus').textContent, xssLabel);
+    assert.equal(item.querySelector('.sitem-pstatus').textContent, xssLabel);
+    assert.equal(tab.querySelector('img'), null);
+    assert.equal(item.querySelector('img'), null);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+
+    // Blocked state switches dot and badge to warning style with kind label.
+    adapter.emitProgramStatus({ state: 'blocked', kind: 'permission' });
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-ps"] .dot').classList.contains('dot-warn'));
+    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'blocked (permission)');
+    assert.equal(doc.querySelector('#srail-list .pstatus-badge').textContent, 'blocked (permission)');
+    assert.equal(doc.querySelector('#tab-list .gtab-pstatus'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem-pstatus'), null);
+
+    // WebSocket close clears entry.programStatus (checked after reconnect before any new status arrives).
+    ws.close(1000, 'attachment evicted');
+    await settle();
+    assertNoProgramStatus();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    adapter.emitProgramStatus({ state: 'working', label: 'stale' });
+    assertNoProgramStatus();
+
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    const ws2 = sockets[1];
+    ws2.open();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    const afterClose = assertNoProgramStatus();
+    assert.ok(afterClose.t.querySelector('.dot').classList.contains('dot-ok'));
+    assert.ok(afterClose.i.querySelector('.dot').classList.contains('dot-ok'));
+
+    // Disconnect via End modal clears entry.programStatus (closeEntryWs suppresses the ws close handler).
+    adapter.emitProgramStatus({ state: 'working', progress: 60, label: 'before disconnect' });
+    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working 60%');
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-disconnect').click();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    assertNoProgramStatus();
+
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    const ws3 = sockets[2];
+    ws3.open();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    const afterDisc = assertNoProgramStatus();
+    assert.ok(afterDisc.t.querySelector('.dot').classList.contains('dot-ok'));
+    assert.ok(afterDisc.i.querySelector('.dot').classList.contains('dot-ok'));
+
+    // WebSocket error (setEntryError) clears entry.programStatus (Retry calls closeEntryWs, suppressing close handler).
+    adapter.emitProgramStatus({ state: 'working', progress: 70, label: 'before error' });
+    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working 70%');
+    ws3.dispatchEvent(new Event('error'));
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    assertNoProgramStatus();
+
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    const ws4 = sockets[3];
+    ws4.open();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    const afterErr = assertNoProgramStatus();
+    assert.ok(afterErr.t.querySelector('.dot').classList.contains('dot-ok'));
+    assert.ok(afterErr.i.querySelector('.dot').classList.contains('dot-ok'));
+
+    // Session exit clears program status display and keeps exited authoritative.
+    adapter.emitProgramStatus({ state: 'working', label: 'building' });
+    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working');
+    ws4.receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    await settle();
+    assertNoProgramStatus();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (0)');
+  } finally {
+    page.close();
+  }
+});

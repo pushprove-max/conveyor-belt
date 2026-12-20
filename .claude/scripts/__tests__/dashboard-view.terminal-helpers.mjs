@@ -40,6 +40,7 @@ export function makeFakeTermAdapter(adapters) {
       const inputCbs = new Set();
       const replyCbs = new Set();
       const progressCbs = new Set();
+      const programStatusCbs = new Set();
       const textarea = { kind: 'term-textarea', focus() {} };
       const rec = {
         textarea,
@@ -67,6 +68,7 @@ export function makeFakeTermAdapter(adapters) {
         emitInput: (data) => { for (const cb of inputCbs) cb(data); },
         emitReply: (data) => { for (const cb of replyCbs) cb(data); },
         emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
+        emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
       };
       const adapter = {
         async mount(el, opts) {
@@ -106,6 +108,7 @@ export function makeFakeTermAdapter(adapters) {
         onUserInput(cb) { inputCbs.add(cb); return () => inputCbs.delete(cb); },
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
         onProgressChange(cb) { progressCbs.add(cb); return () => progressCbs.delete(cb); },
+        onProgramStatusChange(cb) { programStatusCbs.add(cb); return () => programStatusCbs.delete(cb); },
         resize(cols, rows) { rec.dims = { cols, rows }; return { cols, rows }; },
         fit() { rec.fitCalls += 1; rec.fontCalls.push('fit'); return { cols: 120, rows: 36 }; },
         paste(text) {

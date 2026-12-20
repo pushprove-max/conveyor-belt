@@ -10,6 +10,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
+const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
 
 function loadUi() {
   const window = {};
@@ -29,6 +30,12 @@ function loadModals() {
   new Function('window', SRC)(window);
   new Function('window', MODALS_SRC)(window);
   return window.DASH_TERM_MODALS;
+}
+
+function loadWs() {
+  const window = {};
+  new Function('window', WS_SRC)(window);
+  return window.DASH_TERM_WS;
 }
 
 // Bug it catches (#3709): Send key mapped a chord to wrong control bytes or accepted prototype properties.
@@ -538,4 +545,30 @@ test('buildNewPayload sends mode yolo only for YOLO-capable agent sessions', () 
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-local', 'yolo'), { kind: 'shell-local', repo: 'api' });
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-host', 'yolo'), { kind: 'shell-host', repo: 'api' });
   assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'shell-local', 'yolo'), { kind: 'lane-fast', repo: 'api', cli: 'shell-local' });
+});
+
+// Bug it catches (#3848): openExitedSession left stale entry.programStatus in memory when a session exited.
+test('openExitedSession clears entry.programStatus and closes any active socket', async () => {
+  const wsMod = loadWs();
+  let closed = false;
+  let rendered = false;
+  const entry = {
+    id: 's-exit',
+    status: 'connected',
+    programStatus: { state: 'working', progress: 42, label: 'running' },
+    ws: { close() { closed = true; } },
+    adapter: null,
+  };
+  const ctx = {
+    els: { bannerDisc: { hidden: true } },
+    actions: {
+      renderChrome() { rendered = true; },
+      fitAndResize() {},
+    },
+  };
+  await wsMod.openExitedSession(ctx, entry);
+  assert.equal(closed, true);
+  assert.equal(rendered, true);
+  assert.equal(entry.status, 'exited');
+  assert.equal(entry.programStatus, null);
 });

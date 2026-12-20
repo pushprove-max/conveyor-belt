@@ -121,6 +121,7 @@
       ImageAddon: resolveAddon(deps, win, 'ImageAddon'),
       LigaturesAddon: resolveAddon(deps, win, 'LigaturesAddon'),
       ProgressAddon: resolveAddon(deps, win, 'ProgressAddon'),
+      ProgramStatusAddon: resolveAddon(deps, win, 'ProgramStatusAddon'),
     };
   }
 
@@ -500,7 +501,7 @@
     if (obj && typeof obj.dispose === 'function') obj.dispose();
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon, progressAddon) {
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon, progressAddon, programStatusAddon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
@@ -513,6 +514,7 @@
     if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
     disposeOne(searchAddon);
     disposeOne(ligaturesAddon);
+    disposeOne(programStatusAddon);
     disposeOne(unicode11Addon);
     disposeOne(progressAddon);
     disposeOne(webLinksAddon);
@@ -526,6 +528,7 @@
     state.imageAddon = null;
     state.ligaturesAddon = null;
     state.progressAddon = null;
+    state.programStatusAddon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
@@ -599,12 +602,39 @@
     return progressAddon;
   }
 
+  function mountProgramStatusAddon(state, term, ProgramStatusAddon) {
+    if (!ProgramStatusAddon) return null;
+    const statusApi = state.win && state.win.CT_TERM_STATUS;
+    if (!statusApi || typeof statusApi.normalizeProgramStatus !== 'function') {
+      throw new Error('ct-term-status.js failed to load');
+    }
+    const addon = new ProgramStatusAddon();
+    let sub = null;
+    try {
+      if (typeof addon.onChange === 'function') {
+        sub = addon.onChange((records) => {
+          if (!state.disposed) {
+            notifySet(state.programStatusListeners, statusApi.normalizeProgramStatus(records, clampInt));
+          }
+        });
+      }
+      loadAddon(term, addon);
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+      return addon;
+    } catch (err) {
+      disposeOne(sub);
+      disposeOne(addon);
+      throw err;
+    }
+  }
+
   function loadAddons(state, term, runtime, addons, useLigatures) {
     if (runtime.Unicode11Addon) {
       addons.unicode11Addon = new runtime.Unicode11Addon();
       loadAddon(term, addons.unicode11Addon);
       term.unicode.activeVersion = '11';
     }
+    addons.programStatusAddon = mountProgramStatusAddon(state, term, runtime.ProgramStatusAddon);
     if (runtime.WebLinksAddon) {
       addons.webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
       loadAddon(term, addons.webLinksAddon);
@@ -635,7 +665,7 @@
     const termOpts = buildTermOptions(state, dims, opts, useLigatures);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
-    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null };
+    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null };
     try {
       term.open(el);
       wireTerminal(state, term);
@@ -648,7 +678,7 @@
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon);
+      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon, addons.programStatusAddon);
       throw err;
     }
   }
@@ -815,8 +845,9 @@
     state.replyListeners.clear();
     state.titleListeners.clear();
     state.progressListeners.clear();
+    state.programStatusListeners.clear();
     TERM_OSC52.resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
   function addListener(state, set, cb) {
@@ -833,7 +864,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
@@ -843,7 +874,7 @@
       touch: { timer: null, id: null, active: false, startX: 0, startY: 0, startCell: null },
       osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
-      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(),
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(),
     };
   }
 
@@ -862,6 +893,7 @@
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),
       onTitleChange: (cb) => addListener(state, state.titleListeners, cb),
       onProgressChange: (cb) => addListener(state, state.progressListeners, cb),
+      onProgramStatusChange: (cb) => addListener(state, state.programStatusListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),

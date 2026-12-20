@@ -129,6 +129,7 @@
   async function openExitedSession(ctx, entry) {
     closeEntryWs(entry);
     entry.status = 'exited';
+    entry.programStatus = null;
     const bannerWasHidden = ctx.els.bannerDisc.hidden;
     ctx.actions.renderChrome();
     if (bannerWasHidden === ctx.els.bannerDisc.hidden) {

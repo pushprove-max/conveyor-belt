@@ -66,6 +66,7 @@ class VendorXterm(unittest.TestCase):
             ('/vendor/xterm/addon-ligatures.js', 'addon-ligatures.js', 'text/javascript'),
             ('/vendor/xterm/addon-progress.js', 'addon-progress.js', 'text/javascript'),
             ('/vendor/xterm/addon-unicode11.js', 'addon-unicode11.js', 'text/javascript'),
+            ('/vendor/xterm/addon-program-status.js', 'addon-program-status.js', 'text/javascript'),
             ('/vendor/xterm/addon-webgl.js', 'addon-webgl.js', 'text/javascript'),
             ('/vendor/xterm/xterm.css', 'xterm.css', 'text/css'),
         )
@@ -121,7 +122,7 @@ class VendorXterm(unittest.TestCase):
         readme = dh.read(readme_path)
 
         sha512s = re.findall(r'sha512-[A-Za-z0-9+/]+={0,2}', readme)
-        self.assertEqual(len(sha512s), 9, 'README.md must record SHA-512 integrity for all 9 npm packages')
+        self.assertEqual(len(sha512s), 10, 'README.md must record SHA-512 integrity for all 10 npm packages')
 
         manifest = _parse_vendor_manifest(readme)
         required = {
@@ -132,6 +133,7 @@ class VendorXterm(unittest.TestCase):
             'addon-image.js',
             'addon-ligatures.js',
             'addon-ligatures.js.LICENSE.txt',
+            'addon-program-status.js',
             'addon-progress.js',
             'addon-search.js',
             'addon-web-links.js',

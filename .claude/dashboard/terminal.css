@@ -356,6 +356,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 
 .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 .dot-ok { background: var(--ok); }
+.dot-info { background: var(--info); }
 .dot-warn { background: var(--warn); }
 .dot-bad { background: var(--bad); }
 .dot-muted { background: var(--chrome-muted); }
@@ -465,6 +466,24 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .sitem-top .chip { margin-left: auto; flex-shrink: 0; }
 .sitem-dead { color: var(--chrome-muted); }
 .sitem-sub { font: 11px var(--mono); color: var(--chrome-muted); padding-left: 13px; }
+.sitem-pstatus {
+  font-size: 11px;
+  color: var(--chrome-muted);
+  padding-left: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gtab-pstatus {
+  max-width: 14ch;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--chrome-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pstatus-badge { flex-shrink: 0; }
 
 .term-progress {
   position: absolute;

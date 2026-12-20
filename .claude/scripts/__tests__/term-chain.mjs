@@ -292,9 +292,10 @@ async function bootRealTerminal(origin, width = 1280) {
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
-  // Load the real parts/ct-term.js adapter and fake only the xterm.js core constructors.
+  // Load the real parts/ct-term-*.js helpers and parts/ct-term.js adapter and fake only the xterm.js core constructors.
   w.eval(read('parts/ct-term-osc52.js'));
   w.eval(read('parts/ct-term-search.js'));
+  w.eval(read('parts/ct-term-status.js'));
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
   const fakeCore = makeXtermCoreFake(w.document, adapters);

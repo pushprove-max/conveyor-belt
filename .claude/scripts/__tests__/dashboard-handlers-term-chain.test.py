@@ -151,6 +151,7 @@ class TerminalChainTests(unittest.TestCase):
         os.makedirs(os.path.join(dh.OUT, 'parts'), exist_ok=True)
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-osc52.js'), os.path.join(dh.OUT, 'parts', 'ct-term-osc52.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-search.js'), os.path.join(dh.OUT, 'parts', 'ct-term-search.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-status.js'), os.path.join(dh.OUT, 'parts', 'ct-term-status.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 

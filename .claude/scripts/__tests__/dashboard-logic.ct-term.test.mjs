@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
+const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
@@ -19,6 +20,7 @@ const SEARCH_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-searc
 const IMAGE_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-image.js', import.meta.url), 'utf8');
 const LIGATURES_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-ligatures.js', import.meta.url), 'utf8');
 const PROGRESS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-progress.js', import.meta.url), 'utf8');
+const PROGRAM_STATUS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-program-status.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -60,6 +62,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   vm.runInNewContext(TERMINAL_UI_SRC, { window, document: doc, URL });
   vm.runInNewContext(TERM_OSC52_SRC, { window, document: doc, URL });
   vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
+  vm.runInNewContext(STATUS_SRC, { window });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
@@ -68,6 +71,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   const webLinks = [];
   const unicode11s = [];
   const searches = [];
+  const programStatuses = [];
 
   class FakeTerminal {
     constructor(opts) {
@@ -245,6 +249,23 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     dispose() { this.disposed = true; }
   }
 
+  class FakeProgramStatusAddon {
+    constructor() {
+      this.activated = false;
+      this.disposed = false;
+      this.subDisposed = false;
+      this.listeners = new Set();
+      programStatuses.push(this);
+    }
+    onChange(cb) {
+      this.listeners.add(cb);
+      return { dispose: () => { this.subDisposed = true; this.listeners.delete(cb); } };
+    }
+    emit(records) { for (const cb of this.listeners) cb(records); }
+    activate(t) { this.activated = Boolean(t); }
+    dispose() { this.disposed = true; this.listeners.clear(); }
+  }
+
   const makeAdapter = (extra = {}) => window.CT_TERM.createTermAdapter({
     win: window,
     doc,
@@ -253,6 +274,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     WebLinksAddon: FakeWebLinksAddon,
     Unicode11Addon: FakeUnicode11Addon,
     SearchAddon: FakeSearchAddon,
+    ProgramStatusAddon: FakeProgramStatusAddon,
     encode: (s) => new TextEncoder().encode(s),
     ...extra,
   });
@@ -270,7 +292,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   };
 
   return {
-    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s, searches,
+    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s, searches, programStatuses,
     focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
     setClipboard: (next) => { clipboardImpl = next; },
@@ -298,6 +320,7 @@ function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
     for (const s of scripts) window.eval(s);
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
     window.eval(SRC);
   } catch (err) {
     window.close();
@@ -979,7 +1002,7 @@ test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cle
 // onTermReply, break bracketed paste encoding and input routing, default cursorBlink off, or rewrite
 // explicit truecolor cell RGB values on setTheme() like the removed remapCell() helper.
 test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate async replies from input, and bracket pastes', async () => {
-  const env = makeRealXtermEnv();
+  const env = makeRealXtermEnv({ scripts: [PROGRAM_STATUS_JS] });
   const { window, rafs } = env;
   try {
     let mountedTerm = null;
@@ -993,9 +1016,11 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     const titles = [];
     const inputs = [];
     const replies = [];
+    const statuses = [];
     adapter.onTitleChange((t) => titles.push(t));
     adapter.onUserInput((d) => inputs.push(d));
     adapter.onTermReply((d) => replies.push(d));
+    adapter.onProgramStatusChange((s) => statuses.push(plain(s)));
     const dims = await adapter.mount(window.document.getElementById('host'), {
       cols: 80,
       rows: 24,
@@ -1022,14 +1047,33 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     assert.equal(emojiLine.getCell(0).getWidth(), 2, 'Unicode 11 emoji must occupy 2 cells');
     assert.equal(emojiLine.getCell(2).getChars(), 'Z', 'text after Unicode 11 emoji must start at column 2');
 
+    // Verify ProgramStatusAddon parses OSC 7501 reports and routes '?' replies to onTermReply, not onUserInput.
+    const psTitle = Buffer.from('Running build').toString('base64');
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]7501;state=working:progress=42:title=${psTitle}${ESC}\\`), resolve);
+    });
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]7501;state=clear${ESC}\\`), resolve);
+    });
+    assert.deepEqual(statuses, [
+      { state: 'working', progress: 42, label: 'Running build' },
+      null,
+    ]);
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]7501;?\x07`), resolve);
+    });
+    assert.equal(replies.length, 1, 'OSC 7501 query reply must route to onTermReply');
+    assert.equal(replies[0], `${ESC}]7501;?${ESC}\\`);
+    assert.deepEqual(inputs, [], 'OSC 7501 query reply must never leak into onUserInput');
+
     // DECRQM and OSC 11 queries run inside xterm's async setTimeout write buffer, so inWrite is false
     // when xterm emits the replies; they must still route to onTermReply and never onUserInput.
     await new Promise((resolve) => {
       adapter.write(enc.encode(`${ESC}[?2004$p${ESC}]11;?\x07`), resolve);
     });
-    assert.equal(replies.length, 2, 'DECRQM and OSC 11 replies must both route to onTermReply');
-    assert.match(replies[0], /^\u001b\[\?2004;[0-4]\$y$/);
-    assert.match(replies[1], /^\u001b\]11;rgb:[0-9a-f]+\/[0-9a-f]+\/[0-9a-f]+\u001b\\$/i);
+    assert.equal(replies.length, 3, 'DECRQM and OSC 11 replies must both route to onTermReply');
+    assert.match(replies[1], /^\u001b\[\?2004;[0-4]\$y$/);
+    assert.match(replies[2], /^\u001b\]11;rgb:[0-9a-f]+\/[0-9a-f]+\/[0-9a-f]+\u001b\\$/i);
     assert.deepEqual(inputs, [], 'async terminal replies must never leak into onUserInput');
 
     // Enable bracketed paste mode and verify paste wraps text, normalizes LF to CR, and stays on onUserInput.
@@ -1042,7 +1086,7 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
       `${ESC}[200~line1\rline2${ESC}[201~`,
       `${ESC}[200~${ESC}[?1;2c${ESC}[201~`,
     ]);
-    assert.equal(replies.length, 2, 'pasted text (including reply-like sequences) must never route to onTermReply');
+    assert.equal(replies.length, 3, 'pasted text (including reply-like sequences) must never route to onTermReply');
 
     // Explicit 24-bit RGB cells matching the initial theme's fg/bg must not be rewritten on setTheme().
     await new Promise((resolve) => {
@@ -1329,8 +1373,9 @@ test('WebglAddon constructor and loadAddon throws fall back cleanly to DOM witho
     assert.equal(env.fits[0].activated, true);
     assert.equal(env.webLinks[0].activated, true);
     assert.equal(env.unicode11s[0].activated, true);
+    assert.equal(env.programStatuses[0].activated, true);
     assert.equal(env.searches[0].activated, true);
-    assert.equal(env.terms[0].addons.length, 4);
+    assert.equal(env.terms[0].addons.length, 5);
     adapter1.dispose();
     assert.equal(ctorCalls, 1);
 
@@ -1540,6 +1585,7 @@ test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex
     window.eval(SEARCH_JS);
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
     window.eval(SRC);
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
     await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
@@ -1676,6 +1722,7 @@ test('real vendored addon-image.js mounts through CT_TERM with size reports disa
     window.eval(IMAGE_JS);
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
     window.eval(SRC);
     let mountedTerm = null;
     let imageInstance = null;
@@ -1854,6 +1901,71 @@ test('ligatures addon constructor and activation errors fall back cleanly withou
   }
 });
 
+// Bug it catches (#3848): CT_TERM fails to load ProgramStatusAddon, forwards unvalidated OSC 7501 states/kinds,
+// leaves bidi/invisible chars or >40-char labels untruncated, crashes when absent, or leaks addon/subscription on error/dispose.
+test('ProgramStatusAddon loads once, normalizes OSC 7501 records, unsubscribes, skips when absent, and disposes cleanly', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const seen = [];
+    const unsub = adapter.onProgramStatusChange((s) => seen.push(plain(s)));
+    await adapter.mount(env.host);
+    assert.equal(env.programStatuses.length, 1);
+    const addon = env.programStatuses[0];
+    assert.equal(addon.activated, true);
+    assert.equal(addon.disposed, false);
+
+    // Picks newest valid record, ignores unknown trailing state, clamps progress, strips bidi/invisible chars, truncates to 40 code points.
+    const longEmojiLabel = 'A'.repeat(39) + '\u{1F973}overflow';
+    addon.emit([
+      { state: 'blocked', kind: 'permission', progress: 150, title: `\u202e\u200b  ${longEmojiLabel}` },
+      { state: 'running', title: 'ignored unknown state' },
+    ]);
+    // Falls back to message when sanitized title is empty; drops invalid kind and drops progress on non-active state.
+    addon.emit([{ state: 'done', kind: 'permission', progress: 50, title: '\u200b\u202e\ufeff', message: 'Tests\tpassed' }]);
+    // Empty list clears status to null.
+    addon.emit([]);
+    // Unknown-only list also normalizes to null.
+    addon.emit([{ state: 'bogus' }]);
+    assert.deepEqual(seen, [
+      { state: 'blocked', kind: 'permission', progress: 100, label: 'A'.repeat(39) + '\u{1F973}' },
+      { state: 'done', label: 'Tests passed' },
+      null,
+      null,
+    ]);
+
+    // Unsubscribe stops further updates.
+    unsub();
+    addon.emit([{ state: 'error', app: 'agent' }]);
+    assert.equal(seen.length, 4);
+
+    adapter.dispose();
+    assert.equal(addon.subDisposed, true);
+    assert.equal(addon.disposed, true);
+    adapter.dispose();
+    assert.equal(env.programStatuses.length, 1);
+
+    // Absent addon global (for example unit stubs and term-chain.mjs) skips cleanly.
+    const noAddon = env.makeAdapter({ ProgramStatusAddon: null });
+    await noAddon.mount(env.host);
+    assert.equal(env.programStatuses.length, 1);
+    noAddon.dispose();
+
+    // Error during a later addon load still disposes the already-subscribed ProgramStatusAddon.
+    class FailingFitAddon {
+      activate() { throw new Error('fit failed'); }
+      dispose() {}
+    }
+    const failing = env.makeAdapter({ FitAddon: FailingFitAddon });
+    await assert.rejects(() => failing.mount(env.host), /fit failed/);
+    assert.equal(env.programStatuses.length, 2);
+    assert.equal(env.programStatuses[1].subDisposed, true);
+    assert.equal(env.programStatuses[1].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
 // Bug it catches (#3845): vendored addon-ligatures.js fails to load or activate against vendored xterm.js 6.0.0,
 // omits fontFeatureSettings, or leaks its character joiner on dispose.
 test('real vendored xterm.js loads, activates, and disposes vendored addon-ligatures.js when opted in', async () => {
@@ -1874,6 +1986,7 @@ test('real vendored xterm.js loads, activates, and disposes vendored addon-ligat
     window.eval(LIGATURES_JS);
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
     window.eval(SRC);
     const joinerCalls = [];
     const deregisterCalls = [];
