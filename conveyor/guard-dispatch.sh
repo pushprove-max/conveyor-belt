@@ -23,6 +23,14 @@ no() { printf '%s\n' "$1" >&2; exit 2; }
 here=${BASH_SOURCE[0]%/*}; [ "$here" != "${BASH_SOURCE[0]}" ] || here=.
 # shellcheck source=lib/guardfail.sh
 . "$here/lib/guardfail.sh" || no "conveyor: the guard dispatcher cannot load lib/guardfail.sh, so no guard ran: the call is refused"
+if [ "${CONVEYOR_GUARD_BIN:-sh}" != sh ]; then
+  case $here in
+    '') abs_here=/ ;;
+    /*) case $here in */.|*/..|*/./*|*/../*) abs_here=$(cd "$here" 2>/dev/null && pwd) || abs_here=$here ;; *) abs_here=$here ;; esac ;;
+    *) abs_here=$(cd "$here" 2>/dev/null && pwd) || abs_here=$here ;;
+  esac
+  guardbin_exec dispatch --conveyor-dir "$abs_here" "$@"
+fi
 [ $# -gt 0 ] && [ $(($# % 2)) = 0 ] || no "conveyor: the guard dispatcher was given no time-out or no hook command, so no guard ran: the call is refused"
 for ((i = 1; i < $#; i += 2)); do
   j=$((i + 1))

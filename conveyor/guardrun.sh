@@ -18,6 +18,7 @@ t=${1:-60} cmd=${2:-}
 no() { printf '%s\n' "$1" >&2; exit 2; }
 # shellcheck source=lib/guardfail.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/guardfail.sh" || no "conveyor: the guard runner cannot load lib/guardfail.sh, so no guard ran: the call is refused"
+guardbin_exec run "$@"
 [[ $t =~ ^[0-9]+$ ]] && [ -n "$cmd" ] || no "conveyor: the guard runner was given no time-out or no hook command, so no guard ran: the call is refused"
 o=$(mktemp) && err=$(mktemp) && in=$(mktemp) || no "conveyor: the guard runner cannot make a temporary file: the call is refused"
 trap 'rm -f "$o" "$err" "$in"' EXIT

@@ -21,6 +21,7 @@ s=${1:-}
 no() { printf '%s\n' "$1" >&2; exit 2; }
 # shellcheck source=../lib/guardfail.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/guardfail.sh" || no "conveyor: the guards cannot load lib/guardfail.sh, so no guard can run on this call: it is refused" # guardname()
+guardbin_exec eval "$@"
 [ -f "$s" ] && [ -r "$s" ] && jq -e 'objects' "$s" >/dev/null 2>&1 \
   || no "conveyor: the guard settings file ${s:-(none named)} cannot be read, so no guard can run on this call: it is refused"
 dir=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}

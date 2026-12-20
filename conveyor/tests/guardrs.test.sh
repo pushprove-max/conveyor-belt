@@ -39,3 +39,133 @@ t_guardrs() {
     --manifest-path "$SRC/guard-rs/Cargo.toml" --offline --locked \
     || fail "conveyor/guard-rs cargo test failed"
 }
+
+# Shared fixture for CONVEYOR_GUARD_BIN wrapper tests: stub binary, $VERSIONS binaries, hook, settings, and runner helper.
+gb_prep() {
+  local d=$T/$CASE
+  GB_WT=$d/wt GB_XDG=$d/xdg GB_HOME=$d/home
+  GB_BIN=$GB_XDG/conveyor/bin/conveyor-guard
+  GB_V1=$GB_XDG/conveyor/versions/0123456789abcdef0123456789abcdef01234567/conveyor-guard
+  GB_V2=$GB_HOME/.local/share/conveyor/versions/fedcba9876543210fedcba9876543210fedcba98/conveyor-guard
+  GB_OUTER=$d/outer/conveyor-guard
+  GB_HOOK=$d/hook.sh GB_SFILE=$d/s.json
+  GB_CALL='{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo orig"}}'
+  mkdir -p "$GB_WT" "$GB_XDG/conveyor/bin" "${GB_V1%/*}" "${GB_V2%/*}" "$d/outer"
+  printf '%s\n' '#!/usr/bin/env bash' "printf 'hook\n' >> '$d/hook.log'" "exit 0" > "$GB_HOOK" && chmod +x "$GB_HOOK"
+  jq -n --arg h "$GB_HOOK" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:("bash "+($h|@sh)),onFailure:"block",timeout:10}]}]}}' > "$GB_SFILE"
+  cat > "$GB_OUTER" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+cat >> "$STUB_IN"
+printf '%s' "${STUB_OUT:-}"
+printf '%s' "${STUB_ERR:-}" >&2
+exit "${STUB_RC:-0}"
+EOF
+  cp "$GB_OUTER" "$GB_BIN" && cp "$GB_OUTER" "$GB_V1" && cp "$GB_OUTER" "$GB_V2" && chmod +x "$GB_BIN" "$GB_V1" "$GB_V2" "$GB_OUTER"
+}
+
+gb_runw() { # <wrapper> <env-k=v>... -- <args...>
+  local d=$T/$CASE ww=$1 ev=(); shift
+  while [ "$1" != -- ]; do ev+=("$1"); shift; done; shift
+  rm -f "$d/hook.log" "$d/stub.log" "$d/stub.in" "$d/w.out" "$d/w.err"
+  GB_RC=0
+  printf '%s' "$GB_CALL" | env -u CONVEYOR_GUARD_BIN XDG_DATA_HOME="$GB_XDG" HOME="$GB_HOME" \
+    CLAUDE_PROJECT_DIR="$GB_WT" CONVEYOR_PROJECT_DIR="$GB_WT" STUB_LOG="$d/stub.log" STUB_IN="$d/stub.in" \
+    "${ev[@]}" bash "$ww" "$@" > "$d/w.out" 2> "$d/w.err" || GB_RC=$?
+  GB_OUT=$(cat "$d/w.out"); GB_ERR=$(cat "$d/w.err")
+}
+
+# Bug: catches regressions where guard-dispatch.sh, guardrun.sh, or opencode/guard.sh ignores CONVEYOR_GUARD_BIN,
+# fails to default unset/empty to sh, fails to exec with exact mode/args/stdin before any hook runs, passes a
+# relative --conveyor-dir, rejects a symlink outside $VERSIONS, or drops CONVEYOR_GUARD_BIN through opencode/screen.mjs.
+t_guardbin() {
+  local d=$T/$CASE w args spec pair out rc
+  gb_prep
+  for spec in "unset" "CONVEYOR_GUARD_BIN=" "CONVEYOR_GUARD_BIN=sh"; do
+    local -a sel=(); [ "$spec" = unset ] || sel=("$spec")
+    for w in "$SRC/guard-dispatch.sh" "$SRC/guardrun.sh" "$SRC/opencode/guard.sh"; do
+      case $w in */guard.sh) set -- "$GB_SFILE" ;; *) set -- 10 "bash '$GB_HOOK'" ;; esac
+      gb_runw "$w" "${sel[@]}" -- "$@"
+      [ "$GB_RC" = 0 ] && [ -s "$d/hook.log" ] && [ ! -e "$d/stub.log" ] \
+        || fail "$spec on $w: rc=$GB_RC hook=$(cat "$d/hook.log" 2>/dev/null) stub=$(cat "$d/stub.log" 2>/dev/null) err=$GB_ERR"
+    done
+  done
+  for pair in "$SRC/guard-dispatch.sh|dispatch --conveyor-dir $SRC 10 bash '$GB_HOOK'" \
+              "$SRC/guardrun.sh|run 10 bash '$GB_HOOK'" \
+              "$SRC/opencode/guard.sh|eval $GB_SFILE"; do
+    w=${pair%%|*}; args=${pair#*|}
+    case $w in */guard.sh) set -- "$GB_SFILE" ;; *) set -- 10 "bash '$GB_HOOK'" ;; esac
+    gb_runw "$w" CONVEYOR_GUARD_BIN=rust -- "$@"
+    [ "$GB_RC" = 0 ] && [ ! -e "$d/hook.log" ] && [ "$(cat "$d/stub.log")" = "$args" ] && [ "$(cat "$d/stub.in")" = "$GB_CALL" ] \
+      || fail "rust exec $w: rc=$GB_RC stub=$(cat "$d/stub.log" 2>/dev/null) want=$args err=$GB_ERR"
+  done
+  rm -f "$d/hook.log" "$d/stub.log" "$d/stub.in"
+  rc=0; printf '%s' "$GB_CALL" | (cd "$SRC" && env CONVEYOR_GUARD_BIN=rust XDG_DATA_HOME="$GB_XDG" HOME="$GB_HOME" \
+    CLAUDE_PROJECT_DIR="$GB_WT" CONVEYOR_PROJECT_DIR="$GB_WT" STUB_LOG="$d/stub.log" STUB_IN="$d/stub.in" \
+    bash ./guard-dispatch.sh 10 "bash '$GB_HOOK'") > "$d/w.out" 2> "$d/w.err" || rc=$?
+  [ "$rc" = 0 ] && [ ! -e "$d/hook.log" ] && [ "$(cat "$d/stub.log")" = "dispatch --conveyor-dir $SRC 10 bash '$GB_HOOK'" ] \
+    || fail "relative rust dispatch: rc=$rc stub=$(cat "$d/stub.log" 2>/dev/null) err=$(cat "$d/w.err")"
+  ln -sf "$GB_OUTER" "$GB_BIN"
+  gb_runw "$SRC/guardrun.sh" CONVEYOR_GUARD_BIN=rust -- 10 "bash '$GB_HOOK'"
+  [ "$GB_RC" = 0 ] && [ ! -e "$d/hook.log" ] && [ "$(cat "$d/stub.log")" = "run 10 bash '$GB_HOOK'" ] \
+    || fail "symlink outside VERSIONS refused: rc=$GB_RC err=$GB_ERR"
+  command -v node >/dev/null || fail "node is needed to verify screen.mjs handoff"
+  rm -f "$d/hook.log" "$d/stub.log" "$d/stub.in"
+  out=$(env CONVEYOR_GUARD_BIN=rust XDG_DATA_HOME="$GB_XDG" HOME="$GB_HOME" STUB_LOG="$d/stub.log" STUB_IN="$d/stub.in" \
+    STUB_OUT='{"updatedInput":{"command":"echo rw"}}' node --input-type=module -e \
+    'const { screen } = await import(process.argv[1]); console.log(JSON.stringify(screen(process.argv[2], process.argv[3], process.argv[3], "s1", "Bash", { command: "echo hi" })))' \
+    "$SRC/opencode/screen.mjs" "$GB_SFILE" "$GB_WT" 2>&1) || fail "screen.mjs rust failed: $out"
+  [ "$out" = '{"command":"echo rw"}' ] && [ ! -e "$d/hook.log" ] && [ "$(cat "$d/stub.log")" = "eval $GB_SFILE" ] \
+    || fail "screen.mjs handoff mismatch: out=$out stub=$(cat "$d/stub.log" 2>/dev/null)"
+}
+
+# Bug: catches regressions where wrappers fall back to sh after exec/start (rc 1, 2, 124), accept invalid
+# CONVEYOR_GUARD_BIN values, accept missing/non-exec/broken binaries, or allow paths resolving inside $VERSIONS/<sha>.
+t_guardbinrefuse() {
+  local d=$T/$CASE w code rc
+  gb_prep
+  for code in 1 2 124; do
+    for w in "$SRC/guard-dispatch.sh" "$SRC/guardrun.sh" "$SRC/opencode/guard.sh"; do
+      case $w in */guard.sh) set -- "$GB_SFILE" ;; *) set -- 10 "bash '$GB_HOOK'" ;; esac
+      gb_runw "$w" CONVEYOR_GUARD_BIN=rust STUB_RC="$code" STUB_OUT="out-$code" STUB_ERR="boom-$code" -- "$@"
+      [ "$GB_RC" = "$code" ] && [ "$GB_OUT" = "out-$code" ] && [ "$GB_ERR" = "boom-$code" ] && [ ! -e "$d/hook.log" ] && [ -s "$d/stub.log" ] \
+        || fail "no-fallback rc=$code on $w: got rc=$GB_RC out=$GB_OUT err=$GB_ERR hook=$(cat "$d/hook.log" 2>/dev/null)"
+    done
+  done
+  for w in "$SRC/guard-dispatch.sh" "$SRC/guardrun.sh" "$SRC/opencode/guard.sh"; do
+    case $w in */guard.sh) set -- "$GB_SFILE" ;; *) set -- 10 "bash '$GB_HOOK'" ;; esac
+    rm -f "$GB_BIN" && cp "$GB_OUTER" "$GB_BIN" && chmod +x "$GB_BIN"
+    gb_runw "$w" CONVEYOR_GUARD_BIN=bogus -- "$@"
+    [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [ ! -e "$d/stub.log" ] && [[ $GB_ERR == *invalid* ]] \
+      || fail "invalid env not refused on $w: rc=$GB_RC err=$GB_ERR"
+    rm -f "$GB_BIN"
+    gb_runw "$w" CONVEYOR_GUARD_BIN=rust -- "$@"
+    [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [[ $GB_ERR == *"missing or not executable"* && $GB_ERR == *"conveyor/guard-rs"* && $GB_ERR == *"unset CONVEYOR_GUARD_BIN"* ]] \
+      || fail "missing binary not refused with fix steps on $w: rc=$GB_RC err=$GB_ERR"
+    cp "$GB_OUTER" "$GB_BIN" && chmod -x "$GB_BIN"
+    gb_runw "$w" CONVEYOR_GUARD_BIN=rust -- "$@"
+    [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [[ $GB_ERR == *"missing or not executable"* ]] \
+      || fail "non-exec binary not refused on $w: rc=$GB_RC err=$GB_ERR"
+    ln -sf "$GB_V1" "$GB_BIN"
+    gb_runw "$w" CONVEYOR_GUARD_BIN=rust -- "$@"
+    [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [ ! -e "$d/stub.log" ] && [[ $GB_ERR == *"resolves inside"* ]] \
+      || fail "symlink to XDG VERSIONS not refused on $w: rc=$GB_RC err=$GB_ERR"
+    ln -sf "$GB_V2" "$GB_BIN"
+    gb_runw "$w" CONVEYOR_GUARD_BIN=rust -- "$@"
+    [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [ ! -e "$d/stub.log" ] && [[ $GB_ERR == *"resolves inside"* ]] \
+      || fail "symlink to HOME VERSIONS not refused on $w: rc=$GB_RC err=$GB_ERR"
+    rm -f "$GB_BIN" && printf '#!/no/such/interpreter\n' > "$GB_BIN" && chmod +x "$GB_BIN"
+    gb_runw "$w" CONVEYOR_GUARD_BIN=rust -- "$@"
+    [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [[ $GB_ERR == *"failed to exec"* ]] \
+      || fail "exec failure fell back on $w: rc=$GB_RC err=$GB_ERR"
+    rm -f "$d/hook.log" "$d/stub.log"
+    rc=0; printf '%s' "$GB_CALL" | env -u XDG_DATA_HOME -u HOME CONVEYOR_GUARD_BIN=rust \
+      CLAUDE_PROJECT_DIR="$GB_WT" CONVEYOR_PROJECT_DIR="$GB_WT" bash "$w" "$@" > /dev/null 2> "$d/w.err" || rc=$?
+    [ "$rc" = 2 ] && [ ! -e "$d/hook.log" ] && grep -qF "needs XDG_DATA_HOME or HOME" "$d/w.err" \
+      || fail "missing HOME/XDG not refused on $w: rc=$rc err=$(cat "$d/w.err")"
+  done
+  ln -sf "$GB_V2" "$GB_BIN"
+  gb_runw "$SRC/guardrun.sh" CONVEYOR_GUARD_BIN=rust XDG_DATA_HOME="$GB_XDG/conveyor/.." -- 10 "bash '$GB_HOOK'"
+  [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [ ! -e "$d/stub.log" ] && [[ $GB_ERR == *"resolves inside"* ]] \
+    || fail ".. traversal into HOME VERSIONS not refused: rc=$GB_RC err=$GB_ERR"
+}

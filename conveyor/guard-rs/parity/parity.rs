@@ -76,6 +76,8 @@ fn sq(p: &Path) -> String {
 fn run_cmd(program: &str, args: &[&str], stdin_bytes: &[u8], env: &[(&str, &str)]) -> Out {
     let mut cmd = Command::new(program);
     cmd.args(args)
+        // Never let a caller's CONVEYOR_GUARD_BIN=rust turn the sh wrapper side into Rust.
+        .env_remove("CONVEYOR_GUARD_BIN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

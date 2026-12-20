@@ -2559,6 +2559,20 @@ When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, t
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
 
+The `CONVEYOR_GUARD_BIN` environment variable chooses whether `guard-dispatch.sh`, `guardrun.sh`, and `opencode/guard.sh`
+run the shell wrapper or the prototype `conveyor-guard` binary. When it is `sh`, empty, or unset, the wrappers run in
+shell as described above. When it is `rust`, each wrapper checks the binary before any hook starts and hands off to it
+with `exec` (mode `dispatch` with `--conveyor-dir`, mode `run`, or mode `eval`). Any other value refuses the call with
+exit 2.
+
+On `rust`, the wrapper reads `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/bin/conveyor-guard`. It resolves symlinks and
+refuses any path inside the `versions` directory under that Conveyor data folder or under
+`$HOME/.local/share/conveyor/versions`. It also refuses the call with exit 2 if both `XDG_DATA_HOME` and `HOME` are
+unset, if the file is missing or not executable, or if `exec` fails. There is no fallback to the shell wrapper before
+or after `exec`. To install the prototype binary, run
+`cargo build --release --manifest-path conveyor/guard-rs/Cargo.toml --locked` and copy
+`conveyor/guard-rs/target/release/conveyor-guard` to that path.
+
 `card-settings.json` sets `BASH_MAX_TIMEOUT_MS` in its `env` next to `CLAUDE_CODE_PROMPT_CACHE_TTL`. This is the
 longest time a Claude card session's Bash tool waits for a command in the foreground. With the `5m` cache time, a
 session uses this value, `240000` (4 minutes, as the brief's `timeout 240`). With the `1h` cache time, the engine uses
