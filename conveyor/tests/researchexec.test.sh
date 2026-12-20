@@ -192,9 +192,9 @@ t_researchexec() {
   [ ! -w "$w/a.txt" ] || fail "antigravity exec left tracked file writable"
 }
 
-# Bug caught (#3712): starting from the default pack, `lane research exec` must refuse missing/invalid CLIs,
-# extra arguments, a missing worktree, or a --cli that disagrees with lanes.research.cli instead of bypassing guards
-# or inventing an unconfigured model/effort.
+# Bug caught (#3712, #3853): starting from the default pack, `lane research exec` must refuse missing/invalid CLIs,
+# missing/empty/duplicate flags, extra arguments, or a missing worktree instead of bypassing guards or inventing an
+# unconfigured model/effort; omitting --model defaults to lanes.research.model and validates against the target CLI.
 t_researchexecrefuse() {
   local pin=5234567890123456789012345678901234567890 engine out
   setup '[]'
@@ -205,18 +205,113 @@ t_researchexecrefuse() {
   ln -s "$(type -P true)" "$engine/lanes/research-bash"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
-  for bad in "lane research exec" "lane research exec --cli" "lane research exec --cli shell-local" "lane research exec --cli claude extra" "lane research exec --cli claude --mode" "lane research exec --cli claude --mode manual" "lane research exec --cli claude --mode auto extra" "lane research exec --cli claude --bad auto"; do
+  for bad in \
+    "lane research exec" \
+    "lane research exec --cli" \
+    "lane research exec --cli shell-local" \
+    "lane research exec --cli claude extra" \
+    "lane research exec --cli claude --model" \
+    "lane research exec --cli claude --model m --model m2" \
+    "lane research exec --cli claude --model m --cli codex" \
+    "lane research exec --cli claude --model m --mode auto extra" \
+    "lane research exec --model m" \
+    "lane research exec --cli claude --mode" \
+    "lane research exec --cli claude --mode manual" \
+    "lane research exec --cli claude --mode auto --mode yolo" \
+    "lane research exec --cli claude --mode auto extra" \
+    "lane research exec --cli claude --bad auto"; do
     # shellcheck disable=SC2086
     out=$(loop $bad 2>&1) && fail "accepted invalid invocation: $bad ($out)"
   done
 
-  out=$(loop lane research exec --cli codex 2>&1) && fail "accepted mismatched --cli codex on claude pack: $out"
-  [[ $out == *"lanes.research"* && $out == *"set to claude, not codex"* && $out == *"--cli claude"* ]] \
-    || fail "mismatch refusal missing actionable guidance: $out"
+  out=$(loop lane research exec --cli claude --model "" 2>&1) && fail "accepted empty --model: $out"
+
+  # Without --model, --cli codex defaults to lanes.research.model ("m") and refuses it against codex-builder models.
+  out=$(loop lane research exec --cli codex 2>&1) && fail "accepted claude model m for --cli codex: $out"
+  [[ $out == *"the research lane's model m is not one of the models in force"* && $out != *"set to claude, not codex"* ]] \
+    || fail "unexpected refusal for --cli codex without --model: $out"
 
   out=$(loop lane research exec --cli claude 2>&1) && fail "accepted missing research worktree: $out"
   [[ $out == *"does not exist"* && $out == *"conveyor.sh lane research create"* ]] \
     || fail "missing worktree refusal missing create command: $out"
+}
+
+# Bug caught (#3853): `lane research exec --cli codex --model <m>` in a pack with lanes.research.cli: claude was
+# refused for want_cli != lane_cli, validated lanes.research.model instead of --model, and claudesettings() wrote
+# $lane.model instead of $model.
+t_researchexecoverride() {
+  local pin=7234567890123456789012345678901234567890 engine ver w ld cfg out rec rev_cx
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home" CODEX_HOME=$STUB/codex-home
+  ver=$XDG_DATA_HOME/conveyor/versions/$pin
+  engine=$ver/conveyor
+  w=$R-research
+  ld=$ST/lanes/research
+  cfg=$ST/lanes/research-config
+  mkdir -p "$engine/lanes" "$CODEX_HOME"
+  # The probe needs a working shell even on hosts without a sandbox.
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  researchexec_stubs
+
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
+    | .models.allowed += {claude:["m", "m2"], "codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
+  out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
+
+  # 1. Codex override from a Claude pack: execs Codex with guards, env, MCP disabled, and lanes.research.effort kept.
+  printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
+  chmod u+w "$w" && mkdir -p "$w/.codex"
+  printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
+  loop lane research exec --cli codex --model x > "$STUB/exec-codex-ov.out" 2>&1 \
+    || fail "codex override exec failed: $(cat "$STUB/exec-codex-ov.out")"
+  rec=$STUB/exec-codex.json
+  jq -e --arg w "$(cd "$w" && pwd -P)" \
+    '.cwd == $w and .env.CONVEYOR_CODEX_RESEARCH_GUARD == "1"
+     and (.args | index("--model") as $i | $i != null and .[$i + 1] == "x")
+     and (.args | any(. == "model_reasoning_effort=high"))
+     and (.args | index("--sandbox") != null and index("danger-full-access") != null)
+     and (.args | index("--enable") != null and index("hooks") != null)
+     and (.args | index("--dangerously-bypass-hook-trust") != null)
+     and (.args | index("--disable") != null and index("unified_exec_tty") != null)
+     and (.args | any(startswith("hooks.PreToolUse=")))
+     and (.args | any(. == "mcp_servers.mail.enabled=false"))
+     and (.args | any(. == "mcp_servers.drive.enabled=false"))
+     and (.args | any(. == "approvals_reviewer=\"auto_review\""))' "$rec" >/dev/null \
+    || fail "codex override exec wrong argv, env, or MCP disable: $(cat "$rec")"
+  jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
+    || fail "codex override exec did not write research.settings PreToolUse hooks"
+  [ ! -w "$w/a.txt" ] || fail "codex override exec left tracked file writable"
+  jq -e '.lanes.research == {cli:"claude", model:"m", effort:"high"}' "$R/.conveyor/project.json" >/dev/null \
+    || fail "exec mutated lanes.research in pack"
+
+  # 2. Refuses a Claude model, omitted model (defaults to "m"), and a reviewer-only Codex model for --cli codex.
+  rev_cx=$(jq -r '.models.allowed.codex[0]' "$R/.conveyor/project.json")
+  for bad_args in "--cli codex --model m" "--cli codex" "--cli codex --model $rev_cx"; do
+    # shellcheck disable=SC2086
+    out=$(loop lane research exec $bad_args 2>&1) && fail "codex exec accepted invalid model ($bad_args): $out"
+    [[ $out == *"not one of the models in force (x)"* ]] || fail "wrong builder refusal for ($bad_args): $out"
+  done
+
+  # 3. Claude --model override writes the overridden model into .claude/settings.local.json (not $lane.model).
+  loop lane research exec --cli claude --model m2 > "$STUB/exec-claude-ov.out" 2>&1 \
+    || fail "claude override exec failed: $(cat "$STUB/exec-claude-ov.out")"
+  jq -e '.model == "m2" and .effortLevel == "high"' "$w/.claude/settings.local.json" >/dev/null \
+    || fail "claude override wrote wrong settings: $(cat "$w/.claude/settings.local.json")"
+
+  # 4. OpenCode (--model + --mode yolo) and Antigravity (--mode before --model) overrides keep guards and effort.
+  OPENCODE_CONFIG_DIR=/bad/dir OPENCODE_PERMISSION=allow \
+    loop lane research exec --cli opencode --model opencode:p/model --mode yolo > "$STUB/exec-oc-ov.out" 2>&1 \
+    || fail "opencode override exec failed: $(cat "$STUB/exec-oc-ov.out")"
+  jq -e --arg cfg "$cfg" '.args == ["--model", "p/model#high", "--auto"]
+    and .env.OPENCODE_CONFIG_DIR == null and .env.OPENCODE_PERMISSION == null
+    and .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings")
+    and .env.CONVEYOR_RESEARCH_CLI == "opencode"' "$STUB/exec-opencode.json" >/dev/null \
+    || fail "opencode override wrong argv or env: $(cat "$STUB/exec-opencode.json")"
+
+  loop lane research exec --cli antigravity --mode auto --model gem-1 > "$STUB/exec-agy-ov.out" 2>&1 \
+    || fail "antigravity override exec failed: $(cat "$STUB/exec-agy-ov.out")"
+  jq -e '.args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity override wrong argv: $(cat "$STUB/exec-agy.json")"
 }
 
 # Bug caught: lane research create created a worktree, .claude/settings.local.json, and host lanenote even when

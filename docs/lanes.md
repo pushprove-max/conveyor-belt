@@ -12,8 +12,10 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   owner can land and reset: both refuse in a Foreman session and inside a card.
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
   start the session, or skips without making the worktree when `cli` is `claude` and Claude Code is not installed. Use
-  that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]`
-  to prepare the guards and start the configured CLI directly. Both `create` and `exec` pass Auto permission flags by
+  that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
+  to prepare the guards and start the CLI directly. If you omit `--model`, `exec` uses `lanes.research.model`. It checks
+  the model against the builder list for the selected CLI and keeps `lanes.research.effort`. `lanes.research.cli` sets the
+  default CLI for `create` and the first selection on the Board. Both `create` and `exec` pass Auto permission flags by
   default (`--permission-mode auto` for `claude`, `-c approvals_reviewer="auto_review"` for `codex`, `--auto` for
   `opencode`, `--mode auto` for `antigravity`). Pass `--mode yolo` to `exec` for YOLO permission flags
   (`--permission-mode bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--auto`, or
@@ -22,6 +24,7 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
 
 Set `lanes.research` in `.conveyor/project.json`. Choose a `model` from the builder list for the selected `cli`
 on this machine and set `effort`. For example, use `"cli": "codex"` with a model from `models.allowed.codex-builder`.
+`lanes.research.cli` is the default CLI and the initial selection.
 
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands run inside the same read-only,
 no-network sandbox. Only `reports/`, the lane's folder and the temp folder are writable, so sessions can write reports
@@ -31,8 +34,8 @@ sessions use `research-file` through the filer outside the sandbox.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`. If Claude Code is not installed, `create` skips without making the worktree and
-  `exec --cli claude` refuses to start. Install Claude Code or set `lanes.research.cli` to `codex`, `opencode`, or
-  `antigravity`.
+  `exec --cli claude` refuses to start. Install Claude Code or pass `--cli codex`, `opencode`, or `antigravity` with
+  `--model` (or set `lanes.research.cli`).
 - `codex` turns off MCP servers from the user and worktree settings and passes Conveyor's Codex guard hook on the
   command line, so guard enforcement does not depend on `foreman setup`. The guard wraps each shell command in
   `research-bash` (keeping tracked files read-only and letting `research-file` reach GitHub and the Foreman through the
