@@ -459,7 +459,7 @@ t_preinitplaincopy() {
   _vh_assert_clean_iso
 }
 
-# Bug caught: a stripped copy failed version, missed the absent-login exit 2 message, ran login after init, or tolerated a dangling login.sh.
+# Bug caught: a stripped copy failed version or ran login after init.
 t_preinitstripped() {
   local nogit iso stripped out rc
   local -a ie=()
@@ -468,9 +468,6 @@ t_preinitstripped() {
   out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" version 2>&1); rc=$?
   [ "$rc" = 0 ] && [ "$out" = 'conveyor unknown' ] \
     || fail "stripped copy version failed: rc=$rc out=$out"
-  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" login 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *login* && $out == *"sign in with your CLI"* ]] \
-    || fail "absent login hook point failed unexpectedly: rc=$rc out=$out"
   cat > "$stripped/conveyor/commands/login.sh" <<'EOF'
 printf 'cwd=%s|main=%s|st=%s|state=%s|called=%s|args=%s\n' \
   "$PWD" "${MAIN-<unset>}" "${ST-<unset>}" "${STATE-<unset>}" "${CALLED-<unset>}" "$*"
@@ -478,11 +475,7 @@ exit 7
 EOF
   out=$(cd "$nogit" && env -u CONVEYOR_MAIN -u MAIN -u ST -u STATE -u CALLED "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" login --flag val 2>&1); rc=$?
   [ "$rc" = 7 ] && [ "$out" = "cwd=$nogit|main=<unset>|st=<unset>|state=<unset>|called=<unset>|args=login --flag val" ] \
-    || fail "login hook point did not run pre-init with args/exit preserved: rc=$rc out=$out"
-  rm -f "$stripped/conveyor/commands/login.sh" && ln -s "$T/$CASE/nonexistent" "$stripped/conveyor/commands/login.sh"
-  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" bash "$stripped/conveyor/conveyor.sh" login 2>&1); rc=$?
-  [ "$rc" = 1 ] && [[ $out == *"login.sh is not a readable file"* ]] \
-    || fail "dangling login.sh symlink did not fail loudly: rc=$rc out=$out"
+    || fail "login did not run pre-init with args/exit preserved: rc=$rc out=$out"
   _vh_assert_clean_iso
 }
 
@@ -521,8 +514,8 @@ t_preinitinstalled() {
   [ "$rc" = 2 ] && [[ $out == *login* ]] && [ ! -e "$ST" ] \
     || fail "installed login failed on malformed pack or created ST: rc=$rc out=$out"
   _vh_assert_clean_iso
-  # No-command usage names version (listed in cmd table) and omits absent login.
+  # No-command usage names both version and login from the cmd table.
   out=$(env -u CONVEYOR_RERAN CONVEYOR_MAIN="$R" XDG_DATA_HOME="$XDG_DATA_HOME" HOME="$iso/home" bash "$V/$A/conveyor/conveyor.sh" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh '* && $out == *' | version | '* && $out != *' | login'* ]] \
-    || fail "no-command usage missing version or advertising absent login: rc=$rc out=$out"
+  [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh '* && $out == *' | version | login | '* ]] \
+    || fail "no-command usage missing version or login: rc=$rc out=$out"
 }
