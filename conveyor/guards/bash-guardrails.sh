@@ -709,7 +709,7 @@ declare -A SCRIPTS=()
 SHELL_TEXT="" DELIM="" KEEP_DIRS=() # KEEP_DIRS = the folders of the pipe's runners; the body is judged from each
 while IFS= read -r LINE; do
   if [ -n "$DELIM" ]; then
-    if [ "$(sed 's/^[[:space:]]*//' <<<"$LINE")" = "$DELIM" ]; then DELIM=""; else for D in "${KEEP_DIRS[@]}"; do SCRIPTS[d$D]+=$LINE$'\n'; done; fi
+    if [ "${LINE#"${LINE%%[![:space:]]*}"}" = "$DELIM" ]; then DELIM=""; else for D in "${KEEP_DIRS[@]}"; do SCRIPTS[d$D]+=$LINE$'\n'; done; fi
     continue
   fi
   SHELL_TEXT+=$LINE$'\n'

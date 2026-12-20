@@ -14,11 +14,17 @@ mkdir -p "$T/p/.claude" "$T/p/conveyor" "$T/p/docs"
 echo code > "$T/p/conveyor/conveyor.sh"; : > "$T/p/docs/cards.md"; : > "$T/p/.claude/keep.sh"
 git init -q "$T/p" && git -C "$T/p" add -A # tracked top-level folders, the code the write guard protects: .claude, conveyor
 FAIL=0
+# <command> [wrapper...]: run the hook in $T/p outside a card session and return its exit code.
+run_hook() {
+  local cmd=$1 rc=0; shift
+  jq -cn --arg c "$cmd" --arg d "$T/p" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
+    | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD='' CONVEYOR_PROJECT_DIR=$T/p CLAUDE_CONFIG_DIR=$T "$@" bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  return "$rc"
+}
 # <expected exit> <command> <why it matters>: the hook, outside a card session, exits so and rewrites no command.
 check() {
   local rc=0
-  jq -cn --arg c "$2" --arg d "$T/p" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
-    | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD='' CONVEYOR_PROJECT_DIR=$T/p CLAUDE_CONFIG_DIR=$T bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  run_hook "$2" || rc=$?
   if [ "$rc" = "$1" ] && { if [ -n "${4-}" ]; then jq -e --arg hint "$4" '.hookSpecificOutput.additionalContext | contains($hint)' "$T/out" >/dev/null && [ -s "$T/out" ]; else [ ! -s "$T/out" ]; fi; }; then echo "ok   $2"
   else echo "FAIL $2 (exit $rc, wanted $1, rewrite: $(head -c 300 "$T/out")): $3"; sed 's/^/     /' "$T/err"; FAIL=1; fi
 }
@@ -130,4 +136,22 @@ bash conveyor/privacy/check.sh
 EOF" 'heredoc note mentioning privacy/check.sh must be allowed'
 check_priv 0 'bash -n conveyor/privacy/check.sh' 'syntax check bash -n does not run check.sh'
 check_priv 0 'bash scripts/check.sh' 'unrelated check.sh outside privacy/ must be allowed'
+# Bug (#3840): strip_quoted was O(N^2) on multi-line heredocs and escaped double-quoted strings, and the heredoc loop
+# forked sed on every line, causing bash-guardrails.sh to time out (30s) and hard-block.
+check_large_heredoc() {
+  local label=$1 expected=$2 cmd=$3 rc=0
+  run_hook "$cmd" timeout 5 || rc=$?
+  if [ "$rc" = "$expected" ] && { [ "$expected" != 0 ] || [ ! -s "$T/out" ]; }; then echo "ok   #3840 $label (${#cmd} B)"
+  else echo "FAIL #3840 $label (exit $rc, wanted $expected, bytes ${#cmd})"; sed 's/^/     /' "$T/err"; FAIL=1; fi
+}
+LARGE_BODY=$(printf 'line %04d: prose mentioning --test and node foo.js\n' $(seq 1 1000))
+LARGE_HD="cat > /tmp/lat.md <<'EOF'"$'\n'"${LARGE_BODY}"$'\nEOF'
+check_large_heredoc '48 KB heredoc with --test passes quickly' 0 "$LARGE_HD"
+check_large_heredoc 'odd end word after large heredoc is still refused' 2 "$LARGE_HD"$'\ncat <<IN"N"ER\nx\nINNER'
+check_large_heredoc 'oversized node --test after large heredoc is still refused' 2 "$LARGE_HD"$'\nnode --max-old-space-size=8192 --test a.js'
+# Bug (#3840): a 24 KB double-quoted string with many backslash escapes was O(N^2) in strip_quoted.
+ESC_DQ='echo "'"$(printf 'abc\\n%.0s' $(seq 1 4800))"'"; after'
+ESC_OUT=$(timeout 3 bash -c '. "$1"; strip_quoted "$2"' _ "$(dirname "$0")/../../../conveyor/guards/lib/strip-quoted.sh" "$ESC_DQ") && [ "$ESC_OUT" = 'echo ; after' ] \
+  && echo "ok   #3840 24 KB escaped double-quoted string (${#ESC_DQ} B)" \
+  || { echo "FAIL #3840 24 KB escaped double-quoted string (out: ${ESC_OUT:0:80})"; FAIL=1; }
 exit $FAIL
