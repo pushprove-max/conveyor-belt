@@ -115,14 +115,14 @@ mkdir -p "$LP/main/.claude/scripts" "$LP/main/.claude/dashboard" "$LP/main/conve
 git init -q -b main "$LP/main"
 git -C "$LP/main" config user.name test && git -C "$LP/main" config user.email test@example.com
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/main/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$LP/main/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$LP/main/conveyor/lib/"
 printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LP" > "$LP/main/conveyor/conveyor.sh"
 chmod +x "$LP/main/conveyor/conveyor.sh"
 printf '<html></html>\n' > "$LP/main/.claude/dashboard/index.html"
 git -C "$LP/main" add . && git -C "$LP/main" commit -qm init
 git -C "$LP/main" worktree add -q --detach "$LP/wt"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/inst/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$LP/inst/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$LP/inst/conveyor/lib/"
 mkfifo "$LP/srv.fifo" "$LP/stm.fifo" "$LP/cyc.fifo"
 cat > "$LP/data/conveyor/board-venv/bin/python3" <<EOF
 #!/usr/bin/env bash
@@ -421,7 +421,7 @@ grep -qF 'dashboard: refusing CONVEYOR_DASHBOARD_PORT containing newline' "$IH/i
 SD=$T/sigterm-drain
 mkdir -p "$SD/.claude/scripts" "$SD/conveyor/lib" "$SD/proj" "$SD/out" "$SD/home" "$SD/bin" "$SD/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SD/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$SD/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$SD/conveyor/lib/"
 mkfifo "$SD/srv.fifo"
 cat > "$SD/data/conveyor/board-venv/bin/python3" <<EOF
 #!/usr/bin/env bash

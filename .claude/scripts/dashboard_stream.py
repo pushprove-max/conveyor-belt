@@ -49,6 +49,7 @@ import json
 import os
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -77,7 +78,23 @@ ALIVE_MAX = 200  # bytes the alive file stays under: a host name that would make
 IDLE = 'idle.json'  # the idle flag, beside the alive file: {idle, since} (idle_doc); dashboard.sh's cycle slows by it
 IDLE_AFTER = 300.0  # s with no content line, on a live stream, after which the feed says idle
 BUF_MAX = 64 << 20  # max bytes buffered for one stream line before it is dropped until the next newline
-OPEN = set()  # the ssh of every stream open now: each in a group of its own, so each is ended with this process
+PUBLISH_TIMEOUT = 120  # s before a hung `dashboard.sh --publish` process group is terminated
+PUBLISH_TERM_GRACE = 5  # s to wait after SIGTERM before escalating to SIGKILL
+OPEN = set()  # open ssh subprocesses: each in its own group, ended with this process
+OPEN_PUBLISH = {}  # open --publish subprocess -> dashboard dir: killed and temp-cleaned with this process
+
+
+def _clean_publish_tmp(out, pid):
+    base = glob.escape(out)
+    for pattern in (f'.run.{pid}.*', f'.data.js.{pid}.*'):
+        for path in glob.glob(os.path.join(base, pattern)):
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+            except OSError:
+                pass
 
 
 def end(*_):
@@ -86,6 +103,12 @@ def end(*_):
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             pass
+    for p, out in list(OPEN_PUBLISH.items()):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        _clean_publish_tmp(out, p.pid)
     os._exit(0)
 
 
@@ -773,6 +796,46 @@ class Feed:
     def _dash_env(self):
         return {**os.environ, 'CONVEYOR_MAIN': self.main, 'CONVEYOR_DASHBOARD_DIR': self.out}
 
+    def _stop_publish(self, p):
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            p.communicate(timeout=PUBLISH_TERM_GRACE)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                p.wait(timeout=PUBLISH_TERM_GRACE)
+            except subprocess.TimeoutExpired:
+                pass
+        _clean_publish_tmp(self.out, p.pid)
+
+    def _run_publish(self):
+        p = None
+        try:
+            p = subprocess.Popen(['bash', self.dash, '--publish'], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 env=self._dash_env(), start_new_session=True)
+            OPEN_PUBLISH[p] = self.out
+            _, stderr = p.communicate(timeout=PUBLISH_TIMEOUT)
+            if p.returncode != 0:
+                sys.stderr.write(f'dashboard_stream: publish failed: {(stderr or "").strip()[-300:]}\n')
+        except subprocess.TimeoutExpired as e:
+            sys.stderr.write(f'dashboard_stream: publish failed: {e}\n')
+            self._stop_publish(p)
+        except OSError as e:
+            sys.stderr.write(f'dashboard_stream: publish failed: {e}\n')
+        finally:
+            if p is not None:
+                OPEN_PUBLISH.pop(p, None)
+                for s in (p.stdout, p.stderr):
+                    if s is not None and not s.closed:
+                        s.close()
+
     def changed(self, host):
         """The host file changed: /control reads it per request, so the page stops showing this feed's cards
         before the feed ends. stream.json becomes the new host's, with no card, data.js is built from it at once, and
@@ -785,13 +848,7 @@ class Feed:
             self.stream_pending = False
             self._write({'host': host, 'reachable': None, 'error': why, 'records': [],
                          'stream': {'live': False, 'heardAt': None, 'since': t, 'error': why}})
-        try:
-            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120,
-                                 env=self._dash_env(), check=False)
-            if run.returncode != 0:
-                sys.stderr.write('dashboard_stream: publish failed: %s\n' % run.stderr.strip()[-300:])
-        except (OSError, subprocess.TimeoutExpired) as e:
-            sys.stderr.write('dashboard_stream: publish failed: %s\n' % e)
+        self._run_publish()
         end()
 
     def _write(self, d=None, whole=True):
@@ -823,13 +880,7 @@ class Feed:
         if not self.flush_stream():
             return
         self.built = time.monotonic()
-        try:
-            run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120,
-                                 env=self._dash_env(), check=False)
-            if run.returncode != 0:
-                sys.stderr.write('dashboard_stream: publish failed: %s\n' % run.stderr.strip()[-300:])
-        except (OSError, subprocess.TimeoutExpired) as e:
-            sys.stderr.write('dashboard_stream: publish failed: %s\n' % e)
+        self._run_publish()
 
     def last_build(self):
         """When data.js was last built, on the monotonic clock: by this feed (built) or by the Board's own cycle, which

@@ -926,7 +926,7 @@ run CONVEYOR_WORKSPACES="$T/ov-ws" CONVEYOR_SCRATCH="$T/ov-scr"
 mkdir -p "$MAIN/.claude/dashboard" "$T/wt-base/Fast-lane/.claude/scripts" "$T/inst/.claude/scripts" "$T/inst/conveyor/lib" "$T/wt-base/Fast-lane/conveyor/lib"
 for d in "$T/wt-base/Fast-lane" "$T/inst"; do
   cp "$SOURCE/.claude/scripts/dashboard.sh" "$SOURCE/.claude/scripts/dashboard_panels.sh" "$SOURCE/.claude/scripts/dashboard_service.sh" "$SOURCE/.claude/scripts/dashboard_ssh.sh" "$d/.claude/scripts/"
-  cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/heals.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$d/conveyor/lib/"
+  cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/heals.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$SOURCE/conveyor/lib/portable.sh" "$d/conveyor/lib/"
 done
 wt_res=$(unset CONVEYOR_MAIN; CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/wt-base/Fast-lane/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\t%s\n" "$PP_MAIN" "$BOARD" "$VIEW_SRC"')
 [ "$wt_res" = "$MAIN"$'\t'"$MAIN/.claude"$'\t'"$MAIN/.claude/dashboard" ] || fail "worktree board resolution mismatch: $wt_res"
@@ -955,8 +955,8 @@ rm -f "$BIN/grep"
 ! grep -qF "tail.jsonl" "$T/grep-calls" || fail "latest_cwd scanned tail.jsonl whole instead of reading tail chunks"
 grep -qF "distant.jsonl" "$T/grep-calls" || fail "latest_cwd did not fall back to full-file scan for distant.jsonl"
 
-# Bug caught (#3553): publish_lock() spun with mkdir+sleep 0.1 and stale rmdir; bounded flock must fail without
-# writing data.js when held past timeout, wait for a holder to update stream.json and unlock, and release in publish_unlock().
+# Bug caught (#3553, #3819): publish_lock() must fail bounded without writing data.js, release in publish_unlock(),
+# and build panels() outside .publish.lock so slow jq runs never block concurrent builds.
 mkfifo "$T/lck.ready" "$T/lck.go" "$T/lck.enter"
 ( exec {hfd}>>"$OUT/cache/.publish.lock"; flock -x "$hfd"; echo ok > "$T/lck.ready"; read -r _ < "$T/lck.go"; exec {hfd}>&- ) &
 HPID=$!
@@ -966,16 +966,16 @@ rm -f "$OUT/data.js"
 rc=0
 lerr=$(CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'PUBLISH_LOCK_WAIT=1; ensure_board; republish' 2>&1) || rc=$?
 [ "$rc" -eq 1 ] && [ ! -e "$OUT/data.js" ] && [[ $lerr == *".publish.lock"* ]] || fail "contended republish did not fail bounded without writing data.js: rc=$rc err=$lerr"
+mkstream before-lock > "$OUT/stream.json.new" && mv -f "$OUT/stream.json.new" "$OUT/stream.json"
 stub flock "rf=$(printf %q "$(type -P flock)"); if \"\$rf\" -n \"\${@: -1}\" 2>/dev/null; then exit 98; fi; echo in > '$T/lck.enter'; exec \"\$rf\" \"\$@\""
 drun --publish &
 PPID_PUB=$!
-exec {efd}<>"$T/lck.enter"; read -t 15 -r _ <&"$efd" || fail "--publish did not enter publish_lock"; exec {efd}>&-
+exec {efd}<>"$T/lck.enter"; read -t 15 -r _ <&"$efd" || fail "--publish did not finish panels() while lock was held"; exec {efd}>&-
 mkstream after-unlock > "$OUT/stream.json.new" && mv -f "$OUT/stream.json.new" "$OUT/stream.json"
-echo go > "$T/lck.go"
-wait "$HPID" || fail "lock holder failed"
-wait "$PPID_PUB" || fail "--publish failed after lock release"
 rm -f "$BIN/flock"
-grep -qF '"host":"after-unlock"' "$OUT/data.js" || fail "--publish read stream.json before lock release"
+echo go > "$T/lck.go"
+wait "$HPID" && wait "$PPID_PUB" || fail "--publish failed after lock release"
+grep -qF '"host":"before-lock"' "$OUT/data.js" || fail "--publish did not swap its prebuilt snapshot after lock release"
 CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'publish_lock && ! flock -n "$CACHE/.publish.lock" true && publish_unlock && flock -n "$CACHE/.publish.lock" true' || fail "publish_lock/publish_unlock did not hold and release $CACHE/.publish.lock"
 
 # Bug caught (#3553): alive() forked cat/date/subshells every 15 s; verify valid DASH_ALIVE JSON with failing cat and date stubs.

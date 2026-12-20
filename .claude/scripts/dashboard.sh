@@ -623,13 +623,35 @@ foremen() { # <conveyor part>
   done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .led, "\u0000"' <<<"$rows")
   jq -c '{foremen: ., error: null}' <<<"$out"
 }
-# foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (a note's since, and the snapshot's foremanNoteAt, which a retry before the snapshot leaves)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it); panels runs it under publish's lock. A file that cannot be read, and a value that is no such time, count as none.
-foreman_notes() { local f=$CACHE/foreman-notes.json new
-  new=$(jq -c --arg t '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' --arg o "$(cat -- "$f" 2>/dev/null)" 'def ok: strings | select(test($t));
+# foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (a note's since, and the snapshot's foremanNoteAt, which a retry before the snapshot leaves)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it). Writes $RUN/foreman-notes.json and .base so publish() commits it under .publish.lock without running jq again unless a concurrent build changed $CACHE/foreman-notes.json. A file that cannot be read, and a value that is no such time, count as none.
+foreman_notes() { local f=$CACHE/foreman-notes.json old='' new
+  [ ! -f "$f" ] || IFS= read -r -d '' old < "$f" || true
+  new=$(jq -c --arg t '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' --arg o "$old" 'def ok: strings | select(test($t));
     reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap | objects | (.foremanNoteAt, (.needsYou | objects | .blocked
       | arrays | .[] | objects | .foreman | objects | select(.note | type == "string") | .since)) | ok | {p: $p, t: .}) as $x
       ((try ($o | fromjson | objects | with_entries(select(.value | ok))) catch null) // {}; .[$x.p] = ([.[$x.p] // "", $x.t] | max))' "$RUN/conveyor.json") || return 1
-  { printf '%s\n' "$new" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"; printf '%s\n' "$new"
+  if [ -n "${RUN:-}" ]; then
+    printf '%s\n' "$new" > "$RUN/foreman-notes.json" || return 1
+    printf '%s' "$old" > "$RUN/foreman-notes.base" || return 1
+  fi
+  printf '%s\n' "$new"
+}
+# foreman_notes_merge -- commits $RUN/foreman-notes.json into $CACHE/foreman-notes.json under .publish.lock (max-merging with jq only if another build modified $CACHE/foreman-notes.json since foreman_notes() read it).
+foreman_notes_merge() {
+  [ -s "$RUN/foreman-notes.json" ] || return 0
+  local f=$CACHE/foreman-notes.json base='' cur='' new=''
+  [ ! -f "$RUN/foreman-notes.base" ] || IFS= read -r -d '' base < "$RUN/foreman-notes.base" || true
+  [ ! -f "$f" ] || IFS= read -r -d '' cur < "$f" || true
+  IFS= read -r -d '' new < "$RUN/foreman-notes.json" || true
+  [ "$new" != "$cur" ] || return 0
+  if [ -f "$RUN/foreman-notes.base" ] && [ "$cur" = "$base" ]; then
+    mv -f "$RUN/foreman-notes.json" "$f"
+    return $?
+  fi
+  new=$(jq -c --arg t '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' --arg o "$cur" 'def ok: strings | select(test($t));
+    reduce (objects | to_entries[] | select(.value | ok)) as $e
+      ((try ($o | fromjson | objects | with_entries(select(.value | ok))) catch null) // {}; .[$e.key] = ([.[$e.key] // "", $e.value] | max))' "$RUN/foreman-notes.json") || return 1
+  { printf '%s\n' "$new" > "$f.$$" && mv -f "$f.$$" "$f"; } || { rm -f "$f.$$"; return 1; }
 }
 
 # The data contract, the jq program that cuts the page's parts (PANELS_JQ) and the builds of data.js.
@@ -640,10 +662,14 @@ foreman_notes() { local f=$CACHE/foreman-notes.json new
 # Shared local-checkout helpers for local and remote-SSH host.json setups (host_is_remote, host_local_main).
 # shellcheck source=conveyor/lib/hostlocal.sh
 . "${HERE%/*/*}/conveyor/lib/hostlocal.sh" || exit 1
+# Shared host-reading portability helpers (p_mtimens).
+# shellcheck source=conveyor/lib/portable.sh
+. "${HERE%/*/*}/conveyor/lib/portable.sh" || exit 1
 
-# publish_lock -- one build of data.js at a time: the cycle's and the feed's (--publish). Uses a bounded flock on a
-# persistent lock file under $CACHE so waiters never spin, the inode is never unlinked while contended, and a killed
-# holder releases the lock immediately through the kernel. The lock is released by publish_unlock (publish / EXIT trap).
+# publish_lock -- serializes the final staleness check, foreman-notes merge and atomic swap of data.js/limit.json
+# (not the jq build). Uses a bounded flock on a persistent lock file under $CACHE so waiters never spin, the inode is
+# never unlinked while contended, and a killed holder releases the lock immediately through the kernel. Released by
+# publish_unlock (publish / EXIT trap).
 publish_lock() {
   mkdir -p "$CACHE" || return 1
   local f=$CACHE/.publish.lock rc=0
