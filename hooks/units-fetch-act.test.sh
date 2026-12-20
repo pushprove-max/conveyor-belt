@@ -165,4 +165,12 @@ ostamp() { (cd "$T/far2" && HOME=$OH XDG_CONFIG_HOME=$OH/.config XDG_CACHE_HOME=
 ostamp; ostamp
 same 'with an engine that has no p_absent, the second stamp asks the engine for no state folder' \
   'state-dir' "$(cat "$O/log" 2>&1)" stamp-cache-old-engine
+# capabilities: read-only declaration of supported modes. Bug it catches: capabilities missing a token, needing a host
+# file, or accepting unexpected arguments instead of exiting 2.
+cap_out=$(cd / && HOME=/dev/null XDG_CONFIG_HOME=/dev/null CONVEYOR_FOREMAN_DIR=/dev/null bash "$FETCH" capabilities 2>&1); cap_rc=$?
+same 'capabilities reports act, --from, file, and stamp with no host file' \
+  "$(printf 'capabilities\tact\t--from\tfile\tstamp\n0')" "$(printf '%s\n%s' "$cap_out" "$cap_rc")" capabilities-list
+cap_err=$(cd "$T" && bash "$FETCH" capabilities extra 2>&1); cap_rc=$?
+same 'capabilities refuses extra arguments' \
+  "$(printf 'usage: units-fetch.sh capabilities\n2')" "$(printf '%s\n%s' "$cap_err" "$cap_rc")" capabilities-usage
 [ "$fails" = 0 ]

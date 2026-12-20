@@ -56,21 +56,58 @@ function fixesOf($: EngineInterface) {
     .then(r => { if ('error' in r) fixesRead = undefined; return r }))
 }
 
-// The press's command: the fetch script's act mode, in the main checkout. An install whose fetch has no act mode (an
-// engine older than it) would take `act` for a whole fetch: it is never run, and the line says why. A live feed's
-// card's action (a.from) goes with --from, where its snapshot was read: the fetch sends it only when the host file
-// reads that record there. One whose feed does not name that, or a fetch with no --from (it would send it where the
-// host file points, another machine's card), is never sent.
+// Capabilities printed by `units-fetch.sh capabilities`: one TSV line `capabilities\t<token>...`.
+// Any other shape (older fetch output, multi-line output, malformed tokens) returns null so callers fail closed.
+const CAPS_HEAD = 'capabilities\t'
+const CAPS_TOKEN = /^[A-Za-z0-9._-]+$/
+// Run `capabilities` with no host file, project file or Foreman folder so an older fetch (which treats an unknown mode
+// as a full fetch) exits `nofile` right away instead of building snapshots or touching waiter.log.
+const CAPS_PROBE = 'HOME=/dev/null XDG_CONFIG_HOME=/dev/null CONVEYOR_FOREMAN_DIR=/dev/null exec bash "$1" capabilities'
+const CAPS_MS = 10_000
+const capsCache = new Map<string, Promise<ReadonlySet<string>>>()
+
+function parseCaps(stdout: string): ReadonlySet<string> | null {
+  const lines = stdout.split(/\r?\n/).filter(Boolean)
+  const line = lines[0]
+  if (lines.length !== 1 || !line?.startsWith(CAPS_HEAD)) return null
+  const rest = line.slice(CAPS_HEAD.length)
+  if (!rest) return new Set()
+  const tokens = rest.split('\t')
+  if (tokens.some(t => !CAPS_TOKEN.test(t))) return null
+  return new Set(tokens)
+}
+
+// Queries `bash <fetch> capabilities` and caches the result per (fetch path, mtimeMs) so polling stays cheap.
+// An unreadable script, non-zero exit, timeout, or unrecognized output fails closed to an empty set.
+export async function fetchCaps($: EngineInterface, fetch: string): Promise<ReadonlySet<string>> {
+  const st = await $.fs.stat(fetch).catch(() => undefined)
+  if (!st || typeof st.mtimeMs !== 'number' || !Number.isFinite(st.mtimeMs)) return new Set()
+  const key = `${fetch}\0${st.mtimeMs}`
+  const hit = capsCache.get(key)
+  if (hit) return hit
+  const run = $.process.run(['bash', '-c', CAPS_PROBE, 'units-caps', fetch], { cwd: '/', timeoutMs: CAPS_MS }).then(
+    r => (r && r.exitCode === 0 && typeof r.stdout === 'string' ? parseCaps(r.stdout) ?? new Set<string>() : new Set<string>()),
+    () => new Set<string>(),
+  )
+  capsCache.set(key, run)
+  return run
+}
+
+// The press's command: the fetch script's act mode, in the main checkout. An install whose fetch reports no act
+// capability (an engine older than it) is never run, and the line says why. A live feed's card's action (a.from) goes
+// with --from, where its snapshot was read: the fetch sends it only when the host file reads that record there. One
+// whose feed does not name that, or a fetch that reports no --from capability (it would send it where the host file
+// points, another machine's card), is never sent.
 const keptOf = (line: Line) => ({ lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) })
 async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act | null) {
   const row = line.addr, kept = keptOf(line)
   await update($, presses, p => ({ ...p, armed: null, said: { ...p.said, [row]: { text: 'Sending…', sending: true, ...kept } } }))
   const fetch = await ctx.fetch()
-  const text = await $.fs.read(fetch).catch(() => undefined)
+  const caps = await fetchCaps($, fetch)
   let said: Said
-  if (typeof text !== 'string' || !text.includes('"$mode" = act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
+  if (!caps.has('act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
   else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this row; use the Board', ...kept }
-  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this row was read (the project's engine is older); use the Board`, ...kept }
+  else if (a.from && !caps.has('--from')) said = { text: `Not done: ${fetch} cannot check where this row was read (the project's engine is older); use the Board`, ...kept }
   else {
     const at = a.from ? ['--from', a.from.ssh ?? '', a.from.main] : []
     const r = await $.process.run(['bash', fetch, 'act', ...at, a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
@@ -683,8 +720,8 @@ export const pngOf = (b64: string): Png | null => {
 // record there (n.from). The session's own project's cards carry no project name: repo is the own one, as the fetch
 // names it. Used by the Needs you tab's pictures (readPic).
 export async function fileOf($: EngineInterface, fetch: string, cwd: string, n: Need, repo: string, label: string, path: string): Promise<{ path: string } | { why: string }> {
-  const text = await $.fs.read(fetch).catch(() => undefined)
-  if (typeof text !== 'string' || !text.includes('"$mode" = file')) return { why: `${fetch} has no file mode (the project's engine is older)` }
+  const caps = await fetchCaps($, fetch)
+  if (!caps.has('file')) return { why: `${fetch} has no file mode (the project's engine is older)` }
   if (n.from && (n.from.ssh === null || !n.from.main)) return { why: 'the live feed does not name the machine or checkout of this card' }
   const src = n.from ? [n.from.ssh ?? '', n.from.main] : []
   const r = await $.process.run(['bash', fetch, 'file', repo, n.card, label, path, ...src], { cwd, timeoutMs: 75_000 }).catch(() => undefined)
