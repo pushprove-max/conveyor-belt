@@ -240,3 +240,125 @@ termdoctor() {
   fi
   return "$bad"
 }
+
+# WSL2 mount check: inspects actual filesystem types (via p_fstype(), never hardcoded /mnt/*) across checkout,
+# worktree, state, $VERSIONS, and TMPDIR (plus $CALLED when distinct), warning on Windows-mounted 9p/drvfs filesystems.
+wslmountdoctor() {
+  local i fs warned=0 checked=0 unchecked=0
+  local labels=(checkout worktree state versions TMPDIR)
+  local paths=("${MAIN:-}" "${CARDS:-}" "${ST:-}" "${VERSIONS:-}" "${TMPDIR:-/tmp}")
+  local fixes=(
+    "move the checkout to the Linux ext4 filesystem in WSL2"
+    "set CONVEYOR_CARDS or move the project folder to the Linux ext4 filesystem in WSL2"
+    "set stateDir in the host file to a folder on the Linux ext4 filesystem in WSL2"
+    "move XDG_DATA_HOME to the Linux ext4 filesystem in WSL2"
+    "set TMPDIR to a folder on the Linux ext4 filesystem in WSL2 (such as /tmp)"
+  )
+  if [ -n "${CALLED:-}" ] && [ "$CALLED" != "${MAIN:-}" ] && [ "$CALLED" != "${CARDS:-}" ]; then
+    labels+=("current worktree")
+    paths+=("$CALLED")
+    fixes+=("move the worktree to the Linux ext4 filesystem in WSL2")
+  fi
+  for i in "${!labels[@]}"; do
+    [ -n "${paths[i]}" ] || continue
+    if ! fs=$(p_fstype "${paths[i]}"); then
+      unchecked=$((unchecked + 1))
+      continue
+    fi
+    checked=$((checked + 1))
+    case $fs in
+      9p|drvfs)
+        echo "warning: ${labels[i]} (${paths[i]}) is on a Windows-mounted filesystem ($fs), which slows git, builds, and tests; fix: ${fixes[i]}"
+        warned=1 ;;
+    esac
+  done
+  if [ "$warned" = 0 ] && [ "$unchecked" = 0 ] && [ "$checked" -gt 0 ]; then
+    echo "ok: WSL2 filesystem mounts (checkout, worktree, state, versions, and TMPDIR are not on 9p/drvfs)"
+  elif [ "$warned" = 0 ] && [ "$unchecked" -gt 0 ]; then
+    echo "not checked: WSL2 filesystem mounts (could not read mount type via findmnt or /proc/mounts)"
+  fi
+}
+
+# WSL2 bwrap user-namespace probe (used by both research-bash and buildersandbox.sh).
+wslbwrapdoctor() {
+  local bin out='' rc=0
+  if ! bin=$(type -P bwrap 2>/dev/null); then
+    echo "warning: bwrap (bubblewrap) is not installed, so research-bash and buildersandbox.sh cannot isolate sessions; fix: install bubblewrap (sudo apt install bubblewrap)"
+    return 0
+  fi
+  out=$(timeout 5 "$bin" --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc -- true </dev/null 2>&1) || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok: bwrap user namespaces ($bin), for research-bash and buildersandbox.sh"
+  else
+    out=${out%%$'\n'*}
+    echo "warning: bwrap cannot create user namespaces (${out:-exit $rc}); research-bash and buildersandbox.sh need them; fix: enable unprivileged user namespaces in WSL2 or check AppArmor settings"
+  fi
+}
+
+# WSL2 /dev/shm sizing probe reusing testtmpfsinfo() from testtmpfs.sh (no duplicated parsing or size rules).
+wslshmdoctor() {
+  local TTF_HOST TTF_SHM TTF_MODE TTF_DIR TTF_SLOTS TTF_NEED_KB TTF_TOTAL_KB TTF_AVAIL_KB TTF_SHM_OK TTF_ERR
+  declare -F testtmpfsinfo >/dev/null || . "${BASH_SOURCE[0]%/*}/testtmpfs.sh" || return 0
+  if ! testtmpfsinfo; then
+    echo "warning: testtmpfs configuration problem ($TTF_ERR); fix: check testTmpfs and testTmpMB in $TTF_HOST"
+    return 0
+  fi
+  case $TTF_MODE in
+    false)
+      echo "note: $TTF_SHM is not used for tests (testTmpfs is false; tests use /tmp)" ;;
+    path)
+      echo "ok: testtmpfs uses $TTF_DIR" ;;
+    auto)
+      if [ "$TTF_DIR" = "$TTF_SHM" ]; then
+        echo "ok: $TTF_SHM ($((TTF_AVAIL_KB / 1024)) MB free of $((TTF_TOTAL_KB / 1024)) MB, meets $((TTF_NEED_KB / 1024)) MB for testtmpfs with $TTF_SLOTS slot(s))"
+      elif [ "$TTF_SHM_OK" = 0 ]; then
+        echo "warning: $TTF_SHM is unavailable or not writable for testtmpfs, so tests fall back to /tmp; fix: check the $TTF_SHM mount in WSL2 or set testTmpfs in $TTF_HOST"
+      elif [[ $TTF_AVAIL_KB =~ ^[0-9]+$ && $TTF_TOTAL_KB =~ ^[0-9]+$ ]]; then
+        echo "warning: $TTF_SHM has $((TTF_AVAIL_KB / 1024)) MB free ($((TTF_TOTAL_KB / 1024)) MB total), below the $((TTF_NEED_KB / 1024)) MB testtmpfs needs for $TTF_SLOTS slot(s), so tests fall back to /tmp; fix: increase $TTF_SHM (or memory in .wslconfig), lower testTmpMB, or set testTmpfs to false or a Linux ext4 folder in $TTF_HOST"
+      else
+        echo "warning: $TTF_SHM is unavailable or not writable for testtmpfs, so tests fall back to /tmp; fix: check the $TTF_SHM mount in WSL2 or set testTmpfs in $TTF_HOST"
+      fi ;;
+  esac
+}
+
+# WSL2 optional sh-accel probe for gcc and libjq.so.1 (mirrors dlopen("libjq.so.1") in conveyor_builtins.c).
+wslacceldoctor() {
+  local has_gcc=0 has_libjq=0
+  ! type -P gcc >/dev/null 2>&1 || has_gcc=1
+  if ! type -P python3 >/dev/null 2>&1; then
+    if [ "$has_gcc" = 1 ]; then echo "ok: optional gcc, for sh-accel builtins"
+    else echo "note: optional gcc is not installed, so Conveyor runs without sh-accel builtins; fix: install build-essential (sudo apt install build-essential)"; fi
+    echo "not checked: optional libjq.so.1 (python3 is required to probe it)"
+    return 0
+  fi
+  ! python3 -S -c 'import ctypes; ctypes.CDLL("libjq.so.1")' >/dev/null 2>&1 || has_libjq=1
+  if [ "$has_gcc" = 1 ] && [ "$has_libjq" = 1 ]; then
+    echo "ok: optional gcc and libjq.so.1, for sh-accel builtins"
+    return 0
+  fi
+  if [ "$has_gcc" = 1 ]; then echo "ok: optional gcc, for sh-accel builtins"
+  else echo "note: optional gcc is not installed, so Conveyor runs without sh-accel builtins; fix: install build-essential (sudo apt install build-essential)"; fi
+  if [ "$has_libjq" = 1 ]; then echo "ok: optional libjq.so.1, for the sh-accel jq builtin"
+  else echo "note: optional libjq.so.1 is not installed, so the sh-accel jq builtin is skipped and PATH jq is used; fix: install libjq1 (sudo apt install libjq1)"; fi
+}
+
+# WSL2 Chromium probe reusing shotsbin() and shotsnote() from conveyor/commands/shots.sh.
+wslchromiumdoctor() {
+  local bin
+  declare -F shotsbin >/dev/null || . "${BASH_SOURCE[0]%/*}/../commands/shots.sh" || return 0
+  if bin=$(shotsbin); then
+    echo "ok: Chromium for conveyor.sh shots ($bin)"
+  else
+    shotsnote
+  fi
+}
+
+# WSL2 diagnostics for doctor() (lib/setup.sh): mount types, bwrap user namespaces, /dev/shm sizing,
+# optional gcc/libjq.so.1, and Chromium (shots.sh). tmux is checked by req_report() and termdoctor().
+wsldoctor() {
+  wslmountdoctor
+  wslbwrapdoctor
+  wslshmdoctor
+  wslacceldoctor
+  wslchromiumdoctor
+}

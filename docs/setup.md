@@ -87,6 +87,23 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
 
 Conveyor runs on macOS and Linux.
 
+On WSL2, `conveyor.sh doctor` also runs these checks:
+
+- Filesystem mounts for the checkout, worktree, state, versions, `TMPDIR`, and the current worktree. It reads the
+  actual mount type (`9p` or `drvfs`) through `findmnt` or `/proc/mounts`, and resolves missing paths through their
+  nearest existing ancestor. When a folder sits on a Windows-mounted filesystem, `doctor` warns and tells you to move
+  it to the Linux ext4 filesystem.
+- `bwrap` (bubblewrap) availability and user-namespace support, for isolated sessions (`research-bash` and
+  `buildersandbox.sh`). When `bwrap` is missing or cannot create user namespaces, `doctor` prints a warning with the
+  fix.
+- `/dev/shm` writability and free space against `testTmpfs` and `testTmpMB` in the host file. When `testTmpfs` is
+  `"auto"`, `doctor` reports whether `/dev/shm` meets the size that test runs need or falls back to `/tmp`. When
+  `testTmpfs` is a folder path, `doctor` reports that path without a size check. When `testTmpfs` is `false`, `doctor`
+  prints a note.
+- Optional `gcc` and `libjq.so.1`, for optional built-in accelerators. When `python3` is missing, `doctor` reports
+  `libjq.so.1` as `not checked`.
+- Chromium for `conveyor.sh shots`. On WSL2, `doctor` reports it once (`ok:` or the shots `note:`).
+
 ## Install
 
 To install from a terminal without Claude Code, run `sh install.sh` from this repository (optional `--repo <url>`

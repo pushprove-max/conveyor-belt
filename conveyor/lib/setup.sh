@@ -2034,7 +2034,10 @@ doctor() {
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
   ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
   # The browser of conveyor.sh shots (commands/shots.sh): optional, a card goes on without pictures, so a note.
-  { declare -F shotsnote >/dev/null || . "${BASH_SOURCE[0]%/*}/../commands/shots.sh"; } && shotsnote
+  # On WSL2, wsldoctor() reports Chromium (ok or note) below so it is not printed twice.
+  if ! p_wsl; then
+    { declare -F shotsnote >/dev/null || . "${BASH_SOURCE[0]%/*}/../commands/shots.sh"; } && shotsnote
+  fi
   if [ ! -e "$HOST" ]; then no "the host file $HOST" "run /conveyor-belt:setup, which writes it"
   elif ! type -P jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
   elif ! jq -e 'type == "object"' "$HOST" >/dev/null 2>&1; then no "a readable host file at $HOST" "make it a JSON object"
@@ -2100,6 +2103,7 @@ doctor() {
   elif boardcert; then echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit $BOARD_CURL); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board"
   else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || { bad=1; board_bad=1; }
+  ! p_wsl || { { declare -F wsldoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && wsldoctor; }
   agentfiles
   if ! type -P jq >/dev/null || ! type -P git >/dev/null; then
     echo "not checked: the pack, its models' programs, the pin and the terms file: they are read with jq and git"

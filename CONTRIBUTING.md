@@ -172,7 +172,7 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   before the tag (`conveyor.sh release-prep` and `conveyor.sh release`, [Releases](docs/releases.md)). No push or
   pull request starts a test run.
 
-Windows under WSL is not named as supported: no test runs on it.
+On WSL2, `conveyor.sh doctor` checks filesystem mounts, `bwrap` user namespaces, `/dev/shm` size, optional `gcc` and `libjq.so.1`, and Chromium. No release test runs on WSL2 yet.
 
 ## Foreman live check
 
