@@ -492,9 +492,7 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertIn(b"script-src 'self'", board.body)
         self.assertIn(b"frame-src 'self'", board.body)
         self.assertNotIn(b'wasm-unsafe-eval', board.body)
-        self.assertIn(b"script-src 'self' 'wasm-unsafe-eval';", page)
-        self.assertIn(b"img-src 'self' blob:;", page)
-        self.assertIn(b"style-src 'self' 'unsafe-inline'", page)
+        self.assertNotRegex(page, rb'(?is)<meta\b[^>]*http-equiv\s*=\s*["\']?Content-Security-Policy')
 
     def test_policy_post_enforces_own_page_and_live_admin_session(self):
         # Bug: POST /api/terms/policy bypassing own_page(), accepting malformed/oversized bodies, trusting pp_device

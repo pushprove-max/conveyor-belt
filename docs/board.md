@@ -158,10 +158,9 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Programs inside the terminal can display inline images with SIXEL or iTerm2's inline image protocol (IIP: PNG, JPEG
   and GIF). Kitty graphics protocol is not supported. Each pane loads `@xterm/addon-image` with bounded memory and size
   limits (`storageLimit` 64 MiB, `pixelLimit` 4096 × 4096, `sixelSizeLimit` and `iipSizeLimit` 16 MiB, and
-  `enableSizeReports` off). On `/terminal` only, the page CSP allows `'wasm-unsafe-eval'` in `script-src` for the
-  addon's WebAssembly decoders and `blob:` in `img-src` for the IIP fallback when `createImageBitmap` is unavailable.
-  The rest of the Board keeps neither allowance. If the addon fails to load, the terminal still opens without inline
-  image rendering.
+  `enableSizeReports` off). `/terminal` has no `<meta>` Content-Security-Policy tag. The rest of the Board keeps
+  `script-src 'self'` and `img-src 'self'` with no `'wasm-unsafe-eval'` or `blob:`. If the addon fails to load, the
+  terminal still opens without inline image rendering.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.

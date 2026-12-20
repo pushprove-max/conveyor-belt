@@ -4,8 +4,8 @@ The standalone `/terminal` page renders terminal sessions with [xterm.js](https:
 `@xterm/addon-fit` 0.11.0, `@xterm/addon-web-links` 0.12.0, `@xterm/addon-unicode11` 0.9.0, `@xterm/addon-webgl`
 0.19.0, `@xterm/addon-search` 0.16.0, `@xterm/addon-image` 0.9.0, `@xterm/addon-progress` 0.2.0,
 `@xterm/addon-program-status` 0.1.0, and opt-in `@xterm/addon-ligatures` 0.11.0-beta.334). The page loads no code from
-another site (its security policy allows only its own folder), so the files it uses are kept here and served by the
-dashboard's own server. They are loaded only on `/terminal`, never in the main Board startup bundle.
+another site, so the files it uses are kept here and served by the dashboard's own server. They are loaded only on
+`/terminal`, never in the main Board startup bundle.
 
 - Source packages (npm):
   - `@xterm/xterm@6.0.0`

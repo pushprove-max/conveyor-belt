@@ -628,17 +628,12 @@ test('phone Pulse sheet makes touch bar inert and blocks Esc, Ctrl+C, and Paste 
 });
 
 // CSP/stylesheet check: jsdom enforces neither <meta> CSP nor CSS layout rules, so check text directly.
-// Bug it catches (#3718, #3754, #3844): terminal.html omitted frame-src 'self', dropped style-src 'unsafe-inline'
-// for xterm.js, weakened default-src/connect-src, dropped owner-approved wasm-unsafe-eval/blob: for
-// @xterm/addon-image, or terminal.css missed pulse-overlay, pulse-sheet, or data-theme rules.
-test('terminal.html CSP scopes wasm-unsafe-eval and blob: to /terminal and terminal.css defines dock/theme rules', () => {
+// Bug it catches (#3851): terminal.html still shipped a <meta http-equiv="Content-Security-Policy"> tag blocking
+// addons, WebAssembly decoders, inline images, or fonts; or terminal.css missed pulse-overlay, pulse-sheet, or
+// data-theme rules.
+test('terminal.html has no meta CSP tag and terminal.css defines dock/theme rules', () => {
   const html = read('terminal.html');
-  assert.match(html, /default-src 'none';/);
-  assert.match(html, /script-src 'self' 'wasm-unsafe-eval';/);
-  assert.match(html, /img-src 'self' blob:;/);
-  assert.match(html, /connect-src 'self';/);
-  assert.match(html, /style-src 'self' 'unsafe-inline';/);
-  assert.match(html, /frame-src 'self';/);
+  assert.doesNotMatch(html, /<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy/i);
 
   const sheet = read('terminal.css');
   assert.match(sheet, /:root\[data-theme="dark"\]/);
