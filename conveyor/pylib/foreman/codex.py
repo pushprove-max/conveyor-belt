@@ -60,8 +60,9 @@ def _message(item):
 class Codex:
     cli = "codex"
 
-    def __init__(self, path):
+    def __init__(self, path, model=None):
         self.path = path
+        self.model = model
         self.command = client.command(path)
 
     def _check(self, cwd, env):
@@ -78,8 +79,9 @@ class Codex:
                    Path(env["CODEX_HOME"], "sessions").glob(f"*/*/*/rollout-*-{sid}.jsonl"))
 
     def argv(self, native):
+        model = ["--model", self.model] if self.model else []
         tail = ["resume", "--json", _id(native), "-"] if native is not None else ["--json", "-"]
-        return [*self.command, *_POLICY, *tail]
+        return [*self.command, *_POLICY, *model, *tail]
 
     @staticmethod
     def attach(argv, prompt, path):
@@ -122,8 +124,8 @@ class Codex:
         yield {"id": sid, "finished": True, "text": json.dumps(data["request"]), "error": False}
 
 
-def connect(path):
-    driver = Codex(path)
+def connect(path, model=None):
+    driver = Codex(path, model=model)
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
         driver._check(cwd, client.profile(driver.cli))
     return driver, lambda request: None

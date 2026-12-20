@@ -309,7 +309,12 @@ test('choiceSummaryFor returns labels and descriptions for every New terminal se
       desc: 'Set lanes.research in .conveyor/project.json for api.',
     });
   }
+  // Research lane displays the selected CLI, falling back to lanes.research.cli when cli is empty.
   assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis: { api: 'codex' } }, 'api', 'claude'), {
+    title: 'Research lane · Claude Code',
+    desc: 'Opens the guarded Research lane worktree for api.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis: { api: 'codex' } }, 'api', ''), {
     title: 'Research lane · Codex',
     desc: 'Opens the guarded Research lane worktree for api.',
   });
@@ -545,6 +550,20 @@ test('buildNewPayload sends mode yolo only for YOLO-capable agent sessions', () 
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-local', 'yolo'), { kind: 'shell-local', repo: 'api' });
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-host', 'yolo'), { kind: 'shell-host', repo: 'api' });
   assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'shell-local', 'yolo'), { kind: 'lane-fast', repo: 'api', cli: 'shell-local' });
+  // Bug it catches (#3853): buildNewPayload dropped model on agent sessions, sent empty model, or leaked model onto shells.
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'claude', 'auto', 'claude-sonnet-5-5'), {
+    kind: 'foreman', repo: 'api', cli: 'claude', model: 'claude-sonnet-5-5',
+  });
+  assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'codex', 'yolo', 'gpt-5-codex'), {
+    kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo', model: 'gpt-5-codex',
+  });
+  assert.deepEqual(modals.buildNewPayload('lane-research', 'api', 'opencode', 'auto', 'opencode:p/m'), {
+    kind: 'lane-research', repo: 'api', cli: 'opencode', model: 'opencode:p/m',
+  });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'claude', 'auto', ''), { kind: 'foreman', repo: 'api', cli: 'claude' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-local', 'auto', 'claude-sonnet-5-5'), { kind: 'shell-local', repo: 'api' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-host', 'auto', 'claude-sonnet-5-5'), { kind: 'shell-host', repo: 'api' });
+  assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'shell-local', 'auto', 'gpt-5-codex'), { kind: 'lane-fast', repo: 'api', cli: 'shell-local' });
 });
 
 // Bug it catches (#3848): openExitedSession left stale entry.programStatus in memory when a session exited.

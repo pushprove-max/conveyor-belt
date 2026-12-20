@@ -759,6 +759,10 @@
       state.newKind = null;
       els.newSession.value = 'foreman';
       els.newMode.value = 'auto';
+      els.newModel.value = '';
+      delete els.newModel.dataset.repo;
+      delete els.newModel.dataset.cli;
+      delete els.newModel.dataset.kind;
       actions.syncCliOptions();
       actions.setErr(els.newError, '');
     } else if (modalEl === els.modalPolicy) {
@@ -816,6 +820,8 @@
       newSession: byId('new-session'),
       newCli: byId('new-cli'),
       newCliHost: byId('new-cli-host'),
+      newModelRow: byId('new-model-row'),
+      newModel: byId('new-model'),
       newModeRow: byId('new-mode-row'),
       newMode: byId('new-mode'),
       newChoiceTitle: byId('new-choice-title'),
@@ -926,6 +932,8 @@
 
   function parseCapability(data) {
     const rawClis = data.researchClis;
+    const rawResearchModels = data.researchModels;
+    const rawModels = data.models;
     return {
       mode: data.mode || 'off',
       enrolled: Boolean(data.enrolled),
@@ -936,6 +944,10 @@
       foremenError: typeof data.foremenError === 'string' ? data.foremenError : '',
       hostError: typeof data.hostError === 'string' ? data.hostError : '',
       researchClis: (rawClis && typeof rawClis === 'object' && !Array.isArray(rawClis)) ? rawClis : {},
+      researchModels: (rawResearchModels && typeof rawResearchModels === 'object' && !Array.isArray(rawResearchModels))
+        ? rawResearchModels
+        : {},
+      models: (rawModels && typeof rawModels === 'object' && !Array.isArray(rawModels)) ? rawModels : {},
     };
   }
 

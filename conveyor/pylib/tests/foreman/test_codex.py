@@ -971,6 +971,28 @@ sys.exit(2)
                     claim.assert_not_called()
                     self._assert_short_error(cli, err.getvalue(), home)
 
+    def test_driver_model_flag_and_inspect(self):
+        # Bug caught (#3853): Foreman non-Claude drivers did not include --model <m> in argv() or rejected it in
+        # inspect() because tail-position checks assumed fixed args.
+        for cli, cls, native_id, model in (
+            ("codex", codex.Codex, "11111111-1111-4111-8111-111111111111", "cx-1"),
+            ("opencode", opencode.OpenCode, "ses_1234", "p/m"),
+            ("antigravity", antigravity.Antigravity, "cv-1234", "gem-1"),
+        ):
+            with self.subTest(cli=cli):
+                drv = cls(f"/usr/bin/{cli}", model=model)
+                for sid in (None, native_id):
+                    argv = drv.argv(sid)
+                    idx = argv.index("--model")
+                    self.assertEqual(argv[idx + 1], model)
+                    with tempfile.TemporaryDirectory() as cwd, \
+                            mock.patch.object(drv, "_check"), \
+                            mock.patch.object(drv, "exists", return_value=True), \
+                            mock.patch.object(antigravity, "_isolated"):
+                        got = drv.inspect(argv, cwd, {"HOME": cwd, "XDG_CONFIG_HOME": cwd})
+                        self.assertTrue(got["deny_all"])
+                self.assertNotIn("--model", cls(f"/usr/bin/{cli}").argv(None))
+
 
 if __name__ == "__main__":
     unittest.main()

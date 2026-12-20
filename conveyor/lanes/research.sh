@@ -43,28 +43,29 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 
-prepare() { # <create|exec> <models in force> [want_cli]
-  local mode=$1 models=$2 want_cli=${3:-} pack lane_cli pin shim jail pd err b cfg
+prepare() { # <create|exec> <models in force> [want_cli] [want_model]
+  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} pack lane_cli pin shim jail pd err b cfg
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   [ -n "$lane" ] || { echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2; return 1; }
   lane_cli=$(jq -er '.cli // "claude"' <<<"$lane") || return 1
-  if [ "$mode" = exec ] && [ "$want_cli" != "$lane_cli" ]; then
-    echo "conveyor: lanes.research in $pack is set to $lane_cli, not $want_cli; pass --cli $lane_cli or update lanes.research" >&2
-    return 1
-  fi
-  cli=$lane_cli
+  cli=${want_cli:-$lane_cli}
   if [ "$mode" = create ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
     echo "conveyor: research lane (claude) skipped: Claude Code is not installed"
     skipped=1
     return 0
   fi
-  model=$(jq -er '.model' <<<"$lane") && effort=$(jq -er '.effort' <<<"$lane") || return 1
-  err=$(jq -er --argjson lane "$lane" --arg cli "$cli" "$OKMODELS"'
+  if [ -n "$want_model" ]; then
+    model=$want_model
+  else
+    model=$(jq -er '.model' <<<"$lane") || return 1
+  fi
+  effort=$(jq -er '.effort' <<<"$lane") || return 1
+  err=$(jq -er --arg model "$model" --arg cli "$cli" "$OKMODELS"'
     okmodels("builder")[$cli] | arrays
-    | if any(.[]; . == $lane.model) then ""
-      else "\($lane.model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
+    | if any(.[]; . == $model) then ""
+      else "\($model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
     || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
   [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
@@ -102,7 +103,7 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
   fi
   if [ "$mode" = exec ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
-    echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or set lanes.research.cli to codex, opencode, or antigravity" >&2
+    echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or pass --cli codex, opencode, or antigravity with --model" >&2
     return 1
   fi
   ld=${CONVEYOR_STATE_DIR:?}/lanes/research
@@ -134,20 +135,28 @@ create() { # <models in force>
   printf '\n'
 }
 
-execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]
-  local models=$1 want_cli='' perm_mode=auto main lane w ld f empty cli model effort settings='' launch=()
-  if { [ "$#" -ne 3 ] && [ "$#" -ne 5 ]; } || [ "${2:-}" != --cli ]; then
-    echo "usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]" >&2
-    return 2
-  fi
-  want_cli=$3
-  if [ "$#" -eq 5 ]; then
-    if [ "${4:-}" != --mode ]; then
-      echo "usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]" >&2
-      return 2
-    fi
-    perm_mode=$5
-  fi
+execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]
+  local usage="usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]"
+  if [ "$#" -lt 1 ]; then echo "$usage" >&2; return 2; fi
+  local models=$1 want_cli='' want_model='' perm_mode=auto seen_cli='' seen_model='' seen_mode=''
+  local main lane w ld f empty cli model effort settings='' launch=()
+  shift
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --cli)
+        [ -z "$seen_cli" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
+        seen_cli=1; want_cli=$2; shift 2 ;;
+      --model)
+        [ -z "$seen_model" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
+        seen_model=1; want_model=$2; shift 2 ;;
+      --mode)
+        [ -z "$seen_mode" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
+        seen_mode=1; perm_mode=$2; shift 2 ;;
+      *)
+        echo "$usage" >&2; return 2 ;;
+    esac
+  done
+  [ -n "$seen_cli" ] || { echo "$usage" >&2; return 2; }
   case $want_cli in
     claude | codex | opencode | antigravity) ;;
     *)
@@ -160,7 +169,7 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--mo
       echo "conveyor: invalid research lane mode '${perm_mode}'; expected auto or yolo" >&2
       return 2 ;;
   esac
-  prepare exec "$models" "$want_cli" || return 1
+  prepare exec "$models" "$want_cli" "$want_model" || return 1
   cd "$w" || return 1
   exec "${launch[@]}"
 }
@@ -220,11 +229,11 @@ RESEARCH_PRETOOLUSE='def research_pretooluse:
 
 claudesettings() {
   mkdir -p "$w/.claude" && chmod u+w "$w/.claude" || return 1
-  jq -n --argjson l "$lane" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/reports" '
+  jq -n --arg model "$model" --arg effort "$effort" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/reports" '
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
     '"$RESEARCH_PRETOOLUSE"'
-    {model: $l.model, effortLevel: $l.effort, enableAllProjectMcpServers: false, mcpServers: {},
+    {model: $model, effortLevel: $effort, enableAllProjectMcpServers: false, mcpServers: {},
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
        PreToolUse: research_pretooluse,
@@ -522,5 +531,5 @@ case ${1:-} in
     HERE=$HERE/lanes
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${2:-}"; fi ;;
   start | guard) "$1" ;;
-  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
+  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
 esac

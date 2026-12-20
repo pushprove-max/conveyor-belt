@@ -228,6 +228,59 @@ t_wholereviewstale() {
     || fail "wrrun() did not prune the missing registered worktree and run the review (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
+# Issue 3858, D2. Bug it catches: wrrun() called git worktree add without -f, so when a missing worktree path was
+# still registered (here tadrop is a no-op so git worktree prune does not clear it first), checkout failed with
+# 'missing but already registered worktree'.
+t_wholereviewaddforce() {
+  local wt wl
+  setup '[]'; wrparts
+  mkdir -p "$ST/whole/7" || fail "the parent review folder could not be made"
+  wt=$(cd "$ST/whole/7" && pwd -P)/whole
+  git -C "$R" worktree add -q --detach "$wt" HEAD || fail "the stale worktree could not be made"
+  rm -rf "$ST/whole/7"
+  wl=$(git -C "$R" worktree list --porcelain) && grep -qxF "worktree $wt" <<<"$wl" || fail "git did not keep the missing worktree registered"
+  fx_in "tadrop() { :; }
+    $(wrstub '"VERDICT: GO"')
+    umbrellas '$WR7'"
+  [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
+    && [ "$(jq -r .result "$ST/whole.jsonl" 2>/dev/null)" = none ] \
+    && ! grep -qF 'missing but already registered worktree' "$T/$CASE/run.out" \
+    || fail "wrrun() did not check out past the missing registered worktree with add -f (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3858, D1. Bug it catches: a failed whole-feature review stayed in Needs you forever because Dismiss was
+# in-memory only and nothing wrote a dismissed line to whole.jsonl. Verifies whole dismiss refuses when locked,
+# missing, non-failed or malformed; writes {issue, time, result: "dismissed", by} after a failed line; clears the
+# snapshot's needsYou.whole list; and the next turn runs no second review, closes #7, and writes no null-card line.
+t_wholereviewdismiss() {
+  local out lk snap lines
+  setup '[]'; wrparts
+  jq -cn '{issue: 7, time: "2026-12-20T13:41:56Z", result: "failed", card: "whole-7", reason: "checkout failed"},
+    {issue: 8, time: "2026-12-20T13:41:57Z", result: "none", card: "whole-8"}' > "$ST/whole.jsonl"
+  out=$(loop whole dismiss 8 2>&1) && fail "whole dismiss accepted a non-failed line: $out"
+  out=$(loop whole dismiss 99 2>&1) && fail "whole dismiss accepted an issue with no line: $out"
+  exec {lk}>>"$ST/whole.jsonl.lock"; flock "$lk" || fail "the lock could not be taken"
+  out=$(loop whole dismiss 7 2>&1) && { exec {lk}>&-; fail "whole dismiss wrote while WHOLE.lock was held: $out"; }
+  exec {lk}>&-
+  snap=$(loop snapshot --fresh) && [ "$(jq -c '[.needsYou.whole[].issue]' <<<"$snap")" = '[7]' ] \
+    || fail "snapshot did not list failed #7 before dismiss: $(jq -c '.needsYou.whole' <<<"$snap")"
+  out=$(loop whole dismiss --by 'Board user owner' 7 2>&1) || fail "whole dismiss refused failed #7: $out"
+  lines=$(jq -sc '[.[] | select(.issue == 7)]' "$ST/whole.jsonl")
+  [ "$(jq -c '[.[1] | {issue, result, by, hasTime: ((.time | type) == "string")}]' <<<"$lines")" = '[{"issue":7,"result":"dismissed","by":"Board user owner","hasTime":true}]' ] \
+    || fail "whole.jsonl did not get the expected dismissed line: $lines"
+  out=$(loop whole dismiss 7 2>&1) && fail "whole dismiss accepted an already-dismissed issue: $out"
+  snap=$(loop snapshot --fresh) && [ "$(jq -c '.needsYou.whole' <<<"$snap")" = '[]' ] \
+    || fail "snapshot still listed #7 after dismiss: $(jq -c '.needsYou.whole' <<<"$snap")"
+  fx_in "$(wrstub '"VERDICT: GO"')
+    umbrellas '$WR7'"
+  [ ! -e "$STUB/wr.calls" ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
+    && ! jq -e 'select(.step == "whole" and (.card == "null" or .result == "dismissed"))' "$ST/cards.jsonl" >/dev/null 2>&1 \
+    || fail "after dismiss, the next turn ran a review, kept #7 open, or wrote a bad card record (calls: $(cat "$STUB/wr.calls" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+  echo 'not json' >> "$ST/whole.jsonl"
+  out=$(loop whole dismiss 7 2>&1) && fail "whole dismiss accepted malformed whole.jsonl: $out"
+  grep -qF 'line 4' <<<"$out" || fail "whole dismiss error did not name the bad line: $out"
+}
+
 # Issue 3214, D4. Bug it catches: a review whose CLI failed twice left the parent open, or closed it with no word.
 # The stub is review(), so reviewed() runs its two tries as for a card.
 t_wholereviewfail() {

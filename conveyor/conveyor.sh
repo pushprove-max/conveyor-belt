@@ -211,6 +211,7 @@ cmd github github.sh -
 cmd main-test main-test.sh -
 cmd survey survey.sh -
 cmd declined declined.sh -
+cmd whole whole.sh 'whole dismiss [--by <who>] <issue>'
 cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [stop [<run id>]]'
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'

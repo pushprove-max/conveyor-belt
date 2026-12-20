@@ -114,6 +114,23 @@
     return isValidAgentCli(cli) ? cli : null;
   }
 
+  function researchModelForRepo(state, repo) {
+    const map = state && state.researchModels;
+    if (!repo || !map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, repo)) return null;
+    const model = map[repo];
+    return (typeof model === 'string' && model) ? model : null;
+  }
+
+  function modelsForRepoCli(state, repo, cli) {
+    if (!repo || !cli || isShellCli(cli)) return [];
+    const byRepo = state && state.models;
+    if (!byRepo || typeof byRepo !== 'object' || !Object.prototype.hasOwnProperty.call(byRepo, repo)) return [];
+    const byCli = byRepo[repo];
+    if (!byCli || typeof byCli !== 'object' || !Object.prototype.hasOwnProperty.call(byCli, cli)) return [];
+    const list = byCli[cli];
+    return Array.isArray(list) ? list.filter((m) => typeof m === 'string' && m) : [];
+  }
+
   function canStartFreshForeman(state, session) {
     return Boolean(
       state && state.unlocked && session && session.kind === 'foreman'
@@ -131,11 +148,12 @@
     return NEW_LANE_KINDS.has(newKind) || cli === 'claude';
   }
 
-  function buildNewPayload(newKind, repo, cli, mode) {
+  function buildNewPayload(newKind, repo, cli, mode, model) {
     const payload = NEW_LANE_KINDS.has(newKind)
       ? { kind: newKind, repo, cli }
       : (isShellCli(cli) ? { kind: cli, repo } : { kind: 'foreman', repo, cli });
     if (supportsYoloMode(newKind, cli) && mode === 'yolo') payload.mode = 'yolo';
+    if (!isShellCli(cli) && typeof model === 'string' && model) payload.model = model;
     return payload;
   }
 
@@ -166,7 +184,7 @@
   function resolveCliValue(current, isResearch, configured, policy) {
     if (isResearch) {
       if (configured) return configured;
-      return isShellCli(current) ? 'claude' : current;
+      return (!current || isShellCli(current)) ? 'claude' : current;
     }
     if (!policy.allowHost && current === 'shell-host') return 'shell-local';
     if (policy.remoteOnly && (!current || current === 'shell-local')) return 'shell-host';
@@ -181,6 +199,63 @@
     if (hide) els.newMode.value = 'auto';
   }
 
+  function syncNewSubmit(ctx) {
+    const { els, state } = ctx;
+    const repo = els.newProject.value;
+    const cli = els.newCli.value;
+    const isResearch = state.newKind === 'lane-research';
+    const configured = isResearch ? researchCliForRepo(state, repo) : null;
+    els.newSubmit.disabled = !repo || !cli || (isResearch && (!configured || !els.newModel.value));
+  }
+
+  function syncModelField(ctx) {
+    const { els, state } = ctx;
+    const repo = els.newProject.value;
+    const cli = els.newCli.value;
+    const kind = state.newKind || 'foreman';
+    const isResearch = kind === 'lane-research';
+    const configured = isResearch ? researchCliForRepo(state, repo) : null;
+    const hide = !repo || !cli || isShellCli(cli) || (isResearch && !configured);
+    const prev = els.newModel.value;
+    const sameContext = els.newModel.dataset.repo === repo
+      && els.newModel.dataset.cli === cli
+      && els.newModel.dataset.kind === kind;
+    els.newModel.textContent = '';
+    els.newModel.dataset.repo = repo;
+    els.newModel.dataset.cli = cli;
+    els.newModel.dataset.kind = kind;
+    if (hide) {
+      els.newModelRow.hidden = true;
+      els.newModel.disabled = true;
+      els.newModel.value = '';
+    } else {
+      const list = modelsForRepoCli(state, repo, cli);
+      if (!isResearch) {
+        const defOpt = document.createElement('option');
+        defOpt.value = '';
+        defOpt.textContent = 'CLI default';
+        els.newModel.appendChild(defOpt);
+      }
+      for (const model of list) {
+        const opt = document.createElement('option');
+        opt.value = model;
+        opt.textContent = model;
+        els.newModel.appendChild(opt);
+      }
+      els.newModelRow.hidden = false;
+      els.newModel.disabled = isResearch && list.length === 0;
+      if (sameContext && (prev ? list.includes(prev) : !isResearch)) {
+        els.newModel.value = prev;
+      } else if (isResearch) {
+        const preferred = researchModelForRepo(state, repo);
+        els.newModel.value = (preferred && list.includes(preferred)) ? preferred : (list[0] || '');
+      } else {
+        els.newModel.value = '';
+      }
+    }
+    syncNewSubmit(ctx);
+  }
+
   function syncCliOptions(ctx) {
     const { els, state } = ctx;
     const isResearch = state.newKind === 'lane-research';
@@ -190,7 +265,7 @@
     for (const opt of els.newCli.querySelectorAll('option')) {
       if (opt === els.newCliHost) continue;
       const keep = isResearch
-        ? (configured ? opt.value === configured : opt.value !== 'shell-local')
+        ? opt.value !== 'shell-local'
         : (opt.value !== 'shell-local' || policy.allowLocal);
       opt.disabled = !keep;
       opt.hidden = !keep;
@@ -199,8 +274,8 @@
     els.newCliHost.disabled = !policy.allowHost;
     els.newCli.value = resolveCliValue(els.newCli.value, isResearch, configured, policy);
     els.newCli.disabled = isResearch && !configured;
-    els.newSubmit.disabled = !repo || !els.newCli.value || (isResearch && !configured);
     syncModeField(ctx);
+    syncModelField(ctx);
   }
 
   function choiceSummaryFor(state, repo, cli) {
@@ -213,7 +288,8 @@
           desc: `Set lanes.research in .conveyor/project.json for ${repo}.`,
         };
       }
-      const label = window.DASH_TERM_UI.sessionCliLabel({ cli: configured });
+      const activeCli = isValidAgentCli(cli) ? cli : configured;
+      const label = window.DASH_TERM_UI.sessionCliLabel({ cli: activeCli });
       return { title: `Research lane · ${label}`, desc: `Opens the guarded Research lane worktree for ${repo}.` };
     }
     if (!cli) return { title: 'CLI required', desc: 'Select a CLI to start a terminal.' };
@@ -249,11 +325,15 @@
     }
     if (state.newKind === 'lane-research') {
       const configured = researchCliForRepo(state, els.newProject.value);
+      const activeCli = isValidAgentCli(els.newCli.value) ? els.newCli.value : configured;
+      const noModels = Boolean(configured && modelsForRepoCli(state, els.newProject.value, activeCli).length === 0);
       actions.setText(
         els.newCliNote,
-        configured
-          ? `Starting here launches the guarded Research lane (${configured}) in the verified Research lane worktree. Change lanes.research.cli in .conveyor/project.json to use another CLI.`
-          : 'Research lane is not configured in .conveyor/project.json for this project. Set lanes.research and run conveyor.sh lane research create.',
+        !configured
+          ? 'Research lane is not configured in .conveyor/project.json for this project. Set lanes.research and run conveyor.sh lane research create.'
+          : noModels
+            ? `No allowed models are configured for ${activeCli} in this project. Pick another CLI or allow a model for ${activeCli} in the project pack.`
+            : `Starting here launches the guarded Research lane (${activeCli}) in the verified Research lane worktree.`,
       );
       els.newCliNote.hidden = false;
       return;
@@ -334,6 +414,7 @@
       els.newCli.value = 'shell-host';
     }
     syncModeField(ctx);
+    syncModelField(ctx);
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
   }
@@ -690,8 +771,10 @@
     els.newSession.addEventListener('change', () => handleSessionChange(ctx));
     els.newCli.addEventListener('change', () => {
       syncModeField(ctx);
+      syncModelField(ctx);
       updateCliNote(ctx);
     });
+    els.newModel.addEventListener('change', () => syncNewSubmit(ctx));
   }
 
   function createTermModals(deps) {
@@ -715,6 +798,7 @@
       syncPolicyFields: () => syncPolicyFields(ctx),
       handlePolicySubmit: (ev) => handlePolicySubmit(ctx, ev),
       syncCliOptions: () => syncCliOptions(ctx),
+      syncNewSubmit: () => syncNewSubmit(ctx),
       updateCliNote: () => updateCliNote(ctx),
       wireNewModalEvents: () => wireNewModalEvents(ctx),
     };

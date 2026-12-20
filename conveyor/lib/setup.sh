@@ -83,6 +83,9 @@ researchdefault() {
 # The question "Turn off Claude Code's prompt suggestions and away summaries, ...?" (commands/setup.md): answered by
 # --lean-settings yes|no, for this machine, not the project; the answer is saved and the settings written or taken
 # away (leanset(), lib/lean.sh). With no answer, nothing changes.
+# The question "Let Claude Code's auto mode run Conveyor's commands ...?" (commands/setup.md): answered by
+# --auto-allow yes|no, for this machine; the answer is saved and the allow sentence written or taken away
+# (autoallow(), lib/lean.sh). With no answer, nothing changes.
 # The questions "Which route does the builder use?" and "Which route does the reviewer use?" (docs/setup.md): asked
 # (exit 2, nothing written) on every run while the role's CLI has no route set in the host file and has a second
 # route: a local API proxy (findproxy()) or the provider's own API with a key (routeask()); before them, where that
@@ -100,7 +103,7 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
 LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -200,12 +203,12 @@ setup_ask_spine() { # <array var> <proposal>
   fi
 }
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
-  # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
-  # question.
-  [ "$#:${1-}" != 2:--lean-settings ] || alone=1
+  # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
+  # no project question.
+  [ "$#:${1-}" != 2:--lean-settings ] && [ "$#:${1-}" != 2:--auto-allow ] || alone=1
   # --foreman given alone sets up the Foreman on an already-configured project without asking whole-project questions.
   if [ "$#:${1-}" = 1:--foreman ]; then
     [ -f "$PACK" ] || { echo "conveyor: $MAIN has no pack ($PACK); run /conveyor-belt:setup first" >&2; return 2; }
@@ -235,6 +238,7 @@ setup() { # as SETUP_USAGE
       --link) lk=${2-}; [[ $lk == yes || $lk == no ]] || { set -- x; break; } ;;
       --serena) se=${2-}; [[ $se == yes || $se == no ]] || { set -- x; break; } ;;
       --lean-settings) lns=${2-}; [[ $lns == yes || $lns == no ]] || { set -- x; break; } ;;
+      --auto-allow) aa=${2-}; [[ $aa == yes || $aa == no ]] || { set -- x; break; } ;;
       --matt-skills) mts=${2-}; [[ $mts == yes || $mts == no ]] || { set -- x; break; } ;;
       --worktree-setup) ws=${2-}; [ -n "$ws" ] || { set -- x; break; } ;;
       --lint) lc=${2-}; [ -n "$lc" ] || { set -- x; break; } ;;
@@ -262,7 +266,7 @@ setup() { # as SETUP_USAGE
   # --spine-files is the list of --spine yes: given with no yes, it is a wrong call.
   [ "$sp" = yes ] || [ ${#spf[@]} = 0 ] || set -- x
   [ $# = 0 ] || { echo "usage: conveyor.sh $SETUP_USAGE" >&2; return 2; }
-  [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leanset "$lns"; return; }
+  [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { [ -z "$lns" ] || leanset "$lns"; } && { [ -z "$aa" ] || autoallow "$aa"; }; return; }
   if [ -n "$bo" ]; then
     fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
   fi
@@ -475,6 +479,8 @@ setup() { # as SETUP_USAGE
   # The machine's lean settings on --lean-settings yes|no (leanset(), lib/lean.sh): a settings file it cannot change
   # is named in its lines and does not stop setup.
   { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leanset "$lns" || :
+  # The machine's auto-allow sentence on --auto-allow yes|no (autoallow(), lib/lean.sh): same behavior on errors.
+  if [ -n "$aa" ]; then { declare -F autoallow >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && autoallow "$aa" || :; fi
   hostadd || return 1
   # Before any other pack field is written: a machine's service on older Conveyor than the project's commit refuses
   # a field its schema does not name, so it is started again on that commit first (servicerenew()).
@@ -2032,7 +2038,7 @@ doctor() {
   ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
   spindoctor # each childless fork of the loop over SPINCPU processor seconds (lib/views.sh): a warning, the loop runs on
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
-  ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
+  ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor && autoallowdoctor; }
   # The browser of conveyor.sh shots (commands/shots.sh): optional, a card goes on without pictures, so a note.
   # On WSL2, wsldoctor() reports Chromium (ok or note) below so it is not printed twice.
   if ! p_wsl; then

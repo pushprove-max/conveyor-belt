@@ -22,8 +22,9 @@ def _json(data):
 class OpenCode:
     cli = "opencode"
 
-    def __init__(self, path):
+    def __init__(self, path, model=None):
         self.path = path
+        self.model = model
         self.command = client.command(path)
         self.command[-1:-1] = ["OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1",
                                f"OPENCODE_CONFIG_CONTENT={_POLICY}"]
@@ -56,8 +57,9 @@ class OpenCode:
         return isinstance(rows, list) and any(isinstance(row, dict) and row.get("id") == sid for row in rows)
 
     def argv(self, native):
+        model = ["--model", self.model] if self.model else []
         tail = [] if native is None else ["--session", _id(native)]
-        return [*self.command, "run", "--standalone", "--format", "json", *tail]
+        return [*self.command, "run", "--standalone", "--format", "json", *model, *tail]
 
     def inspect(self, argv, cwd, env):
         native = argv[-1] if argv[-2] == "--session" else None
@@ -96,8 +98,8 @@ class OpenCode:
         yield {"id": sid, "finished": True, "text": "".join(parts), "error": False}
 
 
-def connect(path):
-    driver = OpenCode(path)
+def connect(path, model=None):
+    driver = OpenCode(path, model=model)
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
         driver._check(cwd, client.profile(driver.cli))
     return driver, lambda request: None

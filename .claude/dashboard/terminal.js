@@ -57,6 +57,8 @@
       noticeSessionId: null,
       noticeSticky: false,
       researchClis: {},
+      researchModels: {},
+      models: {},
       activeId: null,
       splitIds: null,
       tabs: new Map(),
@@ -695,6 +697,8 @@
     state.foremenError = '';
     state.hostError = '';
     state.researchClis = {};
+    state.researchModels = {};
+    state.models = {};
     closeAllTabs();
   }
 
@@ -723,17 +727,25 @@
       return;
     }
     const cli = els.newCli.value;
-    const payload = window.DASH_TERM_MODALS.buildNewPayload(state.newKind, repo, cli, els.newMode.value);
+    const model = els.newModel.value;
+    if (state.newKind === 'lane-research' && !model) {
+      setErr(els.newError, 'No allowed models are configured for the selected CLI. Pick another CLI or allow a model in the project pack.');
+      termModals.syncNewSubmit();
+      return;
+    }
+    const payload = window.DASH_TERM_MODALS.buildNewPayload(
+      state.newKind, repo, cli, els.newMode.value, model,
+    );
     els.newSubmit.disabled = true;
     let session;
     try {
       session = await postJson('/api/terms', payload);
     } catch (err) {
       setErr(els.newError, err && err.message ? err.message : 'Could not start terminal.');
-      els.newSubmit.disabled = false;
+      termModals.syncNewSubmit();
       return;
     }
-    els.newSubmit.disabled = false;
+    termModals.syncNewSubmit();
     if (!session || !session.id) {
       setErr(els.newError, 'Server returned no terminal session.');
       return;

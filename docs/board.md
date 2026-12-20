@@ -120,8 +120,16 @@ Each WebSocket connection uses a 15-second single-use ticket.
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
 terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane** or **Research lane**
 (default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
-non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`); **Fast lane** and **Research lane** start the selected
-lane session. For agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
+non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
+lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
+selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick a
+model from that CLI's allowed models in the project pack (`models.allowed`, or the defaults). **Foreman** and **Fast
+lane** start on **CLI default** (no model flag). **Research lane** omits **CLI default** and selects
+`lanes.research.model` first when it is in the selected CLI's list, or the first model in that list. When the selected
+CLI has no allowed models in **Research lane**, **Model** and **Start terminal** are disabled; pick another CLI or allow
+a model for it in the project pack. **Model** stays hidden and disabled for **Login shell**, **Build-host shell (SSH)**
+and unconfigured **Research lane** projects. For
+agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
 guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
 (SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
 and accept only **Auto**. At 820 pixels
@@ -168,8 +176,9 @@ local and remote sessions, the rail header shows each label separated by a comma
   not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
-- On touch screens, press and hold on the terminal to start a text selection, drag to extend it, and tap **Copy** in the
-  touch bar to copy it.
+- On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
+  reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on the
+  terminal to start a text selection, drag to extend it, and tap **Copy** in the touch bar to copy it.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
@@ -1064,7 +1073,8 @@ Conveyor waits for the removal to succeed before it sends the release.
 If another card landed your change on main, choose **Shut card** to close the blocked card.
 For a split part already on main, **Shut card** runs `shut <card> --done`, which lands the part with no commit so the parts that depend on it can start.
 If a whole-feature review failed, follow the issue number to the parent issue. **Dismiss** hides that
-failure until you reload the Board. A new failure appears even if you dismissed the last one.
+failure at once and runs `conveyor.sh whole dismiss` so it stays hidden for every viewer and after a reload.
+If the build machine refuses the dismiss, the row comes back with the reason.
 
 **Custom instructions**
 

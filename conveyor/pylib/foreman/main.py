@@ -126,6 +126,7 @@ import subprocess
 import sys
 import tempfile
 
+from ..control import seats
 from ..snapshot.facts import writeatomic
 from ..snapshot.jqv import gsub
 from . import (
@@ -143,7 +144,7 @@ from . import (
     terminal,
 )
 
-USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
+USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
@@ -538,21 +539,34 @@ def _launch_ok(binary):
     return None
 
 
-def launch(args):
-    cli, new, extra = None, False, []
+def _parse_launch(args):
+    cli, new, model, extra = None, False, None, []
     it = iter(args)
     for arg in it:
         if arg == "--":
             extra.extend([arg, *it])
         elif arg == "--cli" and cli is None:
             cli = next(it, "")
+        elif arg == "--model" and model is None:
+            model = next(it, "")
+            if not model or not seats.MODEL.fullmatch(model):
+                _err("foreman: --model needs a valid model name")
+                return None
         elif arg == "--new" and not new:
             new = True
-        elif arg in ("--cli", "--new") or arg.startswith("--cli="):
-            _err("foreman: use --cli <name> and --new at most once each")
-            return 2
+        elif arg in ("--cli", "--model", "--new") or arg.startswith("--cli="):
+            _err("foreman: use --cli <name>, --model <name> and --new at most once each")
+            return None
         else:
             extra.append(arg)
+    return cli, new, model, extra
+
+
+def launch(args):
+    parsed = _parse_launch(args)
+    if parsed is None:
+        return 2
+    cli, new, model, extra = parsed
     if cli is None:
         cli = "claude"
     run.out(f"foreman: {cli} in {run.MAIN}\n")
@@ -562,7 +576,7 @@ def launch(args):
     if extra and cli != "claude":
         _err("foreman: only claude accepts extra arguments")
         return 2
-    return _launch_cli(cli, new, extra)
+    return _launch_cli(cli, new, extra, model=model)
 
 
 def login_cmd(args):
@@ -577,16 +591,16 @@ def login_cmd(args):
         return 1
 
 
-def _launch_cli(cli, new, extra):
+def _launch_cli(cli, new, extra, model=None):
     binary = "agy" if cli == "antigravity" else cli
     path = _launch_ok(binary)
     if not path:
         return 1
     if cli == "claude":
-        return _claude(extra, new)
+        return _claude(["--model", model, *extra] if model else extra, new)
     if not _state(common.FD):
         return 1
-    return terminal.launch(cli, path, new)
+    return terminal.launch(cli, path, new, model=model)
 
 
 def _ensure_settings(fd):

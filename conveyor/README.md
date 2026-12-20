@@ -709,9 +709,11 @@ closes the parent. It runs one time for each parent.
   is done: the belt does not show it, and Needs you does not list it as stuck.
 - If the review does not run (its CLI fails 2 times), the parent closes, and Needs you shows the line
   "The whole-feature review of #<parent> did not run: <reason>". The line stays in Needs you while the parent's
-  line in `whole.jsonl` in the state folder says that the review failed.
-- The parent's line in `whole.jsonl` keeps the result, the follow-ups and the cost of the review. A restart reads
-  it, so the review does not run again for that parent.
+  last line in `whole.jsonl` in the state folder says that the review failed. Run
+  `conveyor.sh whole dismiss [--by <who>] <issue>` to write a `dismissed` line and clear that item for every viewer.
+  The command writes only when the issue's last line says `failed`.
+- The parent's line in `whole.jsonl` keeps the result (`kept`, `none`, `failed`, `unfiled` or `dismissed`), the
+  follow-ups and the cost of the review. A restart reads it, so the review does not run again for that parent.
 
 A parent of 1 part, an issue with no parts, and a parent whose parts were all closed with none landed, get no such
 review.
@@ -1123,11 +1125,13 @@ matching record's `lanes.research.worktree` in the host file, else the top-level
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
 prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
-effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]`
-prepares those settings, hooks and environment and runs the CLI directly when the worktree exists and `--cli` matches
-`lanes.research.cli`. Both `create` and `exec` default to `--mode auto` (`--permission-mode auto` for `claude`,
-`-c approvals_reviewer="auto_review"` for `codex`, `--auto` for `opencode`, `--mode auto` for `antigravity`). Pass
-`--mode yolo` to `exec` for YOLO permission flags while keeping all research guards active.
+effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
+prepares those settings, hooks and environment and runs the selected CLI directly when the worktree exists. It checks
+`--model` (or `lanes.research.model` when omitted) against `okmodels("builder")[<cli>]` and keeps
+`lanes.research.effort`. `lanes.research.cli` is the default CLI for `create` and the initial selection. Both `create`
+and `exec` default to `--mode auto` (`--permission-mode auto` for `claude`, `-c approvals_reviewer="auto_review"` for
+`codex`, `--auto` for `opencode`, `--mode auto` for `antigravity`). Pass `--mode yolo` to `exec` for YOLO permission
+flags while keeping all research guards active.
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each

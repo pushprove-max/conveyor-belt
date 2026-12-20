@@ -546,6 +546,7 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
   const phone = cssAt(700, sheet);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*position:\s*relative;/);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*overflow:\s*clip;/);
+  assert.match(desktop, /\.gcanvas\s*>\s*\.xterm\s*\{[^}]*touch-action:\s*none;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*32px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.sbar\s*\{[^}]*height:\s*22px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.touch-bar\s*\{[^}]*padding:\s*4px\s+6px;/);

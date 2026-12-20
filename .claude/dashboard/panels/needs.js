@@ -215,11 +215,8 @@ function drawBatch(el, ctx, controls) {
   return bar;
 }
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
-const dismissed = new Set();
-const reviewKey = (x) => JSON.stringify([x.repo, x.issue, x.since, x.title]);
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
-  : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object'
-    && (kind !== 'whole' || !dismissed.has(reviewKey(x)))) : [])]), ['decisions', d.decisions || []]]);
+  : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
 window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
@@ -300,7 +297,7 @@ window.DASH_APP.panel({
     const onMain = (c) => c.onMain === true && !isGiven(c);
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = keyOf.blocked;
-    keyOf.whole = reviewKey;
+    keyOf.whole = (x) => `whole:${x.repo}#${x.issue}:${x.since}`;
     const items = itemsOf(d);
     const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
     const sendChoice = (ctx, body, row) => {
@@ -842,10 +839,7 @@ window.DASH_APP.panel({
     };
     make.pushes = opsCard;
     for (const kind of ['stopped', 'nightly', 'heldCards']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
-    make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole', () => {
-      dismissed.add(reviewKey(x));
-      ctx.redraw();
-    });
+    make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole');
     make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
       ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;

@@ -1189,9 +1189,9 @@ test('shell-host option stays hidden and disabled without a shell-host target or
   }
 });
 
-// Bug it catches (#3712, E1): /terminal?open=lane-research&repo=<repo> picked claude and offered all four CLIs
-// even when lanes.research.cli was codex, left shell-local selectable, or allowed starting an unconfigured project.
-test('?open=lane-research&repo= locks cli to lanes.research.cli, disables unconfigured repos, and posts lane-research', async () => {
+// Bug it catches (#3853): /terminal?open=lane-research&repo=<repo> hid/disabled other CLIs, failed to preselect
+// lanes.research.cli, told users to edit .conveyor/project.json, left shell options enabled, or enabled unconfigured repos.
+test('?open=lane-research&repo= selects lanes.research.cli first, enables all four CLIs, disables unconfigured repos, and posts lane-research', async () => {
   const targets = [
     { kind: 'shell-local', repo: 'api', label: 'api shell' },
     { kind: 'shell-local', repo: 'web', label: 'web shell' },
@@ -1203,6 +1203,7 @@ test('?open=lane-research&repo= locks cli to lanes.research.cli, disables unconf
       return jsonResp({
         mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [],
         researchClis: { api: 'codex' },
+        models: { api: { claude: ['cl-1'], codex: ['cx-1'], opencode: [], antigravity: [] } },
       });
     }
     if (url === '/api/terms' && opts.method === 'POST') {
@@ -1222,10 +1223,13 @@ test('?open=lane-research&repo= locks cli to lanes.research.cli, disables unconf
     const cliSel = doc.getElementById('new-cli');
     assert.equal(cliSel.value, 'codex');
     assert.equal(cliSel.disabled, false);
-    assert.match(doc.getElementById('new-cli-note').textContent, /Research lane \(codex\)/);
+    const noteText = doc.getElementById('new-cli-note').textContent;
+    assert.match(noteText, /Research lane \(codex\)/);
+    assert.doesNotMatch(noteText, /\.conveyor\/project\.json/);
     for (const opt of cliSel.options) {
-      assert.equal(opt.disabled, opt.value !== 'codex', `option ${opt.value} disabled mismatch`);
-      assert.equal(opt.hidden, opt.value !== 'codex', `option ${opt.value} hidden mismatch`);
+      const expectOff = opt.value === 'shell-local' || opt.value === 'shell-host';
+      assert.equal(opt.disabled, expectOff, `option ${opt.value} disabled mismatch`);
+      assert.equal(opt.hidden, expectOff, `option ${opt.value} hidden mismatch`);
     }
 
     // Switching to a project without lanes.research disables submit and CLI select.
@@ -1244,7 +1248,7 @@ test('?open=lane-research&repo= locks cli to lanes.research.cli, disables unconf
     findButton(doc, 'Start terminal').click();
     await settle();
     await settle();
-    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'codex' }]);
+    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'codex', model: 'cx-1' }]);
 
     // Opening New terminal normally restores all local CLI options including shell-local.
     doc.getElementById('btn-new').click();
@@ -1270,6 +1274,7 @@ test('?open=research&repo= alias resolves to lane-research and uses lanes.resear
       return jsonResp({
         mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [],
         researchClis: { api: 'opencode' },
+        models: { api: { opencode: ['opencode:p/m'] } },
       });
     }
     if (url === '/api/terms' && opts.method === 'POST') {
@@ -1289,7 +1294,7 @@ test('?open=research&repo= alias resolves to lane-research and uses lanes.resear
     findButton(doc, 'Start terminal').click();
     await settle();
     await settle();
-    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'opencode' }]);
+    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'opencode', model: 'opencode:p/m' }]);
   } finally {
     page.close();
   }
@@ -3047,6 +3052,7 @@ test('invalid researchClis and empty cli disable submit, unconfigured repo focus
         targets,
         foremen: [{ repo: 'ok', external: true }],
         researchClis: { bad: 'bogus', sh: 'shell-local', host: 'shell-host', ok: 'codex' },
+        models: { ok: { codex: ['cx-1'] } },
       });
     }
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
@@ -4218,11 +4224,22 @@ test('New terminal Session field picks Fast lane, updates options and note, and 
   }
 });
 
-// Bug it catches (#3836): picking Research lane in Session did not select the project's configured
-// lanes.research CLI or submit {kind: 'lane-research', repo, cli} to /api/terms.
-test('New terminal Session field picks Research lane, locks to lanes.research CLI, and posts lane-research', async () => {
-  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
-  const created = { id: 's-new-lr', kind: 'lane-research', repo: 'api', cli: 'opencode', label: 'api research lane' };
+// Bug it catches (#3853): picking Research lane hid/disabled other CLIs, omitted the selected CLI's models,
+// offered "CLI default" for Research lane, failed to preselect lanes.research.model or first model, or sent stale cli/model.
+test('New terminal Session field picks Research lane, enables all four CLIs, populates Model list, and posts selected cli and model', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' },
+  ];
+  const models = {
+    api: {
+      claude: ['claude-sonnet-5-5', 'claude-opus-5-5'],
+      codex: ['cx-fast', 'cx-deep'],
+      opencode: ['opencode:p/m1', 'opencode:p/m2'],
+      antigravity: ['gem-1'],
+    },
+  };
+  const created = { id: 's-new-lr', kind: 'lane-research', repo: 'api', cli: 'codex', model: 'cx-deep', label: 'api research lane' };
   const posted = [];
   const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
     const method = (opts && opts.method) || 'GET';
@@ -4235,6 +4252,8 @@ test('New terminal Session field picks Research lane, locks to lanes.research CL
         targets,
         foremen: [],
         researchClis: { api: 'opencode' },
+        researchModels: { api: 'opencode:p/m2' },
+        models,
       });
     }
     if (url === '/api/terms' && method === 'POST') {
@@ -4251,24 +4270,209 @@ test('New terminal Session field picks Research lane, locks to lanes.research CL
     doc.getElementById('btn-new').click();
     const sessionSel = doc.getElementById('new-session');
     const cliSel = doc.getElementById('new-cli');
+    const modelRow = doc.getElementById('new-model-row');
+    const modelSel = doc.getElementById('new-model');
     sessionSel.value = 'lane-research';
     sessionSel.dispatchEvent(new w.Event('change'));
     assert.equal(cliSel.value, 'opencode');
     assert.equal(cliSel.disabled, false);
     for (const opt of cliSel.options) {
-      if (opt.value === 'opencode') {
-        assert.equal(opt.hidden, false);
-        assert.equal(opt.disabled, false);
-      } else {
-        assert.equal(opt.hidden, true);
-        assert.equal(opt.disabled, true);
-      }
+      const expectOff = opt.value === 'shell-local' || opt.value === 'shell-host';
+      assert.equal(opt.hidden, expectOff, `option ${opt.value} hidden mismatch`);
+      assert.equal(opt.disabled, expectOff, `option ${opt.value} disabled mismatch`);
     }
+    // Research lane omits "CLI default" and selects lanes.research.model when allowed.
+    assert.equal(modelRow.hidden, false);
+    assert.equal(modelSel.disabled, false);
+    assert.deepEqual([...modelSel.options].map((o) => o.value), ['opencode:p/m1', 'opencode:p/m2']);
+    assert.equal(modelSel.value, 'opencode:p/m2');
     assert.match(doc.getElementById('new-choice-title').textContent, /Research lane · OpenCode/);
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /\.conveyor\/project\.json/);
+
+    // Switching CLI keeps Research lane, updates summary/note/models, and picks the first model when researchModel is absent.
+    cliSel.value = 'codex';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.deepEqual([...modelSel.options].map((o) => o.value), ['cx-fast', 'cx-deep']);
+    assert.equal(modelSel.value, 'cx-fast');
+    assert.match(doc.getElementById('new-choice-title').textContent, /Research lane · Codex/);
+    assert.match(doc.getElementById('new-cli-note').textContent, /Research lane \(codex\)/);
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /\.conveyor\/project\.json/);
+
+    modelSel.value = 'cx-deep';
+    modelSel.dispatchEvent(new w.Event('change'));
     findButton(doc, 'Start terminal').click();
     await settle();
     await settle();
-    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'opencode' }]);
+    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'codex', model: 'cx-deep' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3853 E1): in Research lane, picking a CLI with no allowed models (such as codex on the default pack)
+// left Start terminal enabled and submitted no model, causing prepare() to fail against lanes.research.model.
+test('Research lane disables Start terminal and blocks submit when the selected CLI has no allowed models', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: { api: 'claude' },
+        researchModels: { api: 'claude-sonnet-5-5' },
+        models: { api: { claude: ['claude-sonnet-5-5'], codex: [], opencode: [], antigravity: [] } },
+      });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp({ id: 's-ok', ...JSON.parse(opts.body), label: 'ok' }, 201);
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const sessionSel = doc.getElementById('new-session');
+    const cliSel = doc.getElementById('new-cli');
+    const modelSel = doc.getElementById('new-model');
+    const submitBtn = doc.getElementById('new-submit');
+    const noteEl = doc.getElementById('new-cli-note');
+    const errEl = doc.getElementById('new-error');
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+
+    doc.getElementById('btn-new').click();
+    change(sessionSel, 'lane-research');
+    assert.equal(cliSel.value, 'claude');
+    assert.equal(modelSel.value, 'claude-sonnet-5-5');
+    assert.equal(modelSel.disabled, false);
+    assert.equal(submitBtn.disabled, false);
+
+    // Switching to Codex (empty model list) disables Model and Start terminal and explains what to do.
+    change(cliSel, 'codex');
+    assert.deepEqual([...modelSel.options], []);
+    assert.equal(modelSel.value, '');
+    assert.equal(modelSel.disabled, true);
+    assert.equal(submitBtn.disabled, true);
+    assert.match(noteEl.textContent, /No allowed models are configured for codex/i);
+    assert.match(noteEl.textContent, /Pick another CLI/i);
+    assert.doesNotMatch(noteEl.textContent, /\.conveyor\/project\.json/);
+
+    // Direct form submission still refuses to POST without a model.
+    doc.getElementById('form-new').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    assert.deepEqual(posted, []);
+    assert.equal(errEl.hidden, false);
+    assert.match(errEl.textContent, /No allowed models/i);
+    assert.equal(submitBtn.disabled, true);
+
+    // Switching back to Claude restores the configured model and re-enables Start terminal.
+    change(cliSel, 'claude');
+    assert.equal(modelSel.disabled, false);
+    assert.equal(modelSel.value, 'claude-sonnet-5-5');
+    assert.equal(submitBtn.disabled, false);
+
+    // Switching from Research lane (codex, no models) to Foreman re-enables Model (CLI default) and Start terminal.
+    change(cliSel, 'codex');
+    assert.equal(submitBtn.disabled, true);
+    change(sessionSel, 'foreman');
+    assert.equal(modelSel.disabled, false);
+    assert.equal(modelSel.value, '');
+    assert.equal(submitBtn.disabled, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3853): Foreman or Fast lane omitted "CLI default", leaked model on shells or default selection,
+// failed to post a chosen model, or kept a stale model after closing #modal-new.
+test('New terminal Model offers CLI default for Foreman and Fast lane, posts selected model, hides for shells, and resets on close', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' },
+  ];
+  const models = { api: { claude: ['cl-1', 'cl-2'], codex: ['cx-1'], opencode: [], antigravity: ['gem-1'] } };
+  const posted = [];
+  let seq = 0;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [], models });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      seq += 1;
+      return jsonResp({ id: `s-mdl-${seq}`, ...body, label: `mdl ${seq}` }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: `tok-mdl-${seq}` });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const btnNew = doc.getElementById('btn-new');
+    const sessionSel = doc.getElementById('new-session');
+    const cliSel = doc.getElementById('new-cli');
+    const modelRow = doc.getElementById('new-model-row');
+    const modelSel = doc.getElementById('new-model');
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+    const submit = () => findButton(doc, 'Start terminal').click();
+
+    // Shells hide and disable Model.
+    btnNew.click();
+    assert.equal(modelRow.hidden, true);
+    assert.equal(modelSel.disabled, true);
+    change(cliSel, 'shell-host');
+    assert.equal(modelRow.hidden, true);
+    assert.equal(modelSel.disabled, true);
+
+    // Foreman + Claude defaults to CLI default (omits model), then sends picked model.
+    change(cliSel, 'claude');
+    assert.equal(modelRow.hidden, false);
+    assert.equal(modelSel.disabled, false);
+    assert.deepEqual([...modelSel.options].map((o) => [o.value, o.textContent]), [
+      ['', 'CLI default'], ['cl-1', 'cl-1'], ['cl-2', 'cl-2'],
+    ]);
+    assert.equal(modelSel.value, '');
+    submit();
+    await settle();
+    await settle();
+
+    btnNew.click();
+    change(cliSel, 'claude');
+    change(modelSel, 'cl-2');
+    doc.getElementById('new-close').click();
+    btnNew.click();
+    change(cliSel, 'claude');
+    assert.equal(modelSel.value, '');
+    change(modelSel, 'cl-1');
+    submit();
+    await settle();
+    await settle();
+
+    // Fast lane + Codex offers CLI default and posts selected model.
+    btnNew.click();
+    change(sessionSel, 'lane-fast');
+    change(cliSel, 'codex');
+    assert.deepEqual([...modelSel.options].map((o) => [o.value, o.textContent]), [
+      ['', 'CLI default'], ['cx-1', 'cx-1'],
+    ]);
+    change(modelSel, 'cx-1');
+    submit();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted, [
+      { kind: 'foreman', repo: 'api', cli: 'claude' },
+      { kind: 'foreman', repo: 'api', cli: 'claude', model: 'cl-1' },
+      { kind: 'lane-fast', repo: 'api', cli: 'codex', model: 'cx-1' },
+    ]);
   } finally {
     page.close();
   }
@@ -4391,6 +4595,7 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
         targets,
         foremen: [],
         researchClis: { api: 'opencode' },
+        models: { api: { opencode: ['opencode:p/m'] } },
       });
     }
     if (url === '/api/terms' && method === 'POST') {
@@ -4504,7 +4709,7 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
       { kind: 'foreman', repo: 'api', cli: 'antigravity' },
       { kind: 'lane-fast', repo: 'api', cli: 'shell-local' },
       { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' },
-      { kind: 'lane-research', repo: 'api', cli: 'opencode', mode: 'yolo' },
+      { kind: 'lane-research', repo: 'api', cli: 'opencode', mode: 'yolo', model: 'opencode:p/m' },
     ]);
   } finally {
     page.close();

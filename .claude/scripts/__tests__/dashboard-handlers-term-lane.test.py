@@ -286,13 +286,174 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(r_invalid.status, 409)
         self.assertIn('invalid', r_invalid.body.decode())
 
-        # Mismatched CLI against lanes.research.cli is refused before spawning tmux.
+        # Mismatched CLI against lanes.research.cli is now allowed (#3853) rather than refused with 409.
         dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'codex', 'model': 'm', 'effort': 'low'}}}))
         self.assertEqual(dh.get('/api/terms', jar).json()['researchClis'], {'api': 'codex'})
         r_mismatch = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude'}, jar)
-        self.assertEqual(r_mismatch.status, 409)
-        self.assertIn('set to codex', r_mismatch.body.decode())
-        self.assertIn('not claude', r_mismatch.body.decode())
+        self.assertEqual(r_mismatch.status, 201, r_mismatch.body)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r_mismatch.json()['id']}, jar).status, 200)
+
+    def test_repo_models_and_research_lane_cli_model_override(self):
+        # Bug (#3853): GET /api/terms served no per-repo okmodels('builder') map, POST /api/terms ignored/rejected
+        # model overrides, refused lane-research with cli != lanes.research.cli (409), or allowed models from another
+        # CLI / reviewer-only codex list / invalid shapes instead of returning 400.
+        log = self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
+        self._write_host([{'repo': 'api', 'main': api}])
+        jar = self._enroll_and_unlock()
+        wt_real = os.path.realpath(wt)
+        env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
+        conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
+        pack_path = os.path.join(api, '.conveyor', 'project.json')
+
+        # Default pack falls back to MODELS0 (no codex-builder or opencode models) and omits researchModels.
+        init_cap = dh.get('/api/terms', jar).json()
+        models0_got = init_cap['models']['api']
+        self.assertEqual(init_cap['researchModels'], {})
+        self.assertIn('claude-opus-5-5', models0_got['claude'])
+        self.assertEqual(models0_got['codex'], [])
+        self.assertEqual(models0_got['opencode'], [])
+        self.assertTrue(models0_got['antigravity'])
+
+        # Pack models.allowed uses okmodels('builder'): codex comes from codex-builder (not reviewer-only codex),
+        # opencode keeps the opencode: prefix and filters invalid entries, and antigravity filters invalid slugs.
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'),
+                 json.dumps({'clis': {'codex': ['cx-from-clis']}}))
+        dh.write(pack_path, json.dumps({
+            'lanes': {'research': {'cli': 'claude', 'model': 'cl-1', 'effort': 'low'}},
+            'models': {'allowed': {
+                'claude': ['cl-1'],
+                'codex': ['cx-rev-only'],
+                'codex-builder': ['cx-build'],
+                'opencode': ['opencode:p/m', 'missing-prefix'],
+                'antigravity': ['gem-1', '-bad-agy'],
+            }},
+        }))
+        cap = dh.get('/api/terms', jar).json()
+        self.assertEqual(cap['researchModels'], {'api': 'cl-1'})
+        self.assertEqual(cap['models']['api'], {
+            'claude': ['cl-1'],
+            'codex': ['cx-build'],
+            'opencode': ['opencode:p/m'],
+            'antigravity': ['gem-1'],
+        })
+
+        # Override CLI + model for lane-research (including preserving opencode: prefix for research.sh prepare()).
+        for cli, model in (('codex', 'cx-build'), ('opencode', 'opencode:p/m')):
+            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'model': model}, jar)
+            self.assertEqual(r.status, 201, f'{cli}/{model}: {r.body!r}')
+            sess = r.json()
+            self.assertEqual(sess['model'], model)
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
+            expected = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --model {model} --mode auto'
+            self.assertIn(f'-c {wt_real} {expected} ; set-option', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # Empty or omitted model passes no --model flag.
+        for body in (
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': ''},
+        ):
+            r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 201, r.body)
+            sess = r.json()
+            self.assertNotIn('model', sess)
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
+            self.assertIn(f'{conveyor_sh} lane research exec --cli codex --mode auto ; set-option', launch)
+            self.assertNotIn('--model', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # Disallowed, cross-CLI, reviewer-only, unprefixed opencode, and malformed models return 400.
+        for cli, bad_model in (
+            ('codex', 'cl-1'),
+            ('codex', 'cx-rev-only'),
+            ('codex', 'cx-from-clis'),
+            ('claude', 'cx-build'),
+            ('opencode', 'p/m'),
+            ('antigravity', '-bad-agy'),
+            ('codex', '-flag'),
+            ('codex', 'has space'),
+            ('codex', None),
+            ('codex', 123),
+            ('codex', True),
+            ('codex', []),
+            ('codex', {}),
+        ):
+            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'model': bad_model}, jar)
+            self.assertEqual(r.status, 400, f'should reject {cli}/{bad_model!r}: {r.status} {r.body!r}')
+
+        # Invalid lanes.research.model is omitted from researchModels while valid cli stays in researchClis.
+        dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'claude', 'model': '-bad', 'effort': 'low'}}}))
+        bad_rm = dh.get('/api/terms', jar).json()
+        self.assertEqual(bad_rm['researchClis'], {'api': 'claude'})
+        self.assertEqual(bad_rm['researchModels'], {})
+
+        # Malformed models.allowed omits repo from models and refuses model requests with 400.
+        dh.write(pack_path, json.dumps({
+            'lanes': {'research': {'cli': 'claude', 'model': 'cl-1', 'effort': 'low'}},
+            'models': {'allowed': 'invalid'},
+        }))
+        self.assertNotIn('api', dh.get('/api/terms', jar).json()['models'])
+        r_bad_pack = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude', 'model': 'cl-1'}, jar)
+        self.assertEqual(r_bad_pack.status, 400)
+
+    def test_lane_fast_model_validation_and_flags(self):
+        # Bug (#3853): lane-fast ignored or rejected model overrides, failed to strip opencode: prefix for
+        # `opencode --model <ocmodel>`, or accepted disallowed models / model on shell-local.
+        log = self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        fast_wt = add_worktree(api, os.path.join(dh.M, 'fast-wt'), 'fast-lane')
+        self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': fast_wt}}}])
+        dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({
+            'models': {'allowed': {
+                'claude': ['cl-1'],
+                'codex': ['cx-rev-only'],
+                'codex-builder': ['cx-build'],
+                'opencode': ['opencode:p/m'],
+                'antigravity': ['gem-1'],
+            }},
+        }))
+        jar = self._enroll_and_unlock()
+        fast_real = os.path.realpath(fast_wt)
+        env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
+
+        for cli, model, want_cmd in (
+            ('claude', 'cl-1', 'claude --model cl-1 --permission-mode auto'),
+            ('codex', 'cx-build', 'codex --model cx-build --approve-for-me'),
+            ('opencode', 'opencode:p/m', 'opencode --model p/m --auto'),
+            ('antigravity', 'gem-1', 'agy --model gem-1 --mode auto'),
+        ):
+            r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': cli, 'model': model}, jar)
+            self.assertEqual(r.status, 201, f'{cli}/{model}: {r.body!r}')
+            sess = r.json()
+            self.assertEqual(sess['model'], model)
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
+            self.assertIn(f'-c {fast_real} {env_prefix} {want_cmd} ; set-option', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # CLI default (omitted or empty model) passes no --model flag.
+        for body in (
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude', 'model': ''},
+        ):
+            r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 201, r.body)
+            launch = next((ln for ln in dh.lines(log) if f'-s {r.json()["id"]} -c {fast_real}' in ln), '')
+            self.assertNotIn('--model', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+
+        # Disallowed models and model on shells are rejected with 400.
+        for bad in (
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex', 'model': 'cl-1'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex', 'model': 'cx-rev-only'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'opencode', 'model': 'p/m'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'model': 'cl-1'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'model': ''},
+            {'kind': 'shell-local', 'repo': 'api', 'model': ''},
+            {'kind': 'shell-host', 'repo': 'api', 'model': ''},
+        ):
+            self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
 
     def test_lane_research_rejects_bare_shell_and_launches_via_exec(self):
         # Bug: kind=lane-research allowed bare shell launches (shell-local, bash, extra keys) or spawned a bare CLI
