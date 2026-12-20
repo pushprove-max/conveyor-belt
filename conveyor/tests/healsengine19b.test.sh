@@ -172,6 +172,39 @@ t_fileeachclosefds() {
     || fail "fileeach.sh sourced alone did not close inherited fd 9 in fe_clock or failed fileeach one (rc $rc): $(cat "$d/log" 2>&1)"
 }
 
+# Bug it catches: fileeach() replaced HOME with a missing /tmp/conveyor-path.*.home under tracing without exporting
+# CARGO_HOME and RUSTUP_HOME, so guardrs.test.sh failed to find cargo installed under ~/.cargo/bin on the Test step.
+t_fileeachcargo() {
+  local d=$T/$CASE rc out
+  mkdir -p "$d/h1/.cargo" "$d/h1/.rustup" "$d/h2" "$d/deps" "$d/custom-c" "$d/custom-r" || fail "setup"
+  printf 'printf "HOME=%%s|CARGO=%%s|RUSTUP=%%s\\n" "$HOME" "${CARGO_HOME:-<unset>}" "${RUSTUP_HOME:-<unset>}" > "$1"\n' > "$d/show.sh"
+  # 1. Existing ~/.cargo and ~/.rustup are exposed when unset while HOME moves.
+  # shellcheck disable=SC2016 # expanded in the inner bash
+  out=$(env -u CARGO_HOME -u RUSTUP_HOME HOME="$d/h1" CONVEYOR_DEPS_DIR="$d/deps" CONVEYOR_DEPS_LIB="$d/no.so" \
+    bash -c '. "$1/lib/fileeach.sh" && fileeach one "bash \"\$CONVEYOR_TEST_FILE\" \"$2/o1\"" "BEGIN { print 30; exit }" "BEGIN { print n }" "$2/l1" "$2/show.sh"' _ "$SRC" "$d" 2>&1)
+  rc=$?
+  [ "$rc" = 0 ] && [ -s "$d/o1" ] || fail "fileeach traced run 1 failed (rc $rc): $out"
+  out=$(cat "$d/o1")
+  [[ $out == "HOME=/tmp/conveyor-path."*".home|CARGO=$d/h1/.cargo|RUSTUP=$d/h1/.rustup" ]] \
+    || fail "fileeach did not preserve CARGO_HOME/RUSTUP_HOME when HOME moved: $out"
+  # 2. Missing ~/.cargo and ~/.rustup stay unset.
+  # shellcheck disable=SC2016 # expanded in the inner bash
+  env -u CARGO_HOME -u RUSTUP_HOME HOME="$d/h2" CONVEYOR_DEPS_DIR="$d/deps" CONVEYOR_DEPS_LIB="$d/no.so" \
+    bash -c '. "$1/lib/fileeach.sh" && fileeach one "bash \"\$CONVEYOR_TEST_FILE\" \"$2/o2\"" "BEGIN { print 30; exit }" "BEGIN { print n }" "$2/l2" "$2/show.sh"' _ "$SRC" "$d" >/dev/null 2>&1 \
+    || fail "fileeach traced run 2 failed"
+  out=$(cat "$d/o2")
+  [[ $out == "HOME=/tmp/conveyor-path."*".home|CARGO=<unset>|RUSTUP=<unset>" ]] \
+    || fail "fileeach set CARGO_HOME/RUSTUP_HOME though ~/.cargo and ~/.rustup were absent: $out"
+  # 3. Caller-supplied CARGO_HOME and RUSTUP_HOME are not overwritten.
+  # shellcheck disable=SC2016 # expanded in the inner bash
+  env HOME="$d/h1" CARGO_HOME="$d/custom-c" RUSTUP_HOME="$d/custom-r" CONVEYOR_DEPS_DIR="$d/deps" CONVEYOR_DEPS_LIB="$d/no.so" \
+    bash -c '. "$1/lib/fileeach.sh" && fileeach one "bash \"\$CONVEYOR_TEST_FILE\" \"$2/o3\"" "BEGIN { print 30; exit }" "BEGIN { print n }" "$2/l3" "$2/show.sh"' _ "$SRC" "$d" >/dev/null 2>&1 \
+    || fail "fileeach traced run 3 failed"
+  out=$(cat "$d/o3")
+  [[ $out == "HOME=/tmp/conveyor-path."*".home|CARGO=$d/custom-c|RUSTUP=$d/custom-r" ]] \
+    || fail "fileeach overwrote caller CARGO_HOME/RUSTUP_HOME: $out"
+}
+
 # Self-heals entries ha3f4588b0c4c and hbc578447924e. Bug it catches: sample() checked passed NOWISSUES before
 # p_newer "$ISSUES" "$SAMPLE", so on a full-cap no-pick turn with a non-empty now list while ISSUES was still fresh,
 # sample() ran farstates() and made extra gh issue view calls instead of reading fresh ISSUES.

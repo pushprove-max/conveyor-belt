@@ -5,21 +5,36 @@
 # without modifying .conveyor/test-file.sh or bypassing the Test step's isolated HOME.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner. Keep existing ~/.cargo and ~/.rustup visible before lib.sh resets HOME.
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+# Populate _cenv with existing ~/.cargo and ~/.rustup before lib.sh resets HOME; under older traced runs
+# (before fileeach.sh's fe_traceenv), recover them from XDG_DATA_HOME when HOME lacks them.
+guardrs_cenv() {
+  local cbase=${HOME:-} xbase=''
   _cenv=()
-  [ -n "${CARGO_HOME:-}" ] || [ ! -d "${HOME:-}/.cargo" ] || _cenv+=("CARGO_HOME=$HOME/.cargo")
-  [ -n "${RUSTUP_HOME:-}" ] || [ ! -d "${HOME:-}/.rustup" ] || _cenv+=("RUSTUP_HOME=$HOME/.rustup")
+  [ -z "${CONVEYOR_DEPS_OUT:-}" ] || [[ ${XDG_DATA_HOME:-} != */.local/share ]] || xbase=${XDG_DATA_HOME%/.local/share}
+  if [ -z "${CARGO_HOME:-}" ]; then
+    if [ -n "$cbase" ] && [ -d "$cbase/.cargo" ]; then _cenv+=("CARGO_HOME=$cbase/.cargo")
+    elif [ -n "$xbase" ] && [ -d "$xbase/.cargo" ]; then _cenv+=("CARGO_HOME=$xbase/.cargo"); fi
+  fi
+  if [ -z "${RUSTUP_HOME:-}" ]; then
+    if [ -n "$cbase" ] && [ -d "$cbase/.rustup" ]; then _cenv+=("RUSTUP_HOME=$cbase/.rustup")
+    elif [ -n "$xbase" ] && [ -d "$xbase/.rustup" ]; then _cenv+=("RUSTUP_HOME=$xbase/.rustup"); fi
+  fi
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  guardrs_cenv
   CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
     CONVEYOR_SHELL_TEST_FILE=$0 exec env "${_cenv[@]}" bash "$(dirname "$0")/../conveyor.test.sh"
 fi
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Catches any regression in conveyor/guard-rs unit or parity tests across dispatch, run, and eval.
-t_guardrs() {
+guardrs_run() {
   local cargo_bin real_cargo cand_ch ch rh cenv=()
   cargo_bin=$(command -v cargo || true)
-  # Optional build tool: skip cleanly on hosts without cargo, as healsengine22.test.sh skips without gcc.
-  [ -n "$cargo_bin" ] || return 0
+  if [ -z "$cargo_bin" ] && [ -n "${CARGO_HOME:-}" ] && [ -x "$CARGO_HOME/bin/cargo" ]; then
+    cargo_bin=$CARGO_HOME/bin/cargo
+  fi
+  [ -n "$cargo_bin" ] || fail "cargo is not on PATH; conveyor/guard-rs unit and parity tests cannot run (add cargo's bin directory to PATH or set CARGO_HOME)"
   ch=${CARGO_HOME:-}
   rh=${RUSTUP_HOME:-}
   # fileeach.sh and tests/lib.sh isolate HOME; recover CARGO_HOME/RUSTUP_HOME from the cargo binary already on PATH
@@ -38,6 +53,52 @@ t_guardrs() {
   env "${cenv[@]}" CARGO_TARGET_DIR="$T/$CASE/target" "$cargo_bin" test \
     --manifest-path "$SRC/guard-rs/Cargo.toml" --offline --locked \
     || fail "conveyor/guard-rs cargo test failed"
+}
+
+# Catches any regression in conveyor/guard-rs unit or parity tests across dispatch, run, and eval.
+t_guardrs() {
+  guardrs_run
+}
+
+# Bug: catches t_guardrs silently returning 0 when cargo is absent from PATH (and CARGO_HOME is unset),
+# skipping all conveyor/guard-rs unit and parity tests while reporting pass.
+t_guardrsnocargo() {
+  local d=$T/$CASE out rc=0
+  mkdir -p "$d/nocargo" "$d/home"
+  # Call guardrs_run directly with a recording fail() stub instead of recursively launching conveyor.test.sh.
+  out=$(
+    fail() { printf 'FAIL: %s\n' "$*"; exit 1; }
+    unset CARGO_HOME RUSTUP_HOME
+    HOME="$d/home" PATH="$d/nocargo" guardrs_run
+  ) 2>&1 || rc=$?
+  [ "$rc" != 0 ] && [[ $out == *"FAIL:"*"cargo"* ]] \
+    || fail "t_guardrs did not fail when cargo was absent from PATH: rc=$rc out=$out"
+}
+
+# Bug: catches guardrs.test.sh losing CARGO_HOME/RUSTUP_HOME under older traced engines (CONVEYOR_DEPS_OUT set,
+# HOME moved to a missing dir, XDG_DATA_HOME still <home>/.local/share) or leaking XDG_DATA_HOME without CONVEYOR_DEPS_OUT.
+t_guardrstraced() {
+  local d=$T/$CASE out
+  mkdir -p "$d/real/.cargo" "$d/real/.rustup" "$d/empty" "$d/partial/.cargo" "$d/other-xdg/.cargo" || fail "setup"
+  # 1. Older traced run: recovers both from XDG_DATA_HOME when HOME is missing.
+  out=$(unset CARGO_HOME RUSTUP_HOME; HOME="$d/missing" CONVEYOR_DEPS_OUT="$d/deps" XDG_DATA_HOME="$d/real/.local/share" guardrs_cenv && printf '%s\n' "${_cenv[@]}")
+  [ "$out" = $'CARGO_HOME='"$d"$'/real/.cargo\nRUSTUP_HOME='"$d"$'/real/.rustup' ] \
+    || fail "traced fallback missed CARGO_HOME/RUSTUP_HOME: $out"
+  # 2. Without CONVEYOR_DEPS_OUT, XDG_DATA_HOME does not leak into _cenv.
+  out=$(unset CARGO_HOME RUSTUP_HOME CONVEYOR_DEPS_OUT; HOME="$d/empty" XDG_DATA_HOME="$d/real/.local/share" guardrs_cenv && printf '%s' "${_cenv[*]}")
+  [ -z "$out" ] || fail "guardrs_cenv leaked XDG_DATA_HOME without CONVEYOR_DEPS_OUT: $out"
+  # 3. HOME takes precedence over XDG_DATA_HOME, falling back per variable.
+  out=$(unset CARGO_HOME RUSTUP_HOME; HOME="$d/partial" CONVEYOR_DEPS_OUT="$d/deps" XDG_DATA_HOME="$d/real/.local/share" guardrs_cenv && printf '%s\n' "${_cenv[@]}")
+  [ "$out" = $'CARGO_HOME='"$d"$'/partial/.cargo\nRUSTUP_HOME='"$d"$'/real/.rustup' ] \
+    || fail "guardrs_cenv did not prefer HOME over XDG_DATA_HOME per variable: $out"
+  # 4. Non-standard XDG_DATA_HOME (not */.local/share) and root /.local/share are ignored.
+  out=$(unset CARGO_HOME RUSTUP_HOME; HOME="$d/empty" CONVEYOR_DEPS_OUT="$d/deps" XDG_DATA_HOME="$d/other-xdg" guardrs_cenv && printf '%s' "${_cenv[*]}")
+  [ -z "$out" ] || fail "guardrs_cenv used non-standard XDG_DATA_HOME: $out"
+  out=$(unset CARGO_HOME RUSTUP_HOME; HOME="$d/empty" CONVEYOR_DEPS_OUT="$d/deps" XDG_DATA_HOME="/.local/share" guardrs_cenv && printf '%s' "${_cenv[*]}")
+  [ -z "$out" ] || fail "guardrs_cenv used root /.local/share: $out"
+  # 5. Caller-supplied CARGO_HOME and RUSTUP_HOME are never overwritten.
+  out=$(CARGO_HOME="$d/c" RUSTUP_HOME="$d/r" HOME="$d/real" CONVEYOR_DEPS_OUT="$d/deps" XDG_DATA_HOME="$d/real/.local/share" guardrs_cenv && printf '%s' "${_cenv[*]}")
+  [ -z "$out" ] || fail "guardrs_cenv overrode caller CARGO_HOME/RUSTUP_HOME: $out"
 }
 
 # Shared fixture for CONVEYOR_GUARD_BIN wrapper tests: stub binary, $VERSIONS binaries, hook, settings, and runner helper.

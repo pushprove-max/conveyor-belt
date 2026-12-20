@@ -105,7 +105,7 @@ pub fn run(args: &[String]) -> ! {
         hooks.push((t_str, t_secs, cmd));
     }
 
-    let env_vars = shaccel::cached_env(conveyor_dir);
+    let mut env_vars: Option<Vec<(String, String)>> = None;
     let mut payload = Vec::new();
     if io::stdin().read_to_end(&mut payload).is_err() {
         refuse("conveyor: the guard dispatcher cannot read the call: the call is refused");
@@ -119,7 +119,8 @@ pub fn run(args: &[String]) -> ! {
         if screener.can_skip(cmd, &payload) {
             continue;
         }
-        let res = exec::run_hook(t_secs, cmd, &payload, None, &env_vars);
+        let vars = env_vars.get_or_insert_with(|| shaccel::cached_env(conveyor_dir));
+        let res = exec::run_hook(t_secs, cmd, &payload, None, vars);
         if res.rc == 2 {
             guardfail::guardrefused(cmd);
             let _ = io::stdout().write_all(&res.stdout);

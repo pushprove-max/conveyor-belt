@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cached-only `sh-accel` environment propagation (parity with conveyor/tools/sh-accel/load.sh --cached-only).
-// Never spawns bash, never compiles, never locks, and never writes to stderr: version/arch validation
-// happens inside the hook's own bash process when it sources `load.sh` through `BASH_ENV`.
+// Never compiles, never locks, never reads stdin, and never writes to stderr. When a candidate build or
+// CONVEYOR_SH_ACCEL_SO is present, one `bash --noprofile --norc` probe verifies $OSTYPE, $HOSTTYPE,
+// $BASH_VERSINFO, and `enable -f`, then exports CONVEYOR_SH_ACCEL_SO so child hooks skip p_sha256.
 
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
-fn has_cached_candidate(cache_dir: &Path, src: &Path) -> bool {
+fn has_cached_candidate(cache_dir: &Path, sum16: &str) -> bool {
     use std::fs;
-    let Ok(bytes) = fs::read(src) else {
-        return false;
-    };
-    let sum = sha256_hex(&bytes);
-    let suffix = format!("-{}.so", &sum[..16]);
+    let suffix = format!("-{sum16}.so");
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return false;
     };
@@ -33,8 +30,38 @@ fn has_cached_candidate(cache_dir: &Path, src: &Path) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn probe_loaded_so(cache_dir: Option<&Path>, sum16: Option<&str>) -> Option<String> {
+    use std::process::{Command, Stdio};
+    const PROBE: &str = r#"case ${OSTYPE:-} in linux*) ;; *) exit 0 ;; esac
+if [[ ${CONVEYOR_SH_ACCEL_SO:-} == */builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-*.so ]] \
+  && [ -f "$CONVEYOR_SH_ACCEL_SO" ] \
+  && enable -f "$CONVEYOR_SH_ACCEL_SO" subreaper stdb_rpc zygote_serve zygote_call 2>/dev/null; then
+  printf '%s' "$CONVEYOR_SH_ACCEL_SO"
+elif [ -n "$1" ] && [ -n "$2" ]; then
+  so="$1/builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-$2.so"
+  [ -f "$so" ] && enable -f "$so" subreaper stdb_rpc zygote_serve zygote_call 2>/dev/null && printf '%s' "$so"
+fi"#;
+    let dir_arg = cache_dir
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let sum_arg = sum16.unwrap_or("");
+    let out = Command::new("bash")
+        .args(["--noprofile", "--norc", "-c", PROBE, "_", &dir_arg, sum_arg])
+        .env_remove("BASH_ENV")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+#[cfg(target_os = "linux")]
 pub fn cached_env(conveyor_dir: Option<&Path>) -> Vec<(String, String)> {
-    use std::env;
+    use std::{env, fs};
     let Some(cdir) = conveyor_dir else {
         return Vec::new();
     };
@@ -47,24 +74,29 @@ pub fn cached_env(conveyor_dir: Option<&Path>) -> Vec<(String, String)> {
     let has_existing = existing_so
         .as_deref()
         .is_some_and(|p| p.ends_with(".so") && Path::new(p).is_file());
-    let has_candidate = if has_existing {
-        true
-    } else {
-        env::var("XDG_CACHE_HOME")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .or_else(|| {
-                env::var("HOME")
-                    .ok()
-                    .filter(|v| !v.is_empty())
-                    .map(|h| format!("{h}/.cache"))
-            })
-            .map(|base| Path::new(&base).join("conveyor"))
-            .is_some_and(|dir| has_cached_candidate(&dir, &src))
-    };
-    if !has_candidate {
+    let cache_dir = env::var("XDG_CACHE_HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            env::var("HOME")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|h| format!("{h}/.cache"))
+        })
+        .map(|base| Path::new(&base).join("conveyor"));
+    let sum16 = fs::read(&src)
+        .ok()
+        .map(|bytes| sha256_hex(&bytes)[..16].to_string());
+    let has_candidate = cache_dir
+        .as_deref()
+        .zip(sum16.as_deref())
+        .is_some_and(|(dir, sum)| has_cached_candidate(dir, sum));
+    if !has_existing && !has_candidate {
         return Vec::new();
     }
+    let Some(loaded_so) = probe_loaded_so(cache_dir.as_deref(), sum16.as_deref()) else {
+        return Vec::new();
+    };
     let abs_load = if load_sh.is_absolute() {
         load_sh
     } else {
@@ -74,10 +106,10 @@ pub fn cached_env(conveyor_dir: Option<&Path>) -> Vec<(String, String)> {
         }
     };
 
-    // Leave CONVEYOR_SH_ACCEL_SO untouched so load.sh verifies $HOSTTYPE and $BASH_VERSINFO
-    // inside the hook's own bash process without spawning a separate version-probe bash.
+    // Mirror shaccel_export (load.sh:74-76) including CONVEYOR_SH_ACCEL_SO so hooks skip p_sha256.
     let load_str = abs_load.to_string_lossy().into_owned();
     let mut vars = vec![
+        ("CONVEYOR_SH_ACCEL_SO".to_string(), loaded_so),
         ("CONVEYOR_SH_ACCEL_CACHED_ONLY".to_string(), "1".to_string()),
         ("BASH_ENV".to_string(), load_str.clone()),
         ("CONVEYOR_SH_ACCEL_LOADER".to_string(), load_str.clone()),

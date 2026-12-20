@@ -491,14 +491,20 @@ fn parity_deny_globs_and_jq_regex_matchers() {
         fs::write(&s, cfg).unwrap();
         let payload = format!(r#"{{"tool_name":{},"tool_input":{{}}}}"#, serde_json_quote(tool));
         let (sh, rs) = run_pair_eval(&wt, &s, payload.as_bytes(), &[]);
-        assert_eq!(rs.rc, sh.rc, "regex rc mismatch for matcher={m:?} tool={tool:?}: rs={rs:?} sh={sh:?}");
-        if *m == "[unclosed" {
-            assert_eq!(rs.rc, 2);
-            assert!(rs.stderr_str().contains("cannot be read"));
-        } else {
-            assert_eq!(rs, sh, "regex output mismatch for matcher={m:?} tool={tool:?}");
-        }
+        assert_eq!(rs, sh, "regex output mismatch for matcher={m:?} tool={tool:?}");
     }
+    // Valid matching group followed by invalid matcher: stderr (jq error) must precede buffered stdout line, as in guard.sh.
+    let mixed = d.join("rx-mixed.json");
+    fs::write(
+        &mixed,
+        format!(
+            "{{\n  \"hooks\": {{\n    \"PreToolUse\": [\n      {{\"matcher\": \"Bash\", \"hooks\": [{{\"type\": \"command\", \"command\": {hit_cmd}, \"onFailure\": \"block\", \"timeout\": 10}}]}},\n      {{\"matcher\": \"[unclosed\", \"hooks\": [{{\"type\": \"command\", \"command\": {hit_cmd}, \"onFailure\": \"block\", \"timeout\": 10}}]}}\n    ]\n  }}\n}}\n"
+        ),
+    )
+    .unwrap();
+    let (sh, rs) = run_pair_eval(&wt, &mixed, br#"{"tool_name":"Bash","tool_input":{}}"#, &[]);
+    assert_eq!(rs.rc, 2);
+    assert_eq!(rs, sh, "mixed valid+invalid regex stderr mismatch");
 }
 
 // Catches stock fast-path drift vs real guards/lib/fast-screen.sh, MultiEdit per-edit file_path, and symlink checks.
@@ -656,7 +662,7 @@ fn parity_project_dir_and_cwd_resolution() {
     assert_eq!(rs.rc, 2);
 }
 
-// Catches sh-accel cached-only propagation spawning a probe bash, loading wrong bash versions, failing on macOS, or losing BASH_ENV.
+// Catches sh-accel cached-only propagation exporting env for wrong, missing, or corrupt builds, omitting CONVEYOR_SH_ACCEL_SO so child hooks re-run p_sha256, failing on macOS, or losing or looping BASH_ENV.
 #[test]
 fn cached_only_shaccel_env_propagation() {
     let tmp = TempDir::new("shaccel");
@@ -666,37 +672,38 @@ fn cached_only_shaccel_env_propagation() {
     let libdir = cdir.join("lib");
     fs::create_dir_all(&shdir).unwrap();
     fs::create_dir_all(&libdir).unwrap();
-    let src_bytes = b"/* fake builtins */\n";
     let src_path = shdir.join("conveyor_builtins.c");
-    fs::write(&src_path, src_bytes).unwrap();
-    // Copy the real load.sh and portable.sh so wrong-version rejection runs through the real loader.
+    fs::copy(conveyor_dir().join("guard-dispatch.sh"), cdir.join("guard-dispatch.sh")).unwrap();
+    fs::copy(conveyor_dir().join("lib/guardfail.sh"), libdir.join("guardfail.sh")).unwrap();
     fs::copy(conveyor_dir().join("tools/sh-accel/load.sh"), shdir.join("load.sh")).unwrap();
+    fs::copy(conveyor_dir().join("tools/sh-accel/conveyor_builtins.c"), &src_path).unwrap();
     fs::copy(conveyor_dir().join("lib/portable.sh"), libdir.join("portable.sh")).unwrap();
     let prev_env = root.join("prev_bash_env.sh");
     let prev_mark = root.join("prev-ran");
     fs::write(&prev_env, format!("printf 'ran\\n' >> {}\n", sq(&prev_mark))).unwrap();
 
-    // Wrapper on PATH to catch any extra `bash --noprofile` version-probe subprocess.
+    // Spy on sha256sum to verify loaded CONVEYOR_SH_ACCEL_SO skips p_sha256 inside child hooks.
     let spy_dir = root.join("bin");
     fs::create_dir_all(&spy_dir).unwrap();
-    let probe_log = root.join("bash-probe.log");
-    let real_bash = run_cmd("bash", &["-c", "command -v bash"], b"", &[]);
-    let real_bash_path = real_bash.stdout_str();
-    let real_bash_path = real_bash_path.trim();
-    let spy_bash = spy_dir.join("bash");
-    // Use /bin/sh so the wrapper does not recurse through itself via PATH.
-    fs::write(
-        &spy_bash,
-        format!(
-            "#!/bin/sh\ncase \" $* \" in *' --noprofile '*) printf '%s\\n' \"$*\" >> {} ;; esac\nexec {} \"$@\"\n",
-            sq(&probe_log),
-            sq(Path::new(real_bash_path)),
-        ),
-    )
-    .unwrap();
-    let mut perms = fs::metadata(&spy_bash).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&spy_bash, perms).unwrap();
+    let hash_log = root.join("sha256sum.log");
+    let real_sha = run_cmd("bash", &["-c", "command -v sha256sum || command -v shasum"], b"", &[]);
+    let real_sha_path = real_sha.stdout_str();
+    let real_sha_path = real_sha_path.trim();
+    if !real_sha_path.is_empty() {
+        let spy_sha = spy_dir.join("sha256sum");
+        fs::write(
+            &spy_sha,
+            format!(
+                "#!/bin/sh\nprintf 'called\\n' >> {}\nexec {} \"$@\"\n",
+                sq(&hash_log),
+                sq(Path::new(real_sha_path)),
+            ),
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&spy_sha).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&spy_sha, perms).unwrap();
+    }
     let orig_path = std::env::var("PATH").unwrap_or_default();
     let spy_path = format!("{}:{orig_path}", spy_dir.to_string_lossy());
 
@@ -709,40 +716,55 @@ fn cached_only_shaccel_env_propagation() {
     let conv_cache = cache.join("conveyor");
     fs::create_dir_all(&conv_cache).unwrap();
 
-    let uncached_expected = format!("SO=|ONLY=|ENV={}|LOADER=|NEXT=|SUB=", prev_env.to_string_lossy());
-    let run_probe = |existing_so: &str| {
-        run_cmd(
+    let run_pair = |existing_so: &str, bash_env: &str| {
+        let env = [
+            ("PATH", spy_path.as_str()),
+            ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+            ("CONVEYOR_SH_ACCEL_SO", existing_so),
+            ("CONVEYOR_SH_ACCEL_CACHED_ONLY", ""),
+            ("CONVEYOR_SH_ACCEL_LOADER", ""),
+            ("CONVEYOR_SH_ACCEL_NEXT", ""),
+            ("BASH_ENV", bash_env),
+        ];
+        let _ = fs::remove_file(&prev_mark);
+        let _ = fs::remove_file(&hash_log);
+        let sh = run_cmd(
+            "bash",
+            &[cdir.join("guard-dispatch.sh").to_str().unwrap(), "10", &sq(&probe)],
+            CALL_BASH,
+            &env,
+        );
+        let sh_prev = prev_mark.exists();
+        let _ = fs::remove_file(&prev_mark);
+        let _ = fs::remove_file(&hash_log);
+        let rs = run_cmd(
             BIN,
             &["dispatch", "--conveyor-dir", cdir.to_str().unwrap(), "10", &sq(&probe)],
             CALL_BASH,
-            &[
-                ("PATH", spy_path.as_str()),
-                ("XDG_CACHE_HOME", cache.to_str().unwrap()),
-                ("CONVEYOR_SH_ACCEL_SO", existing_so),
-                ("CONVEYOR_SH_ACCEL_CACHED_ONLY", ""),
-                ("CONVEYOR_SH_ACCEL_LOADER", ""),
-                ("CONVEYOR_SH_ACCEL_NEXT", ""),
-                ("BASH_ENV", prev_env.to_str().unwrap()),
-            ],
-        )
+            &env,
+        );
+        let rs_prev = prev_mark.exists();
+        let rs_hashed = hash_log.exists();
+        assert_eq!(rs.rc, 0);
+        assert_eq!(rs.stderr_str(), "");
+        assert_eq!(rs, sh, "sh-accel env mismatch for existing_so={existing_so:?} bash_env={bash_env:?}");
+        assert_eq!(rs_prev, sh_prev, "prev BASH_ENV run mismatch for existing_so={existing_so:?}");
+        (rs, rs_hashed)
     };
 
-    // Uncached: exports nothing and does not spawn a probe bash.
-    let rs = run_probe("");
-    assert_eq!(rs.rc, 0);
-    assert_eq!(rs.stderr_str(), "");
-    assert_eq!(rs.stdout_str().trim(), uncached_expected);
-    assert!(!probe_log.exists(), "unexpected bash version probe on uncached call");
+    // Uncached: neither guard-dispatch.sh nor conveyor-guard exports sh-accel vars.
+    let (uncached_rs, _) = run_pair("", prev_env.to_str().unwrap());
+    let uncached_expected = format!("SO=|ONLY=|ENV={}|LOADER=|NEXT=|SUB=", prev_env.to_string_lossy());
+    assert_eq!(uncached_rs.stdout_str().trim(), uncached_expected);
 
     // Hash using the project's portable p_sha256 helper (works on Linux and macOS).
-    let portable = conveyor_dir().join("lib/portable.sh");
     let sum_out = run_cmd(
         "bash",
         &[
             "-c",
             ". \"$1\" && p_sha256 < \"$2\"",
             "_",
-            portable.to_str().unwrap(),
+            libdir.join("portable.sh").to_str().unwrap(),
             src_path.to_str().unwrap(),
         ],
         b"",
@@ -768,81 +790,98 @@ fn cached_only_shaccel_env_propagation() {
     let (hosttype, bash_ver) = info_s.trim().split_once('\t').unwrap();
     let wrong_ver = if bash_ver == "5.2" { "5.1" } else { "5.2" };
 
-    // Build for a different bash version: real load.sh rejects it, prev BASH_ENV still runs, no probe bash.
+    // F1 proof input: only a build for another bash version exists in cache; neither side exports sh-accel vars.
     let wrong_so = conv_cache.join(format!("builtins-{hosttype}-bash{wrong_ver}-{sum16}.so"));
     fs::write(&wrong_so, b"fake-wrong").unwrap();
-    let rs = run_probe("");
-    assert_eq!(rs.rc, 0);
-    assert_eq!(rs.stderr_str(), "");
-    assert!(!probe_log.exists(), "unexpected bash version probe on cached-wrong call");
-    #[cfg(target_os = "linux")]
-    {
-        let expected = format!(
-            "SO=|ONLY=1|ENV={}|LOADER={}|NEXT={}|SUB=",
-            shdir.join("load.sh").to_string_lossy(),
-            shdir.join("load.sh").to_string_lossy(),
+    let (wrong_rs, wrong_hashed) = run_pair("", prev_env.to_str().unwrap());
+    assert_eq!(wrong_rs.stdout_str().trim(), uncached_expected);
+    assert!(!wrong_hashed, "hook ran sha256sum when only wrong-version build was cached");
+
+    // Wrong-version CONVEYOR_SH_ACCEL_SO: neither side loads or exports sh-accel vars.
+    let (wrong_env_rs, wrong_env_hashed) = run_pair(wrong_so.to_str().unwrap(), prev_env.to_str().unwrap());
+    assert_eq!(
+        wrong_env_rs.stdout_str().trim(),
+        format!(
+            "SO={}|ONLY=|ENV={}|LOADER=|NEXT=|SUB=",
+            wrong_so.to_string_lossy(),
             prev_env.to_string_lossy(),
-        );
-        assert_eq!(rs.stdout_str().trim(), expected);
-        assert!(prev_mark.exists(), "CONVEYOR_SH_ACCEL_NEXT did not run via real load.sh");
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        assert_eq!(rs.stdout_str().trim(), uncached_expected);
-    }
+        ),
+    );
+    assert!(!wrong_env_hashed, "hook ran sha256sum with wrong-version CONVEYOR_SH_ACCEL_SO");
 
-    // Wrong-version CONVEYOR_SH_ACCEL_SO: real load.sh refuses to load it, no probe bash.
-    let _ = fs::remove_file(&prev_mark);
-    let rs = run_probe(wrong_so.to_str().unwrap());
-    assert_eq!(rs.rc, 0);
-    assert_eq!(rs.stderr_str(), "");
-    assert!(!probe_log.exists(), "unexpected bash version probe on existing wrong-so call");
-    #[cfg(target_os = "linux")]
-    {
-        assert_eq!(
-            rs.stdout_str().trim(),
-            format!(
-                "SO={}|ONLY=1|ENV={}|LOADER={}|NEXT={}|SUB=",
-                wrong_so.to_string_lossy(),
-                shdir.join("load.sh").to_string_lossy(),
-                shdir.join("load.sh").to_string_lossy(),
-                prev_env.to_string_lossy(),
-            ),
-        );
-        assert!(prev_mark.exists(), "CONVEYOR_SH_ACCEL_NEXT did not run with wrong existing SO");
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        assert_eq!(
-            rs.stdout_str().trim(),
-            format!(
-                "SO={}|ONLY=|ENV={}|LOADER=|NEXT=|SUB=",
-                wrong_so.to_string_lossy(),
-                prev_env.to_string_lossy(),
-            ),
-        );
-    }
-
-    // Matching-version candidate delegates version check & SO export to load.sh with zero probe bash.
+    // Corrupt/fake matching-version build: enable -f fails, so neither side exports sh-accel vars.
     let so = conv_cache.join(format!("builtins-{hosttype}-bash{bash_ver}-{sum16}.so"));
     fs::write(&so, b"fake").unwrap();
-    let rs = run_probe("");
-    assert_eq!(rs.rc, 0);
-    assert_eq!(rs.stderr_str(), "");
-    assert!(!probe_log.exists(), "unexpected bash version probe on matching cached call");
+    let (fake_rs, fake_hashed) = run_pair("", prev_env.to_str().unwrap());
+    assert_eq!(fake_rs.stdout_str().trim(), uncached_expected);
+    assert!(!fake_hashed, "hook ran sha256sum on corrupt matching-version build");
+
+    // Real compiled matching-version build (Linux + gcc): parity with CONVEYOR_SH_ACCEL_SO exported and no p_sha256 in hook.
     #[cfg(target_os = "linux")]
     {
-        let expected = format!(
-            "SO=|ONLY=1|ENV={}|LOADER={}|NEXT={}|SUB=",
-            shdir.join("load.sh").to_string_lossy(),
-            shdir.join("load.sh").to_string_lossy(),
-            prev_env.to_string_lossy(),
-        );
-        assert_eq!(rs.stdout_str().trim(), expected);
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        assert_eq!(rs.stdout_str().trim(), uncached_expected);
+        fs::remove_file(&so).unwrap();
+        let has_gcc = run_cmd("bash", &["-c", "command -v gcc >/dev/null"], b"", &[]).rc == 0;
+        if has_gcc {
+            let build = run_cmd(
+                "bash",
+                &[shdir.join("load.sh").to_str().unwrap()],
+                b"",
+                &[
+                    ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+                    ("CONVEYOR_SH_ACCEL_SO", ""),
+                    ("CONVEYOR_SH_ACCEL_CACHED_ONLY", ""),
+                    ("CONVEYOR_SH_ACCEL_LOADER", ""),
+                    ("CONVEYOR_SH_ACCEL_NEXT", ""),
+                    ("BASH_ENV", ""),
+                ],
+            );
+            assert_eq!(build.rc, 0, "load.sh compile failed: {}", build.stderr_str());
+            assert!(so.is_file(), "expected compiled sh-accel build at {}", so.display());
+
+            let expected = format!(
+                "SO={}|ONLY=1|ENV={}|LOADER={}|NEXT={}|SUB=builtin",
+                so.to_string_lossy(),
+                shdir.join("load.sh").to_string_lossy(),
+                shdir.join("load.sh").to_string_lossy(),
+                prev_env.to_string_lossy(),
+            );
+            let (real_rs, real_hashed) = run_pair("", prev_env.to_str().unwrap());
+            assert_eq!(real_rs.stdout_str().trim(), expected);
+            assert!(!real_hashed, "hook ran sha256sum despite cached matching sh-accel build");
+
+            // Incoming BASH_ENV pointing at another copy of load.sh must not become CONVEYOR_SH_ACCEL_NEXT.
+            let other_loader = root.join("other/tools/sh-accel/load.sh");
+            fs::create_dir_all(other_loader.parent().unwrap()).unwrap();
+            fs::write(&other_loader, "true\n").unwrap();
+            let (loop_rs, loop_hashed) = run_pair("", other_loader.to_str().unwrap());
+            assert_eq!(
+                loop_rs.stdout_str().trim(),
+                format!(
+                    "SO={}|ONLY=1|ENV={}|LOADER={}|NEXT=|SUB=builtin",
+                    so.to_string_lossy(),
+                    shdir.join("load.sh").to_string_lossy(),
+                    shdir.join("load.sh").to_string_lossy(),
+                ),
+            );
+            assert!(!loop_hashed, "hook ran sha256sum with matching build and loader BASH_ENV");
+
+            // Existing valid CONVEYOR_SH_ACCEL_SO with cache containing only wrong-version build.
+            let alt_so = root.join("alt").join(so.file_name().unwrap());
+            fs::create_dir_all(alt_so.parent().unwrap()).unwrap();
+            fs::rename(&so, &alt_so).unwrap();
+            let (ext_rs, ext_hashed) = run_pair(alt_so.to_str().unwrap(), prev_env.to_str().unwrap());
+            assert_eq!(
+                ext_rs.stdout_str().trim(),
+                format!(
+                    "SO={}|ONLY=1|ENV={}|LOADER={}|NEXT={}|SUB=builtin",
+                    alt_so.to_string_lossy(),
+                    shdir.join("load.sh").to_string_lossy(),
+                    shdir.join("load.sh").to_string_lossy(),
+                    prev_env.to_string_lossy(),
+                ),
+            );
+            assert!(!ext_hashed, "hook ran sha256sum with valid CONVEYOR_SH_ACCEL_SO");
+        }
     }
 }
 

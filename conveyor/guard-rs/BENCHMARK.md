@@ -105,7 +105,7 @@ Scenario summary:
 - `guard_eval_bash`: `opencode/guard.sh` -> `guard-dispatch.sh` + 5 real Bash hooks on `echo hello`.
 - `screen_mjs_bash` / `screen_mjs_edit`: fresh `node` process importing `conveyor/opencode/screen.mjs` -> `opencode/guard.sh` -> `guard-dispatch.sh`.
 - `bash_true_with_accel`: `bash -c true` with `CONVEYOR_SH_ACCEL_SO`, `CONVEYOR_SH_ACCEL_LOADER`, `BASH_ENV`, and `CONVEYOR_SH_ACCEL_CACHED_ONLY=1` (matching `shaccel_export` at `conveyor/tools/sh-accel/load.sh:73-77`, taking the no-hash branch at `load.sh:33`).
-- `bash_true_with_accel_no_so`: `bash -c true` with `CONVEYOR_SH_ACCEL_SO` unset (matching `conveyor/guard-rs/src/shaccel.rs`, falling through to `portable.sh` + `p_sha256` at `load.sh:42`).
+- `bash_true_with_accel_no_so`: `bash -c true` with `CONVEYOR_SH_ACCEL_SO` unset (matching the earlier `conveyor/guard-rs/src/shaccel.rs` behavior before it exported `CONVEYOR_SH_ACCEL_SO`, falling through to `portable.sh` + `p_sha256` at `load.sh:42`).
 
 ## Key findings
 
@@ -123,9 +123,9 @@ Scenario summary:
    - `guardrun_stop`: `6.21 ms` direct vs `13.12 ms` wrapped (`+6.91 ms`; `2.11x` vs `sh+accel` when invoked directly).
    - `bash_fast` (no accel): `29.96 ms` direct vs `37.98 ms` wrapped (`+8.02 ms`).
 
-3. **`sh-accel` `BASH_ENV` loading costs ~0.71 ms per child `bash` on the `guard-dispatch.sh` no-hash path, and ~4.55 ms on the no-`CONVEYOR_SH_ACCEL_SO` hash path that `conveyor-guard` currently triggers.**
+3. **`sh-accel` `BASH_ENV` loading costs ~0.71 ms per child `bash` on the `guard-dispatch.sh` no-hash path, and ~4.55 ms on the no-`CONVEYOR_SH_ACCEL_SO` hash path that `conveyor-guard` triggered when these results were recorded.**
    - `bash -c true`: `0.91 ms` without `sh-accel`, `1.62 ms` with `CONVEYOR_SH_ACCEL_SO` set (`+0.71 ms`, matching `shaccel_export` / `load.sh:33`), and `5.46 ms` with `CONVEYOR_SH_ACCEL_SO` unset (`+4.55 ms`, hitting `portable.sh` + `p_sha256` at `load.sh:42`).
-   - Because `conveyor/guard-rs/src/shaccel.rs` intentionally leaves `CONVEYOR_SH_ACCEL_SO` unset, `rust` pays the hash branch on every child bash hook: `bash_fast_direct_rust` goes from `29.96 ms` (no accel) to `38.72 ms` (`+8.76 ms` across the 2 un-skipped hooks, matching `2 × 4.55 ms`).
+   - When this run was recorded, `conveyor/guard-rs/src/shaccel.rs` left `CONVEYOR_SH_ACCEL_SO` unset, so `rust` paid the hash branch on every child bash hook: `bash_fast_direct_rust` went from `29.96 ms` (no accel) to `38.72 ms` (`+8.76 ms` across the 2 un-skipped hooks, matching `2 × 4.55 ms`). `shaccel.rs` now exports `CONVEYOR_SH_ACCEL_SO`.
    - Even with `CONVEYOR_SH_ACCEL_SO` set, `sh-no-accel` beats `sh+accel` on all 4 multi-hook `dispatch` scenarios (`dispatch_bash_fast`: `41.60` vs `43.62 ms`; `dispatch_bash_git`: `49.56` vs `52.33 ms`; `dispatch_bash_refuse`: `32.02` vs `33.95 ms`; `dispatch_edit_group`: `68.97` vs `73.28 ms`).
 
 4. **Un-skipped bash hooks dominate the remaining floor.**
@@ -143,5 +143,5 @@ Scenario summary:
 
 If this work resumes, target the three larger wins in order:
 1. Invoke `conveyor-guard` directly from `cardsettings()` and `conveyor/opencode/screen.mjs` (instead of routing through `guardbin_exec()` in bash), removing the `~6.8` to `8.0 ms` per-call wrapper overhead.
-2. Export `CONVEYOR_SH_ACCEL_SO` from `conveyor/guard-rs/src/shaccel.rs` (eliminating the `~4.55 ms` per-hook `p_sha256` tax on `rust` child hooks) and re-evaluate `sh-accel` `BASH_ENV` propagation for short-lived guard hooks (saving the remaining `~0.71 ms` per child bash on Linux for both Bash and Rust dispatchers).
+2. Re-evaluate `sh-accel` `BASH_ENV` propagation for short-lived guard hooks (saving the remaining `~0.71 ms` per child bash on Linux for both Bash and Rust dispatchers). `conveyor/guard-rs/src/shaccel.rs` now exports `CONVEYOR_SH_ACCEL_SO`, removing the `~4.55 ms` per-hook `p_sha256` tax measured above (re-run `bench.py` to refresh the recorded numbers).
 3. Collect real macOS measurements with `conveyor/guard-rs/bench.py --breakdown` to decide whether macOS-only or 4-target distribution earns its release complexity.

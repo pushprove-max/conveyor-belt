@@ -59,6 +59,36 @@ fn extract_call_path(call: &Value) -> Option<&str> {
     }
 }
 
+fn jq_hooks_error(settings_path: &str, tool: &str, fallback: String) -> String {
+    const FILTER: &str = r#".hooks.PreToolUse // [] | .[] | objects
+    | select((.matcher // "") as $m | $m == "" or $m == "*" or ($t | test("^(" + $m + ")$")))
+    | .hooks // [] | .[] | objects | select(.type == "command" and (.command | type) == "string")
+    | "\(.timeout // 60)\t\(.onFailure // "-")\t\(.command)""#;
+    let Ok(out) = process::Command::new("jq")
+        .args(["-r", "--arg", "t", tool, FILTER, settings_path])
+        .stdin(process::Stdio::null())
+        .stdout(process::Stdio::piped())
+        .stderr(process::Stdio::piped())
+        .output()
+    else {
+        return fallback;
+    };
+    if out.status.success() {
+        return fallback;
+    }
+    // jq writes errors to unbuffered stderr and flushes buffered stdout at exit, matching guard.sh's `2>&1`.
+    let mut combined = Vec::with_capacity(out.stderr.len() + out.stdout.len());
+    combined.extend_from_slice(&out.stderr);
+    combined.extend_from_slice(&out.stdout);
+    let text = String::from_utf8_lossy(&combined);
+    let trimmed = text.trim_end_matches('\n');
+    if trimmed.is_empty() {
+        fallback
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn extract_hooks(settings: &Value, tool: &str, settings_path: &str) -> Result<Vec<HookSpec>, String> {
     let hooks_val = match settings.get("hooks") {
         None | Some(Value::Null) => return Ok(Vec::new()),
@@ -93,8 +123,9 @@ fn extract_hooks(settings: &Value, tool: &str, settings_path: &str) -> Result<Ve
             }
         };
         let matched = regex::matches_tool_matcher(matcher, tool).map_err(|e| {
+            let detail = jq_hooks_error(settings_path, tool, e);
             format!(
-                "conveyor: the PreToolUse hooks of the guard settings file {settings_path} cannot be read ({e}): the call is refused"
+                "conveyor: the PreToolUse hooks of the guard settings file {settings_path} cannot be read ({detail}): the call is refused"
             )
         })?;
         if !matched {

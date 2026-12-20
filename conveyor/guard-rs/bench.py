@@ -718,7 +718,7 @@ def run_breakdown(
             "CONVEYOR_SH_ACCEL_SO": str(so_path),
             "CONVEYOR_SH_ACCEL_CACHED_ONLY": "1",
         }
-        # Mirror conveyor/guard-rs/src/shaccel.rs, which omits CONVEYOR_SH_ACCEL_SO and hits p_sha256 at load.sh:42.
+        # Measure the no-CONVEYOR_SH_ACCEL_SO branch at load.sh:42 (p_sha256), as shaccel.rs did before exporting CONVEYOR_SH_ACCEL_SO.
         e_sh_ac_no_so_env = {
             **common_env,
             "CONVEYOR_GUARD_BIN": "sh",
