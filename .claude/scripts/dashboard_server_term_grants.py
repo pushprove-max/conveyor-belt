@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_plans.py and before
-# dashboard_server_term_policy.py, not a module of its own: Board-session terminal authorization for local mode,
+# Part of dashboard_server.py: Board-session terminal authorization for local mode,
 # server-backed pp_term unlock grants for opt-in admin-mfa mode (no 15 m / 8 h expiry), and 15 s single-use WebSocket
 # handoff tickets.
 import fcntl
@@ -13,11 +12,16 @@ import secrets
 import stat
 import time
 
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_pages as _pages
+import dashboard_server_term as _term
+import dashboard_server_term_policy as _term_policy
 from cryptography.fernet import InvalidToken
 
 TERM_TICKET_TTL = 15      # 15 s single-use opaque ticket TTL for WebSocket handoff
 TERM_MFA_COOLDOWN_MAX = 60  # max per-user terminal MFA retry cooldown in seconds (never touches global LOCKED)
-TERM_GRANTS_FILE = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-term-grants.json')
+TERM_GRANTS_FILE = os.path.join(os.path.dirname(_base.AUTH), 'dashboard-term-grants.json')
 _TERM_HEX64 = re.compile(r'^[0-9a-f]{64}$')
 _TERM_GRANT_KEYS = frozenset({
     'user', 'mode', 'epoch', 'mfaDigest', 'origin', 'session', 'sessionExp', 'device', 'created',
@@ -85,11 +89,10 @@ def _term_write_json_atomic(path, data):
 
 def _term_valid_grant_dict(key, val):
     """Allowlist check for a persisted admin-mfa grant entry loaded from dashboard-term-grants.json."""
-    g = globals()
     if not (isinstance(key, str) and _TERM_HEX64.fullmatch(key) and isinstance(val, dict)
             and set(val) == _TERM_GRANT_KEYS):
         return False
-    return (isinstance(val['user'], str) and bool(g['USER'].fullmatch(val['user']))
+    return (isinstance(val['user'], str) and bool(_base.USER.fullmatch(val['user']))
             and val['mode'] == 'admin-mfa'
             and isinstance(val['epoch'], int) and not isinstance(val['epoch'], bool)
             and isinstance(val['mfaDigest'], str) and bool(_TERM_HEX64.fullmatch(val['mfaDigest']))
@@ -105,7 +108,7 @@ def _term_valid_grant_dict(key, val):
 def _term_load_grants_locked():
     """Reload TERM_GRANTS from dashboard-term-grants.json when the file changed (caller holds LOGIN).
     Fails closed to empty dict when absent, symlinked, non-regular, unreadable, malformed, or invalid."""
-    path = globals()['TERM_GRANTS_FILE']
+    path = TERM_GRANTS_FILE
     try:
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode):
@@ -137,7 +140,7 @@ def _term_load_grants_locked():
 
 def _term_save_grants_locked():
     """Persist TERM_GRANTS atomically to dashboard-term-grants.json with mode 0600 (caller holds LOGIN)."""
-    key = _term_write_json_atomic(globals()['TERM_GRANTS_FILE'], {'grants': TERM_GRANTS})
+    key = _term_write_json_atomic(TERM_GRANTS_FILE, {'grants': TERM_GRANTS})
     TERM_GRANTS_CACHE[0] = key
 
 
@@ -156,11 +159,10 @@ def _term_check_mfa_cooldown(user, now):
 
 def _term_record_mfa_failure(user, now):
     """Record a wrong terminal MFA code toward user's in-memory 60-second cooldown (never mutates global FAILS/LOCKED)."""
-    g = globals()
     rec = TERM_MFA_FAILS.get(user)
     prev = rec['fails'] if rec else []
     fails = [t for t in prev if now - t < TERM_MFA_COOLDOWN_MAX] + [now]
-    if len(fails) >= g['LOCK_AFTER']:
+    if len(fails) >= _base.LOCK_AFTER:
         TERM_MFA_FAILS[user] = {'fails': [], 'until': now + TERM_MFA_COOLDOWN_MAX}
     else:
         TERM_MFA_FAILS[user] = {'fails': fails, 'until': 0.0}
@@ -173,7 +175,7 @@ def _term_clear_mfa_failures(user):
 
 def _term_refuse(text, code, reason):
     """Build a Refused error carrying a fixed audit reason code (never derived from message text or client input)."""
-    err = globals()['Refused'](text, code)
+    err = _auth.Refused(text, code)
     err.reason = reason
     return err
 
@@ -182,16 +184,15 @@ def _term_cookie_jar(cookies):
     if isinstance(cookies, dict):
         return cookies
     if isinstance(cookies, str):
-        return globals()['own_cookies'](cookies)
+        return _auth.own_cookies(cookies)
     return {}
 
 
 def _term_session_key_live(sess_key, owner, epoch, store, now):
     """Whether sess_key names a live, unexpired pp_session in SESSIONS for owner at epoch."""
-    g = globals()
-    sess = g['SESSIONS'].get(sess_key)
+    sess = _base.SESSIONS.get(sess_key)
     return bool(sess and sess.get('user') == owner and sess.get('epoch') == epoch
-                and g['session_ok'](sess, g['users_of'](store), now))
+                and _auth.session_ok(sess, _auth.users_of(store), now))
 
 
 def term_live_session(jar, owner, epoch, store, now):
@@ -200,44 +201,42 @@ def term_live_session(jar, owner, epoch, store, now):
     token = jar.get('pp_session')
     if not token:
         return None
-    sess_key = globals()['sha'](token)
+    sess_key = _auth.sha(token)
     return sess_key if _term_session_key_live(sess_key, owner, epoch, store, now) else None
 
 
 def _term_verify_mfa_under_store(state, code, now):
     """Verify fresh MFA code via mfa_passes() inside change_store(), re-checking pinned owner/epoch/mfaDigest under the
     store lock. Returns 'ok', 'bad', or 'invalidated'."""
-    g = globals()
     result = ['bad']
 
     def check(st):
-        u = g['users_of'](st).get(state['owner'])
+        u = _auth.users_of(st).get(state['owner'])
         if (u is None or u.get('role') != 'admin' or u.get('epoch') != state['epoch']
-                or not hmac.compare_digest(g['term_mfa_digest'](u), state['mfaDigest'])
-                or not g['term_user_has_mfa'](u)):
+                or not hmac.compare_digest(_term_policy.term_mfa_digest(u), state['mfaDigest'])
+                or not _term_policy.term_user_has_mfa(u)):
             result[0] = 'invalidated'
-            return g['STORE_UNCHANGED']
+            return _auth.STORE_UNCHANGED
         try:
-            ok = g['mfa_passes'](u, code, now)
+            ok = _auth.mfa_passes(u, code, now)
         except (InvalidToken, OSError, ValueError):
             ok = False
         if not ok:
             result[0] = 'bad'
-            return g['STORE_UNCHANGED']
+            return _auth.STORE_UNCHANGED
         result[0] = 'ok'
         return None
 
-    g['change_store'](check)
+    _auth.change_store(check)
     return result[0]
 
 
 def _term_require_mfa_code(state, code, now):
     """Validate MFA code shape and check it via mfa_passes() under the auth store lock; records only the per-user
     in-memory terminal MFA cooldown (never mutating global Board FAILS/LOCKED)."""
-    g = globals()
     if code is None or code == '':
         raise _term_refuse('authenticator code required', 401, 'auth-failed')
-    if not g['mfa_code_ok'](code):
+    if not _auth.mfa_code_ok(code):
         raise _term_refuse('invalid authenticator code', 400, 'auth-failed')
     verdict = _term_verify_mfa_under_store(state, code, now)
     if verdict == 'invalidated':
@@ -250,14 +249,13 @@ def _term_require_mfa_code(state, code, now):
 def _term_local_host_ok(state, *, host, server_port, origin, require_origin):
     """Validate Host, server_port, and Origin for local mode: enforces own_origin_ok() when origin is unpinned,
     and exact enrolled origin when explicitly pinned in dashboard-term.json."""
-    g = globals()
     if not isinstance(host, str) or not host:
         return False
-    want_origin = g['term_origin_for_host'](host, server_port)
+    want_origin = _term_policy.term_origin_for_host(host, server_port)
     if want_origin is None:
         return False
     if state['origin'] is None:
-        if server_port is not None and not g['own_origin_ok']('https://' + host, host, server_port):
+        if server_port is not None and not _pages.own_origin_ok('https://' + host, host, server_port):
             return False
     elif want_origin != state['origin']:
         return False
@@ -270,25 +268,24 @@ def _term_local_auth(jar, store, now, *, peer_ip, host, server_port):
     """Authorize a local-mode terminal request from normal Board auth (pp_session -> pp_device -> loopback
     noLoginHere), matching Pages.authed() order and requiring admin role. Never falls through from a live non-admin
     session or device. Returns (user, auth_key) or (None, None)."""
-    g = globals()
-    users = g['users_of'](store)
+    users = _auth.users_of(store)
     sess_tok = jar.get('pp_session')
     if sess_tok:
-        h = g['sha'](sess_tok)
-        sess = g['SESSIONS'].get(h)
-        if g['session_ok'](sess, users, now):
+        h = _auth.sha(sess_tok)
+        sess = _base.SESSIONS.get(h)
+        if _auth.session_ok(sess, users, now):
             name = sess['user']
-            return (name, f'sess:{h}') if g['role_of'](store, name) == 'admin' else (None, None)
+            return (name, f'sess:{h}') if _auth.role_of(store, name) == 'admin' else (None, None)
     dev_tok = jar.get('pp_device')
     if dev_tok:
-        h = g['sha'](dev_tok)
+        h = _auth.sha(dev_tok)
         for name, u in users.items():
-            for d in g['devices_of'](u).values():
-                if isinstance(d, dict) and d.get('sha') == h and g['device_ok'](d, now):
-                    return (name, f'dev:{h}') if g['role_of'](store, name) == 'admin' else (None, None)
-    if g['no_login_here'](store) and g['term_is_loopback'](peer_ip, host, server_port):
-        norm_ip = g['_term_norm_ip'](peer_ip) or ''
-        return g['LOCAL'], f'local:{norm_ip}'
+            for d in _auth.devices_of(u).values():
+                if isinstance(d, dict) and d.get('sha') == h and _auth.device_ok(d, now):
+                    return (name, f'dev:{h}') if _auth.role_of(store, name) == 'admin' else (None, None)
+    if _auth.no_login_here(store) and _term_policy.term_is_loopback(peer_ip, host, server_port):
+        norm_ip = _term_policy._term_norm_ip(peer_ip) or ''
+        return _base.LOCAL, f'local:{norm_ip}'
     return None, None
 
 
@@ -317,10 +314,9 @@ def _term_unlock_local(state, store, peer_ip, host, server_port, origin, cookies
 
 
 def _term_unlock_admin_mfa(state, store, host, origin, cookies, code, now):
-    g = globals()
     if not (isinstance(origin, str) and origin == state['origin']):
         raise _term_refuse('origin does not match enrolled terminal origin', 403, 'origin-mismatch')
-    if host is not None and g['term_origin_for_host'](host) != state['origin']:
+    if host is not None and _term_policy.term_origin_for_host(host) != state['origin']:
         raise _term_refuse('host does not match enrolled terminal origin', 403, 'origin-mismatch')
     sess_key = term_live_session(_term_cookie_jar(cookies), state['owner'], state['epoch'], store, now)
     if sess_key is None:
@@ -333,32 +329,30 @@ def _term_unlock_admin_mfa(state, store, host, origin, cookies, code, now):
 def _term_grant_persisted_live(grant, store, now):
     """Whether grant's bound session is live in SESSIONS or still valid across a restart via unexpired sessionExp
     and an active bound trusted device in store."""
-    g = globals()
     sess_key = grant['session']
     if _term_session_key_live(sess_key, grant['user'], grant['epoch'], store, now):
         return True
-    if sess_key in g['SESSIONS']:
+    if sess_key in _base.SESSIONS:
         return False
     session_exp = grant.get('sessionExp')
     dev_id = grant.get('device')
     if not (isinstance(session_exp, (int, float)) and not isinstance(session_exp, bool)
             and now < session_exp and isinstance(dev_id, str) and dev_id):
         return False
-    u = g['users_of'](store).get(grant['user'])
+    u = _auth.users_of(store).get(grant['user'])
     if u is None or u.get('epoch') != grant['epoch']:
         return False
-    dev = g['devices_of'](u).get(dev_id)
-    return isinstance(dev, dict) and g['device_ok'](dev, now)
+    dev = _auth.devices_of(u).get(dev_id)
+    return isinstance(dev, dict) and _auth.device_ok(dev, now)
 
 
 def _term_grant_session_matches_jar(grant, jar, store, now):
     """Whether jar proves ownership of grant's bound session (never pp_device alone), requiring the matching valid
     pp_device cookie when SESSIONS was cleared by a Board restart."""
-    g = globals()
     token = jar.get('pp_session')
     if not token:
         return False
-    sess_key = g['sha'](token)
+    sess_key = _auth.sha(token)
     if sess_key != grant['session']:
         return False
     if _term_session_key_live(sess_key, grant['user'], grant['epoch'], store, now):
@@ -368,10 +362,10 @@ def _term_grant_session_matches_jar(grant, jar, store, now):
     dev_tok = jar.get('pp_device')
     if not dev_tok:
         return False
-    u = g['users_of'](store).get(grant['user'])
-    dev = g['devices_of'](u).get(grant['device'])
+    u = _auth.users_of(store).get(grant['user'])
+    dev = _auth.devices_of(u).get(grant['device'])
     want_sha = dev.get('sha') if isinstance(dev, dict) else None
-    return isinstance(want_sha, str) and hmac.compare_digest(g['sha'](dev_tok), want_sha)
+    return isinstance(want_sha, str) and hmac.compare_digest(_auth.sha(dev_tok), want_sha)
 
 
 def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cookies='', code=None, now=None):
@@ -379,11 +373,10 @@ def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cooki
     in opt-in admin-mfa mode validates live owner session, exact origin, and fresh MFA code and issues a persisted
     pp_term grant bound to that Board session (no 15 m / 8 h expiry). Returns {'token', 'cookie', 'grant'} or raises
     Refused(message, http_status)."""
-    g = globals()
-    with g['LOGIN']:
+    with _base.LOGIN:
         t = time.time() if now is None else now
-        store = g['read_store']()
-        state = g['term_policy_state'](store, g['read_term_policy']())
+        store = _auth.read_store()
+        state = _term_policy.term_policy_state(store, _term_policy.read_term_policy())
         if not state['enabled']:
             if state['reason'] == 'off':
                 raise _term_refuse('terminals are disabled', 403, 'disabled')
@@ -392,8 +385,8 @@ def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cooki
             user = _term_unlock_local(state, store, peer_ip, host, server_port, origin, cookies, t)
             return {'token': None, 'cookie': None, 'grant': {'user': user, 'mode': 'local', 'origin': state['origin']}}
         sess_key = _term_unlock_admin_mfa(state, store, host, origin, cookies, code, t)
-        again_store = g['read_store']()
-        again = g['term_policy_state'](again_store, g['read_term_policy']())
+        again_store = _auth.read_store()
+        again = _term_policy.term_policy_state(again_store, _term_policy.read_term_policy())
         if (not again['enabled'] or again['mode'] != state['mode'] or again['owner'] != state['owner']
                 or again['epoch'] != state['epoch'] or not hmac.compare_digest(again['mfaDigest'], state['mfaDigest'])
                 or again['origin'] != state['origin']):
@@ -403,7 +396,7 @@ def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cooki
         for k in [k for k, v in TERM_GRANTS.items() if not _term_grant_persisted_live(v, again_store, t)]:
             del TERM_GRANTS[k]
             _term_drop_tickets_for_grant(k)
-        sess = g['SESSIONS'].get(sess_key)
+        sess = _base.SESSIONS.get(sess_key)
         if not _term_session_key_live(sess_key, state['owner'], state['epoch'], again_store, t):
             raise _term_refuse('live named session required for terminal unlock', 401, 'session-required')
         token = secrets.token_urlsafe(32)
@@ -418,9 +411,9 @@ def term_unlock(*, peer_ip=None, host=None, server_port=None, origin=None, cooki
             'device': sess.get('device'),
             'created': t,
         }
-        TERM_GRANTS[g['sha'](token)] = grant
+        TERM_GRANTS[_auth.sha(token)] = grant
         _term_save_grants_locked()
-        return {'token': token, 'cookie': g['cookie']('pp_term', token, g['SESSION_TTL']), 'grant': dict(grant)}
+        return {'token': token, 'cookie': _auth.cookie('pp_term', token, _base.SESSION_TTL), 'grant': dict(grant)}
 
 
 def _term_grant_matches_policy(grant, state):
@@ -430,14 +423,13 @@ def _term_grant_matches_policy(grant, state):
 
 
 def _term_grant_matches_request(grant, jar, st, t, *, peer_ip, host, server_port, origin, require_origin):
-    g = globals()
     if not _term_grant_session_matches_jar(grant, jar, st, t):
         return False
     if require_origin and origin != grant['origin']:
         return False
     if origin is not None and origin != grant['origin']:
         return False
-    return host is None or g['term_origin_for_host'](host) == grant['origin']
+    return host is None or _term_policy.term_origin_for_host(host) == grant['origin']
 
 
 def _term_live_caller_session(jar, store, now):
@@ -445,10 +437,9 @@ def _term_live_caller_session(jar, store, now):
     token = jar.get('pp_session')
     if not token:
         return None, None
-    g = globals()
-    sess = g['SESSIONS'].get(g['sha'](token))
-    users = g['users_of'](store)
-    if not g['session_ok'](sess, users, now):
+    sess = _base.SESSIONS.get(_auth.sha(token))
+    users = _auth.users_of(store)
+    if not _auth.session_ok(sess, users, now):
         return None, None
     name = sess['user']
     return name, users.get(name)
@@ -459,20 +450,19 @@ def _term_revoke_all_locked():
     had = bool(TERM_GRANTS)
     TERM_GRANTS.clear()
     TERM_TICKETS.clear()
-    if had or os.path.lexists(globals()['TERM_GRANTS_FILE']):
+    if had or os.path.lexists(TERM_GRANTS_FILE):
         _term_save_grants_locked()
 
 
 def _term_drop_grants_for_logout_locked(jar):
     """Drop any pp_term grant matching jar's pp_term or pp_session (including persisted grants) and its tickets
     (caller holds LOGIN)."""
-    g = globals()
     _term_load_grants_locked()
     drop_keys = set()
     if 'pp_term' in jar:
-        drop_keys.add(g['sha'](jar['pp_term']))
+        drop_keys.add(_auth.sha(jar['pp_term']))
     if 'pp_session' in jar:
-        sess_key = g['sha'](jar['pp_session'])
+        sess_key = _auth.sha(jar['pp_session'])
         drop_keys.update(k for k, v in TERM_GRANTS.items() if v.get('session') == sess_key)
     removed = False
     for k in drop_keys:
@@ -491,7 +481,7 @@ def _term_drop_tickets_for_grant(grant_key):
 
 def _term_drop_tickets_for_session(session_id):
     """Drop every outstanding ticket bound to session_id."""
-    with globals()['LOGIN']:
+    with _base.LOGIN:
         for k in [k for k, v in TERM_TICKETS.items() if v['sessionId'] == session_id]:
             del TERM_TICKETS[k]
 
@@ -500,10 +490,9 @@ def _term_check_grant_locked(jar, *, peer_ip=None, host=None, server_port=None, 
                              require_origin=False, now=None, store=None, policy=None):
     """Validate terminal access under LOGIN. In local mode checks live Board auth and host/origin rules directly;
     in admin-mfa mode validates the pp_term grant and bound pp_session. Returns (key, grant_dict) or (None, None)."""
-    g = globals()
     t = time.time() if now is None else now
-    st = g['read_store']() if store is None else store
-    state = g['term_policy_state'](st, g['read_term_policy']() if policy is None else policy)
+    st = _auth.read_store() if store is None else store
+    state = _term_policy.term_policy_state(st, _term_policy.read_term_policy() if policy is None else policy)
     if not state['enabled']:
         return None, None
     if state['mode'] == 'local':
@@ -513,7 +502,7 @@ def _term_check_grant_locked(jar, *, peer_ip=None, host=None, server_port=None, 
     if not token:
         return None, None
     _term_load_grants_locked()
-    key = g['sha'](token)
+    key = _auth.sha(token)
     grant = TERM_GRANTS.get(key)
     if grant is None:
         return None, None
@@ -531,10 +520,9 @@ def _term_check_grant_locked(jar, *, peer_ip=None, host=None, server_port=None, 
 def _term_require_grant_locked(jar, *, peer_ip, host, server_port, origin, t, st, pol):
     """Shared policy, origin, and session/grant check under LOGIN.
     Returns (state, grant_key, grant_dict) or raises Refused."""
-    g = globals()
     if not isinstance(origin, str) or not origin:
         raise _term_refuse('origin is required for terminal action', 403, 'origin-mismatch')
-    state = g['term_policy_state'](st, pol)
+    state = _term_policy.term_policy_state(st, pol)
     if not state['enabled']:
         if state['reason'] == 'off':
             raise _term_refuse('terminals are disabled', 403, 'disabled')
@@ -562,12 +550,11 @@ def _term_require_grant_locked(jar, *, peer_ip, host, server_port, origin, t, st
 def term_require_grant(cookies, *, peer_ip, host, server_port, origin, now=None, store=None, policy=None):
     """Validate active policy, origin, and Board auth (local) or live pp_term grant (admin-mfa).
     Returns (state, grant_dict) or raises Refused."""
-    g = globals()
     jar = _term_cookie_jar(cookies)
-    with g['LOGIN']:
+    with _base.LOGIN:
         t = time.time() if now is None else now
-        st = g['read_store']() if store is None else store
-        pol = g['read_term_policy']() if policy is None else policy
+        st = _auth.read_store() if store is None else store
+        pol = _term_policy.read_term_policy() if policy is None else policy
         state, _, grant = _term_require_grant_locked(jar, peer_ip=peer_ip, host=host, server_port=server_port,
                                                      origin=origin, t=t, st=st, pol=pol)
         return state, dict(grant)
@@ -578,7 +565,7 @@ def term_check_grant(cookies, *, peer_ip=None, host=None, server_port=None, orig
     """Validate terminal access against live policy, owner/epoch/mfaDigest, origin/Host, and Board session (local)
     or bound pp_term grant (admin-mfa). Returns a grant dict copy or None."""
     jar = _term_cookie_jar(cookies)
-    with globals()['LOGIN']:
+    with _base.LOGIN:
         _, grant = _term_check_grant_locked(jar, peer_ip=peer_ip, host=host, server_port=server_port,
                                             origin=origin, require_origin=require_origin, now=now, store=store,
                                             policy=policy)
@@ -587,19 +574,18 @@ def term_check_grant(cookies, *, peer_ip=None, host=None, server_port=None, orig
 
 def _term_revoke_grant_info(cookies):
     """Revoke the pp_term grant in cookies and its tickets; return (clear_cookie, revoked_grant_or_None)."""
-    g = globals()
     jar = _term_cookie_jar(cookies)
     token = jar.get('pp_term')
     revoked = None
     if token:
-        key = g['sha'](token)
-        with g['LOGIN']:
+        key = _auth.sha(token)
+        with _base.LOGIN:
             _term_load_grants_locked()
             revoked = TERM_GRANTS.pop(key, None)
             _term_drop_tickets_for_grant(key)
             if revoked is not None:
                 _term_save_grants_locked()
-    return g['cookie']('pp_term', '', 0), (dict(revoked) if revoked is not None else None)
+    return _auth.cookie('pp_term', '', 0), (dict(revoked) if revoked is not None else None)
 
 
 def term_revoke_grant(cookies):
@@ -610,23 +596,22 @@ def term_revoke_grant(cookies):
 def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin, now=None, store=None, policy=None):
     """Issue a 15-second single-use opaque WebSocket ticket bound to the caller's live Board auth (local) or pp_term
     grant (admin-mfa), session_id, origin, and normalized peer_ip. Raises Refused(message, status) on failure."""
-    g = globals()
-    if not (isinstance(session_id, str) and g['TERM_SESSION_ID'].fullmatch(session_id)):
+    if not (isinstance(session_id, str) and _term.TERM_SESSION_ID.fullmatch(session_id)):
         raise _term_refuse('invalid terminal session id', 400, 'bad-body')
-    norm_ip = g['_term_norm_ip'](peer_ip)
+    norm_ip = _term_policy._term_norm_ip(peer_ip)
     if norm_ip is None:
         raise _term_refuse('invalid client address', 403, 'invalid-client')
     jar = _term_cookie_jar(cookies)
-    with g['LOGIN']:
+    with _base.LOGIN:
         t = time.time() if now is None else now
-        st = g['read_store']() if store is None else store
-        pol = g['read_term_policy']() if policy is None else policy
+        st = _auth.read_store() if store is None else store
+        pol = _term_policy.read_term_policy() if policy is None else policy
         _, grant_key, grant = _term_require_grant_locked(jar, peer_ip=peer_ip, host=host, server_port=server_port,
                                                          origin=origin, t=t, st=st, pol=pol)
         for k in [k for k, v in TERM_TICKETS.items() if t >= v['exp'] and 'hold' not in v]:
             del TERM_TICKETS[k]
         ticket = secrets.token_urlsafe(32)
-        ticket_key = g['sha'](ticket)
+        ticket_key = _auth.sha(ticket)
         exp = t + TERM_TICKET_TTL
         TERM_TICKETS[ticket_key] = {
             'grantKey': grant_key,
@@ -639,7 +624,7 @@ def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin
             'exp': exp,
         }
         return {'ticket': ticket, 'sessionId': session_id, 'expiresIn': TERM_TICKET_TTL,
-                'expiresAt': g['stamp'](exp), 'user': grant['user'], 'mode': grant['mode']}
+                'expiresAt': _auth.stamp(exp), 'user': grant['user'], 'mode': grant['mode']}
 
 
 def _term_ticket_live_grant(rec, state):
@@ -682,7 +667,7 @@ def _term_ticket_matches_caller(rec, grant, state, cookies, st, t, *, session_id
         return True
     jar = _term_cookie_jar(cookies)
     token = jar.get('pp_term')
-    if not token or globals()['sha'](token) != rec['grantKey']:
+    if not token or _auth.sha(token) != rec['grantKey']:
         return False
     return _term_grant_matches_request(grant, jar, st, t, peer_ip=peer_ip, host=host,
                                        server_port=server_port, origin=origin, require_origin=True)
@@ -692,8 +677,7 @@ def _term_ticket_check_locked(ticket, *, session_id, origin, peer_ip, norm_ip, h
                               policy, hold=None):
     """Under LOGIN: validate a ticket (unclaimed when hold is None, or held by hold) against expiry, live grant,
     and caller bindings. Returns (key, rec, t) on match, else None; never touches another holder's ticket."""
-    g = globals()
-    key = g['sha'](ticket)
+    key = _auth.sha(ticket)
     rec = TERM_TICKETS.get(key)
     if rec is None or rec.get('hold') is not hold:
         return None
@@ -704,8 +688,8 @@ def _term_ticket_check_locked(ticket, *, session_id, origin, peer_ip, norm_ip, h
             return None
     else:
         t = rec['claimedAt']
-    st = g['read_store']() if store is None else store
-    state = g['term_policy_state'](st, g['read_term_policy']() if policy is None else policy)
+    st = _auth.read_store() if store is None else store
+    state = _term_policy.term_policy_state(st, _term_policy.read_term_policy() if policy is None else policy)
     grant = _term_ticket_live_grant(rec, state)
     if grant is None:
         TERM_TICKETS.pop(key, None)
@@ -722,11 +706,10 @@ def term_reserve_ticket(ticket, *, session_id, origin, peer_ip, host=None, serve
     Returns (ticket_metadata_dict, hold) on match, else None. The caller must consume or release the hold."""
     if not (isinstance(ticket, str) and ticket and isinstance(session_id, str) and isinstance(origin, str)):
         return None
-    g = globals()
-    norm_ip = g['_term_norm_ip'](peer_ip)
+    norm_ip = _term_policy._term_norm_ip(peer_ip)
     if norm_ip is None:
         return None
-    with g['LOGIN']:
+    with _base.LOGIN:
         found = _term_ticket_check_locked(
             ticket, session_id=session_id, origin=origin, peer_ip=peer_ip, norm_ip=norm_ip,
             host=host, server_port=server_port, cookies=cookies, now=now, store=store, policy=policy,
@@ -745,9 +728,8 @@ def term_release_ticket(ticket, hold, *, now=None):
     """Release an unconsumed in-flight ticket reservation, or drop it if it has expired."""
     if not (isinstance(ticket, str) and ticket and hold is not None):
         return
-    g = globals()
-    key = g['sha'](ticket)
-    with g['LOGIN']:
+    key = _auth.sha(ticket)
+    with _base.LOGIN:
         rec = TERM_TICKETS.get(key)
         if rec is None or rec.get('hold') is not hold:
             return
@@ -766,11 +748,10 @@ def term_consume_ticket(ticket, *, session_id, origin, peer_ip, host=None, serve
     Returns the ticket metadata dict on its one valid consumption, else None."""
     if not (isinstance(ticket, str) and ticket and isinstance(session_id, str) and isinstance(origin, str)):
         return None
-    g = globals()
-    norm_ip = g['_term_norm_ip'](peer_ip)
+    norm_ip = _term_policy._term_norm_ip(peer_ip)
     if norm_ip is None:
         return None
-    with g['LOGIN']:
+    with _base.LOGIN:
         found = _term_ticket_check_locked(
             ticket, session_id=session_id, origin=origin, peer_ip=peer_ip, norm_ip=norm_ip,
             host=host, server_port=server_port, cookies=cookies, now=now, store=store, policy=policy, hold=hold,

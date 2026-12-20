@@ -698,6 +698,12 @@ cxready() { # <worktree>
     || { echo "the Codex guard hook $CX_GUARD (or opencode/screen.mjs or opencode/guard.sh beside it) is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
 }
+# A guarded Claude session starts only with Claude Code 2.1.329 or later (missing, unreadable, or older versions
+# are refused: an older Claude ignores "onFailure": "block" and lets a tool call through when a guard fails to run).
+claudeready() { # [<worktree>]
+  declare -F req_guards >/dev/null || . "${BASH_SOURCE[0]%/*}/requires.sh" || return 1
+  req_guards --require
+}
 session1() {
   local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' tc
   rm -f "$1.out.codex" "$1.out.noout" # this try's own CLI marks it below: a try before it on Codex says nothing of this one (`control model` in a wait)
@@ -711,6 +717,7 @@ session1() {
     opencode) [ "$effort" != null ] || effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
+    claude) f=$(claudeready "$1") || { echo "$f"; return 1; } ;;
   esac
   local BUILDLEAN='' LEANSYS='' BUILDARGS=() SYSRULES=''
   buildargs "$agent" "$@" || return 1

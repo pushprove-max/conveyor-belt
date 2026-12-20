@@ -13,7 +13,11 @@
 # Board's login page, under the Board's own certificate. When nothing listens there, `conveyor.sh board` starts the
 # Board from the checkout (CONVEYOR_BOARD_START_CMD, when set, runs in its place), its output goes to a file, one line
 # says so and names the file, and the tab opens once the Board answers. The check, the start and the opener (open on
-# macOS, xdg-open elsewhere) run in the background, holding the caller half a second at most.
+# macOS; wslview, cmd.exe, xdg-open on WSL; xdg-open elsewhere) run in the background, holding the caller half a second
+# at most for the check (and half a second at most for the opener's fallback line when the Board answers).
+if ! declare -F p_wsl >/dev/null 2>&1; then
+  . "${BASH_SOURCE[0]%/*}/../../lib/portable.sh" || return 1
+fi
 # board_cc_pid_: the Claude Code process this runs under, found as the Foreman's cc_pid (conveyor/pylib/foreman/common.py) finds it: the nearest
 # ancestor with a sessions/<pid>.json (Claude Code's file for a running session); prints nothing when there is none.
 board_cc_pid_() {
@@ -107,67 +111,167 @@ board_once_() {
   rm -rf "$f.lock"
   return 0
 }
-# board_url: the address board_open opens, https://localhost:<port>/, the port read as dashboard.sh reads it. /units
-# links to the Board by the same address (hooks/units.tsx nameBoardUrl).
-board_url() { printf 'https://localhost:%s/\n' "${CONVEYOR_DASHBOARD_PORT:-8790}"; }
+# board_port [<port>]: prints a validated Board port in 1..65535 (default: CONVEYOR_DASHBOARD_PORT, or 8790 when unset or
+# empty). Rejects empty explicit arguments, non-ASCII-digit, leading-zero, newline, or out-of-range values (exit 2).
+board_port() {
+  local LC_ALL=C p
+  if [ $# -gt 0 ]; then p=$1
+  else p=${CONVEYOR_DASHBOARD_PORT:-8790}; fi
+  if [[ $p == *$'\n'* || ! $p =~ ^[1-9][0-9]{0,4}$ ]] || [ "$p" -gt 65535 ]; then
+    echo "conveyor: invalid Board port '$p' (expected 1..65535)" >&2
+    return 2
+  fi
+  printf '%s\n' "$p"
+}
+# board_url: the address board_open and `conveyor board --open` open, https://localhost:<port>/, the port
+# validated by board_port. /units links to the Board by the same address (hooks/units.tsx nameBoardUrl).
+board_url() {
+  local port
+  port=$(board_port) || return $?
+  printf 'https://localhost:%s/\n' "$port"
+}
+# board_url_valid <url>: 0 when <url> is exactly https://localhost:<port>/ with a valid port (board_port).
+board_url_valid() {
+  local LC_ALL=C u=${1-} port
+  if [[ $u == *$'\n'* || ! $u =~ ^https://localhost:([1-9][0-9]{0,4})/$ ]]; then
+    echo "conveyor: invalid Board URL '$u' (expected https://localhost:<1..65535>/)" >&2
+    return 2
+  fi
+  port=${BASH_REMATCH[1]}
+  board_port "$port" >/dev/null
+}
+# board_auth: the Board's login store, where dashboard_server.py keeps it (beside dashboard-tls/cert.pem).
+board_auth() {
+  printf '%s\n' "${CONVEYOR_DASHBOARD_AUTH:-$(dirname "${CONVEYOR_RULING_LOG:-$HOME/.claude/rulings/conveyor.jsonl}")/dashboard-auth.json}"
+}
+# board_opener: the browser opener command(s) for this OS, one per line (open on macOS; wslview, cmd.exe, xdg-open on
+# WSL; xdg-open elsewhere). Uses p_darwin and p_wsl from conveyor/lib/portable.sh.
+board_opener() {
+  if p_darwin; then
+    printf 'open\n'
+  elif p_wsl; then
+    printf 'wslview\ncmd.exe\nxdg-open\n'
+  else
+    printf 'xdg-open\n'
+  fi
+}
+# board_page <port> [<auth file>]: checks https://127.0.0.1:<port>/login under the Board's own self-signed certificate
+# (beside the login store). Only the Board's own login page counts: another service on the port is not the Board.
+# -q (it must come first) skips the user's curl configuration, whose `insecure` would drop that check. curl's exit 7 is
+# a refused connection: nothing listens, so the Board is down and is started; any other service on the port is left
+# alone. Before the first start there is no certificate yet, and curl refuses a --cacert file that does not exist
+# (exit 2), so /dev/null is passed in its place: a closed port still gives 7. A TLS or certificate failure (a listener
+# that fails the check) is "cert <curl exit>".
+board_page() {
+  local port auth page rc ca
+  port=$(board_port "${1-}") || return $?
+  auth=${2:-$(board_auth)}
+  ca=$(dirname "$auth")/dashboard-tls/cert.pem
+  [ -f "$ca" ] || ca=/dev/null
+  page=$(curl -q -s --cacert "$ca" --max-time 2 "https://127.0.0.1:$port/login"); rc=$?
+  case $rc in
+    0) [[ $page == *'<title>Conveyor Board</title>'* ]] && echo board || echo none ;;
+    7) echo down ;;
+    35|51|53|54|58|59|60|64|66|77|80|82|83|90|91) echo "cert $rc" ;;
+    *) echo none ;;
+  esac
+}
+# Shared post-start readiness wait limit (seconds/tries at 1s interval) for board_open and `conveyor board --open`.
+BOARD_WAIT_TRIES=60
+# board_cert_msg <url> <curl exit>: certificate-failure message shared by board_open and `conveyor board --open`.
+board_cert_msg() {
+  printf "conveyor: something answers on %s but fails the check of the Board's certificate (curl exit %s), so it was not opened; fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board\n" "$1" "$2"
+}
+# board_opener_usable_ <opener>: true when <opener> is on PATH and not a cmd.exe blocked by disabled WSLInterop.
+board_opener_usable_() {
+  local interop=${P_HOSTROOT-}/proc/sys/fs/binfmt_misc/WSLInterop line=''
+  if [ "$1" = cmd.exe ] && [ -e "$interop" ] && [ -r "$interop" ]; then
+    IFS= read -r line < "$interop" || :
+    [ "$line" != disabled ] || return 1
+  fi
+  command -v "$1" >/dev/null 2>&1
+}
+# board_has_opener_: true when at least one opener from board_opener is usable right now.
+board_has_opener_() {
+  local opener
+  while IFS= read -r opener; do
+    if [ -n "$opener" ] && board_opener_usable_ "$opener"; then
+      return 0
+    fi
+  done < <(board_opener)
+  return 1
+}
+# board_launch <url>: validates <url> (board_url_valid) and tries each OS opener from board_opener in order. On WSL,
+# cmd.exe runs as `cmd.exe /d /c start "" <url>` and is skipped when WSLInterop explicitly says disabled. Always prints
+# the URL to open when every opener fails or none is on PATH. Returns 2 on invalid URL, 0 when an opener succeeds, 127
+# when no opener is on PATH (or all were skipped), or the last opener's non-zero exit status.
+board_launch() {
+  local url=${1-} opener rc=127 ran=0
+  board_url_valid "$url" || return $?
+  while IFS= read -r opener; do
+    [ -n "$opener" ] && board_opener_usable_ "$opener" || continue
+    ran=1
+    rc=0
+    if [ "$opener" = cmd.exe ]; then
+      cmd.exe /d /c start "" "$url" </dev/null >/dev/null 2>&1 || rc=$?
+    else
+      "$opener" "$url" </dev/null >/dev/null 2>&1 || rc=$?
+    fi
+    [ "$rc" -ne 0 ] || return 0
+  done < <(board_opener)
+  echo "conveyor: could not open the browser automatically; open $url"
+  [ "$ran" = 1 ] || return 127
+  return "$rc"
+}
+# board_open <main checkout>: automatic-open wrapper for the SessionStart hook and `foreman.sh claim`. Keeps the
+# plugin option boardAutoOpen, the Board's Open at start setting (open.json), and once-per-process session dedupe
+# (board_once_); delegates URL/port validation, TLS probing, and browser launch to the shared helpers above.
 board_open() {
   [ "${CLAUDE_PLUGIN_OPTION_boardAutoOpen:-true}" != false ] || return 0
-  local port auth opener=xdg-open url verdict log here main dir
-  url=$(board_url); port=${url%/}; port=${port##*:}
-  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  local port auth url verdict msg='' log here main dir
   # The main checkout of the one given (a worktree's is its git common dir's), else the one given.
   main=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   case $main in */.git) main=${main%/.git} ;; *) main=$(cd "${1:-.}" 2>/dev/null && pwd -P) || main=${1:-.} ;; esac
   dir=$(board_dir_)
   [ -z "$dir" ] || ! jq -e '.openAtStart == false' "$dir/open.json" >/dev/null 2>&1 || return 0
+  url=$(board_url) || return $?
+  port=${url%/}; port=${port##*:}
   board_once_ "$main" || return 0
-  auth=${CONVEYOR_DASHBOARD_AUTH:-$(dirname "${CONVEYOR_RULING_LOG:-$HOME/.claude/rulings/conveyor.jsonl}")/dashboard-auth.json}
-  [ "$(uname -s)" != Darwin ] || opener=open
-  # Only the Board's own login page counts: another service on the port is not the Board. The connection must present
-  # the Board's own self-signed certificate, found where dashboard_server.py keeps it (beside the login store), so
-  # another HTTPS service cannot pass by serving the same page. -q (it must come first) skips the user's curl
-  # configuration, whose `insecure` would drop that check. curl's exit 7 is a refused connection: nothing listens, so
-  # the Board is down and is started; any other service on the port is left alone. Before the first start there is no
-  # certificate yet, and curl refuses a --cacert file that does not exist (exit 2), so /dev/null is passed in its place:
-  # a closed port still gives 7. A TLS or certificate failure (a listener that fails the check) is "cert <curl exit>".
-  board_page_() {
-    local page rc ca
-    ca=$(dirname "$auth")/dashboard-tls/cert.pem
-    [ -f "$ca" ] || ca=/dev/null
-    page=$(curl -q -s --cacert "$ca" --max-time 2 "https://127.0.0.1:$port/login"); rc=$?
-    case $rc in
-      0) [[ $page == *'<title>Conveyor Board</title>'* ]] && echo board || echo none ;;
-      7) echo down ;;
-      35|51|53|54|58|59|60|64|66|77|80|82|83|90|91) echo "cert $rc" ;;
-      *) echo none ;;
-    esac
-  }
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  auth=$(board_auth)
   # The check runs in the background and opens the tab itself once the page answers; the caller waits half a second
-  # at most for its verdict, so a listener that answers slowly or never (a full accept queue) cannot hold it. A port
-  # with nothing listening refuses at once, so that case is named in one line; a slower verdict is not waited for,
-  # and nothing opens unless it is the Board. The check keeps none of the caller's streams, so the caller's end is not
-  # held by it.
+  # at most for its verdict (and, when the Board answers, half a second at most for a launch fallback line), so a
+  # listener or opener that hangs cannot hold it. A port with nothing listening refuses at once, so that case is named
+  # in one line; a slower verdict is not waited for, and nothing opens unless it is the Board. The check keeps none of
+  # the caller's streams, so the caller's end is not held by it.
   exec 3< <(
     exec </dev/null 2>/dev/null
-    verdict=$(board_page_); echo "$verdict"
-    [ "$verdict" != board ] || ( "$opener" "$url" >/dev/null & )
+    verdict=$(board_page "$port" "$auth"); echo "$verdict"
+    [ "$verdict" != board ] || board_launch "$url"
   )
   read -r -t 0.5 -u 3 verdict || verdict=
+  [ "$verdict" != board ] || read -r -t 0.5 -u 3 msg || msg=
   exec 3<&-
   case $verdict in
+    board) [ -z "$msg" ] || printf '%s\n' "$msg" ;;
     none) echo "conveyor: the Board is not running (nothing serves $url), so it was not opened" ;;
-    cert\ *) echo "conveyor: something answers on $url but fails the check of the Board's certificate (curl exit ${verdict#cert }), so it was not opened; fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board" ;;
+    cert\ *) board_cert_msg "$url" "${verdict#cert }" ;;
     down)
       log=$(mktemp "${TMPDIR:-/tmp}/conveyor-board-start.XXXXXX") || log=/dev/null
-      echo "conveyor: the Board is not running (nothing serves $url), so conveyor.sh board starts it; it opens when it answers (the start's output: $log)"
+      if board_has_opener_; then
+        echo "conveyor: the Board is not running (nothing serves $url), so conveyor.sh board starts it; it opens when it answers (the start's output: $log)"
+      else
+        echo "conveyor: the Board is not running (nothing serves $url), so conveyor.sh board starts it (the start's output: $log)"
+        echo "conveyor: could not open the browser automatically; open $url"
+      fi
       # The start, then up to a minute for the Board to answer, in the background with none of the caller's streams.
       (
         exec </dev/null >"$log" 2>&1
         cd "${1:-.}" || exit 1
         if [ -n "${CONVEYOR_BOARD_START_CMD:-}" ]; then bash -c "$CONVEYOR_BOARD_START_CMD"
         else "$BASH" "$here/../../conveyor.sh" board; fi || exit 1
-        for _ in {1..60}; do
-          [ "$(board_page_ 2>/dev/null)" != board ] || { "$opener" "$url" >/dev/null 2>&1; exit 0; }
+        for ((i = 1; i <= BOARD_WAIT_TRIES; i++)); do
+          [ "$(board_page "$port" "$auth" 2>/dev/null)" != board ] || { board_launch "$url"; exit 0; }
           sleep 1 # sleep: the started Board's server takes a moment to listen
         done
         echo "conveyor: the Board did not answer on $url within a minute, so it was not opened"

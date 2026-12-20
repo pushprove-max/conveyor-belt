@@ -620,79 +620,27 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # check, so an option goes in only for the commands where gh says it takes a value. A group of short options is read as
 # gh reads it: letter by letter, the first F or value option takes the rest of the group (an = first is dropped), or the
 # next argument when the group ends with it (-cb <text>, -wF <file>).
-GHVALUE='--body --title --label --reason --assignee --milestone --project --repo --template --base --head
-  --reviewer --add-label --remove-label --add-assignee --remove-assignee --add-project --remove-project --add-reviewer
-  --remove-reviewer --method --raw-field --header --jq --subject --duplicate-of -b -t -l -R -T -B -H -X -q'
-GHVALUE=${GHVALUE//$'\n'/ }
-# The command is the first two arguments that are not options; an option before it (--repo o/r issue close) is skipped
-# with its value, so the command's own value options still apply.
-ghcmd() { # <gh arguments>: the command's two names, space-separated
-  local a skip='' w=()
-  for a; do
-    if [ -n "$skip" ]; then skip=''
-    elif [[ $a == -* ]]; then [[ " $GHVALUE " != *" $a "* ]] || skip=1
-    else w+=("$a"); [ ${#w[@]} -lt 2 ] || break; fi
-  done
-  printf '%s %s' "${w[0]:-}" "${w[1]:-}"
-}
+# Argument parsing, flag extraction, and raw privacy-scan input preparation live in pylib/ghwrite.py (the single source
+# of truth for GHVALUE and per-command value options). gh_write() keeps GHGATE callbacks, GHGATEFD lock ownership,
+# issueform()/pluginissue(), jq escape decoding (UNESCAPE), privmode()/privhere(), exact stdin passthrough, final gh
+# exec, and exit codes in Bash.
 ghvalue() { # <gh arguments>: the value options of this command, space-separated
-  local more=''
-  case "$(ghcmd "$@")" in
-    "issue close") more='--comment -c -r' ;;
-    "issue reopen"|"pr close"|"pr reopen") more='--comment -c' ;;
-    "issue create"|"issue new") more='-a -m -p' ;;
-    "pr create"|"pr new") more='-a -m -p -r' ;;
-    "issue edit"|"pr edit") more='-m' ;;
-    "pr merge") more='--author-email -A' ;;
-    "label create"|"label edit") more='--color --description --name -c -d -n' ;;
-    "api "*) more='--preview -f -p' ;;
-  esac
-  printf ' %s %s ' "$GHVALUE" "$more"
+  { [ $# -eq 0 ] || printf '%s\0' "$@"; } | PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.ghwrite value
 }
 # The terms file the host file names: termsfile(), lib/records.sh.
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 ghnamed() { local -n gn_v=$1; gn_v=${2//"$CARDS"/<cards>}; gn_v=${gn_v//"${STATE%/*}"/<state>}; } # <name> <text>: the text as gh_write() posts it, into <name>: the cards and state folders named <cards> and <state>
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
-  local a st d h mode terms hits rc pre src v fld i c k w want='' n=0 args=() val cmd ended='' GHGATEFD='' body='' repo=-
-  val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
+  local st d h mode terms hits rc GHGATEFD='' cmd='' repo=- body='' args=() meta=()
   st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
   mkdir -p "$d" && : > "$h" && mode=$(privmode) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
-  for a; do
-    pre='' src='' v='' fld=''; n=$((n + 1)); w=${ended:-$want}; want=''
-    case $w in # what the argument before left this one to be
-      src) src=$a ;;
-      F) v=$a ;;
-      field) v=$a fld=1 ;;
-      text|body|repo) [ "$w" = text ] || printf -v "$w" %s "$a" ;; # literal text, though it starts with -F or --body-file= (body: --body's; repo: --repo's)
-      *) if [ "$a" = -- ]; then ended=text # as gh reads it: every argument after -- is literal text, not an option
-         elif [[ $a == --body-file || $a == --input || $a == --notes-file ]]; then want=src
-         elif [ "$a" = --field ]; then want=field
-         elif [[ $a == --body-file=* || $a == --input=* || $a == --notes-file=* ]]; then pre=${a%%=*}=; src=${a#*=}
-         elif [[ $a == --field=* ]]; then pre=--field=; v=${a#--field=} fld=1
-         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [[ $a != --body && $a != --repo ]] || want=${a#--}; [[ $a != --body=* && $a != --repo=* ]] || printf -v "${a:2:4}" %s "${a#*=}"
-         elif [[ $a =~ ^-[[:alpha:]] ]]; then
-           for ((i = 1; i < ${#a}; i++)); do
-             c=${a:i:1}; [[ $c == [[:alpha:]] ]] || break
-             if [ "$c" = F ]; then
-               pre=${a:0:i+1}; v=${a:i+1}; [[ $v != =* ]] || { pre+='='; v=${v#=}; }
-               [ "$pre" != "$a" ] || want=F; break
-             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; k=${c/b/body}; k=${k/R/repo}; [ ${#k} = 1 ] || if [ -n "$want" ]; then want=$k; else printf -v "$k" %s "${a:i+1}"; printf -v "$k" %s "${!k#=}"; fi; break; fi
-           done
-         fi ;;
-    esac
-    if [ -n "$v" ]; then # -F's value: a file to gh issue/pr; to api, <key>=@<file> reads one
-      if [[ $cmd != "api "* ]] && [ -z "$fld" ]; then src=$v
-      elif [[ $v == *=@* ]]; then pre=$pre${v%%=@*}=@; src=${v#*=@}; else pre=''; fi
-    fi
-    if [ -n "$src" ]; then
-      if [ "$src" = - ]; then a=$(cat; echo .); else a=$(cat -- "$src" && echo .); fi \
-        || { echo "conveyor: privacy: $src cannot be read; nothing posted" >&2; rm -f "$h".body.*; return 3; }
-      a=${a%.}; body=$a; ghnamed a "$a"
-      printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
-    else ghnamed a "$a"; args+=("$a"); fi
-    printf '%s\n' "$a" >> "$h"
-  done
+  if ! PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.ghwrite prepare "$CARDS" "$st" "$h" "$h.body" "$h.body.meta" \
+      3< <([ $# -eq 0 ] || printf '%s\0' "$@"); then
+    rm -f "$h".body.*; return 3
+  fi
+  mapfile -d '' -t meta < "$h.body.meta" || { rm -f "$h".body.*; echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+  cmd=${meta[0]:-}; repo=${meta[1]:--}; body=${meta[2]:-}; args=("${meta[@]:3}")
   # ISSUEFROZEN (heldissues(), a plan's filing that goes on): the body is frozen, so issueform() makes no Data check.
   local fa=("$MAIN" "${ISSUEPART:-0}" "${ISSUEPARTS:-0}"); [ -z "${ISSUEFROZEN:-}" ] || fa=()
   if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" "${fa[@]}" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi

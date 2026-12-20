@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_lane.py and before
-# dashboard_server_term_ws.py, not a module of its own: isolated build-host SSH launcher (POST /api/terms {kind:
+# Part of dashboard_server.py: isolated build-host SSH launcher (POST /api/terms {kind:
 # 'shell-host', repo}) and remote conveyor-term tmux session discovery, history, kill, and attach argv. Always uses
 # non-multiplexed SSH (ControlMaster=no, ControlPath=none) so polling errors and ssh_mux_clear() never touch active
 # terminal sessions, and SSH disconnects leave remote conveyor-term tmux sessions alive for reconnect.
+import json
 import re
 import secrets
 import shlex
@@ -11,6 +11,12 @@ import subprocess
 import sys
 import threading
 import time
+
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_control as _control
+import dashboard_server_term as _term
+import dashboard_server_term_grants as _term_grants
 
 TERM_HOST_SESSION_PREFIX = 'host-'
 TERM_SSH_TARGET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._@-]*$')
@@ -110,7 +116,7 @@ def term_strip_remote_session_id(session_id):
     if not term_is_remote_session_id(session_id):
         return None
     raw = session_id[len(TERM_HOST_SESSION_PREFIX):]
-    if not raw or not globals()['TERM_SESSION_ID'].fullmatch(raw):
+    if not raw or not _term.TERM_SESSION_ID.fullmatch(raw):
         return None
     return raw
 
@@ -204,7 +210,7 @@ def _term_cap_history_lines(lines, history_size, alternate_on, max_bytes=TERM_HI
     Returns (kept_lines, truncated)."""
     if not lines:
         return lines, False
-    dumps = globals()['json'].dumps
+    dumps = json.dumps
     overhead = len(dumps(
         {'lines': [], 'historySize': history_size, 'alternateOn': alternate_on, 'truncated': True},
         separators=(',', ':'),
@@ -231,7 +237,7 @@ def _term_cap_history_lines(lines, history_size, alternate_on, max_bytes=TERM_HI
 
 def _term_parse_history_output(stdout, max_bytes=TERM_HISTORY_MAX_BYTES):
     """Strictly parse combined metadata + capture-pane stdout and enforce the bounded JSON byte cap."""
-    refuse = globals()['_term_refuse']
+    refuse = _term_grants._term_refuse
     if '\n' not in stdout:
         raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
     meta_line, cap_out = stdout.split('\n', 1)
@@ -271,10 +277,9 @@ def _term_capture_history_with(run_fn, tmux_sid, line_count, check_rc_fn):
 
 def _term_require_remote_host():
     """Return (host, target, engine, records) from conveyor_host(), refusing single-machine installs."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     try:
-        host, target, engine, records = g['conveyor_host']()
+        host, target, engine, records = _control.conveyor_host()
     except ValueError as e:
         raise refuse(str(e), 503, 'invalid-repo') from None
     if not target:
@@ -289,10 +294,9 @@ def _term_require_remote_host():
 
 
 def _term_run_isolated_ssh(argv, timeout, label):
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     try:
-        return g['run_script'](argv, timeout)
+        return _control.run_script(argv, timeout)
     except subprocess.TimeoutExpired:
         raise refuse(f'{label} did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
@@ -302,14 +306,13 @@ def _term_run_isolated_ssh(argv, timeout, label):
 
 
 def _term_host_sock_absent(stderr):
-    return globals()['_term_tmux_matches'](stderr, _TERM_HOST_SOCK_ABSENT)
+    return _term._term_tmux_matches(stderr, _TERM_HOST_SOCK_ABSENT)
 
 
 def _term_host_tmux_absent(stderr):
-    g = globals()
     return (
-        g['_term_tmux_matches'](stderr, g['_TERM_TMUX_ABSENT'])
-        or g['_term_tmux_matches'](stderr, _TERM_HOST_TMUX_MISSING)
+        _term._term_tmux_matches(stderr, _term._TERM_TMUX_ABSENT)
+        or _term._term_tmux_matches(stderr, _TERM_HOST_TMUX_MISSING)
     )
 
 
@@ -317,21 +320,20 @@ def _term_host_check_rc(run, session_id, target, fallback_msg):
     """Map non-zero remote ssh/tmux command exits to Refused errors without hiding SSH errors."""
     if run.returncode == 0:
         return
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     if _term_host_tmux_absent(run.stderr):
         raise refuse(f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
                      503, 'service-unavailable')
     if run.returncode == 255:
         raise refuse(f'could not connect to build host {target} over SSH', 502, 'ssh-failed')
-    if session_id is not None and g['_term_tmux_matches'](run.stderr, g['_TERM_TMUX_NOT_FOUND']):
+    if session_id is not None and _term._term_tmux_matches(run.stderr, _term._TERM_TMUX_NOT_FOUND):
         raise refuse(f'terminal session not found: {session_id}', 404, 'not-found')
     raise refuse(fallback_msg, 502, 'tmux-failed')
 
 
 def term_host_socket_path(target, timeout=TERM_SSH_TIMEOUT):
     """Resolve and validate the remote conveyor-term tmux socket path over isolated non-interactive SSH."""
-    refuse = globals()['_term_refuse']
+    refuse = _term_grants._term_refuse
     argv = term_ssh_argv(target, _TERM_REMOTE_SOCK_PROBE_SCRIPT, tty=False)
     run = _term_run_isolated_ssh(argv, timeout, 'remote conveyor-term socket probe')
     if run.returncode != 0:
@@ -350,16 +352,15 @@ def term_tmux_host_run(target, remote_sock, tmux_args, timeout=TERM_SSH_TIMEOUT)
 
 def term_host_targets():
     """Validated remote build-host shell launch targets from conveyor_host(), or [] on single-machine installs."""
-    g = globals()
     try:
-        host, target, _, records = g['conveyor_host']()
+        host, target, _, records = _control.conveyor_host()
     except ValueError:
         return []
     if not target or not _term_valid_ssh_target(target):
         return []
     out = []
     for repo, main in sorted(records.items()):
-        if isinstance(main, str) and main.startswith('/') and not g['CONTROL_CHAR'].search(main):
+        if isinstance(main, str) and main.startswith('/') and not _base.CONTROL_CHAR.search(main):
             out.append({'kind': 'shell-host', 'repo': repo, 'label': f'{repo} ({host} shell)'})
     return out
 
@@ -368,12 +369,11 @@ def term_host_attach_command(target, remote_sock, raw_sid):
     """Build a shell-safe `ssh -tt ... -- <target> '<resolve tmux> && exec env -u TMUX "$t" -N -S ... attach-session
     -t ...'` command for a remote session (keeps ControlMaster=no and ControlPath=none; omits BatchMode=yes and
     EscapeChar=none)."""
-    g = globals()
     if not _term_valid_ssh_target(target) or not _term_valid_remote_sock(remote_sock):
         return None
-    if not (isinstance(raw_sid, str) and g['TERM_SESSION_ID'].fullmatch(raw_sid)):
+    if not (isinstance(raw_sid, str) and _term.TERM_SESSION_ID.fullmatch(raw_sid)):
         return None
-    quote = g['_term_shell_quote']
+    quote = _term._term_shell_quote
     inner = (
         f'{_TERM_REMOTE_TMUX_RESOLVE} && exec env -u TMUX "$t" -N -S '
         f'{quote(remote_sock)} attach-session -t {quote("=" + raw_sid)}'
@@ -383,15 +383,14 @@ def term_host_attach_command(target, remote_sock, raw_sid):
 
 def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None):
     """Parse tmux list-sessions output lines, prefixing each valid id with TERM_HOST_SESSION_PREFIX."""
-    g = globals()
     sessions = []
     for line in stdout.splitlines():
-        item = g['_term_parse_session_line'](line)
+        item = _term._term_parse_session_line(line)
         if item is None:
             continue
         raw_sid = item['id']
         prefixed = f'{TERM_HOST_SESSION_PREFIX}{raw_sid}'
-        if not g['TERM_SESSION_ID'].fullmatch(prefixed):
+        if not _term.TERM_SESSION_ID.fullmatch(prefixed):
             continue
         item['id'] = prefixed
         item['host'] = host
@@ -425,14 +424,13 @@ def _term_host_list_run(target, active_sock, tmux_args):
             argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), tty=False)
             return _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term sessions')
         return term_tmux_host_run(target, active_sock, tmux_args)
-    except globals()['Refused'] as e:
+    except _auth.Refused as e:
         _term_host_probe_fail(target, error=e)
         raise
 
 
 def _term_host_list_error(res, target, sock, *, require_service, from_cold=False):
     """Handle a non-zero remote list-sessions or list-panes exit, updating cache/backoff."""
-    g = globals()
     if res.returncode == 1 and 'no sessions' in (res.stderr or '').lower():
         new_sock = _term_host_split_probe_stdout(res.stdout)[0] if from_cold else None
         with _TERM_HOST_PROBE_LOCK:
@@ -445,14 +443,14 @@ def _term_host_list_error(res, target, sock, *, require_service, from_cold=False
         _term_host_probe_fail(target, invalidate_sock=bad_sock)
         if not require_service:
             return []
-        raise g['_term_refuse'](
+        raise _term_grants._term_refuse(
             f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
             503, 'service-unavailable',
         )
     print(f'dashboard: term_host_list_sessions failed: {(res.stderr or "").strip()}', file=sys.stderr, flush=True)
     try:
         _term_host_check_rc(res, None, target, f'could not list remote terminal sessions on {target}')
-    except g['Refused'] as e:
+    except _auth.Refused as e:
         _term_host_probe_fail(target, invalidate_sock=bad_sock, error=e)
         raise
 
@@ -461,19 +459,18 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     """List active tmux sessions on the remote conveyor-term socket, prefixing exposed ids with host-.
     Reuses _TERM_HOST_SOCK_CACHE (single combined probe+list when cold) and updates/honors
     _TERM_HOST_PROBE_BACKOFF on failures when polling (remote_sock is None and not require_service)."""
-    g = globals()
     skip, active_sock = _term_host_list_probe_state(target, remote_sock, require_service)
     if skip:
         return []
     cold = active_sock is None
-    run = _term_host_list_run(target, active_sock, ['list-sessions', '-F', g['TERM_TMUX_LIST_FMT']])
+    run = _term_host_list_run(target, active_sock, ['list-sessions', '-F', _term.TERM_TMUX_LIST_FMT])
     if run.returncode != 0:
         return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
     list_out = run.stdout
     if cold:
         new_sock, list_out = _term_host_split_probe_stdout(run.stdout)
         if new_sock is None:
-            err = g['_term_refuse'](f'remote conveyor-term socket path on {target} is invalid', 502, 'tmux-failed')
+            err = _term_grants._term_refuse(f'remote conveyor-term socket path on {target} is invalid', 502, 'tmux-failed')
             _term_host_probe_fail(target, error=err)
             raise err
         active_sock = new_sock
@@ -487,7 +484,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
         hit_error = True
         return _term_host_list_error(res, target, active_sock, require_service=require_service)
 
-    result = g['_term_reconcile_dead_sessions'](
+    result = _term._term_reconcile_dead_sessions(
         sessions,
         lambda *a: _term_host_list_run(target, active_sock, list(a)),
         id_prefix=TERM_HOST_SESSION_PREFIX,
@@ -501,41 +498,39 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
 
 def term_host_status_sessions():
     """Fetch remote sessions for GET /api/terms; returns (sessions, error_or_None) so local sessions stay usable."""
-    g = globals()
     try:
-        host, target, _, _ = g['conveyor_host']()
+        host, target, _, _ = _control.conveyor_host()
     except ValueError:
         return [], None
     if not target:
         return [], None
     try:
         return term_host_list_sessions(target=target, host=host, require_service=False), None
-    except g['Refused'] as e:
+    except _auth.Refused as e:
         print(f'dashboard: term_host_status_sessions failed: {e}', file=sys.stderr, flush=True)
         return [], str(e)
 
 
 def term_create_host_shell(repo, owner):
     """Create a detached shell-host tmux session on the remote build host over isolated non-multiplexed SSH."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     host, target, _, records = _term_require_remote_host()
     cwd = records.get(repo)
     if cwd is None:
         raise refuse(f'conveyor/host.json has no record {repo}; nothing changed', 409, 'invalid-repo')
-    if not (isinstance(cwd, str) and cwd.startswith('/') and not g['CONTROL_CHAR'].search(cwd)):
+    if not (isinstance(cwd, str) and cwd.startswith('/') and not _base.CONTROL_CHAR.search(cwd)):
         raise refuse(f'remote checkout path for {repo} in conveyor/host.json is invalid', 409, 'invalid-repo')
     remote_sock = term_host_socket_path(target)
     label = f'{repo} ({host} shell)'
     with TERM_HOST_SESSIONS_LOCK:
         existing = term_host_list_sessions(target=target, host=host, remote_sock=remote_sock, require_service=True)
-        if len(existing) >= g['MAX_TERM_SESSIONS']:
-            existing = g['_term_reclaim_sessions'](
+        if len(existing) >= _term.MAX_TERM_SESSIONS:
+            existing = _term._term_reclaim_sessions(
                 existing,
-                max_sessions=g['MAX_TERM_SESSIONS'],
+                max_sessions=_term.MAX_TERM_SESSIONS,
                 run_fn=lambda *a: term_tmux_host_run(target, remote_sock, list(a)),
                 check_rc_fn=lambda r, sid, msg: _term_host_check_rc(r, sid, target, msg),
-                drop_tickets_fn=g['_term_drop_tickets_for_session'],
+                drop_tickets_fn=_term_grants._term_drop_tickets_for_session,
                 id_prefix=TERM_HOST_SESSION_PREFIX,
                 scope='remote terminal',
                 owner=owner,
@@ -548,7 +543,7 @@ def term_create_host_shell(repo, owner):
         run = term_tmux_host_run(target, remote_sock, args)
     _term_host_check_rc(run, None, target, f'could not create remote terminal session on {target}')
     created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
-    created_at = g['stamp'](int(created_s)) if created_s.isdigit() else g['stamp'](time.time())
+    created_at = _auth.stamp(int(created_s)) if created_s.isdigit() else _auth.stamp(time.time())
     session = {
         'id': f'{TERM_HOST_SESSION_PREFIX}{raw_sid}',
         'kind': 'shell-host',
@@ -567,8 +562,7 @@ def term_create_host_shell(repo, owner):
 
 def term_host_kill_session(session_id):
     """End a remote conveyor-term tmux session over isolated SSH and drop its tickets."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
         raise refuse('invalid terminal session id', 400, 'bad-body')
@@ -577,7 +571,7 @@ def term_host_kill_session(session_id):
     with TERM_HOST_SESSIONS_LOCK:
         run = term_tmux_host_run(target, remote_sock, ['kill-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}')
-    g['_term_drop_tickets_for_session'](session_id)
+    _term_grants._term_drop_tickets_for_session(session_id)
     return {'killed': True, 'sessionId': session_id}
 
 
@@ -586,7 +580,7 @@ def term_host_capture_history(session_id, line_count):
     Reuses cached remote_sock per target and invalidates it only on socket-absent errors."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
-        raise globals()['_term_refuse']('invalid terminal session id', 400, 'bad-body')
+        raise _term_grants._term_refuse('invalid terminal session id', 400, 'bad-body')
     _, target, _, _ = _term_require_remote_host()
     with _TERM_HOST_PROBE_LOCK:
         cached_sock = _TERM_HOST_SOCK_CACHE.get(target)
@@ -606,7 +600,7 @@ def term_host_capture_history(session_id, line_count):
         return _term_parse_history_output(run.stdout)
     new_sock, out = _term_host_split_probe_stdout(run.stdout)
     if new_sock is None:
-        raise globals()['_term_refuse'](f'remote conveyor-term socket path on {target} is invalid',
+        raise _term_grants._term_refuse(f'remote conveyor-term socket path on {target} is invalid',
                                         502, 'tmux-failed')
     result = _term_parse_history_output(out)
     with _TERM_HOST_PROBE_LOCK:
@@ -618,7 +612,7 @@ def term_host_check_session(session_id):
     """Verify remote session existence over isolated SSH and return the exact ssh -tt attach argv."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
-        raise globals()['_term_refuse']('invalid terminal session id', 400, 'bad-body')
+        raise _term_grants._term_refuse('invalid terminal session id', 400, 'bad-body')
     _, target, _, _ = _term_require_remote_host()
     remote_sock = term_host_socket_path(target)
     chk = term_tmux_host_run(target, remote_sock, ['has-session', '-t', f'={raw_sid}'])
@@ -663,7 +657,7 @@ def _term_host_probe_fail(target, *, invalidate_sock=None, error=None):
 
 def _term_host_parse_probe_output(stdout, cached_sock):
     """Parse pane_dead probe stdout, returning (parsed_status, sock_to_cache_or_None) or (None, None)."""
-    parse_dead = globals()['_term_parse_session_panes_dead']
+    parse_dead = _term._term_parse_session_panes_dead
     if cached_sock is not None:
         return parse_dead(stdout), None
     sock_line, dead_out = _term_host_split_probe_stdout(stdout)
@@ -680,7 +674,7 @@ def _term_host_probe_record_error(run, session_id, target, cached_sock):
     bad_sock = cached_sock if (cached_sock is not None and _term_host_sock_absent(run.stderr)) else None
     try:
         _term_host_check_rc(run, session_id, target, f'could not probe remote terminal session on {target}')
-    except globals()['Refused'] as e:
+    except _auth.Refused as e:
         if e.reason == 'service-unavailable':
             _term_host_probe_fail(target, invalidate_sock=bad_sock)
         elif e.reason == 'not-found':
@@ -693,20 +687,19 @@ def term_host_pane_dead_status(session_id):
     """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over a single isolated SSH call.
     Caches remote_sock per target (invalidating only on socket-absent errors) and backs off on failures.
     Returns (is_dead, exit_status_or_None), or None when the remote host cannot be probed."""
-    g = globals()
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
         return None
     try:
         _, target, _, _ = _term_require_remote_host()
-    except g['Refused']:
+    except _auth.Refused:
         return None
     with _TERM_HOST_PROBE_LOCK:
         backoff = _TERM_HOST_PROBE_BACKOFF.get(target)
         if backoff is not None and time.monotonic() < backoff[1]:
             return None
         cached_sock = _TERM_HOST_SOCK_CACHE.get(target)
-    fmt = g['TERM_TMUX_DEAD_FMT']
+    fmt = _term.TERM_TMUX_DEAD_FMT
     try:
         if cached_sock is not None:
             run = term_tmux_host_run(
@@ -717,7 +710,7 @@ def term_host_pane_dead_status(session_id):
         else:
             argv = term_ssh_argv(target, _term_host_pane_dead_probe_script(raw_sid, fmt), tty=False)
             run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term pane_dead probe')
-    except g['Refused'] as e:
+    except _auth.Refused as e:
         _term_host_probe_fail(target, error=e)
         return None
     if run.returncode != 0:

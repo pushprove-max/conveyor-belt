@@ -1,0 +1,25 @@
+[package]
+name = "conveyor-guard"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "conveyor-guard"
+path = "src/main.rs"
+
+# Kept outside tests/ so default tests.patterns does not pass this *.rs file directly to .conveyor/test-file.sh;
+# conveyor/tests/guardrs.test.sh runs it via cargo test.
+[[test]]
+name = "parity"
+path = "parity/parity.rs"
+
+[dependencies]
+libc = "0.2.189"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"

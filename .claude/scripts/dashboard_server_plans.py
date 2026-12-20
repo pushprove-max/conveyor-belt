@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after the pages part, not a module of its own: the
-# planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
+# Part of dashboard_server.py: the planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
 # login (401 with none). A POST or DELETE is taken from the Board's own page only (own_page(), 403), and only from an admin (403
 # for a member): each starts a model's run or a review, stops one, stores a pick, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
@@ -39,12 +38,17 @@
 import base64
 import html  # the mockup's text and attribute values escaped again (mockup_clean())
 import html.parser
-import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
-import re  # already in the namespace run_part() gives, as json above
-import shlex  # already in the namespace run_part() gives, as json above
-import subprocess  # already in the namespace run_part() gives, as json above
-import sys  # already in the namespace run_part() gives, as json above
-import urllib.parse  # already in the namespace run_part() gives, as json above
+import json
+import re
+import shlex
+import subprocess
+import sys
+import urllib.parse
+
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_control as _control
+import dashboard_server_ssh as _ssh
 
 PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.sh) takes it
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
@@ -105,9 +109,8 @@ def plan_message_ok(x):
 
 def plan_seat_ok(s, keys):
     """Whether s is a seat of exactly keys ({cli, model, effort}, and lens for a reviewer), each of its shape."""
-    g = globals()  # SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
-    return (isinstance(s, dict) and set(s) == keys and all(isinstance(v, str) for v in s.values()) and s['cli'] in g['SEAT_CLIS']
-            and g['MODEL'].fullmatch(s['model']) is not None and s['effort'] in g['EFFORTS']
+    return (isinstance(s, dict) and set(s) == keys and all(isinstance(v, str) for v in s.values()) and s['cli'] in _base.SEAT_CLIS
+            and _base.MODEL.fullmatch(s['model']) is not None and s['effort'] in _base.EFFORTS
             and ('lens' not in keys or PLAN_LENS.fullmatch(s['lens']) is not None))
 
 
@@ -131,7 +134,7 @@ def plan_stop_ok(body):
 def plan_keys_ok(act, body):
     """Whether body has each key act needs (PLAN_KEYS) and no other, and its repo, message and rev are of their shape."""
     need, may = PLAN_KEYS[act]
-    if not (need <= set(body) <= need | may) or not isinstance(body['repo'], str) or not globals()['REPO'].fullmatch(body['repo']):
+    if not (need <= set(body) <= need | may) or not isinstance(body['repo'], str) or not _base.REPO.fullmatch(body['repo']):
         return False
     return (('message' not in body or plan_message_ok(body['message']))
             and ('rev' not in need or (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX)))
@@ -214,15 +217,14 @@ def plan_body_ok(act, body):
 
 
 def plan_start_ok(body):
-    g = globals()
     shots = body.get('shots', [])
     if not isinstance(shots, list) or len(shots) > PLAN_SHOT_COUNT or not all(map(plan_shot_ok, shots)):
         return False
     if 'issue' in body and not (type(body['issue']) is int and 0 < body['issue'] < 10**10):
         return False
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']
-    return (all(isinstance(x, str) for x in (cli, model, effort)) and cli in g['SEAT_CLIS'] and g['MODEL'].fullmatch(model) is not None
-            and effort in g['EFFORTS'] and type(usd) in (int, float) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None)
+    return (all(isinstance(x, str) for x in (cli, model, effort)) and cli in _base.SEAT_CLIS and _base.MODEL.fullmatch(model) is not None
+            and effort in _base.EFFORTS and type(usd) in (int, float) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None)
 
 
 def plan_rev_args(act, body):
@@ -295,7 +297,7 @@ def plan_launch_script(act, conv, plan, body, main):
         if 'message' in body:
             arg += ' -'
         head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
-    return (globals()['portable_path'](main) + head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
+    return (_base.portable_path(main) + head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
             f'd=$({conv} state-dir) && printf "%s\\n" "$id" && jq -r .run "$d/plans/$id/plan.json"')
 
 
@@ -308,7 +310,7 @@ def plan_review_script(conv, plan, body, main):
     seats = ' '.join(f'--seat {q(",".join((s["cli"], s["model"], s["effort"], s["lens"])))}' for s in body['seats'])
     j = body.get('judge')
     judge = f' --judge {q(",".join((j["cli"], j["model"], j["effort"])))}' if j else ''
-    return (f'trap "" HUP; {globals()["portable_path"](main)}'
+    return (f'trap "" HUP; {_base.portable_path(main)}'
             f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
             f'p="$d/plans/"{q(plan)}; e=$(mktemp) || exit 1; '
             f'{conv} plan review {q(plan)} --rev {int(body["rev"])} {seats}{judge} > /dev/null 2> "$e" < /dev/null & k=$!; '
@@ -356,7 +358,7 @@ def plan_events(out, cursor):
 
 def plan_mockup_limit(conv, main):
     j = shlex.quote(main + '/conveyor/lib/mockup-max.json')
-    return (f'{globals()["portable_path"](main)}'
+    return (f'{_base.portable_path(main)}'
             f'j={j}; '
             'max=$(jq -ces \'select(length == 1) | .[0] | select(type == "object" and keys == ["bytes"] and '
             '(.bytes | type == "number" and floor == . and . > 0 and isfinite and . <= 9007199254740991)) | .bytes\' "$j" 2>/dev/null) '
@@ -699,7 +701,7 @@ class Plans:
         """(host, ssh target, the record's conveyor.sh command, the host's Conveyor checkout, project checkout) for repo, or None when the
         reply has been sent."""
         try:
-            host, target, main, records = globals()['conveyor_host']()  # the control part's
+            host, target, main, records = _control.conveyor_host()
         except ValueError as e:
             return self.reply(503, str(e))
         if repo not in records:
@@ -711,10 +713,9 @@ class Plans:
         """The host's run of script (host_argv(), run_script(), bounded by limit): the run, or None when the reply has
         been sent (504 when it did not end in time, 502 when ssh did not reach the host, 404 for no such plan, 409 with
         the host's reason, each line of its error output, for any other refusal)."""
-        g = globals()  # host_argv and run_script: the ssh and control parts'
-        argv = g['host_argv'](target, script)
+        argv = _ssh.host_argv(target, script)
         try:
-            run = g['run_script'](argv, limit, **({} if stdin is None else {'stdin': stdin}))
+            run = _control.run_script(argv, limit, **({} if stdin is None else {'stdin': stdin}))
         except subprocess.TimeoutExpired:
             return self.reply(504, f'{host} did not answer in {limit} s; the plan may or may not have changed')
         except OSError as e:
@@ -742,11 +743,11 @@ class Plans:
         if not image:
             return self.reply(400, 'Use a PNG, JPEG or WebP screenshot.')
         ext, data = image
-        self.wfile.write(self.reply_head(200, globals()['SHOT_TYPES'][ext], data,
+        self.wfile.write(self.reply_head(200, _base.SHOT_TYPES[ext], data,
                                          {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'}))
 
     def plan_issues(self, rec):
-        script = (f'cd -- {shlex.quote(rec[4])} || exit 1; {globals()["portable_path"](rec[3])}'
+        script = (f'cd -- {shlex.quote(rec[4])} || exit 1; {_base.portable_path(rec[3])}'
                   f'. {shlex.quote(rec[3] + "/conveyor/lib/grow.sh")} '
                   '&& ghissues open number,title,labels,body')
         run = self.plan_host(rec[0], rec[1], script, 15)
@@ -773,7 +774,7 @@ class Plans:
         issues = path == '/api/plans/issues'
         if path != '/api/plans' and not (issues or shot or log or talk or draft):
             return self.send_error(404)
-        if (not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
+        if (not _base.REPO.fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
                 or shot and not all(PLAN_ID.fullmatch(key) for key in shot.groups())
                 or talk and not PLAN_ID.fullmatch(talk.group(1)) or draft and not PLAN_ID.fullmatch(draft.group(1))):
             return self.reply(400, 'no repo, plan id or cursor of the shape the Board names')
@@ -801,7 +802,7 @@ class Plans:
             plans = json.loads(text)
         except ValueError:
             return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
-        return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
+        return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if _auth.is_admin(user) else 'read'})
 
     def plan_preview(self):
         user = self.authed()
@@ -809,7 +810,7 @@ class Plans:
             return self.reply(401, 'log in to see the mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         repo, plan, run, seq = (query[k][0] if len(query.get(k, [])) == 1 else '' for k in ('repo', 'id', 'run', 'seq'))
-        if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan)
+        if not (_base.REPO.fullmatch(repo) and PLAN_ID.fullmatch(plan)
                 and all(PLAN_CURSOR.fullmatch(n) and n != '0' for n in (run, seq))):
             return self.reply(400, 'check the project, plan, run and preview number')
         rec = self.plan_record(repo)
@@ -831,7 +832,7 @@ class Plans:
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
         source = query.get('source')
-        if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
+        if not (_base.REPO.fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
                 and PLAN_SHA.fullmatch(sha) and (source is None or source == ['1'] and 'frame' not in query)):
             return self.reply(400, 'check the project, plan, mockup name, sha256 and source')
         rec = self.plan_record(repo)
@@ -861,7 +862,7 @@ class Plans:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to plan')
-        if not globals()['is_admin'](user):  # the auth part's
+        if not _auth.is_admin(user):
             return self.reply(403, 'only an admin starts, stops or files a plan')
         m = PLAN_SHOT.fullmatch(path) if delete else PLAN_ACT.fullmatch(path)
         if not m and (delete or path != '/api/plans'):
@@ -882,7 +883,7 @@ class Plans:
     def plan_write(self, act, plan, body, user, shot):
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to plan')
-        if not globals()['is_admin'](user):  # made a member while the body was on its way: a trusted device still lets them in
+        if not _auth.is_admin(user):  # made a member while the body was on its way: a trusted device still lets them in
             return self.reply(403, 'only an admin starts, stops or files a plan')
         if shot:
             body['shotId'] = shot

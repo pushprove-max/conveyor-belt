@@ -5,16 +5,19 @@ This page lists what Conveyor needs, and how to install, set up, run and remove 
 
 ## Requirements
 
-`/conveyor-belt:setup` checks each requirement below at its minimum version. It installs each one that is missing or
-too old, with Homebrew on macOS and with the system's package manager (`apt-get` or `dnf`) on Linux. It installs the
-Claude Code CLI and the Codex CLI with `npm`. When the package manager needs `sudo` and `sudo` asks for a password,
-setup asks you for it in Claude Code. On macOS, setup needs Homebrew.
+`conveyor setup` (or `/conveyor-belt:setup` inside the optional Claude Code plugin) checks each requirement below at its
+minimum version. It installs each core requirement that is
+missing or too old, with Homebrew on macOS and with the system's package manager (`apt-get` or `dnf`) on Linux. It does
+not install the AI CLIs (`claude`, `codex`, `opencode`, `agy`). When the package manager needs `sudo` and `sudo` asks
+for a password, setup asks you for it. On macOS, setup needs Homebrew.
 
 Setup checks the copy of each program that Conveyor runs: the first one on Conveyor's PATH. On macOS, Conveyor, its
 service and the Board put Homebrew's folders first on their PATH, before `/usr/bin`. A newer copy in another folder
 does not count. When an install fails, or leaves a program below its minimum version, setup stops and names the
-requirement and the reason. `conveyor.sh doctor` names each requirement below its minimum version, with the version it
-found and where.
+requirement and the reason. Standalone fix hints point to `conveyor setup`; plugin invocations point to
+`/conveyor-belt:setup`. `conveyor.sh doctor` names each requirement below its minimum version, with the version it
+found and where. The AI CLIs (`claude`, `codex`, `opencode`, `agy`) are each optional globally: core checks pass with
+no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor login <claude|codex|opencode|agy|gh>`.
 
 - bash 5.1 or newer.
 - jq 1.8 or newer. Apple's `/usr/bin/jq` 1.7.1 is too old.
@@ -25,19 +28,27 @@ found and where.
   each imports. When terminal mode is `off`, setup, Board installs and `conveyor.sh doctor` do not require `wsproto` or
   `h11`, and `conveyor.sh doctor` reports them as `not checked:` instead of `missing:`.
 - The GitHub CLI, `gh`, signed in. When it is not signed in, setup starts `gh auth login`.
-- The Claude Code CLI, 2.1.337 or newer, signed in (`npm install -g @anthropic-ai/claude-code`). When it is not
-  signed in, setup starts `claude auth login`. The card's guard hooks need Claude Code 2.1.329 or newer. On those
-  versions, a guard that fails to run (it crashes, times out or is missing) blocks the call. An older version lets
-  the call through, and `conveyor.sh doctor` says that the card guards need 2.1.329 or later.
-- The Codex CLI, signed in, for the Codex reviewer and the Codex builder models (`npm install -g @openai/codex`). When
-  it is not signed in, setup starts `codex login`.
+- The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded
+  Claude sessions need Claude Code 2.1.329 or newer: on those versions, a guard that fails to run (it crashes, times
+  out or is missing) blocks the call. Launching a guarded Claude session refuses a missing, unreadable or older
+  version. `conveyor.sh doctor` fails when an installed `claude` is unreadable or older than 2.1.329. Claude Code
+  2.1.337 or newer is needed only for the optional `/pulse` plugin pane (`conveyor.sh doctor` warns when an installed
+  `claude` is between 2.1.329 and 2.1.336). When `claude` is installed and not signed in, setup starts
+  `claude auth login`.
+- The Codex CLI, optional globally, signed in, for the Codex reviewer and the Codex builder models (`npm install -g
+  @openai/codex`). When `codex` is installed and not signed in, setup starts `codex login`.
+- Node.js (`node`), only when Codex or Antigravity guards are enabled: a Codex builder, fix, test-fix or research
+  lane, or any Antigravity seat or research lane. Setup and `conveyor.sh doctor` skip `node` when none of those guards
+  are enabled.
 - For the Board, an `openssl` whose `req` takes `-addext`: OpenSSL 1.1.1 or newer, or the LibreSSL in macOS's `/usr/bin/openssl`. It makes the Board's certificate.
 - On macOS, Homebrew's coreutils, findutils, gnu-sed and grep. To install the Homebrew requirements by hand:
   `brew install bash jq coreutils findutils gnu-sed grep flock tmux`.
 - Matt Pocock's skills, the plugin `mattpocock-skills` of the official marketplace. `/conveyor-belt:plan` reads it.
-  When it is missing, setup offers to install it (`claude plugin install mattpocock-skills@claude-plugins-official`).
+  Setup asks to install it only when Claude Code and the `conveyor-belt` plugin are present and the skills are missing
+  (`claude plugin install mattpocock-skills@claude-plugins-official`).
   Not now skips the install, and setup still finishes. If the install fails, setup shows the command and continues.
-  `conveyor.sh doctor` names the plugin and its install command while the plugin is missing.
+  `conveyor.sh doctor` names the plugin and its install command when Claude Code and the `conveyor-belt` plugin are
+  present and the skills are missing; otherwise `doctor` reports the check as skipped.
 - ast-grep, a code search that matches syntax, not text. Setup installs it in the Board's virtualenv. While the plugin
   is on, a Claude Code session runs it as `ast-grep`. When the project tracks a file in a language that ast-grep
   reads, the session starts with a line that tells how to call it. Without ast-grep, the session gets no such
@@ -62,24 +73,131 @@ found and where.
   symbolic link.
 - `tmux` 3.2 or newer (with `-D` and `-N` support), for standalone terminals on
   `/terminal` (enabled by default in `local` mode on loopback when `dashboard-term.json` is absent, or when set to `local`
-  or `admin-mfa` in `dashboard-term.json` beside the Board's login store). `/conveyor-belt:setup` installs `tmux` and
-  the `conveyor-term` user service. Board installs and updates refresh the Board's virtualenv when a required Python
+  or `admin-mfa` in `dashboard-term.json` beside the Board's login store). Setup installs `tmux` and
+  the `conveyor-term` user service when terminal mode is not `off`. Board installs and updates refresh the Board's virtualenv when a required Python
   package is missing or `requirements.txt` changes, and install or refresh `conveyor-term` when terminal mode is not
-  `off` and `tmux` 3.2 or newer is available. If `tmux` is missing, lacks `-D` support, or `dashboard-term.json` is
-  `jq` during an install or update, Conveyor prints a warning and leaves the Board running.
+  `off` and `tmux` 3.2 or newer is available. If `tmux` is missing, lacks `-D` support, `dashboard-term.json` is
+  invalid, or `jq` is missing during an install or update, Conveyor prints a warning and leaves the Board running.
   When `dashboard-term.json` is absent, setup and `conveyor.sh doctor` report that standalone terminals default to
   `local` on loopback and check `tmux` and `conveyor-term`. When terminal mode is `off`, setup and `conveyor.sh doctor`
-  skip the `tmux` and `conveyor-term` terminal checks (while `conveyor.sh doctor` still checks `tmux` as a
-  requirement). `conveyor.sh doctor` fails if `dashboard-term.json` is not valid (including an incomplete policy or
+  skip `tmux` and the `conveyor-term` terminal checks. `conveyor.sh doctor` fails if `dashboard-term.json` is not valid (including an incomplete policy or
   `admin-mfa` with no `origin`), `tmux` is missing, not executable, or lacks `-D` or `-N` support, or `conveyor-term`
   is stopped. When the `tmux-256color` terminfo entry is missing,
   `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).
 
-Conveyor runs on macOS and Linux.
+Conveyor runs on macOS, Linux, and Windows under WSL2.
+
+### WSL2
+
+Conveyor supports Windows through WSL2. Keep your project checkout, worktrees (the `cards` folder), state folder,
+versions folder (`~/.local/share/conveyor/versions`, under `$XDG_DATA_HOME` when that is set), and `TMPDIR` on the Linux
+ext4 filesystem inside WSL2 (for example under
+`$HOME` or `/tmp`), not on Windows-mounted filesystems (`9p` or `drvfs`, such as `/mnt/c`).
+
+On WSL2, `conveyor.sh doctor` runs these checks (in addition to `tmux` 3.2 or newer with `-D` and `-N` support and the
+`tmux-256color` terminfo entry when terminal mode is not `off`):
+
+- Filesystem mounts for the checkout, worktree, state, versions, `TMPDIR`, and the current worktree. It reads the
+  actual mount type (`9p` or `drvfs`) through `findmnt` or `/proc/mounts`, and resolves missing paths through their
+  nearest existing ancestor. When a folder sits on a Windows-mounted filesystem, `doctor` warns and tells you to move
+  it to the Linux ext4 filesystem.
+- `bwrap` (bubblewrap) availability and user-namespace support, for isolated sessions (`research-bash` and
+  `buildersandbox.sh`). When `bwrap` is missing or cannot create user namespaces, `doctor` prints a warning with the
+  fix.
+- `/dev/shm` writability and free space against `testTmpfs` and `testTmpMB` in the host file. When `testTmpfs` is
+  `"auto"`, `doctor` reports whether `/dev/shm` meets the size that test runs need or falls back to `/tmp`. When
+  `testTmpfs` is a folder path, `doctor` reports that path without a size check. When `testTmpfs` is `false`, `doctor`
+  prints a note.
+- Optional `gcc` and `libjq.so.1`, for optional built-in accelerators. When `python3` is missing, `doctor` reports
+  `libjq.so.1` as `not checked`.
+- Chromium for `conveyor.sh shots`. On WSL2, `doctor` reports it once (`ok:` or the shots `note:`).
+
+On WSL2, Conveyor detects WSL from `/proc/sys/fs/binfmt_misc/WSLInterop` or `/proc/version`, not `WSL_INTEROP` alone
+(which can be absent in services). When opening the Board, Conveyor accepts only `https://localhost:<port>/` with a port
+from 1 to 65535 and verifies the Board's TLS certificate first. It tries `wslview`, `cmd.exe /d /c start "" "<url>"`,
+and `xdg-open` in that order, skipping `cmd.exe` when `/proc/sys/fs/binfmt_misc/WSLInterop` reads `disabled`. When
+every opener fails or none can run, it prints `conveyor: could not open the browser automatically; open <url>`. See
+[Install the Board](board.md#install-the-board).
+
+When `systemd --user` is not available (for example, WSL2 without `systemd=true`), `conveyor.sh install-service`,
+`conveyor.sh board`, `dashboard.sh --install`, and `dashboard_term_service.sh install` probe for a working
+`systemd --user` manager before stopping any service or writing any unit file. `conveyor.sh board` and
+`dashboard.sh --install` still check that the Board can be opened first. When `systemd --user` is absent, no unit is written and no service is stopped. `install-service` also adds no
+host-file record, and `dashboard.sh --install` skips copying the view and making a certificate. Conveyor then prints
+foreground commands to run instead:
+
+- Conveyor (multi-project, from `install-service`): `conveyor machine` (or `<bash> <path/to/conveyor.sh> machine`), not
+  single-project `serve`.
+- The Board: the resolved `dashboard.sh --loop` command with the project's main checkout and active environment
+  overrides.
+- Standalone terminals (`conveyor-term`, when terminal mode is not `off` and `dashboard-term.json` is readable):
+  `<bash> <path/to/dashboard_term_service.sh> run`. If `dashboard-term.json` cannot be read or `jq` is missing,
+  Conveyor tells you to run `conveyor.sh doctor` first.
+
+During a Board install or update without `systemd --user`, Conveyor prints a warning with the foreground
+`dashboard_term_service.sh run` command and leaves the Board running.
+
+### WSL2 acceptance checklist
+
+Run these checks on a real WSL2 machine when validating WSL2 support or changes to WSL2 handling:
+
+1. Verify WSL2 and ext4 mounts. Run `wsl --list --verbose` from PowerShell or Command Prompt and confirm your
+   distribution shows `VERSION 2`. Keep the checkout, worktrees, state folder, versions folder, and `TMPDIR` on ext4.
+   Run `conveyor.sh doctor` and confirm there are no `9p` or `drvfs` mount warnings, and review its `bwrap`, `/dev/shm`,
+   optional `gcc` and `libjq.so.1`, Chromium, and `tmux` lines.
+2. Check with `systemd=true` on. Set `systemd=true` under `[boot]` in `/etc/wsl.conf` and restart WSL with
+   `wsl --shutdown`. Run `conveyor.sh install-service`, `conveyor.sh board`, and (when terminal mode is not `off`)
+   `dashboard_term_service.sh install`. Confirm the user services install and start, and `conveyor.sh doctor` passes.
+3. Check with `systemd=true` off. Set `systemd=false` under `[boot]` in `/etc/wsl.conf` and restart WSL with
+   `wsl --shutdown` (confirm no `systemd --user` manager answers). Run `conveyor.sh install-service`,
+   `conveyor.sh board`, and (when terminal mode is not `off`) `dashboard_term_service.sh install`. Confirm no service is
+   stopped and no unit file is written. Confirm `install-service` prints `conveyor machine` (not `serve`), the resolved
+   Board command with the project's main checkout, and `dashboard_term_service.sh run` when terminal mode is enabled.
+   Run the printed commands in separate terminals and confirm Conveyor, the Board, and (when enabled) `/terminal` work.
+4. Check `noLoginHere` on from a Windows browser. Leave **No login on this device** (`noLoginHere`) on and open
+   `https://localhost:<port>/` from a Windows browser. Confirm it opens without a password over `localhost`. Confirm a
+   request with a non-loopback `Host` header or a spoofed forwarding header (`X-Forwarded-For`) does not bypass login.
+5. Check `noLoginHere` off with MFA from a Windows browser. Turn **No login on this device** off and enable
+   authenticator app MFA for an admin account. Open `https://localhost:<port>/` from a Windows browser, confirm the
+   login page appears, sign in with the admin username and password, confirm a wrong code is rejected, and confirm a
+   valid authenticator or recovery code signs in. When terminal mode is `admin-mfa`, also unlock `/terminal` with the
+   enrolled admin session and authenticator code on the enrolled HTTPS origin.
+6. Check disabled interop. Set `enabled=false` under `[interop]` in `/etc/wsl.conf` (or confirm
+   `/proc/sys/fs/binfmt_misc/WSLInterop` reads `disabled`) and restart WSL with `wsl --shutdown`. Run
+   `conveyor.sh board --open`. Confirm WSL2 is still detected (through `/proc/sys/fs/binfmt_misc/WSLInterop` when the
+   file exists, or `/proc/version` when it does not), `cmd.exe` is skipped when
+   `WSLInterop` reads `disabled` (or is absent from `PATH`), `wslview` and `xdg-open` are tried in order without
+   hanging or interop errors, and `conveyor: could not open the browser automatically; open <url>` prints when no
+   opener succeeds.
+7. Check disabled localhost forwarding. Set `localhostForwarding=false` under `[wsl2]` in `%USERPROFILE%\.wslconfig`
+   and restart WSL with `wsl --shutdown`. Confirm the Board still serves inside WSL2 and `conveyor.sh board --open`
+   still verifies the certificate on `https://localhost:<port>/`, while the Windows browser cannot reach
+   `https://localhost:<port>/`. Restore `localhostForwarding=true` (the default), restart WSL with `wsl --shutdown`,
+   and confirm the Windows browser reaches the Board again.
 
 ## Install
 
-Add the plugin in Claude Code with `/plugin marketplace add pushprove-max/conveyor-belt`, then
+To install from a terminal without Claude Code, run `sh install.sh` from this repository (optional `--repo <url>`
+and `--ref <tag|branch|sha>`). It downloads into a private temporary directory, runs `requires.sh` for core tools
+(noting macOS `flock` and GNU tools), installs a verified read-only engine checkout under
+`${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/<commit>`, updates the per-user default pointer, and installs
+the `conveyor` launcher to `~/.local/bin/conveyor`. If `~/.local/bin` is not on your `PATH`, it prints the `export`
+line to add. The plugin files (`.claude-plugin/`, `hooks/`, `commands/`) stay intact inside the installed tree, so
+Claude Code plugin activation stays optional. An existing pinned project and any running loop stay on their pinned
+commit until you move them.
+
+To install with Homebrew, run `brew tap pushprove-max/conveyor-belt https://github.com/pushprove-max/conveyor-belt`,
+then `brew install --HEAD pushprove-max/conveyor-belt/conveyor`. The formula installs only the `conveyor` launcher
+under Homebrew's prefix and keeps no engine checkout there. On first run, when no per-user default pointer exists
+yet, the launcher runs `install.sh --no-launcher` from a temporary clone (outside Homebrew's sandbox, using your
+current `XDG_DATA_HOME`) to bootstrap your first engine into
+`${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/<commit>`. You can pass `--no-launcher` when running
+`install.sh` directly to leave launcher management to Homebrew.
+
+### Optional Claude Code plugin
+
+If you use Claude Code, you can also add the plugin for the `/pulse` side pane, slash commands and session hooks.
+Add it with `/plugin marketplace add pushprove-max/conveyor-belt`, then
 `/plugin install conveyor-belt@conveyor-belt`. This installs the newest release, not what is on `main`. To get a new
 release at once, run `/plugin marketplace update conveyor-belt`.
 
@@ -91,15 +209,18 @@ Conveyor installs a new version on this machine, it does the same. Setup shows o
 
 - `Auto-update for the conveyor-belt marketplace: on (written to <file>)`
 - `Auto-update for the conveyor-belt marketplace: already set by you`
+- `Auto-update for the conveyor-belt marketplace: skipped: Claude Code is not installed`
 - `Auto-update for the conveyor-belt marketplace: not written: no marketplace named conveyor-belt`. You added the
   marketplace with a different name, or from a local folder. To get a new release, run
   `/plugin marketplace update <name>`.
 
 The `/plugin` toggle cannot turn this setting off. To turn auto-update off, change
 `extraKnownMarketplaces.conveyor-belt.autoUpdate` to `false` in your settings file. If you remove the key, the next
-setup or new version writes it again. `conveyor.sh doctor` shows whether auto-update is on, and the file it read.
+setup or new version writes it again. `conveyor.sh doctor` shows whether auto-update is on and the file it read, or
+reports the check as skipped when Claude Code or the `conveyor-belt` marketplace is absent.
 
-The plugin does nothing in a project until `/conveyor-belt:setup` runs there. A project with no
+The plugin does nothing in a project until setup runs there (`conveyor setup`, or `/conveyor-belt:setup` inside Claude
+Code). A project with no
 `.conveyor/project.json` keeps its Bash, Edit, Write and AskUserQuestion calls as they were. In a project whose
 pinned commit is not installed on this machine, the guards are off, and each session shows one line that says so
 until setup installs the commit. When the plugin has a guard that the pinned commit does not have, that guard does
@@ -138,7 +259,11 @@ and `main` in the host file on the Board's machine.
 
 ## Setup
 
-Run `/conveyor-belt:setup` in Claude Code, in your project's checkout. It asks three things:
+Run `conveyor setup` in your project's checkout (or `/conveyor-belt:setup` inside the optional Claude Code plugin).
+On an interactive terminal, bare `conveyor setup` prompts for each unanswered value without making model calls. Sign
+in to GitHub or an AI CLI with `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. To run only the
+Board with no AI CLI signed in, pass `--board-only`. To start and open the Board, run `conveyor board --open`. It
+asks three things first:
 
 - who approves a change that customers or staff will see,
 - the path prefixes of product code,
@@ -472,11 +597,34 @@ the issue asks for that change.
 
 - `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md). On a project that already has
   `.conveyor/project.json`, `conveyor.sh setup --foreman` runs alone without asking the whole-project setup questions.
+- `--board-only` sets up the project for the Board with zero AI CLIs authenticated. It skips AI CLI probes, route
+  checks, `mattpocock-skills`, and build-only setup questions. It keeps an existing control record unchanged. For a new
+  project with no control record, it pauses the project with a reason, leaves the seats unset, holds the open issues,
+  and starts new issues held before registering the project in the host file, so no card starts until you configure
+  seats and run `conveyor.sh control resume`. When the project has no pack yet, `--board-only` still requires
+  `--owner`, `--product`, and `--test`.
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).
 
+`conveyor.sh doctor` ends with two separate status lines:
+
+- `board readiness: ready` or `board readiness: not ready`
+- `build readiness: ready`, `build readiness: not ready`, `build readiness: not ready (Board-only hold; seats are not configured yet)`, or `build readiness: not checked (jq and git are required)`
+
+When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, route, `mattpocock-skills`, and live
+judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
+
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
-then `conveyor.sh doctor`.
+`conveyor.sh setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+then `conveyor.sh doctor`. Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
+
+To sign in to GitHub or an AI CLI (this works outside a Git checkout without creating a state folder), run
+`conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. It runs that CLI's native interactive login with
+inherited terminal input and output. `--account <name>` works with `claude` only and reads the account's folder from
+`accounts` in `~/.config/conveyor/host.json`.
+
+To start the Board (if it is not running) and open it in your browser, run `conveyor board --open`. It checks that
+the Board port is in range (`1` to `65535`), waits for a verified TLS response before opening, bypasses automatic-open
+preferences and per-session dedupe, and prints the URL if opening the browser fails.
 
 In Claude Code, run [`/pulse`](units.md#in-claude-code) to see the board.
 With any CLI, you can open [Pulse on the Board](board.md#pulse) at `/pulse`.
@@ -571,7 +719,8 @@ To follow again, set `plugin` back to `{"follow": "releases"}` or `{"follow": "m
 Conveyor runs once per machine, and each project is a record of the host file. Setup adds the project as a record
 (`{"records": [{"repo": "<name>", "main": "<its main checkout>"}]}`). The machine's one service, `conveyor-machine`
 (`conveyor.sh machine`), keeps a loop running for every record. `conveyor.sh install-service` installs it: a systemd
-user unit on Linux, a launchd agent on macOS. Install it while no card is in flight.
+user unit on Linux, a launchd agent on macOS. On Linux or WSL2 without `systemd --user`, it stops no service, writes
+no unit file, and prints foreground commands instead ([WSL2](#wsl2)). Install it while no card is in flight.
 
 When the service already runs, `install-service` writes its file on the project's commit. If the running service is
 on an older commit, `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
@@ -641,8 +790,8 @@ If the service runs a Conveyor that does not read the pack, its log names each f
 project's commit. `doctor` prints a `missing:` line, and the Board's Health shows "Conveyor's version" as "Too old for
 the pack". Each tells you to run `conveyor.sh install-service` in the project's checkout.
 
-Setup's last question is "Start Conveyor now as this machine's service?". Yes runs `install-service`. Beside it,
-when the Board is not running, setup asks "Start the Board now?". A Board that runs an older release than the
+In the optional Claude Code plugin, `/conveyor-belt:setup`'s last question is "Start Conveyor now as this machine's service?". Yes runs `install-service`. Beside it,
+when the Board is not running, it asks "Start the Board now?". A Board that runs an older release than the
 project is not asked about: setup starts it again on the project's release. While a release run of any project of the
 Board is in progress, setup does not start the Board again and prints the `conveyor.sh board` command to run when the
 run ends. When the host file's project records cannot be read, setup also leaves the Board as it is and tells you to
@@ -650,8 +799,9 @@ correct the records, then run `conveyor.sh board`. Yes runs `conveyor.sh board`,
 [Board](board.md) as this machine's user service. It asks for no password: **No login on this device** lets you in
 from this machine. When that setting is off and no admin has a password, setup asks you for one in Claude Code's
 prompt and gives it to `conveyor.sh board` in a file that it deletes. To log in from another device, add a user on the
-Board's account page. To start either one later,
-run `/conveyor-belt:setup` again in your project's checkout and answer yes.
+Board's account page. From a terminal, run `conveyor install-service` in your project's checkout to start the service,
+or `conveyor board --open` to start and open the Board. With the optional Claude Code plugin, run `/conveyor-belt:setup`
+again in your project's checkout and answer yes to start either one later.
 
 `doctor` names the Board's address when it runs. When it does not run, `doctor` prints a `warning:` line with the fix.
 

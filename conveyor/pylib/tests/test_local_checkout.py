@@ -241,6 +241,36 @@ class LocalCheckout(unittest.TestCase):
                 )
             )
 
+    def test_state_dir_for_main(self):
+        # Bug caught: state_dir_for_main mis-resolved local stateDir or probed remote-SSH records[].main locally.
+        main = os.path.join(self.t, "repo")
+        other = os.path.join(self.t, "other")
+        link = os.path.join(self.t, "repo-link")
+        ext = os.path.join(self.t, "ext-state")
+        os.makedirs(main)
+        os.makedirs(other)
+        os.symlink(main, link)
+        default = os.path.join(main, "conveyor", "state")
+
+        self.assertEqual(local_checkout.state_dir_for_main(main, {"stateDir": ext}), ext)
+        self.assertEqual(local_checkout.state_dir_for_main(main, {"main": main, "stateDir": ext}), ext)
+        self.assertEqual(local_checkout.state_dir_for_main(main, {"main": link, "stateDir": ext}), ext)
+        self.assertEqual(
+            local_checkout.state_dir_for_main(main, {"records": [{"repo": "r", "main": link}], "stateDir": ext}),
+            ext,
+        )
+        self.assertEqual(local_checkout.state_dir_for_main(main, {"main": other, "stateDir": ext}), default)
+        self.assertEqual(local_checkout.state_dir_for_main(main, {"main": "", "stateDir": ext}), default)
+        self.assertEqual(local_checkout.state_dir_for_main(main, {"stateDir": 123}), default)
+        remote = {
+            "host": "remote.example.com",
+            "ssh": "builder@remote.example.com",
+            "records": [{"repo": "r", "main": "/nonexistent/remote/repo"}],
+            "stateDir": ext,
+        }
+        with mock.patch("os.path.realpath", side_effect=AssertionError("must not call realpath on remote")):
+            self.assertEqual(local_checkout.state_dir_for_main(main, remote), default)
+
 
 if __name__ == "__main__":
     unittest.main()

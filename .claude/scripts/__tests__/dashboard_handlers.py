@@ -77,6 +77,7 @@ atexit.register(_end)
 
 _spec = importlib.util.spec_from_file_location('dashboard_server', os.path.join(SCRIPTS, 'dashboard_server.py'))
 ds = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = ds
 _spec.loader.exec_module(ds)
 # Today's scrypt costs about 0.1 s a hash; each case hashes and checks passwords many times. A hash keeps the
 # parameters it was made with, so a lower cost here is the same code path at a lower price.
@@ -442,8 +443,9 @@ def control_setup():
     """The control host HM with its stubs (written by this test, as the real conveyor.sh, gh and ssh would act on a
     real host and GitHub), and the host file naming it, after fresh()."""
     if not os.path.isdir(os.path.join(HM, 'conveyor', 'lib')):
-        for d in ('lib', 'schema'):
-            shutil.copytree(os.path.join(ROOT, 'conveyor', d), os.path.join(HM, 'conveyor', d))
+        for d in ('lib', 'schema', 'jq', 'pylib'):
+            shutil.copytree(os.path.join(ROOT, 'conveyor', d), os.path.join(HM, 'conveyor', d),
+                            ignore=shutil.ignore_patterns('tests', '__pycache__'))
         pack(HM, 'Quinn')
     # stub: the host's conveyor.sh, gh and ssh record their arguments instead of acting on a real host or GitHub.
     write(os.path.join(HM, 'conveyor', 'conveyor.sh'), CONVEYOR_STUB.replace('"F/', f'"{F}/'), 0o755)

@@ -16,6 +16,11 @@ TERM_SOCKET_MAX_BYTES=103
 # CONVEYOR_HOST_OS drives either OS branch in tests (twin of host_os in dashboard.sh: a change to one is made to both).
 term_host_os() { printf '%s' "${CONVEYOR_HOST_OS:-$(uname -s)}"; }
 
+# term_systemd_ok -- returns 0 when systemctl is on PATH and a systemd --user manager answers.
+term_systemd_ok() {
+  command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+}
+
 # Escape & < > for launchd plist XML (& escaped for bash 5.2+ replacement rules; twin of xml in dashboard.sh: a change to one is made to both).
 term_xml() {
   local s=${1//&/\&amp;}
@@ -695,7 +700,15 @@ term_run() {
 term_install() {
   (
     umask 077
-    local bin sock sock_dir cfg unit tmp='' uid locked=0 plist_changed=1
+    local bin sock sock_dir cfg unit tmp='' uid locked=0 plist_changed=1 self='' qself=''
+    if [ "$(term_host_os)" != Darwin ] && ! term_systemd_ok; then
+      self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/${BASH_SOURCE[0]##*/}
+      printf -v qself '%q' "$self"
+      echo "conveyor-term: systemd --user is not available; no unit was written or service stopped" >&2
+      echo "conveyor-term: run conveyor-term in the foreground instead:" >&2
+      echo "  bash $qself run" >&2
+      exit 1
+    fi
     bin=$(term_tmux_bin) || exit 1
     term_probe_no_start "$bin" || exit 1
     sock=$(term_socket_path) || exit 1
@@ -796,8 +809,7 @@ term_start_server() {
       return 0
     fi
     if term_in_systemd_unit || {
-      command -v systemd-run >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 \
-        && systemctl --user show-environment >/dev/null 2>&1
+      command -v systemd-run >/dev/null 2>&1 && term_systemd_ok
     }; then
       if ! command -v systemd-run >/dev/null 2>&1; then
         echo "conveyor-term: systemd-run is missing; run dashboard_term_service.sh install so sessions survive Board restarts" >&2

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_ws_proto.py and before
-# dashboard_server_handler.py, not a module of its own: wsproto WebSocket PTY bridge (GET /ws/term/<id>) over a
+# Part of dashboard_server.py: wsproto WebSocket PTY bridge (GET /ws/term/<id>) over a
 # single-thread nonblocking SSLSocket + selectors loop with subprotocol ticket auth, 16 KiB binary PTY chunks,
 # 256 KiB / 64 KiB backpressure with 30 s stall detach, 5 s live session/grant rechecks, and attach-only child
 # reaping (leaving the conveyor-term tmux server and session alive).
@@ -26,6 +25,12 @@ import threading
 import time
 import urllib.parse
 
+import dashboard_server_base as _base
+import dashboard_server_term as _term
+import dashboard_server_term_grants as _term_grants
+import dashboard_server_term_ws_attach as _term_ws_attach
+import dashboard_server_term_ws_proto as _term_ws_proto
+
 MAX_TERM_ATTACHMENTS = 4          # hard cap on concurrent WebSocket PTY attachments
 TERM_WS_CHUNK_SIZE = 16 * 1024    # 16 KiB binary WS frame chunks for PTY output
 TERM_WS_HIGH_WATER = 256 * 1024   # pause PTY reads when unacked output reaches 256 KiB
@@ -43,7 +48,7 @@ TERM_WS_MAX_PTY_IN = 256 * 1024   # cap queued incoming PTY bytes
 TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming non-userInput text JSON control message bytes
 TERM_WS_MAX_INPUT_MSG = TERM_WS_MAX_PTY_IN * 6 + 64  # cap JSON-escaped userInput frame bytes (worst-case \u00XX)
 TERM_WS_DRAIN_MAX = 16            # cap TLS pending() and pre-close PTY drain reads per turn so timers/writes stay fair
-TERM_PTY_EXEC = os.path.join(globals()['HERE'], 'conveyor_pty_exec.py')
+TERM_PTY_EXEC = os.path.join(_base.HERE, 'conveyor_pty_exec.py')
 
 _TERM_DEAD_PROBES_LOCK = threading.Lock()
 _TERM_DEAD_PROBES = {}  # session_id -> active pane_dead probe Thread
@@ -52,7 +57,6 @@ _TERM_DEAD_PROBES = {}  # session_id -> active pane_dead probe Thread
 def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None):
     """Open a nonblocking PTY pair, optionally apply initial TIOCSWINSZ, and launch tmux attach-session (or an
     isolated ssh -tt attach argv) via conveyor_pty_exec.py (no preexec_fn)."""
-    g = globals()
     master_fd, slave_fd = os.openpty()
     proc = None
     env = dict(os.environ)
@@ -60,13 +64,13 @@ def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None):
     if not env.get('TERM') or env.get('TERM') == 'dumb':
         env['TERM'] = 'xterm-256color'
     cmd = attach_argv if attach_argv is not None else [
-        'bash', g['TERM_SERVICE_SCRIPT'], 'tmux', 'attach-session', '-t', f'={session_id}',
+        'bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-t', f'={session_id}',
     ]
     try:
         if cols is not None and rows is not None:
-            g['_term_set_winsize'](master_fd, cols, rows)
+            _term_ws_proto._term_set_winsize(master_fd, cols, rows)
         proc = subprocess.Popen(
-            [sys.executable, g['TERM_PTY_EXEC'], '--slave-fd', str(slave_fd), '--', *cmd],
+            [sys.executable, TERM_PTY_EXEC, '--slave-fd', str(slave_fd), '--', *cmd],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             pass_fds=(slave_fd,), close_fds=True, env=env,
         )
@@ -122,7 +126,6 @@ class _TermWsPump:
 
     def __init__(self, sock, master_fd, ws, ws_events, ws_utils, *,
                  cookies, peer_ip, host, server_port, origin, slot=None, session_id=None):
-        g = globals()
         self.sock = sock
         self.master_fd = master_fd
         self.ws = ws
@@ -136,16 +139,16 @@ class _TermWsPump:
         self.slot = slot
         self.session_id = session_id if session_id is not None else (slot.session_id if slot is not None else None)
         self.wake_fd = -1
-        self.chunk_size = g['TERM_WS_CHUNK_SIZE']
-        self.high_water = g['TERM_WS_HIGH_WATER']
-        self.low_water = g['TERM_WS_LOW_WATER']
-        self.stall_timeout = g['TERM_WS_STALL_TIMEOUT']
-        self.recheck_interval = g['TERM_WS_RECHECK_INTERVAL']
-        self.keepalive_interval = g['TERM_WS_KEEPALIVE_INTERVAL']
-        self.max_ws_out = g['TERM_WS_MAX_WS_OUT']
-        self.max_pty_in = g['TERM_WS_MAX_PTY_IN']
-        self.max_ctrl = g['TERM_WS_MAX_CONTROL_MSG']
-        self.max_input_msg = g['TERM_WS_MAX_INPUT_MSG']
+        self.chunk_size = TERM_WS_CHUNK_SIZE
+        self.high_water = TERM_WS_HIGH_WATER
+        self.low_water = TERM_WS_LOW_WATER
+        self.stall_timeout = TERM_WS_STALL_TIMEOUT
+        self.recheck_interval = TERM_WS_RECHECK_INTERVAL
+        self.keepalive_interval = TERM_WS_KEEPALIVE_INTERVAL
+        self.max_ws_out = TERM_WS_MAX_WS_OUT
+        self.max_pty_in = TERM_WS_MAX_PTY_IN
+        self.max_ctrl = TERM_WS_MAX_CONTROL_MSG
+        self.max_input_msg = TERM_WS_MAX_INPUT_MSG
 
         self.sel = selectors.DefaultSelector()
         self.ws_out = bytearray()
@@ -166,7 +169,7 @@ class _TermWsPump:
         now = time.monotonic()
         self.next_recheck = now + self.recheck_interval
         self.next_keepalive = now + self.keepalive_interval
-        self.next_dead_check = now + g['TERM_WS_DEAD_INITIAL_DELAY'] if self.session_id else None
+        self.next_dead_check = now + TERM_WS_DEAD_INITIAL_DELAY if self.session_id else None
         self._dead_probe_lock = threading.Lock()
         self._dead_probe_done = False
         self._dead_probe_status = None
@@ -175,7 +178,7 @@ class _TermWsPump:
         self.pty_mask = 0
 
     def _grant_ok(self):
-        return globals()['term_check_grant'](
+        return _term_grants.term_check_grant(
             self.cookies, peer_ip=self.peer_ip, host=self.host,
             server_port=self.server_port, origin=self.origin, require_origin=True,
         ) is not None
@@ -272,7 +275,7 @@ class _TermWsPump:
         if not self.pty_open:
             return
         try:
-            globals()['_term_set_winsize'](self.master_fd, val[0], val[1])
+            _term_ws_proto._term_set_winsize(self.master_fd, val[0], val[1])
         except OSError:
             self._close_pty()
             self._begin_close(1000, 'session detached', 'pty-error')
@@ -282,7 +285,7 @@ class _TermWsPump:
             return
         if byte_len is None:
             byte_len = len(text.encode('utf-8', 'surrogatepass'))
-        kind, val = globals()['_term_parse_control_msg'](text)
+        kind, val = _term_ws_proto._term_parse_control_msg(text)
         if kind != 'userInput' and byte_len > self.max_ctrl:
             self._begin_close(1009, 'control frame too large', 'control-too-large')
             return
@@ -421,7 +424,7 @@ class _TermWsPump:
             if data is None:
                 return
             self._feed_ws_bytes(data)
-            if self.closing or globals()['_term_ssl_pending'](self.sock) <= 0:
+            if self.closing or _term_ws_proto._term_ssl_pending(self.sock) <= 0:
                 return
 
     def _flush_pty(self, *, close_on_err=True):
@@ -496,7 +499,7 @@ class _TermWsPump:
 
     def _pending_ready(self):
         return (not self.sock_read_want_write and not self.sock_eof
-                and not self.closing and globals()['_term_ssl_pending'](self.sock) > 0)
+                and not self.closing and _term_ws_proto._term_ssl_pending(self.sock) > 0)
 
     def _drain_pty_before_close(self):
         if not self.pty_open:
@@ -530,7 +533,7 @@ class _TermWsPump:
         status = None
         done = False
         try:
-            status = globals()['term_pane_dead_status'](self.session_id)
+            status = _term.term_pane_dead_status(self.session_id)
             done = True
         finally:
             with self._dead_probe_lock:
@@ -696,33 +699,26 @@ def _term_ws_pump(sock, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx
 
 def _term_ws_acquire_slot(handler, user, target, session_id):
     """Reserve a global attachment slot under TERM_ATTACH_LOCK, evicting the stalest/disconnected slot if full."""
-    global _TERM_ATTACH_SEQ
-    g = globals()
-    limit = g['MAX_TERM_ATTACHMENTS']
-    lock = g['TERM_ATTACH_LOCK']
-    attachments = g['TERM_ATTACHMENTS']
-    attach_cls = g['_TermAttachment']
-    evict_rank = g['_term_evict_rank']
     while True:
         victim = None
         wait_on = None
         shutting_down = False
-        with lock:
-            if g['TERM_WS_SHUTTING_DOWN']:
+        with _term_ws_attach.TERM_ATTACH_LOCK:
+            if _term_ws_attach.TERM_WS_SHUTTING_DOWN:
                 shutting_down = True
-            elif len(attachments) < limit:
-                _TERM_ATTACH_SEQ += 1
-                cand = attach_cls(session_id, target, _TERM_ATTACH_SEQ)
-                attachments.add(cand)
+            elif len(_term_ws_attach.TERM_ATTACHMENTS) < MAX_TERM_ATTACHMENTS:
+                _term_ws_attach._TERM_ATTACH_SEQ += 1
+                cand = _term_ws_attach._TermAttachment(session_id, target, _term_ws_attach._TERM_ATTACH_SEQ)
+                _term_ws_attach.TERM_ATTACHMENTS.add(cand)
                 return cand
             else:
-                evicting_slots = [att for att in attachments if att.evicting]
+                evicting_slots = [att for att in _term_ws_attach.TERM_ATTACHMENTS if att.evicting]
                 if evicting_slots:
                     wait_on = evicting_slots[0]
                 else:
-                    candidates = list(attachments)
+                    candidates = list(_term_ws_attach.TERM_ATTACHMENTS)
                     if candidates:
-                        victim = min(candidates, key=evict_rank)
+                        victim = min(candidates, key=_term_ws_attach._term_evict_rank)
                         victim.evicting = True
         if shutting_down:
             handler._term_audit('term-ws', user, target, result='refused', status=503,
@@ -737,7 +733,7 @@ def _term_ws_acquire_slot(handler, user, target, session_id):
         if wait_on is None or not wait_on.released.wait(timeout=TERM_WS_EVICT_WAIT):
             handler._term_audit('term-ws', user, target, result='refused', status=503,
                                 reason='attachment-limit', sessionId=session_id)
-            handler.reply(503, f'maximum of {limit} terminal attachments reached',
+            handler.reply(503, f'maximum of {MAX_TERM_ATTACHMENTS} terminal attachments reached',
                           {'Cache-Control': 'no-store'})
             return None
 
@@ -752,9 +748,8 @@ def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slo
     _term_reap_attach(proc)
     if slot is not None:
         slot.close_wake_pipe()
-        g = globals()
-        with g['TERM_ATTACH_LOCK']:
-            g['TERM_ATTACHMENTS'].discard(slot)
+        with _term_ws_attach.TERM_ATTACH_LOCK:
+            _term_ws_attach.TERM_ATTACHMENTS.discard(slot)
         slot.released.set()
     if proc is not None:
         handler._term_audit('term-ws-close', user, ticket_rec['user'], result='ok',
@@ -763,7 +758,7 @@ def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slo
 
 def term_ws_serve(handler, path, user, store, wsproto_mod):
     """Handle GET /ws/term/<id> after authed(), own_origin(), and lazy term_wsproto() checks."""
-    validated = globals()['_term_ws_validate_upgrade'](handler, path, user, store)
+    validated = _term._term_ws_validate_upgrade(handler, path, user, store)
     if validated is None:
         return None
     session_id, ticket, ticket_rec, ctx, (cols, rows), hold = validated
@@ -774,10 +769,10 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     reason = 'error'
     consumed = False
     try:
-        ok, attach_argv = globals()['_term_ws_check_session'](handler, user, ticket_rec['user'], session_id)
+        ok, attach_argv = _term._term_ws_check_session(handler, user, ticket_rec['user'], session_id)
         if not ok:
             return None
-        ws, ws_events, ws_utils, resp = globals()['_term_ws_accept'](
+        ws, ws_events, ws_utils, resp = _term_ws_proto._term_ws_accept(
             wsproto_mod, urllib.parse.urlsplit(path).path, handler.headers
         )
         if ws is None:
@@ -788,7 +783,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         if slot is None:
             return None
         # Consume the reserved ticket only after transient 502/503/504 session and slot checks pass.
-        consumed_rec = globals()['term_consume_ticket'](
+        consumed_rec = _term_grants.term_consume_ticket(
             ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
             host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], hold=hold,
         )
@@ -805,7 +800,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
             conn.settimeout(TERM_WS_HANDSHAKE_TIMEOUT)
             conn.sendall(resp)
             conn.setblocking(False)
-            initial_bytes = globals()['_term_drain_rfile'](handler.rfile)
+            initial_bytes = _term_ws_proto._term_drain_rfile(handler.rfile)
         except (OSError, ssl.SSLError, TimeoutError):
             handler._term_audit('term-ws', user, ticket_rec['user'], result='error',
                                 mode=ticket_rec['mode'], sessionId=session_id, reason='handshake-send-failed')
@@ -825,5 +820,5 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         return None
     finally:
         if not consumed:
-            globals()['term_release_ticket'](ticket, hold)
+            _term_grants.term_release_ticket(ticket, hold)
         _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason)

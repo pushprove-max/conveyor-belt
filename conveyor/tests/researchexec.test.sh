@@ -14,6 +14,7 @@ researchexec_stubs() {
 #!/usr/bin/env bash
 set -euo pipefail
 name=${1:?}; shift
+if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
 if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0'; exit 0; fi
 if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
 if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
@@ -54,6 +55,20 @@ EOF
   done
 }
 
+# Verify guarded Claude research lane exec refuses Claude < 2.1.329, then restore the recording wrapper.
+researchexec_oldclaude() { # <worktree>
+  # stub: old claude 2.1.328 to verify guarded Claude research launch enforces 2.1.329.
+  printf '#!/usr/bin/env bash\n[ "${1:-}" = --version ] && { echo "2.1.328 (Claude Code)"; exit 0; }\nexit 9\n' > "$STUB/claude"
+  chmod +x "$STUB/claude"
+  local out
+  out=$(cd "$1" && loop lane research exec --cli claude 2>&1) && fail "claude exec accepted 2.1.328: $out"
+  grep -qF 'Claude Code 2.1.329 or later for the card guards (found 2.1.328' <<<"$out" \
+    || fail "claude exec did not report 2.1.329 refusal: $out"
+  # stub: restore recording claude wrapper for the rest of the test.
+  printf '#!/usr/bin/env bash\nexec "%s/record-cli" claude "$@"\n' "$STUB" > "$STUB/claude"
+  chmod +x "$STUB/claude"
+}
+
 # Bug caught (#3712): `conveyor/lanes/research.sh` only printed a launch command after cliwire(), so there was no
 # exec subcommand that prepares per-CLI settings/hooks/env and execs Claude, Codex, OpenCode, or Antigravity directly
 # without parsing printed shell strings.
@@ -82,6 +97,7 @@ t_researchexec() {
   rec=$STUB/exec-claude.json
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$rec" >/dev/null \
     || fail "claude exec wrong cwd or argv: $(cat "$rec")"
+  researchexec_oldclaude "$w"
   jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports" --arg ld "$ld" \
     '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}
      and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
@@ -175,4 +191,42 @@ t_researchexecrefuse() {
   out=$(loop lane research exec --cli claude 2>&1) && fail "accepted missing research worktree: $out"
   [[ $out == *"does not exist"* && $out == *"conveyor.sh lane research create"* ]] \
     || fail "missing worktree refusal missing create command: $out"
+}
+
+# Bug caught: lane research create created a worktree, .claude/settings.local.json, and host lanenote even when
+# claude was absent, and exec --cli claude touched worktree modes/settings before refusing a missing claude binary.
+t_researchclaudeabsent() {
+  local pin=6234567890123456789012345678901234567890 engine w noclaude out
+  setup '[]'
+  noclaude=$(. "$SRC/tests/helpers/doctor.sh" && without claude) || fail "without claude failed"
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  w=$R-research
+  mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  echo '{"records":[]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
+  # 1. create with claude absent skips cleanly with zero side effects.
+  out=$(PATH=$noclaude loop lane research create 2>&1) || fail "create without claude failed: $out"
+  grep -qxF 'conveyor: research lane (claude) skipped: Claude Code is not installed' <<<"$out" \
+    && [ ! -e "$w" ] && [ ! -e "$ST/lanes/research" ] \
+    || fail "create without claude created worktree/state or wrong output: $out"
+  # 2. exec with existing worktree and claude absent refuses before writing .claude/settings.local.json.
+  git -C "$R" worktree add -q --detach "$w" HEAD || fail "worktree add failed"
+  out=$(cd "$w" && PATH=$noclaude loop lane research exec --cli claude 2>&1) && fail "exec without claude succeeded: $out"
+  [[ $out == *'research lane (claude) cannot launch: Claude Code is not installed'* ]] \
+    && [ ! -e "$w/.claude/settings.local.json" ] \
+    || fail "exec without claude wrote settings or wrong error: $out"
+  # 3. Standalone Claude research lane works with claude present and no plugin installed/active.
+  researchexec_stubs
+  git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
+  local -x CLAUDE_CONFIG_DIR="$T/$CASE/no-plugin-claude"
+  mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
+  echo '{"version":2,"plugins":{}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+  ( unset CLAUDE_PLUGIN_ROOT; loop lane research create ) > "$STUB/rc-create.out" 2>&1 \
+    || fail "standalone claude create failed: $(cat "$STUB/rc-create.out")"
+  (cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude) > "$STUB/rc-exec.out" 2>&1 \
+    || fail "standalone claude exec failed: $(cat "$STUB/rc-exec.out")"
+  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$STUB/exec-claude.json" >/dev/null \
+    || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
 }

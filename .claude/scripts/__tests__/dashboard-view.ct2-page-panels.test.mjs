@@ -332,16 +332,15 @@ test('v2 page: boot.js starts immediately when HTTP bundles loaded and loads ind
 // Builds a real server bundle using dashboard_server_bundle.py's _bundle_format so jsdom tests exercise the actual
 // wrapper code the server sends (not a hand-written copy).
 function formatBundle(route, items) {
-  const bundlePy = path.join(VIEW, '..', 'scripts', 'dashboard_server_bundle.py');
+  const scriptsDir = path.join(VIEW, '..', 'scripts');
   return execFileSync('python3', [
     '-c',
-    'import json, os, sys\n'
-    + "ns = {'HERE': os.path.dirname(os.path.abspath(sys.argv[1]))}\n"
-    + "with open(sys.argv[1], encoding='utf-8') as f:\n"
-    + "    exec(compile(f.read(), sys.argv[1], 'exec'), ns)\n"
+    'import json, sys\n'
+    + 'sys.path.insert(0, sys.argv[1])\n'
+    + 'import dashboard_server_bundle as bundle\n'
     + "items = [(rel, raw.encode('utf-8')) for rel, raw in json.loads(sys.stdin.read())]\n"
-    + "sys.stdout.buffer.write(ns['_bundle_format'](sys.argv[2], items))\n",
-    bundlePy, route,
+    + 'sys.stdout.buffer.write(bundle._bundle_format(sys.argv[2], items))\n',
+    scriptsDir, route,
   ], { input: JSON.stringify(items), encoding: 'utf8' });
 }
 

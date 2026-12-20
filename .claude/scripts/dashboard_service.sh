@@ -71,45 +71,82 @@ scrub_install() {
   return "$rc"
 }
 
+# The environment overrides forwarded into service units and absent-systemd foreground commands.
+BOARD_ENV_KEYS=(CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES
+  CONVEYOR_SCRATCH CONVEYOR_DASHBOARD_PORT XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
+  CONVEYOR_TERM_SOCKET_DIR CONVEYOR_TERM_SOCKET CONVEYOR_TERM_TMUX_BIN)
+
+# board_fg_cmd <main> <script> -- prints the foreground Board command with CONVEYOR_MAIN and all set BOARD_ENV_KEYS.
+board_fg_cmd() {
+  local main=$1 script=$2 k qbash qscript qmain qv env_args=()
+  printf -v qbash '%q' "$BASH"
+  printf -v qscript '%q' "$script"
+  printf -v qmain '%q' "$main"
+  env_args+=("CONVEYOR_MAIN=$qmain")
+  for k in "${BOARD_ENV_KEYS[@]}"; do
+    [ "$k" != CONVEYOR_MAIN ] && [ -n "${!k:-}" ] || continue
+    printf -v qv '%q' "${!k}"
+    env_args+=("$k=$qv")
+  done
+  printf '%s %s %s --loop\n' "${env_args[*]}" "$qbash" "$qscript"
+}
+
+# no_systemd_hint <script> <t_rc> <tmode> -- prints foreground Board and conveyor-term commands when systemd --user is absent.
+no_systemd_hint() {
+  local script=$1 t_rc=$2 tmode=$3 qterm
+  echo "dashboard: systemd --user is not available; no unit was written or service stopped" >&2
+  echo "dashboard: run the Board in the foreground instead:" >&2
+  echo "  $(board_fg_cmd "$PP_MAIN" "$script")" >&2
+  if [ "$t_rc" -eq 0 ] && [ "$tmode" != off ]; then
+    printf -v qterm '%q' "$BOARD/scripts/dashboard_term_service.sh"
+    echo "  $(printf %q "$BASH") $qterm run" >&2
+  elif [ "$t_rc" -ne 0 ]; then
+    echo "dashboard: could not read terminal policy${tmode:+ ($tmode)}; run conveyor.sh doctor before starting conveyor-term" >&2
+  fi
+}
+
 # The job runs BOARD's copy (the primary checkout's, or the release install's). Every file it points at is checked
 # before anything changes: the page's files are the ones the Control Tower v2 page keeps after it takes index.html's place.
 install() {
   local script=$BOARD/scripts/$NAME.sh lib=${BOARD%/*}/conveyor/lib f
   for f in "$script" "$BOARD/scripts/dashboard_term_service.sh" \
     "$BOARD/scripts/dashboard_term_probe.sh" \
-    "$lib/portable.sh" "$lib/install.sh" "$lib/doctor.sh" "$lib/efforts.json" "$lib/mockup-max.json" \
+    "$lib/portable.sh" "$lib/pluginpin.sh" "$lib/install.sh" "$lib/installsystemd.sh" "$lib/doctor.sh" "$lib/efforts.json" "$lib/mockup-max.json" \
     "$VIEW_SRC/index.html" "$VIEW_SRC/ct-shell.css" "$VIEW_SRC/parts/ct-shell.js" \
     "$VIEW_SRC/terminal.html" "$VIEW_SRC/terminal.css"; do
     [ -s "$f" ] || { echo "dashboard: install needs $f, which is missing or empty" >&2; return 1; }
   done
   bash -n "$script" || { echo "dashboard: $script does not parse" >&2; return 1; }
-  mkdir -p "$OUT" || return 1
-  copy_view || return 1
+  # Reuse systemd probing, escaping, and newline validation from dashboard_term_service.sh.
+  # shellcheck source=/dev/null # resolved relative to $BOARD at runtime
+  . "$BOARD/scripts/dashboard_term_service.sh" || return 1
   # The server needs the Board's own packages; wsproto and h11 are skipped when terminal mode is off
   # (matching doctor() and boardpkgs_ok()). Run in a subshell so lib/install.sh's install() does not replace this one.
-  local pkgs='pyotp, segno, cryptography, wsproto, h11' tmode=''
+  local pkgs='pyotp, segno, cryptography, wsproto, h11' tmode='' t_rc=0
   tmode=$(
     # shellcheck disable=SC1091 # resolved relative to $BOARD at runtime
     . "$lib/portable.sh" && . "$lib/install.sh" && . "$lib/doctor.sh" && tf=$(termpolicy) && termmode "$tf"
-  ) 2>/dev/null || tmode=''
-  if [ "$tmode" = off ]; then pkgs='pyotp, segno, cryptography'; fi
+  ) 2>/dev/null || t_rc=$?
+  if [ "$t_rc" -eq 0 ] && [ "$tmode" = off ]; then pkgs='pyotp, segno, cryptography'; fi
   "$BOARD_PY" -c "import $pkgs" 2>/dev/null \
     || { echo "dashboard: the Board's Python ($BOARD_PY) or its packages are missing: run /conveyor-belt:setup (conveyor.sh doctor names what is missing)" >&2; return 1; }
-  # The page is served over HTTPS only; this makes the self-signed certificate once and keeps it after that.
-  "$BOARD_PY" "${script%/*}/dashboard_server.py" make-cert >/dev/null || { echo "dashboard: could not make the HTTPS certificate" >&2; return 1; }
   # A restart that no one can get past the login (No login on this device off, and no admin with a password) serves a
   # page nobody can open, and the old server is gone by then. Asked here with the environment the job below is given,
-  # so the store checked is the store the restarted job serves.
+  # so the store checked is the store the restarted job serves. Checked before the systemd probe too so setup learns
+  # it must ask for a password and no foreground command is printed for a Board nobody can open.
   "$BOARD_PY" "${script%/*}/dashboard_server.py" can-open || return 1
+  if [ "$(host_os)" != Darwin ] && ! term_systemd_ok; then
+    no_systemd_hint "$script" "$t_rc" "$tmode"
+    return 1
+  fi
+  mkdir -p "$OUT" || return 1
+  copy_view || return 1
+  # The page is served over HTTPS only; this makes the self-signed certificate once and keeps it after that.
+  "$BOARD_PY" "${script%/*}/dashboard_server.py" make-cert >/dev/null || { echo "dashboard: could not make the HTTPS certificate" >&2; return 1; }
   scrub_install || return 1
-  # Reuse systemd escaping and newline validation from dashboard_term_service.sh.
-  # shellcheck source=/dev/null # resolved relative to $BOARD at runtime
-  . "$BOARD/scripts/dashboard_term_service.sh" || return 1
   # Every override set at install time goes into the job; with only PATH and HOME it reads the default folders.
   local k mac="" sysd=""
-  for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES \
-    CONVEYOR_SCRATCH CONVEYOR_DASHBOARD_PORT XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME \
-    CONVEYOR_TERM_SOCKET_DIR CONVEYOR_TERM_SOCKET CONVEYOR_TERM_TMUX_BIN; do
+  for k in "${BOARD_ENV_KEYS[@]}"; do
     [ -n "${!k:-}" ] || continue
     term_verify_env_val "$k" "${!k}" dashboard || return 1
     mac+="<key>$k</key><string>$(xml "${!k}")</string>"

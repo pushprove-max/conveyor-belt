@@ -8,7 +8,8 @@
 # permissions' deny rules. Each hook whose matcher matches the call's tool (a regex over Claude's tool names, as Claude
 # Code matches it) runs in file order, from CONVEYOR_PROJECT_DIR (or CLAUDE_PROJECT_DIR), with both variables set to it
 # and the call on stdin in the shape Claude Code gives a hook, and the call is refused as Claude Code refuses it: exit 2
-# (its stderr is why), a JSON answer that blocks or denies (or asks: a headless session has nobody to ask), or any other
+# (its stderr is why), a JSON answer that stops (continue: false), blocks, denies or asks (a headless session has nobody
+# to ask), or any other
 # failure of a hook the settings mark `onFailure: block`, a timeout among them (its `timeout`, else Claude Code's 60 s).
 # A hook that rewrites the call (updatedInput) passes the rewritten call to the hooks after it, and the call runs as
 # rewritten.
@@ -20,6 +21,7 @@ s=${1:-}
 no() { printf '%s\n' "$1" >&2; exit 2; }
 # shellcheck source=../lib/guardfail.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/guardfail.sh" || no "conveyor: the guards cannot load lib/guardfail.sh, so no guard can run on this call: it is refused" # guardname()
+guardbin_exec eval "$@"
 [ -f "$s" ] && [ -r "$s" ] && jq -e 'objects' "$s" >/dev/null 2>&1 \
   || no "conveyor: the guard settings file ${s:-(none named)} cannot be read, so no guard can run on this call: it is refused"
 dir=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}
@@ -54,8 +56,12 @@ while IFS=$'\t' read -r t onfail cmd; do
   name=$(guardname "$cmd")
   [ $rc != 2 ] || no "$(cat "$err")"
   if [ $rc = 0 ] && [ -n "$out" ] && jq -e 'objects' <<<"$out" >/dev/null 2>&1; then
-    why=$(jq -r 'select(.decision == "block" or (.hookSpecificOutput.permissionDecision | IN("deny", "ask")))
-      | .hookSpecificOutput.permissionDecisionReason // .reason // "refused, with no reason given"' <<<"$out")
+    why=$(jq -r 'if .continue == false then
+        [.stopReason, (.hookSpecificOutput | objects | .permissionDecisionReason), .reason]
+        | map(strings | select(length > 0)) | first // "stopped by a guard, with no reason given"
+      elif .decision == "block" or (.hookSpecificOutput.permissionDecision | IN("deny", "ask")) then
+        .hookSpecificOutput.permissionDecisionReason // .reason // "refused, with no reason given"
+      else empty end' <<<"$out")
     [ -z "$why" ] || no "$why"
     if jq -e '.hookSpecificOutput.updatedInput | objects' <<<"$out" >/dev/null 2>&1; then
       in=$(jq -c --argjson o "$out" '.tool_input = $o.hookSpecificOutput.updatedInput' <<<"$in") && changed=1 \

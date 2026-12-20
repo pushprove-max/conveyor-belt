@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the jq programs that cut the page's
-# parts (PANELS_JQ and PANELS_HISTORY_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
+# A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the panel builder call
+# (pylib.snapshot.panels, with standalone jq fallback PANELS_JQ and PANELS_HISTORY_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
 #
 # The data contract: {updatedAt, panels}. panels holds one part per panel of the page, under the panel's id, and a
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
@@ -738,6 +738,12 @@ _PANELS_JQ='
           todayEstimate: ($s.cost.todayEstimate | numbers // 0)}],
         foremen: ($fm.foremen | if type == "array" then map(objects | fmlive) else . end), foremenError: $fm.error}} end)}'
 
+# panels_use_py -- true when the engine's pylib panel assembler is present beside this checkout/install.
+# In standalone Board mode without conveyor/pylib/snapshot/panels.py, panels() falls back to the local jq path.
+panels_use_py() {
+  [ -f "${HERE%/*/*}/conveyor/pylib/snapshot/panels.py" ]
+}
+
 # panels_jq_init [full|history] -- read HEALOFJQ and join PANELS_HISTORY_JQ and (unless history) PANELS_JQ on first use.
 panels_jq_init() {
   local mode=${1:-full}
@@ -775,7 +781,7 @@ mtime_ns_max() {
 # is the live feed's, refreshed outside .publish.lock before panels() runs; only with no feed running is Conveyor read
 # here, by the one ssh command, and marked as no live one (stream.live false, heardAt the time of the read).
 render() {
-  panels_jq_init || return 1
+  panels_use_py || panels_jq_init || return 1
   NOW=$(date +%s)
   mkdir -p "$CACHE" || return 1
   RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
@@ -832,20 +838,41 @@ render() {
 
 # panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
-# not read}), from the same jq run. With `history`, only the four historical panels (landed, metrics, cost, declined),
-# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: once the kept parts exist, a --publish runs jq 3 times (up to 5 if stream.json changes mid-read and foreman_notes_merge() must re-merge).
+# not read}), from the same build call. With `history`, only the four historical panels (landed, metrics, cost, declined),
+# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (jq -e on the fallback). When conveyor/pylib/snapshot/panels.py is present (panels_use_py), python3 -S -m pylib.snapshot.panels builds the payload and reads update.json (one object, else null); otherwise panels() falls back to PANELS_JQ / PANELS_HISTORY_JQ. Once the kept parts exist, a --publish runs jq 2 times with Python (3 on the jq fallback), up to 4 (5 on the fallback) if stream.json changes mid-read and foreman_notes_merge() must re-merge.
 # A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes
 # before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
-  if [ "${1-}" = history ]; then
+  local mode=${1-} at fnt inst local_day
+  if panels_use_py; then
+    TZ=UTC printf -v at '%(%Y-%m-%dT%H:%M:%SZ)T' "$NOW"
+    if [ "$mode" = history ]; then
+      PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.panels \
+        --mode history --conv "$RUN/conveyor.json" --lim "$RUN/limit.json" --at "$at"
+      return
+    fi
+    fnt=$(foreman_notes) || fnt='{}'
+    inst=$(board_install)
+    printf -v local_day '%(%Y-%m-%d)T' "$NOW"
+    local lim_flag=()
+    [ "$mode" != limit ] || lim_flag=(--limit)
+    PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.panels \
+      --mode full --conv "$RUN/conveyor.json" --lim "$RUN/limit.json" \
+      --dec "$RUN/decisions.json" --lanes "$RUN/lanes.json" --fm "$RUN/foremen.json" \
+      --kinds "$HERE/dashboard_needs.json" --ctl0 "${HERE%/*/*}/conveyor/lib/control-defaults.json" \
+      --upd-file "$OUT/update.json" --fnt "$fnt" --inst "$inst" --at "$at" \
+      --idle "${IDLE_CYCLE:-null}" --local-day "$local_day" "${lim_flag[@]}"
+    return
+  fi
+  if [ "$mode" = history ]; then
     [ -n "${PANELS_HISTORY_JQ-}" ] || panels_jq_init history || return 1
     jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --arg at "$(iso "$NOW")" \
       '$conv[0] as $conv | $lim[0] as $lim | {updatedAt: $at, panels: ('"$PANELS_HISTORY_JQ"')}'
     return
   fi
   [ -n "${PANELS_JQ-}" ] || panels_jq_init || return 1
-  local upd two='' fnt
-  [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
+  local upd two=''
+  [ "$mode" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
   upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
@@ -909,7 +936,7 @@ publish() {
 # for those reads. stream_conv() and panels() run outside .publish.lock; publish() acquires the lock only to check
 # the (conv_ns, parts_ns, mode) stamp and atomically swap data.js and limit.json.
 republish() {
-  panels_jq_init || return 1
+  panels_use_py || panels_jq_init || return 1
   NOW=$(date +%s)
   RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
   local p_ns c_ns c_ns2 l_ns

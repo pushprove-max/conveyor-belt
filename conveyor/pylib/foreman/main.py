@@ -478,6 +478,9 @@ def _local(main, pct, sub):
     <sub> from the main checkout's local settings (each of the last two taken out when empty), every other key kept; a
     file that is not a JSON object is not ours to rewrite. 1 when it could not be written."""
     sl = main + "/.claude/settings.local.json"
+    if not shutil.which("claude") and not os.path.isdir(run.cc()) and not os.path.isdir(main + "/.claude"):
+        run.out(f"foreman: skipped Claude local settings {sl}: Claude Code is not installed\n")
+        return 0
     try:
         cur = json.loads(run.cat(sl)) if os.path.exists(sl) else {}
     except ValueError:

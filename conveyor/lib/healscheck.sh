@@ -188,9 +188,17 @@ healscheckrun() { # <w> <the record>
   trap 'HCSTOP=1' TERM
   me=$BASHPID # the runner: a $( ) is a subshell with a BASHPID of its own
   healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { healscheckrm "$w"; return 1; }
-  HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
+  HCACCT=$(ctlacct "$(ctl 2>/dev/null)")
   # Each step's model, read at the start: a `control heals` while the check runs is for the next one.
   m1=$(healsmodel check.first) && m2=$(healsmodel check.second) || { HCWHY="the models of the check's steps could not be read"; rc=1; }
+  if [ "$rc" = 0 ] && jq -es 'any(.agent == "claude")' <<<"$m1 $m2" >/dev/null; then
+    if ! command -v claude >/dev/null 2>&1; then
+      HCWHY="skipped: Claude Code is not installed, and a Self-heals check reader is set to claude; install Claude Code or set check.first and check.second with conveyor.sh control heals"
+      rc=1
+    else
+      claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
+    fi
+  fi
   # All groups share the copy. Install the guard once before making it read-only.
   if [ "$rc" = 0 ] && jq -es 'any(.agent == "antigravity")' <<<"$m1 $m2" >/dev/null; then
     HCWHY=$(agyready "$w/main" readonly) || rc=1
@@ -335,7 +343,9 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
   [ "${5:-0}" = 0 ] || sleep "$5"
   trap 'term=1; [ -z "$p" ] || kill -TERM "$p" 2>/dev/null' TERM
   case $agent in
-    claude) d=$(acctenv "${HCACCT:-}") || { echo "$d" >&2; exit 1; }
+    claude)
+      command -v claude >/dev/null 2>&1 || { echo "conveyor: Self-heals step skipped: Claude Code is not installed" >&2; exit 1; }
+      d=$(acctenv "${HCACCT:-}") || { echo "$d" >&2; exit 1; }
       (cd "$2" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$4" claude -p --model "$model" --effort "$effort" \
         --permission-mode "$pm" --tools "$tools" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json \
         "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${restrict[@]}") < "$3.ask" & p=$! ;;

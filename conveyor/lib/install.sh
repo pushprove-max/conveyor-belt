@@ -73,11 +73,13 @@ install() { # <commit> [<repository>]
     # marketplace is then written the same way, when never set (autoupdate(), lib/lean.sh).
     case $rc in
       0) echo "conveyor: $c is installed in $d, read-only"
-        if [ -f "$d/conveyor/lib/lean.sh" ]; then
-          ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
-            . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; } ) || :
-        else
-          { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :
+        if command -v claude >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -f "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ]; then
+          if [ -f "$d/conveyor/lib/lean.sh" ]; then
+            ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
+              . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; } ) || :
+          else
+            { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :
+          fi
         fi; return 0 ;;
       2) echo "conveyor: commit $c was checked out and verified in a $d.part.* folder, and could not be made read-only and moved to $d" >&2; return 1 ;;
       3) ;;
@@ -88,10 +90,27 @@ install() { # <commit> [<repository>]
   installed "$c" || { echo "conveyor: $d is there and is not commit $c as it was cloned" >&2; return 1; }
   chmod -R a-w "$d" && echo "conveyor: $c is installed in $d, read-only"
 }
-# Valid 40-hex .commit from an engine record (<file>, default ENGINE); fails when missing, unreadable or invalid.
-enginecommit() { # [<engine json>]
-  jq -ser 'select(length == 1) | .[0] | objects | .commit | strings | select(test("\\A[0-9a-f]{40}\\z"))' "${1:-$ENGINE}" 2>/dev/null
+# Publishes <commit> as the per-user default Conveyor version in DEFAULT_VERSION atomically (temp file + rename),
+# under DEFAULT_VERSION.lock, only after installed() verifies it read-only. Registers DEFAULT_VERSION in USES before
+# renaming so older prune() implementations protect its commit automatically.
+default_version_set() { # <commit>
+  local c=$1 tmp=''
+  [[ $c =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "conveyor: ${c:-(empty)} is not a full commit id: default version not changed" >&2; return 1; }
+  mkdir -p "${DEFAULT_VERSION%/*}" || return 1
+  ( flock -w 600 9 || { echo "conveyor: could not lock $DEFAULT_VERSION.lock to update the default version" >&2; exit 1; }
+    installed "$c" ro \
+      || { echo "conveyor: commit $c is not installed read-only and verified in $VERSIONS/$c: default version not changed" >&2; exit 1; }
+    tmp=$(mktemp "$DEFAULT_VERSION.XXXXXX") || exit 1
+    printf 'versions/%s/\n' "$c" > "$tmp" || { rm -f "$tmp"; exit 1; }
+    mkdir -p "${USES%/*}" \
+      && { grep -qxF -- "$DEFAULT_VERSION" "$USES" 2>/dev/null || printf '%s\n' "$DEFAULT_VERSION" >> "$USES"; } \
+      || { rm -f "$tmp"; exit 1; }
+    mv -fT -- "$tmp" "$DEFAULT_VERSION" || { rm -f -- "$tmp"; exit 1; }
+  ) 9>>"$DEFAULT_VERSION.lock"
 }
+# enginecommit() lives in lib/pluginpin.sh so conveyor.sh, packread.sh and install.sh share one engine-record reader.
+declare -F enginecommit >/dev/null || . "${BASH_SOURCE[0]%/*}/pluginpin.sh" || return 1
 # The commit the project runs on this machine: the pack's pin, or, for a pack that follows the plugin's main, the
 # newest commit taken here (ENGINE; empty while none is). The second variable, when named, is set to the branch the
 # pack follows (empty for a pin). Fails when the pack does not read.
@@ -137,10 +156,10 @@ copyon() { [ -n "$OWN" ] || [ -z "$RAN" ] || ! noengine "${HERE%/*}" "$RAN" || e
 # hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of the shared
 # copies of RAN and that commit, codecache(), the new code run from the checkout), so the card runs one commit's code from its start, and its records name that commit (RAN and
 # CODESEEN: its worktree line and its start lines, which cardcode() reads, so a restart hands it on with that commit).
-# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder, Python files
-# (.claude/scripts/dashboard_limit*.py), guard hooks (.claude/hooks but its tests) and the scripts those hooks run
+# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder (including
+# conveyor/guards/), Python files (.claude/scripts/dashboard_limit*.py) and the scripts guard hooks run
 # (.claude/scripts/decision.sh and approval.sh) at <worktree>.code/<commit> and reads its Python, jq, JSON, schema, .mjs,
-# tools/, core rules and hook files from there (CODE, lib/paths.sh, and the paths paths.sh makes from it, which its load sets:
+# tools/, core rules and guard files from there (CODE, lib/paths.sh, and the paths paths.sh makes from it, which its load sets:
 # codediff() with the copy; the card settings' hooks, cardsettings() in lib/prompts.sh).
 # A card that takes a newer commit from a checkout (switchcode(), lib/card.sh) gets that commit's copy beside it, in place of the old one.
 # The copy goes when the card ends (record(), lib/records.sh), and at a loop start when its card is not in flight (codesweep(), below). <worktree>.code.pid names the card's process
@@ -156,8 +175,8 @@ cardload() { # <commit> <card>: the engine of RAN and of <commit> from the cache
 }
 # In cardload(), under codeuse(): the shared copies of RAN and <commit> (codecache()), <commit>'s copied to the card's <copy folder>/conveyor (and its codepy() files), and the declarations of its load (codediff(), run from the checkout) to <load file>.
 cardcache() { local old new; old=$(codecache "$RAN") && new=$(codecache "$1") && cp -R "$new" "$2/conveyor" && codepy "$1" "$2" && CONVEYOR_MAIN=$MAIN codediff "$old" "$new" "$2/conveyor" "$HERE" > "$3" 2>/dev/null; } # <commit> <copy folder> <load file>
-codepy() { # <commit> <copy folder> [<plugin folder>, HERE's by default]: that commit's Python files, guard hooks and the scripts they run (cardload()), from git, beside <copy folder>/conveyor
-  local py t s from=${3:-${HERE%/*}}; mapfile -t py < <(git -C "$from" ls-tree -r --name-only "$1" -- .claude/scripts .claude/hooks 2>/dev/null | grep -E '^\.claude/(scripts/(dashboard_limit[^/]*\.py|decision\.sh|approval\.sh)|hooks/(lib/)?[^/]+)$')
+codepy() { # <commit> <copy folder> [<plugin folder>, HERE's by default]: that commit's Python files and the scripts guard hooks run (cardload()), from git, beside <copy folder>/conveyor (conveyor/guards/ is copied with conveyor/)
+  local py t s from=${3:-${HERE%/*}}; mapfile -t py < <(git -C "$from" ls-tree -r --name-only "$1" -- .claude/scripts 2>/dev/null | grep -E '^\.claude/scripts/(dashboard_limit[^/]*\.py|decision\.sh|approval\.sh)$')
   [ "${#py[@]}" != 0 ] || return 0; t=$(mktemp) || return 1; git -C "$from" archive -o "$t" "$1" -- "${py[@]}" && tar -xf "$t" -C "$2"; s=$?; rm -f "$t"; return "$s"; }
 # <s or x> <command> [<argument>...]: the command in a subshell that holds $ST/codecache/.use. A card that reads the shared copies (s: cardload() and switchcode() in lib/card.sh) holds it shared, and waits up to 300 s for a sweep; a sweep (x: codesweep()) holds it alone, and runs only while no card reads, so no copy goes between a card's codecache() and its last read of the path. Fails when the lock is not had, or the command fails.
 codeuse() { local m=$1; shift; mkdir -p "$ST/codecache" && ( if [ "$m" = s ]; then flock -s -w 300 9; else flock -n 9; fi || exit 1; "$@" ) 9>>"$ST/codecache/.use"; }
@@ -186,7 +205,7 @@ codesweep() {
 # *.test.sh and *.test.py files, its README.md
 # and the test pack's card rules (lib/test-*.md, which only tests copy), with the card rules (conveyor/rules/*.md,
 # cardrules()) and the Foreman's owner-rules.md; shim.sh; the guards cardsettings() runs from conveyor/guards/
-# and the hooks in .claude/hooks/ except their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
+# (covered by conveyor) and the remaining plugin hooks and legacy forwarder stubs in .claude/hooks/ except their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
 # folder the loop runs from: reviewtools(), lib/review.sh) but its tests; and the scripts the loop and cards run from
 # .claude/scripts/ (decision.sh, which lib/needsask.sh runs; approval.sh, which the dependency guard hook runs; dashboard_limit.py and the dashboard_limit_*.py parts it
 # loads, noprice()). A loop on an install that goes on past a commit runs its new cards from the install it started
@@ -307,6 +326,7 @@ taken() {
     if ! why=$("$VERSIONS/$h/conveyor/lib/pack.sh" check "$PACK" 2>&1); then why="its check of the pack failed: ${why//$'\n'/; }"
     elif why=$(hooksmissing "$VERSIONS/$h") && [ -n "$why" ]; then why="it lacks hooks .claude/settings.json runs through shim.sh: ${why//$'\n'/, }"
     else why=''; fi
+    [ -n "$why" ] || default_version_set "$h" || return 1
     t=$(mktemp "$ENGINE.XXXXXX") || return 1
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
@@ -348,6 +368,14 @@ taken() {
 # neither would). A <refused> commit (installed to be checked, never
 # taken) not in the list goes the same way: no card runs on it, and it is never tried again.
 prune() { # [<refused>]
+  local old
+  old=$(jq -r '(.taken // []) as $t | $t[:-2] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
+  mkdir -p "${DEFAULT_VERSION%/*}" || return 1
+  ( flock -w 600 9 || { echo "conveyor: could not lock $DEFAULT_VERSION.lock for prune" >&2; exit 1; }
+    _prune_locked "$@"
+  ) 9>>"$DEFAULT_VERSION.lock"
+}
+_prune_locked() { # [<refused>]: body of prune(), called with DEFAULT_VERSION.lock held
   local old keep held others c f t m s gone=()
   old=$(jq -r '(.taken // []) as $t | $t[:-2] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
   keep=$(inflight <(stdb ask lines cards 2>/dev/null)
@@ -494,8 +522,9 @@ ownckout() {
   [ -n "$1" ] && g=$(git -C "${1%/*}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && s=$(cd "$g/.." && pwd -P) \
     && [ "${s%/*}" != "$(cd "$VERSIONS" 2>/dev/null && pwd -P)" ] && echo "$s"
 }
+. "${BASH_SOURCE[0]%/*}/installsystemd.sh" || return 1
 installservice() {
-  local repo pin code name=conveyor-machine f o m s uid why re='' ck=0 i left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config}
+  local repo pin code name=conveyor-machine f o m s uid why re='' ck=0 i host_mode='' sd_rc=0 base board_s term_s left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config}
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: install-service runs in the checkout of a project to serve" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
@@ -510,12 +539,21 @@ installservice() {
       || { echo "conveyor: the pack of $repo pins Conveyor commit ${pin:-(none)}, which is not installed and verified: run conveyor install <commit>" >&2; return 1; }
     machined "$code" \
       || { echo "conveyor: the pack of $repo pins Conveyor commit $pin, which has no machine's Conveyor to run: pin a newer commit; no service was changed" >&2; return 1; }
-    MAIN=$repo hostadd || return 1
   else
     machined "$code" \
       || { echo "conveyor: $repo runs Conveyor from its own checkout's $code, which has no machine's Conveyor to run: update that checkout, or pin a commit in its pack; no service was changed" >&2; return 1; }
-    MAIN=$repo hostadd checkout || return 1
+    host_mode=checkout
   fi
+  systemd_user_ok || sd_rc=$?
+  [ "$sd_rc" -ne 2 ] || return 1
+  if [ "$sd_rc" -ne 0 ]; then
+    base=${code%/conveyor/conveyor.sh}
+    board_s=$base/.claude/scripts/dashboard.sh
+    term_s=$base/.claude/scripts/dashboard_term_service.sh
+    nosystemd_hint "$repo" "$code" "$board_s" "$term_s"
+    return 1
+  fi
+  MAIN=$repo hostadd ${host_mode:+"$host_mode"} || return 1
   # The commit of a machine's loop running older Conveyor than the pin: it is started again on the pin.
   [ -z "$pin" ] || { re=$(machinecommit) && olderthan "$re" "$pin"; } || re=''
   # Per system: the services of before (olds), and how one is stopped (oldstop: 1 when it could not be; one not
@@ -703,6 +741,15 @@ termservice_ensure() { # <scripts-dir>
     echo "warning: conveyor-term was not installed because tmux does not support -D${out:+ (${out//$'\n'/; })}; fix: install tmux 3.2 or newer (brew install tmux, or sudo apt install tmux)" >&2
     return 0
   fi
+  local sd_rc=0
+  systemd_user_ok || sd_rc=$?
+  [ "$sd_rc" -ne 2 ] || return 0
+  if [ "$sd_rc" -ne 0 ]; then
+    printf -v qsvc '%q' "$svc"
+    echo "warning: conveyor-term was not installed because systemd --user is not available; no unit was written or service stopped" >&2
+    echo "warning: run conveyor-term in the foreground instead: bash $qsvc run" >&2
+    return 0
+  fi
   if ! out=$(bash "$svc" install </dev/null 2>&1); then
     printf -v qsvc '%q' "$svc"
     echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $qsvc install" >&2
@@ -728,7 +775,7 @@ termservice_ensure() { # <scripts-dir>
 # The service names the install by its path: listed in USES, so prune() keeps it.
 # shellcheck disable=SC2120 # the password file comes from commands/board.sh
 board() { # [password file]
-  local repo pin f s pw=''
+  local repo pin f s pw='' sd_rc=0
   if [ -n "${1-}" ]; then
     IFS= read -r pw < "$1"; rm -f -- "$1"
     [ -n "$pw" ] || { echo "conveyor: the password file $1 was empty or could not be read" >&2; return 1; }
@@ -750,6 +797,13 @@ board() { # [password file]
     else
       printf '%s\n%s\n' "$pw" "$pw" | CONVEYOR_MAIN=$repo "$BOARD_VENV/bin/python3" "$s/dashboard_server.py" add-user admin --admin || return 1
     fi
+  fi
+  systemd_user_ok || sd_rc=$?
+  [ "$sd_rc" -ne 2 ] || return 1
+  if [ "$sd_rc" -ne 0 ]; then
+    CONVEYOR_MAIN=$repo "$BOARD_VENV/bin/python3" "$s/dashboard_server.py" can-open || return 1
+    nosystemd_hint "$repo" "" "$s/dashboard.sh" "$s/dashboard_term_service.sh"
+    return 1
   fi
   CONVEYOR_MAIN=$repo "$BASH" "$s/dashboard.sh" --install </dev/null || return 1
   if [ "$(uname -s)" = Darwin ]; then f=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist; else f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service; fi

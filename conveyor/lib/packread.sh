@@ -12,6 +12,7 @@
 # refused (JSON never holds one) rather than read short.
 PACK=$MAIN/.conveyor/project.json
 . "$HERE/lib/pack.sh" || exit 1
+. "$HERE/lib/pluginpin.sh" || exit 1
 PACK_OK=()
 # SCHEMA_RD: read's status, 1 for the whole text, 0 for a text cut at a NUL byte; empty when the file could not be read.
 SCHEMA_OWN='' SCHEMA_RD=''
@@ -67,11 +68,12 @@ packtrim() { # <packcheck errors>
 # a pack with no plugin key (it runs the checkout, so an engine file a `take` left in .git names no commit it runs),
 # for one that cannot be read, and when the file read names none.
 packruns() {
-  local p
-  if jq -e '.plugin.follow' "$PACK" > /dev/null 2>&1; then
-    p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
-  else p=$(jq -r '.plugin.commit | strings' "$PACK" 2>/dev/null); fi
-  printf '%s\n' "$p"
+  local m='' c=''
+  pluginpin "$PACK" m c '' '' || return 0
+  case $m in
+    commit) printf '%s\n' "$c" ;;
+    follow) enginecommit "$ENGINE" ;;
+  esac
 }
 # The line an engine adds to its check's lines <lines> when they name a pack field its schema does not name: the pack
 # may be for newer Conveyor than this one (a service left on an older engine). It names the fields, this engine's

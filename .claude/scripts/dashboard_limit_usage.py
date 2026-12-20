@@ -1,19 +1,78 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_limit.py, run in its namespace (run_part()), not a module of its own: the times, the Claude
-# accounts and their usage readings, the usage history and the transcripts' request rows.
+# Part of dashboard_limit.py: the constants, file helpers, times, Claude accounts and their usage readings,
+# the usage history and the transcripts' request rows.
+import email.utils
+import fcntl
+import glob
+import hashlib
 import json
-import math  # dashboard_limit.py imports these; named here so a linter reading this file alone finds them
+import math
+import os
+import platform
 import re
+import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+DAY = 86400
+WEEK = 7 * DAY
+FIVE_HOURS = 5 * 3600
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+HISTORY_KEEP = 30 * DAY
+ACCOUNT_TTL = 300  # accounts(): each account's usage is read again once its last answer is this old (dashboard.sh's TTL),
+# and after a failed read not before the `retry after <n> s` it named when that is longer
+RATE_LIMITED = "rate limited (429)"  # how usage() begins the reason of a 429: the one failure fetch() and note() wait out
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_MAIN_FILE = os.path.join(_HERE, "dashboard_limit.py")
+PARTS = (os.path.join(_HERE, "dashboard_limit_usage.py"), os.path.join(_HERE, "dashboard_limit_pricing.py"),
+         os.path.join(_HERE, "dashboard_limit_requests.py"))
+
+
+def closing_root():
+    """The folder the closing review copies run in: PP_SCRATCH (dashboard.sh sets it), else CONVEYOR_SCRATCH; raises
+    when neither is set. The Board sources no paths.sh."""
+    s = os.environ.get("PP_SCRATCH") or os.environ.get("CONVEYOR_SCRATCH")
+    if not s:
+        raise RuntimeError("dashboard_limit: no scratch folder (PP_SCRATCH and CONVEYOR_SCRATCH unset)")
+    return os.path.join(s, "closing-copy")
+
+
+def private_open(path):
+    """`path` opened to write text that only its owner can read (0600), whatever the umask: the caches that name
+    transcript paths, working folders and session ids sit where other local users can reach them. fchmod also
+    narrows a file of that name an earlier run left with a wider mode."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def private_mode(path):
+    """A cache at `path` an earlier version left readable by others narrowed to 0600, for a call that returns before
+    it writes the cache again (private_open). A missing file, or one this user cannot change, is left as it is."""
+    try:
+        os.chmod(path, 0o600)
+    except (OSError, TypeError):
+        pass
 
 
 def iso(t):
-    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(t, timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ")  # Python 3.9+; ruff 0.17 enables UP017 by default
 
 
 def epoch(s):
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return datetime.fromisoformat(s).timestamp()
     except (AttributeError, ValueError):
         return None
 
@@ -82,7 +141,7 @@ def token(folder):
     default = folder == os.path.join(os.path.expanduser("~"), ".claude")
     if (os.environ.get("CONVEYOR_HOST_OS") or platform.system()) == "Darwin":
         item = "Claude Code-credentials" + ("" if default else "-" + hashlib.sha256(folder.encode()).hexdigest()[:8])
-        r = subprocess.run(["security", "find-generic-password", "-s", item, "-w"], capture_output=True, text=True)
+        r = subprocess.run(["security", "find-generic-password", "-s", item, "-w"], capture_output=True, text=True, check=False)
         raw = r.stdout if r.returncode == 0 else ""
     else:
         try:
@@ -98,7 +157,7 @@ def token(folder):
 
 def in_backoff(kept, now):
     err, nxt = kept.get("error"), kept.get("next")
-    return isinstance(err, str) and err.startswith(globals()["RATE_LIMITED"]) and isinstance(nxt, (int, float)) and now < nxt
+    return isinstance(err, str) and err.startswith(RATE_LIMITED) and isinstance(nxt, (int, float)) and now < nxt
 
 
 def fetch(folder=None, cache_dir=None):
@@ -154,7 +213,7 @@ def usage(folder):
             if not wait.isdigit():
                 # The header may also be an HTTP-date (RFC 9110): seconds from now, rounded up.
                 try:
-                    wait = str(max(0, math.ceil((email.utils.parsedate_to_datetime(wait) - datetime.now(timezone.utc)).total_seconds())))
+                    wait = str(max(0, math.ceil((email.utils.parsedate_to_datetime(wait) - datetime.now(timezone(timedelta(0)))).total_seconds())))  # Python 3.9+; ruff 0.17 enables UP017 by default
                 except (TypeError, ValueError):
                     wait = ""
             if wait:
@@ -223,7 +282,7 @@ def accounts(cache_dir, now, usage_file=None):
     groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []
     here = os.path.dirname(os.path.abspath(__file__))
     try:
-        common = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
+        common = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=False).stdout.strip()
     except OSError:
         common = ""
     holders = set()
@@ -340,8 +399,7 @@ def note(cache, kept, now, body, why):
         # a 429's reason; that later `next` is not the 429's wait, so it does not lengthen it. Only a 429 of this read
         # whose deadline is later takes its place.
         err, nxt = kept.get("error"), kept.get("next")
-        limited = globals()["RATE_LIMITED"]  # dashboard_limit.py's, run in this namespace: globals() names it for a linter
-        mine = isinstance(new["error"], str) and new["error"].startswith(limited)
+        mine = isinstance(new["error"], str) and new["error"].startswith(RATE_LIMITED)
         if in_backoff(kept, now) and (nxt > new["next"] or not mine):
             new.update(next=nxt, error=err)
         tmp = "%s.%d" % (cache, os.getpid())
@@ -384,7 +442,7 @@ def record_five_hour(history_path, at, pct, resets_at, now, folder=None):
 
 def _record(history_path, at, pct, now, folder, resets_at):
     rows = _history_rows(history_path, five_hour=resets_at is not None)
-    cutoff = now - globals()["HISTORY_KEEP"]
+    cutoff = now - HISTORY_KEEP
     kept = [r for r in rows if r[0] >= cutoff]
     if at >= cutoff and not any(r[2] == folder and r[0] >= at for r in reversed(kept)):
         kept.append((at, pct, folder, resets_at))
@@ -392,7 +450,7 @@ def _record(history_path, at, pct, now, folder, resets_at):
     elif len(kept) == len(rows):
         return rows
     tmp = f"{history_path}.{os.getpid()}"
-    with globals()["private_open"](tmp) as f:
+    with private_open(tmp) as f:
         for a, p, fo, reset in kept:
             row = {"at": iso(a), "pct": p}
             if reset is not None:

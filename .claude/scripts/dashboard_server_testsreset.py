@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after the base and control parts, not a module of its
-# own: the Tests page's Suite reset view (.claude/dashboard/parts/tests-reset.js, #3006). POST control {action:
+# Part of dashboard_server.py: the Tests page's Suite reset view (.claude/dashboard/parts/tests-reset.js, #3006). POST control {action:
 # tests-reset, args} takes three shapes, each one call of `conveyor.sh tests reset` (conveyor/commands/tests-reset.sh),
 # which checks each value again and is the one writer of the plan file:
 #   [report]               the view's open: `tests reset report --board` builds the report the snapshot's tests.reset reads;
@@ -12,14 +11,17 @@
 #                          committed plan, no replay, a tag or branch that exists, a remove list over 80%) are its
 #                          answer, with their reason.
 # plan and apply are an admin's alone (the handler part). The answer is the command's output.
-import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+import json
 import re
 import shlex
+
+import dashboard_server_base as _base
+import dashboard_server_control as _control
 
 RESET_LISTS = ('spine', 'keep', 'remove', 'undecided')
 # The longest plan text taken: the command is one argument of the host's shell, which takes up to 128 KiB.
 RESET_PLAN_MAX = 100_000
-RESET_BODY = 14 * globals()['MAX_CONTROL_BODY']  # the most a tests-reset request may be: a plan of RESET_PLAN_MAX, quoted
+RESET_BODY = 14 * _base.MAX_CONTROL_BODY  # the most a tests-reset request may be: a plan of RESET_PLAN_MAX, quoted
 RESET_BLOB = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')  # a git blob id (SHA-1 or SHA-256): apply's --plan
 
 
@@ -36,7 +38,7 @@ def tests_reset_plan(text):
     if not isinstance(v, dict) or set(v) != set(RESET_LISTS) or not all(isinstance(v[k], list) for k in RESET_LISTS):
         return None
     fs = [x for k in RESET_LISTS for x in v[k]]
-    ok = all(isinstance(x, str) and globals()['TEST_FILE'].fullmatch(x) and '..' not in x.split('/') for x in fs)
+    ok = all(isinstance(x, str) and _control.TEST_FILE.fullmatch(x) and '..' not in x.split('/') for x in fs)
     return {k: v[k] for k in RESET_LISTS} if ok and len(set(fs)) == len(fs) else None
 
 

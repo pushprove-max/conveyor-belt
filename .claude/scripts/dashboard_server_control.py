@@ -1,13 +1,56 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the checks of POST
-# /control's and POST /machine's bodies, the host file, the plugin problem notes, the commands the host runs, the
-# answers and the ruling log, and run_script.
+# Part of dashboard_server.py: checks of POST /control and /machine bodies, the host file, plugin problem notes,
+# commands the host runs, answers and the ruling log, and run_script.
+import copy
+import datetime
+import fcntl
+import json
+import os
+import platform
+import re
+import secrets
+import shlex
+import signal
+import subprocess
 
-import copy  # stdlib for host-cache copies; named here so ruff finds the names below
-import json  # already in the namespace run_part() gives; named here for ruff
-import os  # already in the namespace run_part() gives; named here so ruff finds the names the checks below use
-import re  # likewise
-import subprocess  # likewise
+import dashboard_server_base as _base
+import dashboard_server_ssh as _ssh
+from dashboard_server_base import (
+    ACCOUNT,
+    ANSWER_KEYS,
+    ASKED_AT,
+    BENCH_ARM,
+    BENCH_ARMS_MAX,
+    BENCH_ENGINE,
+    BENCH_N,
+    BENCH_RUN,
+    BENCH_RUNS_MAX,
+    BENCH_SIDE,
+    CARD_SEATS,
+    DECISION_ID,
+    DECLINED_ID,
+    DEPENDS_MAX,
+    EFFORTS,
+    ET,
+    ISSUE,
+    KIND,
+    KINDS_MAX,
+    LABEL,
+    MAX_CONTROL_BODY,
+    MODEL,
+    REDCARD,
+    REPLAY_LAST,
+    REPO,
+    RULE,
+    RULINGS,
+    RUN_ID,
+    STANDING,
+    UNSENT,
+    bench_settings_ok,
+    bench_spec_ok,
+    pick_model_ok,
+    said_ok,
+)
 
 
 def suite_word(x, first, extra, longest):
@@ -37,7 +80,7 @@ LANE_KINDS, HEALS_STEPS = ('issue', 'followup', 'test', 'red', 'release', 'hand'
 def lanes_ok(x, edit=False):
     """Whether x is the JSON text of control lanes: at most 100 lanes (LANESMAX, conveyor/lib/control.sh), each a list of kinds with none twice; with edit, of control lanes edit: 1 to 100 items, each such a lane or None (a lane kept)."""
     try:
-        lanes = globals()['json'].loads(x)  # the server's import: this part runs in its namespace
+        lanes = json.loads(x)
     except ValueError:
         return False
     return (isinstance(lanes, list) and (1 if edit else 0) <= len(lanes) <= 100 and all((edit and lane is None) or (
@@ -52,7 +95,7 @@ def preset_text(x, most):
 def preset_json(x):
     """Whether x is the text of one JSON object (a preset's set, or an imported preset's file)."""
     try:
-        return isinstance(globals()['json'].loads(x), dict)  # the server's import: this part runs in its namespace
+        return isinstance(json.loads(x), dict)
     except ValueError:
         return False
 
@@ -61,11 +104,11 @@ def preset_ok(v):
     """`preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo | putback [<rule>...]
     | save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set>] | export [<id>] | import <the file's text>
     | delete <id>`, as conveyor.sh preset takes it."""
-    n, pid, rule = len(v), globals()['PRESET_ID'], globals()['PRESET_RULE']  # the base part's
+    n, pid, rule = len(v), _base.PRESET_ID, _base.PRESET_RULE
     if v in (['list'], ['undo'], ['export']):
         return True
     if n == 3 and v[:2] == ['undo', '--at']:  # Undo of one apply: its time, as the record's preset.at has it
-        return globals()['re'].fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[2]) is not None
+        return re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[2]) is not None
     if n == 2 and v[0] in ('show', 'diff', 'export', 'delete'):
         return pid.fullmatch(v[1]) is not None
     if v[:1] == ['putback']:
@@ -73,7 +116,7 @@ def preset_ok(v):
     if n >= 2 and v[0] == 'apply':
         rest = v[2:]
         if rest[:1] == ['--version']:
-            if len(rest) < 2 or globals()['PRESET_VERSION'].fullmatch(rest[1]) is None:  # the base part's
+            if len(rest) < 2 or _base.PRESET_VERSION.fullmatch(rest[1]) is None:
                 return False
             rest = rest[2:]
         return pid.fullmatch(v[1]) is not None and len(rest) % 2 == 0 and len(rest) <= 120 \
@@ -83,7 +126,7 @@ def preset_ok(v):
     if n >= 2 and v[0] == 'save' and n % 2 == 0:
         ok = {'--id': lambda x: pid.fullmatch(x) is not None, '--from': lambda x: x == '' or pid.fullmatch(x) is not None,
               '--what': lambda x: preset_text(x, 400), '--set': preset_json,
-              '--version': lambda x: globals()['PRESET_VERSION'].fullmatch(x) is not None}  # the version the editor opened
+              '--version': lambda x: _base.PRESET_VERSION.fullmatch(x) is not None}
         o = v[2::2]
         return 1 <= len(v[1]) and preset_text(v[1], 80) and len(set(o)) == len(o) and ('--version' not in o or '--id' in o) and all(k in ok and ok[k](x) for k, x in zip(o, v[3::2]))
     return False
@@ -91,7 +134,7 @@ def preset_ok(v):
 
 def body_ok(x):
     """Whether x is a multiline text body: non-blank printable lines, up to TEST_ISSUE_BODY chars."""
-    return (1 <= len(x.strip()) and len(x) <= globals()['TEST_ISSUE_BODY']
+    return (1 <= len(x.strip()) and len(x) <= TEST_ISSUE_BODY
             and all(line.isprintable() for line in x.split('\n')))
 
 
@@ -99,8 +142,8 @@ def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
     if not (isinstance(body, dict) and isinstance(body.get('action'), str)
-            and set(body) - {'setup', 'undoes'} == globals()['CONTROL_KEYS'] and body.get('setup', True) is True and isinstance(body['repo'], str) and globals()['REPO'].fullmatch(body['repo'])
-            and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and globals()['undoes_ok'](body)):
+            and set(body) - {'setup', 'undoes'} == _base.CONTROL_KEYS and body.get('setup', True) is True and isinstance(body['repo'], str) and _base.REPO.fullmatch(body['repo'])
+            and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and _base.undoes_ok(body)):
         return False
     a, v = body['action'], body['args']
     # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
@@ -137,10 +180,10 @@ def control_ok(body):
     if a == 'suite-machine-check':  # Check the box: what the suite machine has
         return n == 0
     if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
-        return issues(1, 50) or (n == 1 and body['args'] == v and globals()['REDCARD'].fullmatch(v[0]) is not None)
+        return issues(1, 50) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
     # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
     if a in ('order', 'unpin'):
-        return globals()['order_ok'](a, v)  # the base part's
+        return _base.order_ok(a, v)
     if a == 'rules':
         # Self-heals expiry (the days before an unfixed, unseen entry leaves the Self-heals list) goes alone: a whole
         # number from 1 to 3650, as conveyor.sh's control rules takes it.
@@ -158,7 +201,7 @@ def control_ok(body):
     if a == 'judge' and v[:1] == ['rare']:  # the levels at which it may decline a finding as a rare case, whole; none clears them
         return v[1:] == ['none'] or (2 <= n <= 5 and all(x in ('P0', 'P1', 'P2', 'P3') for x in v[1:]))
     if a in ('model', 'reviewer', 'judge', 'tests'):  # tests: the Tests seat of the Tests page's actions
-        return v == ['default'] or (n in (2, 3) and v[0] in globals()['SEAT_CLIS'] and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or v[2] in globals()['EFFORTS']))
+        return v == ['default'] or (n in (2, 3) and v[0] in _base.SEAT_CLIS and _base.MODEL.fullmatch(v[1]) is not None and (n == 2 or v[2] in _base.EFFORTS))
     if a == 'card':  # one issue's own seat: a model (the host checks the pack allows it) and an effort, or clear; or Pick for me
         if n < 2 or not ISSUE.fullmatch(v[0]):
             return False
@@ -176,46 +219,46 @@ def control_ok(body):
     if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)
         return v in (['button'], ['release'], ['idle'], ['default'])
     if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now, by the number the confirm showed [--time <zone>]
-        return issues(1, 1) or (n == 3 and globals()['ISSUE'].fullmatch(v[0]) is not None and v[1] == '--time' and ZONE.fullmatch(v[2]) is not None)
+        return issues(1, 1) or (n == 3 and _base.ISSUE.fullmatch(v[0]) is not None and v[1] == '--time' and ZONE.fullmatch(v[2]) is not None)
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
     if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue, or its card id for a card with no issue (the base part's CARD; the host checks it names a waiting card)
-        return issues(1, 1) or (a == 'now' and n == 1 and globals()['CARD'].fullmatch(v[0]) is not None)
+        return issues(1, 1) or (a == 'now' and n == 1 and _base.CARD.fullmatch(v[0]) is not None)
     if a == 'retry' and n > 1:
-        if v[1:] == ['--fresh'] and globals()['BELTCARD'].fullmatch(v[0]):
-            target = globals()['retry_target'](v[0])
-            return target == v[0] or globals()['ISSUE'].fullmatch(target) is not None
-        return globals()['ISSUE'].fullmatch(v[0]) is not None and (
+        if v[1:] == ['--fresh'] and _base.BELTCARD.fullmatch(v[0]):
+            target = _base.retry_target(v[0])
+            return target == v[0] or _base.ISSUE.fullmatch(target) is not None
+        return _base.ISSUE.fullmatch(v[0]) is not None and (
             v[1:] in (['--fresh'], ['--no-decision']) or
             n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
     if a == 'comment-retry' and n == 2:
-        return globals()['ISSUE'].fullmatch(v[0]) is not None and body_ok(v[1])
+        return _base.ISSUE.fullmatch(v[0]) is not None and body_ok(v[1])
     if a == 'decide' and n == 2:
         # A bare number selects an option and must carry the question's --asked time.
-        return (globals()['BELTCARD'].fullmatch(v[0]) is not None and globals()['said_ok'](v[1], 500)
+        return (_base.BELTCARD.fullmatch(v[0]) is not None and _base.said_ok(v[1], 500)
                 and not re.fullmatch('[0-9]+', v[1]))
     if a in ('shut', 'skip-tests'):
-        return n > 0 and globals()['BELTCARD'].fullmatch(v[0]) is not None and (
+        return n > 0 and _base.BELTCARD.fullmatch(v[0]) is not None and (
             (n == 1 or (n == 2 and v[1] == '--done')) if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
     if a == 'undo-auto':
         return n == 1 and re.fullmatch(r'[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+', v[0]) is not None
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
         return issues(1, 1) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
     if a in ('unblock', 'close-issue', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); the Queue page's Close issue, one issue by its number (a card with no issue has none to close); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
-        return issues(1, 1) if a != 'decide' else n == 4 and globals()['CARD'].fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
+        return issues(1, 1) if a != 'decide' else n == 4 and _base.CARD.fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
     if a == 'build':  # a declined finding, by its line's id
         return n == 1 and DECLINED_ID.fullmatch(v[0]) is not None
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
         if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids (of either list for the last two: the check reads the Docs list too); Moved up to harm's "Queue again": harm --again and one dropped entry's id
-            ids = (globals()['HEALS_ID'], globals()['DOCS_ID']) if v[0] in ('fixed', 'keep') else (globals()['HEALS_ID'],)  # the base part's
-            return (n == 3 and globals()['HEALS_ID'].fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])  # the base part's
-        if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or globals()['LABEL'].fullmatch(v[1]) is not None)):  # the base part's
-            return n in (2, 3) and v[0] in HEALS_STEPS and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in globals()['EFFORTS']))  # the Rules tab's Self-heals rows: one step's model [effort], or default
+            ids = (_base.HEALS_ID, _base.DOCS_ID) if v[0] in ('fixed', 'keep') else (_base.HEALS_ID,)
+            return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
+        if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
+            return n in (2, 3) and v[0] in HEALS_STEPS and _base.MODEL.fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in _base.EFFORTS))
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
-        entry = globals()['DOCS_ID'] if v[0] == 'docs' else globals()['HEALS_ID']  # the base part's
+        entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID
         if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
             return 1 <= len(rest) - 1 <= 400 and all(entry.fullmatch(x) for x in rest[1:])
         if rest[:1] in (['--held'], ['--queue']):
@@ -225,13 +268,12 @@ def control_ok(body):
                 return False
             rest = rest[2:]
         if rest[:1] == ['--title']:
-            if len(rest) < 2 or not globals()['said_ok'](rest[1]) or len(rest[1]) > 200:  # the base part's
+            if len(rest) < 2 or not _base.said_ok(rest[1]) or len(rest[1]) > 200:
                 return False
             rest = rest[2:]
         return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
     if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
-        g = globals()  # the base part's names
-        return 1 <= n <= 2 and (g['ISSUE'].fullmatch(v[0]) or g['REDCARD'].fullmatch(v[0])) is not None and (n == 1 or g['said_ok'](v[1]))
+        return 1 <= n <= 2 and (_base.ISSUE.fullmatch(v[0]) or _base.REDCARD.fullmatch(v[0])) is not None and (n == 1 or _base.said_ok(v[1]))
     if a == 'unlabel':  # the issue and the labels that hold it back
         return 2 <= n <= 6 and ISSUE.fullmatch(v[0]) is not None and all(LABEL.fullmatch(x) for x in v[1:])
     if a == 'depends':  # the issue, add or remove, then 1 to DEPENDS_MAX issues of its Depends on: line (the host checks each)
@@ -250,10 +292,10 @@ def control_ok(body):
             v, n = v[:-2], n - 2
         if n >= 2 and v[-1] in ('--serial', '--parallel') and v[0] not in ('stop', 'anyway', 'skip'):
             v, n = v[:-1], n - 1
-        version = globals()['VERSION']  # the base part's, as REDCARD is below
+        version = _base.VERSION
         # Stop of a run that waits on its notes card names that run's start (`stop <since>`), so a late one ends no suite.
         # (ASKED_AT is the base part's too.)
-        if n == 2 and v[0] == 'stop' and globals()['ASKED_AT'].fullmatch(v[1]) is not None:
+        if n == 2 and v[0] == 'stop' and _base.ASKED_AT.fullmatch(v[1]) is not None:
             return True
         return (n == 1 and version.fullmatch(v[0]) is not None) or (n == 2 and v[0] in ('prep', 'anyway', 'skip', 'stop') and version.fullmatch(v[1]) is not None)
     if a == 'test-settings':  # the Tests page: a test limit of the pack, or one file's mark
@@ -267,7 +309,7 @@ def control_ok(body):
     if a == 'pick-models':  # the Rules tab's Pick settings: one seat's models, each <model>[=<min>-<max>], or clear
         return n >= 2 and v[0] in ('builder', 'reviewer', 'judge') and (v[1:] == ['clear'] or ('clear' not in v[1:] and all(pick_model_ok(x) for x in v[1:])))
     if a == 'split-limits':  # the Rules tab's limits of Split large issues: each <limit>=<n | default>
-        return 1 <= n <= 4 and all(globals()['SPLIT_LIMIT'].fullmatch(x) for x in v)  # the base part's
+        return 1 <= n <= 4 and all(_base.SPLIT_LIMIT.fullmatch(x) for x in v)
     if a == 'prices':  # the Rules tab's Model prices: one model's price, added model, display name or alias; an Undo's ends `from <the entry it expects: null or a JSON object>`
         v, n = ((v[:-2], n - 2) if v[-1] == 'null' or preset_json(v[-1]) else ([], 0)) if n >= 4 and v[-2] == 'from' else (v, n)
         return n >= 2 and MODEL.fullmatch(v[1]) is not None and (
@@ -343,16 +385,16 @@ def control_ok(body):
         return n in (1, 2) and MODEL.fullmatch(v[0]) is not None and (n == 1 or v[1] in EFFORTS)
     if a == 'test-issue':  # File an issue about a test file, or one about each of a list: the file, the title, then the body the owner read and edited
         return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
-            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and body_ok(b)
+            TEST_FILE.fullmatch(f) is not None and _base.said_ok(t) and len(t) <= TEST_ISSUE_TITLE and body_ok(b)
             for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
-        # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
-        return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
+        return n == 1 and _base.REDCARD.fullmatch(v[0]) is not None
     if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-', 'ssot-')):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and SSOT audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
-        return globals()[a.replace('-', '_') + '_ok'](v) if a in ('part', 'spine', 'tests-reset') else globals()['suite_plan_ok' if a.startswith('suite-plan') else 'pattern_scan_ok'](a, v)
-    return a in globals()['CARD_ACTS'] and n == 1 and globals()['BELTCARD'].fullmatch(v[0]) is not None  # a card's button on the belt, by its card id (the base part's)
+        ok_map = {'part': _base.part_ok, 'spine': _spine.spine_ok, 'tests-reset': _testsreset.tests_reset_ok}
+        return ok_map[a](v) if a in ok_map else (_base.suite_plan_ok if a.startswith('suite-plan') else _patterns.pattern_scan_ok)(a, v)
+    return a in _base.CARD_ACTS and n == 1 and _base.BELTCARD.fullmatch(v[0]) is not None
 
 
 def test_files(action, args):
@@ -369,7 +411,7 @@ def test_files(action, args):
     return each if len(each) > 1 else None
 
 
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(globals()['HERE']))  # the checkout or Board install this server runs from
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(_base.HERE))
 
 
 def tests_title_max(root):
@@ -402,8 +444,7 @@ MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY
 # it); never one that starts with - or /.
 TEST_FILE = re.compile(r'[A-Za-z0-9._@+][A-Za-z0-9._@+/-]{0,299}')
 # A debugger of a debug run, as `conveyor.sh testaction debug` takes it (and checks again): a CLI that writes, a model, an effort.
-# (MODEL and EFFORTS come from the base part, run in this namespace: globals() names them where a linter reads this file alone.)
-DEBUGGER = re.compile('(' + '|'.join(sorted(globals()['SEAT_CLIS'])) + '):(' + globals()['MODEL'].pattern + '):(' + '|'.join(sorted(globals()['EFFORTS'])) + ')')
+DEBUGGER = re.compile('(' + '|'.join(sorted(_base.SEAT_CLIS)) + '):(' + _base.MODEL.pattern + '):(' + '|'.join(sorted(_base.EFFORTS)) + ')')
 # A browser's time zone, as its IANA name (America/New_York, Etc/GMT+5), as `conveyor.sh testaction explain --time` takes it.
 ZONE = re.compile(r'(?=.{1,64}$)[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*')
 # A price as typed, one word: `conveyor.sh prices set` checks it is $ per million tokens and says why it is not, so the
@@ -444,12 +485,12 @@ def machine_ok(body):
 
 def machine_script(action, main, target, usd=None):
     """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()), steered as this checkout's (board_main(): ValueError when not found) on one machine (no target); daylimit with its usd after it."""
-    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    q = shlex.quote
     return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}{f" {q(str(usd))}" if action == "daylimit" else ""}'
 
 
-_BOARD_MAIN_CACHE = globals()['HOSTCACHE'].StatCache(limit=16)
-_HOST_CACHE = globals()['HOSTCACHE'].StatCache(limit=64)
+_BOARD_MAIN_CACHE = _base.HOSTCACHE.StatCache(limit=16)
+_HOST_CACHE = _base.HOSTCACHE.StatCache(limit=64)
 
 
 def board_main():
@@ -457,8 +498,8 @@ def board_main():
     main = os.environ.get('CONVEYOR_MAIN')
     if main:
         return main
-    here = globals()['HERE']
-    hc = globals()['HOSTCACHE']
+    here = _base.HERE
+    hc = _base.HOSTCACHE
 
     def load():
         try:
@@ -491,13 +532,13 @@ def host_file():
 NOTE_LINE = re.compile(r'- (?P<at>\S+) · card (?P<card>\S+) · (?P<text>.*)')  # a plugin-bugs.md note (foreman/stop.sh)
 # A note that names the issue it was filed as (foreman/stop.sh's and foreman.sh's test): it is not filed again.
 # The note's guessed cause (foreman/stop.sh's "cause not checked: <text>" part): it ends at the card, evidence or filed part, each in its own shape, a card id or "-", a path or "-" (so a cause that says ", card lookups" goes on).
-NOTE_CAUSE = globals()['re'].compile(r'(?:, |^)cause not checked: (?P<cause>.*?)(?=, card (?:(?:c[0-9]{8}T[0-9]{6}-|<card>)\S*|-)(?:, |$)|, evidence (?:\S*/\S*|-)(?:, |$)|, filed as #|$)', globals()['re'].I)  # re is the base part's, as CARD is
-NOTE_FILED = globals()['re'].compile(r'[\s,;]filed as #[1-9][0-9]*\s*\.? · evidence: ', globals()['re'].I)  # re is the base part's, as above
-NOTE_PRICE = globals()['re'].compile(r' · No built-in price for (?P<model>[^ :]+): ')  # the Foreman's note for a model with no price (noprice(), lib/control.sh)
+NOTE_CAUSE = re.compile(r'(?:, |^)cause not checked: (?P<cause>.*?)(?=, card (?:(?:c[0-9]{8}T[0-9]{6}-|<card>)\S*|-)(?:, |$)|, evidence (?:\S*/\S*|-)(?:, |$)|, filed as #|$)', re.IGNORECASE)
+NOTE_FILED = re.compile(r'[\s,;]filed as #[1-9][0-9]*\s*\.? · evidence: ', re.IGNORECASE)
+NOTE_PRICE = re.compile(r' · No built-in price for (?P<model>[^ :]+): ')  # the Foreman's note for a model with no price (noprice(), lib/control.sh)
 # Any card id a note's text or evidence names (its card field's, or another card's, or a card's evidence file name): it
 # ends at its last '-<issue or lane>' part, so a file's extension (c...-alpha-7.err) and the stop that ends a sentence
 # (see c...-alpha-7.) stay out of it.
-NOTE_CARDS = globals()['re'].compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*?-[A-Za-z0-9]+(?=\.[A-Za-z]+\b|[._-]*(?:[^A-Za-z0-9._-]|$))')  # re as above
+NOTE_CARDS = re.compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*?-[A-Za-z0-9]+(?=\.[A-Za-z]+\b|[._-]*(?:[^A-Za-z0-9._-]|$))')
 
 
 def note_issue(line):
@@ -527,7 +568,7 @@ def note_issue(line):
         text = (text[:cause.start()] + text[cause.end():]).lstrip(', ')
         if not claim:  # the hook put the whole claim in the cause (a [likely] tag): the title is from it, not 'card <card>'
             claim = cause.group('cause')
-    title = ((rep := globals()['re'].match(r'Repeated block: .+? \([0-9]+ cards in [0-9]+ days\)(?=: )', claim)) and rep.group(0)) or globals()['re'].split(r'[,;:.](?=\s|$)', claim.split(' · ')[0], maxsplit=1)[0].strip() or 'Plugin problem'  # a repeated-block note's (repeatnote(), lib/repeats.sh): its signature and count, as the signature holds colons
+    title = ((rep := re.match(r'Repeated block: .+? \([0-9]+ cards in [0-9]+ days\)(?=: )', claim)) and rep.group(0)) or re.split(r'[,;:.](?=\s|$)', claim.split(' · ')[0], maxsplit=1)[0].strip() or 'Plugin problem'
     if evidence not in ('', '-') and evidence not in text:  # after the title: the Evidence line is no part of it
         text += '\nEvidence: ' + evidence
     if cause and cause.group('cause').strip():
@@ -612,8 +653,8 @@ def conveyor_host():
 def read_host_file(main):
     """hostfile.sh's answer for the checkout main: {host, main, engine, target, records}. ValueError with its reason
     when the host file does not say them. Successful answers are cached by host file stat signatures."""
-    here = globals()['HERE']
-    hc = globals()['HOSTCACHE']
+    here = _base.HERE
+    hc = _base.HOSTCACHE
 
     def load():
         try:
@@ -636,7 +677,7 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
     It has no issue to edit: its line goes on the body that stands in for its issue (conveyor.sh cardyes), which its
     next card reads. Approved, it is retried by its card id (CONVEYOR_RETRYYES: not once it is shut) and resumes from
     its kept patch; declined, it is shut by its card id, so nothing of it lands."""
-    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    q = shlex.quote
     n = q(card)
     gate = (f'{conv} health | jq -e --arg c {n} \'any(.waiting[]; .card == $c)\' >/dev/null'
             f' || {{ echo "conveyor: card {card} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
@@ -648,14 +689,14 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
 
 
 def direct_script(action, args, conv, record):
-    q = globals()['shlex'].quote
+    q = shlex.quote
     if action in ('standing', 'reserved'):
         return f'{conv} auto {action} {q(args[0])} {q(args[1])}'
     if action == 'comment-retry':
         issue = q(args[0])
         return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {conv} retry {issue}'
     if action == 'retry' and args[1:] == ['--fresh']:
-        args = [globals()['retry_target'](args[0]), '--fresh']
+        args = [_base.retry_target(args[0]), '--fresh']
     return f'{conv} {action} ' + ' '.join(q(x) for x in args)
 
 
@@ -685,7 +726,7 @@ def control_script(action, args, main, today, record=None, user=None):
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
-        return f'''{globals()['portable_path'](main)}MAIN={q(record or main)}
+        return f'''{_base.portable_path(main)}MAIN={q(record or main)}
 HERE={q(main + '/conveyor')}
 . "$HERE/lib/standing.sh" || exit 1
 state=$({conv} state-dir) && [ -n "$state" ] || exit 1
@@ -710,7 +751,7 @@ done'''
         # closed issue leaves the snapshot's list of open held follow-ups. Any other failure of shut (exit 1 when the
         # records could not be locked, read or written) fails the Close, so the Board shows it. shut is told the issue
         # was closed (--closed): without it, shut takes the card as the owner's, and no turn gives it back once the issue is opened again.
-        if globals()['REDCARD'].fullmatch(args[0]):  # A main-red fix card has no issue to close: it is shut alone, by its card id.
+        if _base.REDCARD.fullmatch(args[0]):  # A main-red fix card has no issue to close: it is shut alone, by its card id.
             return '%s shut %s' % (conv, q(args[0]))
         said, n = q("Closed from the Board's Needs you list."), q(args[0])
         return f'cd {q(record or main)} || exit 1; {conv} gh-write issue close {n} --comment {said} >/dev/null && {{ {conv} shut {n} --closed || [ $? = 4 ]; }}'
@@ -718,14 +759,15 @@ done'''
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
-        return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
+        return (f'o=$({conv} suite-machine check --json{"" if user and _auth.is_admin(user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file', 'ssot-audit', 'ssot-audit-stop', 'ssot-dismiss', 'ssot-restore', 'ssot-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and SSOT audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
-        return globals()[action.replace('-', '_') + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part', 'spine', 'tests-reset') else globals()['suite_plan_script' if action.startswith('suite-plan') else 'pattern_scan_script'](action, args, conv, record or main, main)
-    if action == 'build':
-        return '%s declined build %s' % (conv, q(args[0]))
-    if action == 'dismiss':
-        return '%s declined dismiss --by %s %s' % (conv, q('Board user %s' % user), ' '.join(q(x) for x in args))
+    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file', 'ssot-audit', 'ssot-audit-stop', 'ssot-dismiss', 'ssot-restore', 'ssot-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and SSOT audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
+        return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
+    if action in ('build', 'dismiss', 'push-now'):
+        return (f'{conv} declined build {q(args[0])}' if action == 'build'
+                else f'{conv} declined dismiss --by {q(f"Board user {user}")} {" ".join(q(x) for x in args)}' if action == 'dismiss'
+                else f'{conv} push-now')
     if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
         sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
         return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action.startswith('heals-') else args[1:]))
@@ -736,9 +778,6 @@ done'''
     if action == 'merge-pr':
         # GitHub's refusal fails the command (the Board shows why), as does another pull request open now than the one shown.
         return f'{conv} pr merge ' + ' '.join(q(x) for x in args)
-    if action == 'push-now':
-        # The push goes on on the host after the answer (conveyor.sh push-now starts it and returns).
-        return '%s push-now' % conv
     if action == 'replay':
         # The estimate answers at once and calls no model. A run calls the judge once a review, which takes minutes:
         # its arguments are checked by an estimate first (a refusal is the answer), then it goes on on the host after
@@ -814,9 +853,9 @@ done'''
     if action in ('approve', 'decline'):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
-        path = globals()['portable_path'](main)  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
+        path = _base.portable_path(main)  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
         main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
-        if globals()['REDCARD'].fullmatch(args[0]):
+        if _base.REDCARD.fullmatch(args[0]):
             return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)
         # w: the id of the issue's card waiting for the yes, or before (an issue waiting for it before its build).
         gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'first(.waiting[] | select(.issue == $n) | .card | strings)'
@@ -840,7 +879,7 @@ done'''
                     q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
     # record: a Rules Undo's read first (undoRun, panels/rules.js): `control` with no action prints the record and changes nothing.
     # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
-    return f'{conv} control' if action == 'record' else globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
+    return f'{conv} control' if action == 'record' else _base.card_act_script(conv, action, args[0]) if action in _base.CARD_ACTS else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
 
 
 def answer_ok(body):
@@ -856,7 +895,7 @@ def undo_auto(rows, repo):
     inverse = None
     for line in rows.strip().split('\n'):
         try:
-            row = globals()['json'].loads(line)
+            row = json.loads(line)
         except ValueError:
             return None
         if not isinstance(row, dict) or row.get('void') or row.get('repo', repo) != repo or row.get('source') not in ('standing', 'ask'):
@@ -866,7 +905,7 @@ def undo_auto(rows, repo):
             return None
         verb, _, issue = answer.partition(' ')
         issue = issue.removeprefix('#')
-        if verb not in ('hold', 'release') or not globals()['ISSUE'].fullmatch(issue):
+        if verb not in ('hold', 'release') or not _base.ISSUE.fullmatch(issue):
             return None
         command = ('hold' if verb == 'release' else 'release', [issue])
         if inverse and inverse != command:
@@ -878,7 +917,7 @@ def undo_auto(rows, repo):
 def log_ruling(question, answer, user):
     """One row in ruling-log.sh's shape, so ruling-id.sh and the cite gate read it like any other, and the Board user
     who answered."""
-    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(0))).replace(microsecond=0)  # Python 3.9+; ruff 0.17 enables UP017 by default
     et = now.astimezone(ET)
     row = {'id': 'r-%s-1-%s' % (et.strftime('%Y%m%d-%H%M%S'), secrets.token_hex(3)),
            'utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'et': et.strftime('%Y-%m-%d %H:%M:%S %Z'),
@@ -920,12 +959,12 @@ def _pipe_text(chunk):
 def run_script(args, timeout, env=None, stdin=None):
     """subprocess.run for this server's scripts, in a process group of their own: a timeout kills the whole group, so
     no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none."""
-    with (sp := globals()['subprocess']).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding='utf-8', errors='replace', start_new_session=True, env=env) as p:
+    with (sp := subprocess).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding='utf-8', errors='replace', start_new_session=True, env=env) as p:
         try:
             out, err = p.communicate(stdin, timeout=timeout)
         except sp.TimeoutExpired as e:
             try:
-                os.killpg(p.pid, globals()['signal'].SIGKILL)
+                os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             if p.stdin:
@@ -940,8 +979,15 @@ def run_script(args, timeout, env=None, stdin=None):
                 # A grandchild in its own process group (like GNU timeout) can still hold stdout/stderr open: keep what
                 # was drained so far without blocking until that grandchild's own limit ends.
                 e.output, e.stderr = _pipe_text(d.output), _pipe_text(d.stderr)
-            globals()['ssh_mux_clear'](args, probe=True, env=env)
+            _ssh.ssh_mux_clear(args, probe=True, env=env)
             raise
     if p.returncode == 255:
-        globals()['ssh_mux_clear'](args, probe=False, env=env)
+        _ssh.ssh_mux_clear(args, probe=False, env=env)
     return sp.CompletedProcess(args, p.returncode, out, err)
+
+
+# Imported at end so circular callers (_pages, _auth, _patterns) see all _control definitions initialized.
+import dashboard_server_auth as _auth
+import dashboard_server_patterns as _patterns
+import dashboard_server_spine as _spine
+import dashboard_server_testsreset as _testsreset

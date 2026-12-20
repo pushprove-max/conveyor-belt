@@ -954,7 +954,7 @@ call goes to `guard.sh`. A refusal is exit 2 with the hook's message, which Code
 | No web search beyond what the hooks see | (Claude's WebSearch goes through the hooks) | Codex's web search is off: Codex runs it on its side and gives it no hook |
 
 The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite), `view_image` (as Read) and Serena's search
-tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `lib/serena.sh`); any other tool is refused. An
+tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `data/serena-tools.json`); any other tool is refused. An
 `update_plan` or `view_image` call runs without `opencode/guard.sh` only under the plain-matcher and plain-glob
 conditions above. Guards that cannot run (no settings file, the runner failing) refuse every call. No guard of a
 Claude session goes unenforced in a Codex one, so the card's report names none. The seat refuses to start, and the
@@ -1018,8 +1018,8 @@ date.
 | `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
 | `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
 | `claude --help` | `lib/control.sh`: `claudedyn()` | 2.1.334 | 2026-12-02 |
-| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` | 2.1.334 | 2026-12-02 |
-| `claude update` | `lib/requires.sh`: `req_install()` | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
+| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()` | 2.1.334 | 2026-12-02 |
+| `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
 | `claude plugin install <plugin>` | `lib/setup.sh`: `setup()` | none | not run, as it changes the installed plugins; `claude plugin --help` of 2.1.334 lists `install` |
 | `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
@@ -2558,6 +2558,22 @@ installs (whose own package names are still checked). Any other line is read who
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
+
+The `CONVEYOR_GUARD_BIN` environment variable chooses whether `guard-dispatch.sh`, `guardrun.sh`, and `opencode/guard.sh`
+run the shell wrapper or the prototype `conveyor-guard` binary. When it is `sh`, empty, or unset, the wrappers run in
+shell as described above. When it is `rust`, each wrapper checks the binary before any hook starts and hands off to it
+with `exec` (mode `dispatch` with `--conveyor-dir`, mode `run`, or mode `eval`). Any other value refuses the call with
+exit 2.
+
+On `rust`, the wrapper reads `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/bin/conveyor-guard`. It resolves symlinks and
+refuses any path inside the `versions` directory under that Conveyor data folder or under
+`$HOME/.local/share/conveyor/versions`. It also refuses the call with exit 2 if both `XDG_DATA_HOME` and `HOME` are
+unset, if the file is missing or not executable, or if `exec` fails. There is no fallback to the shell wrapper before
+or after `exec`. To install the prototype binary, run
+`cargo build --release --manifest-path conveyor/guard-rs/Cargo.toml --locked` and copy
+`conveyor/guard-rs/target/release/conveyor-guard` to that path. To compare this prototype against Bash with and without
+`sh-accel`, run `python3 conveyor/guard-rs/bench.py --breakdown`; recorded results and platform notes are in
+`conveyor/guard-rs/BENCHMARK.md`.
 
 `card-settings.json` sets `BASH_MAX_TIMEOUT_MS` in its `env` next to `CLAUDE_CODE_PROMPT_CACHE_TTL`. This is the
 longest time a Claude card session's Bash tool waits for a command in the foreground. With the `5m` cache time, a

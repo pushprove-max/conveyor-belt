@@ -8,7 +8,9 @@ SRC=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CONVEYOR_HOOK_FIRE_LOG=/dev/null XDG_DATA_HOME=$T/data TMPDIR=$T/tmp
 # The prefix approval is the owner's: a card session gets none, so the cases are run as the owner's session.
-unset CONVEYOR_CARD
+# CONVEYOR_GUARD_BIN selects the Rust guard binary; unset it so guard-dispatch.sh runs the shell path (this fixture
+# sets XDG_DATA_HOME=$T/data with no binary there).
+unset CONVEYOR_CARD CONVEYOR_GUARD_BIN
 mkdir -p "$T/tmp" "$T/conveyor/guards" "$T/.claude/scripts"
 # The hook as installed, beside a picker log that approves the packages "requests" and "@types/node" (approval.sh is
 # the hook's only reader of the owner's picker answers).

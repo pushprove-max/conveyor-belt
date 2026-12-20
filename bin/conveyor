@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Thin standalone launcher installed to ~/.local/bin/conveyor by install.sh.
+# Reads the per-user default-version pointer (versions/<40-hex>/), sources portable.sh and the shared plain-JSON pin
+# reader (conveyor/lib/pluginpin.sh) from that installed version, and execs the project's pinned or taken commit (never
+# falling back to default-version on a missing, unreadable, malformed, or uninstalled explicit pin), or the default
+# version outside a configured project or for checkout-independent commands (version, login).
+# Must parse in macOS's bash 3.2; conveyor.sh jumps to bash 5.1+ after exec.
+set -uo pipefail
+
+data_dir=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
+versions=$data_dir/versions
+default_file=$data_dir/default-version
+
+if [ ! -f "$default_file" ] || [ ! -r "$default_file" ]; then
+  echo "conveyor: cannot read default version pointer $default_file; run install.sh to install Conveyor" >&2
+  exit 1
+fi
+dv_line='' dv_extra=''
+if { ! IFS= read -r dv_line && [ -z "$dv_line" ]; } || IFS= read -r dv_extra || [ -n "$dv_extra" ]; then
+  echo "conveyor: invalid default version pointer $default_file (expected one line: versions/<40-hex>/); run install.sh" >&2
+  exit 1
+fi < "$default_file"
+if [[ ! $dv_line =~ ^versions/([0-9a-f]{40})/$ ]]; then
+  echo "conveyor: invalid default version pointer $default_file ($dv_line); expected versions/<40-hex>/; run install.sh" >&2
+  exit 1
+fi
+def_commit=${BASH_REMATCH[1]}
+def_dir=$versions/$def_commit
+if [ ! -f "$def_dir/conveyor/conveyor.sh" ]; then
+  echo "conveyor: default version $def_commit is not installed in $def_dir; run install.sh --ref $def_commit" >&2
+  exit 1
+fi
+
+if [ -f "$def_dir/conveyor/lib/portable.sh" ]; then
+  # shellcheck source=../conveyor/lib/portable.sh
+  . "$def_dir/conveyor/lib/portable.sh" || exit 1
+  p_path
+fi
+if [ ! -f "$def_dir/conveyor/lib/pluginpin.sh" ]; then
+  echo "conveyor: default version $def_commit lacks conveyor/lib/pluginpin.sh; run install.sh to install a newer version" >&2
+  exit 1
+fi
+# shellcheck source=../conveyor/lib/pluginpin.sh
+. "$def_dir/conveyor/lib/pluginpin.sh" || exit 1
+command -v jq >/dev/null 2>&1 || { echo "conveyor: jq is required; run install.sh or install jq" >&2; exit 1; }
+
+case ${1:-} in
+  version | login)
+    exec "$BASH" "$def_dir/conveyor/conveyor.sh" "$@" ;;
+esac
+
+top='' main='' pack=''
+if [ -n "${CONVEYOR_MAIN:-}" ]; then
+  main=$CONVEYOR_MAIN
+  top=$CONVEYOR_MAIN
+  pack=$CONVEYOR_MAIN/.conveyor/project.json
+else
+  top=$(git rev-parse --show-toplevel 2>/dev/null || :)
+  if [ -n "$top" ]; then
+    common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || :)
+    [ -z "$common" ] || main=$(cd "$common/.." 2>/dev/null && pwd -P || :)
+    pack=$top/.conveyor/project.json
+    if [ -n "${CONVEYOR_LANE:-}" ] || [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null || :)" = never ]; then
+      [ -z "$main" ] || pack=$main/.conveyor/project.json
+    fi
+  fi
+fi
+
+target_commit=$def_commit
+if [ -n "$pack" ] && { [ -e "$pack" ] || [ -L "$pack" ]; }; then
+  pin_mode='' pin_commit='' pin_err=''
+  pluginpin "$pack" pin_mode pin_commit '' pin_err || { echo "conveyor: $pin_err" >&2; exit 1; }
+  case $pin_mode in
+    commit)
+      target_commit=$pin_commit
+      if [ ! -f "$versions/$target_commit/conveyor/conveyor.sh" ]; then
+        echo "conveyor: this project pins Conveyor commit $target_commit, which is not installed in $versions/$target_commit; run install.sh --ref $target_commit" >&2
+        exit 1
+      fi ;;
+    follow)
+      if [ -n "$main" ] && { [ -e "$main/.git/conveyor-engine.json" ] || [ -L "$main/.git/conveyor-engine.json" ]; }; then
+        eng_commit=$(enginecommit "$main/.git/conveyor-engine.json") || eng_commit=''
+        if [ -n "$eng_commit" ]; then
+          target_commit=$eng_commit
+          if [ ! -f "$versions/$target_commit/conveyor/conveyor.sh" ]; then
+            echo "conveyor: this project runs Conveyor commit $target_commit, which is not installed in $versions/$target_commit; run install.sh --ref $target_commit or conveyor.sh take" >&2
+            exit 1
+          fi
+        fi
+      fi ;;
+    none) ;;
+  esac
+fi
+
+exec "$BASH" "$versions/$target_commit/conveyor/conveyor.sh" "$@"

@@ -3,7 +3,8 @@
 # Conveyor: one issue = one card. Pick, build in a fresh worktree, review, land, record.
 # The state is in the state folder (`conveyor.sh state-dir`), its files and its database as state.py's header says;
 # `conveyor.sh snapshot` reads it out for the Board.
-# Usage: the command table below; `conveyor.sh` with no command, or with one the table does not hold, prints it.
+# Usage: the command table below (`version` and `login` run before initialization); `conveyor.sh`
+# with no command, or with one no entry holds, prints it.
 # The rules are in README.md beside this script: the review rule, a landing conflict, an issue already fixed, the
 # changed tests, a visible change, the push, land-branch, a blocked card's kept work, the marks, the live record, the
 # stream, the control record and what is measured. The large jq programs are in jq/.
@@ -52,7 +53,21 @@ git() {
   fi
   command git "$@" 8>&-
 }
-# The engine, one file a concern under lib/. Every command runs these two first: the main checkout, the installs, the
+# Checkout-independent commands run before paths.sh (no git checkout or host.json lookup), the handoff check, and
+# records.sh (no state folder created and no cd to MAIN).
+case ${1:-} in
+  version)
+    [ $# = 1 ] || { echo "usage: conveyor.sh version" >&2; exit 2; }
+    # shellcheck source=commands/version.sh
+    . "$HERE/commands/version.sh"
+    exit ;;
+  login)
+    # shellcheck source=commands/login.sh
+    . "$HERE/commands/login.sh"
+    exit ;;
+esac
+# The engine, one file a concern under lib/. Every command except the checkout-independent ones above runs these two
+# first: the main checkout, the installs, the
 # host file, the state and cards folders, the accounts (paths.sh); the state folder made, the move into the main
 # checkout, the record lines (records.sh). The command's script (commands/, below) then sources the other engine files
 # it uses, each in this order, into this one shell: slots, busy, prompts, control, views, snapshot, issues, pick, session,
@@ -62,7 +77,7 @@ git() {
 # A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
 # issue back to the queue, its older record check set records aside) runs on the project's install instead, before it
 # reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
-# this order: packruns()'s (lib/packread.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
+# this order: pluginpin()'s (lib/pluginpin.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
 # check), or, for a pack with no plugin key, the checkout's HEAD, whose code is the checkout's conveyor/conveyor.sh,
 # as engine_at() (foreman/lib.sh) picks (none when the checkout holds no engine, as a host project's), then the commit of the running loop (SAYS), while its pid lives (a loop that ended leaves its record), whose
 # code is its checkout's conveyor.sh when the record names one (a loop run from a checkout has no install). Older:
@@ -75,14 +90,16 @@ git() {
 # macOS regex library refuses one.
 if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] && [ -n "${1:-}" ] \
   && ! [[ $1 =~ ^(install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
-  . "$HERE/lib/packread.sh" || exit 1
-  ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0
-  if jq -e '.plugin == null' "$PACK" > /dev/null 2>&1; then
-    [ ! -f "$MAIN/conveyor/conveyor.sh" ] || ol+=("$(git -C "$MAIN" rev-parse HEAD 2>/dev/null)" "$MAIN/conveyor/conveyor.sh")
-  else
-    ol_c=$(packruns)
-    ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh")
-  fi
+  . "$HERE/lib/pluginpin.sh" || exit 1
+  ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0 ol_m='' ol_err=''
+  pluginpin "$MAIN/.conveyor/project.json" ol_m ol_c '' ol_err || { echo "conveyor: $ol_err" >&2; exit 1; }
+  case $ol_m in
+    none) [ ! -f "$MAIN/conveyor/conveyor.sh" ] || ol+=("$(git -C "$MAIN" rev-parse HEAD 2>/dev/null)" "$MAIN/conveyor/conveyor.sh") ;;
+    commit) ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh") ;;
+    follow)
+      ol_c=$(enginecommit "$ENGINE") || ol_c=''
+      ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh") ;;
+  esac
   if IFS=$'\t' read -r ol_p ol_t ol_c < <(jq -r '[.pid, .started, .commit // ""] | @tsv' "$SAYS" 2>/dev/null) \
     && [[ $ol_p =~ ^[1-9][0-9]*$ ]] && p_alive "$ol_p" "$ol_t"; then
     ol_h=$(jq -r '.checkout | strings' "$SAYS" 2>/dev/null) || ol_h=''
@@ -100,7 +117,7 @@ if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z
     [ -f "$ol_e" ] || { echo "conveyor: this is Conveyor commit ${OWN:0:7}, older than ${ol_c:0:7}, which this project runs; nothing changed" >&2; exit 1; }
     CONVEYOR_MAIN=$MAIN CONVEYOR_RERAN=1 exec bash "$ol_e" "$@"
   done
-  unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i
+  unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i ol_m ol_err
 fi
 unset CONVEYOR_RERAN
 # ASKRESUME and ASKSEAT are askowner()'s alone (lib/decision.sh), for the one session its answer resumes: one this
@@ -111,6 +128,7 @@ unset ASKRESUME ASKSEAT
 # The command table, one line a command: `cmd <command> <its script under commands/> <its part of the usage message>`
 # (- for a command the message leaves out). The line of the command given runs its script, in this shell, with this
 # script's arguments; with no command, or one no line names, the usage message is built from the lines, in order.
+# `version` and `login` are dispatched before initialization above; both keep a `cmd` line for usage and closure.sh.
 CMD_RUN=; CMD_USAGE=
 cmd() { [ "$3" = - ] || CMD_USAGE+=${CMD_USAGE:+ | }$3; [ "$1" != "${CMD_ARG-}" ] || CMD_RUN=$2; }
 CMD_ARG=${1:-}
@@ -140,7 +158,7 @@ cmd pushable pushable.sh 'pushable'
 cmd install install.sh 'install <commit>'
 cmd take take.sh 'take [wait|stale]'
 cmd install-service install-service.sh 'install-service'
-cmd board board.sh 'board [--password-file <file>]'
+cmd board board.sh 'board [--password-file <file>] [--open]'
 cmd machine machine.sh 'machine [pause | resume | daylimit <1-100000 | off>]'
 cmd machine-restart machine.sh 'machine-restart [--now | --cancel]'
 cmd why why.sh 'why <pid | name> [--json]'
@@ -197,6 +215,8 @@ cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --co
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
 cmd plan plan.sh 'plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | -> | plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | -> | plan mockup <id> [--rev <planRev>] <message file | -> | plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->] | plan update-issue <id> --rev <planRev> | plan read-draft <id> | plan edit <id> --rev <planRev> - | plan rename <id> --rev <planRev> - [--description <text>] | plan copy <id> --rev <planRev> - | plan resume <id> [--rev <planRev>] | plan stop <id> [--rev <planRev>] [<run> | --round <n>] | plan pick <id> <decision> <option | none> [--rev <planRev>] | plan list [--all] | plan shots add <id> <name> <file> | plan shots list <id> | plan shots remove <id> <shotId> | plan archive|unarchive|purge <id> --rev <planRev> | plan delete <id> --rev <planRev> | plan restore <id> --rev <planRev> | plan artifact <id> decision|mockup <name> <file | -> | plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>] | plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]] | plan gate <id> | plan preflight <id> [--rev <planRev>] | plan file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed]'
+cmd version version.sh 'version'
+cmd login login.sh 'login'
 cmd tuning tuning.sh 'tuning --json'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }

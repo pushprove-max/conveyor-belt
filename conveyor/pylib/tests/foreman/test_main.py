@@ -637,6 +637,10 @@ class SubagentModel(unittest.TestCase):
         os.environ.pop("CONVEYOR_OPENCODE_PLUGINS", None)
         os.environ.update(HOME=self.tmp.name, XDG_DATA_HOME=self.tmp.name, XDG_CONFIG_HOME=self.tmp.name,
                           CONVEYOR_AGY_HOOKS=self.tmp.name + "/hooks.json")
+        # Ensure _local() stays exercised on hosts without claude on PATH.
+        which = mock.patch("shutil.which", side_effect=lambda name: f"/bin/{name}" if name == "claude" else None)
+        which.start()
+        self.addCleanup(which.stop)
 
     def test_codex_hooks(self):
         """Setup missed interactive OpenCode. Installing both twice must preserve other handlers."""

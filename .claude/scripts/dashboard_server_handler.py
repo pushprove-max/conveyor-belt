@@ -1,32 +1,114 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the page server's
-# request handler, Handler: its class settings and the second half of its methods (the first half is Pages,
-# dashboard_server_pages.py): POST /control and /machine, the routes of GET and POST, the users, the reads the page
-# asks for and the live feed.
-import concurrent.futures  # the files of a Tests page list action run at the same time (control())
+# Part of dashboard_server.py: the page server's request handler, Handler (inherits Pages, Terms, Plans):
+# POST /control and /machine, GET and POST routes, users, on-demand reads and the live feed.
+import base64
+import binascii
+import concurrent.futures
+import datetime
+import functools
+import http.server
+import io
+import json
+import math
+import os
+import re
+import ssl
+import subprocess
+import sys
+import time
+import urllib.parse
 from typing import ClassVar
+
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_control as _control
+import dashboard_server_feed as _feed
+import dashboard_server_history as _history
+import dashboard_server_pages as _pages
+import dashboard_server_patterns as _patterns
+import dashboard_server_plans as _plans
+import dashboard_server_spine as _spine
+import dashboard_server_ssh as _ssh
+import dashboard_server_term as _term
+import dashboard_server_testsreset as _testsreset
+import segno
+from dashboard_server_auth import (
+    Refused,
+    audit,
+    change_store,
+    devices_of,
+    drop_setups,
+    mfa_key,
+    mfa_on,
+    mfa_setup,
+    need,
+    password_ok,
+    password_problem,
+    read_store,
+    role_of,
+    set_hash,
+    sha,
+    totp,
+    user_action,
+    users_of,
+)
+from dashboard_server_base import (
+    BENCH_RUN,
+    CARD,
+    DONEWHEN_LIMIT,
+    ET,
+    HERE,
+    HISTORY_LIMIT,
+    LOCAL,
+    MAX_ANSWER_BODY,
+    MAX_CONTROL_BODY,
+    MAX_LOGIN_BODY,
+    MAX_USERS_BODY,
+    MFA_ISSUER,
+    NO_LOGIN_HERE,
+    OLDER_LIMIT,
+    REPO,
+    SHOT,
+    SHOT_LIMIT,
+    SHOT_TYPES,
+    drop_history_key,
+    history_lock,
+)
+from dashboard_server_control import (
+    MAX_TEST_LIST_BODY,
+    TEST_FILE,
+    answer_ok,
+    control_ok,
+    control_script,
+    conveyor_host,
+    drop_unsent,
+    log_ruling,
+    machine_ok,
+    read_unsent,
+    record_ledger,
+    test_files,
+)
 
 
 def dash_env(directory):
     """Environment for dashboard.sh subprocesses: propagate CONVEYOR_MAIN (resolved via board_main() when unset) and
     CONVEYOR_DASHBOARD_DIR (the served directory) so child calls skip git rev-parse and state-dir."""
-    g = globals()
-    env = dict(g['os'].environ)
+    env = dict(os.environ)
     if not env.get('CONVEYOR_MAIN'):
         try:
-            env['CONVEYOR_MAIN'] = g['board_main']()
+            env['CONVEYOR_MAIN'] = _control.board_main()
         except ValueError:
             pass
     env['CONVEYOR_DASHBOARD_DIR'] = directory
     return env
 
 
-class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], globals()['http'].server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Plans: /api/plans
+class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Plans: /api/plans
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.
     extensions_map: ClassVar[dict[str, str]] = {
-        **globals()['http'].server.SimpleHTTPRequestHandler.extensions_map,
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
         '.js': 'text/javascript',
         '.mjs': 'text/javascript',
         '.wasm': 'application/wasm',
@@ -60,28 +142,27 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             # page can say which; no other refusal echoes what was sent (the page reads some refusal texts as its own).
             v = body.get('args') if isinstance(body, dict) and body.get('action') == 'test-settings' else None
             if isinstance(v, list) and len(v) == 2 and v[0] in ('survey', 'survey-hour') and isinstance(v[1], str):
-                said = globals()['json'].dumps([v[0], v[1] if globals()['re'].fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
+                said = json.dumps([v[0], v[1] if re.fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
                 return self.reply(400, f'the Board takes no test-settings {said}: survey takes off, weekly or monthly, survey-hour an hour from 0 to 23; nothing changed')
             # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
             why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
-                else globals()['pattern_scan_why'](body.get('action'), body['args'])
+                else _patterns.pattern_scan_why(body.get('action'), body['args'])
             return self.reply(400, why) if why else self.send_error(400)
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
         # The suite plan, pattern scan and SSOT audit start a Tests seat session, set the pack, host file, control record or findings store, or file cards, and the
         # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
-        if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan', 'ssot-')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not globals()['is_admin'](user):
+        if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan', 'ssot-')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not _auth.is_admin(user):
             return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset'
                               else 'only an admin stops a suite plan, a pattern scan or an SSOT audit' if body['args'][:1] == ['stop'] or body['action'] == 'ssot-audit-stop'
                               else 'only an admin plans the suite, scans commit patterns or runs SSOT audits, applies or dismisses their results or files their cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
-        if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
+        if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not _auth.is_admin(user):
             return self.reply(403, 'only an admin changes the test command')
         # Where a release's suite runs sends the release commit (its Git bundle) to that machine, an ssh host or a leased
         # devbox: an admin's choice. Check the box only reads what the saved machine has, so a member may press it.
-        # (is_admin comes from the auth part, run in this namespace: globals() names it where a linter reads this file alone.)
-        if not machine and body['action'] == 'suite-machine' and not globals()['is_admin'](user):
+        if not machine and body['action'] == 'suite-machine' and not _auth.is_admin(user):
             return self.reply(403, 'only an admin changes where the release suite runs')
         # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
         if not machine and body['action'] == 'bench' and role_of(read_store(), user) != 'admin':
@@ -93,8 +174,10 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         # a suite plan's filing, whose edited texts may be up to SUITE_FILE_BODY (the base part's), and a pattern scan's,
         # up to PS_FILE_BODY (the patterns part's), a Card Spine save, up to SPINE_BODY (the spine part's), and a suite reset's Save plan, up to RESET_BODY (the tests reset part's).
         files = None if machine else test_files(body['action'], body['args'])
-        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY', 'ssot-file': 'SSOT_FILE_BODY', 'spine': 'SPINE_BODY', 'tests-reset': 'RESET_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
-        if int(length) > globals()[most] and not files:
+        most = {'suite-plan-file': _base.SUITE_FILE_BODY, 'pattern-scan-file': _patterns.PS_FILE_BODY,
+                'ssot-file': _patterns.SSOT_FILE_BODY, 'spine': _spine.SPINE_BODY,
+                'tests-reset': _testsreset.RESET_BODY}.get('' if machine else body['action'], _base.MAX_CONTROL_BODY)
+        if int(length) > most and not files:
             return self.send_error(413)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to steer the loop')
@@ -105,7 +188,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         if machine:
             action, args = 'machine', [body['action']] + ([str(body['usd'])] if 'usd' in body else [])
             try:
-                script = globals()['machine_script'](body['action'], main, target, body.get('usd'))  # the control part's, run in this namespace
+                script = _control.machine_script(body['action'], main, target, body.get('usd'))
             except ValueError as e:
                 return self.reply(503, str(e))
         else:
@@ -114,17 +197,17 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             if record is None:
                 return self.reply(409, 'conveyor/host.json has no record %s; nothing changed' % body['repo'])
             today = datetime.datetime.now(ET).strftime('%Y-%m-%d')
-            script = None if files else globals()['control_script'](action, args, main, today, record, user)
+            script = None if files else _control.control_script(action, args, main, today, record, user)
             # A setup action changes only a rule the setup asks: one already confirmed (onboarded.rules) is refused
             # on the host, from the record read under the lock its write takes, and nothing changes.
             if body.get('setup'):
-                keys = globals()['setup_rules'](action, args)  # (from the base part, run in this namespace)
+                keys = _base.setup_rules(action, args)
                 if keys is None or files:
                     return self.reply(400, f'the setup does not send {action}; nothing changed')
-                script = globals()['setup_script'](keys, script)
+                script = _base.setup_script(keys, script)
             # A Rules Undo's change it undoes, which the engine checks as it writes (undoes_ok() checked it, control_ok()).
             if 'undoes' in body:
-                script = globals()['undoes_script'](body['undoes'], script)
+                script = _base.undoes_script(body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
 
         def merged_after(run):
@@ -139,15 +222,14 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         def on_host(script):
             """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
             HTTP code and text of the answer, None)."""
-            g = globals()
-            sp = g['subprocess']
-            argv = g['host_argv'](target, script)  # the ssh part's, run in this namespace
+            sp = subprocess
+            argv = _ssh.host_argv(target, script)
             try:
-                # (run_script and control_timeout come from other parts, run in this namespace: globals() names them
+                # run_script and control_timeout come from other parts.
                 # where a linter reads this file alone.)
                 # A filing's arguments go on stdin (file_stdin(), the patterns part's); any other action's run has none.
-                given = g['file_stdin'](action, args)
-                run = g['run_script'](argv, g['control_timeout'](action), **({} if given is None else {'stdin': given}))
+                given = _patterns.file_stdin(action, args)
+                run = _control.run_script(argv, _base.control_timeout(action), **({} if given is None else {'stdin': given}))
             except sp.TimeoutExpired as e:
                 # merge-pr prints its merged line once GitHub merges, before prmain()'s fetch and issue closes (mergeone(),
                 # lib/push.sh): a timeout after that line still made the merge, so treat it as exit 3 instead of 504.
@@ -167,15 +249,15 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                 # ssot-file may exit non-zero after filing earlier cards (or filing without queueing): keep its stdout
                 # receipt lines alongside the stderr reason and drop cached reads so the Board knows which cards filed.
                 if action == 'ssot-file' and run.stdout.strip():
-                    g['drop_history_key'](self.directory)
-                    g['drop_reads']()
+                    _base.drop_history_key(self.directory)
+                    _pages.drop_reads()
                     said = '\n'.join([run.stdout.strip(), *(err_lines or [said])])
                 return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
             # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run
             # or a deleted run is seen at once.
             drop_history_key(self.directory)
-            globals()['drop_reads']()  # the pages part's, run in this namespace
+            _pages.drop_reads()
             return None, run
         results = None
         if files:
@@ -193,10 +275,10 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         else:
             err, run = on_host(script)
             if not err and action == 'undo-auto':
-                command = globals()['undo_auto'](run.stdout, body['repo'])
+                command = _control.undo_auto(run.stdout, body['repo'])
                 if not command:
                     return self.reply(400, 'Choose a ruling that held or released one issue')
-                err, run = on_host(globals()['control_script'](*command, main, today, record, user))
+                err, run = on_host(_control.control_script(*command, main, today, record, user))
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
@@ -222,10 +304,9 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         # this machine stamps a snapshot (updatedAt) before it reads the host, and each record the live feed's
         # snapshot of it (readAt) when that snapshot began, so one stamped at or after this time read the record after
         # the change; the Board keeps the answer until such a snapshot comes.
-        g = globals()
-        answered = {'X-Answered-At': str(g['math'].ceil(g['time'].time()))}
+        answered = {'X-Answered-At': str(math.ceil(time.time()))}
         try:  # the ruling row names the Board user who did it, as /answer's does
-            g['log_ruling']('Board control: ' + ' '.join([action] + args), said, user)
+            _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user)
         except OSError:
             return self.reply(500, f'{said}; ruling NOT logged', answered)
         if results is not None:
@@ -273,24 +354,23 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         dropped is audited. Same origin check as /login; a body is read and not used. A browser with no login gets
         the same 200, so a second logout is no error; but one that still sends a pp_device cookie (a stale one too)
         gets 503 when the login store cannot be read or written, as its device may not be removed."""
-        g = globals()  # the base and auth parts', as this part runs in the server's namespace
         if not self.own_page():
             return self.send_error(403)
         length = self.headers.get('Content-Length', '0')
-        if not length.isdigit() or int(length) > g['MAX_LOGIN_BODY']:
+        if not length.isdigit() or int(length) > _base.MAX_LOGIN_BODY:
             return self.send_error(413)
         self.rfile.read(int(length))
         try:
-            with g['LOGIN']:
-                dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
+            with _base.LOGIN:
+                dropped = _auth.end_session(_auth.own_cookies(self.headers.get('Cookie', '')))
         except OSError:
             return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
         for name, device in dropped:
-            g['audit'](name, 'logout', name, device=device)
-        self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0), g['cookie']('pp_term', '', 0)])
+            _auth.audit(name, 'logout', name, device=device)
+        self.logged_in([_auth.cookie('pp_session', '', 0), _auth.cookie('pp_device', '', 0), _auth.cookie('pp_term', '', 0)])
 
     def json_reply(self, code, data, headers=None):
-        Handler.send_json(self, code, globals()['json'].dumps(data, separators=(',', ':')).encode(), headers)
+        Handler.send_json(self, code, json.dumps(data, separators=(',', ':')).encode(), headers)
 
     def send_json(self, code, body, headers=None, kept=None):
         """A reply of the JSON bytes body, its status and headers by reply_head() (the pages part's): kept, a (path,
@@ -318,7 +398,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting. The
         device this request logged in by (authed()'s login_device) has current: true. setupExpires: setup_expires()."""
         store = read_store()
-        live = globals()['setup_expires'](store)  # (from the auth part, run in this namespace)
+        live = _auth.setup_expires(store)
         user = self.authed(store)
         if not user:
             return self.reply(401, 'log in to see users')
@@ -334,16 +414,14 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                                         'current': name == user and i == here}
                                        for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
         if path == '/me':
-            g = globals()
             headers = {'Cache-Control': 'no-store'}
             try:  # the host main /control steers, so a test can see the running server's is its own before a POST
-                headers['X-Conveyor-Main'] = g['conveyor_host']()[2]
+                headers['X-Conveyor-Main'] = _control.conveyor_host()[2]
             except ValueError:
                 pass
             me = {'user': LOCAL, 'role': 'admin', 'local': True} if user == LOCAL else shown(user, users[user])
             return self.json_reply(200, me, headers)
-        g = globals()
-        self.json_reply(200, {'me': user, 'users': [shown(n, users[n]) for n in sorted(users)], g['NO_LOGIN_HERE']: g['no_login_here'](store)},
+        self.json_reply(200, {'me': user, 'users': [shown(n, users[n]) for n in sorted(users)], _base.NO_LOGIN_HERE: _auth.no_login_here(store)},
                         {'Cache-Control': 'no-store'})
 
     def users_post(self, path):
@@ -395,7 +473,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                 raise Refused('log in to manage users', 401)
             if path == '/users' and role_of(store, user) != 'admin':
                 raise Refused('only an admin manages users', 403)
-            globals()['sent_for'](store, user, body)  # a write the page sent for another user (from the auth part)
+            _auth.sent_for(store, user, body)
             if action == 'no-login-here':
                 store[NO_LOGIN_HERE] = body['on']
                 return {'done': action, NO_LOGIN_HERE: body['on']}
@@ -409,7 +487,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             if action == 'mfa-on':
                 return {'recovery': mfa_on(users[user], body['code'], time.time())}
             token = user_action(store, action, name, role, device)
-            return {'link': '/setup#' + token, 'expires': globals()['setup_expires'](store)[name]} if token else {'done': action}
+            return {'link': '/setup#' + token, 'expires': _auth.setup_expires(store)[name]} if token else {'done': action}
         try:
             shown = change_store(act)
         except Refused as e:
@@ -421,10 +499,10 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
 
     def mfa_qr(self):
         """GET /me/qr: the QR code (SVG) of the logged-in user's MFA setup under way, when the query names them (qr_pending)."""
-        user, g = self.authed(), globals()
+        user = self.authed()
         try:
-            pending = g['qr_pending'](user, g['urllib'].parse.urlsplit(self.path).query)
-        except g['Refused'] as e:
+            pending = _auth.qr_pending(user, urllib.parse.urlsplit(self.path).query)
+        except _auth.Refused as e:
             return self.reply(e.code, str(e))
         uri = totp(mfa_key().decrypt(pending.encode()).decode()).provisioning_uri(name=user, issuer_name=MFA_ISSUER)
         out = io.BytesIO()
@@ -458,7 +536,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             set_hash(store, store['users'][rec['user']], body['password'])
             return rec['user']
         try:
-            name = globals()['change_store'](use)  # the auth part's, run in this namespace
+            name = _auth.change_store(use)
         except OSError:  # the store, or its folder, that cannot be read or written: change_store changed nothing
             return self.reply(503, 'the login store cannot be read or written: no password was set')
         if name is None:
@@ -476,17 +554,16 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         those panels is shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
-        g = globals()  # accepts_gzip, kept_history and os: the server's, as this part runs in its namespace
-        inm, zipped = self.headers.get('If-None-Match'), g['accepts_gzip'](self.headers.get('Accept-Encoding'))
-        kept = g['kept_history'](self.directory, inm, zipped)
+        inm, zipped = self.headers.get('If-None-Match'), _base.accepts_gzip(self.headers.get('Accept-Encoding'))
+        kept = _base.kept_history(self.directory, inm, zipped)
         if kept is None:
             lock, drops = history_lock(self.directory)
             with lock:
-                kept = g['kept_history'](self.directory, inm, zipped)  # one built while this ask waited
+                kept = _base.kept_history(self.directory, inm, zipped)  # one built while this ask waited
                 if kept is None:
                     drops = history_lock(self.directory)[1]
                     try:
-                        run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--history'], g['HISTORY_LIMIT'],
+                        run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--history'], _base.HISTORY_LIMIT,
                                               env=dash_env(self.directory))
                     except subprocess.TimeoutExpired:
                         return self.reply(502, 'the history did not come in %d s' % HISTORY_LIMIT)
@@ -497,7 +574,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                     if history_lock(self.directory)[1] != drops:  # an action taken while it ran: its copy may be from before
                         drop_history_key(self.directory)
                     # The copy as kept, with its ETag; its own output, with none, when it was dropped or the feed moved.
-                    kept = g['kept_history'](self.directory, inm, zipped) or (run.stdout.encode(), None)
+                    kept = _base.kept_history(self.directory, inm, zipped) or (run.stdout.encode(), None)
         body, self.tag = kept  # end_headers sends the tag, with Cache-Control no-cache
         if body is None:  # the If-None-Match named it
             self.send_response(304)
@@ -505,8 +582,8 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             return
         # A patch goes only to a page that says it reads this form (X-History-Patch: 2, parts/app-tabs.js): a page of an
         # older Board drops a body it cannot apply and asks again with the same ETag, so it gets the whole copy.
-        since = globals()['history_since'](self.headers)  # the history part's, run in this namespace
-        reply = globals()['history_reply'](self.directory, body, self.tag, since)  # the history part's, run in this namespace
+        since = _history.history_since(self.headers)
+        reply = _history.history_reply(self.directory, body, self.tag, since)
         # The compressed copy is kept by its tag in GZIPPED; a compressed patch is kept inside HISTORY_PATCHES so it is
         # evicted alongside its uncompressed patch when the copy's tag changes.
         Handler.send_json(self, 200, reply, kept=Handler._history_gzip_kept(self, reply, body, since))
@@ -515,10 +592,9 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         """Gzip cache target for GET /history: GZIPPED for a full copy, HISTORY_PATCHES for a patch, None when untagged."""
         if not self.tag:
             return None
-        g = globals()
         if reply is body:
-            return (g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag)
-        return g['functools'].partial(g['history_patch_gzip'], self.directory, self.tag, since)
+            return (os.path.join(self.directory, 'cache', 'history.json'), self.tag)
+        return functools.partial(_history.history_patch_gzip, self.directory, self.tag, since)
 
     def work(self):
         """GET /work: the Health panel's Work now, what keeps the Conveyor host busy now: dashboard.sh --work's JSON,
@@ -526,7 +602,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see what keeps the machine busy')
-        Handler.health_read(self, ['--work'], globals()['WORK_LIMIT'], 'work')  # the base part's: this part runs in the server's namespace
+        Handler.health_read(self, ['--work'], _base.WORK_LIMIT, 'work')
 
     def tuning(self):
         """GET /tuning[?target=host|local][&fresh=1]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of
@@ -539,19 +615,18 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         fresh, or more than one; 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the machine tuning')
-        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        parse = urllib.parse
         q = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True)
         targets, fresh = q.get('target', ['host']), q.get('fresh', [])
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
         if fresh not in ([], ['1']):
             return self.reply(400, 'fresh is 1, once')
-        g = globals()  # TUNING_LIMIT, TUNING_KEEP and drop_reads: the base and pages parts', run in this namespace
         key = ('tuning', targets[0])
         if fresh:
-            g['drop_reads'](key)  # a scan already running for this target keeps nothing either, so this ask runs its own after it
-        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), g['TUNING_LIMIT'], 'tuning',
-                            keep=(key, g['TUNING_KEEP']))
+            _pages.drop_reads(key)  # a scan already running for this target keeps nothing either, so this ask runs its own after it
+        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), _base.TUNING_LIMIT, 'tuning',
+                            keep=(key, _pages.TUNING_KEEP))
 
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
@@ -564,32 +639,29 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the performance readings')
-        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        parse = urllib.parse
         q = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True)
         ranges, targets = q.get('range', ['5m']), q.get('target', ['host'])
         if len(ranges) != 1:
             return self.reply(400, 'give one range')
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
-        g = globals()  # PERF_LIMIT and the kept times: the base and pages parts', run in this namespace
         Handler.health_read(self, ['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
-                            g['PERF_LIMIT'], 'performance', refused=True,
-                            keep=(('perf', ranges[0], targets[0]), g['PERF_LIVE_KEEP'] if ranges[0] == '5m' else g['PERF_KEEP']))
+                            _base.PERF_LIMIT, 'performance', refused=True,
+                            keep=(('perf', ranges[0], targets[0]), _pages.PERF_LIVE_KEEP if ranges[0] == '5m' else _pages.PERF_KEEP))
 
     def health_read(self, args, limit, what, refused=False, keep=None):
         """The reply of one of the Health panel's reads, dashboard.sh <args> (dash_read()). With keep, (its key, [fresh,
         stale] seconds), its kept copy is the reply as kept_read() says."""
-        g = globals()  # functools and kept_read: the server's and the pages part's, run in this namespace
-        fetch = g['functools'].partial(Handler.dash_read, self, args, limit, f'the {what} reading did not come in {limit} s', refused)
-        Handler.send_read(self, fetch() if keep is None else g['kept_read'](keep[0], None, keep[1], fetch))
+        fetch = functools.partial(Handler.dash_read, self, args, limit, f'the {what} reading did not come in {limit} s', refused)
+        Handler.send_read(self, fetch() if keep is None else _pages.kept_read(keep[0], None, keep[1], fetch))
 
     def dash_read(self, args, limit, late, refused=False):
         """dashboard.sh <args>'s JSON as (200, its bytes), or (502, the reason): the last line it wrote, or late when it
         did not answer in limit seconds. With refused, its exit 2 (it refused the arguments) is a 400 with that reason.
         It writes nothing to the page: kept_read() runs it in the background too."""
         try:
-            g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
-            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit,
+            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh')] + args, limit,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return 502, late
@@ -618,9 +690,8 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         repo, file = (q.get('repo') or [''])[0], (q.get('file') or [''])[0]
         if not REPO.fullmatch(repo) or not TEST_FILE.fullmatch(file):
             return self.reply(400, 'no repo or test file of the shape the Board names')
-        g = globals()
         try:
-            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--older', repo, file], g['OLDER_LIMIT'],
+            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--older', repo, file], _base.OLDER_LIMIT,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the older runs did not come in %d s' % OLDER_LIMIT)
@@ -652,7 +723,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         debugger's whole report and diff, and each Evidence line of its report compared at the run's commit and on main
         now, with main's commits past that commit (dashboard.sh --debug's JSON, read afresh on each ask: the Tests page
         asks when a file's Debug run box shows a round)."""
-        return Handler.card_read(self, '--debug', 'the debug run', 'round', globals()['RUN_ID'])
+        return Handler.card_read(self, '--debug', 'the debug run', 'round', _base.RUN_ID)
 
     def card_read(self, flag, what, key='card', shape=None):
         """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen, GET /excerpts and GET /reviews, or one debug
@@ -662,11 +733,10 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             return self.reply(401, 'log in to see %s' % what)
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, card = (q.get('repo') or [''])[0], (q.get(key) or [''])[0]
-        if not globals()['REPO'].fullmatch(repo) or not (shape or globals()['CARD']).fullmatch(card):
+        if not _base.REPO.fullmatch(repo) or not (shape or _base.CARD).fullmatch(card):
             return self.reply(400, f'no repo or {key} of the shape the Board names')
-        g = globals()
         try:
-            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), flag, repo, card], g['DONEWHEN_LIMIT'],
+            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), flag, repo, card], _base.DONEWHEN_LIMIT,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, '%s did not come in %d s' % (what, DONEWHEN_LIMIT))
@@ -688,9 +758,8 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         m = SHOT.fullmatch(file)
         if not REPO.fullmatch(repo) or not CARD.fullmatch(card) or not m:
             return self.reply(400, 'no repo, card or screenshot of the shape the Board names')
-        g = globals()
         try:
-            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh'), '--shot', repo, card, file], g['SHOT_LIMIT'],
+            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--shot', repo, card, file], _base.SHOT_LIMIT,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the screenshot did not come in %d s' % SHOT_LIMIT)
@@ -723,10 +792,9 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         repo, run_id = (q.get('repo') or [''])[0], (q.get('run') or [''])[0]
         if not REPO.fullmatch(repo) or not (run_id == '' or BENCH_RUN.fullmatch(run_id)):
             return self.reply(400, 'no repo or run of the shape the Board names')
-        g = globals()  # the base and pages parts' names, run in this namespace
-        args, tag, limit = ['--bench', repo] + ([run_id] if run_id else []), g['bench_tag'](), g['BENCH_LIMIT']
-        fetch = g['functools'].partial(self.dash_read, args, limit, f'the benchmarks did not come in {limit} s')
-        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch, g['bench_keeps']))
+        args, tag, limit = ['--bench', repo] + ([run_id] if run_id else []), _pages.bench_tag(), _base.BENCH_LIMIT
+        fetch = functools.partial(self.dash_read, args, limit, f'the benchmarks did not come in {limit} s')
+        self.send_read(fetch() if tag is None else _pages.kept_read(('bench', repo, run_id), tag, _pages.BENCH_KEEP, fetch, _pages.bench_keeps))
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one
@@ -738,13 +806,11 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         shape, 404 for a project the parts do not hold, 503 before the feed has read data.js."""
         if not self.authed():
             return self.reply(401, 'log in to see the dashboard')
-        # The server's names, run in this namespace: globals() names them where a linter reads this file alone.
-        g = globals()
-        q = g['urllib'].parse.parse_qs(g['urllib'].parse.urlsplit(self.path).query)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, tab = (q.get('repo') or [''])[0], (q.get('tab') or [''])[0]
-        if not g['REPO'].fullmatch(repo) or tab not in g['PART_TABS']:
+        if not _base.REPO.fullmatch(repo) or tab not in _feed.PART_TABS:
             return self.reply(400, 'no repo or tab of the shape the Board names')
-        feed = g['FEED'][0]
+        feed = _feed.FEED[0]
         if feed is None:
             return self.reply(503, 'the live feed is not running')
         feed.look()  # data.js as it is now, as a new /events page reads it
@@ -754,13 +820,13 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         body = events.part(repo, tab)
         if body is None:
             return self.reply(404, f'the Board holds no project {repo}')
-        headers = {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))}
+        headers = {'Cache-Control': 'no-store', 'X-Answered-At': str(math.ceil(time.time()))}
         Handler.send_json(self, 200, body, headers, kept=lambda _b: events.part(repo, tab, True))
 
     def events(self):
         """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot and each
         panel event hold the parts of the project the page shows (repo), else of the one the Board steers."""
-        feed = FEED[0]
+        feed = _feed.FEED[0]
         if not self.authed():
             return self.reply(401, 'log in to follow the dashboard')
         if feed is None:
@@ -779,9 +845,8 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                 self.wfile.flush()
 
             # The project the page shows (?repo=): its snapshot and panel events hold that project's parts; another shape, the steered one's.
-            g = globals()  # the server's names, run in this namespace (as part() reads them)
-            shown = (g['urllib'].parse.parse_qs(g['urllib'].parse.urlsplit(self.path).query).get('repo') or [None])[0]
-            shown = shown if shown and g['REPO'].fullmatch(shown) else None
+            shown = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('repo') or [None])[0]
+            shown = shown if shown and _base.REPO.fullmatch(shown) else None
             feed.look()  # data.js as it is now, not as it was at the last look
             version, data, texts, events, read = feed.wait(None, 0)
             parts = None  # what this page has (each panel's text, the feed's): nothing until its snapshot
@@ -790,10 +855,10 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
                 if data is not None and parts is None:
                     send('snapshot', shown)
                     parts = read  # the snapshot's panels, newer than texts for a panel held
-                v, data, texts, events, read = feed.wait(version, globals()['PING'])  # PING: the base part's
+                v, data, texts, events, read = feed.wait(version, _feed.PING)
                 # The login is checked each PING whether or not data flows: changes coming faster than PING must not
                 # keep a logged-out or revoked page following.
-                if v == version or data is None or time.monotonic() - checked >= PING:
+                if v == version or data is None or time.monotonic() - checked >= _feed.PING:
                     if not self.authed():
                         return  # logged out, or the device revoked: the stream ends with the login
                     checked = time.monotonic()
@@ -819,7 +884,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
             self.close_connection = True
 
     def do_POST(self):
-        path = globals()['urllib'].parse.urlsplit(self.path).path
+        path = urllib.parse.urlsplit(self.path).path
         if path == '/login':
             return self.login()
         if path == '/logout':
@@ -869,7 +934,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         # read it, and one already answered; this write can do nothing else to the ledger. --by owner: decision.sh marks the
         # row as the owner's (not `auto decide`'s, which names no one), so needsmain() dates the release it asks for.
         try:
-            run = run_script(['bash', os.path.join(HERE, 'decision.sh'), 'answer', body['id'], body['answer'],
+            run = _control.run_script(['bash', os.path.join(HERE, 'decision.sh'), 'answer', body['id'], body['answer'],
                               '--asked-at', body['askedAt'], '--by', 'owner'], 15, env)
         except subprocess.TimeoutExpired:
             return self.reply(500, 'decision.sh did not finish in 15 s; the answer may not be recorded')
@@ -889,7 +954,7 @@ class Handler(globals()['Pages'], globals()['Terms'], globals()['Plans'], global
         when this ledger's decision is still open at the same askedAt: the kept answer was never recorded here (the
         record names no project, so it may be another project's), and the answer is recorded as any other."""
         try:
-            run = run_script(['bash', os.path.join(HERE, 'decision.sh'), 'list'], 15, env)
+            run = _control.run_script(['bash', os.path.join(HERE, 'decision.sh'), 'list'], 15, env)
             row = next(d for d in json.loads(run.stdout) if d['id'] == rec['id'])
         except (subprocess.TimeoutExpired, ValueError, StopIteration, KeyError, TypeError):
             self.reply(500, 'could not read the decision to check the answer still stands; try again')

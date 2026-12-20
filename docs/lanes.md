@@ -11,8 +11,9 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the
   owner can land and reset: both refuse in a Foreman session and inside a card.
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
-  start the session. Use that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity>`
-  to prepare the guards and start the configured CLI directly. Run `create` again after you change the lane or MCP settings.
+  start the session, or skips without making the worktree when `cli` is `claude` and Claude Code is not installed. Use
+  that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity>` to prepare
+  the guards and start the configured CLI directly. Run `create` again after you change the lane or MCP settings.
 
 Set `lanes.research` in `.conveyor/project.json`. Choose a `model` from the builder list for the selected `cli`
 on this machine and set `effort`. For example, use `"cli": "codex"` with a model from `models.allowed.codex-builder`.
@@ -24,7 +25,9 @@ under `reports/`. Every CLI runs the shared research-lane guard and filing check
 sessions use `research-file` through the filer outside the sandbox.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
-  directly through `research-bash`.
+  directly through `research-bash`. If Claude Code is not installed, `create` skips without making the worktree and
+  `exec --cli claude` refuses to start. Install Claude Code or set `lanes.research.cli` to `codex`, `opencode`, or
+  `antigravity`.
 - `codex` turns off MCP servers from the user and worktree settings and passes Conveyor's Codex guard hook on the
   command line, so guard enforcement does not depend on `foreman setup`. The guard wraps each shell command in
   `research-bash` (keeping tracked files read-only and letting `research-file` reach GitHub and the Foreman through the

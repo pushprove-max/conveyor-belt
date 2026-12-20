@@ -40,6 +40,7 @@ ROOT=$(cd "${1:-$(dirname "$0")/../..}" && pwd -P)
 # (Phase C).
 ENTRY=(
   conveyor/conveyor.sh conveyor/report.sh conveyor/pylib/watch.py conveyor/privacy/check.sh
+  conveyor/pylib/snapshot/panels.py
   conveyor/schema/pack.schema.json conveyor/tools/closure.sh
   'conveyor/*.test.sh' 'conveyor/lib/*.test.sh' 'conveyor/tools/*.test.sh'
   '.claude/dashboard/*' .claude/scripts/dashboard.sh .claude/scripts/dashboard_server.py

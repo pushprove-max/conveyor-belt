@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: deterministic,
-# manifest-derived CSS/JS startup bundles (/bundle/styles.css, /bundle/core.js, /bundle/panels.js) and the bundled
-# index.html view served over HTTP, with representation-specific ETags, 304 and in-memory gzip caching.
+# Part of dashboard_server.py: deterministic, manifest-derived CSS/JS startup bundles (/bundle/styles.css,
+# /bundle/core.js, /bundle/panels.js) and the bundled index.html view served over HTTP, with representation-specific
+# ETags, 304 and in-memory gzip caching.
 import hashlib
 import io
 import json
@@ -10,6 +10,8 @@ import re
 import stat
 import threading
 import types
+
+import dashboard_server_base as _base
 
 BUNDLE_ROUTES = {
     '/bundle/styles.css': 'text/css',
@@ -26,7 +28,7 @@ BUNDLES = {}           # (dir_key, route) -> (fsig, plain, mtime)
 
 def _bundle_code_stamp():
     """Digest and mtime of this bundle formatter file so server format edits invalidate bundle and HTML ETags."""
-    path = os.path.join(globals()['HERE'], 'dashboard_server_bundle.py')
+    path = os.path.join(_base.HERE, 'dashboard_server_bundle.py')
     with open(path, 'rb') as f:
         data = f.read()
         mtime = os.fstat(f.fileno()).st_mtime
@@ -247,8 +249,7 @@ def _bundle_format(route, items):
 
 def serve_bundle(handler, route):
     """Serves GET/HEAD /bundle/{styles.css,core.js,panels.js} with gzip, ETag/304 and immediate mtime invalidation."""
-    g = globals()
-    rev, code_mtime = g['BUNDLE_FORMAT_REV'], g['BUNDLE_CODE_MTIME']
+    rev, code_mtime = BUNDLE_FORMAT_REV, BUNDLE_CODE_MTIME
     read_items = None
     try:
         with _DirReader(handler.directory) as reader:
@@ -257,7 +258,7 @@ def serve_bundle(handler, route):
             member_stats = [(rel, reader.stat(rel)) for rel in members]
             sig = (route, rev, tuple((rel, st.st_mtime_ns, st.st_size, st.st_ino) for rel, st in member_stats))
             max_mtime = max([code_mtime] + [st.st_mtime for st in manifest_stats] + [st.st_mtime for _, st in member_stats])
-            zipped = g['accepts_gzip'](handler.headers.get('Accept-Encoding'))
+            zipped = _base.accepts_gzip(handler.headers.get('Accept-Encoding'))
             handler.tag = _bundle_etag(sig, zipped)
             if handler.not_modified(types.SimpleNamespace(st_mtime=max_mtime)):
                 return None
@@ -290,8 +291,7 @@ def serve_bundle(handler, route):
 def serve_bundled_index(handler):
     """Serves GET/HEAD / and /index.html rewritten to use startup bundles when valid Board manifests are present.
     Returns (handled, stream): (False, None) lets send_head() fall through to file_head() for non-Board index pages."""
-    g = globals()
-    rev, code_mtime = g['BUNDLE_FORMAT_REV'], g['BUNDLE_CODE_MTIME']
+    rev, code_mtime = BUNDLE_FORMAT_REV, BUNDLE_CODE_MTIME
     try:
         with _DirReader(handler.directory) as reader:
             dir_key = reader.dir_key()
@@ -302,7 +302,7 @@ def serve_bundled_index(handler):
         return False, None
     sig = ('/index.html', rev, st_idx.st_mtime_ns, st_idx.st_size, st_idx.st_ino)
     mtime = max(code_mtime, st_idx.st_mtime)
-    zipped = g['accepts_gzip'](handler.headers.get('Accept-Encoding'))
+    zipped = _base.accepts_gzip(handler.headers.get('Accept-Encoding'))
     handler.tag = _bundle_etag(sig, zipped)
     if handler.not_modified(types.SimpleNamespace(st_mtime=mtime)):
         return True, None

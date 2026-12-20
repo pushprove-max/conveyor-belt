@@ -130,3 +130,63 @@ u_hugetlb() {
   got=$(hl Linux "$d/madvise" '' '')
   [ "$got" = glibc.malloc.hugetlb=1 ] || fail "an empty variable: the child got $got"
 }
+
+# Bug: p_wsl relies on WSL_INTEROP (which disappears in services), ignores /proc/sys/fs/binfmt_misc/WSLInterop or
+# /proc/version (including no trailing newline), or reports WSL on Darwin.
+u_wsl() {
+  local got
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  mkdir -p "$d/interop/proc/sys/fs/binfmt_misc" "$d/wsl2/proc" "$d/wsl1/proc" "$d/nonl/proc" "$d/linux/proc" || fail "fixture failed"
+  : > "$d/interop/proc/sys/fs/binfmt_misc/WSLInterop"
+  printf 'Linux version 6.8.0-generic (gcc 13)\n' > "$d/interop/proc/version"
+  printf 'Linux version 5.15.153.1-microsoft-standard-WSL2 (root@build)\n' > "$d/wsl2/proc/version"
+  printf 'Linux version 4.4.0-19041-Microsoft (Microsoft@Microsoft.com)\n' > "$d/wsl1/proc/version"
+  printf 'Linux version 6.6.0-custom-WSL2' > "$d/nonl/proc/version"
+  printf 'Linux version 6.8.0-generic (gcc 13)\n' > "$d/linux/proc/version"
+  w() {
+    # shellcheck disable=SC2034 # P_OS and P_HOSTROOT are read by p_wsl
+    (unset WSL_INTEROP; [ -z "$3" ] || export WSL_INTEROP=$3; P_OS=$1 P_HOSTROOT=$2; p_wsl)
+  }
+  w Linux "$d/interop" '' || fail "WSLInterop file was not detected as WSL"
+  w Linux "$d/wsl2" '' || fail "microsoft-standard-WSL2 in /proc/version was not detected as WSL"
+  w Linux "$d/wsl1" '' || fail "Microsoft in /proc/version was not detected as WSL"
+  w Linux "$d/nonl" '' || fail "WSL2 in /proc/version without trailing newline was not detected as WSL"
+  ! w Linux "$d/linux" '/run/WSL/123_interop' || fail "WSL_INTEROP alone was wrongly detected as WSL"
+  ! w Linux "$d/empty" '/run/WSL/123_interop' || fail "missing /proc with WSL_INTEROP alone was wrongly detected as WSL"
+  ! w Darwin "$d/interop" '' || fail "Darwin with WSLInterop fixture was wrongly detected as WSL"
+}
+
+# Bug: p_fstype hardcodes /mnt/*, fails on nonexistent paths or symlinks, confuses /mnt with /mnt2, misreads escaped
+# mount paths, picks an earlier stacked mount, or ignores findmnt when P_HOSTROOT is empty.
+u_fstype() {
+  local got
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  mkdir -p "$d/proc" "$d/win/sub" "$d/mnt/data" "$d/m" "$d/m2/file" "$d/drv" "$d/sp dir" "$d/bs\\dir" "$d/stack" "$d/bin" || fail "fixture failed"
+  ln -s "$d/win/sub" "$d/link-to-win" || fail "symlink failed"
+  {
+    printf '/dev/sda1 / ext4 rw 0 0\n'
+    printf 'C:\\134 %s/win 9p rw,aname=drvfs 0 0\n' "$d"
+    printf '/dev/sdb1 %s/mnt/data ext4 rw 0 0\n' "$d"
+    printf 'drv %s/m 9p rw 0 0\n' "$d"
+    printf '/dev/sdc1 %s/drv drvfs rw 0 0\n' "$d"
+    printf 'D:\\134 %s/sp\\040dir 9p rw 0 0\n' "$d"
+    printf 'E:\\134 %s/bs\\134dir drvfs rw 0 0\n' "$d"
+    printf '/dev/sdd1 %s/stack ext4 rw 0 0\n' "$d"
+    printf 'F:\\134 %s/stack 9p rw 0 0\n' "$d"
+  } > "$d/proc/mounts"
+  # shellcheck disable=SC2034 # P_OS and P_HOSTROOT are read by p_fstype
+  ft() { (P_OS=$1 P_HOSTROOT=$2; p_fstype "$3"); }
+  got=$(ft Linux "$d" "$d/win/sub") && [ "$got" = 9p ] || fail "non-/mnt 9p path got '$got'"
+  got=$(ft Linux "$d" "$d/mnt/data") && [ "$got" = ext4 ] || fail "/mnt/* ext4 path got '$got'"
+  got=$(ft Linux "$d" "$d/win/missing/deep") && [ "$got" = 9p ] || fail "nonexistent nested path under 9p got '$got'"
+  got=$(ft Linux "$d" "$d/m2/file") && [ "$got" = ext4 ] || fail "prefix boundary /m vs /m2 got '$got'"
+  got=$(ft Linux "$d" "$d/drv") && [ "$got" = drvfs ] || fail "drvfs path got '$got'"
+  got=$(ft Linux "$d" "$d/sp dir/leaf") && [ "$got" = 9p ] || fail "escaped space mount got '$got'"
+  got=$(ft Linux "$d" "$d/bs\\dir/leaf") && [ "$got" = drvfs ] || fail "escaped backslash mount got '$got'"
+  got=$(ft Linux "$d" "$d/stack/leaf") && [ "$got" = 9p ] || fail "stacked mount later line did not win: '$got'"
+  got=$(ft Linux "$d" "$d/link-to-win/missing") && [ "$got" = 9p ] || fail "symlink to 9p got '$got'"
+  ! ft Darwin "$d" "$d/win/sub" >/dev/null || fail "Darwin returned a Linux fstype"
+  printf '#!/bin/sh\n[ "$1" = -n ] && [ "$2" = -o ] && [ "$3" = FSTYPE ] && [ "$4" = --target ] || exit 2\necho drvfs\n' > "$d/bin/findmnt"
+  chmod +x "$d/bin/findmnt"
+  got=$(PATH=$d/bin:$PATH P_OS=Linux P_HOSTROOT='' p_fstype "$d/win/missing") && [ "$got" = drvfs ] || fail "findmnt stub got '$got'"
+}

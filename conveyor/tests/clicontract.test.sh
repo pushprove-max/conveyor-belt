@@ -516,6 +516,7 @@ t_contractclauderestrict() {
   s=$(cat <<'STUBEOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = --help ]; then echo help >> "$STUB/helps"; cat "$STUB/help"; exit 0; fi
+if [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
 cat > /dev/null
 has=no; case " $* " in *" --restricted "*) has=yes ;; esac
 echo "${TAG:-?}:$has" >> "$STUB/seen"
@@ -559,4 +560,30 @@ STUBEOF
     && grep -qx 'helps=2' "$T/$CASE/out" \
     && [ "$(cat "$STUB/seen" 2>&1)" = "$want" ] \
     || fail "claudedyn()/callers mishandled --restricted: out=$(cat "$T/$CASE/out") seen=$(cat "$STUB/seen" 2>&1)"
+}
+
+# Bug caught: session1() launched a guarded Claude session when claude --version was unreadable or below 2.1.329.
+t_contractclaudegate() {
+  local s
+  s=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then cat "$STUB/ver"; exit 0; fi
+echo "called:$*" >> "$STUB/calls"
+exit 9
+STUBEOF
+)
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  # stub: returns controlled --version text and records if session1() ever launches a Claude build call.
+  cread 'printf "%s\n" "$s" > "$STUB/claude" && chmod +x "$STUB/claude"
+    w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings"
+    buildersandbox() { KEEP=(); }
+    for v in "not-a-version" "2.1.328 (Claude Code)"; do
+      printf "%s\n" "$v" > "$STUB/ver"
+      out=$(session1 "$w" brief build 2>&1); rc=$?
+      printf "v=%s rc=%s out=%s\n" "$v" "$rc" "$out"
+    done'
+  grep -qF 'v=not-a-version rc=1 out=missing: Claude Code 2.1.329 or later for the card guards (found no version at ' "$T/$CASE/out" \
+    && grep -qF 'v=2.1.328 (Claude Code) rc=1 out=missing: Claude Code 2.1.329 or later for the card guards (found 2.1.328 at ' "$T/$CASE/out" \
+    && [ ! -e "$STUB/calls" ] \
+    || fail "session1() did not refuse unreadable or <2.1.329 Claude before launch: out=$(cat "$T/$CASE/out") calls=$(cat "$STUB/calls" 2>/dev/null)"
 }

@@ -80,8 +80,10 @@ CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
 # testonce() cleared them passed them to every test file it started: a case's own engine then ran the loop's check,
 # found its fixture's main red and ran no test (mainredreplaced.test.sh failed in every pre-review run).
 # CONVEYOR_TEST_SHARES is the shares folder a traced run of this file was given (fileeach()): a case's runner finds its own.
+# CONVEYOR_GUARD_BIN selects the Rust guard binary over the shell wrappers; unset it so wrapper cases always test sh
+# unless a case sets it explicitly.
 unset CARDCTL CONVEYOR_CARD_SETTINGS CONVEYOR_OPENCODE_PLUGIN CONVEYOR_CODEX_GUARD CONVEYOR_CARD_RULES CONVEYOR_CARD CONVEYOR_FOREMAN CLAUDE_CODE_SESSION_ID CONVEYOR_TEST_SLOTS \
-  CONVEYOR_TEST_SHARES CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
+  CONVEYOR_TEST_SHARES CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN CONVEYOR_GUARD_BIN
 # `release-run ... --machine local` exports CONVEYOR_RELEASE_MACHINE to the suite it runs, this one included: a case
 # that reads the suiteMachine rule (hostrule) would take this machine, whatever its fixture's rule says. A case that
 # wants it passes `--machine local` to the engine.

@@ -81,19 +81,14 @@ declare -F closefds > /dev/null || . "${BASH_SOURCE[0]%/*}/slots.sh" || return 1
 # the tracer does not record: the runner gives each file a TMPDIR of its own (share_run, .conveyor/test-share.sh), so a
 # folder in this run's TMPDIR is outside the file's. XDG_CONFIG_HOME, XDG_CACHE_HOME and XDG_DATA_HOME stay the
 # machine's, so the runner still reads the machine's host file and sh-accel cache (fullstore() drops those two reads)
-# and a test still finds what setup installed (the Board's board-venv, lib/paths.sh). The runner's shares folder
+# and a test still finds what setup installed (the Board's board-venv, lib/paths.sh). Existing ~/.cargo and ~/.rustup stay
+# named in CARGO_HOME and RUSTUP_HOME when unset, so Rust tests (guardrs.test.sh) still find them after HOME moves.
+# The runner's shares folder
 # (share_init) is found here, with the tracer not loaded, and given as CONVEYOR_TEST_SHARES: the test slots' library
 # that CONVEYOR_TEST_SLOTS names is the engine's, outside the checkout, and a read of it would keep the pass out.
 fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]
-  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc='' he pd='' sd=''
-  if [ -n "${CONVEYOR_DEPS_DIR:-}" ] && [ -n "${CONVEYOR_DEPS_LIB:-}" ]; then
-    pd=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) && he=$(fe_tracepath "$pd" "$PATH") || { echo "conveyor: the test run's PATH folder ${pd:-in /tmp} cannot be made" >&2; [ -z "$pd" ] || rm -rf "$pd"; exit 1; }
-    # shellcheck source=/dev/null
-    [ -z "${CONVEYOR_TEST_SLOTS:-}" ] || sd=$(. "$CONVEYOR_TEST_SLOTS" && slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares") || sd=''
-    printf -v he 'HOME=%q XDG_CONFIG_HOME=%q XDG_CACHE_HOME=%q XDG_DATA_HOME=%q PATH=%q CONVEYOR_TEST_SHARES=%q' "$pd.home" "${XDG_CONFIG_HOME:-$HOME/.config}" \
-      "${XDG_CACHE_HOME:-$HOME/.cache}" "${XDG_DATA_HOME:-$HOME/.local/share}" "$he" "$sd"
-    fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}" '$he'; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc
-  fi
+  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc='' he pd='' sd='' ce=''
+  [ -z "${CONVEYOR_DEPS_DIR:-}" ] || [ -z "${CONVEYOR_DEPS_LIB:-}" ] || fe_traceenv
   local -A job=() wp=() wi=() wt=() wl=() wd=() # wp to wd: fe_pool's workers, still read by fe_halt after it returns
   local -a fs=("${@:6}") ex=() fn=() fsec=() fgf=() # fgf: the load factor a file's limit grew by (fe_grow), when it grew
   local gf=${TMPDIR:-/tmp}/conveyor-grown.$$ # gf.<n>: file <n>'s grown limit and factor, as its clock (fe_clock) wrote them
@@ -227,6 +222,19 @@ fe_finish() {
 # fileeach()'s own parts, called by it alone (they read and set its variables), so filecmd() puts their text in its
 # command too. File <n>'s begin, logged (and printed, when the run prints as it goes), and its time limit read (fn,
 # fsec; n and s).
+# Prepare the traced command environment for fileeach(): isolated HOME and PATH, machine XDG_* dirs, and existing
+# ~/.cargo and ~/.rustup preserved in CARGO_HOME and RUSTUP_HOME when unset.
+fe_traceenv() {
+  pd=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) && he=$(fe_tracepath "$pd" "$PATH") \
+    || { echo "conveyor: the test run's PATH folder ${pd:-in /tmp} cannot be made" >&2; [ -z "$pd" ] || rm -rf "$pd"; exit 1; }
+  # shellcheck source=/dev/null
+  [ -z "${CONVEYOR_TEST_SLOTS:-}" ] || sd=$(. "$CONVEYOR_TEST_SLOTS" && slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares") || sd=''
+  [ -n "${CARGO_HOME:-}" ] || [ ! -d "${HOME:-}/.cargo" ] || printf -v ce ' CARGO_HOME=%q' "$HOME/.cargo"
+  [ -n "${RUSTUP_HOME:-}" ] || [ ! -d "${HOME:-}/.rustup" ] || printf -v ce '%s RUSTUP_HOME=%q' "$ce" "$HOME/.rustup"
+  printf -v he 'HOME=%q XDG_CONFIG_HOME=%q XDG_CACHE_HOME=%q XDG_DATA_HOME=%q PATH=%q CONVEYOR_TEST_SHARES=%q%s' "$pd.home" "${XDG_CONFIG_HOME:-$HOME/.config}" \
+    "${XDG_CACHE_HOME:-$HOME/.cache}" "${XDG_DATA_HOME:-$HOME/.local/share}" "$he" "$sd" "$ce"
+  fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}" '$he'; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc
+}
 # The PATH of a traced run, printed: <link folder>, made here, then the folders of <PATH> under /usr, in their order,
 # then the relative entries (an empty one: the current folder). The link folder holds a link to each program of the
 # other absolute folders that a lookup of <PATH> finds there, not in an earlier folder: each name still finds the

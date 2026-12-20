@@ -27,7 +27,7 @@ mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/da
   "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
   "$SW/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SW/versions/$INST_V/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$SW/versions/$INST_V/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$SW/versions/$INST_V/conveyor/lib/"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
@@ -222,7 +222,7 @@ IH_INST=$IH/inst/.claude
 mkdir -p "$IH_INST/scripts" "$IH_INST/dashboard/parts" "$IH/inst/conveyor/lib" \
   "$IH/proj" "$IH/out" "$IH/home" "$IH/bin" "$IH/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$IH_INST/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$IH/inst/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$IH/inst/conveyor/lib/"
 printf '<html></html>\n' > "$IH_INST/dashboard/index.html"
 printf 'body{}\n' > "$IH_INST/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$IH_INST/dashboard/parts/ct-shell.js"
@@ -279,6 +279,14 @@ for asset in "$IH_INST/dashboard/terminal.html" "$IH_INST/dashboard/terminal.css
   [ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted with empty asset: $asset"
   printf '%s\n' "$saved" > "$asset"
 done
+
+# Bug it catches (E3): install() sources lib/install.sh, which sources lib/pluginpin.sh; without pluginpin.sh in the
+# pre-check list, install() silently fell back to tmode='' instead of refusing and naming the missing file.
+mv "$IH/inst/conveyor/lib/pluginpin.sh" "$IH/pluginpin.sh.bak"
+! ih_install CONVEYOR_HOST_OS=Linux || fail "install() succeeded with missing pluginpin.sh"
+grep -qF "$IH/inst/conveyor/lib/pluginpin.sh" "$IH/install.err" || fail "install() error did not name missing pluginpin.sh: $(cat "$IH/install.err")"
+[ ! -e "$IH_SVC" ] && [ ! -e "$IH/restarted" ] || fail "install() wrote unit or restarted with missing pluginpin.sh"
+mv "$IH/pluginpin.sh.bak" "$IH/inst/conveyor/lib/pluginpin.sh"
 
 for pkg in wsproto h11; do
   ! ih_install CONVEYOR_HOST_OS=Linux FAKE_MISSING_PKG="$pkg" || fail "install() succeeded without $pkg importable by BOARD_PY"
@@ -479,5 +487,83 @@ rf_list=$(bash -c 'source "$1" && printf "%s\n" "${RESTART_FILES[@]}"' _ "$HERE/
 for f in .claude/scripts/dashboard.sh .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws.py; do
   grep -qxF "$f" <<<"$rf_list" || fail "RESTART_FILES missing $f"
 done
+
+# Bug it catches (D3, #3809; E1): dashboard.sh --install created $OUT, scrubbed data.js, wrote dashboard.service, and ran
+# systemctl mutations when systemd --user was absent instead of printing foreground Board and conveyor-term commands,
+# or probed systemd --user before can-open so setup never saw the missing-admin refusal.
+NS=$T/no-systemd
+mkdir -p "$NS/home" "$NS/config" "$NS/data/conveyor/board-venv/bin" "$NS/bin" "$NS/rulings" "$NS/out-existing"
+printf '%s\n' "$OLD_DASH" > "$NS/out-existing/data.js"
+cat > "$NS/data/conveyor/board-venv/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+case "${2:-}" in
+  can-open)
+    if [ "${FAKE_CAN_OPEN_RC:-0}" -ne 0 ]; then
+      echo '"No login on this device" is off and no dashboard admin has a usable password' >&2
+      exit "$FAKE_CAN_OPEN_RC"
+    fi
+    exit 0 ;;
+  make-cert) echo "certificate kept: stub"; exit 0 ;;
+esac
+exit 0
+EOF
+cat > "$NS/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" show-environment "*) exit 1 ;; esac
+echo "\$*" >> "$NS/mutated"
+exit 1
+EOF
+chmod +x "$NS/data/conveyor/board-venv/bin/python3" "$NS/bin/systemctl"
+ns_install() {
+  local outdir=$1
+  shift
+  env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_TERM_SOCKET_DIR -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_TMUX_BIN \
+    -u CONVEYOR_RULING_LOG -u CONVEYOR_DASHBOARD_PORT \
+    HOME="$NS/home" XDG_CONFIG_HOME="$NS/config" XDG_DATA_HOME="$NS/data" PATH="$NS/bin:$PATH" \
+    CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$IH/proj" CONVEYOR_DASHBOARD_DIR="$outdir" \
+    CONVEYOR_DASHBOARD_AUTH="$NS/rulings/dashboard-auth.json" \
+    "$@" bash "$IH_INST/scripts/dashboard.sh" --install 2>&1
+}
+# 1. Default terminal mode (local): prints Board command with CONVEYOR_MAIN and conveyor-term run command; mutates nothing.
+rc=0
+ns_out=$(ns_install "$NS/out-new") || rc=$?
+[ "$rc" -ne 0 ] || fail "dashboard.sh --install succeeded without systemd --user: $ns_out"
+[ ! -e "$NS/mutated" ] || fail "dashboard.sh --install ran mutating systemctl: $(cat "$NS/mutated")"
+[ ! -e "$NS/config/systemd/user/dashboard.service" ] || fail "dashboard.sh --install wrote unit without systemd --user"
+[ ! -e "$NS/out-new" ] || fail "dashboard.sh --install created \$OUT without systemd --user"
+grep -qF "CONVEYOR_MAIN=$IH/proj" <<<"$ns_out" && grep -qF "$IH_INST/scripts/dashboard.sh --loop" <<<"$ns_out" \
+  || fail "dashboard.sh --install missing resolved Board command: $ns_out"
+grep -qF "$IH_INST/scripts/dashboard_term_service.sh run" <<<"$ns_out" \
+  || fail "dashboard.sh --install missing conveyor-term foreground command in local mode: $ns_out"
+# 2. Existing data.js is not scrubbed when systemd --user is absent.
+rc=0
+ns_install "$NS/out-existing" >/dev/null || rc=$?
+[ "$rc" -ne 0 ] || fail "dashboard.sh --install succeeded without systemd --user (existing out)"
+[ "$(cat "$NS/out-existing/data.js")" = "$OLD_DASH" ] \
+  || fail "dashboard.sh --install scrubbed data.js without systemd --user"
+# 3. Terminal mode off: omits conveyor-term foreground command.
+printf '{"mode":"off"}\n' > "$NS/rulings/dashboard-term.json"
+rc=0
+ns_out=$(ns_install "$NS/out-new") || rc=$?
+[ "$rc" -ne 0 ] || fail "dashboard.sh --install succeeded without systemd --user (mode off)"
+! grep -qF 'dashboard_term_service.sh run' <<<"$ns_out" \
+  || fail "dashboard.sh --install printed conveyor-term command when mode is off: $ns_out"
+# 4. Malformed terminal policy: reports error instead of silently treating as off.
+printf '{bad json\n' > "$NS/rulings/dashboard-term.json"
+rc=0
+ns_out=$(ns_install "$NS/out-new") || rc=$?
+[ "$rc" -ne 0 ] || fail "dashboard.sh --install succeeded without systemd --user (bad policy)"
+grep -qF 'could not read terminal policy' <<<"$ns_out" && ! grep -qF 'dashboard_term_service.sh run' <<<"$ns_out" \
+  || fail "dashboard.sh --install hid malformed terminal policy: $ns_out"
+# 5. E1: can-open refusal runs before the systemd --user probe and suppresses the foreground hint.
+printf '{"mode":"off"}\n' > "$NS/rulings/dashboard-term.json"
+rc=0
+ns_out=$(ns_install "$NS/out-new" env FAKE_CAN_OPEN_RC=1) || rc=$?
+[ "$rc" -ne 0 ] || fail "dashboard.sh --install succeeded when can-open failed without systemd --user"
+grep -qF '"No login on this device" is off' <<<"$ns_out" \
+  && ! grep -qF 'run the Board in the foreground instead' <<<"$ns_out" \
+  || fail "dashboard.sh --install hid can-open refusal behind systemd probe: $ns_out"
+[ ! -e "$NS/mutated" ] && [ ! -e "$NS/out-new" ] && [ ! -e "$NS/config/systemd/user/dashboard.service" ] \
+  || fail "dashboard.sh --install mutated state on can-open failure without systemd --user"
 
 echo "dashboard-service: ok"

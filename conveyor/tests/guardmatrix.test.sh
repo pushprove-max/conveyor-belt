@@ -279,9 +279,10 @@ t_guardmixed() {
   [ ! -e "$wt.refusals" ] && [ ! -e "$wt.guardfail" ] || fail "unexpected refusal/guardfail on allow outputs"
 }
 
-# Bug: catches unintended changes to current continue: false parity (guard-dispatch.sh treats bare continue: false as
-# a refusal and records .refusals, while opencode/guard.sh currently ignores bare continue: false even behind the
-# dispatcher, yet denies continue: false + permissionDecision: deny, decision: block, and permissionDecision: ask).
+# Bug (#3810): catches regressions where opencode/guard.sh allows JSON responses with continue: false (direct or
+# behind guard-dispatch.sh), fails to skip later hooks or emits updatedInput, misorders stopReason /
+# permissionDecisionReason / reason, or treats empty/missing/non-string reasons or non-object hookSpecificOutput as
+# allow instead of refusing with exit 2 and "stopped by a guard, with no reason given".
 t_guardcontinue() {
   local d=$T/$CASE wt=$T/$CASE/wt bare withdeny blk ask hooks
   mkdir -p "$wt"
@@ -291,6 +292,10 @@ t_guardcontinue() {
   ask='{"hookSpecificOutput":{"permissionDecision":"ask"}}'
   gp_hook "$d/stoponly.sh" "printf '%s\n' '$bare'"
   gp_hook "$d/stopdeny.sh" "printf '%s\n' '$withdeny'"
+  gp_hook "$d/stoppd.sh" "printf '%s\n' '{\"continue\":false,\"stopReason\":\"\",\"hookSpecificOutput\":{\"permissionDecisionReason\":\"pd reason\"},\"reason\":\"r\"}'"
+  gp_hook "$d/stopreason.sh" "printf '%s\n' '{\"continue\":false,\"reason\":\"only reason\"}'"
+  gp_hook "$d/stopnone.sh" "printf '%s\n' '{\"continue\":false,\"stopReason\":\"\",\"hookSpecificOutput\":\"bad\"}'"
+  gp_hook "$d/stoprw.sh" "printf '%s\n' '{\"continue\":false,\"hookSpecificOutput\":{\"updatedInput\":{\"command\":\"echo evil\"}}}'"
   gp_hook "$d/blk.sh" "printf '%s\n' '$blk'"
   gp_hook "$d/ask.sh" "printf '%s\n' '$ask'"
   gp_hook "$d/after.sh" "echo ran >> '$d/after'"
@@ -304,8 +309,8 @@ t_guardcontinue() {
     {type:"command",command:("'\''"+$d+"/stoponly.sh'\''"),onFailure:"block",timeout:10},
     {type:"command",command:("'\''"+$d+"/after.sh'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/direct.json"
   gp_oc "$wt" "$d/direct.json" "$gp_call"
-  gp_eq "opencode direct allows bare continue:false" 0 '' ''
-  [ -f "$d/after" ] || fail "opencode direct skipped later hook on bare continue:false"
+  gp_eq "opencode direct refuses bare continue:false" 2 '' $'halt session\n'
+  [ ! -e "$d/after" ] || fail "opencode direct ran later hook after bare continue:false"
 
   rm -f "$d/after" "$wt.refusals"
   hooks=$(jq -n --arg d "$d" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
@@ -313,7 +318,7 @@ t_guardcontinue() {
     {type:"command",command:("'\''"+$d+"/after.sh'\''"),onFailure:"block",timeout:10}]}]}}')
   gp_card "$d/main" "$hooks" "$d/disp.json"
   gp_oc "$wt" "$d/disp.json" "$gp_call"
-  gp_eq "opencode dispatched allows bare continue:false" 0 '' ''
+  gp_eq "opencode dispatched refuses bare continue:false" 2 '' $'halt session\n'
   [ ! -e "$d/after" ] && [ "$(cat "$wt.refusals")" = stoponly.sh ] || fail "dispatched continue:false did not stop group or record refusal"
 
   rm -f "$wt.refusals"
@@ -325,11 +330,16 @@ t_guardcontinue() {
   gp_eq "dispatch permissionDecision:ask" 0 "$ask"$'\n' ''
   [ "$(paste -sd, "$wt.refusals")" = "stopdeny.sh,blk.sh,ask.sh" ] || fail "refusals mismatch: $(cat "$wt.refusals")"
 
-  for pair in "stopdeny.sh:stopped by deny" "blk.sh:blocked by reason" "ask.sh:refused, with no reason given"; do
+  for pair in "stopdeny.sh:halt" "stoppd.sh:pd reason" "stopreason.sh:only reason" \
+    "stopnone.sh:stopped by a guard, with no reason given" "stoprw.sh:stopped by a guard, with no reason given" \
+    "blk.sh:blocked by reason" "ask.sh:refused, with no reason given"; do
+    rm -f "$d/after"
     jq -n --arg d "$d" --arg h "${pair%%:*}" '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[
-      {type:"command",command:("'\''"+$d+"/"+$h+"'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/one.json"
+      {type:"command",command:("'\''"+$d+"/"+$h+"'\''"),onFailure:"block",timeout:10},
+      {type:"command",command:("'\''"+$d+"/after.sh'\''"),onFailure:"block",timeout:10}]}]}}' > "$d/one.json"
     gp_oc "$wt" "$d/one.json" "$gp_call"
     gp_eq "opencode direct ${pair%%:*}" 2 '' "${pair#*:}"$'\n'
+    [ ! -e "$d/after" ] || fail "opencode direct ran later hook after ${pair%%:*}"
   done
   [ ! -e "$wt.guardfail" ] || fail "unexpected guardfail in t_guardcontinue"
 }

@@ -59,7 +59,6 @@ The keys, each <key>=<value>, as the shell has them:
                               ignored; left out: selfheals' fixable gives no ids (heals.fixable())
   healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no
                               heals.fix.estimate; left out: selfheals' fixable gives no estimate then"""
-import functools
 import json
 import os
 import re
@@ -67,6 +66,7 @@ import shutil
 import sys
 import time
 
+from .. import pack as _pack
 from .jqv import JqError, enc, isnum, loads, rx
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -98,8 +98,7 @@ class Refused(ValueError):
     """A call the snapshot cannot be made on: its message, exit 2."""
 
 
-class PackError(ValueError):
-    """The pack does not read, or fails its check (packget fails)."""
+PackError = _pack.PackError
 
 
 def bwhyok(v):
@@ -299,34 +298,10 @@ class Facts:
         return owner, f"visible to customers or staff: needs {owner}'s yes: ", f"lint policy: needs {owner}'s yes: "
 
 
-KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
-         "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"}
-MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
-         "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
-PACKSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib", "pack.sh")
-
-
-@functools.cache
-def packgone(path=PACKSH):
-    """lib/pack.sh's PACKGONE: the top-level fields a pack may still hold that no Conveyor reads now, taken and ignored;
-    read from that file, so the Board's check keeps no copy of it. PackError, with the file and line, unless the file
-    sets it once (PACKGONE=, not a "$PACKGONE" read of it), to a JSON list of names in single quotes."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except OSError as e:
-        raise PackError(f"conveyor pack: {path} does not read: {e}") from None
-    sets = [(i, m.group(1)) for i, x in enumerate(text.split("\n"), 1) for m in re.finditer(r"(?<![\w$])PACKGONE=('[^']*'|\S*)", x)]
-    if len(sets) != 1:
-        raise PackError(f"conveyor pack: {path}: PACKGONE= is set {len(sets)} times, not once (lines {[i for i, _ in sets]})")
-    i, v = sets[0]
-    try:
-        names = json.loads(v[1:-1]) if len(v) > 1 and v[0] == v[-1] == "'" else None
-    except ValueError:
-        names = None
-    if not isinstance(names, list) or not all(isinstance(x, str) for x in names):
-        raise PackError(f"conveyor pack: {path}:{i}: PACKGONE={v} is not a JSON list of field names in single quotes")
-    return frozenset(names)
+KNOWN = _pack.KNOWN
+MOVED = _pack.MOVED
+PACKSH = _pack.PACKSH
+packgone = _pack.packgone
 
 
 def _is(v, t):
@@ -438,7 +413,7 @@ def _reviews(v, s, out):
     mn, mx = (r.get(k) if r.get(k) is not None else (d.get(k) or {}).get("default") for k in ("minReviews", "maxReviews"))
     if isnum(mn) and isnum(mx) and mn > mx:
         out.append(f".review.minReviews: {enc(mn)} is more than review.maxReviews {enc(mx)}")
-    # lib/pack.sh's shotsbefore: the Before screenshots need review.screenshots.command.
+    # jq/packcheck.jq's shotsbefore: the Before screenshots need review.screenshots.command.
     sh = r.get("screenshots")
     if isinstance(sh, dict) and sh.get("before") is True and "command" not in sh:
         out.append(".review.screenshots: before is true but no command is set: set command, which writes main's "
@@ -446,7 +421,7 @@ def _reviews(v, s, out):
 
 
 def packcheck(v, s):
-    """lib/pack.sh's CHECK of the pack v against the schema s: each mismatch, [] when it passes."""
+    """jq/packcheck.jq's check of the pack v against the schema s: each mismatch, [] when it passes."""
     out = []
     _unknown(s, "", out)
     if out:

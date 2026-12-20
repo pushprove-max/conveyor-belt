@@ -55,6 +55,11 @@ prepare() { # <create|exec> <models in force> [want_cli]
     return 1
   fi
   cli=$lane_cli
+  if [ "$mode" = create ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
+    echo "conveyor: research lane (claude) skipped: Claude Code is not installed"
+    skipped=1
+    return 0
+  fi
   model=$(jq -er '.model' <<<"$lane") && effort=$(jq -er '.effort' <<<"$lane") || return 1
   err=$(jq -er --argjson lane "$lane" --arg cli "$cli" "$OKMODELS"'
     okmodels("builder")[$cli] | arrays
@@ -96,6 +101,10 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
     || [ "$(git -C "$w" rev-parse --show-toplevel)" != "$(cd "$w" && pwd -P)" ] || [ "$(cd "$w" && pwd -P)" = "$(cd "$main" && pwd -P)" ]; then
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
   fi
+  if [ "$mode" = exec ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
+    echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or set lanes.research.cli to codex, opencode, or antigravity" >&2
+    return 1
+  fi
   ld=${CONVEYOR_STATE_DIR:?}/lanes/research
   cfg=${CONVEYOR_STATE_DIR:?}/lanes/research-config
   if [ "$cli" = antigravity ]; then
@@ -116,8 +125,9 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
 }
 
 create() { # <models in force>
-  local main lane w ld f empty cli model effort settings='' launch=()
+  local main lane w ld f empty cli model effort settings='' launch=() skipped=''
   prepare create "$1" || return 1
+  [ -z "$skipped" ] || return 0
   lanenote "$HOSTF" research "$main" "$w" || return 1
   printf 'conveyor: start the research lane with: cd %q &&' "$w"
   printf ' %q' "${launch[@]}"
@@ -145,6 +155,8 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity>
 cliwire() {
   case $cli in
     claude)
+      local rq
+      rq=$(. "$HERE/../lib/requires.sh" && req_guards --require) || { echo "conveyor: $rq" >&2; return 1; }
       claudesettings || return 1
       settings=$w/.claude/settings.local.json
       launch=(claude --strict-mcp-config --mcp-config /dev/null) ;;

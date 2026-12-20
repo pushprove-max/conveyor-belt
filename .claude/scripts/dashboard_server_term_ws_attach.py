@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) right before dashboard_server_term_ws.py,
-# not a module of its own: active WebSocket PTY attachment tracking, wake pipe, and eviction ranking.
+# Part of dashboard_server.py: active WebSocket PTY attachment tracking, wake pipe, and eviction ranking.
 import os
 import threading
 import time
@@ -10,7 +9,7 @@ TERM_ATTACHMENTS = set()
 TERM_WS_SHUTTING_DOWN = False
 TERM_WS_SHUTDOWN_DRAIN = 1.4  # close-frame flush budget on SIGTERM (headroom under 2 s exit limit)
 TERM_WS_SHUTDOWN_EXIT = 1.6   # total wait budget on SIGTERM before closing the server and exiting
-_TERM_ATTACH_SEQ = 0
+_TERM_ATTACH_SEQ: int = 0
 
 
 class _TermAttachment:

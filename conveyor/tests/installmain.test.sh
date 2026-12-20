@@ -184,13 +184,15 @@ EOF
 t_termserviceensure() {
   local d=$T/$CASE/ts sdir="$T/$CASE/ts/sp scripts"
   setup '[]'
-  mkdir -p "$sdir" "$d/rulings"
+  mkdir -p "$sdir" "$d/rulings" "$d/bin"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/systemctl"
+  chmod +x "$d/bin/systemctl"
   printf '#!/usr/bin/env bash\necho "unknown option -- D" >&2; exit 1\n' > "$d/tmux-nod"
   printf '#!/usr/bin/env bash\ncase "$1" in probe) printf "tmux=%%s\\nno_start=yes\\nwindow_size_latest=yes\\ndefault_terminal=tmux-256color\\n" "${TS_TMUX_BIN}";; install) echo install >> "%s/inst"; exit "${TS_INST_RC:-0}";; esac\n' "$d" > "$sdir/dashboard_term_service.sh"
   chmod +x "$d/tmux-nod" "$sdir/dashboard_term_service.sh"
   # 1. Malformed policy warns without installing.
   printf '{bad json\n' > "$d/rulings/dashboard-term.json"
-  R=$R CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json fx_in '
+  R=$R CONVEYOR_DASHBOARD_AUTH=$d/rulings/dashboard-auth.json PATH="$d/bin:$PATH" fx_in '
     . "$HERE/lib/install.sh" || exit 9
     termservice_ensure "'"$sdir"'" > "'"$d"'/bad.out" 2>&1 || exit 11
     rm -f "'"$d"'/rulings/dashboard-term.json"
@@ -210,6 +212,7 @@ t_termserviceensure() {
     routeask() { return 0; }
     autoupdate() { return 0; }
     install() { return 0; }
+    default_version_set() { return 0; }
     heldstart() { return 0; }
     serenasetup() { return 0; }
     leanset() { return 0; }
@@ -269,9 +272,11 @@ t_termprune() {
     "${SRC%/*}/.claude/scripts/dashboard_term_service.sh" "$b/tmux" \
     > "$V/$c1/.claude/scripts/dashboard_term_service.sh"
   cp "$V/$c1/.claude/scripts/dashboard_term_service.sh" "$V/$c3/.claude/scripts/dashboard_term_service.sh"
+  # stub: answers show-environment on Linux so termservice_ensure never probes the host systemd --user manager (E3).
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${CONVEYOR_HOST_OS:-unset} $*" >> "%s/sd.log"\nexit 0\n' "$d" > "$b/systemctl"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$b/tmux"
   printf '#!/usr/bin/env bash\nexit 7\n' > "$b/curl"
-  chmod +x "$V/$c1/.claude/scripts/dashboard_term_service.sh" "$V/$c3/.claude/scripts/dashboard_term_service.sh" "$b/tmux" "$b/curl"
+  chmod +x "$V/$c1/.claude/scripts/dashboard_term_service.sh" "$V/$c3/.claude/scripts/dashboard_term_service.sh" "$b/systemctl" "$b/tmux" "$b/curl"
   jq -n --arg c1 "$c1" --arg c2 "$c2" --arg c3 "$c3" --arg c4 "$c4" --arg c5 "$c5" \
     '{commit: $c5, taken: [$c1, $c2, $c3, $c4, $c5]}' > "$R/.git/conveyor-engine.json"
   # shellcheck disable=SC2016 # expanded inside fx_in
@@ -298,6 +303,8 @@ t_termprune() {
     { doctor 2>&1 || :; } > "'"$d"'/doc.out"
   '
   [ "$RC" = 0 ] || fail "t_termprune failed (exit $RC): $(cat "$d/run.out" "$d"/*.out 2>/dev/null)"
+  grep -q '^Linux ' "$d/sd.log" && ! grep -q '^Darwin ' "$d/sd.log" \
+    || fail "systemd_user_ok did not respect CONVEYOR_HOST_OS: $(cat "$d/sd.log" 2>/dev/null)"
   grep -qF 'refusing unsafe path' "$d/bad.out" \
     || fail "termservice_ensure did not use term_unit_path path-safety check: $(cat "$d/bad.out")"
   grep -qF "$d/cfg/systemd/user/conveyor-term.service"$'\t'"$V/$c1/.claude/scripts/dashboard_term_service.sh" "$d/svc.out" \

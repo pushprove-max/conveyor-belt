@@ -43,6 +43,10 @@ ENGINELOG=$MAIN/.git/conveyor-engine.log
 # The files outside the installs that name one by its path (a research lane's settings, written by lanes/research.sh;
 # the machine's service, by install-service), one a line: prune() keeps each install one of them still names.
 USES=${VERSIONS%/*}/uses
+# The per-user default Conveyor version pointer (default_version_set(), lib/install.sh): holds `versions/<40-hex>/`
+# and is listed in USES so older prune() implementations protect its commit automatically.
+# shellcheck disable=SC2034 # read by lib/install.sh, which conveyor.sh sources beside this file
+DEFAULT_VERSION=${VERSIONS%/*}/default-version
 # The main checkouts of the projects that follow the plugin on this machine, one a line, each listed by its own take
 # (taken(), which setup runs too): prune() keeps every install one of them names in its ENGINE, also when the host
 # file of the project pruning does not list it.

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term.py and before
-# dashboard_server_term_ws.py, not a module of its own: typed Foreman launcher (POST /api/terms {kind: 'foreman',
+# Part of dashboard_server.py: typed Foreman launcher (POST /api/terms {kind: 'foreman',
 # repo, cli}), verified local checkout resolution (directory ownership, main git checkout, exact host/owner/name
 # git remote identity, and foreman.groups primary project), external-terminal detection, and GET /api/terms foreman
 # status reporting. Local checkout resolution delegates to conveyor/pylib/local_checkout.py.
@@ -10,6 +9,11 @@ import shlex
 import stat
 import subprocess
 import sys
+
+import dashboard_server_base as _base
+import dashboard_server_control as _control
+import dashboard_server_term as _term
+import dashboard_server_term_grants as _term_grants
 
 TERM_FOREMAN_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
 TERM_FOREMAN_TIMEOUT = 10
@@ -25,7 +29,7 @@ _TERM_FOREMAN_RUNNING_CODE = (
 
 
 def _term_local_checkout_mod():
-    conveyor_dir = os.path.join(globals()['PLUGIN_ROOT'], 'conveyor')
+    conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
     if conveyor_dir not in sys.path:
         sys.path.insert(0, conveyor_dir)
     from pylib import local_checkout
@@ -90,10 +94,9 @@ def _term_valid_groups(raw_groups):
 
 def _term_host_meta():
     """Read hostfile.sh output plus raw host.json foreman.groups, stateDir, and records[].ledger."""
-    g = globals()
-    host_data = g['read_host_file'](g['board_main']())
+    host_data = _control.read_host_file(_control.board_main())
     try:
-        raw = g['host_file']()
+        raw = _control.host_file()
     except ValueError:
         raw = {}
     if not isinstance(raw, dict):
@@ -102,7 +105,7 @@ def _term_host_meta():
     groups = _term_valid_groups(fm.get('groups') if isinstance(fm, dict) else None)
     state_dir = raw.get('stateDir')
     state_dir = _term_expand_tilde(state_dir) if isinstance(state_dir, str) and state_dir else None
-    if state_dir and (not os.path.isabs(state_dir) or g['CONTROL_CHAR'].search(state_dir)):
+    if state_dir and (not os.path.isabs(state_dir) or _base.CONTROL_CHAR.search(state_dir)):
         state_dir = None
     ledgers = {}
     raw_recs = raw.get('records')
@@ -110,7 +113,7 @@ def _term_host_meta():
         for rec in raw_recs:
             if isinstance(rec, dict) and isinstance(rec.get('repo'), str) and isinstance(rec.get('ledger'), str):
                 led = _term_expand_tilde(rec['ledger'])
-                if os.path.isabs(led) and not g['CONTROL_CHAR'].search(led):
+                if os.path.isabs(led) and not _base.CONTROL_CHAR.search(led):
                     ledgers[rec['repo']] = led
     records = [(r['repo'], r['main']) for r in host_data['records']]
     return {
@@ -186,14 +189,13 @@ def _term_foreman_dir_for(checkout, meta):
 
 def _term_expected_remote(primary_main, target):
     """Read the build host checkout's remote URL via run_script SSH and parse with local_checkout.parse_git_remote."""
-    g = globals()
     cmd = (
         f'cd {shlex.quote(primary_main)} || exit 1; '
         'r=$(jq -r \'.remote // "origin" | strings\' .conveyor/project.json 2>/dev/null); '
         'git remote get-url -- "${r:-origin}"'
     )
     try:
-        run = g['run_script'](
+        run = _control.run_script(
             ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '--', target, cmd],
             TERM_FOREMAN_TIMEOUT,
             stdin='',
@@ -207,8 +209,7 @@ def _term_expected_remote(primary_main, target):
 
 def _term_resolve_foreman_checkout(repo):
     """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     lc = _term_local_checkout_mod()
     try:
         meta = _term_host_meta()
@@ -239,7 +240,7 @@ def _term_resolve_foreman_checkout(repo):
     expected = _term_expected_remote(primary_main, meta['target'])
     if expected is None:
         raise refuse(f'could not verify git remote identity for {primary}', 409, 'invalid-repo')
-    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=g['board_main'](), expected=expected)
+    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=_control.board_main(), expected=expected)
     if real is None:
         raise refuse(
             f'no verified local checkout for {primary} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
@@ -259,10 +260,9 @@ def _term_resolve_foreman_checkout(repo):
 
 def _term_foreman_running(foreman_dir, sid):
     """Delegate liveness check to the engine's pylib.foreman.start.running(sid)."""
-    g = globals()
-    conveyor_dir = os.path.join(g['PLUGIN_ROOT'], 'conveyor')
+    conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
     try:
-        run = g['run_script'](
+        run = _control.run_script(
             [sys.executable, '-S', '-c', _TERM_FOREMAN_RUNNING_CODE, conveyor_dir, foreman_dir, sid],
             TERM_FOREMAN_TIMEOUT,
             stdin='',
@@ -298,7 +298,7 @@ def _term_local_foreman_dir(primary, primary_main, meta):
     host_cfg = meta['raw']
     recs = _term_host_records(meta, override=(primary, primary_main))
     remote = lc.is_remote_host(host_cfg)
-    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=globals()['board_main']() if remote else None)
+    real = lc.local_checkout(primary, recs, host_cfg, fallback_main=_control.board_main() if remote else None)
     if real is not None:
         return _term_foreman_dir_for(real, meta)
     if remote and meta['stateDir'] and _term_state_owner_matches(primary_main, meta['stateOwner']):
@@ -343,7 +343,7 @@ def _term_foreman_script(cwd):
     local_conv = os.path.join(cwd, 'conveyor', 'conveyor.sh')
     if os.path.isfile(local_conv):
         return local_conv
-    plugin_conv = os.path.join(globals()['PLUGIN_ROOT'], 'conveyor', 'conveyor.sh')
+    plugin_conv = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
     if os.path.isfile(plugin_conv):
         return plugin_conv
     return None
@@ -367,8 +367,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
     detect external Foremen (refusing with 409 when external and takeover is False), and start the official
     `foreman --cli <cli>` (with `--new` when new is True) inside conveyor-term tmux. When takeover is True, sets
     CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
     info = _term_resolve_foreman_checkout(repo)
@@ -401,7 +400,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
             )
         return {'external': external}
 
-    return g['_term_create_session'](
+    return _term._term_create_session(
         kind='foreman',
         repo=primary,
         label=label,

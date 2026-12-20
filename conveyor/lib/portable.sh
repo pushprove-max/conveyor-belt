@@ -17,6 +17,69 @@ P_DIR=${BASH_SOURCE[0]%/*}
 case "$P_DIR" in /*) ;; *) P_DIR=$(cd "$P_DIR" && pwd) ;; esac
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
 
+# True on WSL (Windows Subsystem for Linux): checks /proc/sys/fs/binfmt_misc/WSLInterop or /proc/version (under
+# P_HOSTROOT), never WSL_INTEROP alone (which vanishes in services). Reuses p_darwin/P_OS; parses in bash 3.2.
+p_wsl() {
+  local v=''
+  ! p_darwin && [ "$P_OS" = Linux ] || return 1
+  [ -e "$P_HOSTROOT/proc/sys/fs/binfmt_misc/WSLInterop" ] && return 0
+  if [ -r "$P_HOSTROOT/proc/version" ]; then
+    IFS= read -r v < "$P_HOSTROOT/proc/version" || :
+    case $v in
+      *[Mm][Ii][Cc][Rr][Oo][Ss][Oo][Ff][Tt]*|*[Ww][Ss][Ll]*) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+# The filesystem type (ext4, 9p, drvfs, tmpfs, ...) of <path> on Linux, resolving symlinks and nonexistent paths
+# through their nearest existing ancestor. Uses findmnt when P_HOSTROOT is empty, else longest-prefix matching on
+# $P_HOSTROOT/proc/mounts (single-pass unescape, path-boundary match, later mounts win). Parses in bash 3.2.
+p_fstype() { # <path>
+  local p up fs=''
+  [ -n "${1:-}" ] || return 1
+  ! p_darwin && [ "$P_OS" = Linux ] || return 1
+  p=$(p_realpath "$1") || return 1
+  up=$p
+  while [ ! -e "$up" ] && [ "$up" != / ]; do
+    up=${up%/*}
+    up=${up:-/}
+  done
+  if [ -z "$P_HOSTROOT" ] && command -v findmnt >/dev/null 2>&1; then
+    fs=$(findmnt -n -o FSTYPE --target "$up" 2>/dev/null) || fs=''
+    fs=${fs%%$'\n'*}
+    [ -n "$fs" ] && { printf '%s\n' "$fs"; return 0; }
+  fi
+  [ -r "$P_HOSTROOT/proc/mounts" ] || return 1
+  fs=$(P_FS_PATH=$up awk '
+    function unesc(s,  out, i, c, code) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i + 3 <= length(s)) {
+          code = substr(s, i + 1, 3)
+          if (code == "040") { out = out " "; i += 3; continue }
+          if (code == "011") { out = out "\t"; i += 3; continue }
+          if (code == "012") { out = out "\n"; i += 3; continue }
+          if (code == "134") { out = out "\\"; i += 3; continue }
+        }
+        out = out c
+      }
+      return out
+    }
+    BEGIN { p = ENVIRON["P_FS_PATH"]; best = 0; out = "" }
+    {
+      mp = unesc($2)
+      if (mp == "/" && substr(p, 1, 1) == "/") len = 1
+      else if (p == mp || (length(p) > length(mp) && substr(p, 1, length(mp) + 1) == mp "/")) len = length(mp)
+      else next
+      if (len >= best) { best = len; out = $3 }
+    }
+    END { if (out != "") print out }
+  ' "$P_HOSTROOT/proc/mounts" 2>/dev/null) || fs=''
+  [ -n "$fs" ] && printf '%s\n' "$fs"
+}
+
 p_notify() { # <title> <message>
   [ "${CONVEYOR_NO_NOTIFY:-}" != 1 ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 0
   if p_darwin; then

@@ -1,0 +1,35 @@
+{
+  "SERENAREAD": [
+    "find_symbol",
+    "find_referencing_symbols",
+    "get_symbols_overview"
+  ],
+  "SERENAWRITE": [
+    "create_text_file",
+    "replace_content",
+    "replace_in_files",
+    "delete_lines",
+    "replace_lines",
+    "insert_at_line",
+    "replace_symbol_body",
+    "insert_after_symbol",
+    "insert_before_symbol",
+    "rename_symbol",
+    "safe_delete_symbol",
+    "write_memory",
+    "edit_memory",
+    "delete_memory",
+    "rename_memory",
+    "execute_shell_command",
+    "serena_repl",
+    "open_dashboard",
+    "activate_project",
+    "remove_project",
+    "onboarding",
+    "jet_brains_move",
+    "jet_brains_safe_delete",
+    "jet_brains_inline_symbol",
+    "jet_brains_rename",
+    "jet_brains_debug"
+  ]
+}

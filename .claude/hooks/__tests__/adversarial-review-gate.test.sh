@@ -7,6 +7,9 @@ set -u
 SRC=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CONVEYOR_HOOK_FIRE_LOG=/dev/null XDG_DATA_HOME=$T/data TMPDIR=$T/tmp CONVEYOR_REVIEW_GATE_BYPASS=1
+# CONVEYOR_GUARD_BIN selects the Rust guard binary; unset it so guard-dispatch.sh runs the shell path (this fixture
+# sets XDG_DATA_HOME=$T/data with no binary there).
+unset CONVEYOR_GUARD_BIN
 mkdir -p "$T/tmp"
 HOOK=$SRC/conveyor/guards/adversarial-review-gate.sh
 PASS=0 FAIL=0
@@ -51,7 +54,11 @@ check "a quoted mention stays data" none "$(read_as 'echo "./release.sh"')"
 # Only dispatch can catch a shortcut that skips a custom script before the hook runs.
 payload='{"tool_name":"Bash","tool_input":{"command":"true && bash ../bin/release.sh | cat"}}'
 out=$(CONVEYOR_REVIEW_GATE_BYPASS=0 REVIEW_GATE_BASE_REF=missing bash "$SRC/conveyor/guard-dispatch.sh" 120 "'$SRC'/conveyor/guards/adversarial-review-gate.sh" <<<"$payload" 2>&1)
-check "a custom deploy with no resolvable base is refused through dispatch ($out)" 2 "$?"
+rc=$?
+# Check the refusal text too so a dispatcher failure (exit 2 without running the hook) cannot pass silently.
+match=0
+[[ $out == *"BLOCKED: review gate cannot resolve missing"* ]] && match=1
+check "a custom deploy with no resolvable base is refused through dispatch ($out)" "rc=2 match=1" "rc=$rc match=$match"
 
 git init -q
 git config user.name fixture

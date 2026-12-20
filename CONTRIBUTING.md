@@ -172,7 +172,14 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   before the tag (`conveyor.sh release-prep` and `conveyor.sh release`, [Releases](docs/releases.md)). No push or
   pull request starts a test run.
 
-Windows under WSL is not named as supported: no test runs on it.
+Conveyor supports Windows under WSL2. Keep checkouts, worktrees, state, versions, and `TMPDIR` on the Linux ext4
+filesystem, not on `9p` or `drvfs` mounts. `conveyor.sh doctor` checks filesystem mounts, `bwrap` user namespaces,
+`/dev/shm` size, optional `gcc` and `libjq.so.1`, Chromium, and `tmux` (3.2 or newer with `-D`/`-N` and
+`tmux-256color`). Browser opening tries `wslview`, `cmd.exe`, and `xdg-open`, skipping `cmd.exe` when interop is
+disabled, and prints the URL on failure. Without `systemd --user`, service setup stops no service and writes no unit
+file, and prints foreground commands instead (`conveyor machine`, the resolved Board command with `CONVEYOR_MAIN`, and
+`dashboard_term_service.sh run` when terminal mode is enabled). Verify WSL2 changes against the
+[WSL2 acceptance checklist](docs/setup.md#wsl2-acceptance-checklist).
 
 ## Foreman live check
 

@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: safe OpenSSH ControlMaster
-# socket setup, stale-master teardown and host_argv() for interactive Board-to-host SSH calls.
+# Part of dashboard_server.py: safe OpenSSH ControlMaster socket setup, stale-master teardown and host_argv() for
+# interactive Board-to-host SSH calls.
+import os
+import re
+import shlex
 import stat
+import subprocess
 
-SSH_MUX_RE = globals()['re'].compile(r'^[A-Za-z0-9/._-]+$')
+SSH_MUX_RE = re.compile(r'^[A-Za-z0-9/._-]+$')
 SSH_MUX_MAX = 45  # /%C (41) + OpenSSH temp suffix (17) + 45 = 103 < 104-byte Unix socket limit (macOS/Linux)
 SSH_MUX_FALLBACK = '/tmp'
 
@@ -13,7 +17,6 @@ def ssh_mux_dir():
     Checks XDG_CACHE_HOME (or ~/.cache)/conveyor/board-ssh, then <SSH_MUX_FALLBACK>/conveyor-board-ssh-<uid>; rejects
     non-absolute paths, unsafe characters (spaces, %, $, etc.), '..' segments, paths over SSH_MUX_MAX bytes, symlinks
     and directories owned by another user."""
-    os = globals()['os']
     uid = os.getuid()
     cache = (os.environ.get('XDG_CACHE_HOME') or (os.path.join(os.environ['HOME'], '.cache') if os.environ.get('HOME') else '')).rstrip('/')
     candidates = ([os.path.join(cache, 'conveyor', 'board-ssh')] if cache else []) + [
@@ -77,7 +80,7 @@ def ssh_mux_clear(argv, probe=False, env=None):
     cp = _ssh_control_path(argv)
     if not cp:
         return
-    os, sp = globals()['os'], globals()['subprocess']
+    sp = subprocess
     try:
         with os.scandir(os.path.dirname(cp)) as entries:
             if not any(entries):
@@ -103,4 +106,4 @@ def host_argv(target, script):
     sockd = ssh_mux_dir()
     if sockd is not None:
         argv += ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', f'ControlPath={sockd}/%C']
-    return argv + [target, 'bash -c ' + globals()['shlex'].quote(script)]
+    return argv + [target, 'bash -c ' + shlex.quote(script)]

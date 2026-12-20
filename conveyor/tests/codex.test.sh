@@ -137,14 +137,15 @@ EOF
 # The hook's fast path (unguarded, screen.mjs) and Serena's search tools. Bugs: an update_plan or view_image call no
 # hook and no deny rule covers still spawns guard.sh; a view_image the deny rules cover, or an update_plan a hook's
 # matcher names, is allowed unscreened; a Serena search tool is refused, or runs without the hooks that match it; a
-# Serena tool that writes, or another server's tool, is let through; SERENAREAD that is missing, empty or on two lines
-# in lib/serena.sh lets an MCP tool through. The hook is run directly, as Codex runs it, from a copy of the engine's
-# codex/, opencode/, lib/serena.sh and lib/guardfail.sh (guard.sh's guardname()), so the case can change that line; a `bash` first on PATH counts each spawn of guard.sh.
+# Serena tool that writes, or another server's tool, is let through. Invalid data/serena-tools.json cases are in
+# serena-tools.test.sh. The hook is run directly, as Codex runs it, from a copy of the engine's codex/, opencode/,
+# data/serena-tools.json, lib/serena.sh and lib/guardfail.sh (guard.sh's guardname()); a `bash` first on PATH counts
+# each spawn of guard.sh.
 t_codexfastpath() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
-  d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib"
-  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$SRC/lib/guardfail.sh" "$e/lib/" || fail "the engine copy could not be made"
-  eval "$(grep '^SERENAREAD=' "$SRC/lib/serena.sh")" && [ "${#SERENAREAD[@]}" -gt 1 ] || fail "lib/serena.sh has no SERENAREAD of more than one tool"
+  d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib" "$e/data"
+  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$SRC/lib/guardfail.sh" "$e/lib/" && cp "$SRC/data/serena-tools.json" "$e/data/" || fail "the engine copy could not be made"
+  mapfile -t SERENAREAD < <(jq -er '.SERENAREAD[]' "$SRC/data/serena-tools.json") && [ "${#SERENAREAD[@]}" -gt 1 ] || fail "data/serena-tools.json has no SERENAREAD of more than one tool"
   gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
   jq -n --argjson b "$(gshook "$d" Bash)" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [$b]}}' > "$d/s.json"
   jq -n --argjson t "$(gshook "$d" 'TodoWrite|mcp__serena__find_symbol')" '{hooks: {PreToolUse: [$t]}}' > "$d/todo.json"
@@ -171,15 +172,6 @@ t_codexfastpath() {
   grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
     && grep -qF 's mcp__other__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__other__find_symbol is not one a card session may use' <<<"$out" \
     || fail "mcp__serena__replace_symbol_body, or mcp__other__find_symbol, was let through: $out"
-  # SERENAREAD as the hook cannot read it: no line, an empty list, two lines. The refusal names the line it rejects
-  # (bug caught: one message for all three, with no line number, so a duplicate could not be found).
-  grep -v '^SERENAREAD=' "$SRC/lib/serena.sh" > "$d/rest"; n=$(($(wc -l < "$d/rest") + 1))
-  for v in "|no line sets it" "SERENAREAD=()|line $n is \"SERENAREAD=()\"" \
-    $'SERENAREAD=(find_symbol)\nSERENAREAD=(replace_symbol_body)'"|lines $n and $((n + 1)) each set it"; do
-    cp "$d/rest" "$e/lib/serena.sh"; [ -z "${v%|*}" ] || printf '%s\n' "${v%|*}" >> "$e/lib/serena.sh"
-    o=$(call s mcp__serena__find_symbol '{"name_path":"f"}'); grep -qF "spawns 0 rc=2 conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in $e/lib/serena.sh) cannot be read (${v#*|})" <<<"$o" \
-      || fail "with lib/serena.sh's SERENAREAD lines [${v%|*}], mcp__serena__find_symbol was not refused naming (${v#*|}): $o"
-  done
 }
 
 # Bugs: a Codex build starts and runs unguarded with a Codex that cannot run hooks headless, or with the guard hook

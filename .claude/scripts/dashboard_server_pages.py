@@ -1,32 +1,53 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the first half of the
-# page server's request handler, which Handler (dashboard_server_handler.py) takes from Pages.
+# Part of dashboard_server.py: page serving, login/MFA/setup routes, caching, and plugin-note/release-notes helpers.
+import datetime
+import email.utils
+import fcntl
+import io
+import ipaddress
+import json
+import os
 import posixpath
+import re
+import secrets
+import shlex
 import stat
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_bundle as _bundle
+import dashboard_server_control as _control
+import dashboard_server_feed as _feed
+import dashboard_server_ssh as _ssh
+import dashboard_server_term_grants as _term_grants
+import dashboard_server_term_policy as _term_policy
 
 
 def _norm_path(raw):
     """Normalize a URL path (percent-decode, collapse leading/extra slashes and dot segments, lowercase) for policy checks."""
-    return posixpath.normpath('/' + globals()['urllib'].parse.unquote(raw).lstrip('/')).lower()
+    return posixpath.normpath('/' + urllib.parse.unquote(raw).lstrip('/')).lower()
 
 
 def notes_lock(path):
     """The lock file serve appends its price notes to the plugin-bugs.md path under (noprice.lock beside it, noprice(),
     lib/control.sh), opened: the caller takes the lock on it, and closing it frees the lock."""
-    # os is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
-    return open(globals()['os'].path.join(globals()['os'].path.dirname(path), 'noprice.lock'), 'a')
+    return open(os.path.join(os.path.dirname(path), 'noprice.lock'), 'a')
 
 
 def price_model(line):
     """The model a note of the Foreman's for a model with no built-in price names (NOTE_PRICE), else None."""
-    # NOTE_PRICE is the control part's, run in this namespace: globals() names it where a linter reads this file alone.
-    m = globals()['NOTE_PRICE'].search(line)
+    m = _control.NOTE_PRICE.search(line)
     return m.group('model') if m else None
 
 
 def is_filed(line):
     """Whether the note line names the issue it was filed as (NOTE_FILED, the control part's)."""
-    return bool(globals()['NOTE_FILED'].search(line))
+    return bool(_control.NOTE_FILED.search(line))
 
 
 # GET /perf, /tuning and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
@@ -42,7 +63,7 @@ READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the 
 # plugin note's ('note', its file, its line), held by its File or Dismiss (plugin_note())
 READ_GEN = [0]  # drop_reads() counts it up: a run that started before a drop keeps nothing
 READ_KEY_GEN = {}  # drop_reads(key) counts key up: invalidates only in-flight runs of that key
-READS_LOCK = globals()['threading'].Lock()
+READS_LOCK = threading.Lock()
 
 
 def read_gen(key):
@@ -67,7 +88,7 @@ def keep_read(key, tag, gen, got, keep, keeps=None):
     """got, a read's (code, body), kept for key and tag when it is a 200, keeps(body) is true (with keeps given) and no
     drop_reads() came since gen, until keep's fresh or stale seconds, the later, are gone. Each copy whose time is gone
     goes then too: a key asked once is not kept for good."""
-    now = globals()['time'].monotonic()
+    now = time.monotonic()
     with READS_LOCK:
         for k in [k for k, v in READS.items() if v[3] <= now]:
             del READS[k]
@@ -79,7 +100,7 @@ def keep_read(key, tag, gen, got, keep, keeps=None):
 def take_hold(key):
     """The hold of key's one run at a time ([its lock, its users]), with one more user: free_hold() gives it back."""
     with READS_LOCK:
-        hold = READ_HOLDS.setdefault(key, [globals()['threading'].Lock(), 0])
+        hold = READ_HOLDS.setdefault(key, [threading.Lock(), 0])
         hold[1] += 1
     return hold
 
@@ -98,7 +119,7 @@ def kept_read(key, tag, keep, fetch, keeps=None):
     old; or under its stale seconds old, while one read of fetch() in the background keeps the next copy; else
     fetch()'s own, with one run of a key at a time (a second ask waits, and gets the copy the first kept). With keeps,
     a reply whose body it says no to is not kept (keep_read())."""
-    clock, threading = globals()['time'].monotonic, globals()['threading']
+    clock = time.monotonic
     fresh, stale = keep
     with READS_LOCK:
         kept, gen = READS.get(key), read_gen(key)
@@ -133,7 +154,7 @@ def bench_tag():
     """The state of the live feed's bench part (data.js's: the run in progress, its guard and the runs file's key,
     runsKey), which GET /bench's kept copy is of: its text as the feed reads it now (Feed.look(), Feed.wait()'s read);
     None when the feed has read none, and then no copy is kept or given."""
-    feed = globals()['FEED'][0]
+    feed = _feed.FEED[0]
     if feed is None:
         return None
     feed.look()
@@ -147,7 +168,7 @@ def bench_keeps(body):
     `conveyor.sh bench swe arms check` on the build machine, changes them with no run moved. A reply with no arms
     (one run's tasks) is kept."""
     try:
-        got = globals()['json'].loads(body)
+        got = json.loads(body)
     except ValueError:
         return False
     return isinstance(got, dict) and 'arms' not in got
@@ -162,7 +183,7 @@ def notes_script(engine, main, version, save):
     Save: the text on stdin replaces the file whole (a file beside it, moved into place, so the release never reads a
     half-written save); then the release notes style check (conveyor/tools/notes-check.sh) prints its findings, if
     any. Exit 1: nothing saved; 3: saved, and the check did not run."""
-    q = globals()['shlex'].quote
+    q = shlex.quote
     f = '"$f"'
     # relnotesfile() reads the state folder from $STATE, a file in it (lib/paths.sh), set in its subshell only.
     run = (f'd=$(CONVEYOR_MAIN={q(main)} bash {q(engine + "/conveyor/conveyor.sh")} state-dir) && [ -n "$d" ] '
@@ -182,11 +203,10 @@ TERM_LOCAL_SUFFIXES = ('.local', '.ts.net', '.lan', '.home.arpa', '.internal')
 
 def _enrolled_term_origin():
     """Active enrolled HTTPS origin from dashboard-term.json, or None when absent, off, unpinned, or invalid."""
-    g = globals()
-    pol = g['read_term_policy']()
+    pol = _term_policy.read_term_policy()
     if not isinstance(pol, dict) or pol.get('mode') not in ('local', 'admin-mfa') or not pol.get('origin'):
         return None
-    state = g['term_policy_state'](policy=pol)
+    state = _term_policy.term_policy_state(policy=pol)
     return state['origin'] if state['enabled'] else None
 
 
@@ -196,7 +216,6 @@ def own_origin_ok(origin, host, server_port):
     shared by JSON writes (own_page()) and WebSocket upgrades."""
     if not isinstance(origin, str) or not isinstance(host, str) or not host or origin != 'https://' + host:
         return False
-    g = globals()
     if host.startswith('[') and host.endswith(']'):
         name, port = host, '443'
     else:
@@ -209,12 +228,12 @@ def own_origin_ok(origin, host, server_port):
     bracketed = name.startswith('[') and name.endswith(']')
     bare = name[1:-1] if bracketed else name
     try:
-        ip = g['ipaddress'].ip_address(bare)
+        ip = ipaddress.ip_address(bare)
         return (ip.version == 6) if bracketed else (ip.version == 4)
     except ValueError:
         if bracketed:
             return False
-        if bare == 'localhost' or (bool(bare) and len(bare) <= 253 and g['TERM_HOSTNAME'].fullmatch(bare) is not None
+        if bare == 'localhost' or (bool(bare) and len(bare) <= 253 and _term_policy.TERM_HOSTNAME.fullmatch(bare) is not None
                                    and bare.endswith(TERM_LOCAL_SUFFIXES)):
             return True
         pinned = _enrolled_term_origin()
@@ -228,7 +247,7 @@ PULSE_PATHS = frozenset({'/pulse', '/pulse/', '/pulse.html'})
 
 def _login_for_terminal(query):
     """Whether ?next= in /login's query targets a terminal page on this server."""
-    parse = globals()['urllib'].parse
+    parse = urllib.parse
     nxt = parse.parse_qs(query).get('next', [''])[0]
     if not nxt or not nxt.startswith('/') or nxt.startswith('//') or '\\' in nxt:
         return False
@@ -279,8 +298,7 @@ class Pages:
 
     def resolve_dir(self, path):
         """A directory request: 301 to add a trailing slash, its index file as (path, st), or (None, directory listing)."""
-        g = globals()  # os and urllib: the server's, run in this namespace
-        os_, parse = g['os'], g['urllib'].parse
+        os_, parse = os, urllib.parse
         parts = parse.urlsplit(self.path)
         if not parts.path.endswith(('/', '%2f', '%2F')):
             safe_path = '/' + parts.path.lstrip('/')
@@ -304,8 +322,7 @@ class Pages:
 
     def not_modified(self, st):
         """Sends 304 and returns True when If-None-Match or If-Modified-Since matches the file's tag or mtime."""
-        g = globals()  # etag_matches, email and datetime: the server's, run in this namespace
-        if g['etag_matches'](self.headers.get('If-None-Match'), self.tag):
+        if _base.etag_matches(self.headers.get('If-None-Match'), self.tag):
             self.send_response(304)
             self.end_headers()
             return True
@@ -313,8 +330,8 @@ class Pages:
         if not since or 'If-None-Match' in self.headers:
             return False
         try:
-            at = g['email'].utils.parsedate_to_datetime(since)
-            if int(st.st_mtime) <= (at if at.tzinfo else at.replace(tzinfo=g['datetime'].timezone.utc)).timestamp():
+            at = email.utils.parsedate_to_datetime(since)
+            if int(st.st_mtime) <= (at if at.tzinfo else at.replace(tzinfo=datetime.timezone(datetime.timedelta(0)))).timestamp():  # Python 3.9+; ruff 0.17 enables UP017 by default
                 self.send_response(304)
                 self.end_headers()
                 return True
@@ -324,10 +341,9 @@ class Pages:
 
     def send_static(self, path, st, zipped):
         """Sends 200 and returns the body stream for a regular file, gzipped or plain, or 404 on open/read failure."""
-        g = globals()  # io, os, etag and gzipped: the server's, run in this namespace
         if zipped:
             try:
-                body = g['gzipped'](path, (st.st_mtime_ns, st.st_size, st.st_ino))  # the base part's
+                body = _base.gzipped(path, (st.st_mtime_ns, st.st_size, st.st_ino))
             except OSError:
                 self.tag = None
                 self.send_error(404, 'File not found')
@@ -339,16 +355,16 @@ class Pages:
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Last-Modified', self.date_time_string(st.st_mtime))
             self.end_headers()
-            return g['io'].BytesIO(body)
+            return io.BytesIO(body)
         try:
-            f = g['io'].BufferedReader(g['io'].FileIO(path, 'rb'))
+            f = io.BufferedReader(io.FileIO(path, 'rb'))
         except OSError:
             self.tag = None
             self.send_error(404, 'File not found')
             return None
         try:
-            fs = g['os'].fstat(f.fileno())
-            self.tag = g['etag'](fs, False)
+            fs = os.fstat(f.fileno())
+            self.tag = _base.etag(fs, False)
             self.send_response(200)
             self.send_header('Content-Type', self.guess_type(path))
             self.send_header('Content-Length', str(fs.st_size))
@@ -364,12 +380,11 @@ class Pages:
         """A file of the served folder, as SimpleHTTPRequestHandler serves it, with its ETag; a request whose
         If-None-Match names it is a 304. A script, the stylesheet or a page goes gzip-compressed to a browser that
         accepts it (gzipped: its compressed copy, made when the file changed)."""
-        g = globals()  # os and the base part's helpers, run in this namespace
         if path is None:
             path = self.translate_path(self.path)
         if st is None:
             try:
-                st = g['os'].stat(path)
+                st = os.stat(path)
             except OSError:
                 self.send_error(404, 'File not found')
                 return None
@@ -380,13 +395,12 @@ class Pages:
         if path.endswith('/') or not stat.S_ISREG(st.st_mode):
             self.send_error(404, 'File not found')
             return None
-        zipped = path.lower().endswith(g['GZIP_TYPES']) and g['accepts_gzip'](self.headers.get('Accept-Encoding'))
-        self.tag = g['etag'](st, zipped)
+        zipped = path.lower().endswith(_base.GZIP_TYPES) and _base.accepts_gzip(self.headers.get('Accept-Encoding'))
+        self.tag = _base.etag(st, zipped)
         return None if self.not_modified(st) else self.send_static(path, st, zipped)
 
     def public(self):
-        g = globals()
-        return (self.command, _norm_path(g['urllib'].parse.urlsplit(self.path).path)) in g['PUBLIC']
+        return (self.command, _norm_path(urllib.parse.urlsplit(self.path).path)) in _base.PUBLIC
 
     def authed(self, store=None):
         """The logged-in user's name, or None. A live session (unexpired, of a user still in the store, made under that
@@ -398,43 +412,43 @@ class Pages:
         records a trusted device's use (device_used takes that lock, so a store passed in may be held under it).
         self.login_device is then the id of the trusted device it let in by, or None (GET /me and /users mark it)."""
         touch = store is None
-        store = read_store() if store is None else store
-        users, now = users_of(store), time.time()
+        store = _auth.read_store() if store is None else store
+        users, now = _auth.users_of(store), time.time()
         self.login_device = None
 
         def used(name, device):
             self.login_device = device
-            if touch and now - (stamp_time(devices_of(users[name])[device].get('used')) or 0) >= DEVICE_USED_EVERY:
-                device_used(name, device, now)
+            if touch and now - (_auth.stamp_time(_auth.devices_of(users[name])[device].get('used')) or 0) >= _base.DEVICE_USED_EVERY:
+                _auth.device_used(name, device, now)
             return name
-        jar = own_cookies(self.headers.get('Cookie', ''))
+        jar = _auth.own_cookies(self.headers.get('Cookie', ''))
         if 'pp_session' in jar:
-            s = SESSIONS.get(sha(jar['pp_session']))
-            if globals()['session_ok'](s, users, now):  # the auth part's
+            s = _base.SESSIONS.get(_auth.sha(jar['pp_session']))
+            if _auth.session_ok(s, users, now):
                 return s['user'] if s['device'] is None else used(s['user'], s['device'])
         if 'pp_device' in jar:
-            h = sha(jar['pp_device'])
+            h = _auth.sha(jar['pp_device'])
             for name, u in users.items():
-                for i, d in devices_of(u).items():
-                    if isinstance(d, dict) and d.get('sha') == h and device_ok(d, now):
+                for i, d in _auth.devices_of(u).items():
+                    if isinstance(d, dict) and d.get('sha') == h and _auth.device_ok(d, now):
                         return used(name, i)
-        return LOCAL if self.this_device(store) else None
+        return _base.LOCAL if self.this_device(store) else None
 
     def this_device(self, store):
         """Whether the request is from the machine the Board runs on, with "No login on this device" on: the
         connection's own peer, from the socket (never a header such as X-Forwarded-For), is a loopback address, and the
         Host is localhost or a loopback address on this server's port, so a name another site points at this machine
         (DNS rebinding) never gets its page in through the owner's browser."""
-        if not no_login_here(store):
+        if not _auth.no_login_here(store):
             return False
-        return globals()['term_is_loopback'](
+        return _term_policy.term_is_loopback(
             self.client_address[0],
             self.headers.get('Host', ''),
             self.server.server_address[1],
         )
 
     def send_head(self):
-        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        parse = urllib.parse
         asked = parse.urlsplit(self.path)
         path = _norm_path(asked.path)
         if path in TERMINAL_PATHS or path in PULSE_PATHS:
@@ -442,12 +456,11 @@ class Pages:
         else:
             self._csp = "frame-ancestors 'none'"
         if self.public() and path == '/setup':
-            return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
-        if path in LOGIN_PATHS and self.authed() not in (None, globals()['LOCAL']):
+            return self.own_text('/setup', 'text/html; charset=utf-8', _base.SETUP_PAGE)
+        if path in LOGIN_PATHS and self.authed() not in (None, _base.LOCAL):
             # A live session (or a trusted device not re-authenticating for /terminal) needs no login.
-            g = globals()
-            jar = g['own_cookies'](self.headers.get('Cookie', ''))
-            live = g['_term_live_caller_session'](jar, g['read_store'](), g['time'].time())[0] is not None
+            jar = _auth.own_cookies(self.headers.get('Cookie', ''))
+            live = _term_grants._term_live_caller_session(jar, _auth.read_store(), time.time())[0] is not None
             if live or not _login_for_terminal(asked.query):
                 self.send_response(302)
                 self.send_header('Location', '/')
@@ -457,7 +470,7 @@ class Pages:
         if self.public():
             self.path = '/login.html'
             return self.file_head()
-        if path in LOGIN_FILES:
+        if path in _base.LOGIN_FILES:
             return self.file_head()
         if not self.authed():
             # The address asked for goes with the login (next=: its path and query; the browser keeps its anchor), so
@@ -475,39 +488,38 @@ class Pages:
             self.path = asked._replace(path='/pulse.html').geturl()
         elif path in ('/terminal', '/terminal/'):
             self.path = asked._replace(path='/terminal.html').geturl()
-        if path in globals()['BUNDLE_ROUTES']:
-            return globals()['serve_bundle'](self, path)
+        if path in _bundle.BUNDLE_ROUTES:
+            return _bundle.serve_bundle(self, path)
         if path in ('/', '/index.html'):
-            handled, stream = globals()['serve_bundled_index'](self)
+            handled, stream = _bundle.serve_bundled_index(self)
             if handled:
                 return stream
         if path == '/open.json':
             target = self.translate_path(self.path)
             try:
-                st = globals()['os'].stat(target)
+                st = os.stat(target)
             except OSError:
                 st = None
             if st is None or not stat.S_ISREG(st.st_mode):
                 # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
                 # missing file, so the page's read of it on each load is not a 404.
-                return self.own_text('/open.json', 'application/json', globals()['json'].dumps({'openAtStart': True}).encode())
+                return self.own_text('/open.json', 'application/json', json.dumps({'openAtStart': True}).encode())
             return self.file_head(target, st)
-        return self.send_error(404) if globals()['retired_page'](self) else self.file_head()  # the auth part's
+        return self.send_error(404) if _auth.retired_page(self) else self.file_head()
 
     def own_text(self, name, ctype, body):
         """send_head()'s 200 of the server's own text body, of no file of the served folder (reply_head(), its
         compressed copy kept under name). The body goes back to send_head()'s caller, which sends it to a GET and not
         to a HEAD."""
-        return globals()['io'].BytesIO(self.reply_head(200, ctype, body, kept=(name, 0)))  # one text: no file's version
+        return io.BytesIO(self.reply_head(200, ctype, body, kept=(name, 0)))
 
     def reply_head(self, code, ctype, body, headers=None, kept=None):
         """A reply's status and headers for the bytes body, with its Content-Length, so the connection is kept for the
         next request; gzip-compressed for a client that accepts it. kept, a (path, version) pair or a compress(body)
         callable, keeps the compressed copy for the next reply of that version (gzipped). It returns the body to send:
         its caller writes it or not (own_text(), send_json())."""
-        g = globals()  # accepts_gzip and gzipped: the base part's, as this part runs in the server's namespace
-        if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
-            body = kept(body) if callable(kept) else g['gzipped'](*(kept or (None, None)), body)
+        if _base.accepts_gzip(self.headers.get('Accept-Encoding')):
+            body = kept(body) if callable(kept) else _base.gzipped(*(kept or (None, None)), body)
             headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
         self.send_response(code)
         self.send_header('Content-Type', ctype)
@@ -546,7 +558,7 @@ class Pages:
         if not self.own_page():
             return self.send_error(403)
         length = self.headers.get('Content-Length', '')
-        if not length.isdigit() or int(length) > MAX_LOGIN_BODY:
+        if not length.isdigit() or int(length) > _base.MAX_LOGIN_BODY:
             return self.send_error(413)
         try:
             body = json.loads(self.rfile.read(int(length)))
@@ -560,69 +572,69 @@ class Pages:
                 and isinstance(body.get('trust'), bool) and isinstance(label, str) and len(label) <= 40
                 and (label == '' or label.isprintable())):
             return self.send_error(400)
-        with LOGIN:
+        with _base.LOGIN:
             now = time.time()
-            store = read_store()
-            if not any(u.get('hash') for u in users_of(store).values()):
-                return self.reply(503, NO_PASSWORD)
-            if now < LOCKED[0]:
+            store = _auth.read_store()
+            if not any(u.get('hash') for u in _auth.users_of(store).values()):
+                return self.reply(503, _base.NO_PASSWORD)
+            if now < _base.LOCKED[0]:
                 return self.reply(429, 'too many failed logins: try again in 15 minutes')
-            if not password_ok(store, body['user'], body['password']):
+            if not _auth.password_ok(store, body['user'], body['password']):
                 return self.failed('wrong user or password', now)
             name = body['user']
             epoch = store['users'][name].get('epoch')
             if store['users'][name].get('mfa'):
                 # The failures are not cleared: a password alone must not reset the count against the code.
                 token = secrets.token_urlsafe(32)
-                for k in [k for k, v in MFA_PENDING.items() if v['exp'] <= now]:
-                    del MFA_PENDING[k]
-                MFA_PENDING[sha(token)] = {'user': name, 'epoch': epoch, 'trust': body['trust'], 'label': label, 'exp': now + MFA_TTL}
-                return self.reply(202, 'enter the code from your authenticator app', {'Set-Cookie': cookie('pp_mfa', token, MFA_TTL)})
-            FAILS.clear()
-            cookies = start_session(name, epoch, body['trust'], label, now, False,
-                                    own_cookies(self.headers.get('Cookie', '')).get('pp_device'))
+                for k in [k for k, v in _base.MFA_PENDING.items() if v['exp'] <= now]:
+                    del _base.MFA_PENDING[k]
+                _base.MFA_PENDING[_auth.sha(token)] = {'user': name, 'epoch': epoch, 'trust': body['trust'], 'label': label, 'exp': now + _base.MFA_TTL}
+                return self.reply(202, 'enter the code from your authenticator app', {'Set-Cookie': _auth.cookie('pp_mfa', token, _base.MFA_TTL)})
+            _base.FAILS.clear()
+            cookies = _auth.start_session(name, epoch, body['trust'], label, now, False,
+                                          _auth.own_cookies(self.headers.get('Cookie', '')).get('pp_device'))
         if cookies is None:
             return self.reply(401, 'your login changed: log in again')
         self.logged_in(cookies)
 
     def failed(self, text, now):
         """A failed password or code: counted toward the lockout (under LOGIN); the reply is 401 text."""
-        globals()['record_login_failure'](now)  # the auth part's
+        _auth.record_login_failure(now)
         return self.reply(401, text)
 
     def login_code(self, code):
         """The code step: the login the pp_mfa cookie names, if it has not expired, ends in a session when code is the
         user's TOTP code or one of their recovery codes (mfa_passes)."""
-        if not globals()['mfa_code_ok'](code):  # the auth part's
+        if not _auth.mfa_code_ok(code):
             return self.send_error(400)
-        jar = own_cookies(self.headers.get('Cookie', ''))
-        key = sha(jar['pp_mfa']) if 'pp_mfa' in jar else None
-        with LOGIN:
+        jar = _auth.own_cookies(self.headers.get('Cookie', ''))
+        key = _auth.sha(jar['pp_mfa']) if 'pp_mfa' in jar else None
+        with _base.LOGIN:
             now = time.time()
-            if now < LOCKED[0]:
+            if now < _base.LOCKED[0]:
                 return self.reply(429, 'too many failed logins: try again in 15 minutes')
-            p = MFA_PENDING.get(key)
+            p = _base.MFA_PENDING.get(key)
             if p is None or now >= p['exp']:
-                MFA_PENDING.pop(key, None)
+                _base.MFA_PENDING.pop(key, None)
                 return self.reply(401, 'the code step has expired: log in again')
 
             def check(s):
-                u = users_of(s).get(p['user'])
+                u = _auth.users_of(s).get(p['user'])
                 if u is None or u.get('epoch') != p['epoch']:
                     return None
-                return mfa_passes(u, code, now)
-            ok = change_store(check)
+                return _auth.mfa_passes(u, code, now)
+            ok = _auth.change_store(check)
             if ok is None:
-                del MFA_PENDING[key]
+                del _base.MFA_PENDING[key]
                 return self.reply(401, 'the password changed: log in again')
             if not ok:
                 return self.failed('wrong code', now)
-            del MFA_PENDING[key]
-            FAILS.clear()
-            cookies = start_session(p['user'], p['epoch'], p['trust'], p['label'], now, True, jar.get('pp_device'))
+            del _base.MFA_PENDING[key]
+            _base.FAILS.clear()
+            cookies = _auth.start_session(p['user'], p['epoch'], p['trust'], p['label'], now, True, jar.get('pp_device'))
         if cookies is None:
             return self.reply(401, 'the password changed: log in again')
-        self.logged_in(cookies + [cookie('pp_mfa', '', 0)])
+        self.logged_in(cookies + [_auth.cookie('pp_mfa', '', 0)])
 
     def logged_in(self, cookies):
         self.send_response(200)
@@ -648,7 +660,7 @@ class Pages:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to set the time')
-        body = self.json_body(MAX_TIME_BODY)
+        body = self.json_body(_base.MAX_TIME_BODY)
         if body is None:
             return None
         if set(body) - {'first'} != {'time'} or body['time'] not in ('12-hour', '24-hour') or body.get('first', True) is not True:
@@ -659,8 +671,7 @@ class Pages:
             with open(tmp, 'w') as f:
                 json.dump({'time': body['time']}, f)
             os.chmod(tmp, 0o644)
-            # os is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
-            fs = globals()['os']
+            fs = os
             kept = fs.path.join(self.directory, 'time.json')
             if first:
                 try:
@@ -685,8 +696,7 @@ class Pages:
         whole to open.json in the served folder, beside time.json, where board_open (conveyor/guards/lib/board-open.sh)
         reads it before it opens the Board at a session's start, and the page reads it back when it loads. Same checks
         and order as /time; any other body is refused (400)."""
-        # The base part's names, run in this namespace: globals() names them where a linter reads this file alone.
-        os, json, sys, threading, limit = (globals()[n] for n in ('os', 'json', 'sys', 'threading', 'MAX_OPEN_BODY'))
+        limit = _base.MAX_OPEN_BODY
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -732,7 +742,7 @@ class Pages:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to %s a note' % act)
-        body = self.json_body(MAX_FILE_BODY if act == 'file' else MAX_DISMISS_BODY)
+        body = self.json_body(_base.MAX_FILE_BODY if act == 'file' else _base.MAX_DISMISS_BODY)
         if body is None:
             return None
         if set(body) != ({'file', 'line', 'title', 'body'} if act == 'file' else {'file', 'line'}) \
@@ -778,7 +788,7 @@ class Pages:
             return self.reply(500, 'the note could not be read: %s' % (getattr(e, 'strerror', None) or e))
         if body['line'] not in lines:
             return self.reply(409, 'that note is no longer in the file; nothing was changed')
-        if act != 'dismiss' and NOTE_FILED.search(body['line']):
+        if act != 'dismiss' and _control.NOTE_FILED.search(body['line']):
             return self.reply(409, 'that note names the issue it was filed as; nothing was filed')
         # Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the price note: a page that
         # still shows the note (a preview open from before) must not file the model's note a second time.
@@ -787,10 +797,10 @@ class Pages:
             return self.reply(409, 'a line of the file names the issue this note was filed as; nothing was filed')
         if act == 'preview':
             try:
-                repo = plugin_repo()
+                repo = _control.plugin_repo()
             except ValueError as e:
                 return self.reply(500, 'the note cannot be filed: %s' % e)
-            title, text = note_issue(body['line'])
+            title, text = _control.note_issue(body['line'])
             return self.json_reply(200, {'title': title, 'body': text, 'repo': repo})
         url = None
         if act == 'file':
@@ -802,9 +812,8 @@ class Pages:
     def note_file(self, body, user):
         """note_act()'s filing of the issue body names: the new issue's link, or None once it has replied why nothing
         was filed."""
-        # The base and control parts' names, run in this namespace: globals() names them where a linter reads this file alone.
-        os, re, subprocess, sys, plugin_repo, privacy_hits, board_main, PLUGIN_ROOT, GH_LIMIT = (globals()[n] for n in (
-            'os', 're', 'subprocess', 'sys', 'plugin_repo', 'privacy_hits', 'board_main', 'PLUGIN_ROOT', 'GH_LIMIT'))
+        plugin_repo, privacy_hits, board_main, PLUGIN_ROOT, GH_LIMIT = (
+            _control.plugin_repo, _control.privacy_hits, _control.board_main, _control.PLUGIN_ROOT, _base.GH_LIMIT)
         try:
             repo, hits = plugin_repo(), privacy_hits(body['title'], body['body'])
         except ValueError as e:
@@ -819,11 +828,11 @@ class Pages:
             r = subprocess.run(['bash', os.path.join(PLUGIN_ROOT, 'conveyor', 'conveyor.sh'), 'gh-write', 'issue', 'create',
                                 '--repo', repo, '--title', body['title'], '--body-file', '-'],
                                cwd=main, env=dict(os.environ, CONVEYOR_MAIN=main), input=body['body'],
-                               capture_output=True, text=True, timeout=GH_LIMIT)
+                               capture_output=True, text=True, timeout=GH_LIMIT, check=False)
         except (OSError, subprocess.SubprocessError) as e:
             return self.reply(502, f"nothing was filed: the issue could not be created: {getattr(e, 'strerror', None) or e}")
         url = next((x for x in reversed(r.stdout.split())
-                    if re.fullmatch(rf'https://github\.com/{re.escape(repo)}/issues/[0-9]+', x, re.I)), None)
+                    if re.fullmatch(rf'https://github\.com/{re.escape(repo)}/issues/[0-9]+', x, re.IGNORECASE)), None)
         if r.returncode or not url:
             said = (r.stderr.strip() or r.stdout.strip() or f'exit {r.returncode}').splitlines()[-1]
             return self.reply(502, f'nothing was filed: the issue could not be created: {said}')
@@ -839,8 +848,7 @@ class Pages:
         lock = None
         try:
             lock = notes_lock(path)
-            # fcntl is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
-            globals()['fcntl'].flock(lock, globals()['fcntl'].LOCK_EX)
+            fcntl.flock(lock, fcntl.LOCK_EX)
             with open(path, encoding='utf-8') as f:
                 lines = f.read().splitlines(keepends=True)
             at = next((i for i, x in enumerate(lines) if x.rstrip('\n') == body['line']), None)
@@ -868,23 +876,22 @@ class Pages:
                 lock.close()  # and with it the lock
         far = self.note_drop_far(body['line'], repos)
         if not url:
-            print(f'dashboard: plugin problem dismissed by {user} from {self.client_address[0]} in {path}', file=globals()['sys'].stderr, flush=True)
+            print(f'dashboard: plugin problem dismissed by {user} from {self.client_address[0]} in {path}', file=sys.stderr, flush=True)
         return self.reply(*((502, f'filed as {url} and removed here, but {far}' if url else f'dismissed here, but {far}') if far else (200, url or 'dismissed')))
 
     def note_drop_far(self, line, repos):
         """`conveyor.sh foreman note-drop` of line on the build machine (whose copy repeatnotesigs() counts) as each record of repos (a Board
         file's projects can be Foremen of their own there, and its copy does not say whose the line is) in the host file, over control
         actions' ssh path (host_argv()). No ssh target (one machine) runs nothing. None, or why it failed."""
-        g = globals()  # the base and control parts' names, run in this namespace
         try:
-            host, target, engine, records = g['conveyor_host']()
+            host, target, engine, records = _control.conveyor_host()
         except ValueError:  # a host file that does not read names no target (each control action shows its error)
             return None
         why = [f"conveyor/host.json has no record {r}, so {host} still has the note" for r in repos or ['of this note'] if r not in records]
         for record in dict.fromkeys(records[r] for r in repos if r in records) if target else ():  # one run a checkout
             try:  # an empty stdin, so ssh reads nothing of this server's own
-                run = g['run_script'](g['host_argv'](target, g['control_script']('foreman', ['note-drop', line], engine, None, record)), g['control_timeout']('foreman'), stdin='')
-            except (g['subprocess'].SubprocessError, OSError) as e:  # a timeout: it may have run, and the next would wait as long
+                run = _control.run_script(_ssh.host_argv(target, _control.control_script('foreman', ['note-drop', line], engine, None, record)), _base.control_timeout('foreman'), stdin='')
+            except (subprocess.SubprocessError, OSError) as e:  # a timeout: it may have run, and the next would wait as long
                 return '; '.join(why + [f'{host} may still have the note: {getattr(e, "strerror", None) or e}'])
             why += [f'{host} still has the note: ' + ('it did not answer' if run.returncode == 255 else (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1])] if run.returncode else []
         return target and '; '.join(dict.fromkeys(why)) or None  # each reason once
@@ -893,15 +900,15 @@ class Pages:
         """notes_script() for the host file's record repo, run on the Conveyor host: a save when text is given (on the
         script's stdin), else a read. (None, its run), or (the HTTP code and text of the answer, None)."""
         try:
-            host, target, engine, records = globals()['conveyor_host']()  # the control part's, run in this namespace
+            host, target, engine, records = _control.conveyor_host()
         except ValueError as e:
             return (503, str(e)), None
         if repo not in records:
             return (409, f'conveyor/host.json has no record {repo}; nothing read or saved'), None
         script = notes_script(engine, records[repo], version, text is not None)
         try:  # a read gets an empty stdin, so ssh reads nothing of this server's own
-            run = globals()['run_script'](globals()['host_argv'](target, script), globals()['NOTES_LIMIT'], stdin='' if text is None else text)
-        except globals()['subprocess'].TimeoutExpired:
+            run = _control.run_script(_ssh.host_argv(target, script), _base.NOTES_LIMIT, stdin='' if text is None else text)
+        except subprocess.TimeoutExpired:
             return (504, f'{host} did not finish in time; the notes may or may not have been saved'), None
         except OSError as e:
             return (500, f'could not start the command on {host}: {e}'), None
@@ -918,9 +925,9 @@ class Pages:
         repo or version of another shape."""
         if not self.authed():
             return self.reply(401, 'log in to see the release notes')
-        q = globals()['urllib'].parse.parse_qs(globals()['urllib'].parse.urlsplit(self.path).query)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, version = (q.get('repo') or [''])[0], (q.get('version') or [''])[0]
-        if not globals()['REPO'].fullmatch(repo) or not globals()['VERSION'].fullmatch(version):
+        if not _base.REPO.fullmatch(repo) or not _base.VERSION.fullmatch(version):
             return self.reply(400, 'no repo or version of the shape the Board names')
         err, run = self.notes_on_host(repo, version)
         if err:
@@ -942,11 +949,11 @@ class Pages:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to save the release notes')
-        body = self.json_body(globals()['MAX_NOTES_BODY'])
+        body = self.json_body(_base.MAX_NOTES_BODY)
         if body is None:
             return None
         if set(body) != {'repo', 'version', 'text'} or not all(isinstance(body[k], str) for k in body) \
-                or not globals()['REPO'].fullmatch(body['repo']) or not globals()['VERSION'].fullmatch(body['version']) or '\0' in body['text']:
+                or not _base.REPO.fullmatch(body['repo']) or not _base.VERSION.fullmatch(body['version']) or '\0' in body['text']:
             return self.send_error(400)
         text = body['text'].replace('\r\n', '\n').replace('\r', '\n')
         if not any(c.isalnum() for c in text):
@@ -956,7 +963,7 @@ class Pages:
         err, run = self.notes_on_host(body['repo'], body['version'], text if text.endswith('\n') else text + '\n')
         if err:
             return self.reply(*err)
-        print(f"dashboard: release notes {body['version']} of {body['repo']} saved by {user} from {self.client_address[0]}", file=globals()['sys'].stderr, flush=True)
+        print(f"dashboard: release notes {body['version']} of {body['repo']} saved by {user} from {self.client_address[0]}", file=sys.stderr, flush=True)
         return self.json_reply(200, {'findings': [x for x in run.stdout.splitlines() if x.strip()], 'checked': run.returncode == 0})
 
     def restart_collector(self):
@@ -968,9 +975,9 @@ class Pages:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to restart')
-        stamp = os.path.join(os.path.dirname(AUTH), 'dashboard-restart-at')
+        stamp = os.path.join(os.path.dirname(_base.AUTH), 'dashboard-restart-at')
         try:
-            if time.time() - os.stat(stamp).st_mtime < RESTART_COOLDOWN:
+            if time.time() - os.stat(stamp).st_mtime < _base.RESTART_COOLDOWN:
                 return self.reply(429, 'restarted under a minute ago')
         except OSError:
             pass  # no stamp yet
@@ -978,12 +985,12 @@ class Pages:
             open(stamp, 'w').close()
         except OSError:
             return self.reply(500, 'could not write the restart cooldown; not restarting')
-        now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        now = datetime.datetime.now(datetime.timezone(datetime.timedelta(0))).strftime('%Y-%m-%dT%H:%M:%SZ')  # Python 3.9+; ruff 0.17 enables UP017 by default
         print('dashboard: restart requested by %s from %s at %s' % (user, self.client_address[0], now), file=sys.stderr, flush=True)
         self.reply(202, 'restarting')
         self.wfile.flush()
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--restart'], 30)
+            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--restart'], 30)
             if run.returncode != 0:
                 why = (run.stderr.strip().splitlines() or ['no message'])[0]
                 print('dashboard: restart FAILED (exit %d): %s' % (run.returncode, why), file=sys.stderr, flush=True)

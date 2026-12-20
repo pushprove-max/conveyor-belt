@@ -3,9 +3,10 @@
 # timeout: 120
 # What the README (the front page) holds: its sections in order, no OWNER placeholder, and CONTRIBUTING.md,
 # CODE_OF_CONDUCT.md and SECURITY.md there and linked (the engine reference and the issue forms from CONTRIBUTING.md);
-# the brand, badges, diagram and Belt 3D GIF shown, and each file the README links or shows in the repo. Its Install
-# part and Quick start's Set up and Start parts are the user's steps alone: Claude Code slash commands in their code
-# blocks, and no host file, terms file, CONVEYOR_MAIN, clone or conveyor.sh, which setup does. And what the pages hold (the README
+# the brand, badges, diagram and Belt 3D GIF shown, and each file the README links or shows in the repo. Its Install,
+# Optional Claude Code plugin, Set up and Start parts are the user's steps alone: standalone onboarding commands or
+# Claude Code slash commands in their code blocks, and no host file, terms file, CONVEYOR_MAIN, clone or conveyor.sh,
+# which setup does. And what the pages hold (the README
 # and docs/*.md, which the README links for the rest): each part of the belt, every command conveyor.sh takes, named,
 # and each slash command they name one of the plugin's commands.
 set -uo pipefail
@@ -89,17 +90,18 @@ while read -r c; do
   grep -qE "\`(conveyor\.sh )?${c}[ \`]" "${PAGES[@]}" || fail "no page names the command conveyor.sh $c"
 done <<<"$cmds"
 # Bug (#630): the user's steps on the front page asked for a clone, a host file and a terms file written by hand, and
-# a foreground run with CONVEYOR_MAIN, which setup does or the docs hold. Install and Quick start's Set up and Start:
-# each line of their code blocks is a Claude Code slash command (the plugin's install, `/plugin ...`, and its own
-# commands, `/conveyor-belt:...`), and none of those. A line such as `/usr/bin/git status` starts with a slash too,
-# but is a shell command. Nor conveyor.sh: setup does not put it on PATH, so a bare `conveyor.sh` command there fails
-# with "command not found" on a fresh machine.
-steps=$(awk '/^##+ / { on = ($0 ~ /^(## Install|### Set up|### Start)$/); next } on' "$R")
-[ -n "$steps" ] || fail "the README has no Install, Set up or Start part"
-shell=$(awk '/^```/ { code = !code; next } code' <<<"$steps" | grep -vE '^/(plugin [a-z]|conveyor-belt:[a-z])')
-[ -z "$shell" ] || fail "the README's Install, Set up and Start parts hold a step that is not a Claude Code slash command: $shell"
+# a foreground run with CONVEYOR_MAIN, which setup does or the docs hold. Install, Optional Claude Code plugin, and
+# Quick start's Set up and Start: each line of their code blocks is a documented standalone onboarding command
+# (`sh install.sh`, `brew tap|install`, `conveyor setup|login|board|install-service|doctor`) or an optional Claude Code
+# plugin slash command (`/plugin ...`, `/conveyor-belt:...`), and none of those. Nor conveyor.sh: setup does not put
+# it on PATH, so a bare `conveyor.sh` command there fails with "command not found" on a fresh machine.
+steps=$(awk '/^##+ / { on = ($0 ~ /^(## Install|### Optional Claude Code plugin|### Set up|### Start)$/); next } on' "$R")
+[ -n "$steps" ] || fail "the README has no Install, Optional Claude Code plugin, Set up or Start part"
+shell=$(awk '/^```/ { code = !code; next } code' <<<"$steps" \
+  | grep -vE '^(sh install\.sh( |$)|brew (tap|install) |conveyor (setup|login|board|install-service|doctor)( |$)|/(plugin [a-z]|conveyor-belt:[a-z]))')
+[ -z "$shell" ] || fail "the README's Install, Optional Claude Code plugin, Set up and Start parts hold a step that is not an onboarding command: $shell"
 for s in host.json terms CONVEYOR_MAIN 'git clone' conveyor.sh; do
-  ! grep -qF -- "$s" <<<"$steps" || fail "the README's Install, Set up and Start parts name $s"
+  ! grep -qF -- "$s" <<<"$steps" || fail "the README's Install, Optional Claude Code plugin, Set up and Start parts name $s"
 done
 # Bug (#635): the Board's page installed it by a clone of its own and four commands; `conveyor.sh board` does it.
 b=$(awk '/^## / { on = ($0 == "## Install the Board"); next } on' "$SRC/docs/board.md")
