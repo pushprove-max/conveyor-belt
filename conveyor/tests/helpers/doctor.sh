@@ -32,6 +32,12 @@ doctorpath() {
   # No serena: the machine's own is no case's, and its --version took about 1 s of each doctor run.
   ! command -v serena >/dev/null || nocmd serena "$T/$CASE/noserena" || fail "serena was not left out of PATH"
 }
+# Un-setup sample fixture without coderepo copy or dashboard.sh/serena probes: shares immutable $DOCTORTPL/code
+# (stripped of dashboard.sh) and $FIXTURE.sample/origin.git, with private writable sample, gh, data, config and claude.
+doctor_sample() {
+  doctortpl; samplebase
+  doctorpath "$DOCTORTPL/code"
+}
 doctordone() {
   local e ro; doctortpl; codeenv; sampleenv; mkdir -p "$T/$CASE" && cp -a "$DOCTORTPL/." "$T/$CASE/" || fail "the set-up sample was not copied"
   mapfile -d '' ro < <(find "$T/$CASE" ! -type l ! -perm -200 -print0); [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u+w

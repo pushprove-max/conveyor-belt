@@ -33,12 +33,6 @@ doctor_ro() {
   termsock || fail "the conveyor-term socket fixture was not made"
   doctorpath "$DOCTORTPL/code"
 }
-# Un-setup sample fixture without coderepo copy or dashboard.sh/serena probes: shares immutable $DOCTORTPL/code
-# (stripped of dashboard.sh) and $FIXTURE.sample/origin.git, with private writable sample, gh, data, config and claude.
-doctor_sample() {
-  doctortpl; samplebase
-  doctorpath "$DOCTORTPL/code"
-}
 
 # One tracked manifest is not a plugin. The warning must not fail doctor or persist once either remedy is in place.
 # First check runs full doctor to verify exit 0 and wiring; both remedies run relversionwarn directly in one Zygote shell.
