@@ -87,6 +87,72 @@
     return close;
   }
 
+  const PROGRESS_STATE_CLASS = Object.freeze({
+    1: 'is-normal',
+    2: 'is-error',
+    3: 'is-indeterminate',
+    4: 'is-paused',
+  });
+
+  function activeProgress(progress) {
+    return (progress && progress.state !== 0) ? progress : null;
+  }
+
+  function findProgressBar(el) {
+    for (const child of el.children) {
+      if (child.classList.contains('term-progress')) return child;
+    }
+    return null;
+  }
+
+  function syncElementProgress(el, entry) {
+    if (!el) return;
+    const p = activeProgress(entry && entry.progress);
+    const existing = findProgressBar(el);
+    if (!p) {
+      if (existing) existing.remove();
+      return;
+    }
+    let bar = existing;
+    let fill;
+    if (!bar) {
+      bar = document.createElement('span');
+      bar.setAttribute('aria-hidden', 'true');
+      fill = document.createElement('span');
+      fill.className = 'term-progress-fill';
+      bar.appendChild(fill);
+      el.appendChild(bar);
+    } else {
+      fill = bar.firstElementChild;
+    }
+    const pct = p.state === 3 ? 100 : p.value;
+    bar.className = 'term-progress ' + PROGRESS_STATE_CLASS[p.state];
+    bar.dataset.progressState = String(p.state);
+    fill.dataset.progressValue = String(pct);
+    fill.style.transform = `scaleX(${pct / 100})`;
+  }
+
+  function syncProgressNodes(els, entry) {
+    const id = entry.id;
+    for (const tab of els.tabList.querySelectorAll('.gtab')) {
+      if (tab.dataset.sessionId === id) syncElementProgress(tab, entry);
+    }
+    for (const item of els.srailList.querySelectorAll('.sitem')) {
+      if (item.dataset.sessionId === id) syncElementProgress(item, entry);
+    }
+  }
+
+  function setEntryProgress(ctx, entry, progress) {
+    if (!entry || entry.disposed || ctx.state.tabs.get(entry.id) !== entry) return false;
+    const next = activeProgress(progress);
+    const prev = entry.progress;
+    if (!prev && !next) return false;
+    if (prev && next && prev.state === next.state && prev.value === next.value) return false;
+    entry.progress = next;
+    syncProgressNodes(ctx.els, entry);
+    return true;
+  }
+
   function renderTabs(ctx) {
     const { els, state, actions } = ctx;
     els.tabList.textContent = '';
@@ -109,6 +175,7 @@
       label.textContent = name;
       sel.append(dot, label);
       tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
+      syncElementProgress(tab, entry);
       tab.addEventListener('click', () => { actions.activateSession(session.id); });
       els.tabList.appendChild(tab);
     }
@@ -203,6 +270,7 @@
     sub.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
     sel.append(top, sub);
     item.append(sel, buildCloseButton('sitem-close', session.id, name, actions));
+    syncElementProgress(item, entry);
     item.addEventListener('click', () => { actions.activateSession(session.id); });
     return item;
   }
@@ -742,6 +810,7 @@
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),
       renderStatusBar: () => renderStatusBar(ctx),
+      setEntryProgress: (entry, progress) => setEntryProgress(ctx, entry, progress),
       updatePaneHead: (entry) => updatePaneHead(ctx.state, entry),
       populateCliOptions: () => populateCliOptions(ctx.els),
       mountOptions,

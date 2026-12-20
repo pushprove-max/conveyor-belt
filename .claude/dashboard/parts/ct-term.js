@@ -120,6 +120,7 @@
       SearchAddon: resolveAddon(deps, win, 'SearchAddon'),
       ImageAddon: resolveAddon(deps, win, 'ImageAddon'),
       LigaturesAddon: resolveAddon(deps, win, 'LigaturesAddon'),
+      ProgressAddon: resolveAddon(deps, win, 'ProgressAddon'),
     };
   }
 
@@ -132,6 +133,14 @@
     } catch {
       return false;
     }
+  }
+
+  function normalizeProgress(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const state = raw.state;
+    if (!Number.isInteger(state) || state < 0 || state > 4) return null;
+    if (state === 0) return { state: 0, value: 0 };
+    return { state, value: clampInt(raw.value, 0, 100, 0) };
   }
 
   function notifySet(listeners, payload) {
@@ -491,7 +500,7 @@
     if (obj && typeof obj.dispose === 'function') obj.dispose();
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon) {
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon, progressAddon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
@@ -505,6 +514,7 @@
     disposeOne(searchAddon);
     disposeOne(ligaturesAddon);
     disposeOne(unicode11Addon);
+    disposeOne(progressAddon);
     disposeOne(webLinksAddon);
     disposeOne(fitAddon);
     disposeOne(term);
@@ -515,6 +525,7 @@
     state.searchAddon = null;
     state.imageAddon = null;
     state.ligaturesAddon = null;
+    state.progressAddon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
@@ -573,6 +584,21 @@
     }
   }
 
+  function attachProgressAddon(state, term, ProgressAddon) {
+    if (!ProgressAddon) return null;
+    const progressAddon = new ProgressAddon();
+    loadAddon(term, progressAddon);
+    if (typeof progressAddon.onChange === 'function') {
+      const sub = progressAddon.onChange((raw) => {
+        if (state.disposed) return;
+        const next = normalizeProgress(raw);
+        if (next) notifySet(state.progressListeners, next);
+      });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
+    return progressAddon;
+  }
+
   function loadAddons(state, term, runtime, addons, useLigatures) {
     if (runtime.Unicode11Addon) {
       addons.unicode11Addon = new runtime.Unicode11Addon();
@@ -587,6 +613,7 @@
       addons.fitAddon = new runtime.FitAddon();
       loadAddon(term, addons.fitAddon);
     }
+    addons.progressAddon = attachProgressAddon(state, term, runtime.ProgressAddon);
     if (useLigatures) {
       addons.ligaturesAddon = tryLoadLigatures(term, runtime.LigaturesAddon);
     }
@@ -608,7 +635,7 @@
     const termOpts = buildTermOptions(state, dims, opts, useLigatures);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
-    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null };
+    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null };
     try {
       term.open(el);
       wireTerminal(state, term);
@@ -621,7 +648,7 @@
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon);
+      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon);
       throw err;
     }
   }
@@ -787,8 +814,9 @@
     state.inputListeners.clear();
     state.replyListeners.clear();
     state.titleListeners.clear();
+    state.progressListeners.clear();
     TERM_OSC52.resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon);
   }
 
   function addListener(state, set, cb) {
@@ -805,7 +833,7 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
@@ -815,7 +843,7 @@
       touch: { timer: null, id: null, active: false, startX: 0, startY: 0, startCell: null },
       osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
-      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(),
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(),
     };
   }
 
@@ -833,6 +861,7 @@
       onUserInput: (cb) => addListener(state, state.inputListeners, cb),
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),
       onTitleChange: (cb) => addListener(state, state.titleListeners, cb),
+      onProgressChange: (cb) => addListener(state, state.progressListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),

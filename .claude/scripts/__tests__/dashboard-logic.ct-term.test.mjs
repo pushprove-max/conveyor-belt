@@ -18,6 +18,7 @@ const WEBGL_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-webgl.
 const SEARCH_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-search.js', import.meta.url), 'utf8');
 const IMAGE_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-image.js', import.meta.url), 'utf8');
 const LIGATURES_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-ligatures.js', import.meta.url), 'utf8');
+const PROGRESS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-progress.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -1902,6 +1903,84 @@ test('real vendored xterm.js loads, activates, and disposes vendored addon-ligat
     adapter.dispose();
     assert.equal(el.style.fontFeatureSettings, '');
     assert.deepEqual(deregisterCalls, joinerCalls);
+  } finally {
+    window.close();
+  }
+});
+
+// Bug it catches (#3846): ct-term.js failed to load ProgressAddon, dropped OSC 9;4 events,
+// forwarded unnormalized states/values, or leaked onChange listeners after dispose().
+test('real vendored ProgressAddon parses OSC 9;4, clamps values, drops invalid states, and disposes cleanly', async () => {
+  const env = makeRealXtermEnv({ scripts: [PROGRESS_JS] });
+  const { window, host } = env;
+  try {
+    const RealProgressAddon = window.ProgressAddon.ProgressAddon;
+    let instance = null;
+    class SpyProgressAddon extends RealProgressAddon {
+      constructor() { super(); instance = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window,
+      doc: window.document,
+      ProgressAddon: SpyProgressAddon,
+    });
+    const events = [];
+    const unsub = adapter.onProgressChange((ev) => events.push(plain(ev)));
+    await adapter.mount(host, { cols: 80, rows: 24 });
+
+    // Real OSC 9;4 sequences over the xterm parser: normal, error, indeterminate, pause, remove, and >100 clamp.
+    await new Promise((resolve) => {
+      adapter.write(
+        `${ESC}]9;4;1;42\x07${ESC}]9;4;1;150\x07${ESC}]9;4;2;15\x07${ESC}]9;4;3\x07${ESC}]9;4;4;80\x07${ESC}]9;4;0;99\x07`,
+        resolve,
+      );
+    });
+    assert.deepEqual(events, [
+      { state: 1, value: 42 },
+      { state: 1, value: 100 },
+      { state: 2, value: 15 },
+      { state: 3, value: 15 },
+      { state: 4, value: 80 },
+      { state: 0, value: 0 },
+    ]);
+
+    // Direct addon mutations verify strict integer-state filtering and float/negative/NaN value clamping.
+    events.length = 0;
+    const origWarn = window.console.warn;
+    window.console.warn = () => {};
+    try {
+      instance.progress = { state: 1.5, value: 50 };
+      instance.progress = { state: 5, value: 50 };
+      instance.progress = { state: 1, value: -10 };
+      instance.progress = { state: 1, value: 42.9 };
+      instance.progress = { state: 1, value: Number.NaN };
+      instance.progress = { state: 0, value: 75 };
+    } finally {
+      window.console.warn = origWarn;
+    }
+    assert.deepEqual(events, [
+      { state: 1, value: 0 },
+      { state: 1, value: 42 },
+      { state: 1, value: 0 },
+      { state: 0, value: 0 },
+    ]);
+
+    // Unsubscribing stops delivery to that listener; dispose() stops delivery and disposes the addon cleanly.
+    events.length = 0;
+    const afterUnsub = [];
+    adapter.onProgressChange((ev) => afterUnsub.push(plain(ev)));
+    unsub();
+    instance.progress = { state: 1, value: 10 };
+    assert.deepEqual(events, []);
+    assert.deepEqual(afterUnsub, [{ state: 1, value: 10 }]);
+
+    let addonDisposed = 0;
+    const origDispose = instance.dispose.bind(instance);
+    instance.dispose = () => { addonDisposed += 1; origDispose(); };
+    adapter.dispose();
+    assert.equal(addonDisposed, 1);
+    instance.progress = { state: 1, value: 90 };
+    assert.deepEqual(afterUnsub, [{ state: 1, value: 10 }]);
   } finally {
     window.close();
   }

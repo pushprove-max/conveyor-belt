@@ -35,6 +35,7 @@
 
   function closeEntryWs(entry) {
     if (!entry) return false;
+    entry.progress = null;
     clearPendingAck(entry);
     if (!entry.ws) return false;
     const ws = entry.ws;

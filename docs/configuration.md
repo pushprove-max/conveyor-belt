@@ -1826,14 +1826,15 @@ host must run its own `conveyor-term` service.
 ### xterm.js isolation
 
 `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0, `@xterm/addon-web-links` 0.12.0, `@xterm/addon-unicode11` 0.9.0,
-`@xterm/addon-webgl` 0.19.0, `@xterm/addon-search` 0.16.0, `@xterm/addon-image` 0.9.0 and `@xterm/addon-ligatures`
-0.11.0-beta.334 are vendored under `.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page uses WebGL2
-when available and falls back to the built-in DOM renderer on errors or context loss. Ligatures stay off by default; set
-`{"ligatures":true}` in `localStorage` under `conveyor-terminal-prefs-1` to turn them on with locally installed fonts.
-That page alone allows `'wasm-unsafe-eval'` in `script-src` (for `@xterm/addon-image`'s WebAssembly decoders), `blob:` in
-`img-src` (for the IIP fallback when `createImageBitmap` is unavailable) and `'unsafe-inline'` in `style-src` (for
-xterm.js styles), keeps `font-src 'none'`, and sends `frame-ancestors 'self'` on `/terminal` routes so only the Board
-can frame it. The rest of the Board keeps `script-src 'self'` and `img-src 'self'` with no `'wasm-unsafe-eval'`.
+`@xterm/addon-webgl` 0.19.0, `@xterm/addon-search` 0.16.0, `@xterm/addon-image` 0.9.0, `@xterm/addon-progress` 0.2.0
+and `@xterm/addon-ligatures` 0.11.0-beta.334 are vendored under `.claude/dashboard/vendor/xterm/` and loaded only on
+`/terminal`. The page uses WebGL2 when available and falls back to the built-in DOM renderer on errors or context loss.
+Ligatures stay off by default; set `{"ligatures":true}` in `localStorage` under `conveyor-terminal-prefs-1` to turn them
+on with locally installed fonts. That page alone allows `'wasm-unsafe-eval'` in `script-src` (for `@xterm/addon-image`'s
+WebAssembly decoders), `blob:` in `img-src` (for the IIP fallback when `createImageBitmap` is unavailable) and
+`'unsafe-inline'` in `style-src` (for xterm.js styles), keeps `font-src 'none'`, and sends `frame-ancestors 'self'` on
+`/terminal` routes so only the Board can frame it. The rest of the Board keeps `script-src 'self'` and `img-src 'self'`
+with no `'wasm-unsafe-eval'`.
 
 ## Cores kept for you
 

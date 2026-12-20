@@ -11,11 +11,11 @@ them:
 - [three.js](https://threejs.org) by the three.js authors, MIT licence (`.claude/dashboard/vendor/three/LICENSE`): the
   Board's 3D belt view, a copy in `.claude/dashboard/vendor/three/`.
 - [xterm.js](https://xtermjs.org) (`@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-web-links`,
-  `@xterm/addon-unicode11`, `@xterm/addon-webgl`, `@xterm/addon-search`, `@xterm/addon-image`, `@xterm/addon-ligatures`)
-  by the xterm.js authors, MIT licence (`.claude/dashboard/vendor/xterm/LICENSE`): the Board's terminal emulator, a copy
-  in `.claude/dashboard/vendor/xterm/`. `@xterm/addon-ligatures` also includes `font-ligatures` (MIT licence) and
-  bundles `opentype.js` (MIT licence) and `lru-cache` (Blue Oak Model License 1.0.0); their notices are in
-  `.claude/dashboard/vendor/xterm/addon-ligatures.js.LICENSE.txt`.
+  `@xterm/addon-unicode11`, `@xterm/addon-webgl`, `@xterm/addon-search`, `@xterm/addon-image`, `@xterm/addon-progress`,
+  `@xterm/addon-ligatures`) by the xterm.js authors, MIT licence (`.claude/dashboard/vendor/xterm/LICENSE`): the Board's
+  terminal emulator, a copy in `.claude/dashboard/vendor/xterm/`. `@xterm/addon-ligatures` also includes
+  `font-ligatures` (MIT licence) and bundles `opentype.js` (MIT licence) and `lru-cache` (Blue Oak Model License 1.0.0);
+  their notices are in `.claude/dashboard/vendor/xterm/addon-ligatures.js.LICENSE.txt`.
 
 Conveyor features are built on these works, which Conveyor does not copy:
 

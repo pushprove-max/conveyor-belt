@@ -174,6 +174,10 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
+- Programs inside the terminal can report progress with OSC 9;4. `/terminal` draws a thin bar along the bottom edge of
+  that session's tab and rail row. Normal progress uses the theme's accent color. Error progress uses the error color
+  (red), paused uses the warning color (amber), and indeterminate progress uses a moving info bar (static with reduced
+  motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps

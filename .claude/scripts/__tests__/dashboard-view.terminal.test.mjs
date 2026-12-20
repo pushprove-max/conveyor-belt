@@ -229,6 +229,7 @@ test('concurrent session activations mount one adapter and open one WebSocket; l
         },
         onUserInput() { return () => {}; },
         onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
         fit() { return { cols: 80, rows: 24 }; },
         focusQuiet() {},
         dispose() { rec.disposed = true; },
@@ -294,6 +295,7 @@ test('locking while mount is pending disposes late adapter without requesting a 
         },
         onUserInput() { return () => {}; },
         onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
         fit() { return { cols: 80, rows: 24 }; },
         focusQuiet() {},
         dispose() { rec.disposed = true; },
@@ -344,6 +346,7 @@ test('adapter mount failure shows notice, sets Error status, disposes failed ada
         },
         onUserInput() { return () => {}; },
         onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
         fit() { return { cols: 80, rows: 24 }; },
         focusQuiet() {},
         dispose() { disposed.push(idx); },
@@ -4751,6 +4754,97 @@ test('live Find bar binds Cmd+F on macOS while leaving plain Ctrl+F untouched', 
     assert.equal(cmdF.defaultPrevented, true);
     assert.equal(doc.getElementById('find-bar').hidden, false);
     assert.equal(doc.activeElement, doc.getElementById('find-input'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3846): terminal-chrome.js failed to render progress states 1..4 on .gtab and .sitem,
+// rebuilt DOM nodes instead of updating in place, or failed to clear bars on state 0, disconnect, and exit.
+test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, and clears on 0/disconnect/exit', async () => {
+  const sessions = [{ id: 's-prog', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-prog' });
+    }
+    if (url.startsWith('/api/terms/s-prog/history') && method === 'GET') {
+      return jsonResp({ lines: [] });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-prog"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    await settle();
+
+    const tab = doc.querySelector('#tab-list .gtab[data-session-id="s-prog"]');
+    const rail = doc.querySelector('#srail-list .sitem[data-session-id="s-prog"]');
+    assert.equal(tab.querySelector('.term-progress'), null);
+    assert.equal(rail.querySelector('.term-progress'), null);
+
+    const checkBars = (cls, state, pct) => {
+      for (const el of [tab, rail]) {
+        const bar = el.querySelector(':scope > .term-progress');
+        assert.ok(bar, `expected progress bar for ${cls}`);
+        assert.ok(bar.classList.contains(cls), `expected class ${cls}, got ${bar.className}`);
+        assert.equal(bar.dataset.progressState, String(state));
+        assert.equal(bar.getAttribute('aria-hidden'), 'true');
+        const fill = bar.querySelector('.term-progress-fill');
+        assert.equal(fill.dataset.progressValue, String(pct));
+        assert.equal(fill.style.transform, `scaleX(${pct / 100})`);
+      }
+    };
+
+    // States 1..4 receive normalized values from ct-term.js (clamping lives in ct-term.js).
+    adapters[0].emitProgress({ state: 1, value: 42 });
+    checkBars('is-normal', 1, 42);
+    const tabBarRef = tab.querySelector(':scope > .term-progress');
+    const railBarRef = rail.querySelector(':scope > .term-progress');
+
+    adapters[0].emitProgress({ state: 1, value: 100 });
+    checkBars('is-normal', 1, 100);
+    assert.equal(tab.querySelector(':scope > .term-progress'), tabBarRef, 'tab bar updates in place');
+    assert.equal(rail.querySelector(':scope > .term-progress'), railBarRef, 'rail bar updates in place');
+
+    adapters[0].emitProgress({ state: 2, value: 0 });
+    checkBars('is-error', 2, 0);
+    adapters[0].emitProgress({ state: 3, value: 15 });
+    checkBars('is-indeterminate', 3, 100);
+    adapters[0].emitProgress({ state: 4, value: 65 });
+    checkBars('is-paused', 4, 65);
+
+    // State 0 clears bars from both .gtab and .sitem.
+    adapters[0].emitProgress({ state: 0, value: 0 });
+    assert.equal(tab.querySelector('.term-progress'), null);
+    assert.equal(rail.querySelector('.term-progress'), null);
+
+    // WebSocket disconnect clears active progress bar and exposes reconnect.
+    adapters[0].emitProgress({ state: 1, value: 55 });
+    assert.ok(doc.querySelector('#tab-list .gtab .term-progress'));
+    sockets[0].close(1000, 'attachment evicted');
+    await settle();
+    assert.equal(doc.querySelector('#tab-list .gtab .term-progress'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem .term-progress'), null);
+
+    // Reconnect and verify session exit message clears progress bar.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    await settle();
+    adapters[0].emitProgress({ state: 4, value: 30 });
+    assert.ok(doc.querySelector('#tab-list .gtab .term-progress'));
+    sockets[1].receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    await settle();
+    assert.equal(doc.querySelector('#tab-list .gtab .term-progress'), null);
+    assert.equal(doc.querySelector('#srail-list .sitem .term-progress'), null);
   } finally {
     page.close();
   }

@@ -291,7 +291,7 @@
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
-      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
+      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null,
       exitOutputLoaded: false, hasOutput: false, exitStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
       pendingAckBytes: 0, ackTimer: null,
     };
@@ -326,6 +326,7 @@
     entry.replyUnsub = adapter.onTermReply((data) => (
       window.DASH_TERM_WS.sendWsBinary(entry, new window.TextEncoder().encode(data))
     ));
+    entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
     termChrome.syncAdapterTheme(entry);
   }
 
@@ -440,6 +441,7 @@
     ws.addEventListener('close', (ev) => {
       if (entry.ws !== ws) return;
       entry.ws = null;
+      entry.progress = null;
       window.DASH_TERM_WS.clearReconnectTimer(entry);
       window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
@@ -642,6 +644,8 @@
     entry.inputUnsub = null;
     if (entry.replyUnsub) entry.replyUnsub();
     entry.replyUnsub = null;
+    if (entry.progressUnsub) entry.progressUnsub();
+    entry.progressUnsub = null;
     const adapter = entry.adapter;
     entry.adapter = null;
     safeDisposeAdapter(adapter);
