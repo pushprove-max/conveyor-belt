@@ -275,10 +275,12 @@ def _term_resolve_research_lane(repo):
     return main_real, _term_verify_research_lane_worktree(main_real, clean, repo)
 
 
-def term_create_lane_fast(repo, cli, owner):
-    """Validate cli and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the selected CLI
-    (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux."""
+def term_create_lane_fast(repo, cli, owner, *, mode=None):
+    """Validate cli and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the selected
+    CLI (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux. The POST handler validates
+    mode once (and refuses mode on shell-local)."""
     refuse = _term_grants._term_refuse
+    mode_mod = _term_foreman._term_mode_mod()
     if not (isinstance(cli, str) and cli in TERM_LANE_FAST_CLIS):
         raise refuse(
             'Invalid Fast lane CLI: expected claude, codex, opencode, antigravity, or shell-local.',
@@ -288,10 +290,16 @@ def term_create_lane_fast(repo, cli, owner):
     label_cli = 'shell' if cli == 'shell-local' else cli
     label = f'{repo} fast lane ({label_cli})'
     env_args = _term_lane_env_args(main_real)
+    extra_options = (('@conveyor_cli', cli),)
+    extra_fields = {'cli': cli}
     if cli == 'shell-local':
         command = shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
     else:
-        command = shlex.join([*env_args, 'agy' if cli == 'antigravity' else cli])
+        perm_mode = mode_mod.TERM_DEFAULT_MODE if mode is None else mode
+        binary = 'agy' if cli == 'antigravity' else cli
+        command = shlex.join([*env_args, binary, *mode_mod.cli_mode_args(cli, perm_mode)])
+        extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', perm_mode))
+        extra_fields['mode'] = perm_mode
     return _term._term_create_session(
         kind='lane-fast',
         repo=repo,
@@ -299,8 +307,8 @@ def term_create_lane_fast(repo, cli, owner):
         owner=owner,
         cwd=lane_real,
         command=command,
-        extra_options=(('@conveyor_cli', cli),),
-        extra_fields={'cli': cli},
+        extra_options=extra_options,
+        extra_fields=extra_fields,
     )
 
 
@@ -352,9 +360,10 @@ def term_research_clis():
     return out
 
 
-def term_create_lane_research(repo, cli, owner):
-    """Validate cli and repo, verify repo's detached Research lane worktree and pack CLI, and launch exclusively
-    through `conveyor.sh lane research exec --cli <cli>` so all research guards and env stay intact."""
+def term_create_lane_research(repo, cli, owner, *, mode='auto'):
+    """Validate cli and repo, verify repo's detached Research lane worktree and pack CLI, and launch
+    exclusively through `conveyor.sh lane research exec --cli <cli> --mode <mode>` so all research guards and env
+    stay intact. The POST handler validates mode once."""
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_LANE_RESEARCH_CLIS):
         raise refuse(
@@ -385,7 +394,10 @@ def term_create_lane_research(repo, cli, owner):
             409, 'invalid-repo',
         )
     label = f'{repo} research lane ({cli})'
-    command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, 'lane', 'research', 'exec', '--cli', cli])
+    command = shlex.join([
+        *_term_lane_env_args(main_real), 'bash', conveyor_sh, 'lane', 'research', 'exec',
+        '--cli', cli, '--mode', mode,
+    ])
     return _term._term_create_session(
         kind='lane-research',
         repo=repo,
@@ -393,8 +405,8 @@ def term_create_lane_research(repo, cli, owner):
         owner=owner,
         cwd=lane_real,
         command=command,
-        extra_options=(('@conveyor_cli', cli),),
-        extra_fields={'cli': cli},
+        extra_options=(('@conveyor_cli', cli), ('@conveyor_mode', mode)),
+        extra_fields={'cli': cli, 'mode': mode},
     )
 
 

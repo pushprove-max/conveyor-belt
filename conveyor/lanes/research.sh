@@ -125,7 +125,7 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
 }
 
 create() { # <models in force>
-  local main lane w ld f empty cli model effort settings='' launch=() skipped=''
+  local main lane w ld f empty cli model effort settings='' launch=() skipped='' perm_mode=auto
   prepare create "$1" || return 1
   [ -z "$skipped" ] || return 0
   lanenote "$HOSTF" research "$main" "$w" || return 1
@@ -134,17 +134,30 @@ create() { # <models in force>
   printf '\n'
 }
 
-execlane() { # <models in force> --cli <claude|codex|opencode|antigravity>
-  local models=$1 want_cli='' main lane w ld f empty cli model effort settings='' launch=()
-  if [ "$#" -ne 3 ] || [ "${2:-}" != --cli ]; then
-    echo "usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity>" >&2
+execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]
+  local models=$1 want_cli='' perm_mode=auto main lane w ld f empty cli model effort settings='' launch=()
+  if { [ "$#" -ne 3 ] && [ "$#" -ne 5 ]; } || [ "${2:-}" != --cli ]; then
+    echo "usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]" >&2
     return 2
   fi
   want_cli=$3
+  if [ "$#" -eq 5 ]; then
+    if [ "${4:-}" != --mode ]; then
+      echo "usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>]" >&2
+      return 2
+    fi
+    perm_mode=$5
+  fi
   case $want_cli in
     claude | codex | opencode | antigravity) ;;
     *)
       echo "conveyor: invalid research lane CLI '${want_cli}'; expected claude, codex, opencode, or antigravity" >&2
+      return 2 ;;
+  esac
+  case $perm_mode in
+    auto | yolo) ;;
+    *)
+      echo "conveyor: invalid research lane mode '${perm_mode}'; expected auto or yolo" >&2
       return 2 ;;
   esac
   prepare exec "$models" "$want_cli" || return 1
@@ -153,13 +166,23 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity>
 }
 
 cliwire() {
+  local mode_out mode_args=() a
+  mode_out=$(python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.term_mode import cli_mode_args
+print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
+' "${HERE%/lanes}" "$cli" "${perm_mode:-auto}") || return 1
+  while IFS= read -r -d '' a; do
+    mode_args+=("$a")
+  done < <(jq -j '.[] | ., "\u0000"' <<<"$mode_out")
   case $cli in
     claude)
       local rq
       rq=$(. "$HERE/../lib/requires.sh" && req_guards --require) || { echo "conveyor: $rq" >&2; return 1; }
       claudesettings || return 1
       settings=$w/.claude/settings.local.json
-      launch=(claude --strict-mcp-config --mcp-config /dev/null) ;;
+      launch=(claude --strict-mcp-config --mcp-config /dev/null "${mode_args[@]}") ;;
     codex)
       local CODEX_PX=() cxguard=${jail%/lanes/*}/codex/guard.mjs h
       researchsettings codex || return 1
@@ -171,7 +194,7 @@ cliwire() {
       codexmcpoff
       launch=(env CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access --model "$model"
         -c "model_reasoning_effort=$effort" --enable hooks --dangerously-bypass-hook-trust
-        --disable unified_exec_tty -c "hooks.PreToolUse=$h" "${CODEX_PX[@]}") ;;
+        --disable unified_exec_tty -c "hooks.PreToolUse=$h" "${CODEX_PX[@]}" "${mode_args[@]}") ;;
     opencode)
       opencodesettings || return 1
       settings=$cfg/research.settings
@@ -179,14 +202,14 @@ cliwire() {
         "XDG_CONFIG_HOME=$cfg/research.ochome" "OPENCODE_CONFIG=$cfg/research.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
         "CONVEYOR_GUARD_SETTINGS=$cfg/research.settings" "CONVEYOR_PROJECT_DIR=$w"
         CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/reports" "CONVEYOR_RESEARCH_DIR=$ld"
-        opencode --model "$(ocmodel "$model" "$effort")") ;;
+        opencode --model "$(ocmodel "$model" "$effort")" "${mode_args[@]}") ;;
     antigravity)
       researchsettings antigravity || return 1
       [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
       AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" --settings "$cfg/research.settings" || return 1
       [ -e "$f" ] || echo "$empty" > "$f" || return 1
       settings=$w/.agents/hooks.json
-      launch=(agy --model "$model" --effort "$effort") ;;
+      launch=(agy --model "$model" --effort "$effort" "${mode_args[@]}") ;;
   esac
 }
 
@@ -499,5 +522,5 @@ case ${1:-} in
     HERE=$HERE/lanes
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${2:-}"; fi ;;
   start | guard) "$1" ;;
-  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> | start | guard" >&2; exit 2 ;;
+  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
 esac

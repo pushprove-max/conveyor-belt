@@ -751,6 +751,65 @@ class TerminalForemanLauncher(unittest.TestCase):
             finally:
                 fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
+    def test_foreman_permission_mode_validation_and_flags(self):
+        # Bug (#3839): POST /api/terms ignored or rejected mode ('auto'|'yolo') on kind=foreman, passed invalid
+        # modes, accepted mode='yolo' as a silent no-op on non-Claude Foremen (terminal.launch deny_all), or passed
+        # -- / hook-bypass flags to Claude Foreman.
+        _, _, log = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'mode-api'), 'git@github.com:org/mode-api.git', with_conveyor=True)
+        short_host = socket.gethostname().split('.')[0]
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': short_host,
+            'main': api,
+            'records': [{'repo': 'mode-api', 'main': api}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+
+        for bad_mode in (None, '', 'AUTO', 'yolo ', 'bypassPermissions', True, 0, [], {}):
+            r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'mode-api', 'cli': 'claude', 'mode': bad_mode}, jar)
+            self.assertEqual(r.status, 400, f'should reject foreman mode={bad_mode!r}')
+        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'mode-api', 'mode': 'auto'}, jar).status, 400)
+        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'mode-api', 'mode': 'yolo'}, jar).status, 400)
+
+        # Claude Foreman: default omits -> auto; explicit auto/yolo appends --permission-mode without '--'.
+        for req_mode, want_mode, want_flag in (
+            (None, 'auto', '--permission-mode auto'),
+            ('auto', 'auto', '--permission-mode auto'),
+            ('yolo', 'yolo', '--permission-mode bypassPermissions'),
+        ):
+            body = {'kind': 'foreman', 'repo': 'mode-api', 'cli': 'claude'}
+            if req_mode is not None:
+                body['mode'] = req_mode
+            r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 201, r.body)
+            sess = r.json()
+            self.assertEqual(sess['mode'], want_mode)
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
+            self.assertIn(f'foreman --cli claude {want_flag} ; set-option', launch)
+            self.assertIn(f'@conveyor_mode {want_mode}', launch)
+            self.assertNotIn(' -- --permission-mode', launch)
+            self.assertNotIn('--dangerously-bypass-hook-trust', launch)
+            self.assertNotIn('--bare', launch)
+            listed = next(s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == sess['id'])
+            self.assertEqual(listed['mode'], want_mode)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # Non-Claude Foreman CLIs use terminal.launch (deny_all) with no extra CLI args: accept auto, reject yolo.
+        for cli in ('codex', 'opencode', 'antigravity'):
+            r_yolo = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'mode-api', 'cli': cli, 'mode': 'yolo'}, jar)
+            self.assertEqual(r_yolo.status, 400, f'should reject {cli}/yolo: {r_yolo.body!r}')
+            self.assertIn(b'deny_all', r_yolo.body)
+            r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'mode-api', 'cli': cli, 'mode': 'auto'}, jar)
+            self.assertEqual(r.status, 201, f'{cli}/auto: {r.body!r}')
+            sess = r.json()
+            self.assertEqual(sess['mode'], 'auto')
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
+            self.assertIn(f'foreman --cli {cli} ; set-option', launch)
+            self.assertIn('@conveyor_mode auto', launch)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
 
 if __name__ == '__main__':
     unittest.main()

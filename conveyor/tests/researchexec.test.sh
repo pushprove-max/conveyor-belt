@@ -69,6 +69,29 @@ researchexec_oldclaude() { # <worktree>
   chmod +x "$STUB/claude"
 }
 
+# Verify `lane research exec --cli <cli> --mode yolo` for one CLI while keeping research guards intact.
+researchexec_yolo() { # <cli> <jq assertion>
+  local cli=$1 expr=$2 rec
+  rec=$STUB/exec-$([ "$cli" = antigravity ] && echo agy || echo "$cli").json
+  loop lane research exec --cli "$cli" --mode yolo > "$STUB/exec-$cli-yolo.out" 2>&1 \
+    || fail "$cli exec yolo failed: $(cat "$STUB/exec-$cli-yolo.out")"
+  jq -e "$expr" "$rec" >/dev/null || fail "$cli exec yolo wrong argv or guard state: $(cat "$rec")"
+}
+
+# Verify `lane research exec --cli <cli> --mode yolo` across all four CLIs using the prepared worktree.
+researchexec_check_yolo() {
+  tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}'
+  researchexec_yolo claude '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "bypassPermissions"]'
+  tune '.lanes.research = {cli:"codex", model:"x", effort:"high"}'
+  researchexec_yolo codex '(.args | index("--dangerously-bypass-approvals-and-sandbox") != null)
+     and (.args | index("--sandbox") != null and index("danger-full-access") != null)
+     and (.args | any(startswith("hooks.PreToolUse=")))'
+  tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
+  researchexec_yolo opencode '.args == ["--model", "p/model#high", "--auto"] and .env.OPENCODE_PERMISSION == null'
+  tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
+  researchexec_yolo antigravity '.args == ["--model", "gem-1", "--effort", "high", "--dangerously-skip-permissions"]'
+}
+
 # Bug caught (#3712): `conveyor/lanes/research.sh` only printed a launch command after cliwire(), so there was no
 # exec subcommand that prepares per-CLI settings/hooks/env and execs Claude, Codex, OpenCode, or Antigravity directly
 # without parsing printed shell strings.
@@ -95,7 +118,8 @@ t_researchexec() {
   (cd "$w" && loop lane research exec --cli claude) > "$STUB/exec-claude.out" 2>&1 \
     || fail "claude exec failed: $(cat "$STUB/exec-claude.out")"
   rec=$STUB/exec-claude.json
-  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$rec" >/dev/null \
+  jq -e --arg w "$(cd "$w" && pwd -P)" \
+    '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "auto"]' "$rec" >/dev/null \
     || fail "claude exec wrong cwd or argv: $(cat "$rec")"
   researchexec_oldclaude "$w"
   jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports" --arg ld "$ld" \
@@ -122,7 +146,8 @@ t_researchexec() {
      and (.args | index("--disable") != null and index("unified_exec_tty") != null)
      and (.args | any(startswith("hooks.PreToolUse=")))
      and (.args | any(. == "mcp_servers.mail.enabled=false"))
-     and (.args | any(. == "mcp_servers.drive.enabled=false"))' "$rec" >/dev/null \
+     and (.args | any(. == "mcp_servers.drive.enabled=false"))
+     and (.args | any(. == "approvals_reviewer=\"auto_review\""))' "$rec" >/dev/null \
     || fail "codex exec missing guard hook, env, or MCP disable: $(cat "$rec")"
   jq -e '.hooks.PreToolUse | length == 2' "$cfg/research.settings" >/dev/null \
     || fail "codex exec did not write research.settings PreToolUse hooks"
@@ -135,7 +160,7 @@ t_researchexec() {
     || fail "opencode exec failed: $(cat "$STUB/exec-opencode.out")"
   rec=$STUB/exec-opencode.json
   jq -e --arg w "$(cd "$w" && pwd -P)" --arg cfg "$cfg" --arg ld "$ld" \
-    '.cwd == $w and .args == ["--model", "p/model#high"]
+    '.cwd == $w and .args == ["--model", "p/model#high", "--auto"]
      and .env.OPENCODE_CONFIG_DIR == null and .env.OPENCODE_CONFIG_CONTENT == null
      and .env.OPENCODE_CLI_CONFIG_CONTENT == null and .env.OPENCODE_PERMISSION == null
      and .env.XDG_CONFIG_HOME == ($cfg + "/research.ochome")
@@ -157,8 +182,9 @@ t_researchexec() {
   loop lane research exec --cli antigravity > "$STUB/exec-agy.out" 2>&1 \
     || fail "antigravity exec failed: $(cat "$STUB/exec-agy.out")"
   rec=$STUB/exec-agy.json
-  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high"]' "$rec" >/dev/null \
+  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$rec" >/dev/null \
     || fail "antigravity exec wrong cwd or argv: $(cat "$rec")"
+  researchexec_check_yolo
   jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null || fail "antigravity exec missing empty mcp_config.json"
   hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") \
     || fail "antigravity exec missing hooks.json"
@@ -179,7 +205,7 @@ t_researchexecrefuse() {
   ln -s "$(type -P true)" "$engine/lanes/research-bash"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
-  for bad in "lane research exec" "lane research exec --cli" "lane research exec --cli shell-local" "lane research exec --cli claude extra"; do
+  for bad in "lane research exec" "lane research exec --cli" "lane research exec --cli shell-local" "lane research exec --cli claude extra" "lane research exec --cli claude --mode" "lane research exec --cli claude --mode manual" "lane research exec --cli claude --mode auto extra" "lane research exec --cli claude --bad auto"; do
     # shellcheck disable=SC2086
     out=$(loop $bad 2>&1) && fail "accepted invalid invocation: $bad ($out)"
   done
@@ -227,6 +253,6 @@ t_researchclaudeabsent() {
     || fail "standalone claude create failed: $(cat "$STUB/rc-create.out")"
   (cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude) > "$STUB/rc-exec.out" 2>&1 \
     || fail "standalone claude exec failed: $(cat "$STUB/rc-exec.out")"
-  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null"]' "$STUB/exec-claude.json" >/dev/null \
+  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
     || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
 }
