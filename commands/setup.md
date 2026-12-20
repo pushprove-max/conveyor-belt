@@ -74,7 +74,7 @@ First install the requirements, then sign in, before step 1:
   fails, run `claude auth login`; when `codex` is installed and `codex login status` fails, run `codex login`. When a
   login fails, show its output, say which CLI is not signed in, and go on.
 
-1. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup`.
+1. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup` (the same entrypoint as standalone `conveyor setup`; because Claude Code runs commands without a TTY, it exits 2 with any unanswered flags rather than starting the interactive TTY questionnaire, keeping the AskUserQuestion-and-retry flow below).
    - When it exits 2 naming `--spine`, ask the user "Run a short list of core tests on each card (the Card Spine),
      and every test at a release?" with AskUserQuestion (yes / no / later), together with its other questions below,
      and add `--spine yes`, `--spine no` or `--spine later`, as answered, to each run of step 1's setup command. On

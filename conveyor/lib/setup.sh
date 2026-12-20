@@ -109,8 +109,98 @@ boardonlyhold() {
   ctlcheck "$CONTROL" 2>/dev/null | jq -er --arg p "$BOARDONLY_HOLD_PREFIX" \
     'select(.mode == "pause" and ((.signin // "") | type == "string" and startswith($p))) | .signin' 2>/dev/null
 }
+# Interactive TTY prompt helpers for bare `conveyor setup` when stdin and stdout are both TTYs.
+# Each reads one line from stdin (stripping trailing \r from PTYs and surrounding whitespace),
+# cancels cleanly with return 1 on EOF, and never runs model calls.
+setup_trim() {
+  local _sa_v=$1
+  _sa_v=${_sa_v%$'\r'}
+  _sa_v=${_sa_v#"${_sa_v%%[![:space:]]*}"}
+  _sa_v=${_sa_v%"${_sa_v##*[![:space:]]}"}
+  printf '%s' "$_sa_v"
+}
+setup_ask_text() { # <var> <prompt> [required]
+  local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_ans
+  while :; do
+    printf '%s: ' "$_sa_prompt"
+    IFS= read -r _sa_ans || { printf '\nconveyor: setup cancelled\n' >&2; return 1; }
+    _sa_ans=$(setup_trim "$_sa_ans")
+    if [ -n "$_sa_ans" ] || [ "$_sa_req" != required ]; then
+      printf -v "$_sa_var" '%s' "$_sa_ans"
+      return 0
+    fi
+    echo "conveyor: please enter a value"
+  done
+}
+setup_ask_choice() { # <var> <prompt> <default> <choice>...
+  local _sa_var=$1 _sa_prompt=$2 _sa_def=$3 _sa_ans _sa_low _sa_c _sa_opts; shift 3
+  _sa_opts=$(IFS=/; printf '%s' "$*")
+  while :; do
+    printf '%s [%s] (default: %s): ' "$_sa_prompt" "$_sa_opts" "$_sa_def"
+    IFS= read -r _sa_ans || { printf '\nconveyor: setup cancelled\n' >&2; return 1; }
+    _sa_ans=$(setup_trim "$_sa_ans")
+    [ -n "$_sa_ans" ] || _sa_ans=$_sa_def
+    _sa_low=${_sa_ans,,}
+    case $_sa_low in y) _sa_low=yes ;; n) _sa_low=no ;; l) _sa_low=later ;; esac
+    for _sa_c in "$@"; do
+      if [ "$_sa_low" = "$_sa_c" ]; then
+        printf -v "$_sa_var" '%s' "$_sa_c"
+        return 0
+      fi
+    done
+    echo "conveyor: please answer one of: $_sa_opts"
+  done
+}
+setup_ask_list() { # <array var> <prompt> [required]
+  local -n _sa_out=$1
+  local _sa_prompt=$2 _sa_req=${3:-} _sa_ans _sa_part _sa_raw=() _sa_items=()
+  while :; do
+    printf '%s: ' "$_sa_prompt"
+    IFS= read -r _sa_ans || { printf '\nconveyor: setup cancelled\n' >&2; return 1; }
+    _sa_ans=$(setup_trim "$_sa_ans")
+    _sa_items=()
+    if [ -n "$_sa_ans" ]; then
+      IFS=, read -ra _sa_raw <<<"$_sa_ans"
+      for _sa_part in "${_sa_raw[@]}"; do
+        _sa_part=$(setup_trim "$_sa_part")
+        [ -z "$_sa_part" ] || _sa_items+=("$_sa_part")
+      done
+    fi
+    if [ ${#_sa_items[@]} -gt 0 ] || [ "$_sa_req" != required ]; then
+      _sa_out=("${_sa_items[@]}")
+      return 0
+    fi
+    echo "conveyor: please enter at least one value"
+  done
+}
+setup_ask_link() { # <lk var> <ws var> <description>
+  local _sal_lk=$1 _sal_ws=$2 _sal_desc=$3 _sal_ans=''
+  setup_ask_choice _sal_ans "$_sal_desc" no yes no install || return 1
+  if [ "$_sal_ans" = install ]; then
+    setup_ask_text "$_sal_ws" "Command to install dependencies in each card's worktree (e.g. npm ci)" required || return 1
+  else
+    printf -v "$_sal_lk" '%s' "$_sal_ans"
+  fi
+}
+setup_ask_spine() { # <array var> <proposal>
+  local _sa_name=$1 _sa_spp=$2 _sa_kind=${2%%$'\n'*} _sa_use='' _sa_prop=()
+  if [ "$_sa_kind" = none ]; then
+    echo "conveyor: setup proposes no Card Spine list, as no test file has a failure on record or a change in git in the last 90 days"
+    setup_ask_list "$_sa_name" "Card Spine test files (comma-separated)" required || return 1
+    return 0
+  fi
+  mapfile -t _sa_prop < <(sed 1d <<<"$_sa_spp")
+  echo "conveyor: proposed Card Spine (${#_sa_prop[@]} files): $(printf '%s, ' "${_sa_prop[@]}" | sed 's/, $//')"
+  setup_ask_choice _sa_use "Use this first Card Spine?" yes yes no || return 1
+  if [ "$_sa_use" = yes ]; then
+    local -n _sa_files=$_sa_name
+    _sa_files=("${_sa_prop[@]}")
+  else
+    setup_ask_list "$_sa_name" "Card Spine test files (comma-separated)" required || return 1
+  fi
+}
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
@@ -124,6 +214,9 @@ setup() { # as SETUP_USAGE
     [ "${BOARD_RENEWED:-0}" = 1 ] || termservice_ensure "$(termservice_scripts)" || :
     return 0
   fi
+  # Bare `conveyor setup` on an interactive terminal prompts for unanswered values and skips live route checks.
+  # Any argument or non-TTY stream keeps scripted behavior and exact exit codes (including exit 2).
+  [ $# = 0 ] && [ -t 0 ] && [ -t 1 ] && interactive=1
   while [ $# -gt 0 ]; do
     [ "$1" != --board-only ] || { bo=1; shift; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
@@ -173,15 +266,34 @@ setup() { # as SETUP_USAGE
   if [ -n "$bo" ]; then
     fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
   fi
+  if [ -n "$interactive" ] && [ ! -e "$PACK" ]; then
+    echo "conveyor: interactive setup for $MAIN"
+    setup_ask_text owner "Owner name (whose yes a visible change needs)" required || return 1
+    setup_ask_list prods "Product path prefixes (comma-separated, e.g. src/)" required || return 1
+    setup_ask_text test "Test command (runs a change's tests)" required || return 1
+  fi
   [ -z "$lc" ] || [ ${#lfs[@]} -gt 0 ] || need+=("--lint-files <a git pathspec of the files the lint command reads> (one for each)")
   [ -z "$sz" ] || [ "$sz" = no ] || [ ${#szf[@]} -gt 0 ] || need+=("--size-files <a git pathspec of the files that the size limit reads> (one for each)")
   # The two lanes are asked on every run, before anything is changed: there is no saved answer.
-  [ -n "$fl" ] || need+=("--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>")
-  [ -n "$rl" ] || need+=("--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>")
+  if [ -z "$fl" ]; then
+    if [ -n "$interactive" ]; then setup_ask_choice fl "Make a fast lane (your own worktree for changes made by hand)?" no yes no || return 1
+    else need+=("--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>"); fi
+  fi
+  if [ -z "$rl" ]; then
+    if [ -n "$interactive" ]; then setup_ask_choice rl "Make a research lane (a read-only sandboxed worktree)?" no yes no || return 1
+    else need+=("--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>"); fi
+  fi
   # Asked only while Claude Code and the Conveyor plugin are present and Matt Pocock's skills are missing.
-  [ -n "$mts" ] || ! claudepresent || ! conveyorplugin || mpsinstalled || need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>")
-  # So are the two roles' routes, while a CLI with none set has a second route (skipped in --board-only mode).
-  [ -n "$bo" ] || routeask || return
+  if [ -z "$mts" ] && claudepresent && conveyorplugin && ! mpsinstalled; then
+    if [ -n "$interactive" ]; then setup_ask_choice mts "Install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them." yes yes no || return 1
+    else need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>"); fi
+  fi
+  # So are the two roles' routes, while a CLI with none set has a second route (skipped in --board-only and interactive TTY mode so setup makes no model calls).
+  if [ -n "$interactive" ]; then
+    echo "conveyor: skipping live route checks in interactive setup (no model calls)"
+  elif [ -z "$bo" ]; then
+    routeask || return
+  fi
   # The dependency folders, while the pack neither links nor installs them.
   [ ! -e "$PACK" ] || packget linkFromMain lf worktree.setup wsx || return 1
   if [ -z "$bo" ] && [ -z "$wsx" ] && [ "$(jq 'length' <<<"${lf:-[]}")" = 0 ]; then
@@ -190,8 +302,12 @@ setup() { # as SETUP_USAGE
       lks=$(git -C "$MAIN" ls-files -z | tr '\0' '\n' | grep -xE "(.*/)?($(IFS='|'; echo "${LOCKFILES[*]//./\\.}"))" | head -n 5 | paste -sd, - | sed 's/,/, /g')
       w="link the dependency folders of the main checkout ($(printf '%s, ' "${dds[@]}" | sed 's/, $//')) into each card's worktree (the pack's linkFromMain)?"
       w+=" Linking is not safe when a card may change $([ -n "$lks" ] && echo "a lockfile ($lks)" || echo "what they hold"): its tests would run on main's packages."
-      w+=" Then pass --worktree-setup with the command that installs them in each card's worktree, such as npm ci, in place of --link"
-      need+=("--link <yes or no: $w>")
+      if [ -n "$interactive" ]; then
+        setup_ask_link lk ws "$w Choose install to set worktree.setup instead." || return 1
+      else
+        w+=" Then pass --worktree-setup with the command that installs them in each card's worktree, such as npm ci, in place of --link"
+        need+=("--link <yes or no: $w>")
+      fi
     fi
   fi
   # The project's test files, when the pack sets no tests.patterns and the runner's config names them or the default
@@ -208,7 +324,11 @@ setup() { # as SETUP_USAGE
       else w="the test command and its runner's config name the project's test files"; fi
       w+="; set the pack's tests.patterns to $(jq -r 'map(.p + " (\(.n) tracked file" + (if .n == 1 then "" else "s" end)
         + (if .from == "default" then "" elif .from == "names" then ", by the names of tracked files" else ", from \(.from)" end) + ")") | join(", ")' <<<"$tp")"
-      need+=("--test-patterns <yes or no: $w, which match $tn tracked files?>")
+      if [ -n "$interactive" ]; then
+        setup_ask_choice tpa "$w, which match $tn tracked files?" yes yes no || return 1
+      else
+        need+=("--test-patterns <yes or no: $w, which match $tn tracked files?>")
+      fi
     fi
   fi
   # The command a card runs each of its test files alone with, while the pack sets no test.fileCommand and the test
@@ -219,7 +339,12 @@ setup() { # as SETUP_USAGE
     [ -z "$x" ] || tl=$(listguess "$x") || tl=''
     [ "${tl%% *}" = args ] || tl=''
     if [ -n "$tl" ] && [ -z "$tla" ]; then
-      need+=("--file-command <yes or no: the test command runs ${tl#* }, which takes test files as arguments; set the pack's test.fileCommand to the test command, so a card runs each of its test files alone through it?>")
+      w="the test command runs ${tl#* }, which takes test files as arguments; set the pack's test.fileCommand to the test command, so a card runs each of its test files alone through it?"
+      if [ -n "$interactive" ]; then
+        setup_ask_choice tla "$w" yes yes no || return 1
+      else
+        need+=("--file-command <yes or no: $w>")
+      fi
     fi
   fi
   # The Card Spine (docs/configuration.md, The Card Spine), while the pack sets none (test.cardSpine unset or []) and a
@@ -233,23 +358,40 @@ setup() { # as SETUP_USAGE
     # With no pack yet, the runners are those of --test, which the pack setup writes runs.
     w=''; [ -e "$PACK" ] || w=$test
     spp=$(spinepropose "$x" "$w") || return 1
-    [ -z "$spp" ] || [ -n "$sp" ] || need+=("--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>")
+    if [ -n "$spp" ] && [ -z "$sp" ]; then
+      if [ -n "$interactive" ]; then
+        setup_ask_choice sp "Run a short list of core tests on each card (the Card Spine), and every test at a release?" later yes no later || return 1
+      else
+        need+=("--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>")
+      fi
+    fi
     if [ -n "$spp" ] && [ "$sp" = yes ] && [ ${#spf[@]} = 0 ]; then
-      case ${spp%%$'\n'*} in
-        runs) w="the $(($(wc -l <<<"$spp") - 1)) fastest test files with a failure on record: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
-        git) w="the $(($(wc -l <<<"$spp") - 1)) test files changed most often in git in the last 90 days: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
-        *) w="no list, as no test file has a failure on record or a change in git in the last 90 days" ;;
-      esac
-      # With no list there is none to confirm: the owner types the files (bug: "confirm" added none, and setup asked again).
-      if [ "${spp%%$'\n'*}" = none ]; then w+="; type the list"; else w+="; confirm the list or edit it"; fi
-      need+=("--spine-files <a test file of the Card Spine> (one for each; setup proposes $w)")
+      if [ -n "$interactive" ]; then
+        setup_ask_spine spf "$spp" || return 1
+      else
+        case ${spp%%$'\n'*} in
+          runs) w="the $(($(wc -l <<<"$spp") - 1)) fastest test files with a failure on record: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
+          git) w="the $(($(wc -l <<<"$spp") - 1)) test files changed most often in git in the last 90 days: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
+          *) w="no list, as no test file has a failure on record or a change in git in the last 90 days" ;;
+        esac
+        # With no list there is none to confirm: the owner types the files (bug: "confirm" added none, and setup asked again).
+        if [ "${spp%%$'\n'*}" = none ]; then w+="; type the list"; else w+="; confirm the list or edit it"; fi
+        need+=("--spine-files <a test file of the Card Spine> (one for each; setup proposes $w)")
+      fi
     fi
   fi
   # The test map, while the pack sets no test.map and there is none (lib/testmap.sh): asked, naming the coverage tool
   # and what the run may cost (mapcost()); a project whose language has no tool the map knows is told so.
   if [ "$tma" != no ] && ! jq -e '.test.map' "$PACK" >/dev/null 2>&1 && [ ! -s "$(mappath)" ]; then
     if tmt=$(maptool "$(maplang "$MAIN")" "$MAIN"); then
-      [ -n "$tma" ] || need+=("--test-map <yes or no: run the whole suite once with $tmt to make the test map (which test files cover which source files), so a card runs only the tests that cover its change? $(mapcost)>")
+      if [ -z "$tma" ]; then
+        w="run the whole suite once with $tmt to make the test map (which test files cover which source files), so a card runs only the tests that cover its change? $(mapcost)"
+        if [ -n "$interactive" ]; then
+          setup_ask_choice tma "$w" no yes no || return 1
+        else
+          need+=("--test-map <yes or no: $w>")
+        fi
+      fi
     else tmw=$tmt; tmt=''; fi
   fi
   # The ready lint entries, while the pack has no lint field: asked once for all that are offered, naming each tool
@@ -258,9 +400,22 @@ setup() { # as SETUP_USAGE
   if [ -z "$bo" ] && ! jq -e '.lint' "$PACK" >/dev/null 2>&1; then
     lro=$(lintready "$MAIN") || return 1
     if [ "$lro" != '[]' ] && [ "$lra" != no ]; then
-      [ -n "$lra" ] || need+=("--lint-ready <yes or no: write the ready lint entries, $(jq -r 'map("\(.tool) (for \(.entry.triggers | join(", ")))") | join(", ")' <<<"$lro"), in the pack's lint.commands? Each reads the files only, adds no rule, and is skipped while its tool is not installed>")
-      [ -n "$lsa" ] || ! jq -e 'any(.[]; .shared != [])' <<<"$lro" >/dev/null \
-        || need+=("--lint-shared <yes or no: pyproject.toml holds ruff's config: put it in the pack's lint.policy, so that a card that changes it stops for your yes?>")
+      if [ -z "$lra" ]; then
+        w="write the ready lint entries, $(jq -r 'map("\(.tool) (for \(.entry.triggers | join(", ")))") | join(", ")' <<<"$lro"), in the pack's lint.commands? Each reads the files only, adds no rule, and is skipped while its tool is not installed"
+        if [ -n "$interactive" ]; then
+          setup_ask_choice lra "$w" yes yes no || return 1
+        else
+          need+=("--lint-ready <yes or no: $w>")
+        fi
+      fi
+      if [ "$lra" != no ] && [ -z "$lsa" ] && jq -e 'any(.[]; .shared != [])' <<<"$lro" >/dev/null; then
+        w="pyproject.toml holds ruff's config: put it in the pack's lint.policy, so that a card that changes it stops for your yes?"
+        if [ -n "$interactive" ]; then
+          setup_ask_choice lsa "$w" yes yes no || return 1
+        else
+          need+=("--lint-shared <yes or no: $w>")
+        fi
+      fi
     fi
   fi
   # Before anything outside the checkout is changed (the survey issue, the labels): a pathspec git refuses stops the run here,

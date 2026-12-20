@@ -499,3 +499,93 @@ t_setupboardonlymode() {
     && grep -qxF 'build readiness: not ready (Board-only hold; seats are not configured yet)' <<<"$OUT" \
     || fail "doctor did not report board not ready with broken venv (rc=$RC): $OUT"
 }
+
+# Run a command on a PTY via Python stdlib pty/select (no sleeps), answering matching prompts.
+pty_run() {
+  python3 - "$@" <<'PY'
+import json, os, pty, select, subprocess, sys, time
+cwd, mode, pairs = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+mfd, sfd = pty.openpty()
+ifd = sfd if mode == "pty" else os.open(os.devnull, os.O_RDONLY)
+p = subprocess.Popen(sys.argv[4:], cwd=cwd, stdin=ifd, stdout=sfd, stderr=sfd, close_fds=True)
+os.close(sfd)
+if mode != "pty": os.close(ifd)
+buf = pend = b""
+idx, end, eof = 0, time.monotonic() + 30.0, False
+while True:
+    rem = end - time.monotonic()
+    if rem <= 0:
+        p.kill(); p.wait()
+        sys.stderr.write("pty_run timed out\n" + buf.decode("utf-8", "replace"))
+        sys.exit(124)
+    r, _, _ = select.select([mfd], [], [], min(rem, 1.0))
+    if not r:
+        if p.poll() is not None: break
+        continue
+    try: chunk = os.read(mfd, 4096)
+    except OSError: break
+    if not chunk: break
+    buf += chunk; pend += chunk
+    while mode == "pty" and idx < len(pairs):
+        needle, reply = pairs[idx]
+        if needle.encode() not in pend: break
+        if reply is None:
+            if not eof: os.write(mfd, b"\x04"); eof = True
+            idx = len(pairs)
+        else:
+            os.write(mfd, (reply + "\n").encode()); idx += 1
+        pend = b""
+os.close(mfd)
+rc = p.wait()
+sys.stdout.write(buf.decode("utf-8", "replace"))
+sys.exit(rc)
+PY
+}
+
+# Bug caught: bare `conveyor setup` failed to prompt interactively on a TTY, made paid model calls via routeask()
+# when API keys were present, lost the linkFromMain/install answer due to local var shadowing in setup_ask_link,
+# failed to cancel cleanly on EOF, or prompted when flags were passed or stdin was non-TTY.
+t_setuptty() {
+  local X b=$T/$CASE/nocli log=$T/$CASE/cli.log h0 fl rl sp
+  doctor_sample
+  h0=$(cat "$XDG_CONFIG_HOME/conveyor/host.json")
+  mkdir -p "$b"; : > "$log"
+  # stub: fail and record any non-version AI CLI call so interactive setup proves zero model/route calls.
+  printf '#!/bin/sh\n[ "${1:-}" = --version ] && { echo "2.1.337 (Claude Code)"; exit 0; }\necho "claude $*" >> "%s"\nexit 1\n' "$log" > "$b/claude"
+  # stub: fail and record any codex call so interactive setup proves zero model/route calls.
+  printf '#!/bin/sh\necho "codex $*" >> "%s"\nexit 1\n' "$log" > "$b/codex"
+  chmod +x "$b/claude" "$b/codex"
+  fl='--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>'
+  rl='--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>'
+  sp='--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>'
+  # 1. Partial flag call on a PTY does NOT prompt and exits 2 verbatim, writing nothing.
+  ob_run pty_run "$S" pty '[]' env PATH="$b:$PATH" bash "$X" setup --owner Dana
+  [ "$RC" = 2 ] && grep -qF "conveyor: $S has no pack; setup needs: $fl; $rl; $sp;" <<<"$OUT" \
+    && [ ! -e "$S/.conveyor/project.json" ] && [ ! -s "$log" ] \
+    || fail "flagged setup on PTY prompted or changed exit code (rc=$RC, log=$(cat "$log")): $OUT"
+  # 2. Bare setup with non-TTY stdin and PTY stdout does NOT prompt and exits 2 verbatim.
+  ob_run pty_run "$S" null '[]' env PATH="$b:$PATH" bash "$X" setup
+  [ "$RC" = 2 ] && grep -qF "conveyor: $S has no pack; setup needs: $fl; $rl; $sp;" <<<"$OUT" \
+    && [ ! -e "$S/.conveyor/project.json" ] && [ ! -s "$log" ] \
+    || fail "bare setup with non-TTY stdin prompted or changed exit code (rc=$RC, log=$(cat "$log")): $OUT"
+  # 3. Bare setup on a PTY cancelled with EOF exits 1 cleanly and writes nothing.
+  ob_run pty_run "$S" pty '[["Owner name", null]]' \
+    env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake bash "$X" setup
+  [ "$RC" = 1 ] && grep -qF 'setup cancelled' <<<"$OUT" \
+    && [ ! -e "$S/.conveyor/project.json" ] && [ ! -e "$S/conveyor/state/control.json" ] \
+    && [ "$(cat "$XDG_CONFIG_HOME/conveyor/host.json")" = "$h0" ] && [ ! -s "$log" ] \
+    || fail "bare setup EOF cancel failed (rc=$RC, log=$(cat "$log")): $OUT"
+  # 4. Bare setup on a PTY prompts interactively (including linkFromMain), writes pack, skips route checks, and makes zero AI CLI calls.
+  printf 'node_modules/\n' >> "$S/.gitignore" && mkdir -p "$S/node_modules"
+  ob_run pty_run "$S" pty '[["Owner name","Dana"],["Product path prefixes","src/, lib/"],["Test command","t"],["Make a fast lane","no"],["Make a research lane","no"],["link the dependency folders","yes"],["Card Spine","no"]]' \
+    env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake bash "$X" setup
+  grep -qF 'skipping live route checks in interactive setup (no model calls)' <<<"$OUT" \
+    && jq -e '.owner.name == "Dana" and .productPaths == ["src/", "lib/"] and .test.command == "t" and .linkFromMain == ["node_modules"]' "$S/.conveyor/project.json" >/dev/null \
+    && [ ! -s "$log" ] \
+    || fail "bare interactive setup did not prompt, write pack/linkFromMain, or avoid AI CLI calls (rc=$RC, log=$(cat "$log")): $OUT"
+  # 5. setup_ask_link install branch keeps the answer instead of losing it to setup_ask_choice's local _sa_ans.
+  ob_run pty_run "$S" pty '[["Link deps?","install"],["Command to install","npm ci"]]' \
+    bash -c 'source "$1/lib/setup.sh"; lk=""; ws=""; setup_ask_link lk ws "Link deps?" && printf "lk=%s ws=%s\n" "$lk" "$ws"' _ "$(dirname "$X")"
+  [ "$RC" = 0 ] && grep -qF 'lk= ws=npm ci' <<<"$OUT" \
+    || fail "setup_ask_link install failed (rc=$RC): $OUT"
+}
