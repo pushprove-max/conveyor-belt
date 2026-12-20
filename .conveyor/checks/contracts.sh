@@ -9,18 +9,19 @@
 #    exact pre-existing sites listed in RECORDS_MAIN_BASELINE.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+CHECKS_DIR=$(cd "$(dirname "$0")" && pwd -P)
 if [ $# -gt 0 ]; then
   echo "FAIL [contracts]: unknown arguments: $*" >&2
   exit 2
 fi
 
-python3 -IS - "$ROOT" <<'PY'
+python3 -IS - "$ROOT" "$CHECKS_DIR" <<'PY'
 import ast
 from collections import Counter
+import importlib.util
 import os
 import re
 import sys
-import tempfile
 
 PORTABLE_MARK = '\x01PORTABLE\x01'
 CALL_MARK_RE = re.compile(r'\x02CALL:([A-Za-z_][A-Za-z0-9_]*)\x02')
@@ -33,6 +34,19 @@ TOOL_PATTERNS = (
 PORTABLE_INLINE_RE = re.compile(r'portable\.sh.*?\bp_path\b', re.DOTALL)
 BASH_C_RE = re.compile(r'\bbash\s+-c\b')
 FMT_SPEC_RE = re.compile(r'%%|%[sd]')
+
+
+def load_check_mod(checks_dir, name):
+    path = os.path.join(checks_dir, f'{name}.py')
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'missing check helper module: {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+EXPR_HIT_ORIGIN = load_check_mod(sys.argv[2], 'contracts_strlines').expr_hit_origin
 SH_FUNC_START_RE = re.compile(r'^(?:function[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{')
 SH_FUNC_END_RE = re.compile(r'^\}(?:[ \t]|$)')
 SH_RECORDS_MAIN_RE = re.compile(r'\.records\b[^\n]*\.main\b')
@@ -55,7 +69,7 @@ CANONICAL_HELPERS = {
 # Keyed by (relpath, function, tool, normalized_line) with exact count; any new or duplicated line fails.
 SSH_WRAPPER_BASELINE = Counter({
     ('.claude/scripts/dashboard_server_term_foreman.py', '_term_expected_remote', 'jq',
-     "f'cd {shlex.quote(primary_main)} || exit 1; '"): 1,
+     '\'r=$(jq -r \\\'.remote // "origin" | strings\\\' .conveyor/project.json 2>/dev/null); \''): 1,
 })
 
 # Pre-existing non-canonical records[].main local-fs checks from before #3794.
@@ -227,35 +241,19 @@ def has_portable_before(text):
     return PORTABLE_MARK in text or bool(PORTABLE_INLINE_RE.search(text))
 
 
-def first_tool_hit(text):
-    best = None
+def all_tool_hits(text):
+    """Return sorted [(match_pos, tool), ...] for every tool token in text."""
+    hits = []
     for tool, pat in TOOL_PATTERNS:
-        m = pat.search(text)
-        if m and (best is None or m.start() < best[0]):
-            best = (m.start(), tool)
-    return best
+        for m in pat.finditer(text):
+            hits.append((m.start(1), tool))
+    hits.sort()
+    return hits
 
 
-def expr_lineno_for_text(node, target_pos, env, prefix_fns, base_line):
-    """Best-effort source line for an offset inside a flattened string expression."""
-    cur = 0
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.lineno + node.value[:max(0, target_pos)].count('\n')
-    if isinstance(node, ast.JoinedStr):
-        for v in node.values:
-            seg = v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else flatten_expr(v.value, env, prefix_fns)
-            if cur <= target_pos < cur + len(seg):
-                ln = getattr(v, 'lineno', base_line)
-                return ln + seg[:target_pos - cur].count('\n')
-            cur += len(seg)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = flatten_expr(node.left, env, prefix_fns)
-        if target_pos < len(left):
-            return expr_lineno_for_text(node.left, target_pos, env, prefix_fns, base_line)
-        return expr_lineno_for_text(node.right, target_pos - len(left), env, prefix_fns, base_line)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
-        return expr_lineno_for_text(node.left, target_pos, env, prefix_fns, base_line)
-    return getattr(node, 'lineno', base_line)
+def first_tool_hit(text):
+    hits = all_tool_hits(text)
+    return hits[0] if hits else None
 
 
 def is_string_expr(node):
@@ -406,79 +404,94 @@ def check_ssh_wrappers(root):
 
     pending = {}
 
-    def check_expr(rel, fn, expr, env, env_lines, has_bash_c):
+    def check_expr(rel, fn, expr, env, env_hits, has_bash_c):
         if not (is_string_expr(expr) or isinstance(expr, ast.Name)):
-            return None
+            return []
+        if isinstance(expr, ast.Name):
+            keys = list(env_hits.get(expr.id, ()))
+            if has_bash_c:
+                for k in keys:
+                    pending[k] = True
+            return keys
         flat = flatten_expr(expr, env, prefix_fns)
-        hit = first_tool_hit(flat)
-        if hit is None:
-            return None
-        pos, tool = hit
-        if has_portable_before(flat[:pos]):
-            return None
-        if isinstance(expr, ast.Name) and expr.id in env_lines:
-            ln = env_lines[expr.id]
-        else:
-            ln = expr_lineno_for_text(expr, pos, env, prefix_fns, fn.lineno)
-        key = (rel, fn.name, ln, tool)
-        forced = has_bash_c or bool(BASH_C_RE.search(flat))
-        pending[key] = pending.get(key, False) or forced
-        return ln
+        hits = all_tool_hits(flat)
+        if not hits:
+            return []
+        raw_lines = sources.get(rel, [])
+        forced_expr = has_bash_c or bool(BASH_C_RE.search(flat))
+        expr_id = (getattr(expr, 'lineno', fn.lineno), getattr(expr, 'col_offset', 0))
+        keys = []
+        seen_keys = set()
+        def add_key(k, forced):
+            pending[k] = pending.get(k, False) or forced
+            if k not in seen_keys:
+                seen_keys.add(k)
+                keys.append(k)
+        for pos, tool in hits:
+            if has_portable_before(flat[:pos]):
+                continue
+            kind, val = EXPR_HIT_ORIGIN(expr, pos, env, prefix_fns, fn.lineno, raw_lines, flatten_expr, FMT_SPEC_RE)
+            if kind == 'var':
+                for k in env_hits.get(val, ()):
+                    add_key(k, forced_expr)
+            else:
+                add_key((rel, fn.name, val, tool, (expr_id, pos)), forced_expr)
+        return keys
 
-    def check_ssh_calls(rel, fn, node, env, env_lines):
+    def check_ssh_calls(rel, fn, node, env, env_hits):
         for sub in iter_expr_nodes(node):
             for arg in ssh_cmd_exprs_in_node(sub):
-                check_expr(rel, fn, arg, env, env_lines, True)
+                check_expr(rel, fn, arg, env, env_hits, True)
 
-    def walk_wrapper(rel, fn, stmts, env, env_lines):
+    def walk_wrapper(rel, fn, stmts, env, env_hits):
         env = dict(env)
-        env_lines = dict(env_lines)
+        env_hits = dict(env_hits)
         for s in iter_body_no_doc(stmts):
             if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
                 tname = s.targets[0].id
-                check_ssh_calls(rel, fn, s.value, env, env_lines)
+                check_ssh_calls(rel, fn, s.value, env, env_hits)
                 if isinstance(s.value, ast.Call) and call_name(s.value.func) in prefix_fns:
                     env[tname] = PORTABLE_MARK
-                    env_lines.pop(tname, None)
+                    env_hits.pop(tname, None)
                 elif is_string_expr(s.value):
-                    hit_ln = check_expr(rel, fn, s.value, env, env_lines, False)
+                    hit_keys = check_expr(rel, fn, s.value, env, env_hits, False)
                     env[tname] = flatten_expr(s.value, env, prefix_fns)
-                    if hit_ln is not None:
-                        env_lines[tname] = hit_ln
+                    if hit_keys:
+                        env_hits[tname] = hit_keys
                     else:
-                        env_lines.pop(tname, None)
+                        env_hits.pop(tname, None)
                 elif isinstance(s.value, ast.Name) and s.value.id in env:
                     env[tname] = env[s.value.id]
-                    if s.value.id in env_lines:
-                        env_lines[tname] = env_lines[s.value.id]
+                    if s.value.id in env_hits:
+                        env_hits[tname] = list(env_hits[s.value.id])
                     else:
-                        env_lines.pop(tname, None)
+                        env_hits.pop(tname, None)
             elif isinstance(s, ast.Return) and s.value is not None:
-                check_ssh_calls(rel, fn, s.value, env, env_lines)
-                check_expr(rel, fn, s.value, env, env_lines, False)
+                check_ssh_calls(rel, fn, s.value, env, env_hits)
+                check_expr(rel, fn, s.value, env, env_hits, False)
             elif isinstance(s, ast.Expr):
-                check_ssh_calls(rel, fn, s.value, env, env_lines)
+                check_ssh_calls(rel, fn, s.value, env, env_hits)
             elif isinstance(s, ast.If):
-                check_ssh_calls(rel, fn, s.test, env, env_lines)
-                walk_wrapper(rel, fn, s.body, env, env_lines)
-                walk_wrapper(rel, fn, s.orelse, env, env_lines)
+                check_ssh_calls(rel, fn, s.test, env, env_hits)
+                walk_wrapper(rel, fn, s.body, env, env_hits)
+                walk_wrapper(rel, fn, s.orelse, env, env_hits)
             elif isinstance(s, (ast.For, ast.While, ast.With)):
                 if isinstance(s, ast.For):
-                    check_ssh_calls(rel, fn, s.iter, env, env_lines)
+                    check_ssh_calls(rel, fn, s.iter, env, env_hits)
                 elif isinstance(s, ast.While):
-                    check_ssh_calls(rel, fn, s.test, env, env_lines)
+                    check_ssh_calls(rel, fn, s.test, env, env_hits)
                 elif isinstance(s, ast.With):
                     for item in s.items:
-                        check_ssh_calls(rel, fn, item.context_expr, env, env_lines)
-                walk_wrapper(rel, fn, s.body, env, env_lines)
+                        check_ssh_calls(rel, fn, item.context_expr, env, env_hits)
+                walk_wrapper(rel, fn, s.body, env, env_hits)
                 if hasattr(s, 'orelse'):
-                    walk_wrapper(rel, fn, s.orelse, env, env_lines)
+                    walk_wrapper(rel, fn, s.orelse, env, env_hits)
             elif isinstance(s, ast.Try):
-                walk_wrapper(rel, fn, s.body, env, env_lines)
+                walk_wrapper(rel, fn, s.body, env, env_hits)
                 for h in s.handlers:
-                    walk_wrapper(rel, fn, h.body, env, env_lines)
-                walk_wrapper(rel, fn, s.orelse, env, env_lines)
-                walk_wrapper(rel, fn, s.finalbody, env, env_lines)
+                    walk_wrapper(rel, fn, h.body, env, env_hits)
+                walk_wrapper(rel, fn, s.orelse, env, env_hits)
+                walk_wrapper(rel, fn, s.finalbody, env, env_hits)
             elif isinstance(s, ast.FunctionDef):
                 walk_wrapper(rel, s, s.body, {}, {})
 
@@ -488,7 +501,7 @@ def check_ssh_wrappers(root):
                 walk_wrapper(rel, node, node.body, {}, {})
 
     seen_base = Counter()
-    for (rel, fn_name, ln, tool), forced in sorted(pending.items()):
+    for (rel, fn_name, ln, tool, _occ), forced in sorted(pending.items()):
         if not forced and fn_name not in direct_host_fns:
             cs = caller_sites.get(fn_name, [])
             if cs and all(cs):
@@ -817,171 +830,14 @@ def scan(root):
     return check_ssh_wrappers(root) + check_records_main(root)
 
 
-def write_fx(root, rel, content):
-    full = os.path.join(root, rel)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, 'w', encoding='utf-8') as f:
-        f.write(content)
-
-
-def self_test():
-    with tempfile.TemporaryDirectory() as d:
-        # Check 1: bare mapfile, jq, gh, portable.sh without p_path, and jq before portable_path must fail with file:line.
-        write_fx(d, '.claude/scripts/dashboard_server_base.py', '''
-def portable_path(main):
-    return f'. {main}/conveyor/lib/portable.sh && p_path || exit 1; '
-''')
-        write_fx(d, '.claude/scripts/dashboard_server_bad.py', '''
-def bad_mapfile_script(conv):
-    return f'mapfile -t a < f && {conv}'
-
-def bad_jq_script(conv):
-    return f'{conv} health | jq -r .x'
-
-def bad_gh_script(conv):
-    return f'b=$(gh issue view 1 --json body)'
-
-def bad_no_ppath_script(main):
-    return f'. {main}/conveyor/lib/portable.sh && jq -r .x f'
-
-def bad_order_script(main):
-    return f'jq -r .x f; {portable_path(main)}'
-''')
-        # Check 1: portable_path prefix, callee helper, and caller-prepended prefix must pass.
-        write_fx(d, '.claude/scripts/dashboard_server_good.py', '''
-def good_prefix(main):
-    return portable_path(main) + 'x=1; '
-
-def good_direct_script(main):
-    return portable_path(main) + 'jq -r .x f && gh issue view 1'
-
-def good_callee_script(main):
-    return good_prefix(main) + 'jq -e .ok f'
-
-def good_inner_script(card):
-    return f'jq -e --arg c {card} .ok f'
-
-def good_caller_script(main, card):
-    p = globals()["portable_path"](main)
-    return p + good_inner_script(card)
-''')
-        # Check 1: raw ['ssh', ..., cmd] argv and inline host_argv/plan_host calls inside assign/return (E1).
-        write_fx(d, '.claude/scripts/dashboard_server_ssh_e1.py', '''
-def bad_raw_ssh(target, p):
-    cmd = f'cd {p} && jq -r .remote .conveyor/project.json'
-    return run_script(['ssh', '-o', 'BatchMode=yes', '--', target, cmd], 10)
-
-def bad_assign_host_argv(target, f):
-    run = g['run_script'](g['host_argv'](target, f'jq -r .x {f}'), 10)
-    return run
-
-def bad_return_plan_host(self, h, t, f):
-    return self.plan_host(h, t, f'jq -r .x {f}', 10)
-
-def good_assign_host_argv(main, target, f):
-    run = g['run_script'](g['host_argv'](target, portable_path(main) + f'jq -r .x {f}'), 10)
-    return run
-
-def good_raw_ssh(main, target, p):
-    cmd = portable_path(main) + f'cd {p} && jq -r .remote .conveyor/project.json'
-    return run_script(['ssh', '-o', 'BatchMode=yes', '--', target, cmd], 10)
-''')
-        # Check 2: direct records[].main local-fs checks in Python (including conveyor_host and records_from_host) and shell must fail.
-        write_fx(d, 'conveyor/pylib/bad_rec.py', '''
-import os
-def bad(host):
-    recs = host.get("records")
-    for r in recs:
-        if os.path.isdir(r["main"]):
-            return r["main"]
-
-def bad_conveyor_host(repo):
-    host, target, engine, records = g['conveyor_host']()
-    if os.path.isdir(records[repo]):
-        return records[repo]
-
-def bad_conveyor_host_items():
-    _, _, _, records = g['conveyor_host']()
-    for repo, m in sorted(records.items()):
-        if os.path.isdir(m):
-            return m
-
-def bad_records_from_host(cfg):
-    for r in records_from_host(cfg):
-        if os.path.isdir(r['main']):
-            return r['main']
-''')
-        write_fx(d, 'conveyor/lib/bad_rec.sh', '''
-bad_fn() {
-  local m
-  while IFS= read -r m; do
-    [ -d "$m" ] && echo "$m"
-  done < <(jq -r '.records[].main' "$HOST")
-}
-''')
-        # Check 2: a NEW check added inside a baselined scope (paths.sh <top>) must still fail (E3).
-        write_fx(d, 'conveyor/lib/paths.sh', '''
-while IFS= read -r m; do
-  [ -d "$m" ] && echo "$m"
-done < <(jq -r '.records[].main' "$HOST")
-''')
-        # Check 2: canonical helpers and pure JSON extraction must pass.
-        write_fx(d, 'conveyor/pylib/local_checkout.py', '''
-import os
-def ok(host):
-    recs = host.get("records")
-    for r in recs:
-        if os.path.isdir(r["main"]):
-            return r["main"]
-''')
-        write_fx(d, 'conveyor/pylib/pure_read.py', '''
-def ok(host):
-    recs = host.get("records")
-    return [(r["repo"], r["main"]) for r in recs]
-''')
-
-        errs = scan(d)
-        joined = '\n'.join(errs)
-        for want in (
-            '.claude/scripts/dashboard_server_bad.py:3:',
-            '.claude/scripts/dashboard_server_bad.py:6:',
-            '.claude/scripts/dashboard_server_bad.py:9:',
-            '.claude/scripts/dashboard_server_bad.py:12:',
-            '.claude/scripts/dashboard_server_bad.py:15:',
-            '.claude/scripts/dashboard_server_ssh_e1.py:3:',
-            '.claude/scripts/dashboard_server_ssh_e1.py:7:',
-            '.claude/scripts/dashboard_server_ssh_e1.py:11:',
-            'conveyor/pylib/bad_rec.py:6:',
-            'conveyor/pylib/bad_rec.py:11:',
-            'conveyor/pylib/bad_rec.py:17:',
-            'conveyor/pylib/bad_rec.py:22:',
-            'conveyor/lib/bad_rec.sh:5:',
-            'conveyor/lib/paths.sh:3:',
-        ):
-            if want not in joined:
-                print(f'FAIL [contracts]: self-test expected {want!r} in:\n{joined}', file=sys.stderr)
-                return 1
-        for forbid in (
-            'dashboard_server_good.py',
-            'good_assign_host_argv',
-            'good_raw_ssh',
-            'conveyor/pylib/local_checkout.py',
-            'conveyor/pylib/pure_read.py',
-        ):
-            if forbid in joined:
-                print(f'FAIL [contracts]: self-test unexpected hit {forbid!r} in:\n{joined}', file=sys.stderr)
-                return 1
-    return 0
-
-
 def main():
-    root = sys.argv[1]
+    root, checks_dir = sys.argv[1], sys.argv[2]
     errs = scan(root)
     if errs:
         for e in errs:
             print(f'FAIL [contracts]: {e}', file=sys.stderr)
         return 1
-    rc = self_test()
+    rc = load_check_mod(checks_dir, 'contracts_selftest').self_test(scan)
     if rc != 0:
         return rc
     print('ok [contracts]: SSH wrappers use portable.sh + p_path and no new direct records[].main local-fs checks')
