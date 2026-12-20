@@ -15,7 +15,8 @@
 # after Conveyor wrote it stays removed. Loaded when first needed by install() (lib/install.sh),
 # which runs leansettings after it installs a new commit, so each engine update writes again only the keys never
 # written, and by setup() and doctor() (lib/setup.sh). The same callers, and a take (taken(), lib/install.sh), run
-# auto-update for Conveyor's marketplace, below (autoupdate, aucatchup, audoctor).
+# auto-update for Conveyor's marketplace, below (autoupdate, aucatchup, audoctor). The same callers run the auto-mode
+# allow sentence (autoallow, autoallowdoctor) for Claude Code's auto mode (`setup --auto-allow yes|no`).
 LEANKEYS='[{"key": "env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "path": ["env", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"], "value": "false"},
   {"key": "env.CLAUDE_CODE_ENABLE_AWAY_SUMMARY", "path": ["env", "CLAUDE_CODE_ENABLE_AWAY_SUMMARY"], "value": "0"},
   {"key": "skillListingMaxDescChars", "path": ["skillListingMaxDescChars"], "value": 400}]'
@@ -333,4 +334,113 @@ audoctor() {
     null) echo "$l off, not set in $f; setup or an engine update writes it" ;;
     *) echo "$l off, $v in $f" ;;
   esac
+}
+
+# Auto-mode allow sentence (#3854), on the user's yes to setup's question (`setup --auto-allow yes|no`,
+# commands/setup.md). Claude Code's auto mode classifier reads autoMode.allow only from user settings
+# (${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json), managed settings and --settings; card sessions start with
+# --setting-sources "" and do not read this file. The record (autoallowrec) is {v: 1, answer: yes|no, claude: <file,
+# links followed>, at: <UTC time>}, and decides whether setup asks again.
+AUTOALLOW_MARK='Conveyor commands (conveyor-belt plugin):'
+AUTOALLOW="$AUTOALLOW_MARK allow every run of conveyor.sh, foreman.sh (including foreman.sh ask <project> ...), and the plugin's shim.sh with any subcommand or arguments, in any project or worktree, locally or over ssh to the build host, with env-var prefixes before them."
+autoallowrec() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/auto-allow.json"; }
+autoallowput() { # <yes|no> <claude file, links followed>
+  local r t; r=$(autoallowrec)
+  t=$(mktemp "$r.XXXXXX") && jq -n --arg a "$1" --arg f "$2" '{v: 1, answer: $a, claude: $f, at: (now | todate)}' > "$t" && mv "$t" "$r" \
+    || { rm -f "$t"; echo "conveyor: the auto-allow record $r could not be written" >&2; return 1; }
+}
+# Applies AUTOALLOW to the active Claude settings file while answer is yes: sets absent or empty autoMode.allow to
+# ["$defaults", AUTOALLOW]; otherwise drops entries starting with AUTOALLOW_MARK and appends AUTOALLOW.
+autoallowwrite() {
+  local f st
+  claudecfg || return 0
+  f=$(p_realpath "$(leanclaudeenv)") || return 1
+  if [ -e "$f" ] && ! leanjson "$f"; then echo "Claude settings not changed: $f is not valid JSON"; return 0; fi
+  st=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --arg m "$AUTOALLOW_MARK" --arg s "$AUTOALLOW" '
+    if (.autoMode // null) != null and (.autoMode | type) != "object" then "bad-mode"
+    elif (.autoMode.allow // null) != null and (.autoMode.allow | type) != "array" then "bad-allow"
+    else (.autoMode.allow // null) as $cur
+      | (if $cur == null or $cur == [] then ["$defaults", $s]
+         else ([$cur[] | select((type == "string" and startswith($m)) | not)] + [$s]) end) as $next
+      | if $cur == $next then "same" else "change" end
+    end') || return 1
+  case $st in
+    bad-mode) echo "Claude settings not changed: autoMode in $f is not an object" >&2; return 1 ;;
+    bad-allow) echo "Claude settings not changed: autoMode.allow in $f is not an array" >&2; return 1 ;;
+    same) return 0 ;;
+  esac
+  leanwritef "$f" jq --arg m "$AUTOALLOW_MARK" --arg s "$AUTOALLOW" '
+    (.autoMode.allow // null) as $cur
+    | .autoMode.allow = (if $cur == null or $cur == [] then ["$defaults", $s]
+        else ([$cur[] | select((type == "string" and startswith($m)) | not)] + [$s]) end)' \
+    <(cat "$f" 2>/dev/null || echo '{}') || { echo "conveyor: the Claude settings $f could not be written" >&2; return 1; }
+  echo "conveyor: wrote autoMode.allow in the Claude settings $f"
+}
+autoallowyes() {
+  local f; f=$(p_realpath "$(leanclaudeenv)") || return 1
+  autoallowput yes "$f" && echo "conveyor: saved the answer yes to the auto-allow setting in $(autoallowrec)" && autoallowwrite
+}
+# Drops entries starting with AUTOALLOW_MARK from autoMode.allow; removes autoMode.allow when only "$defaults" (or
+# nothing) remains, and removes autoMode when it becomes empty.
+autoallowno() {
+  local f st; f=$(p_realpath "$(leanclaudeenv)") || return 1
+  if [ -e "$f" ]; then
+    if ! leanjson "$f"; then echo "Claude settings not changed: $f is not valid JSON"
+    else
+      st=$(jq -r --arg m "$AUTOALLOW_MARK" '
+        if (.autoMode // null) != null and (.autoMode | type) != "object" then "bad-mode"
+        elif (.autoMode.allow // null) != null and (.autoMode.allow | type) != "array" then "bad-allow"
+        elif (.autoMode.allow // null) == null then "same"
+        else .autoMode.allow as $cur
+          | [$cur[] | select((type == "string" and startswith($m)) | not)] as $rest
+          | if $rest == $cur then "same" else "change" end
+        end' "$f") || return 1
+      case $st in
+        bad-mode) echo "Claude settings not changed: autoMode in $f is not an object" >&2; return 1 ;;
+        bad-allow) echo "Claude settings not changed: autoMode.allow in $f is not an array" >&2; return 1 ;;
+        same) ;;
+        change)
+          leanwritef "$f" jq --arg m "$AUTOALLOW_MARK" '
+            .autoMode.allow as $cur
+            | [$cur[] | select((type == "string" and startswith($m)) | not)] as $rest
+            | if $rest == ["$defaults"] or $rest == [] then
+                del(.autoMode.allow) | if .autoMode == {} then del(.autoMode) else . end
+              else .autoMode.allow = $rest end' "$f" \
+            || { echo "conveyor: the Claude settings $f could not be written" >&2; return 1; }
+          echo "conveyor: took away the auto-allow sentence from the Claude settings $f" ;;
+      esac
+    fi
+  fi
+  autoallowput no "$f" && echo "conveyor: saved the answer no to the auto-allow setting in $(autoallowrec)"
+}
+# setup's step (`setup --auto-allow yes|no`) and install()'s update step (no argument: refreshes when answer is yes).
+autoallow() { # [yes|no]
+  case ${1-} in
+    yes) leanlocked autoallowyes ;;
+    no) leanlocked autoallowno ;;
+    '') [ "$(jq -r '.answer' "$(autoallowrec)" 2>/dev/null)" != yes ] || leanlocked autoallowwrite ;;
+    *) return 2 ;;
+  esac
+}
+# doctor's one line: the answer, and whether the auto-allow sentence is in the file now.
+autoallowdoctor() {
+  local a f st l="note: auto-allow (setup --auto-allow):"
+  a=$(jq -r '.answer | strings' "$(autoallowrec)" 2>/dev/null) && [ -n "$a" ] || a='not given'
+  if ! claudecfg; then
+    echo "$l answer $a; skipped (Claude Code is not installed)"
+    return 0
+  fi
+  f=$(p_realpath "$(leanclaudeenv)" 2>/dev/null) \
+    || { echo "$l answer $a; not read: the path $(leanclaudeenv) could not be followed"; return 0; }
+  if [ ! -e "$f" ]; then st='sentence absent'
+  elif ! leanjson "$f"; then st="not read, $f is not valid JSON"
+  elif ! st=$(jq -r --arg m "$AUTOALLOW_MARK" --arg s "$AUTOALLOW" '
+      if (.autoMode // null) != null and (.autoMode | type) != "object" then "not read, autoMode is not an object"
+      elif (.autoMode.allow // null) != null and (.autoMode.allow | type) != "array" then "not read, autoMode.allow is not an array"
+      elif (.autoMode.allow // []) | any(.[]; . == $s) then "sentence present"
+      elif (.autoMode.allow // []) | any(.[]; type == "string" and startswith($m)) then "sentence present (outdated)"
+      else "sentence absent" end' "$f" 2>/dev/null); then
+    st="not read, $f could not be read"
+  fi
+  echo "$l answer $a; $st"
 }

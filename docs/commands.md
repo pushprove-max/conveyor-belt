@@ -1317,7 +1317,9 @@ Setup and the engine:
   it is not installed and turns on the rule Serena ([The rule Serena](configuration.md#the-rule-serena)).
   `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries, caps skill descriptions at
   400 characters and turns off Serena's web dashboard on this machine, or takes these settings away
-  ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--matt-skills yes|no` answers if setup
+  ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--auto-allow yes|no` adds one Conveyor allow
+  sentence to `autoMode.allow` in Claude Code's user settings on this machine, or removes it
+  ([Setup](setup.md#setup)). Given alone, it changes only this setting. `--matt-skills yes|no` answers if setup
   installs Matt Pocock's skills, which `/conveyor-belt:plan` needs. Setup asks for it only when the plugin is missing.
   `doctor` also tries each of the pack's lint commands once in the main checkout: a command with `{files}` on one
   tracked file that its `files` match, a command without it as it is. It prints one line for each command: `ok`,

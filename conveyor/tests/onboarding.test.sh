@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pty.sh"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Build a complete hermetic bin dir of fake minimum-passing tools for requires.sh (excluding bash so scripts run cleanly).
@@ -500,46 +501,45 @@ t_setupboardonlymode() {
     || fail "doctor did not report board not ready with broken venv (rc=$RC): $OUT"
 }
 
-# Run a command on a PTY via Python stdlib pty/select (no sleeps), answering matching prompts.
-pty_run() {
-  python3 - "$@" <<'PY'
-import json, os, pty, select, subprocess, sys, time
-cwd, mode, pairs = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-mfd, sfd = pty.openpty()
-ifd = sfd if mode == "pty" else os.open(os.devnull, os.O_RDONLY)
-p = subprocess.Popen(sys.argv[4:], cwd=cwd, stdin=ifd, stdout=sfd, stderr=sfd, close_fds=True)
-os.close(sfd)
-if mode != "pty": os.close(ifd)
-buf = pend = b""
-idx, end, eof = 0, time.monotonic() + 30.0, False
-while True:
-    rem = end - time.monotonic()
-    if rem <= 0:
-        p.kill(); p.wait()
-        sys.stderr.write("pty_run timed out\n" + buf.decode("utf-8", "replace"))
-        sys.exit(124)
-    r, _, _ = select.select([mfd], [], [], min(rem, 1.0))
-    if not r:
-        if p.poll() is not None: break
-        continue
-    try: chunk = os.read(mfd, 4096)
-    except OSError: break
-    if not chunk: break
-    buf += chunk; pend += chunk
-    while mode == "pty" and idx < len(pairs):
-        needle, reply = pairs[idx]
-        if needle.encode() not in pend: break
-        if reply is None:
-            if not eof: os.write(mfd, b"\x04"); eof = True
-            idx = len(pairs)
-        else:
-            os.write(mfd, (reply + "\n").encode()); idx += 1
-        pend = b""
-os.close(mfd)
-rc = p.wait()
-sys.stdout.write(buf.decode("utf-8", "replace"))
-sys.exit(rc)
-PY
+# Bug caught: `setup --auto-allow yes|no` missed ["$defaults", AUTOALLOW] when autoMode was absent, dropped other keys
+# or user allow entries, duplicated or failed to replace older marker entries, left invalid JSON changed, or broke no.
+t_setupautoallow() {
+  local X rec sf mark sent raw0
+  doctor_sample
+  rec=$XDG_DATA_HOME/conveyor/auto-allow.json; sf=$CLAUDE_CONFIG_DIR/settings.json
+  { IFS= read -r mark && IFS= read -r sent; } < <(bash -c '. "$1" && printf "%s\n%s\n" "$AUTOALLOW_MARK" "$AUTOALLOW"' _ "$SRC/lib/lean.sh")
+  # 1. File with no autoMode: writes ["$defaults", sentence], keeps other keys, writes v=1 record, leaves project untouched.
+  printf '{"theme":"dark"}\n' > "$sf"
+  ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow yes' _ "$S" "$X"
+  [ "$RC" = 0 ] && jq -e --arg s "$sent" --arg f "$(p_realpath "$sf")" '.v == 1 and .answer == "yes" and .claude == $f and (.at | test("Z$"))' "$rec" >/dev/null \
+    && jq -e --arg s "$sent" '.theme == "dark" and .autoMode.allow == ["$defaults", $s]' "$sf" >/dev/null \
+    && [ ! -e "$S/.conveyor/project.json" ] || fail "setup --auto-allow yes with no autoMode failed (rc=$RC): $OUT; $(cat "$sf")"
+  ob_run bash -c 'cd "$1" && bash "$2" doctor' _ "$S" "$X"
+  grep -qxF 'note: auto-allow (setup --auto-allow): answer yes; sentence present' <<<"$OUT" || fail "doctor auto-allow mismatch: $OUT"
+  # 2. Undo when only "$defaults" remains removes autoMode.allow (and empty autoMode), keeping other keys.
+  ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow no' _ "$S" "$X"
+  [ "$RC" = 0 ] && jq -e '.answer == "no"' "$rec" >/dev/null && jq -e '.theme == "dark" and (has("autoMode") | not)' "$sf" >/dev/null \
+    || fail "setup --auto-allow no did not remove autoMode.allow (rc=$RC): $OUT; $(cat "$sf")"
+  # 3. Existing user entries + outdated marker: keeps user entries, replaces outdated once, idempotent on second run.
+  jq -n --arg m "$mark old" '{theme:"light", autoMode:{environment:["dev"], allow:["$defaults","user rule",$m]}}' > "$sf"
+  ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow yes' _ "$S" "$X"
+  [ "$RC" = 0 ] && ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow yes' _ "$S" "$X"
+  [ "$RC" = 0 ] && jq -e --arg s "$sent" '.theme == "light" and .autoMode.environment == ["dev"] and .autoMode.allow == ["$defaults","user rule",$s]' "$sf" >/dev/null \
+    || fail "setup --auto-allow yes duplicated or dropped user entries (rc=$RC): $OUT; $(cat "$sf")"
+  # 4. Undo with user entries leaves user entries intact and removes only the marker sentence.
+  ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow no' _ "$S" "$X"
+  [ "$RC" = 0 ] && jq -e '.theme == "light" and .autoMode.environment == ["dev"] and .autoMode.allow == ["$defaults","user rule"]' "$sf" >/dev/null \
+    || fail "setup --auto-allow no dropped user entries (rc=$RC): $OUT; $(cat "$sf")"
+  # 5. Invalid JSON stays identical byte-for-byte on both yes and no, printing Claude settings not changed.
+  raw0=$T/$CASE/bad.json; printf '{not valid json' > "$raw0"; cp "$raw0" "$sf"
+  for ans in yes no; do
+    ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow "$3"' _ "$S" "$X" "$ans"
+    [ "$RC" = 0 ] && grep -qF "Claude settings not changed: " <<<"$OUT" && cmp -s "$raw0" "$sf" \
+      || fail "setup --auto-allow $ans changed invalid JSON (rc=$RC): $OUT"
+  done
+  # 6. Invalid enum exits 2 with usage line.
+  ob_run bash -c 'cd "$1" && bash "$2" setup --auto-allow maybe' _ "$S" "$X"
+  [ "$RC" = 2 ] && grep -qF -- '--auto-allow yes|no' <<<"$OUT" || fail "setup --auto-allow maybe mismatch (rc=$RC): $OUT"
 }
 
 # Bug caught: bare `conveyor setup` failed to prompt interactively on a TTY, made paid model calls via routeask()

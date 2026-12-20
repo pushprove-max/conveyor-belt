@@ -343,6 +343,28 @@ there and updates keep them recorded for those folders. Only when `added` is emp
 is absent or empty do the updates and the undo work as they do for a new record. `conveyor.sh
 doctor` shows your answer, and each setting as `set`, `set by the user` or `missing`.
 
+Setup also asks "Let Claude Code's auto mode run Conveyor's commands (conveyor.sh, foreman.sh, shim.sh) without
+blocking them, in your Claude settings on this machine?". This answer is for this machine, not for one project. Setup
+asks it when `conveyor/auto-allow.json` under `$XDG_DATA_HOME` (by default `~/.local/share`) is not there. With yes
+(`setup --auto-allow yes`), setup adds one allow sentence to `autoMode.allow` in `~/.claude/settings.json` (or
+`settings.json` in `$CLAUDE_CONFIG_DIR`). The sentence starts with `Conveyor commands (conveyor-belt plugin):` and
+allows `conveyor.sh`, `foreman.sh` (including `foreman.sh ask <project> ...`), and the plugin's `shim.sh` with any
+subcommand, in any project or worktree, locally or over ssh to the build host, with env-var prefixes.
+
+When `autoMode.allow` is absent or empty, setup sets it to `["$defaults", <sentence>]`. Otherwise it removes entries
+that start with `Conveyor commands (conveyor-belt plugin):` and appends the current sentence. Setup keeps all other
+entries and keys in the file. Before it changes the file, it copies the file to
+`settings.json.conveyor-<UTC time>.bak`. When the file is not valid JSON, setup does not change it and shows
+`Claude settings not changed: <path> is not valid JSON`. Card sessions do not read this file.
+
+After you answer yes, each time Conveyor installs a new version on this machine, it replaces any older entry that
+starts with the marker with the new sentence. It never adds a second entry. To undo this, run
+`conveyor.sh setup --auto-allow no` in your project's checkout. Given alone, `--auto-allow` changes only this setting.
+It removes each entry that starts with the marker. When only `"$defaults"` or nothing remains, it removes
+`autoMode.allow` (and removes `autoMode` if it is empty). Conveyor saves the answer, the resolved settings path, and
+the UTC time in `conveyor/auto-allow.json`. `conveyor.sh doctor` shows your answer and whether the sentence is in the
+file now.
+
 Setup also reads the names of your project's tracked files and your test command, to find how your test files are
 named ([How test files are found](configuration.md#how-test-files-are-found)). It also reads the config of your test
 runner in the root of the main checkout:
@@ -623,7 +645,7 @@ When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, r
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+`conveyor.sh setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`. Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
 
 To sign in to GitHub or an AI CLI (this works outside a Git checkout without creating a state folder), run

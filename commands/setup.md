@@ -50,6 +50,13 @@ step 1, and add `--lean-settings yes` or `--lean-settings no`, as answered, to e
 Show setup's lines for it: the settings it wrote or took away, the answer it saved, and a `Claude settings not
 changed` line when the user's settings file is not valid JSON. Do not edit either file yourself.
 
+When the file `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/auto-allow.json` is not there, ask the user "Let Claude
+Code's auto mode run Conveyor's commands (conveyor.sh, foreman.sh, shim.sh) without blocking them, in your Claude
+settings on this machine?" (yes (Recommended) / no) before step 1, and add `--auto-allow yes` or `--auto-allow no`, as
+answered, to each run of step 1's setup command. Show setup's lines for it: the allow sentence it wrote or removed, the
+answer it saved, and a `Claude settings not changed` line when the user's settings file is not valid JSON. Do not edit
+the settings file yourself.
+
 When step 1's setup command says it needs `--matt-skills` (the plugin `mattpocock-skills` is not installed), ask the
 user "Install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them." with AskUserQuestion
 ("Install (Recommended)" / "Not now"), and add `--matt-skills yes` for Install or `--matt-skills no` for Not now to each

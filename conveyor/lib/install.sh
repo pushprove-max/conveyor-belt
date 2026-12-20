@@ -70,15 +70,16 @@ install() { # <commit> [<repository>]
     # present so an upgrade applies that commit's lean settings on the first install, falling back to this file's
     # folder for older commits without lib/lean.sh); a failed write there leaves the install as it is. Its lines go to
     # stderr, which take() shows when the install worked, as it drops the install's stdout. Auto-update for Conveyor's
-    # marketplace is then written the same way, when never set (autoupdate(), lib/lean.sh).
+    # marketplace is then written the same way, when never set (autoupdate(), lib/lean.sh), and the auto-mode allow
+    # sentence is refreshed when the user answered yes (autoallow(), lib/lean.sh).
     case $rc in
       0) echo "conveyor: $c is installed in $d, read-only"
         if command -v claude >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -f "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ]; then
           if [ -f "$d/conveyor/lib/lean.sh" ]; then
             ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
-              . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; } ) || :
+              . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; ! declare -F autoallow >/dev/null || autoallow >&2; } ) || :
           else
-            { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :
+            { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; autoallow >&2; } || :
           fi
         fi; return 0 ;;
       2) echo "conveyor: commit $c was checked out and verified in a $d.part.* folder, and could not be made read-only and moved to $d" >&2; return 1 ;;
