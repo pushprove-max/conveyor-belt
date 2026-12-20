@@ -630,6 +630,152 @@ test('multiline paste sends directly via adapter.paste() without a confirmation 
   }
 });
 
+// Bug it catches (#3835, D1): pasting a PNG image (keyboard or touch Paste) did not POST raw bytes to
+// /api/terms/<id>/image, did not paste the returned path plus a space, or swallowed error notices on 409/network.
+test('pasting a PNG image uploads to /api/terms/<id>/image and pastes the returned path plus a space; errors show notice', async () => {
+  const sessions = [{ id: 's-img', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const savedPath = '/tmp/conveyor-term-images/s-img/20261220T120000Z-1.png';
+  let imageReply = () => jsonResp({ path: savedPath });
+  const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    clipboard: {
+      read: async () => [{ types: ['image/png'], getType: async () => pngBlob }],
+      readText: async () => { throw new Error('should not call readText when image is present'); },
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && opts.method === 'POST') {
+        return jsonResp({ ticket: 'tok-img', sessionId: 's-img', expiresIn: 15 });
+      }
+      if (url === '/api/terms/s-img/image' && opts.method === 'POST') {
+        return imageReply(opts);
+      }
+      throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+    },
+  });
+  try {
+    const { doc, calls, sockets, adapters, w } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const sentBefore = sockets[0].sent.length;
+    const panes = doc.getElementById('panes');
+
+    const imgEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    imgEv.clipboardData = {
+      items: [{ type: 'image/png', getAsFile: () => pngBlob }],
+      getData: () => '',
+    };
+    panes.dispatchEvent(imgEv);
+    await settle();
+    await settle();
+
+    assert.equal(imgEv.defaultPrevented, true);
+    const posts = calls.filter((c) => c.url === '/api/terms/s-img/image');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].opts.method, 'POST');
+    assert.equal(posts[0].opts.headers['Content-Type'], 'image/png');
+    assert.equal(posts[0].opts.body, pngBlob);
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `]);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
+      type: 'userInput',
+      data: `\x1b[200~${savedPath} \x1b[201~`,
+    });
+
+    // Touch Paste reads image from navigator.clipboard.read() and uploads/pastes the same way.
+    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    await settle();
+    await settle();
+    assert.equal(calls.filter((c) => c.url === '/api/terms/s-img/image').length, 2);
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `, `${savedPath} `]);
+
+    // Server 409/network errors show the notice and paste nothing.
+    const notice = doc.getElementById('term-notice');
+    imageReply = () => jsonResp('Image paste works in sessions on this machine only.', 409);
+    const remoteEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    remoteEv.clipboardData = { items: [{ type: 'image/png', getAsFile: () => pngBlob }], getData: () => '' };
+    panes.dispatchEvent(remoteEv);
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'Image paste works in sessions on this machine only.');
+    assert.equal(adapters[0].pasteCalls.length, 2);
+
+    imageReply = () => { throw new Error('network down'); };
+    const netEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    netEv.clipboardData = { items: [{ type: 'image/png', getAsFile: () => pngBlob }], getData: () => '' };
+    panes.dispatchEvent(netEv);
+    await settle();
+    await settle();
+    assert.equal(notice.textContent, 'network down');
+    assert.equal(adapters[0].pasteCalls.length, 2);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3835, D2): plain-text paste triggered an image POST or broke single-line/multiline text paste
+// when clipboardData.items contains a text/plain item.
+test('plain-text paste with clipboardData.items makes no image POST and keeps text paste behavior', async () => {
+  const sessions = [{ id: 's-txt', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    clipboard: {
+      read: async () => [{ types: ['text/plain'], getType: async () => new Blob(['hi'], { type: 'text/plain' }) }],
+      readText: async () => 'touch text',
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && opts.method === 'POST') {
+        return jsonResp({ ticket: 'tok-txt', sessionId: 's-txt', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+    },
+  });
+  try {
+    const { doc, calls, sockets, adapters, w } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const panes = doc.getElementById('panes');
+
+    const singleEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    singleEv.clipboardData = {
+      items: [{ type: 'text/plain', getAsFile: () => null }],
+      getData: (t) => (t === 'text/plain' ? 'echo hi' : ''),
+    };
+    panes.dispatchEvent(singleEv);
+    assert.equal(singleEv.defaultPrevented, false);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    const multiText = 'line1\nline2';
+    const multiEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    multiEv.clipboardData = {
+      items: [{ type: 'text/plain', getAsFile: () => null }],
+      getData: (t) => (t === 'text/plain' ? multiText : ''),
+    };
+    panes.dispatchEvent(multiEv);
+    assert.equal(multiEv.defaultPrevented, true);
+    assert.deepEqual(adapters[0].pasteCalls, [multiText]);
+
+    // Touch Paste falls back to readText() when clipboard.read() has no image type.
+    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    await settle();
+    await settle();
+    assert.deepEqual(adapters[0].pasteCalls, [multiText, 'touch text']);
+    assert.equal(calls.filter((c) => c.url.endsWith('/image')).length, 0);
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#3709, D3; #3731): End session failed to POST /api/terms/kill or close the tab, Disconnect killed
 // the session, ws close failed to show Reconnect or Unlock, or the removed takeover lockout banner reappeared.
 test('End modal separates Disconnect from End session, and ws close updates banners for Reconnect without takeover lockout', async () => {

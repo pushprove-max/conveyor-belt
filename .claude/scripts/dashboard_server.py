@@ -135,6 +135,7 @@ import dashboard_server_term as _term
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
+import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
 import dashboard_server_term_ws as _term_ws
@@ -144,7 +145,7 @@ import dashboard_server_testsreset as _testsreset
 
 _PARTS = (
     _base, _feed, _control, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
-    _pages, _plans, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_host,
+    _pages, _plans, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_host, _term_image,
     _term_ws_attach, _term_ws_proto, _term_ws, _handler,
 )
 

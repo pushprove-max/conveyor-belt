@@ -161,6 +161,7 @@ export async function bootTerminalPage({
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
   w.eval(read('terminal-ws.js'));
+  w.eval(read('terminal-paste.js'));
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-chrome.js'));
   w.eval(read('terminal-modals.js'));

@@ -9,6 +9,7 @@ import os
 import socket
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -878,6 +879,79 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertEqual(pump_calls, 0)
         self.assertEqual(broken_conn.calls, [('sendall',)])
         self.assertIn('handshake-send-failed', [kw.get('reason') for _, kw in audits])
+
+    def _post_image(self, sid, body, ctype, jar, *, origin=U, host=H):
+        headers = [('Host', host), ('Content-Type', ctype)] + ([('Origin', origin)] if origin else [])
+        return dh.call('POST', f'/api/terms/{sid}/image', body, headers, jar)
+
+    def test_image_upload_saves_private_file_and_returns_path(self):
+        # Bug (#3835, D3): POST /api/terms/<id>/image failed to save PNG bytes under conveyor-term-images/<id>/
+        # with mode 0600 or return its absolute path.
+        _, jar = dh.login()
+        sid = 'ct-img001'
+        png = b'\x89PNG\r\n\x1a\nfake-png-bytes'
+        sessions = [{'id': sid, 'kind': 'shell-local', 'repo': 'api', 'owner': 'max', 'dead': False}]
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(tempfile, 'gettempdir', return_value=tmp), \
+                    mock.patch.object(ds, 'term_list_sessions', return_value=sessions):
+                r = self._post_image(sid, png, 'image/png', jar)
+            self.assertEqual((r.status, r.headers.get('Cache-Control')), (200, 'no-store'))
+            path = r.json()['path']
+            expected_dir = os.path.join(tmp, 'conveyor-term-images', sid)
+            self.assertEqual(os.path.dirname(path), expected_dir)
+            self.assertTrue(path.endswith('.png'))
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(tmp, 'conveyor-term-images')).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(expected_dir).st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), png)
+
+    def test_image_upload_refuses_oversize_wrong_type_remote_and_unauth(self):
+        # Bug (#3835, D4): POST /api/terms/<id>/image accepted >10 MiB bodies, non-image Content-Type, remote
+        # shell-host sessions, or unauthenticated/non-admin callers.
+        self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
+        _, jar = dh.login()
+        _, ana = dh.login(user='ana', password=PW2)
+        local_sid = 'ct-img002'
+        sessions = [{'id': local_sid, 'kind': 'shell-local', 'repo': 'api', 'owner': 'max', 'dead': False}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(tempfile, 'gettempdir', return_value=tmp), \
+                mock.patch.object(ds, 'term_list_sessions', return_value=sessions):
+            self.assertEqual(self._post_image(local_sid, b'png', 'image/png', None).status, 401)
+            self.assertEqual(self._post_image(local_sid, b'png', 'image/png', ana).status, 403)
+            self.assertEqual(self._post_image(local_sid, b'png', 'image/png', jar, origin=None).status, 403)
+            r_big = self._post_image(local_sid, b'x' * (ds.TERM_IMAGE_BODY + 1), 'image/png', jar)
+            self.assertEqual(r_big.status, 413)
+            r_type = self._post_image(local_sid, b'hello', 'text/plain', jar)
+            self.assertEqual(r_type.status, 415)
+            r_host = self._post_image('host-ct-remote1', b'png', 'image/png', jar)
+            self.assertEqual(r_host.status, 409)
+            self.assertEqual(r_host.text, 'Image paste works in sessions on this machine only.')
+            self.assertFalse(os.path.exists(os.path.join(tmp, 'conveyor-term-images')))
+
+    def test_image_upload_prunes_files_older_than_24_hours(self):
+        # Bug (#3835, D5): stale files older than 24 hours in conveyor-term-images were left behind on upload.
+        _, jar = dh.login()
+        sid = 'ct-img003'
+        sessions = [{'id': sid, 'kind': 'shell-local', 'repo': 'api', 'owner': 'max', 'dead': False}]
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = os.path.join(tmp, 'conveyor-term-images', 'ct-old')
+            os.makedirs(old_dir, mode=0o700)
+            old_file = os.path.join(old_dir, '20260101T000000Z-1.png')
+            fresh_file = os.path.join(old_dir, 'fresh.png')
+            for fp in (old_file, fresh_file):
+                with open(fp, 'wb') as f:
+                    f.write(b'old')
+            now = time.time()
+            os.utime(old_file, (now - 86401, now - 86401))
+            os.utime(fresh_file, (now - 3600, now - 3600))
+            with mock.patch.object(tempfile, 'gettempdir', return_value=tmp), \
+                    mock.patch.object(ds, 'term_list_sessions', return_value=sessions):
+                r = self._post_image(sid, b'new-png', 'image/png', jar)
+            self.assertEqual(r.status, 200)
+            self.assertFalse(os.path.exists(old_file))
+            self.assertTrue(os.path.exists(fresh_file))
+            self.assertTrue(os.path.exists(r.json()['path']))
 
 
 if __name__ == '__main__':

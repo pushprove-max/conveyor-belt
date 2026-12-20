@@ -143,6 +143,9 @@ local and remote sessions, the rail header shows each label separated by a comma
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
 - Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
+- Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
+  under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
+  local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.

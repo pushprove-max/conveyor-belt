@@ -565,79 +565,6 @@
     ctx.actions.focusEntry(entry);
   }
 
-  function handlePasteEvent(ctx, ev) {
-    const { state } = ctx;
-    if (isInputBlocked(ctx)) return;
-    const entry = activeEntryOf(state);
-    const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(entry) || !entry.adapter) return;
-    const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
-      ? ev.clipboardData.getData('text/plain')
-      : '';
-    const info = splitPasteLines(raw);
-    if (!info.isMultiline) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    entry.adapter.paste(info.text);
-  }
-
-  async function writeClipboardText(text) {
-    const clip = window.navigator && window.navigator.clipboard;
-    if (!clip || typeof clip.writeText !== 'function') return false;
-    try {
-      await clip.writeText(text);
-    } catch {
-      return false;
-    }
-    return true;
-  }
-
-  async function handleTouchCopy(ctx) {
-    const { state, actions } = ctx;
-    const entry = activeEntryOf(state);
-    if (isInputBlocked(ctx) || !isEntryConnected(entry) || !entry.adapter) return;
-    const targetId = entry.id;
-    const text = entry.adapter.getSelection();
-    if (!text) {
-      actions.showNotice('No text selected. Press and hold on the terminal to select text.');
-      return;
-    }
-    const copied = await writeClipboardText(text);
-    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
-    if (!copied) {
-      actions.showNotice('Clipboard write is unavailable. Allow clipboard access and try again.', null, true);
-      return;
-    }
-    actions.showNotice('Copied selected text.');
-  }
-
-  async function handleTouchPaste(ctx) {
-    const { state, actions } = ctx;
-    const entry = activeEntryOf(state);
-    if (isInputBlocked(ctx) || !isEntryConnected(entry)) return;
-    const targetId = entry.id;
-    const clip = window.navigator && window.navigator.clipboard;
-    if (!clip || typeof clip.readText !== 'function') {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
-      return;
-    }
-    let raw;
-    try {
-      raw = await clip.readText();
-    } catch {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
-      return;
-    }
-    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
-    const liveEntry = activeEntryOf(state);
-    const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(liveEntry)) return;
-    if (typeof raw !== 'string' || !raw) return;
-    if (liveEntry.adapter) {
-      liveEntry.adapter.paste(raw);
-    }
-  }
-
   function handleTouchKeyClick(ctx, ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
     if (!btn || btn.disabled) return;
@@ -658,11 +585,11 @@
     }
     setCtrlArmed(ctx, false);
     if (id === 'Copy') {
-      handleTouchCopy(ctx);
+      window.DASH_TERM_PASTE.handleTouchCopy(ctx);
       return;
     }
     if (id === 'Paste') {
-      handleTouchPaste(ctx);
+      window.DASH_TERM_PASTE.handleTouchPaste(ctx);
       return;
     }
     const bytes = touchBytesForKey(id);
@@ -827,7 +754,7 @@
     document.addEventListener('click', (ev) => {
       if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) setSendkeyOpen(els, false);
     });
-    els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
+    els.panes.addEventListener('paste', (ev) => window.DASH_TERM_PASTE.handlePasteEvent(ctx, ev), true);
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(pointer: coarse)');
@@ -844,7 +771,7 @@
     const session = activeSessionOf(state);
     const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
     if (!cmd) return;
-    if (!(await writeClipboardText(cmd))) {
+    if (!(await window.DASH_TERM_PASTE.writeClipboardText(cmd))) {
       actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
@@ -982,6 +909,10 @@
     readTermFontFamily,
     pickSplitPair,
     collectUiEls,
+    activeSessionOf,
+    activeEntryOf,
+    isEntryConnected,
+    isInputBlocked,
     splitPasteLines,
     filterHistoryLines,
     formatHistoryTitle,

@@ -300,7 +300,7 @@ async function bootRealTerminal(origin, width = 1280) {
     ...realCT,
     createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, ...fakeCore }),
   });
-  for (const name of ['terminal-ws.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
+  for (const name of ['terminal-ws.js', 'terminal-paste.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
     w.eval(read(name));
   }
   await waitForCondition(

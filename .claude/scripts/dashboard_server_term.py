@@ -18,6 +18,7 @@ import dashboard_server_control as _control
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
+import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
 import dashboard_server_term_ws as _term_ws
@@ -390,9 +391,9 @@ def term_kill_session(session_id):
     return {'killed': True, 'sessionId': session_id}
 
 
-def _term_history_session_id(path):
-    """Extract <id> from /api/terms/<id>/history (single segment), or return None for other paths."""
-    prefix, suffix = '/api/terms/', '/history'
+def _term_subpath_session_id(path, suffix):
+    """Extract <id> from /api/terms/<id><suffix> (single segment), or return None for other paths."""
+    prefix = '/api/terms/'
     if not (path.startswith(prefix) and path.endswith(suffix)):
         return None
     session_id = path[len(prefix):-len(suffix)]
@@ -661,7 +662,7 @@ class Terms:
     def terms_get(self, path):
         """GET /api/terms and GET /api/terms/<id>/history: behind authed(); local mode grants direct access from
         Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
-        history_sid = _term_history_session_id(path)
+        history_sid = _term_subpath_session_id(path, '/history')
         action = 'term-history' if history_sid is not None else 'term-status'
         store = _auth.read_store()
         user = self.authed(store)
@@ -745,9 +746,10 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy}]: requires own_page() and authed(); audits every action
-        and refusal."""
-        action = {
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy}] and /api/terms/<id>/image: requires own_page()
+        (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
+        image_sid = _term_subpath_session_id(path, '/image')
+        action = 'term-image' if image_sid is not None else {
             '/api/terms': 'term-create',
             '/api/terms/kill': 'term-kill',
             '/api/terms/unlock': 'term-unlock',
@@ -755,14 +757,18 @@ class Terms:
             '/api/terms/ticket': 'term-ticket',
             '/api/terms/policy': 'term-policy',
         }.get(path, 'term-post')
-        if not self.own_page():
-            self._term_audit(action, '-', result='refused', status=403, reason='own-page')
+        ok_origin = self.own_origin() if image_sid is not None else self.own_page()
+        if not ok_origin:
+            self._term_audit(action, '-', result='refused', status=403,
+                             reason='own-origin' if image_sid is not None else 'own-page')
             return self.send_error(403)
         store = _auth.read_store()
         user = self.authed(store)
         if not user:
             self._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
             return self.reply(401, 'log in to use terminals')
+        if image_sid is not None:
+            return _term_image.term_image_handle(self, user, store, image_sid)
         if path == '/api/terms':
             return self.terms_create(user, store)
         if path == '/api/terms/kill':
