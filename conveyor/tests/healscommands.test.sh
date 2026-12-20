@@ -4,11 +4,15 @@
 # Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the command or function that had it:
 # `auto send` and `auto decide` (commands/auto.sh, after needsask() in one case), the loop's auto pass (needsauto(),
 # lib/needsask.sh, called directly), `release-run anyway` (releasego(), commands/release-prep.sh),
-# `part ... amend --done-when` (commands/part.sh) and `mockup` (commands/mockup.sh).
+# `part ... amend --done-when` (commands/part.sh), `mockup` (commands/mockup.sh) and load-time JSON refusals
+# (lib/paths.sh efforts.json, commands/mockup.sh mockup-max.json).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$SRC/tests/helpers/engine.sh"
 
 # The engine with the case's own decision ledger and ruling log (decision.sh's and auto.sh's test seams).
 hcloop() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl loop "$@"; }
@@ -181,4 +185,48 @@ t_hcmockupusage() {
   local out rc
   out=$(loop mockup 7 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == "usage: conveyor.sh mockup <issue> <file | ->" ]] || fail "mockup 7 gave exit $rc, not 2 with the usage line: $out"
+}
+
+# Bug it catches: lib/paths.sh silently loaded a missing or invalid efforts.json instead of exiting 1 with a message
+# naming the file (self-heals entry h6a8cf7748c2f).
+t_hceffortsrefuse() {
+  setup '[]'
+  local d=$T/$CASE/eng f out rc bad
+  copy_engine "$d" || fail "copy_engine failed"
+  f=$d/lib/efforts.json
+  # Control: valid bundled efforts.json lets conveyor.sh reach mockup's usage check (exit 2).
+  out=$(CONVEYOR_MAIN=$R bash "$d/conveyor.sh" mockup 7 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "valid efforts.json did not reach usage check (exit $rc): $out"
+  rm -f "$f"
+  out=$(CONVEYOR_MAIN=$R bash "$d/conveyor.sh" mockup 7 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == "conveyor: the efforts list $f is missing or invalid" ]] \
+    || fail "missing efforts.json gave exit $rc: $out"
+  for bad in '' '{nope}' '{}' '["low"]' '{"":["low"]}' '{"claude":"low"}' '{"claude":[]}' '{"claude":["low",3]}' '{"claude":[""]}' '{"claude":["low"]}{"claude":["high"]}'; do
+    printf '%s' "$bad" > "$f"
+    out=$(CONVEYOR_MAIN=$R bash "$d/conveyor.sh" mockup 7 2>&1); rc=$?
+    [ "$rc" = 1 ] && [[ $out == "conveyor: the efforts list $f is missing or invalid" ]] \
+      || fail "invalid efforts.json ($bad) gave exit $rc: $out"
+  done
+}
+
+# Bug it catches: commands/mockup.sh silently loaded a missing or invalid mockup-max.json instead of returning 1 with a
+# message naming the file (self-heals entry h6a8cf7748c2f).
+t_hcmockupmaxrefuse() {
+  setup '[]'
+  local d=$T/$CASE/eng f out rc bad
+  copy_engine "$d" || fail "copy_engine failed"
+  f=$d/lib/mockup-max.json
+  # Control: valid bundled mockup-max.json lets conveyor.sh reach mockup's usage check (exit 2).
+  out=$(CONVEYOR_MAIN=$R bash "$d/conveyor.sh" mockup 7 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "valid mockup-max.json did not reach usage check (exit $rc): $out"
+  rm -f "$f"
+  out=$(CONVEYOR_MAIN=$R bash "$d/conveyor.sh" mockup 7 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == "conveyor: the mockup limit $f is missing or invalid" ]] \
+    || fail "missing mockup-max.json gave exit $rc: $out"
+  for bad in '' '{bad}' '{"bytes":8.5}' '{"bytes":true}' '{"bytes":0}' '{"bytes":-1}' '{"bytes":8,"extra":1}' '{"bytes":8}{"bytes":8}' '{"bytes":9007199254740992}'; do
+    printf '%s' "$bad" > "$f"
+    out=$(CONVEYOR_MAIN=$R bash "$d/conveyor.sh" mockup 7 2>&1); rc=$?
+    [ "$rc" = 1 ] && [[ $out == "conveyor: the mockup limit $f is missing or invalid" ]] \
+      || fail "invalid mockup-max.json ($bad) gave exit $rc: $out"
+  done
 }

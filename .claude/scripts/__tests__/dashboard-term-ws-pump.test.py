@@ -6,6 +6,7 @@
 - Binary BytesMessage / JSON ping grant checks, ping flood cap, closing ignore, and 30s keepalive.
 - Close code 1007, _handle_close_event PTY close, double-close guard, and eviction flush grace."""
 import json
+import socket
 import threading
 import time
 import unittest
@@ -390,6 +391,81 @@ class TermWsPumpUnitTests(unittest.TestCase):
         elapsed = time.monotonic() - t0
         self.assertEqual(reason, 'server-restart')
         self.assertLess(elapsed, 0.8)
+
+    def _drain_socket(self, sock):
+        chunks = []
+        while True:
+            try:
+                chunk = sock.recv(4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b''.join(chunks)
+
+    def test_remote_dead_probe_wakes_selector_before_recheck(self):
+        # Bug (self-heals hfcaa0a6be7f3): _run_dead_probe set _dead_probe_done without calling slot.wake(),
+        # leaving a quiet dead remote pane Connected in sel.select() until next_recheck / next_dead_check.
+        sid = 'host-ct-wakeprobe01'
+        my_srv, my_cli = socket.socketpair()
+        my_srv.setblocking(False)
+        my_cli.settimeout(2.0)
+        pump, slot, cli_ws, _ = self._new_pump(sid, sock=my_srv)
+        pump.recheck_interval = 30.0
+        now = time.monotonic()
+        pump.next_recheck = now + 30.0
+        pump.next_keepalive = now + 30.0
+        pump.next_dead_check = now
+
+        started, release, in_select = threading.Event(), threading.Event(), threading.Event()
+        select_timeouts, result = [], []
+        real_select = pump.sel.select
+
+        def spy_select(timeout=None):
+            select_timeouts.append(timeout)
+            in_select.set()
+            return real_select(timeout)
+
+        def slow_probe(target):
+            self.assertEqual(target, sid)
+            started.set()
+            release.wait(timeout=5.0)
+            return (True, 9)
+
+        pump_thread = threading.Thread(target=lambda: result.append(pump.run(b'')),
+                                       name='test-term-ws-pump', daemon=True)
+        raw = b''
+        try:
+            with mock.patch.object(pump.sel, 'select', side_effect=spy_select), \
+                    mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
+                pump_thread.start()
+                self.assertTrue(started.wait(timeout=5.0), 'remote dead probe did not start')
+                self.assertTrue(in_select.wait(timeout=5.0), 'pump did not enter sel.select()')
+                self.assertGreater(select_timeouts[0], 10.0, 'sel.select() was not waiting for recheck interval')
+                release.set()
+                # Without slot.wake(), sel.select() stays blocked for ~30 s until next_recheck/next_dead_check.
+                pump_thread.join(timeout=2.0)
+                self.assertFalse(pump_thread.is_alive(), 'dead probe did not wake sel.select() before recheck')
+        finally:
+            release.set()
+            slot.trigger_evict()
+            if pump_thread.ident is not None:
+                pump_thread.join(timeout=5.0)
+            if pump._dead_probe_thread is not None:
+                pump._dead_probe_thread.join(timeout=5.0)
+            slot.close_wake_pipe()
+            my_srv.close()
+            raw = self._drain_socket(my_cli)
+            my_cli.close()
+
+        self.assertEqual(result, ['pane-dead'])
+        cli_ws.receive_data(raw)
+        evs = list(cli_ws.events())
+        self.assertEqual(len(evs), 2)
+        self.assertEqual((type(evs[0]), json.loads(evs[0].data)),
+                         (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 9}))
+        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
 
 
 if __name__ == '__main__':
