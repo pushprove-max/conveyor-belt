@@ -379,3 +379,29 @@ t_samecodepytests() {
   grep -qxF "ran $c" "$T/$CASE/run.out" || fail "a commit that changes only Python tests was read as engine code: $(cat "$T/$CASE/run.out")"
   grep -qxF "not $e" "$T/$CASE/run.out" || fail "a commit that changes pylib/state.py was read as no engine code: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: codepy() dropped .claude/hooks from its ls-tree paths and regex while keeping dashboard_limit*.py,
+# decision.sh and approval.sh (and conveyor/guards/ via conveyor/). Run through cardcache(), verify a card copy still
+# gets those scripts and guards, omits other .claude/scripts files, and no longer gets .claude/hooks.
+t_cardcachecodepy() {
+  local c copy out
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  rm "$D/.claude" && mkdir -p "$D/.claude/scripts" "$D/.claude/hooks" \
+    && echo '# limit' > "$D/.claude/scripts/dashboard_limit.py" \
+    && echo '# usage' > "$D/.claude/scripts/dashboard_limit_usage.py" \
+    && echo '# decision' > "$D/.claude/scripts/decision.sh" \
+    && echo '# approval' > "$D/.claude/scripts/approval.sh" \
+    && echo '# other' > "$D/.claude/scripts/dashboard_server.py" \
+    && echo '# legacy' > "$D/.claude/hooks/legacy.sh" \
+    && git -C "$D" add -A && git -C "$D" commit -qm C && c=$(git -C "$D" rev-parse HEAD) \
+    || fail "commit C with .claude/scripts and .claude/hooks was not made"
+  copy=$STUB/copy; mkdir -p "$copy"
+  out=$(serveeng "$D/conveyor" "RAN=$B; cardcache '$c' '$copy' '$STUB/load' && echo ok" 2>&1)
+  grep -qxF ok <<<"$out" || fail "cardcache failed for $c: $out"
+  for f in .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_usage.py .claude/scripts/decision.sh .claude/scripts/approval.sh; do
+    [ -f "$copy/$f" ] || fail "cardcache copy omitted $f"
+  done
+  [ -d "$copy/conveyor/guards" ] && [ -n "$(ls -A "$copy/conveyor/guards")" ] || fail "cardcache copy omitted conveyor/guards"
+  [ ! -e "$copy/.claude/scripts/dashboard_server.py" ] || fail "cardcache copy included unrelated .claude/scripts/dashboard_server.py"
+  [ ! -e "$copy/.claude/hooks" ] || fail "cardcache copy still included .claude/hooks"
+}

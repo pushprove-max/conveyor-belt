@@ -1,11 +1,143 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_limit.py, run in its namespace (run_part()), not a module of its own: the pack's prices put
-# over the price table, a request's price, the cards' and a benchmark trial's costs, and the week's cost.
-import hashlib  # dashboard_limit.py imports these; named here so a linter reading this file alone finds them
+# Part of dashboard_limit.py: the price tables, the pack's prices put over them, a request's price, the cards' and
+# a benchmark trial's costs, and the week's cost.
+import hashlib
 import json
 import os
 import re
 import time
+from datetime import datetime
+
+import dashboard_limit_requests as _requests
+import dashboard_limit_usage as _usage
+
+# List prices in $ per million tokens: (input, output, cache read). Cache writes
+# are 1.25x input for the 5-minute TTL and 2x for 1 hour. Source:
+# https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-12.
+# The ":fast" Claude rows are that page's "Fast mode pricing" table, read
+# 2026-12-12; the cache multipliers stack on the fast input price. The gpt-*
+# rows are Codex's models, from the Standard and Fast tables of
+# https://developers.openai.com/api/docs/pricing, read 2026-12-12 (a cache
+# write is 1.25x input there too; "priority" in a Codex log is its fast mode).
+# The gemini-* rows are the Gemini models antigravity (agy) runs, as its model
+# page https://antigravity.google/docs/models lists them, read 2026-11-29, at
+# the Standard paid tier of https://aistudio.google.com/docs/pricing, read
+# 2026-12-12 (gemini-3.1-pro is that page's gemini-3.1-pro-preview;
+# gemini-helium is from agy 1.6.0, 2026-12-18). That
+# page doubles Gemini 4 Argon and Gemini 4 Carbon from 2026-12-01, and Gemini
+# 3.8 Flash and Gemini 3.6 Flash from 2027-01-01 (PRICES_FROM). agy's Gemini
+# 3.7 Flash has no price there, so it stays unpriced. An agy slug names its
+# effort at its end (gemini-4-neon-high, claude-opus-5-5-high): known()
+# prices it as the model without it.
+# A mode with no published price is priced by estimate() and its dollars are
+# reported as estimated. A model with no row and nothing to estimate from is
+# unpriced, never $0. Haiku 5.5 steps up for prompts over 100K tokens (input +
+# cache read + cache write) and the gpt-* models over 272K: PRICES holds the
+# short-prompt rate, LONG_PRICES the rest, LONG_AT a threshold that is not 100K.
+PRICES = {
+    "claude-fable-5-2": (8.0, 40.0, 0.20),
+    "claude-mythos-5-2": (8.0, 40.0, 0.20),
+    "claude-fable-5-1": (10.0, 50.0, 0.25),
+    "claude-mythos-5-1": (10.0, 50.0, 0.25),
+    "claude-fable-5": (10.0, 50.0, 1.00),
+    "claude-mythos-5": (10.0, 50.0, 1.00),
+    "claude-opus-5-5": (4.0, 20.0, 0.20),
+    "claude-opus-5": (5.0, 25.0, 0.50),
+    "claude-opus-4-8": (5.0, 25.0, 0.50),
+    "claude-opus-4-7": (5.0, 25.0, 0.50),
+    "claude-opus-4-6": (5.0, 25.0, 0.50),
+    "claude-opus-4-5": (5.0, 25.0, 0.50),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
+    "claude-sonnet-5": (2.0, 10.0, 0.20),
+    "claude-sonnet-4-6": (3.0, 15.0, 0.30),
+    "claude-sonnet-4-5": (3.0, 15.0, 0.30),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "claude-haiku-4-5": (1.0, 5.0, 0.10),
+    "claude-fable-5-2:fast": (16.0, 80.0, 0.40),
+    "claude-mythos-5-2:fast": (16.0, 80.0, 0.40),
+    "claude-opus-5-5:fast": (8.0, 40.0, 0.40),
+    "claude-opus-5:fast": (10.0, 50.0, 1.00),
+    "claude-opus-4-8:fast": (10.0, 50.0, 1.00),
+    "gpt-6.1-sol": (2.0, 10.0, 0.10),
+    "gpt-6.1-sol:fast": (4.0, 20.0, 0.20),
+    "gpt-6-astra": (10.0, 50.0, 1.00),
+    "gpt-6-astra:fast": (20.0, 100.0, 2.00),
+    "gpt-6.2-sol": (2.0, 10.0, 0.10),
+    "gpt-6.2-sol:fast": (4.0, 20.0, 0.20),
+    "gpt-6.2-astra": (8.0, 40.0, 0.40),
+    "gpt-6.2-astra:fast": (16.0, 80.0, 0.80),
+    "gpt-6.3-astra": (8.0, 40.0, 0.40),
+    "gpt-6.3-astra:fast": (16.0, 80.0, 0.80),
+    "gpt-6.1-terra": (1.0, 5.0, 0.05),
+    "gpt-6.1-terra:fast": (2.0, 10.0, 0.10),
+    "gpt-6-sol": (2.0, 10.0, 0.20),
+    "gpt-6-sol:fast": (4.0, 20.0, 0.40),
+    "gpt-6-luna": (0.10, 0.50, 0.01),
+    "gpt-6-luna:fast": (0.20, 1.00, 0.02),
+    "gpt-5.6-sol": (5.0, 30.0, 0.50),
+    "gpt-5.6-sol:fast": (10.0, 60.0, 1.00),
+    "gpt-5.6-terra": (2.0, 12.0, 0.20),
+    "gpt-5.6-terra:fast": (4.0, 24.0, 0.40),
+    "gpt-5.6-luna": (0.20, 1.20, 0.02),
+    "gpt-5.6-luna:fast": (0.40, 2.40, 0.04),
+    "gemini-4-neon": (3.0, 15.0, 0.15),
+    "gemini-4-argon": (2.0, 10.0, 0.10),
+    "gemini-4-carbon": (2.0, 10.0, 0.10),
+    "gemini-4-hydrogen": (1.50, 7.50, 0.075),
+    "gemini-helium": (1.50, 7.50, 0.075),
+    "gemini-3.8-flash": (0.75, 3.75, 0.075),
+    "gemini-3.6-flash": (0.75, 3.75, 0.075),
+    "gemini-3.1-pro": (2.0, 12.0, 0.20),
+}
+# A dated price change: {model: (the first UTC day of the new rate, the new rate)}. PRICES holds the rate before it;
+# rate_at() prices a step at the rate of the day it ran.
+PRICES_FROM = {"gemini-4-argon": ("2026-12-01", (4.0, 20.0, 0.20)),
+               "gemini-4-carbon": ("2026-12-01", (4.0, 20.0, 0.20)),
+               "gemini-3.8-flash": ("2027-01-01", (1.50, 7.50, 0.15)),
+               "gemini-3.6-flash": ("2027-01-01", (1.50, 7.50, 0.15))}
+LONG_PRICES = {"claude-haiku-5-5": (0.50, 2.50, 0.05),
+               "gpt-6.1-sol": (4.0, 15.0, 0.20), "gpt-6.1-sol:fast": (8.0, 30.0, 0.40),
+               "gpt-6-astra": (20.0, 75.0, 2.00), "gpt-6-astra:fast": (40.0, 150.0, 4.00),
+               "gpt-6.2-sol": (4.0, 15.0, 0.20), "gpt-6.2-sol:fast": (8.0, 30.0, 0.40),
+               "gpt-6.2-astra": (16.0, 60.0, 0.80), "gpt-6.2-astra:fast": (32.0, 120.0, 1.60),
+               "gpt-6.3-astra": (16.0, 60.0, 0.80), "gpt-6.3-astra:fast": (32.0, 120.0, 1.60),
+               "gpt-6.1-terra": (2.0, 7.50, 0.10), "gpt-6.1-terra:fast": (4.0, 15.0, 0.20),
+               "gpt-6-sol": (4.0, 15.0, 0.40), "gpt-6-sol:fast": (8.0, 30.0, 0.80),
+               "gpt-6-luna": (0.20, 0.75, 0.02), "gpt-6-luna:fast": (0.40, 1.50, 0.04),
+               "gpt-5.6-sol": (10.0, 45.0, 1.00), "gpt-5.6-sol:fast": (20.0, 90.0, 2.00),
+               "gpt-5.6-terra": (4.0, 18.0, 0.40), "gpt-5.6-terra:fast": (8.0, 36.0, 0.80),
+               "gpt-5.6-luna": (0.40, 1.80, 0.04), "gpt-5.6-luna:fast": (0.80, 3.60, 0.08)}
+LONG_PROMPT = 100_000
+LONG_AT = {m: 272_000 for m in LONG_PRICES if m.startswith("gpt-")}
+
+
+UNKNOWN_TIER = ":tier-unknown"  # a Codex response whose speed tier nothing recorded (codex_row)
+
+
+def estimate(model):
+    """The price of a mode the vendor does not publish: a fast mode is twice its model's standard rate, the multiple
+    both vendors publish for the fast modes they do list; a response of unknown tier is its model's standard rate.
+    None when there is nothing near to estimate from."""
+    if model.endswith(UNKNOWN_TIER):
+        return PRICES.get(model[:-len(UNKNOWN_TIER)])
+    base = PRICES.get(model[:-5]) if model.endswith(":fast") else None
+    return tuple(2 * x for x in base) if base else None
+
+
+# An estimated fast mode steps up for long prompts where its model does: the same doubling, on the long rate.
+LONG_PRICES.update({f"{m}:fast": tuple(2 * x for x in p) for m, p in list(LONG_PRICES.items())
+                    if not m.endswith(":fast") and f"{m}:fast" not in PRICES})
+# An unknown tier steps up where its model's standard rate does, at the same threshold.
+LONG_PRICES.update({m + UNKNOWN_TIER: p for m, p in list(LONG_PRICES.items()) if ":" not in m})
+LONG_AT.update({m + UNKNOWN_TIER: n for m, n in list(LONG_AT.items()) if ":" not in m})
+
+
+OVERRIDDEN = set()  # the models use_prices() priced from the pack's overrides
+# Another model ID that means a model, and that model (use_prices, canon): the built-in ones, then the pack's
+# aliases. gpt-daybreak-blue-latest has no price of its own: OpenAI's model page names it a deprecated alias whose
+# snapshot is gpt-5.6-sol.
+ALIASES = {"gpt-daybreak-blue-latest": "gpt-5.6-sol"}
+PRICE_KEYS = ("input", "output", "cacheRead")
 
 
 def canon(m):
@@ -36,7 +168,17 @@ def write_rate(p):
 
 
 # A watch process prices many snapshots. Each pack replaces the previous one, including aliases and removed tiers.
-_BUILTINS = {name: globals()[name].copy() for name in ("PRICES", "ALIASES", "LONG_PRICES", "LONG_AT", "OVERRIDDEN")}
+_MUTABLE_DICTS = {"PRICES": PRICES, "ALIASES": ALIASES, "LONG_PRICES": LONG_PRICES, "LONG_AT": LONG_AT}
+_BUILTINS = {**{name: table.copy() for name, table in _MUTABLE_DICTS.items()}, "OVERRIDDEN": OVERRIDDEN.copy()}
+
+
+def _reset_builtins():
+    """Restore each mutable pricing table in place from _BUILTINS, preserving object identity across importers."""
+    for name, target in _MUTABLE_DICTS.items():
+        target.clear()
+        target.update(_BUILTINS[name])
+    OVERRIDDEN.clear()
+    OVERRIDDEN.update(_BUILTINS["OVERRIDDEN"])
 
 
 def use_prices(prices):
@@ -65,7 +207,7 @@ def use_prices(prices):
             if isinstance(a, str) and a and a != m:
                 pack.setdefault(a, m)
     # The pack's alias wins over a built-in alias of the same ID: prices.sh saves it with no error, so the pack means it.
-    globals()['ALIASES'].update(pack)  # dashboard_limit.py's, run in this namespace: globals() names it for a linter
+    ALIASES.update(pack)
     for a in [a for a in ALIASES if a in PRICES or a in entries]:
         del ALIASES[a]
     for m in OVERRIDDEN:
@@ -153,7 +295,7 @@ def lanes_keep(kept, key, files):
     file names transcripts, so only its owner can read it (private_open)."""
     tmp = f"{kept}.{os.getpid()}"
     try:
-        with globals()["private_open"](tmp) as f:  # dashboard_limit.py's, run in this namespace: globals() names it for a linter
+        with _usage.private_open(tmp) as f:
             json.dump({"key": key, "files": files}, f, separators=(",", ":"))
         os.replace(tmp, kept)
     except OSError:
@@ -167,7 +309,7 @@ def lanes_key(worktree):
     """The key of lane_models' kept file: the worktree and the code of this script and its parts, as card_costs keys
     its own, so a change to how a line is counted reads every transcript again."""
     code = hashlib.sha256()
-    for p in (__file__, *globals()["PARTS"]):  # dashboard_limit.py's, run in this namespace: globals() names it for a linter
+    for p in (_usage._MAIN_FILE, *_usage.PARTS):
         with open(p, "rb") as f:
             code.update(f.read())
     return hashlib.sha256(json.dumps([worktree, code.hexdigest()]).encode()).hexdigest()
@@ -193,7 +335,6 @@ def lanes_kept(kept, key):
 def lane_hits(path, wt, worktree):
     """[[model, session, line time (epoch, 0 when none)], ...] of the lines of one transcript that lane_models counts,
     with no test of the time: the caller tests it against its `since`. Raises OSError when the file cannot be read."""
-    epoch, under = globals()["epoch"], globals()["under"]  # dashboard_limit.py's parts', run in this namespace
     hits = []
     with open(path, "rb") as f:
         for line in f:
@@ -207,10 +348,10 @@ def lane_hits(path, wt, worktree):
             m = msg.get("model") if isinstance(msg, dict) else None
             # m first: a line that is no JSON object has no model, so r.get is never asked of it.
             if not isinstance(m, str) or m in ("", "<synthetic>") or r.get("type") != "assistant" \
-                    or not under(r.get("cwd"), [worktree]):
+                    or not _requests.under(r.get("cwd"), [worktree]):
                 continue
             hits.append([m, r.get("sessionId") if isinstance(r.get("sessionId"), str) else path,
-                         epoch(r.get("timestamp")) or 0])
+                         _usage.epoch(r.get("timestamp")) or 0])
     return hits
 
 
@@ -219,9 +360,8 @@ def rate_at(m, when):
     on and after its day, else PRICES[m]. A `when` that does not start with a date is today (UTC). A rate the pack
     sets (OVERRIDDEN) is one rate on every day."""
     w = when[:10] if isinstance(when, str) and re.match(r"\d{4}-\d{2}-\d{2}", when) else time.strftime("%Y-%m-%d", time.gmtime())
-    g = globals()  # dashboard_limit.py's tables, run in this namespace: globals() names them for a linter
-    day, p = g["PRICES_FROM"].get(m, (None, None))
-    return p if day is not None and m not in g["OVERRIDDEN"] and w >= day else g["PRICES"][m]
+    day, p = PRICES_FROM.get(m, (None, None))
+    return p if day is not None and m not in OVERRIDDEN and w >= day else PRICES[m]
 
 
 def known(m):
@@ -230,11 +370,10 @@ def known(m):
     two digits as a dash: claude-opus-5.5 is claude-opus-5-5), or None when the table has no row for it."""
     if not isinstance(m, str):
         return None
-    prices = globals()["PRICES"]  # dashboard_limit.py's table, run in this namespace: globals() names it for a linter
     for x in dict.fromkeys((m, re.sub(r"(?<=\d)\.(?=\d)", "-", m) if m.startswith("claude-") else m)):
         agy = re.sub(r"^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$", r"\1", x)
         for c in (x, re.sub(r"\[[^]]*\]$", "", x), re.sub(r"-\d{8}$", "", re.sub(r"\[[^]]*\]$", "", x)), agy):
-            if canon(c) in prices:
+            if canon(c) in PRICES:
                 return canon(c)
     return None
 
@@ -472,9 +611,8 @@ def card_costs(part, lines=None, kept=None, dest=None):
         d = rnd(split(n, rate_at(known(m), step.get("time"))))
         return d, known(m), None, {known(m): {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
 
-    for name, builtin in _BUILTINS.items():
-        globals()[name] = builtin.copy()
-    table, aliases = {m: list(rate_at(m, None)) for m in globals()["PRICES"]}, dict(globals()["ALIASES"])
+    _reset_builtins()
+    table, aliases = {m: list(rate_at(m, None)) for m in PRICES}, dict(ALIASES)
     pack = part.pop("prices", None)
     unrounded = part.pop("exact", False) is True
     use_prices(pack)
@@ -589,7 +727,11 @@ def card_costs(part, lines=None, kept=None, dest=None):
         # PARTS), is taken from <kept> as it was priced: only the cards whose line is new or changed are read and
         # priced. The summary is a line `<key> <sha256 of the rest>`, then a line `<sha256 of the card's line>\t<the
         # card priced>\t<what priced() returned of it>` for each card of the last call; any other summary is not used.
-        code = b"".join(open(p, "rb").read() for p in (__file__, *PARTS))
+        chunks = []
+        for p in (_usage._MAIN_FILE, *_usage.PARTS):
+            with open(p, "rb") as f:
+                chunks.append(f.read())
+        code = b"".join(chunks)
         key = hashlib.sha256(json.dumps([pack, hashlib.sha256(code).hexdigest()], sort_keys=True).encode()).hexdigest()
         was = {}
         try:
@@ -646,9 +788,9 @@ def card_costs(part, lines=None, kept=None, dest=None):
         # <kept>.lanes names transcripts: lane_models writes it only when something is new, and a part with no research
         # lane (the host record dropped it) never calls it, so a file an earlier version left readable by others is
         # narrowed here, for every snapshot.
-        globals()["private_mode"](f"{kept}.lanes")
+        _usage.private_mode(f"{kept}.lanes")
     if isinstance(since, str) and isinstance(research, dict):
-        start = globals()["epoch"](since)  # dashboard_limit_usage.py's, run in this namespace: globals() names it for a linter
+        start = _usage.epoch(since)
         for x, n in lane_models(research.get("projects"), research.get("worktree"), start,
                                 f"{kept}.lanes" if kept else None).items():
             k, ways = seen.get(x, (0, set()))
@@ -682,9 +824,8 @@ def work_cost(part):
             s.pop("pricedBy", None)
     got = [s["usd"] for s in steps if s.get("usd") is not None]
     n = len(steps) - len(got)
-    g = globals()  # dashboard_limit.py's tables, run in this namespace: globals() names them for a linter
-    basis = {m: dict(zip(g["PRICE_KEYS"] + ("cacheWrite",), list(r[:3]) + [write_rate(r)]))
-             for s in steps for m in (s.get("pricedBy") or {}) if m in g["PRICES"] for r in [rate_at(m, s.get("time"))]}
+    basis = {m: dict(zip(PRICE_KEYS + ("cacheWrite",), list(r[:3]) + [write_rate(r)]))
+             for s in steps for m in (s.get("pricedBy") or {}) if m in PRICES for r in [rate_at(m, s.get("time"))]}
     return {"usd": (sum(got) if exact else round(sum(got), 4)) if got or not n else None, "state": "known" if not n else "partial" if got else "unknown",
             "unpriced": n, "basis": basis}
 
@@ -707,6 +848,6 @@ def cost(rows, used, start, now):
         return {"week": None, "today": today, "perHour": None, "projected": None, "perPoint": None, "unpricedRequests": len(rows)}
     week = sum(priced)
     projected = week / used * 100 if used > 0 else None
-    return {"week": week, "today": today, "perHour": projected / (WEEK / 3600) if projected is not None else None,
+    return {"week": week, "today": today, "perHour": projected / (_usage.WEEK / 3600) if projected is not None else None,
             "projected": projected, "perPoint": week / used if used > 0 else None,
             "unpricedRequests": len(rows) - len(priced)}

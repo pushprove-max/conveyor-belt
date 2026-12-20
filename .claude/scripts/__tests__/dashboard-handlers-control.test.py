@@ -632,5 +632,29 @@ class HostStatCache(unittest.TestCase):
                     self.assertEqual(spawns[0], 6)
 
 
+class FacadePatchPropagation(unittest.TestCase):
+    def test_patch_on_facade_reaches_from_import_bindings_in_handler_control(self):
+        # Bug it catches: _OWNERS recorded only the first module in _PARTS defining a symbol, so patching
+        # ds.conveyor_host, ds.role_of, ds.read_store or ds.HERE left `from ... import` copies stale in Handler.
+        h.fresh()
+        h.control_setup()
+        _, jar = h.login()
+        seen = []
+
+        def fake_host():
+            seen.append('called')
+            return ('devbox', 'user@devbox', h.HM, {'sample': h.HM})
+
+        with patch.object(h.ds, 'conveyor_host', side_effect=fake_host):
+            reply = h.ctl(h.act('dismiss', 'd0123456789ab'), jar)
+        self.assertEqual(reply.status, 200, reply)
+        # h.ctl() calls ds.conveyor_host() once, and Handler.control() calls its from-import binding once.
+        self.assertEqual(len(seen), 2, 'Handler.control did not call patched ds.conveyor_host')
+        for name in ('conveyor_host', 'role_of', 'read_store', 'HERE'):
+            sentinel = object()
+            with patch.object(h.ds, name, sentinel):
+                self.assertIs(getattr(h.ds._handler, name), sentinel, f'_handler.{name} kept stale from-import copy')
+
+
 if __name__ == '__main__':
     unittest.main()

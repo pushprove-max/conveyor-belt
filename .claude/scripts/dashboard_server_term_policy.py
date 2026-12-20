@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_grants.py and before
-# dashboard_server_term.py, not a module of its own: terminal policy storage (private 0600 dashboard-term.json beside
+# Part of dashboard_server.py: terminal policy storage (private 0600 dashboard-term.json beside
 # AUTH, defaulting to local when absent and failing closed to off on symlink/non-regular/unreadable or
 # malformed files), origin/loopback validation, MFA-aware owner pinning, and CLI/HTTP admin enrollment. Never reads
 # terminal enablement from host config.
@@ -16,9 +15,12 @@ import sys
 import threading
 import time
 
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_term_grants as _term_grants
 from cryptography.fernet import InvalidToken
 
-TERM_POLICY = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-term.json')
+TERM_POLICY = os.path.join(os.path.dirname(_base.AUTH), 'dashboard-term.json')
 TERM_MODES = frozenset({'off', 'local', 'admin-mfa'})
 TERM_HOSTNAME = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
 TERM_USAGE = 'usage: dashboard_server.py terminals off|local|admin-mfa --owner <admin> [--origin <https-url>]'
@@ -36,15 +38,14 @@ TERM_POLICY_LOCK = threading.Lock()
 def _load_term_policy_strict():
     """Read dashboard-term.json with O_NOFOLLOW; raise OSError if unreadable or absent, return {'mode': 'off'} if
     non-regular or malformed JSON."""
-    g = globals()
-    return g['_term_read_json_strict'](g['TERM_POLICY'], {'mode': 'off'})
+    return _term_grants._term_read_json_strict(TERM_POLICY, {'mode': 'off'})
 
 
 def read_term_policy():
     """The terminal policy, parsed again only when dashboard-term.json changed. Returns TERM_DEFAULT_POLICY (local)
     when absent (ENOENT), and fails closed to {'mode': 'off'} when symlinked, non-regular, unreadable
     (non-ENOENT), or malformed."""
-    path = globals()['TERM_POLICY']
+    path = TERM_POLICY
     try:
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode):
@@ -68,8 +69,7 @@ def read_term_policy():
 
 def write_term_policy(policy):
     """Write dashboard-term.json atomically (temp + os.replace) with mode 0600 under an exclusive flock."""
-    g = globals()
-    g['_term_write_json_atomic'](g['TERM_POLICY'], policy)
+    _term_grants._term_write_json_atomic(TERM_POLICY, policy)
     with TERM_POLICY_LOCK:
         TERM_POLICY_CACHE[:] = [None, None]
 
@@ -231,7 +231,7 @@ def _term_owner_mismatch(u, mode, epoch, digest):
         return 'owner-missing'
     if u.get('role') != 'admin':
         return 'owner-not-admin'
-    if not globals()['user_has_password'](u):
+    if not _auth.user_has_password(u):
         return 'owner-no-password'
     if mode == 'admin-mfa':
         if u.get('epoch') != epoch:
@@ -245,11 +245,10 @@ def _term_owner_mismatch(u, mode, epoch, digest):
 
 def _term_eligible_local_admins(store):
     """Return (name, user_dict) admins with a usable password and valid integer epoch."""
-    g = globals()
-    st = g['read_store']() if store is None else store
+    st = _auth.read_store() if store is None else store
     return [
-        (name, u) for name, u in g['users_of'](st).items()
-        if u.get('role') == 'admin' and g['user_has_password'](u)
+        (name, u) for name, u in _auth.users_of(st).items()
+        if u.get('role') == 'admin' and _auth.user_has_password(u)
         and isinstance(u.get('epoch'), int) and not isinstance(u.get('epoch'), bool)
     ]
 
@@ -279,7 +278,6 @@ def term_policy_state(store=None, policy=None):
     dashboard-term.json is absent (TERM_DEFAULT_POLICY), and fails closed to mode='off' whenever the policy is off,
     malformed, or any checked invariant (origin, owner admin role, password, and in admin-mfa mode also epoch,
     mfaDigest, and MFA requirement) no longer matches."""
-    g = globals()
     pol = read_term_policy() if policy is None else policy
     if pol is TERM_DEFAULT_POLICY:
         return _term_default_local_state(store)
@@ -291,14 +289,14 @@ def term_policy_state(store=None, policy=None):
     if raw_mode not in ('local', 'admin-mfa'):
         return _term_inactive('invalid-policy', configured=str(raw_mode))
     owner, epoch, digest = pol.get('owner'), pol.get('epoch'), pol.get('mfaDigest')
-    if not (isinstance(owner, str) and g['USER'].fullmatch(owner) and isinstance(epoch, int)
+    if not (isinstance(owner, str) and _base.USER.fullmatch(owner) and isinstance(epoch, int)
             and not isinstance(epoch, bool) and isinstance(digest, str) and len(digest) == 64):
         return _term_inactive('invalid-policy', configured=raw_mode)
     ok_origin, norm_origin, _ = _term_validate_mode_origin(raw_mode, pol.get('origin'), require_exact=True)
     if not ok_origin:
         return _term_inactive('invalid-origin', configured=raw_mode, owner=owner)
-    st = g['read_store']() if store is None else store
-    u = g['users_of'](st).get(owner)
+    st = _auth.read_store() if store is None else store
+    u = _auth.users_of(st).get(owner)
     why = _term_owner_mismatch(u, raw_mode, epoch, digest)
     if why is not None:
         return _term_inactive(why, configured=raw_mode, owner=owner, origin=norm_origin)
@@ -318,16 +316,15 @@ def term_policy_state(store=None, policy=None):
 
 def _term_check_enroll_owner(mode, owner):
     """Validate the owner account in the auth store for CLI enrollment and return (user_dict, epoch)."""
-    g = globals()
-    Refused = g['Refused']
-    if not (isinstance(owner, str) and g['USER'].fullmatch(owner)):
+    Refused = _auth.Refused
+    if not (isinstance(owner, str) and _base.USER.fullmatch(owner)):
         raise Refused(f'terminals {mode} requires --owner <admin>')
-    u = g['users_of'](g['parse_store']()).get(owner)
+    u = _auth.users_of(_auth.parse_store()).get(owner)
     if u is None:
         raise Refused(f'no such user: {owner}')
     if u.get('role') != 'admin':
         raise Refused(f'{owner} is not an admin')
-    if not g['user_has_password'](u):
+    if not _auth.user_has_password(u):
         raise Refused(f'{owner} has no usable password')
     epoch = u.get('epoch')
     if not isinstance(epoch, int) or isinstance(epoch, bool):
@@ -336,7 +333,7 @@ def _term_check_enroll_owner(mode, owner):
         raise Refused(f'{owner} must have MFA enabled for admin-mfa terminals')
     if term_user_has_mfa(u):
         try:
-            g['mfa_key']().decrypt(u['totp'].encode()).decode()
+            _auth.mfa_key().decrypt(u['totp'].encode()).decode()
         except (InvalidToken, OSError, ValueError):
             raise Refused(f'cannot decrypt MFA secret for {owner}') from None
     return u, epoch
@@ -344,9 +341,8 @@ def _term_check_enroll_owner(mode, owner):
 
 def _term_write_policy(mode, owner=None, u=None, epoch=None, norm_origin=None, now=None):
     """Build and atomically persist dashboard-term.json (0600, O_NOFOLLOW, flock) and clear TERM_POLICY_CACHE."""
-    g = globals()
     if mode == 'off':
-        pol = {'mode': 'off', 'updatedAt': g['stamp'](now)}
+        pol = {'mode': 'off', 'updatedAt': _auth.stamp(now)}
     else:
         pol = {
             'mode': mode,
@@ -354,7 +350,7 @@ def _term_write_policy(mode, owner=None, u=None, epoch=None, norm_origin=None, n
             'epoch': epoch,
             'mfaDigest': term_mfa_digest(u),
             'origin': norm_origin,
-            'enrolledAt': g['stamp'](now),
+            'enrolledAt': _auth.stamp(now),
         }
     write_term_policy(pol)
     return pol
@@ -363,28 +359,26 @@ def _term_write_policy(mode, owner=None, u=None, epoch=None, norm_origin=None, n
 def enroll_terminals(mode, owner=None, origin=None, now=None):
     """CLI terminal enrollment: validates admin owner, credentials, MFA state, and origin, then writes
     dashboard-term.json atomically with mode 0600 and audits the action."""
-    g = globals()
-    Refused = g['Refused']
+    Refused = _auth.Refused
     if mode not in TERM_MODES:
         raise Refused(TERM_USAGE)
     if mode == 'off':
         if owner is not None or origin is not None:
             raise Refused('terminals off takes no --owner or --origin')
         pol = _term_write_policy('off', now=now)
-        g['audit']('cli', 'terminals', '-', mode='off')
+        _auth.audit('cli', 'terminals', '-', mode='off')
         return pol
     u, epoch = _term_check_enroll_owner(mode, owner)
     ok_origin, norm_origin, err = _term_validate_mode_origin(mode, origin, require_exact=False)
     if not ok_origin:
         raise Refused(err)
     pol = _term_write_policy(mode, owner=owner, u=u, epoch=epoch, norm_origin=norm_origin, now=now)
-    g['audit']('cli', 'terminals', owner, mode=mode, **({'origin': norm_origin} if norm_origin else {}))
+    _auth.audit('cli', 'terminals', owner, mode=mode, **({'origin': norm_origin} if norm_origin else {}))
     return pol
 
 
 def _term_policy_local_owner(owner, sess_user, store, cur_pol):
     """Resolve the owner for HTTP local policy enrollment, preserving named or existing local owner pinning."""
-    g = globals()
     if owner is not None:
         return owner
     if sess_user is not None:
@@ -400,8 +394,8 @@ def _term_policy_local_owner(owner, sess_user, store, cur_pol):
     if len(eligible) == 1:
         return eligible[0][0]
     if not eligible:
-        raise g['_term_refuse']('no eligible admin account found for local terminals', 409, 'owner-missing')
-    raise g['_term_refuse']('multiple admins exist: specify owner for local terminals', 409, 'owner-ambiguous')
+        raise _term_grants._term_refuse('no eligible admin account found for local terminals', 409, 'owner-missing')
+    raise _term_grants._term_refuse('multiple admins exist: specify owner for local terminals', 409, 'owner-ambiguous')
 
 
 def _term_policy_changed(prev_pol, pol):
@@ -412,9 +406,8 @@ def _term_policy_changed(prev_pol, pol):
 
 def _term_check_policy_caller(mode, jar, store, is_loopback, is_this_device, cur_pol, now):
     """Enforce live named admin session rules for HTTP policy changes; returns sess_user or None (for LOCAL)."""
-    g = globals()
-    refuse = g['_term_refuse']
-    sess_user, sess_u = g['_term_live_caller_session'](jar, store, now)
+    refuse = _term_grants._term_refuse
+    sess_user, sess_u = _term_grants._term_live_caller_session(jar, store, now)
     if sess_user is not None:
         if sess_u is None or sess_u.get('role') != 'admin':
             raise refuse('admin access is required to change terminal policy', 403, 'admin-required')
@@ -432,12 +425,11 @@ def term_set_policy(mode, *, cookies='', peer_ip=None, host=None, server_port=No
     pp_device alone for admin-mfa, remote updates, or downgrading admin-mfa), loopback rules for local, exact HTTPS
     origin + fresh MFA code verified under the store lock for admin-mfa, and revokes active grants/tickets on disable
     or policy change."""
-    g = globals()
-    refuse = g['_term_refuse']
-    with g['LOGIN']:
+    refuse = _term_grants._term_refuse
+    with _base.LOGIN:
         t = time.time() if now is None else now
-        st = g['read_store']() if store is None else store
-        jar = g['_term_cookie_jar'](cookies)
+        st = _auth.read_store() if store is None else store
+        jar = _term_grants._term_cookie_jar(cookies)
         is_loopback = term_is_loopback(peer_ip, host, server_port)
         cur_pol = read_term_policy()
         prev_mode = cur_pol.get('mode', 'off') if isinstance(cur_pol, dict) else 'off'
@@ -445,7 +437,7 @@ def term_set_policy(mode, *, cookies='', peer_ip=None, host=None, server_port=No
         if mode == 'off':
             pol = _term_write_policy('off', now=t)
             revoked = True
-            g['_term_revoke_all_locked']()
+            _term_grants._term_revoke_all_locked()
             return {'policy': pol, 'prevMode': prev_mode, 'revoked': revoked, 'actor': sess_user}
         if mode == 'local' and not is_loopback:
             raise refuse('local terminal policy requires a loopback connection', 403, 'non-loopback')
@@ -457,17 +449,17 @@ def term_set_policy(mode, *, cookies='', peer_ip=None, host=None, server_port=No
             if target_owner != sess_user:
                 raise refuse('owner must match the signed-in admin for admin-mfa', 403, 'owner-mismatch')
             u, epoch = _term_check_enroll_owner('admin-mfa', target_owner)
-            g['_term_check_mfa_cooldown'](target_owner, t)
+            _term_grants._term_check_mfa_cooldown(target_owner, t)
             pin_state = {'owner': target_owner, 'epoch': epoch, 'mfaDigest': term_mfa_digest(u)}
-            g['_term_require_mfa_code'](pin_state, code, t)
-            g['_term_clear_mfa_failures'](target_owner)
+            _term_grants._term_require_mfa_code(pin_state, code, t)
+            _term_grants._term_clear_mfa_failures(target_owner)
         else:
             target_owner = _term_policy_local_owner(owner, sess_user, st, cur_pol)
             u, epoch = _term_check_enroll_owner('local', target_owner)
         pol = _term_write_policy(mode, owner=target_owner, u=u, epoch=epoch, norm_origin=norm_origin, now=t)
         revoked = _term_policy_changed(cur_pol, pol)
         if revoked:
-            g['_term_revoke_all_locked']()
+            _term_grants._term_revoke_all_locked()
         return {'policy': pol, 'prevMode': prev_mode, 'revoked': revoked, 'actor': sess_user}
 
 
@@ -490,7 +482,7 @@ def cli_terminals(args):
             sys.exit(TERM_USAGE)
     try:
         pol = enroll_terminals(mode, owner=owner, origin=origin)
-    except (globals()['Refused'], OSError) as e:
+    except (_auth.Refused, OSError) as e:
         sys.exit(str(e))
     if pol['mode'] == 'off':
         print('terminals disabled')

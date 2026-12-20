@@ -1,7 +1,46 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the login store, the
-# trusted devices, the passwords and MFA, the user actions, the cookies, the certificate, the command line's actions
-# and the sessions.
+# Part of dashboard_server.py: the login store, trusted devices, passwords and MFA, user actions, cookies,
+# certificate, command line actions and sessions.
+import datetime
+import fcntl
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+import dashboard_server_base as _base
+import pyotp
+from cryptography.fernet import Fernet
+from dashboard_server_base import (
+    AUDIT,
+    AUTH,
+    CERT,
+    DEVICE_TTL,
+    DEVICE_USED_EVERY,
+    KEY,
+    LOCAL,
+    MAX_LOGIN_BODY,
+    MFA_ISSUER,
+    MFA_KEY,
+    NO_LOGIN_HERE,
+    RECOVERY_CODES,
+    ROLES,
+    SESSION_TTL,
+    SESSIONS,
+    SETUP_TTL,
+    TLS,
+    USER,
+)
 
 
 def sha(token):
@@ -82,7 +121,7 @@ def change_store(fn):
 def stamp_time(text):
     """The seconds of a stamp(), or None for anything else."""
     try:
-        return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc).timestamp()
+        return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone(datetime.timedelta(0))).timestamp()  # Python 3.9+; ruff 0.17 enables UP017 by default
     except (ValueError, TypeError):
         return None
 
@@ -116,7 +155,7 @@ def devices_of(user):
 
 
 def stamp(t=None):
-    return datetime.datetime.fromtimestamp(time.time() if t is None else t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return datetime.datetime.fromtimestamp(time.time() if t is None else t, datetime.timezone(datetime.timedelta(0))).strftime('%Y-%m-%dT%H:%M:%SZ')  # Python 3.9+; ruff 0.17 enables UP017 by default
 
 
 def password_ok(store, user, password):
@@ -124,10 +163,10 @@ def password_ok(store, user, password):
     u = users_of(store).get(user) or {}
     try:
         salt, want = bytes.fromhex(u['salt']), bytes.fromhex(u['hash'])
-        params = {k: u[k] for k in SCRYPT}
+        params = {k: u[k] for k in _base.SCRYPT}
         known = True
     except (KeyError, ValueError, TypeError):
-        salt, want, params, known = b'\0' * 16, b'\0' * 32, SCRYPT, False
+        salt, want, params, known = b'\0' * 16, b'\0' * 32, _base.SCRYPT, False
     try:
         got = hashlib.scrypt(password.encode(), salt=salt, dklen=len(want), **params)
     except (ValueError, TypeError):
@@ -140,11 +179,10 @@ def user_has_password(user):
     whatever the password is has no password at all."""
     if not isinstance(user, dict):
         return False
-    g = globals()
     try:
         want = bytes.fromhex(user['hash'])
         salt = bytes.fromhex(user['salt'])
-        g['hashlib'].scrypt(b'', salt=salt, dklen=len(want), **{k: user[k] for k in g['SCRYPT']})
+        hashlib.scrypt(b'', salt=salt, dklen=len(want), **{k: user[k] for k in _base.SCRYPT})
     except (KeyError, ValueError, TypeError):
         return False
     return True
@@ -171,7 +209,7 @@ def password_problem(pw, user):
 def set_hash(store, user, password):
     """The password's scrypt hash (today's parameters); the user's epoch moves, so their sessions end."""
     salt = os.urandom(16)
-    user.update(salt=salt.hex(), hash=hashlib.scrypt(password.encode(), salt=salt, dklen=32, **SCRYPT).hex(), **SCRYPT)
+    user.update(salt=salt.hex(), hash=hashlib.scrypt(password.encode(), salt=salt, dklen=32, **_base.SCRYPT).hex(), **_base.SCRYPT)
     bump(store, user)
 
 
@@ -202,7 +240,7 @@ def totp_step(secret, code, now, after):
     if not code.isascii():
         return None
     t = totp(secret)
-    step = t.timecode(datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
+    step = t.timecode(datetime.datetime.fromtimestamp(now, datetime.timezone(datetime.timedelta(0))))  # Python 3.9+; ruff 0.17 enables UP017 by default
     for s in (step - 1, step, step + 1):
         if s > after and hmac.compare_digest(t.generate_otp(s).encode(), code.encode()):
             return s
@@ -284,8 +322,7 @@ def retired_page(handler):
     (so symlinks or hard links under another name are intentionally not refused), then confirms with isfile/samefile
     so alternate URL spellings (`//account.html`, `/./account.html`, `/%61ccount.html`) and case variants of the same
     file match."""
-    # os is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
-    p_, target = globals()['os'].path, handler.translate_path(handler.path)
+    p_, target = os.path, handler.translate_path(handler.path)
     if p_.relpath(target, handler.directory).lower() not in {name.lower() for name in RETIRED_PAGES}:
         return False
     pages = (p_.join(handler.directory, name) for name in RETIRED_PAGES)
@@ -332,7 +369,7 @@ def qr_pending(name, query):
     and would draw that login's pending secret. Any other key, or a key given twice, is refused (400)."""
     if not name:
         raise Refused('log in to set up MFA', 401)
-    q = globals()['urllib'].parse.parse_qs(query, keep_blank_values=True)  # (the server's import: this part runs in its namespace)
+    q = urllib.parse.parse_qs(query, keep_blank_values=True)
     if set(q) - {'user', 'created', 't'} or any(len(v) != 1 for v in q.values()):
         raise Refused('the QR is asked with user and created once each: the user the page shows', 400)
     store = read_store()
@@ -346,7 +383,7 @@ def qr_pending(name, query):
 def live_setups(store, name=None):
     """The setup links left in store, as a new dict: none of the user's (name), none expired. store is not changed, so
     read_store's shared one can be read."""
-    now = globals()['time'].time()  # (imported by dashboard_server.py, whose namespace this part runs in)
+    now = time.time()
     return {k: v for k, v in store.get('setups', {}).items() if isinstance(v, dict) and v.get('user') != name
             and isinstance(v.get('exp'), (int, float)) and v['exp'] > now}
 
@@ -565,7 +602,7 @@ def cli_can_open():
     server."""
     store = read_store()
     ok = no_login_here(store)
-    user_re = globals()['USER']
+    user_re = _base.USER
     for name in admins(store):
         if user_has_password(users_of(store)[name]) and user_re.fullmatch(name):
             ok = True
@@ -599,11 +636,10 @@ def cli_revoke(which):
 
 def record_login_failure(now):
     """Record a failed password or MFA code toward the shared login lockout (caller holds LOGIN)."""
-    g = globals()
-    fails, locked = g['FAILS'], g['LOCKED']
-    fails[:] = [t for t in fails if now - t < g['LOCK_WINDOW']] + [now]
-    if len(fails) >= g['LOCK_AFTER']:
-        locked[0], fails[:] = now + g['LOCK_WINDOW'], []
+    fails, locked = _base.FAILS, _base.LOCKED
+    fails[:] = [t for t in fails if now - t < _base.LOCK_WINDOW] + [now]
+    if len(fails) >= _base.LOCK_AFTER:
+        locked[0], fails[:] = now + _base.LOCK_WINDOW, []
 
 
 def session_ok(sess, users, now):
@@ -643,7 +679,7 @@ def start_session(name, epoch, trust, label, now, coded, kept=None):
             token, device = kept, have[0]
             u['devices'][device]['used'] = stamp(now)
         elif trust:
-            sec = globals()['secrets']
+            sec = secrets
             token, device = sec.token_urlsafe(32), sec.token_hex(6)
             u.setdefault('devices', {})[device] = {'sha': sha(token), 'label': label or 'device', 'created': stamp(now), 'used': stamp(now)}
         return epoch
@@ -668,15 +704,15 @@ def end_session(jar):
     checks it), so a session cookie that a password change, a reset or the device's own end ended cannot remove a
     device. Returns the (user, device id) pairs dropped; OSError, with the store unchanged, when the store cannot be
     read or written."""
-    s = globals()['SESSIONS'].pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None  # the base part's
-    drop_tickets = globals()['_term_drop_tickets_for_grant']  # the term part's
-    globals()['_term_drop_grants_for_logout_locked'](jar)  # the term part's
+    s = _base.SESSIONS.pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None
+    drop_tickets = _term_grants._term_drop_tickets_for_grant
+    _term_grants._term_drop_grants_for_logout_locked(jar)
     if 'pp_session' in jar:
         drop_tickets('sess:' + sha(jar['pp_session']))
     if 'pp_device' in jar:
         drop_tickets('dev:' + sha(jar['pp_device']))
     h = sha(jar['pp_device']) if 'pp_device' in jar else None
-    now = globals()['time'].time()  # the server's import, as this part runs in its namespace
+    now = time.time()
 
     def drop(store):
         ended = (s['user'], s['device']) if (s and s['device'] and session_ok(s, users_of(store), now)) else None
@@ -686,3 +722,7 @@ def end_session(jar):
             del store['users'][name]['devices'][i]
         return gone
     return change_store(drop) if h is not None or (s and s['device']) else []
+
+
+# Imported at end so circular callers (term_grants, pages) see all _auth definitions initialized.
+import dashboard_server_term_grants as _term_grants

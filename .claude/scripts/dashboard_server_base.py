@@ -1,11 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the limits of what a
-# request sends, the login's settings, the checks of a benchmark's arguments, the compressed files and the kept history.
-import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
-import os  # already in the namespace run_part() gives, as json above
+# Part of dashboard_server.py: the shared paths, host cache, request limits, login settings, benchmark checks,
+# compressed files and kept history.
+import gzip
+import hashlib
+import json
+import os
 import re
 import shlex
-import time  # already in the namespace run_part() gives, as json above
+import threading
+import time
+import zoneinfo
+
+import dashboard_hostcache as HOSTCACHE  # noqa: F401
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 # An answer is {id, answer, askedAt, repo}, each checked before decision.sh sees it; repo is the host file's record
 # whose ledger holds the decision.
@@ -210,9 +218,10 @@ def undoes_ok(body):
     """Whether the body's undoes, if it has one, is of the shape undoes_script() passes on: else it is refused."""
     if 'undoes' not in body:
         return True
+    import dashboard_server_control as _control
     u = body['undoes']
     return body['action'] in UNDO_ACTIONS and 'setup' not in body and isinstance(u, list) and 1 <= len(u) <= 100 and all(
-        isinstance(x, list) and len(x) == 2 and x[0] in UNDO_ACTIONS and globals()['control_ok']({'action': x[0], 'args': x[1], 'repo': body['repo']})
+        isinstance(x, list) and len(x) == 2 and x[0] in UNDO_ACTIONS and _control.control_ok({'action': x[0], 'args': x[1], 'repo': body['repo']})
         for x in u)
 
 
@@ -433,7 +442,7 @@ HISTORY_LOCK = threading.Lock()
 # ledger_key(): cached live-feed ledger key per served folder, keyed by stream.json's stat identity
 # (st_mtime_ns, st_size, st_ino): folder -> (sig, key).
 LEDGER_KEYS = {}
-LEDGER_LOCK = globals()['threading'].Lock()
+LEDGER_LOCK = threading.Lock()
 
 
 def accepts_gzip(header):
@@ -474,7 +483,7 @@ def gzipped(path, version, body=None):
     if body is None:
         with open(path, 'rb') as f:
             body = f.read()
-    body = globals()['gzip'].compress(body, compresslevel=6, mtime=0)  # the server's gzip: this part runs in its namespace
+    body = gzip.compress(body, compresslevel=6, mtime=0)
     if path is not None:
         with GZIP_LOCK:
             GZIPPED[path] = (version, body)
@@ -563,7 +572,8 @@ def _history_hit(directory, prefix, st, inm, zipped):
     tag = f'"{prefix}-{etag(st, zipped)[1:]}'
     if etag_matches(inm, tag):  # the copy (tens of MB) is not read
         return (None, tag), tag
-    cached = globals()['history_cached'](directory, tag, f'"{prefix}-{etag(st, not zipped)[1:]}')
+    import dashboard_server_history as _history
+    cached = _history.history_cached(directory, tag, f'"{prefix}-{etag(st, not zipped)[1:]}')
     return ((cached, tag) if cached is not None else None), tag
 
 
@@ -574,7 +584,6 @@ def kept_history(directory, inm=None, zipped=False):
     Validated bytes already in HISTORY_SENT for this folder and copy stat are reused with no disk read or json.loads."""
     copy = os.path.join(directory, 'cache', 'history.json')
     key = ledger_key(directory)
-    g = globals()
     try:
         if key is None:
             kept = b''
@@ -589,7 +598,7 @@ def kept_history(directory, inm=None, zipped=False):
             if json.loads(kept) != key:
                 return None
             st = os.stat(copy)
-        prefix = g['hashlib'].sha256(kept).hexdigest()[:16]
+        prefix = hashlib.sha256(kept).hexdigest()[:16]
         found, tag = _history_hit(directory, prefix, st, inm, zipped)
         if found is not None:
             return found
@@ -604,7 +613,8 @@ def kept_history(directory, inm=None, zipped=False):
             body = f.read()
         if not isinstance(json.loads(body), dict):
             return None
-        g['history_remember'](directory, tag, body)
+        import dashboard_server_history as _history
+        _history.history_remember(directory, tag, body)
     except (OSError, ValueError):
         return None
     return body, tag
@@ -642,7 +652,7 @@ def part_ok(v):
 def part_script(args, conv):
     """The command of one checked part action: the items put in a file of their own on the host for `conveyor.sh part
     <card id> amend --done-when <file>`, then removed."""
-    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    q = shlex.quote
     return (f'f=$(mktemp) || exit 1; printf "%s\\n" {q(args[2])} > "$f"; {conv} part {q(args[0])} amend --done-when "$f"; '
             'rc=$?; rm -f "$f"; exit $rc')
 
@@ -673,13 +683,14 @@ def suite_file_rest_ok(v, ssot=False):
     """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
     allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    import dashboard_server_control as _control
     cards, edited, held, prio, batch = False, set(), False, False, False
     while v:
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
             cards, v = True, v[2:]
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
-              and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip()
-              and (not ssot or len(v[3]) <= globals()['TEST_ISSUE_BODY'])
+              and said_ok(v[2]) and len(v[2]) <= _control.TEST_ISSUE_TITLE and v[3].strip()
+              and (not ssot or len(v[3]) <= _control.TEST_ISSUE_BODY)
               and all(c in ('\n', '\t') or c.isprintable() for c in v[3])):
             edited.add(v[1])
             v = v[4:]
@@ -696,14 +707,14 @@ def suite_file_rest_ok(v, ssot=False):
 
 def portable_path(main):
     """Shell prefix putting Homebrew's tools (bash 5.1+, jq, gh) first on macOS SSH hosts whose PATH lacks them."""
-    return f'. {globals()["shlex"].quote(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '
+    return f'. {shlex.quote(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '
 
 
 def suite_plan_script(action, args, conv, home, main):
     """The command of one checked suite plan action, or of a pattern scan or SSOT audit filing. Filing runs in the
     record's checkout <home> (gh finds its repository there), with no Foreman mark, as test-issue's: the owner pressed
     the button. Reads NUL-delimited stdin without mapfile so macOS SSH /bin/bash 3.2 succeeds."""
-    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    q = shlex.quote
     if action == 'suite-plan':  # stop <id> too: testaction suite-plan stop <id>
         return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
@@ -717,7 +728,7 @@ def suite_plan_script(action, args, conv, home, main):
 def preset_script(args, conv):
     """The command of one checked `conveyor.sh preset` action (the Rules tab's presets). An import's file is the text
     the page read: put in a file of its own on the host for the command, then removed."""
-    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    q = shlex.quote
     if args[0] == 'import':
         return f'f=$(mktemp) || exit 1; printf %s {q(args[1])} > "$f"; {conv} preset import "$f"; rc=$?; rm -f "$f"; exit $rc'
     return f'{conv} preset ' + ' '.join(q(x) for x in args)

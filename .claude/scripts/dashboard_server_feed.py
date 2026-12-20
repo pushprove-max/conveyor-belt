@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_base.py, not a module of its
-# own: the live SSE feed (GET /events), per-project and Self-heals scoping (shown_part, shown_only, part_of), and
-# per-scope revision tracking (scope_texts, Events, Feed).
-import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+# Part of dashboard_server.py: the live SSE feed (GET /events), per-project and Self-heals scoping (shown_part,
+# shown_only, part_of), and per-scope revision tracking (scope_texts, Events, Feed).
+import json
 import os
 import threading
 import time
+
+import dashboard_server_base as _base
 
 # GET /events.
 PING = float(os.environ.get('CONVEYOR_DASHBOARD_PING') or 15)
@@ -203,7 +204,7 @@ class Events:
                 self.parts[(repo, tab, False)] = plain
             if not zipped:
                 return plain
-            gz = globals()['gzipped'](None, None, plain)  # the base part's: this part runs in the server's namespace
+            gz = _base.gzipped(None, None, plain)
             self.parts[key] = gz
             return gz
 

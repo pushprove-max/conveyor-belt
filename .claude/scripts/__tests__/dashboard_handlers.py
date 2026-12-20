@@ -77,6 +77,7 @@ atexit.register(_end)
 
 _spec = importlib.util.spec_from_file_location('dashboard_server', os.path.join(SCRIPTS, 'dashboard_server.py'))
 ds = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = ds
 _spec.loader.exec_module(ds)
 # Today's scrypt costs about 0.1 s a hash; each case hashes and checks passwords many times. A hash keeps the
 # parameters it was made with, so a lower cost here is the same code path at a lower price.

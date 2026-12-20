@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_foreman.py and before
-# dashboard_server_term_ws.py, not a module of its own: typed Fast lane (POST /api/terms {kind: 'lane-fast', repo, cli})
+# Part of dashboard_server.py: typed Fast lane (POST /api/terms {kind: 'lane-fast', repo, cli})
 # and Research lane (POST /api/terms {kind: 'lane-research', repo, cli}) launchers. Reuses conveyor/lib/lane.sh
 # (unmodified) for Fast lane checks, verifies detached linked worktrees for Research lanes, and launches Research lanes
 # exclusively through `conveyor.sh lane research exec --cli <cli>` so research guards stay intact.
@@ -9,8 +8,14 @@ import shlex
 import stat
 import subprocess
 
-TERM_LANE_FAST_CLIS = globals()['TERM_FOREMAN_CLIS'] | frozenset({'shell-local'})
-TERM_LANE_RESEARCH_CLIS = globals()['TERM_FOREMAN_CLIS']
+import dashboard_server_base as _base
+import dashboard_server_control as _control
+import dashboard_server_term as _term
+import dashboard_server_term_foreman as _term_foreman
+import dashboard_server_term_grants as _term_grants
+
+TERM_LANE_FAST_CLIS = _term_foreman.TERM_FOREMAN_CLIS | frozenset({'shell-local'})
+TERM_LANE_RESEARCH_CLIS = _term_foreman.TERM_FOREMAN_CLIS
 _TERM_LANE_UNSET_ENV = (
     'CONVEYOR_FOREMAN',
     'CONVEYOR_FOREMAN_DIR',
@@ -82,8 +87,7 @@ def _term_lane_env_args(main_real):
 
 def _term_lane_override(raw_host, repo, lane_key, lane_label):
     """Return records[].lanes.<lane_key>.worktree for repo from host.json with tilde expanded, or None when unset."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     raw_recs = raw_host.get('records') if isinstance(raw_host, dict) else None
     rec = next((r for r in raw_recs if isinstance(r, dict) and r.get('repo') == repo), None) if isinstance(raw_recs, list) else None
     if rec is None:
@@ -103,14 +107,13 @@ def _term_lane_override(raw_host, repo, lane_key, lane_label):
         return None
     if not isinstance(wt, str):
         raise refuse(f'{lane_label} path for {repo} in conveyor/host.json is invalid.', 409, 'invalid-repo')
-    return g['_term_expand_tilde'](wt)
+    return _term_foreman._term_expand_tilde(wt)
 
 
 def _term_check_lane_dir(path, repo, lane_label='Fast lane', create_cmd='conveyor.sh lane fast create'):
     """Verify path is an existing, non-symlink directory owned by this user (without following a symlink)."""
-    g = globals()
-    refuse = g['_term_refuse']
-    if not (isinstance(path, str) and os.path.isabs(path) and not g['CONTROL_CHAR'].search(path)):
+    refuse = _term_grants._term_refuse
+    if not (isinstance(path, str) and os.path.isabs(path) and not _base.CONTROL_CHAR.search(path)):
         raise refuse(f'{lane_label} path for {repo} in conveyor/host.json is invalid.', 409, 'invalid-repo')
     clean = _term_clean_abs_dir(path)
     if '..' in clean.split('/'):
@@ -145,10 +148,9 @@ def _term_check_lane_dir(path, repo, lane_label='Fast lane', create_cmd='conveyo
 
 
 def _term_run_lane_script(script, args, lane_label='Fast lane'):
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     try:
-        return g['run_script'](['bash', '-c', script, '_', *args], g['TERM_FOREMAN_TIMEOUT'], stdin='')
+        return _control.run_script(['bash', '-c', script, '_', *args], _term_foreman.TERM_FOREMAN_TIMEOUT, stdin='')
     except subprocess.TimeoutExpired:
         raise refuse(f'{lane_label} verification timed out.', 504, 'service-unavailable') from None
     except OSError as e:
@@ -156,7 +158,7 @@ def _term_run_lane_script(script, args, lane_label='Fast lane'):
 
 
 def _term_default_fast_lane_path(lane_sh, main_real, host_json, repo):
-    refuse = globals()['_term_refuse']
+    refuse = _term_grants._term_refuse
     path_run = _term_run_lane_script(_TERM_LANE_PATH_SCRIPT, [lane_sh, main_real, host_json])
     if path_run.returncode == 3:
         raise refuse('Could not load Fast lane checks.', 503, 'service-unavailable')
@@ -167,7 +169,7 @@ def _term_default_fast_lane_path(lane_sh, main_real, host_json, repo):
 
 
 def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explicit, repo):
-    refuse = globals()['_term_refuse']
+    refuse = _term_grants._term_refuse
     find_run = _term_run_lane_script(
         _TERM_LANE_FIND_SCRIPT,
         [lane_sh, main_real, host_json, clean if explicit is not None else ''],
@@ -195,20 +197,19 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
 
 
 def _term_resolve_host_main(repo):
-    g = globals()
-    refuse = g['_term_refuse']
-    lc = g['_term_local_checkout_mod']()
+    refuse = _term_grants._term_refuse
+    lc = _term_foreman._term_local_checkout_mod()
     try:
-        meta = g['_term_host_meta']()
-        raw_host = g['host_file']()
-        host_json = g['host_path']()
+        meta = _term_foreman._term_host_meta()
+        raw_host = _control.host_file()
+        host_json = _control.host_path()
     except ValueError as e:
         raise refuse(str(e), 503, 'invalid-repo') from None
     if repo not in meta['recordsMap']:
         raise refuse(f'No project named {repo} is in conveyor/host.json.', 409, 'invalid-repo')
     primary_main = meta['recordsMap'][repo]
     host_cfg = meta['raw']
-    recs = g['_term_host_records'](meta)
+    recs = _term_foreman._term_host_records(meta)
     if not lc.is_remote_host(host_cfg):
         main_real = lc.local_checkout(repo, recs, host_cfg)
         if main_real is None:
@@ -217,10 +218,10 @@ def _term_resolve_host_main(repo):
                 409, 'invalid-repo',
             )
         return raw_host, host_json, main_real
-    expected = g['_term_expected_remote'](primary_main, meta['target'])
+    expected = _term_foreman._term_expected_remote(primary_main, meta['target'])
     if expected is None:
         raise refuse(f'could not verify git remote identity for {repo}', 409, 'invalid-repo')
-    main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=g['board_main'](), expected=expected)
+    main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=_control.board_main(), expected=expected)
     if main_real is None:
         raise refuse(
             f'no verified local checkout for {repo} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
@@ -231,9 +232,9 @@ def _term_resolve_host_main(repo):
 
 def _term_resolve_fast_lane(repo):
     """Look up repo's Fast lane worktree from local host config and verify it with conveyor/lib/lane.sh."""
-    lane_sh = os.path.join(globals()['PLUGIN_ROOT'], 'conveyor', 'lib', 'lane.sh')
+    lane_sh = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'lib', 'lane.sh')
     if not os.path.isfile(lane_sh):
-        raise globals()['_term_refuse']('conveyor/lib/lane.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
+        raise _term_grants._term_refuse('conveyor/lib/lane.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
     raw_host, host_json, main_real = _term_resolve_host_main(repo)
     explicit = _term_lane_override(raw_host, repo, 'fast', 'Fast lane')
     candidate = explicit if explicit is not None else _term_default_fast_lane_path(lane_sh, main_real, host_json, repo)
@@ -242,7 +243,7 @@ def _term_resolve_fast_lane(repo):
 
 
 def _term_verify_research_lane_worktree(main_real, clean, repo):
-    refuse = globals()['_term_refuse']
+    refuse = _term_grants._term_refuse
     find_run = _term_run_lane_script(_TERM_RESEARCH_FIND_SCRIPT, [main_real, clean], lane_label='Research lane')
     if find_run.returncode == 4:
         raise refuse(f'Research lane folder for {repo} is the main checkout, not a linked worktree.', 409, 'invalid-repo')
@@ -277,8 +278,7 @@ def _term_resolve_research_lane(repo):
 def term_create_lane_fast(repo, cli, owner):
     """Validate cli and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the selected CLI
     (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_LANE_FAST_CLIS):
         raise refuse(
             'Invalid Fast lane CLI: expected claude, codex, opencode, antigravity, or shell-local.',
@@ -292,7 +292,7 @@ def term_create_lane_fast(repo, cli, owner):
         command = shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
     else:
         command = shlex.join([*env_args, 'agy' if cli == 'antigravity' else cli])
-    return g['_term_create_session'](
+    return _term._term_create_session(
         kind='lane-fast',
         repo=repo,
         label=label,
@@ -307,7 +307,7 @@ def term_create_lane_fast(repo, cli, owner):
 def _term_read_research_cli(main_real):
     """Read lanes.research.cli (default 'claude') from main_real/.conveyor/project.json.
     Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid')."""
-    pack = globals()['_term_read_json_nofollow'](os.path.join(main_real, '.conveyor', 'project.json'))
+    pack = _term_foreman._term_read_json_nofollow(os.path.join(main_real, '.conveyor', 'project.json'))
     if not isinstance(pack, dict):
         return None, 'missing'
     lanes = pack.get('lanes')
@@ -330,17 +330,16 @@ def _term_read_research_cli(main_real):
 def term_research_clis():
     """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.
     Delegates local and remote-SSH checkout resolution (without SSH) to conveyor/pylib/local_checkout.py."""
-    g = globals()
-    lc = g['_term_local_checkout_mod']()
+    lc = _term_foreman._term_local_checkout_mod()
     try:
-        meta = g['_term_host_meta']()
+        meta = _term_foreman._term_host_meta()
     except ValueError:
         return {}
     host_cfg = meta['raw']
-    recs = g['_term_host_records'](meta)
+    recs = _term_foreman._term_host_records(meta)
     recs_by_repo = {r.get('repo'): r for r in recs if isinstance(r, dict)}
     remote = lc.is_remote_host(host_cfg)
-    fb = g['board_main']() if remote else None
+    fb = _control.board_main() if remote else None
     out = {}
     for repo in sorted(meta['recordsMap']):
         wt_mains = lc.lane_worktree_mains(recs_by_repo.get(repo)) if remote else []
@@ -356,15 +355,14 @@ def term_research_clis():
 def term_create_lane_research(repo, cli, owner):
     """Validate cli and repo, verify repo's detached Research lane worktree and pack CLI, and launch exclusively
     through `conveyor.sh lane research exec --cli <cli>` so all research guards and env stay intact."""
-    g = globals()
-    refuse = g['_term_refuse']
+    refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_LANE_RESEARCH_CLIS):
         raise refuse(
             'Invalid Research lane CLI: expected claude, codex, opencode, or antigravity.',
             400, 'bad-body',
         )
     main_real, lane_real = _term_resolve_research_lane(repo)
-    conveyor_sh = g['_term_foreman_script'](main_real)
+    conveyor_sh = _term_foreman._term_foreman_script(main_real)
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
     pack_cli, cli_err = _term_read_research_cli(main_real)
@@ -388,7 +386,7 @@ def term_create_lane_research(repo, cli, owner):
         )
     label = f'{repo} research lane ({cli})'
     command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, 'lane', 'research', 'exec', '--cli', cli])
-    return g['_term_create_session'](
+    return _term._term_create_session(
         kind='lane-research',
         repo=repo,
         label=label,

@@ -81,6 +81,9 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             f'exec "{REAL_TMUX}" "$@"\n',
             mode=0o755,
         )
+        # stub: keep lane tmux panes from launching real CLIs that write into dh.M/home and race dh.fresh()'s rmtree.
+        for cli in ('claude', 'codex', 'opencode', 'agy'):
+            dh.write(os.path.join(dh.BIN, cli), '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
         env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
         res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
                              env=env, capture_output=True, text=True, check=False)
@@ -425,7 +428,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         # Also succeed when PLUGIN_ROOT has no conveyor.sh.
         fake_plugin = os.path.join(dh.M, 'empty-plugin')
         os.makedirs(fake_plugin, exist_ok=True)
-        with mock.patch.dict(ds.__dict__, {'PLUGIN_ROOT': fake_plugin}):
+        with mock.patch.object(ds, 'PLUGIN_ROOT', fake_plugin):
             r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
             self.assertEqual(r.status, 201, r.body)
             sess_id = r.json()['id']
@@ -435,7 +438,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
 
         # When neither checkout nor PLUGIN_ROOT has conveyor.sh, return 503.
         os.remove(local_conv)
-        with mock.patch.dict(ds.__dict__, {'PLUGIN_ROOT': fake_plugin}):
+        with mock.patch.object(ds, 'PLUGIN_ROOT', fake_plugin):
             r_miss = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
             self.assertEqual(r_miss.status, 503)
             self.assertIn('conveyor.sh not found', r_miss.body.decode())

@@ -10,8 +10,10 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import HM, PW, F, act, calls, fresh_control
@@ -308,16 +310,23 @@ class PatternScan(unittest.TestCase):
                 if (name.startswith('dashboard_server') and name.endswith('.py')) or name == 'dashboard_hostcache.py':
                     shutil.copy(os.path.join(dh.SCRIPTS, name), scripts)
             shutil.copy(os.path.join(dh.VIEW, 'panels', 'tests.js'), panels)
-            spec = importlib.util.spec_from_file_location('dashboard_server_release_missing', os.path.join(scripts, 'dashboard_server.py'))
-            rel_missing = importlib.util.module_from_spec(spec)
-            with self.assertRaises(ValueError, msg='standalone Board without efforts.json must fail closed') as e:
-                spec.loader.exec_module(rel_missing)
-            self.assertIn(os.path.join(d, 'conveyor', 'lib', 'efforts.json'), str(e.exception))
-            eff = os.path.join(d, 'conveyor', 'lib', 'efforts.json')
-            dh.write(eff, '{"claude":["high"],"codex":["minimal"]}\n')
-            spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
-            rel = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(rel)
+            with mock.patch.dict(sys.modules), mock.patch.object(sys, 'path', [scripts, *sys.path]):
+                for mod_name in [n for n in list(sys.modules) if n.startswith('dashboard_server') or n == 'dashboard_hostcache']:
+                    del sys.modules[mod_name]
+                spec = importlib.util.spec_from_file_location('dashboard_server_release_missing', os.path.join(scripts, 'dashboard_server.py'))
+                rel_missing = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = rel_missing
+                with self.assertRaises(ValueError, msg='standalone Board without efforts.json must fail closed') as e:
+                    spec.loader.exec_module(rel_missing)
+                self.assertIn(os.path.join(d, 'conveyor', 'lib', 'efforts.json'), str(e.exception))
+                eff = os.path.join(d, 'conveyor', 'lib', 'efforts.json')
+                dh.write(eff, '{"claude":["high"],"codex":["minimal"]}\n')
+                for mod_name in [n for n in list(sys.modules) if n.startswith('dashboard_server') or n == 'dashboard_hostcache']:
+                    del sys.modules[mod_name]
+                spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
+                rel = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = rel
+                spec.loader.exec_module(rel)
             self.assertEqual(rel.PLUGIN_ROOT, d, 'standalone Board copy did not resolve PLUGIN_ROOT')
             for m in ('claude:claude-opus-5-5:high', 'codex:gpt-6.1-sol:minimal'):
                 self.assertTrue(rel.pattern_scan_model_ok(m), f'standalone Board refused bundled effort for {m}')

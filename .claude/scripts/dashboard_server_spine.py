@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after the base and control parts, not a module of its
-# own: the Rules tab's Card Spine row (parts/rules-spine.js). Its Save sends the difference between the Spine and the
+# Part of dashboard_server.py: the Rules tab's Card Spine row (parts/rules-spine.js). Its Save sends the difference between the Spine and the
 # files picked as one action, spine [add <test file>...] [remove <test file>...], and the host runs it as one
 # `conveyor.sh tests spine add <file>... remove <file>...` (or `tests spine remove <file>...`), the one writer of
 # test.cardSpine (conveyor/commands/tests.sh), which checks each file again and writes both parts in one write under the
 # pack's lock: a file it refuses in either part, as one another tab took out already, changes nothing.
 # Each run is told --commit no, as the Board's other pack changes (test-settings, testrules) leave the pack in main's
 # checkout and commit nothing.
-import shlex  # already in the namespace run_part() gives; named here so ruff finds the name the code below uses
+import shlex
+
+import dashboard_server_base as _base
+import dashboard_server_control as _control
 
 SPINE_FILES_MAX = 2000  # the most files one save names, both lists together
 # The most a spine request may be: SPINE_FILES_MAX paths of up to 300 characters is more than a Board sends; this is
 # room for the picks of a large project, with the rest of the request.
-SPINE_BODY = 8 * globals()['MAX_CONTROL_BODY']
+SPINE_BODY = 8 * _base.MAX_CONTROL_BODY
 
 
 def spine_lists(v):
@@ -33,7 +35,7 @@ def spine_lists(v):
     # The words add and remove are no file: a second remove, or add after remove, is a shape not taken.
     if rest or not files or len(files) > SPINE_FILES_MAX or len(set(files)) != len(files) or {'add', 'remove'} & set(files):
         return None
-    return (add, remove) if all(globals()['TEST_FILE'].fullmatch(x) and '..' not in x.split('/') for x in files) else None
+    return (add, remove) if all(_control.TEST_FILE.fullmatch(x) and '..' not in x.split('/') for x in files) else None
 
 
 def spine_ok(v):

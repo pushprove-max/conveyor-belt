@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_limit.py, run in its namespace (run_part()), not a module of its own: the requests of Claude
-# Code's and Codex's transcripts, Codex's own reading and history, the billing, the API week and the cache writes.
+# Part of dashboard_limit.py: the requests of Claude Code's and Codex's transcripts, Codex's own reading and history,
+# the billing, the API week and the cache writes.
 import contextlib
-import json  # dashboard_limit.py imports json and os; named here so a linter reading this file alone finds them
+import json
 import os
+import re
+import stat
+import sys
+from datetime import datetime, timedelta
+
+import dashboard_limit_pricing as _pricing
+import dashboard_limit_usage as _usage
 
 
 def under(folder, roots):
@@ -21,7 +28,7 @@ def covered(held, since, now):
     """
     a, b = held if isinstance(held, list) and len(held) == 2 else (None, None)
     whole = all(isinstance(x, (int, float)) for x in (a, b)) and since <= b
-    return [max(min(a, since) if whole else since, now - 2 * WEEK), now]
+    return [max(min(a, since) if whole else since, now - 2 * _usage.WEEK), now]
 
 
 def gone(p):
@@ -91,9 +98,8 @@ def _load_cache(cache_path, valid):
 def _save_cache(cache_path, data):
     """Atomically write `data` to `cache_path` (0600) and keep it in this build's cache scope."""
     tmp = f"{cache_path}.{os.getpid()}"
-    # The cache names transcripts, working folders and session ids: only its owner reads it. dashboard_limit.py's,
-    # run in this namespace: globals() names it for a linter.
-    with globals()["private_open"](tmp) as f:
+    # The cache names transcripts, working folders and session ids: only its owner reads it.
+    with _usage.private_open(tmp) as f:
         # json.dumps, not json.dump: same text through the C encoder. This file reaches 50 MB.
         f.write(json.dumps(data))
     os.replace(tmp, cache_path)
@@ -149,7 +155,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
             places[:] = [(where.get(k), sess.get(k)) for k in keys]
         return [seen[k] for k in keys]
     # A call that returns the cache unchanged writes no file: an older one left readable by others is narrowed here.
-    globals()["private_mode"](cache_path)
+    _usage.private_mode(cache_path)
     if not os.path.isdir(projects):
         return None
     # Version 5 also keeps requests logged without a requestId, version 6 each request's session,
@@ -202,11 +208,11 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
                             r = json.loads(line)
                         except ValueError:
                             continue
-                        row = request_row(r) if isinstance(r, dict) else None
+                        row = _usage.request_row(r) if isinstance(r, dict) else None
                         if row:
-                            seen[request_key(r)] = row  # a streamed request's last line carries its final usage
-                            where[request_key(r)], sess[request_key(r)] = r.get("cwd"), r.get("sessionId")
-                            side[request_key(r)] = r.get("isSidechain") is True
+                            seen[_usage.request_key(r)] = row  # a streamed request's last line carries its final usage
+                            where[_usage.request_key(r)], sess[_usage.request_key(r)] = r.get("cwd"), r.get("sessionId")
+                            side[_usage.request_key(r)] = r.get("isSidechain") is True
                 missing.discard(path)
             except FileNotFoundError:
                 missing.discard(path)
@@ -214,7 +220,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
             except OSError as e:
                 lost(e)
             live[path] = off
-    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * WEEK}
+    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * _usage.WEEK}
     missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
     _save_cache(cache_path, {"version": 8, "offsets": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
                              "session": {k: sess.get(k) for k in seen}, "side": {k: side.get(k, False) for k in seen},
@@ -258,7 +264,7 @@ def _codex_last(f, now):
             # A reading past its reset is no reading (pace() nulls it): the search goes on.
             if isinstance(p, dict) and p.get("window_minutes") == 10080 and _num(p.get("used_percent")) \
                     and _num(p.get("resets_at")) and p["resets_at"] > now:
-                return (p["used_percent"], p["resets_at"], epoch(r.get("timestamp")))
+                return (p["used_percent"], p["resets_at"], _usage.epoch(r.get("timestamp")))
         stop = start
     return None
 
@@ -271,7 +277,7 @@ def codex(sessions_dir, now):
     reset (as pace() does), never 0. The reading is only as fresh as Codex's last
     call, so readAt is the event's own time.
     """
-    out = dict(pace(None, None, now), windowStart=None, resetsAt=None, readAt=None)
+    out = dict(_usage.pace(None, None, now), windowStart=None, resetsAt=None, readAt=None)
     if not sessions_dir or not os.path.isdir(sessions_dir):
         return out
     # As in requests(): a deleted path is gone, one that cannot be read may hold the newest reading.
@@ -289,7 +295,7 @@ def codex(sessions_dir, now):
     best = None
     for i, (mtime, path) in enumerate(sorted(files, reverse=True)):
         # Past the ten newest, only a file modified inside the window can hold a reading not yet reset.
-        if i >= 10 and mtime < now - WEEK:
+        if i >= 10 and mtime < now - _usage.WEEK:
             break
         # The newest reading by its own time wins: a resumed old session has the newest file and
         # an old reading. A file not written since the best reading cannot hold a newer one.
@@ -309,10 +315,10 @@ def codex(sessions_dir, now):
         print(f"dashboard_limit: {len(unread)} Codex session path(s) could not be read, so the Codex reading is unknown: {unread[0]}", file=sys.stderr)
     elif best:
         used, reset, at = best
-        out = pace(used, reset, now)
+        out = _usage.pace(used, reset, now)
         live = out["usedPct"] is not None
-        out.update(windowStart=iso(reset - WEEK) if live else None, resetsAt=iso(reset) if live else None,
-                   readAt=iso(at) if live and at is not None else None)
+        out.update(windowStart=_usage.iso(reset - _usage.WEEK) if live else None, resetsAt=_usage.iso(reset) if live else None,
+                   readAt=_usage.iso(at) if live and at is not None else None)
     return out
 
 
@@ -359,11 +365,11 @@ def codex_history(cache_dir, cx, now):
     None with no live reading: a past week's samples are not this week's line.
     """
     path = os.path.join(cache_dir, "codex-limit-history.jsonl")
-    start, at = epoch(cx.get("windowStart")), epoch(cx.get("readAt"))
+    start, at = _usage.epoch(cx.get("windowStart")), _usage.epoch(cx.get("readAt"))
     if cx.get("usedPct") is None or start is None:
         return None
-    rows = record(path, int(at), cx["usedPct"], now) if at is not None else read_history(path)
-    return [{"at": iso(a), "pct": p} for a, p in rows if start <= a <= now]
+    rows = _usage.record(path, int(at), cx["usedPct"], now) if at is not None else _usage.read_history(path)
+    return [{"at": _usage.iso(a), "pct": p} for a, p in rows if start <= a <= now]
 
 
 def billing(cache_dir):
@@ -389,7 +395,7 @@ def codex_row(r, model, tier):
     (collect.py) both use it, so the two cannot price the same response differently.
     """
     p = r.get("payload") if isinstance(r.get("payload"), dict) else {}
-    at = globals()["epoch"](r.get("timestamp"))
+    at = _usage.epoch(r.get("timestamp"))
     if not isinstance(p.get("usage"), dict) or not isinstance(p.get("response_id"), str) or at is None:
         return None
     n = lambda d, k: d.get(k) if isinstance(d.get(k), int) else None
@@ -398,7 +404,7 @@ def codex_row(r, model, tier):
     # The one tier mapping: nothing recorded is unknown (priced at standard, and estimated); the Codex log says
     # "default" and "priority", and "standard" and "fast" mean the same two; any other name stays in the model name, priced
     # only if listed.
-    mode = globals()["UNKNOWN_TIER"] if tier is None else "" if tier in ("default", "standard") else ":fast" if tier in ("priority", "fast") else f":{tier}"
+    mode = _pricing.UNKNOWN_TIER if tier is None else "" if tier in ("default", "standard") else ":fast" if tier in ("priority", "fast") else f":{tier}"
     return [at, f"{model or 'unknown Codex model'}{mode}",
             None if inp is None else max(0, inp - (read or 0) - (write or 0)), write, 0, read, n(u, "output_tokens")]
 
@@ -418,7 +424,7 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
     must not call the week complete. One that has gone since it was listed spent nothing unseen.
     """
     missed = [] if missed is None else missed
-    globals()["private_mode"](cache_path)  # as requests(): an early return writes no file
+    _usage.private_mode(cache_path)  # as requests(): an early return writes no file
     def absent(d):  # only a folder that is not there is skipped: one that cannot be searched is walked, so onerror reports it
         try:
             os.stat(d)
@@ -502,14 +508,14 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
                         else:
                             # Never dropped: a usage line this reader cannot use is spend of unknown size, kept as a
                             # request with no counts so the week reads it as unpriced. Keyed by where it sits in the file.
-                            at = globals()["epoch"](r.get("timestamp"))
+                            at = _usage.epoch(r.get("timestamp"))
                             bad = f"unreadable:{path}:{off}"
                             seen[bad] = [min(int(st.st_mtime), now) if at is None else at,
                                          "unreadable Codex record", None, None, 0, None, None]
                             where[bad], sess[bad] = cwd, name[:-6]
             missing.discard(path)
             live[path] = [off, model, tier, cwd]
-    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * globals()["WEEK"]}
+    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * _usage.WEEK}
     missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
     _save_cache(cache_path, {"version": 6, "files": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
                              "session": {k: sess.get(k) for k in seen},
@@ -529,21 +535,21 @@ def api_week(limit, rows, now, codex_rows=None, codex_partial=False, since=None)
     mon = (d - timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     start, end = mon.timestamp() if since is None else since, (mon + timedelta(days=7)).timestamp()
     out = {"limitUsd": limit, "spentUsd": None, "goalUsd": None, "underUsd": None, "paceSec": None,
-           "timeLeftSec": round(end - now), "windowStart": iso(start), "resetsAt": iso(end),
+           "timeLeftSec": round(end - now), "windowStart": _usage.iso(start), "resetsAt": _usage.iso(end),
            "requests": None, "unpricedRequests": None, "history": None,
            "claudeUsd": None, "codexUsd": None, "estimatedUsd": None, "unpricedModels": None, "complete": False}
     if rows is None and codex_rows is None:
         return out
     week = sorted(((r, cx) for rs, cx in ((rows or [], False), (codex_rows or [], True)) for r in rs if start <= r[0] <= now),
                   key=lambda t: t[0][0])
-    costs = [(r, cx, price(r)) for r, cx in week]
+    costs = [(r, cx, _pricing.price(r)) for r, cx in week]
     priced = [(r[0], c) for r, _, c in costs if c is not None]
     # Complete means the total can be trusted as the whole spend: both providers read, every Codex session
     # opened (codex_partial is codex_requests' missed list, non-empty), and nothing unpriced.
     out.update(requests=len(week), unpricedRequests=len(week) - len(priced),
                complete=rows is not None and codex_rows is not None and not codex_partial and len(week) == len(priced),
                unpricedModels=sorted({x[1] for r, _, c in costs if c is None for x in [r] + r[7:]
-                                      if canon(x[1]) not in PRICES and estimate(canon(x[1])) is None}))
+                                      if _pricing.canon(x[1]) not in _pricing.PRICES and _pricing.estimate(_pricing.canon(x[1])) is None}))
     if week and not priced:
         return out
     spent, hist = 0.0, []
@@ -559,13 +565,18 @@ def api_week(limit, rows, now, codex_rows=None, codex_partial=False, since=None)
         mine = [c for _, x, c in costs if x == cx]
         return None if read is None or (mine and all(c is None for c in mine)) else sum(c for c in mine if c is not None)
 
-    out.update(spentUsd=spent, history=[{"at": iso(a), "usd": u} for a, u in hist + [(now, spent)]],
+    out.update(spentUsd=spent, history=[{"at": _usage.iso(a), "usd": u} for a, u in hist + [(now, spent)]],
                claudeUsd=share(rows, False), codexUsd=share(codex_rows, True),
-               estimatedUsd=sum(c for r, _, c in costs if c is not None and estimated(r)))
+               estimatedUsd=sum(c for r, _, c in costs if c is not None and _pricing.estimated(r)))
     if limit is not None:
         goal = limit * (now - start) / (end - start)
         out.update(goalUsd=round(goal, 2), underUsd=round(goal - spent, 2), paceSec=round((goal - spent) / limit * (end - start)))
     return out
+
+
+def model_calls(rows):
+    """Each request row and the advisor calls inside it (request_row), as rows of their own."""
+    return [x for r in rows for x in [r] + r[7:]]
 
 
 def cache_day(rows, now):

@@ -156,10 +156,10 @@ copyon() { [ -n "$OWN" ] || [ -z "$RAN" ] || ! noengine "${HERE%/*}" "$RAN" || e
 # hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of the shared
 # copies of RAN and that commit, codecache(), the new code run from the checkout), so the card runs one commit's code from its start, and its records name that commit (RAN and
 # CODESEEN: its worktree line and its start lines, which cardcode() reads, so a restart hands it on with that commit).
-# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder, Python files
-# (.claude/scripts/dashboard_limit*.py), guard hooks (.claude/hooks but its tests) and the scripts those hooks run
+# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder (including
+# conveyor/guards/), Python files (.claude/scripts/dashboard_limit*.py) and the scripts guard hooks run
 # (.claude/scripts/decision.sh and approval.sh) at <worktree>.code/<commit> and reads its Python, jq, JSON, schema, .mjs,
-# tools/, core rules and hook files from there (CODE, lib/paths.sh, and the paths paths.sh makes from it, which its load sets:
+# tools/, core rules and guard files from there (CODE, lib/paths.sh, and the paths paths.sh makes from it, which its load sets:
 # codediff() with the copy; the card settings' hooks, cardsettings() in lib/prompts.sh).
 # A card that takes a newer commit from a checkout (switchcode(), lib/card.sh) gets that commit's copy beside it, in place of the old one.
 # The copy goes when the card ends (record(), lib/records.sh), and at a loop start when its card is not in flight (codesweep(), below). <worktree>.code.pid names the card's process
@@ -175,8 +175,8 @@ cardload() { # <commit> <card>: the engine of RAN and of <commit> from the cache
 }
 # In cardload(), under codeuse(): the shared copies of RAN and <commit> (codecache()), <commit>'s copied to the card's <copy folder>/conveyor (and its codepy() files), and the declarations of its load (codediff(), run from the checkout) to <load file>.
 cardcache() { local old new; old=$(codecache "$RAN") && new=$(codecache "$1") && cp -R "$new" "$2/conveyor" && codepy "$1" "$2" && CONVEYOR_MAIN=$MAIN codediff "$old" "$new" "$2/conveyor" "$HERE" > "$3" 2>/dev/null; } # <commit> <copy folder> <load file>
-codepy() { # <commit> <copy folder> [<plugin folder>, HERE's by default]: that commit's Python files, guard hooks and the scripts they run (cardload()), from git, beside <copy folder>/conveyor
-  local py t s from=${3:-${HERE%/*}}; mapfile -t py < <(git -C "$from" ls-tree -r --name-only "$1" -- .claude/scripts .claude/hooks 2>/dev/null | grep -E '^\.claude/(scripts/(dashboard_limit[^/]*\.py|decision\.sh|approval\.sh)|hooks/(lib/)?[^/]+)$')
+codepy() { # <commit> <copy folder> [<plugin folder>, HERE's by default]: that commit's Python files and the scripts guard hooks run (cardload()), from git, beside <copy folder>/conveyor (conveyor/guards/ is copied with conveyor/)
+  local py t s from=${3:-${HERE%/*}}; mapfile -t py < <(git -C "$from" ls-tree -r --name-only "$1" -- .claude/scripts 2>/dev/null | grep -E '^\.claude/scripts/(dashboard_limit[^/]*\.py|decision\.sh|approval\.sh)$')
   [ "${#py[@]}" != 0 ] || return 0; t=$(mktemp) || return 1; git -C "$from" archive -o "$t" "$1" -- "${py[@]}" && tar -xf "$t" -C "$2"; s=$?; rm -f "$t"; return "$s"; }
 # <s or x> <command> [<argument>...]: the command in a subshell that holds $ST/codecache/.use. A card that reads the shared copies (s: cardload() and switchcode() in lib/card.sh) holds it shared, and waits up to 300 s for a sweep; a sweep (x: codesweep()) holds it alone, and runs only while no card reads, so no copy goes between a card's codecache() and its last read of the path. Fails when the lock is not had, or the command fails.
 codeuse() { local m=$1; shift; mkdir -p "$ST/codecache" && ( if [ "$m" = s ]; then flock -s -w 300 9; else flock -n 9; fi || exit 1; "$@" ) 9>>"$ST/codecache/.use"; }
@@ -205,7 +205,7 @@ codesweep() {
 # *.test.sh and *.test.py files, its README.md
 # and the test pack's card rules (lib/test-*.md, which only tests copy), with the card rules (conveyor/rules/*.md,
 # cardrules()) and the Foreman's owner-rules.md; shim.sh; the guards cardsettings() runs from conveyor/guards/
-# and the hooks in .claude/hooks/ except their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
+# (covered by conveyor) and the remaining plugin hooks and legacy forwarder stubs in .claude/hooks/ except their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
 # folder the loop runs from: reviewtools(), lib/review.sh) but its tests; and the scripts the loop and cards run from
 # .claude/scripts/ (decision.sh, which lib/needsask.sh runs; approval.sh, which the dependency guard hook runs; dashboard_limit.py and the dashboard_limit_*.py parts it
 # loads, noprice()). A loop on an install that goes on past a commit runs its new cards from the install it started

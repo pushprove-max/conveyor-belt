@@ -550,7 +550,7 @@ os.utime(STREAM, (old, old))
 # file beside an old stream.json is a quiet feed that runs. Bug caught: a quiet feed lost its ledger key.
 ALIVE = os.path.join(OUT, 'stream-alive.json')
 json.dump({'heardAt': None, 'host': 'devbox'}, open(ALIVE, 'w'))
-if ds.ledger_key(OUT) is None:  # dashboard_server_base.py, run into the server's module (run_part)
+if ds.ledger_key(OUT) is None:  # dashboard_server_base.py, re-exported by dashboard_server.py
     bad.append('a quiet feed (stream.json 120 s old, stream-alive.json fresh) has no ledger key')
 os.utime(ALIVE, (old, old))
 if ds.ledger_key(OUT) is not None:

@@ -102,85 +102,99 @@ for recovery:
                                                       enroll or disable browser terminals (0600 policy beside the store)
 Sessions live in memory (a restart logs them out); a trusted device lasts a year and survives a restart.
 """
-import base64
-import binascii
-import datetime
-import fcntl
 import functools
-import email.utils
-import getpass
-import gzip
-import hashlib
-import hmac
 import http.server
-import importlib.util
-import io
-import ipaddress
-import json
-import math
 import os
-import platform
-import re
-import secrets
 import selectors
-import shlex
 import signal
-import socket
 import ssl
-import subprocess
 import sys
 import threading
 import time
-import urllib.parse
-import zoneinfo
-
-import pyotp
-import segno
-from cryptography.fernet import Fernet
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+# Explicit sibling imports load each part as its own module object (in alphabetical import order); _PARTS below
+# preserves the export precedence order when copying symbols onto this facade module.
+import dashboard_server_auth as _auth
+import dashboard_server_base as _base
+import dashboard_server_bundle as _bundle
+import dashboard_server_control as _control
+import dashboard_server_feed as _feed
+import dashboard_server_handler as _handler
+import dashboard_server_history as _history
+import dashboard_server_pages as _pages
+import dashboard_server_patterns as _patterns
+import dashboard_server_plans as _plans
+import dashboard_server_spine as _spine
+import dashboard_server_ssh as _ssh
+import dashboard_server_term as _term
+import dashboard_server_term_foreman as _term_foreman
+import dashboard_server_term_grants as _term_grants
+import dashboard_server_term_host as _term_host
+import dashboard_server_term_lane as _term_lane
+import dashboard_server_term_policy as _term_policy
+import dashboard_server_term_ws as _term_ws
+import dashboard_server_term_ws_attach as _term_ws_attach
+import dashboard_server_term_ws_proto as _term_ws_proto
+import dashboard_server_testsreset as _testsreset
+
+_PARTS = (
+    _base, _feed, _control, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
+    _pages, _plans, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_host,
+    _term_ws_attach, _term_ws_proto, _term_ws, _handler,
+)
+
+# Re-export every part's symbols onto this facade module and record every module holding the same object
+# (including `from ... import` bindings and shared stdlib modules) so attribute patches reach all parts.
+_OWNERS = {}
+_LIVE = {'TERM_WS_SHUTTING_DOWN': _term_ws_attach, '_TERM_ATTACH_SEQ': _term_ws_attach}
+_ns = globals()
+for _mod in _PARTS:
+    for _name, _val in vars(_mod).items():
+        if _name.startswith('__'):
+            continue
+        if _name in _LIVE:
+            _OWNERS[_name] = [_LIVE[_name]]
+            continue
+        if _name in _ns and _name in _OWNERS:
+            if _val is _ns[_name] and _mod not in _OWNERS[_name]:
+                _OWNERS[_name].append(_mod)
+            continue
+        _ns[_name] = _val
+        _OWNERS[_name] = [_mod]
 
 
-# This server is one module in seventeen files: each part below runs in this module's namespace, in this order, as if its
-# text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
-# run_script, role_of or SCRYPT, is replaced for every part).
-def run_part(path):
-    with open(path, encoding='utf-8') as f:
-        exec(compile(f.read(), path, 'exec'), globals())
+class _ServerModule(types.ModuleType):
+    """Forward attribute patches on dashboard_server (e.g. ds.SCRYPT, ds.sys, mock.patch.object(ds, 'run_script'))
+    to the owning sibling module(s) so all parts observe the patch immediately, and expose rebound scalars live."""
+
+    def __getattr__(self, name):
+        owner = _LIVE.get(name)
+        if owner is not None:
+            return getattr(owner, name)
+        raise AttributeError(f'module {self.__name__!r} has no attribute {name!r}')
+
+    def __setattr__(self, name, value):
+        for owner in _OWNERS.get(name, ()):
+            setattr(owner, name, value)
+        if name not in _LIVE:
+            super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        for owner in _OWNERS.get(name, ()):
+            if hasattr(owner, name):
+                delattr(owner, name)
+        if name not in _LIVE:
+            super().__delattr__(name)
 
 
-def _load_hostcache():
-    spec = importlib.util.spec_from_file_location('dashboard_hostcache', os.path.join(HERE, 'dashboard_hostcache.py'))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-HOSTCACHE = _load_hostcache()
-
-
-run_part(os.path.join(HERE, 'dashboard_server_base.py'))
-run_part(os.path.join(HERE, 'dashboard_server_feed.py'))
-run_part(os.path.join(HERE, 'dashboard_server_control.py'))
-run_part(os.path.join(HERE, 'dashboard_server_patterns.py'))
-run_part(os.path.join(HERE, 'dashboard_server_spine.py'))
-run_part(os.path.join(HERE, 'dashboard_server_testsreset.py'))
-run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
-run_part(os.path.join(HERE, 'dashboard_server_history.py'))
-run_part(os.path.join(HERE, 'dashboard_server_bundle.py'))
-run_part(os.path.join(HERE, 'dashboard_server_ssh.py'))
-run_part(os.path.join(HERE, 'dashboard_server_pages.py'))
-run_part(os.path.join(HERE, 'dashboard_server_plans.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_grants.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_policy.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_foreman.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_lane.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_host.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_ws_attach.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_ws_proto.py'))
-run_part(os.path.join(HERE, 'dashboard_server_term_ws.py'))
-run_part(os.path.join(HERE, 'dashboard_server_handler.py'))
+_self = sys.modules.get(__name__)
+if _self is not None:
+    _self.__class__ = _ServerModule
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -210,14 +224,13 @@ def _register_stop_signal():
 
 def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
     """Gracefully close active WS bridges with 1012 and stop srv within the shutdown budget."""
-    g = globals()
     now = time.monotonic()
-    drain_dl = now + (g['TERM_WS_SHUTDOWN_DRAIN'] if drain_sec is None else drain_sec)
-    exit_dl = now + (g['TERM_WS_SHUTDOWN_EXIT'] if exit_sec is None else exit_sec)
-    slots = g['term_ws_begin_shutdown'](drain_dl)
+    drain_dl = now + (_term_ws_attach.TERM_WS_SHUTDOWN_DRAIN if drain_sec is None else drain_sec)
+    exit_dl = now + (_term_ws_attach.TERM_WS_SHUTDOWN_EXIT if exit_sec is None else exit_sec)
+    slots = _term_ws_attach.term_ws_begin_shutdown(drain_dl)
     stop_thread = threading.Thread(target=srv.shutdown, daemon=True)
     stop_thread.start()
-    g['term_ws_wait_drained'](slots, exit_dl)
+    _term_ws_attach.term_ws_wait_drained(slots, exit_dl)
     rem = exit_dl - time.monotonic()
     if rem > 0:
         stop_thread.join(timeout=rem)
@@ -228,14 +241,14 @@ def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
 
 
 def serve(port, directory):
-    if not (os.path.exists(CERT) and os.path.exists(KEY)):
+    if not (os.path.exists(_base.CERT) and os.path.exists(_base.KEY)):
         sys.exit('no certificate: run dashboard_server.py make-cert')
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.load_cert_chain(CERT, KEY)
-    srv = Server(('0.0.0.0', port), functools.partial(Handler, directory=directory))
-    FEED[0] = Feed(directory)
-    threading.Thread(target=FEED[0].run, daemon=True).start()
+    ctx.load_cert_chain(_base.CERT, _base.KEY)
+    srv = Server(('0.0.0.0', port), functools.partial(_handler.Handler, directory=directory))
+    _feed.FEED[0] = _feed.Feed(directory)
+    threading.Thread(target=_feed.FEED[0].run, daemon=True).start()
     # The handshake runs in each request's own thread: done at accept(), one silent client would stop the whole server.
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     r_fd, w_fd, prev = _register_stop_signal()
@@ -256,28 +269,28 @@ def serve(port, directory):
 if __name__ == '__main__':
     cmd, args = (sys.argv[1:2] or [''])[0], sys.argv[2:]
     if cmd == 'make-cert':
-        cli_make_cert('--force' in args)
+        _auth.cli_make_cert('--force' in args)
     elif cmd == 'add-user' and len([a for a in args if a != '--admin']) == 1 and len(args) <= 2:
-        cli_add_user(next(a for a in args if a != '--admin'), '--admin' in args)
+        _auth.cli_add_user(next(a for a in args if a != '--admin'), '--admin' in args)
     elif cmd == 'set-role' and len(args) == 2:
-        cli_action('role', args[0], args[1])
+        _auth.cli_action('role', args[0], args[1])
         print('%s is now %s' % (args[0], args[1]))
     elif cmd == 'set-password' and len(args) == 1:
-        cli_set_password(args[0])
+        _auth.cli_set_password(args[0])
     elif cmd == 'remove-user' and len(args) == 1:
-        cli_action('remove', args[0])
+        _auth.cli_action('remove', args[0])
         print('%s removed' % args[0])
     elif cmd == 'mfa-off' and len(args) == 1:
-        cli_action('mfa-off', args[0])
+        _auth.cli_action('mfa-off', args[0])
         print('MFA off for %s' % args[0])
     elif cmd == 'can-open':
-        cli_can_open()
+        _auth.cli_can_open()
     elif cmd == 'devices' and len(args) <= 1:
-        cli_devices(*args)
+        _auth.cli_devices(*args)
     elif cmd == 'revoke' and len(args) == 1:
-        cli_revoke(args[0])
+        _auth.cli_revoke(args[0])
     elif cmd == 'terminals':
-        globals()['cli_terminals'](args)
+        _term_policy.cli_terminals(args)
     elif cmd.isdigit() and len(args) == 1:
         serve(int(cmd), args[0])
     else:

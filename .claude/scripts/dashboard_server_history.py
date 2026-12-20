@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: GET /history's patches.
+# Part of dashboard_server.py: GET /history's patches.
 # The page reads the history each minute while a panel that lays in older entries is shown, with the ETag of the copy
 # it holds in If-None-Match; a card that lands changes the history, so most reads get a new copy, which is the whole
 # archive. In place of it, a read whose If-None-Match names a copy this server sent lately, and that says it reads a
@@ -9,10 +9,12 @@
 # patched or added at its end, each key of x left out) or {r: [<run>]} (an array: the items of each run in turn, a run
 # being [i, n], the n items of the old array from index i, or {v: [<items>]}, items it adds; history_runs()).
 # parts/app-tabs.js applies it (patched()).
-import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
-import math  # already in the namespace run_part() gives, as json above
-import os  # already in the namespace run_part() gives, as json above
-import threading  # already in the namespace run_part() gives, as json above
+import json
+import math
+import os
+import threading
+
+import dashboard_server_base as _base
 
 HISTORY_BASES = 3  # the copies of GET /history a read is answered with a patch against: the last ones sent, per served folder
 HISTORY_SENT = {}  # served folder -> [(ETag, body)] of the last HISTORY_BASES copies sent, the oldest first
@@ -152,7 +154,7 @@ def history_patch_gzip(directory, tag, since, body):
         made = HISTORY_PATCHES.get(d)
         if made is not None and made[0] == tag and since in made[2]:
             return made[2][since]
-    gz = globals()['gzipped'](None, None, body)  # the base part's: this part runs in the server's namespace
+    gz = _base.gzipped(None, None, body)
     with HISTORY_SENT_LOCK:
         made = HISTORY_PATCHES.get(d)
         if made is not None and made[0] == tag and made[1].get(since) is body:

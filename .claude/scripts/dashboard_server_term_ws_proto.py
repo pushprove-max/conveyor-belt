@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard_server.py, run in its namespace (run_part()) after dashboard_server_term_host.py and before
-# dashboard_server_term_ws.py, not a module of its own: WebSocket subprotocol/handshake checks, TLS/rfile drain
-# helpers, TIOCSWINSZ ioctl helper, and strict JSON control-frame parsers for the terminal WebSocket PTY bridge.
+# Part of dashboard_server.py: WebSocket subprotocol/handshake checks, TLS/rfile drain helpers, TIOCSWINSZ ioctl
+# helper, and strict JSON control-frame parsers for the terminal WebSocket PTY bridge.
 import fcntl
 import importlib
 import json
@@ -9,6 +8,8 @@ import re
 import ssl
 import struct
 import termios
+
+import dashboard_server_term_ws as _term_ws
 
 TERM_WS_PROTO = 'conveyor-term-v1'
 TERM_WS_TICKET_PREFIX = 'conveyor-ticket-'
@@ -73,7 +74,7 @@ def _term_drain_rfile(rfile):
     """Drain buffered bytes left in BaseHTTPRequestHandler.rfile after switching the socket nonblocking.
     Uses read1() so buffered bytes are returned before touching the raw socket and never dropped on WantRead."""
     chunks = []
-    chunk_size = globals()['TERM_WS_CHUNK_SIZE']
+    chunk_size = _term_ws.TERM_WS_CHUNK_SIZE
     while True:
         try:
             chunk = rfile.read1(chunk_size)

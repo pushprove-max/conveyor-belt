@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager, redirect_stdout
@@ -11,6 +12,7 @@ from unittest import mock
 
 spec = importlib.util.spec_from_file_location("dashboard_limit", Path(__file__).parents[1] / "dashboard_limit.py")
 limit = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = limit
 spec.loader.exec_module(limit)
 
 
@@ -456,6 +458,31 @@ class CardCostsZeroToken(unittest.TestCase):
         self.assertIsNone(out["usd"])
         self.assertEqual(out["state"], "unknown")
         self.assertEqual(out["unpriced"], 1)
+
+
+class Python39Compat(unittest.TestCase):
+    def test_epoch_accepts_z_without_py311_fromisoformat(self):
+        # Bug: epoch() dropped .replace("Z", "+00:00"), so Python 3.9/3.10 fromisoformat() rejected Z stamps as None.
+        import datetime as real_dt
+
+        class Py39DateTime(real_dt.datetime):
+            @classmethod
+            def fromisoformat(cls, text):
+                if text.endswith("Z"):
+                    raise ValueError(f"Invalid isoformat string: {text!r}")
+                return real_dt.datetime.fromisoformat(text)
+
+        want = limit.epoch("2026-12-01T00:00:00+00:00")
+        with mock.patch.object(limit, "datetime", Py39DateTime):
+            self.assertEqual(limit.epoch("2026-12-01T00:00:00Z"), want)
+
+    def test_facade_patch_reaches_all_limit_owners(self):
+        # Bug: _OWNERS kept only the last module holding a shared name, so patching limit.datetime missed _usage and _pricing.
+        sentinel = object()
+        with mock.patch.object(limit, "datetime", sentinel):
+            self.assertIs(limit._usage.datetime, sentinel)
+            self.assertIs(limit._pricing.datetime, sentinel)
+            self.assertIs(limit._requests.datetime, sentinel)
 
 
 if __name__ == "__main__":
