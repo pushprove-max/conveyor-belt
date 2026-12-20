@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: the login store, trusted devices, passwords and MFA, user actions, cookies,
 # certificate, command line actions and sessions.
+import collections
 import datetime
 import fcntl
 import getpass
@@ -174,17 +175,43 @@ def password_ok(store, user, password):
     return hmac.compare_digest(got, want) and known
 
 
+# Validated (hash, salt, typed scrypt params) tuples, bounded with LRU eviction so repeated user_has_password() calls
+# under LOGIN (term_check_grant / term_policy_state) skip hashlib.scrypt() on unchanged records. Only True results are
+# stored; invalid records fail fast in OpenSSL and are never cached.
+_PASSWORD_VALID_CACHE = collections.OrderedDict()
+_PASSWORD_VALID_LOCK = threading.Lock()
+_PASSWORD_VALID_MAX = 128
+
+
 def user_has_password(user):
     """Whether user has a usable scrypt password hash: the parse and scrypt password_ok runs, so a user it rejects
-    whatever the password is has no password at all."""
+    whatever the password is has no password at all. Validated (hash, salt, params) tuples are cached so repeated
+    checks avoid re-running scrypt."""
     if not isinstance(user, dict):
         return False
     try:
         want = bytes.fromhex(user['hash'])
         salt = bytes.fromhex(user['salt'])
-        hashlib.scrypt(b'', salt=salt, dklen=len(want), **{k: user[k] for k in _base.SCRYPT})
+        params = {k: user[k] for k in _base.SCRYPT}
+        key = (want, salt, tuple((k, type(v), v) for k, v in params.items()))
     except (KeyError, ValueError, TypeError):
         return False
+    try:
+        with _PASSWORD_VALID_LOCK:
+            if key in _PASSWORD_VALID_CACHE:
+                _PASSWORD_VALID_CACHE.move_to_end(key)
+                return True
+    except TypeError:
+        return False
+    try:
+        hashlib.scrypt(b'', salt=salt, dklen=len(want), **params)
+    except (ValueError, TypeError):
+        return False
+    with _PASSWORD_VALID_LOCK:
+        _PASSWORD_VALID_CACHE[key] = True
+        _PASSWORD_VALID_CACHE.move_to_end(key)
+        while len(_PASSWORD_VALID_CACHE) > _PASSWORD_VALID_MAX:
+            _PASSWORD_VALID_CACHE.popitem(last=False)
     return True
 
 
