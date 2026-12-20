@@ -445,3 +445,92 @@ test('Rules lanes: a lane starts the first of its kinds queued anywhere in the q
   assert.deepEqual(parts, [['now', 1], ['wait', 25]], '25 issues wait, #126 past them starts now');
   assert.match(row(w).querySelector('.lanes-flow[data-tier="now"]').textContent, /#126/);
 });
+
+// Shared helper for the live-refresh tests: adds a repo URL and a backticked issue title so queued rows render <a href>.
+const withLink = (r) => {
+  r.repoUrl = 'https://github.com/example/sample';
+  r.queue = r.queue.map((x) => (x.issue === 22 ? { ...x, title: 'Fix `conveyor/lib/pick.sh:1` order' } : x));
+};
+
+// Bug it catches (#3852): rules-place.js lacked NEST entries and RULES.stay for Rules › Lanes, button() used
+// addEventListener instead of onclick, laneToken()/laneTray() used addEventListener for dragstart/drop, and values()
+// skipped carry() on unchanged subtrees; every live refresh tore out and replaced the tray, lane bodies, tokens,
+// segmented bars and queue, causing jumps, dropped clicks and aborted drags, or left stale handlers on kept nodes.
+test('Rules lanes: live snapshot refresh keeps Lanes DOM nodes in place and runs handlers against the new snapshot', async () => {
+  const w = shownWith(2, [['test', 'red'], [], ['release']], false, withLink);
+  const segs = () => row(w).querySelectorAll('.lanes > .rules-seg');
+  const seg0 = segs()[0], seg1 = segs()[1], shapeOpen = act(row(w), 'lanes-shape-open'), lendOn = act(row(w), 'lanes-lend-on');
+  const tray = row(w).querySelector('.lanes-tray'), trayIssue = act(row(w), 'lanes-kind-issue');
+  const lane1 = lane(w, 1), lane2 = lane(w, 2), body1 = lane1.querySelector('.lanes-body'), body2 = lane2.querySelector('.lanes-body');
+  const tokTest = body1.querySelector('.lanes-tok[data-kind="test"]'), tokRed = body1.querySelector('.lanes-tok[data-kind="red"]');
+  const tokTestOff = act(row(w), 'lane-1-test-off'), tokTestDown = act(row(w), 'lane-1-test-down'), tokRedUp = act(row(w), 'lane-1-red-up');
+  const qBox = row(w).querySelector('.lanes-queue'), qCounts = qBox.querySelector('.lanes-counts'), qAlerts = qBox.querySelector('.lanes-alerts');
+  const qWaitHead = qBox.querySelector('h5.lanes-tier[data-tier="wait"]'), qWaitList = qBox.querySelector('ol.lanes-flow[data-tier="wait"]');
+  const qIssue22 = qBox.querySelector('li.lanes-q[data-issue="22"]'), qLink22 = qIssue22 && qIssue22.querySelector('a[href]');
+  assert.ok(seg0 && seg1 && tray && tokTest && tokRed && qLink22, 'segmented bars, tray, lane tokens and queued link are drawn');
+
+  // Refresh 1: change belt, queue, and lanes (Card 2 gains issue, Card 3 changes to heal, Card 1 tokens stay the same).
+  const d1 = data(2, [['test', 'red'], ['issue'], ['heal']], false, (r) => {
+    withLink(r); r.lanesHeld = [1]; r.building = 1;
+    r.queue = r.queue.filter((x) => x.issue !== 20);
+  });
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(d1.panels.rules.data.control)) };
+  next(w, d1); await settle();
+  assert.equal(segs()[0], seg0, 'Start from .rules-seg keeps its node');
+  assert.equal(segs()[1], seg1, 'Lend .rules-seg keeps its node');
+  assert.equal(act(row(w), 'lanes-shape-open'), shapeOpen, 'Start from button keeps its node');
+  assert.equal(act(row(w), 'lanes-lend-on'), lendOn, 'Lend button keeps its node');
+  assert.equal(row(w).querySelector('.lanes-tray'), tray, '.lanes-tray keeps its node');
+  assert.equal(act(row(w), 'lanes-kind-issue'), trayIssue, 'tray kind button keeps its node');
+  assert.equal(lane(w, 1), lane1, 'Card 1 keeps its node');
+  assert.equal(lane(w, 2), lane2, 'Card 2 keeps its node');
+  assert.equal(lane1.querySelector('.lanes-body'), body1, 'Card 1 .lanes-body keeps its node');
+  assert.equal(lane2.querySelector('.lanes-body'), body2, 'Card 2 .lanes-body keeps its node');
+  assert.equal(body1.querySelector('.lanes-tok[data-kind="test"]'), tokTest, 'Card 1 test token keeps its node');
+  assert.equal(body1.querySelector('.lanes-tok[data-kind="red"]'), tokRed, 'Card 1 red token keeps its node');
+  assert.equal(act(row(w), 'lane-1-test-off'), tokTestOff, '× button keeps its node');
+  assert.equal(act(row(w), 'lane-1-test-down'), tokTestDown, '↓ button keeps its node');
+  assert.equal(act(row(w), 'lane-1-red-up'), tokRedUp, '↑ button keeps its node');
+  assert.equal(row(w).querySelector('.lanes-queue'), qBox, '.lanes-queue keeps its node');
+  assert.equal(qBox.querySelector('.lanes-counts'), qCounts, '.lanes-counts keeps its node');
+  assert.equal(qBox.querySelector('.lanes-alerts'), qAlerts, '.lanes-alerts keeps its node');
+  assert.equal(qBox.querySelector('h5.lanes-tier[data-tier="wait"]'), qWaitHead, 'wait tier heading keeps its node');
+  assert.equal(qBox.querySelector('ol.lanes-flow[data-tier="wait"]'), qWaitList, 'wait tier list keeps its node');
+  assert.equal(qBox.querySelector('li.lanes-q[data-issue="22"]'), qIssue22, 'queued issue #22 row keeps its node');
+  assert.equal(qIssue22.querySelector('a[href]'), qLink22, 'queued issue #22 link keeps its node');
+
+  // Refresh 2: change only Card 3 (off-screen past cap 2) so .lanes outerHTML is unchanged; values() must still carry on().
+  const d2 = data(2, [['test', 'red'], ['issue'], ['followup']], false, (r) => {
+    withLink(r); r.lanesHeld = [1]; r.building = 1;
+    r.queue = r.queue.filter((x) => x.issue !== 20);
+  });
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(d2.panels.rules.data.control)) };
+  next(w, d2); await settle();
+
+  // Kept ↓, ↑, drop, ×, Start from and Lend act on the latest lanes (including Card 2's new ['issue'] and off-screen
+  // Card 3's ['followup']). Run tokTestOff and shapeOpen last because their optimistic draws remove Card 1 tokens.
+  assert.deepEqual(await sent(w, () => tokTestDown.click()), lanesSent([['red', 'test'], null]), 'kept ↓ button acts on the newest snapshot');
+  assert.deepEqual(await sent(w, () => tokRedUp.click()), lanesSent([['red', 'test'], null]), 'kept ↑ button acts on the newest snapshot');
+  assert.deepEqual(await sent(w, () => drop(w, tokRed, '1:issue')), lanesSent([['test', 'issue', 'red'], []]), 'drop onto kept token reads the newest snapshot lanes');
+  assert.deepEqual(await sent(w, () => tokTestOff.click()), lanesSent([['red'], null]), 'kept × button acts on the newest snapshot');
+  assert.deepEqual(await sent(w, () => shapeOpen.click()), shapeSent([[], []], [['test', 'red'], ['issue'], ['followup']]), 'kept Start from button acts on the newest snapshot');
+  assert.deepEqual(await sent(w, () => lendOn.click()), [{ action: 'lanes', args: ['lend', 'on'], repo: 'sample' }], 'kept Lend button works after refreshes');
+
+  // Dragstart on a kept tray button still carries its kind.
+  const got = [];
+  const ds = new w.Event('dragstart', { bubbles: true, cancelable: true });
+  ds.dataTransfer = { setData: (k, v) => got.push([k, v]) };
+  trayIssue.dispatchEvent(ds);
+  assert.deepEqual(got, [['text/plain', 'issue']], 'kept tray button dragstart sends its kind');
+});
+
+// Bug it catches (#3852): without .lanes-one in NEST and .lanes-one a[href] in RULES.stay (rules-place.js), a live
+// refresh at cap 1 replaced the queue and its links.
+test('Rules lanes: live snapshot refresh at cap 1 keeps queue and link nodes in place', async () => {
+  const w1 = shownWith(1, undefined, false, withLink);
+  const q1 = row(w1).querySelector('.lanes-one .lanes-queue'), a1 = q1.querySelector('li.lanes-q[data-issue="22"] a[href]');
+  assert.ok(q1 && a1, 'cap-1 queue and link are drawn');
+  next(w1, data(1, undefined, false, (r) => { withLink(r); r.lanesHeld = [1]; r.building = 1; })); await settle();
+  assert.equal(row(w1).querySelector('.lanes-one .lanes-queue'), q1, 'cap-1 .lanes-queue keeps its node');
+  assert.equal(q1.querySelector('li.lanes-q[data-issue="22"] a[href]'), a1, 'cap-1 queued link keeps its node');
+});

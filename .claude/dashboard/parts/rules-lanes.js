@@ -141,9 +141,10 @@
     });
     up.disabled = n === 0; down.disabled = n === l.length - 1;
     t.append(up, down, x);
-    t.addEventListener('dragstart', (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `${i}:${k}`); });
+    // Kept across refreshes (parts/rules-place.js): dragstart and drop read the latest snapshot via on().
+    on(t, 'dragstart', (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `${i}:${k}`); });
     t.addEventListener('dragover', (e) => e.preventDefault());
-    t.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), k, save, hold); });
+    on(t, 'drop', (e) => { e.preventDefault(); e.stopPropagation(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), k, save, hold); });
     return t;
   }
   // A drop on lane i (before the kind `before`, else last): a kind from the tray ("<kind>"), or one moved from a lane
@@ -164,7 +165,7 @@
     KINDS.forEach(([k, name]) => {
       const t = choice(name, `lanes-kind-${k}`, held === k ? `${name}: now pick a lane` : `Pick ${name}, then a lane to give it`, held === k, () => { hold.laneHeld = held === k ? null : k; draw(); });
       t.classList.add('lanes-tok', `lk-${k}`); t.draggable = true;
-      t.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', k));
+      on(t, 'dragstart', (e) => e.dataTransfer.setData('text/plain', k));
       tray.append(t);
     });
     tray.append(h('span', 'rules-what', held ? `Now pick a lane to give it ${NAME[held]}.` : 'Drag a kind to a lane, or pick it, then a lane.'));
@@ -256,8 +257,16 @@
       const first = listed.filter(of), xs = first.length ? first : flow.filter(of).slice(0, 1), ol = h('ol', 'lanes-flow');
       if (!xs.length) return;
       ol.dataset.tier = key;
-      xs.forEach((f) => { const li = h('li', 'lanes-q'); li.append(dot(f.x.kind), h('span', 'lanes-kind', NAME[f.x.kind]), cardName(f.x.x), chip(f)); ol.append(li); });
-      el.append(h('h5', 'board-label lanes-tier', title), ol);
+      xs.forEach((f) => {
+        const li = h('li', 'lanes-q');
+        if (typeof f.x.x.issue === 'number' && f.x.x.issue > 0) li.dataset.issue = String(f.x.x.issue);
+        else if (typeof f.x.x.card === 'string' && f.x.x.card) li.dataset.card = f.x.x.card;
+        li.append(dot(f.x.kind), h('span', 'lanes-kind', NAME[f.x.kind]), cardName(f.x.x), chip(f));
+        ol.append(li);
+      });
+      const head = h('h5', 'board-label lanes-tier', title);
+      head.dataset.tier = key;
+      el.append(head, ol);
     });
     return el;
   }

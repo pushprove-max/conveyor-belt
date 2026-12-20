@@ -489,7 +489,7 @@
   function button(text, cls, act, label, fn) {
     const b = S.ctx.h('button', `btn ${cls || ''}`.trim(), text);
     b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
-    b.addEventListener('click', fn);
+    b.onclick = fn;
     return b;
   }
 
