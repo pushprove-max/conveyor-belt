@@ -169,3 +169,28 @@ t_guardbinrefuse() {
   [ "$GB_RC" = 2 ] && [ ! -e "$d/hook.log" ] && [ ! -e "$d/stub.log" ] && [[ $GB_ERR == *"resolves inside"* ]] \
     || fail ".. traversal into HOME VERSIONS not refused: rc=$GB_RC err=$GB_ERR"
 }
+
+# Bug: catches regressions where CONVEYOR_GUARD_BIN=rust leaks from the caller into testonce(), .conveyor/test-file.sh,
+# or the hook tests that call guard-dispatch.sh directly (causing dependency-addition-guard.test.sh:113 to fail on a
+# missing binary and adversarial-review-gate.test.sh:53 to pass on exit 2 without running the review gate).
+t_guardbinenv() {
+  local d=$T/$CASE repo=${SRC%/*} out rc
+  setup '[]'
+  mkdir -p "$d/wt" "$d/repo/.conveyor" "$d/cfg" || fail "could not create fixture folders"
+  fx_in "CONVEYOR_GUARD_BIN=rust testonce '$d/wt' 'printf \"%s\\n\" \"CONVEYOR_GUARD_BIN=\${CONVEYOR_GUARD_BIN:-unset}\"'"
+  [ "$(cat "$d/wt.test")" = "CONVEYOR_GUARD_BIN=unset" ] \
+    || fail "testonce() leaked CONVEYOR_GUARD_BIN: $(cat "$d/wt.test" 2>&1)"
+  cp "$repo/.conveyor/test-file.sh" "$repo/.conveyor/test-share.sh" "$d/repo/.conveyor/" || fail "could not copy test-file.sh"
+  printf '%s\n' 'printf "%s\n" "CONVEYOR_GUARD_BIN=${CONVEYOR_GUARD_BIN:-unset}"' > "$d/repo/probe.sh"
+  rc=0; out=$(env XDG_CONFIG_HOME="$d/cfg" CONVEYOR_GUARD_BIN=rust bash "$d/repo/.conveyor/test-file.sh" probe.sh 2>&1) || rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "CONVEYOR_GUARD_BIN=unset" ] \
+    || fail "test-file.sh leaked CONVEYOR_GUARD_BIN: rc=$rc out=$out"
+  # Runs these two hook test files directly because their top-level unset protects direct invocation outside testonce()
+  # and test-file.sh; a synthetic probe cannot catch a hook test losing its own unset or weak exit-code check.
+  rc=0; out=$(env -u CONVEYOR_PROJECT_DIR CONVEYOR_GUARD_BIN=rust bash "$repo/.claude/hooks/__tests__/dependency-addition-guard.test.sh" 2>&1) || rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"CONVEYOR_GUARD_BIN=rust cannot run"* ]] \
+    || fail "dependency-addition-guard.test.sh failed with CONVEYOR_GUARD_BIN=rust: rc=$rc out=$out"
+  rc=0; out=$(env -u CONVEYOR_PROJECT_DIR CONVEYOR_GUARD_BIN=rust bash "$repo/.claude/hooks/__tests__/adversarial-review-gate.test.sh" 2>&1) || rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"BLOCKED: review gate cannot resolve missing"* && $out != *"CONVEYOR_GUARD_BIN=rust cannot run"* ]] \
+    || fail "adversarial-review-gate.test.sh did not run the review gate with CONVEYOR_GUARD_BIN=rust: rc=$rc out=$out"
+}

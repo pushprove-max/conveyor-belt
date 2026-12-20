@@ -33,7 +33,9 @@ cd "$(dirname "$0")/.." || exit 2
 [ -n "$f" ] && [ -f "$f" ] || { echo "test-file: no such test file: '$f'" >&2; exit 2; }
 case $f in conveyor/conveyor.test.sh | .conveyor/test-full.sh) echo "test-file: $f is a runner of the whole suite, not a test file: not run" >&2; exit 2 ;; esac
 RERUN=${CONVEYOR_TEST_RERUN:-} CASES=${CONVEYOR_TEST_CASES:-}
-unset CONVEYOR_TEST_RERUN CONVEYOR_TEST_CASES CONVEYOR_SHELL_TEST_CASE
+# CONVEYOR_GUARD_BIN selects the Rust guard binary for the operator's loop; unset it so test files run the shell path
+# unless a case sets it explicitly.
+unset CONVEYOR_TEST_RERUN CONVEYOR_TEST_CASES CONVEYOR_SHELL_TEST_CASE CONVEYOR_GUARD_BIN
 list=''; [ ! -f "$RERUN" ] || list=$(<"$RERUN")
 # The cases the <kind> lines of the list name of the file, one a line; `-` for a line that names the file with no case.
 of() { # <kind>
