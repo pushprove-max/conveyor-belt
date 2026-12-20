@@ -140,7 +140,7 @@ u_wsl() {
   : > "$d/interop/proc/sys/fs/binfmt_misc/WSLInterop"
   printf 'Linux version 6.8.0-generic (gcc 13)\n' > "$d/interop/proc/version"
   printf 'Linux version 5.15.153.1-microsoft-standard-WSL2 (root@build)\n' > "$d/wsl2/proc/version"
-  printf 'Linux version 4.4.0-19041-Microsoft (Microsoft@Microsoft.com)\n' > "$d/wsl1/proc/version"
+  printf 'Linux version 4.4.0-19041-Microsoft (Microsoft@example.com)\n' > "$d/wsl1/proc/version"
   printf 'Linux version 6.6.0-custom-WSL2' > "$d/nonl/proc/version"
   printf 'Linux version 6.8.0-generic (gcc 13)\n' > "$d/linux/proc/version"
   w() {
