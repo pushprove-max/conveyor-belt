@@ -221,6 +221,38 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
   to the active terminal.
 
+### Mermaid diagrams
+
+You can render Mermaid diagrams as Unicode or ASCII box-drawing art inside `/terminal` with
+[`termaid`](https://github.com/fasouto/termaid), an optional pure-Python CLI. It needs no `@xterm/addon-image` and no
+Chromium.
+
+Install it yourself when you want it (Conveyor does not auto-install or vendor it):
+
+- `brew install termaid`
+- `pip install termaid`
+- `uvx termaid`
+
+Run `termaid` from Claude Code, Codex, Antigravity, OpenCode, or a plain shell:
+
+```sh
+termaid diagram.mmd
+echo "graph LR; A-->B" | termaid
+termaid --ascii diagram.mmd
+termaid --theme <name> diagram.mmd
+```
+
+Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. For inline
+rendering in Claude Code replies, you can also install the optional Claude Code plugin:
+
+```sh
+/plugin install termaid --marketplace fasouto/termaid
+```
+
+See [fasouto/termaid](https://github.com/fasouto/termaid) for upstream install and theme options.
+`conveyor.sh doctor` reports the path to `termaid` when it is on `PATH`, or `not installed (optional)` otherwise. It
+never runs `termaid` or `uvx`.
+
 ## Install the Board
 
 By default, Conveyor and the Board run on one machine. The Board reads the belt, the queue, the costs, the usage and

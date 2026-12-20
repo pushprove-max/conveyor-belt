@@ -362,3 +362,14 @@ wsldoctor() {
   wslacceldoctor
   wslchromiumdoctor
 }
+
+# Optional termaid check for Unicode/ASCII Mermaid rendering in /terminal (single command -v lookup; never runs termaid
+# or uvx, never warns, and always returns 0).
+termaiddoctor() {
+  local bin
+  if bin=$(command -v termaid 2>/dev/null); then
+    echo "ok: termaid ($bin), optional for Unicode/ASCII Mermaid rendering in /terminal"
+  else
+    echo "note: termaid is not installed (optional) for Unicode/ASCII Mermaid rendering in /terminal (https://github.com/fasouto/termaid)"
+  fi
+}

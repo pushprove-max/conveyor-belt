@@ -2103,6 +2103,7 @@ doctor() {
   elif boardcert; then echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit $BOARD_CURL); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board"
   else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || { bad=1; board_bad=1; }
+  { declare -F termaiddoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termaiddoctor
   ! p_wsl || { { declare -F wsldoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && wsldoctor; }
   agentfiles
   if ! type -P jq >/dev/null || ! type -P git >/dev/null; then

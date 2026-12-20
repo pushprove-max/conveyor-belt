@@ -84,6 +84,15 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   `admin-mfa` with no `origin`), `tmux` is missing, not executable, or lacks `-D` or `-N` support, or `conveyor-term`
   is stopped. When the `tmux-256color` terminfo entry is missing,
   `conveyor.sh doctor` prints a warning (`conveyor-term` uses `screen-256color`).
+- `termaid` (optional), a pure-Python CLI that renders Mermaid diagrams as Unicode or ASCII box-drawing art inside
+  `/terminal` with no `@xterm/addon-image` and no Chromium. Conveyor does not auto-install or vendor it. Install it
+  yourself with `brew install termaid`, `pip install termaid`, or `uvx termaid`. It works in Claude Code, Codex,
+  Antigravity, OpenCode, and plain shells. Run `termaid diagram.mmd` or `echo "graph LR; A-->B" | termaid`, with
+  `--ascii` for terminals without box-drawing characters or `--theme` for themes. In Claude Code, you can also install
+  the optional plugin `/plugin install termaid --marketplace fasouto/termaid` for inline rendering in replies. See
+  [fasouto/termaid](https://github.com/fasouto/termaid) for upstream install instructions. `conveyor.sh doctor` checks
+  `PATH` for `termaid` without running `termaid` or `uvx`. It prints the path or `not installed (optional)` without
+  failing or warning.
 
 Conveyor runs on macOS, Linux, and Windows under WSL2.
 
