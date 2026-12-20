@@ -387,3 +387,33 @@ t_relfixpushbatchlive() {
     && git -C "$T/$CASE/origin" merge-base --is-ancestor "$fixc" main 2>/dev/null \
     || fail "pushturn did not push landed no-issue release fix immediately while run.json.fixes was stale open (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Issue 3824. Bug it catches: onbelt in relfixes() did not exclude step "whole" records, so a failed whole-feature
+# review record (whole-3801) with no terminal card step kept busy=true and blocked release-prep auto-restart after all
+# release fix cards landed. Also checks that a whole line on an active card does not mark that card finished.
+t_relfixwhole() {
+  setup "[$(issue 20 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  local run=$T/$CASE/cards/release/run.json fix go
+  git -C "$R" commit -q --allow-empty -m 'fix #20' && git -C "$R" push -q origin main && fix=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg s "$fix" '{card: "c20261119T113000-p-20", issue: 20, step: "landed", time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: $s, reason: "", product: false},
+      {card: "whole-3801", issue: 3801, step: "whole", time: "2026-11-19T12:05:00Z", tokens: {claude: 0, codex: 0},
+      result: "failed", sha: "", reason: "CLI failed", followups: []},
+      {card: "c20261119T121000-p-99", issue: 99, step: "picked", time: "2026-11-19T12:10:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: "", reason: ""},
+      {card: "c20261119T121000-p-99", issue: 99, step: "whole", time: "2026-11-19T12:11:00Z", tokens: {claude: 0, codex: 0},
+      result: "failed", sha: "", reason: "CLI failed", followups: []}' >> "$ST/cards.jsonl" \
+    && mkdir -p "${run%/*}" && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" || fail "the fixture could not be made"
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  # An active card that also has a whole line must still keep the belt busy.
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and all(.fixes[]; .state == "landed")' "$run" > /dev/null \
+    || fail "relfixes ignored active card c20261119T121000-p-99 that also had a whole line (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+  # Remove the active card so only landed fix #20 and failed whole-3801 remain; relfixes must restart release-prep.
+  jq -c 'select(.card != "c20261119T121000-p-99")' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl" || fail "could not rewrite cards.jsonl"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
+    || fail "with fix #20 landed and only failed whole-3801 remaining, relfixes (exit $RC) stayed busy or did not restart release-prep 1.1.0: $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
