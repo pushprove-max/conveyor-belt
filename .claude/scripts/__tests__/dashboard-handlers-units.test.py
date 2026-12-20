@@ -34,12 +34,17 @@ class Units(unittest.TestCase):
         for file in ('pulse.html', 'actions.json'):
             shutil.copy(Path(h.VIEW) / file, out)
         (out / 'cache').mkdir()
-        fm = Path(h.HM, 'conveyor/state/foreman')
+        # Bug it catches (d06270844): remote host.json must not probe records[].main locally; foremen() reads
+        # $OUT/foremen/<repo> when no local checkout matches, ignoring any stale session under h.HM.
+        fm = out / 'foremen' / 'sample'
         fm.mkdir(parents=True, exist_ok=True)
         at = '2026-12-09T12:00:00Z'
         (fm / 'session').write_text(f'fm-side {at}\n')
         (fm / 'waiter.pid').write_text('42 abc123 41 fm-side\n')
         (fm / 'watchers.down').write_text('watch-limit.sh\n')
+        stale_fm = Path(h.HM, 'conveyor/state/foreman')
+        stale_fm.mkdir(parents=True, exist_ok=True)
+        (stale_fm / 'session').write_text(f'fm-stale {at}\n')
         h.write(os.path.join(h.BIN, 'ps'), '''#!/bin/sh
 echo "42 41 bash /conveyor/foreman/waiter.sh"
 echo "43 42 python3 -m pylib.foreman.watch_conveyor"
