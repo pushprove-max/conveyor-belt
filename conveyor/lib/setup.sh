@@ -299,7 +299,7 @@ setup() { # as SETUP_USAGE
   # prints no second line.
   { declare -F autoupdate >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && autoupdate || :
   if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
-  else install "$p" || return 1; fi
+  else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
   heldstart || return 1
   # With the control record there: Serena installed and the rule Serena set on --serena yes (serenasetup(), lib/serena.sh).

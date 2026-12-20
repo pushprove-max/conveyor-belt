@@ -210,6 +210,7 @@ t_termserviceensure() {
     routeask() { return 0; }
     autoupdate() { return 0; }
     install() { return 0; }
+    default_version_set() { return 0; }
     heldstart() { return 0; }
     serenasetup() { return 0; }
     leanset() { return 0; }

@@ -88,6 +88,25 @@ install() { # <commit> [<repository>]
   installed "$c" || { echo "conveyor: $d is there and is not commit $c as it was cloned" >&2; return 1; }
   chmod -R a-w "$d" && echo "conveyor: $c is installed in $d, read-only"
 }
+# Publishes <commit> as the per-user default Conveyor version in DEFAULT_VERSION atomically (temp file + rename),
+# under DEFAULT_VERSION.lock, only after installed() verifies it read-only. Registers DEFAULT_VERSION in USES before
+# renaming so older prune() implementations protect its commit automatically.
+default_version_set() { # <commit>
+  local c=$1 tmp=''
+  [[ $c =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "conveyor: ${c:-(empty)} is not a full commit id: default version not changed" >&2; return 1; }
+  mkdir -p "${DEFAULT_VERSION%/*}" || return 1
+  ( flock -w 600 9 || { echo "conveyor: could not lock $DEFAULT_VERSION.lock to update the default version" >&2; exit 1; }
+    installed "$c" ro \
+      || { echo "conveyor: commit $c is not installed read-only and verified in $VERSIONS/$c: default version not changed" >&2; exit 1; }
+    tmp=$(mktemp "$DEFAULT_VERSION.XXXXXX") || exit 1
+    printf 'versions/%s/\n' "$c" > "$tmp" || { rm -f "$tmp"; exit 1; }
+    mkdir -p "${USES%/*}" \
+      && { grep -qxF -- "$DEFAULT_VERSION" "$USES" 2>/dev/null || printf '%s\n' "$DEFAULT_VERSION" >> "$USES"; } \
+      || { rm -f "$tmp"; exit 1; }
+    mv -fT -- "$tmp" "$DEFAULT_VERSION" || { rm -f -- "$tmp"; exit 1; }
+  ) 9>>"$DEFAULT_VERSION.lock"
+}
 # Valid 40-hex .commit from an engine record (<file>, default ENGINE); fails when missing, unreadable or invalid.
 enginecommit() { # [<engine json>]
   jq -ser 'select(length == 1) | .[0] | objects | .commit | strings | select(test("\\A[0-9a-f]{40}\\z"))' "${1:-$ENGINE}" 2>/dev/null
@@ -307,6 +326,7 @@ taken() {
     if ! why=$("$VERSIONS/$h/conveyor/lib/pack.sh" check "$PACK" 2>&1); then why="its check of the pack failed: ${why//$'\n'/; }"
     elif why=$(hooksmissing "$VERSIONS/$h") && [ -n "$why" ]; then why="it lacks hooks .claude/settings.json runs through shim.sh: ${why//$'\n'/, }"
     else why=''; fi
+    [ -n "$why" ] || default_version_set "$h" || return 1
     t=$(mktemp "$ENGINE.XXXXXX") || return 1
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
@@ -348,6 +368,14 @@ taken() {
 # neither would). A <refused> commit (installed to be checked, never
 # taken) not in the list goes the same way: no card runs on it, and it is never tried again.
 prune() { # [<refused>]
+  local old
+  old=$(jq -r '(.taken // []) as $t | $t[:-2] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
+  mkdir -p "${DEFAULT_VERSION%/*}" || return 1
+  ( flock -w 600 9 || { echo "conveyor: could not lock $DEFAULT_VERSION.lock for prune" >&2; exit 1; }
+    _prune_locked "$@"
+  ) 9>>"$DEFAULT_VERSION.lock"
+}
+_prune_locked() { # [<refused>]: body of prune(), called with DEFAULT_VERSION.lock held
   local old keep held others c f t m s gone=()
   old=$(jq -r '(.taken // []) as $t | $t[:-2] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
   keep=$(inflight <(stdb ask lines cards 2>/dev/null)
