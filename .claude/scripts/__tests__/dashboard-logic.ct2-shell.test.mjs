@@ -396,3 +396,26 @@ test('Terminal deep-link helpers allowlist only open, repo, and session', () => 
   });
   assert.equal(CT.termOpenMessage({ evil: '1' }), null);
 });
+
+// Bug it catches (#3820): Dropped & Harm badge counted only the capped dropped array instead of droppedTotal, or
+// failed to fall back to dropped.length when droppedTotal was missing or invalid on older snapshots.
+test('droppedCount and SUBS.selfheals dropped figure prefer droppedTotal with fallback to dropped entries', () => {
+  const mk = (extra) => ({ dropped: [{ id: 'a', dropped: { why: 'expired', time: '2026-12-16T00:00:00Z' } }, { id: 'b' }], ...extra });
+  assert.equal(CT.droppedCount(mk({ droppedTotal: 5500 })), 5500);
+  assert.equal(CT.droppedCount(mk({ droppedTotal: 0 })), 0);
+  assert.equal(CT.droppedCount(mk({})), 1, 'fallback counts only entries with a dropped object');
+  assert.equal(CT.droppedCount(mk({ droppedTotal: null })), 1);
+  assert.equal(CT.droppedCount(mk({ droppedTotal: -3 })), 1);
+  assert.equal(CT.droppedCount(mk({ droppedTotal: 2.5 })), 1);
+  assert.equal(CT.droppedCount(mk({ droppedTotal: '5' })), 1);
+  assert.equal(CT.droppedCount(null), 0);
+  const declined = {
+    heals: [
+      { repo: 'sample', ...mk({ droppedTotal: 5500 }) },
+      { repo: 'other', ...mk({ droppedTotal: null }) },
+    ],
+  };
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: null }).dropped, '5501');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: 'sample' }).dropped, '5500');
+  assert.equal(CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: 'other' }).dropped, '1');
+});

@@ -305,9 +305,72 @@ class Heals(unittest.TestCase):
                         {"dropped": {"time": "e", "why": "harm", "ended": False, "state": "no record"}},
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True, "state": "landed"}},{"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
+            "droppedTotal": 6,
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
             "ssot": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}})
+
+    def test_dropped_bound(self):
+        """Bug caught (#3820): healssnap() returned all of healsdropped.jsonl unbounded, bloating live snapshots
+        past 25 MB, dropped 30d harm marks (including re-listed expired harm marks, matching harmMark()) or latest
+        fix-run rows when capping, dropped fixed-by-batch {id: filed} entries from selfheals.batched (breaking
+        clusterState()), or misreported droppedTotal."""
+        import time
+
+        def iso(ts):
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+        rid, other = "abcdef012345", "000000000000"
+        with tempfile.TemporaryDirectory() as st:
+            write(os.path.join(st, "selfheals.jsonl"), json.dumps({
+                "id": "batch-fixed-live", "time": iso(NOW - 10 * 86400), "batched": "c-batch-live", "finding": "f",
+            }) + "\n")
+            write(os.path.join(st, "healsfix.json"), json.dumps({"id": rid, "state": "done"}))
+            # 250 regular dropped entries, newest at NOW - 1..250 minutes (outside 30d harm/fix rules).
+            rows = [{"id": f"r{i:03d}", "dropped": {"time": iso(NOW - (i + 1) * 60), "why": "expired"}} for i in range(250)]
+            # Older than the newest 200 regular entries, exercised against every keep/drop boundary:
+            rows += [
+                {"id": "harm-5d", "dropped": {"time": iso(NOW - 5 * 86400), "why": "harm", "filed": 100201}},
+                {"id": "harm-30d", "dropped": {"time": iso(NOW - 30 * 86400), "why": "harm"}},
+                {"id": "harm-30d-old", "dropped": {"time": iso(NOW - 30 * 86400 - 1), "why": "harm"}},
+                {"id": "harm-bad-time", "dropped": {"time": "not-a-date", "why": "harm"}},
+                {"id": "expired-harm-10d", "dropped": {"time": iso(NOW - 45 * 86400), "why": "expired"},
+                 "expired": {"time": iso(NOW - 10 * 86400), "why": "harm", "filed": 100201}},
+                {"id": "harm-old-then-expired-harm", "dropped": {"time": iso(NOW - 45 * 86400), "why": "harm"},
+                 "expired": {"time": iso(NOW - 10 * 86400), "why": "harm"}},
+                {"id": "fix-latest", "dropped": {"time": iso(NOW - 45 * 86400), "why": "fixed"}, "fix": {"run": rid, "result": "fixed"}},
+                {"id": "fix-other", "dropped": {"time": iso(NOW - 45 * 86400), "why": "fixed"}, "fix": {"run": other, "result": "fixed"}},
+                {"id": "both-harm-fix", "dropped": {"time": iso(NOW - 6 * 86400), "why": "harm"}, "fix": {"run": rid, "result": "fixed"}},
+                {"id": "batch-fixed-old", "dropped": {"time": iso(NOW - 45 * 86400), "why": "fixed", "batch": "c-batch-old", "filed": "c-batch-old"}},
+                {"id": "batch-fixed-live", "dropped": {"time": iso(NOW - 45 * 86400), "why": "fixed", "batch": "c-batch-old", "filed": "c-batch-old"}},
+                {"id": "fixed-not-batch", "dropped": {"time": iso(NOW - 45 * 86400), "why": "fixed", "batch": False, "filed": None}},
+                {"id": "fixed-no-filed", "dropped": {"time": iso(NOW - 45 * 86400), "why": "fixed", "batch": "c-batch-old"}},
+                {"id": "batch-fixed-dup", "dropped": {"time": iso(NOW - 50 * 86400), "why": "fixed", "batch": "c-batch-older", "filed": "c-batch-older"}},
+                {"id": "batch-fixed-dup", "dropped": {"time": iso(NOW - 40 * 86400), "why": "fixed", "batch": "c-batch-newer", "filed": "c-batch-newer"}},
+                {},  # malformed line without dropped object: must not count in droppedTotal
+            ]
+            write(os.path.join(st, "healsdropped.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
+            recs = [json.dumps({"card": "c1", "issue": 100201, "step": s}) for s in ("picked", "landed")]
+            with mock.patch.object(heals, "areamap", lambda f: None), mock.patch.object(heals, "healsmap", lambda f: None):
+                got = heals.healssnap(F(st), recs)
+        ids = [x.get("id") for x in got["dropped"]]
+        self.assertEqual(got["droppedTotal"], 265)
+        self.assertEqual(len(got["dropped"]), 205)  # 200 newest regular + harm-5d + harm-30d + expired-harm-10d + fix-latest + both-harm-fix
+        for must_keep in ("r000", "r199", "harm-5d", "harm-30d", "expired-harm-10d", "fix-latest", "both-harm-fix"):
+            self.assertIn(must_keep, ids)
+        for must_drop in ("r200", "r249", "harm-30d-old", "harm-bad-time", "harm-old-then-expired-harm", "fix-other",
+                          "batch-fixed-old", "fixed-not-batch", "fixed-no-filed", None):
+            self.assertNotIn(must_drop, ids)
+        self.assertEqual(got["batched"], {
+            "batch-fixed-old": "c-batch-old",
+            "batch-fixed-live": "c-batch-live",
+            "batch-fixed-dup": "c-batch-newer",
+        })
+        times = [x["dropped"]["time"] for x in got["dropped"]]
+        self.assertEqual(times, sorted(times, reverse=True))
+        harm_5d = next(x for x in got["dropped"] if x.get("id") == "harm-5d")
+        self.assertEqual((harm_5d["dropped"]["ended"], harm_5d["dropped"]["state"]), (True, "landed"))
+        exp_harm = next(x for x in got["dropped"] if x.get("id") == "expired-harm-10d")
+        self.assertEqual((exp_harm["expired"]["ended"], exp_harm["expired"]["state"]), (True, "landed"))
 
     def test_ssot_wave_progress(self):
         """Bug caught (#3690): selfheals.ssot.run dropped multi-wave batch/batches integers or leaked non-integer

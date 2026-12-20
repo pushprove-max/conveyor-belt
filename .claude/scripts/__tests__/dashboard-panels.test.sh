@@ -358,6 +358,18 @@ parts '{"limit": null}' "$BATCH_SNAP"
 q '.panels.tests.data.healsBatched' '{"h111111111111":"c-batch-1","d222222222222":42,"h333333333333":"c-batch-2"}' \
   "tests panel must expose healsBatched from selfheals.batched, docs.batched and fixed-batch dropped entries"
 
+# Bug it catches (#3820): panel_declined dropped selfheals.droppedTotal or leaked malformed values instead of
+# normalizing them to null, breaking exact badge/header counts for bounded live snapshots.
+parts '{"limit": null}' \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": 5500}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": []}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": -1}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": 1.5}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": "5"}}')" \
+  "$(snap '{"selfheals": {"entries": [], "dropped": [], "droppedTotal": true}}')"
+q '[.panels.declined.data.heals[].droppedTotal]' '[5500,null,null,null,null,null]' \
+  "panel_declined must pass through non-negative integer droppedTotal and normalize missing or malformed values to null"
+
 # Bug it catches: panels() omitted the control-defaults.json suiteMachine fallback or failed to drop empty and
 # non-string values from snapshot suiteDefaults, so older or malformed snapshots lost defaults or leaked bad entries.
 SD0=$(jq -ce '.defaults.suiteMachine | objects | select(length > 0)' "$SOURCE/conveyor/lib/control-defaults.json") \

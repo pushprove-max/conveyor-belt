@@ -69,7 +69,7 @@
 #           area, finding, why, effect, heal (its healof mark, else null), from, seen, sightings, expired (the dropped mark it had before a sighting took it
 #           back to the list), file (the file its finding names, as the batch groups it; null for none), check and fix (the marks of the last
 #           `heals check` and `heals fix`, else null); docs entries without the last seven), batched ({id: the batch card
-#           that holds it} of each line a batch card holds), docs (its docs list, {areas, batched, entries} alike), dropped (the
+#           that holds it} of each line a batch card holds, plus fixed-by-batch dropped entries), docs (its docs list, {areas, batched, entries} alike), dropped (the
 #           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check and fix as above),
 #           check and fix (the records of the last `heals check` and `heals fix`, else null) fixable ({ids, estimate} of a start of `heals fix`, else null), stepModels (the default model of each step, else null), settings (the control record's heals, else null), seats (the project's modelSettings reviewer and builder, whose models a step takes, else null) and ssot (the SSOT drift audit payload {run, coverage, open, dismissed, filed}, else null)}.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
@@ -266,13 +266,15 @@ _PANELS_HISTORY_DEFS_JQ='
        # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries fill heal via healof (HEALOFJQ).
        # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
        # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
+       # droppedTotal: the count of dropped entries before capping (null on an older snapshot or a malformed value).
        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null), ssot: (.ssot // null),
            entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof,
              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
            batched: (.batched | objects // {}),
            docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof}]}) // {areas: [], batched: {}, entries: []},
-           dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end;
+           dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}],
+           droppedTotal: (.droppedTotal | if type == "number" and . >= 0 and . == floor then . else null end)}]}} end;
   def panel_cost($R; $cerr; $lim): if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
      else {error: null, data: {
        cards: (if $R == null then null else

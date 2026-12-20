@@ -394,3 +394,35 @@ test('Docs lazy render, rowSig memoization, and Set picks pruning: hidden Docs b
   assert.notEqual(afterDate, beforeDate);
   assert.ok(d2Row().querySelector('.sh-row-meta').textContent.includes(`Check: open · ${afterDate}`), 'Docs rowSig invalidates when Preferences > Date changes');
 });
+
+// Bug it catches (#3820): Dropped & Harm badge, header, and footer showed only the bounded snapshot length instead of
+// droppedTotal, omitted the not-loaded notice, or wrongly claimed the loaded set was the newest N entries.
+test('Dropped & Harm: badge, header, and footer show droppedTotal and not-loaded notice when capped', async () => {
+  const showDropped = (droppedTotal) => {
+    const w = v2({ query: '?tab=selfheals&view=dropped' }), d = full();
+    d.panels.declined.data.heals = [{
+      repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      entries: [], docs: { areas: [], entries: [] },
+      dropped: [DROPPED('d1', 'expired'), DROPPED('d2', 'fixed')],
+      ...(droppedTotal !== undefined ? { droppedTotal } : {}),
+    }];
+    deliver(w, d);
+    return w;
+  };
+  const capped = showDropped(250);
+  assert.equal($(capped, '#subribbon [data-sub="dropped"] .sub-count').textContent, '250');
+  assert.equal($(capped, '.sh-dropped-section .sh-section-count').textContent, '250 (2 loaded)');
+  assert.equal($(capped, '.sh-dropped-more').hidden, false);
+  assert.equal($(capped, '.sh-dropped-count').textContent, '248 not loaded');
+  assert.equal($(capped, '.sh-dropped-more-btn').hidden, true);
+
+  const exact = showDropped(2);
+  assert.equal($(exact, '#subribbon [data-sub="dropped"] .sub-count').textContent, '2');
+  assert.equal($(exact, '.sh-dropped-section .sh-section-count').textContent, '2');
+  assert.equal($(exact, '.sh-dropped-more').hidden, true);
+
+  const legacy = showDropped(undefined);
+  assert.equal($(legacy, '#subribbon [data-sub="dropped"] .sub-count').textContent, '2');
+  assert.equal($(legacy, '.sh-dropped-section .sh-section-count').textContent, '2');
+  assert.equal($(legacy, '.sh-dropped-more').hidden, true);
+});
