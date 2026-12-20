@@ -161,7 +161,7 @@
   function settleChunk(state, entry) {
     if (!entry || entry.settled || state.disposed) return;
     entry.settled = true;
-    if (state.inFlightEntry === entry) state.inFlightEntry = null;
+    state.inFlightEntries.delete(entry);
     state.pendingBytes = Math.max(0, state.pendingBytes - entry.chunk.byteLength);
     if (state.backpressured && state.pendingBytes <= LOW_WATER_BYTES) {
       emitBackpressure(state, false);
@@ -185,11 +185,12 @@
       return true;
     }
     let syncDone = false;
-    state.inFlightEntry = entry;
+    let inThisCall = true;
+    state.inFlightEntries.add(entry);
     state.inWrite = true;
     try {
       state.term.write(entry.chunk, () => {
-        if (state.inWrite) {
+        if (inThisCall) {
           syncDone = true;
           return;
         }
@@ -197,9 +198,10 @@
         if (!state.flushing) flushQueue(state);
       });
     } catch (err) {
-      if (state.inFlightEntry === entry) state.inFlightEntry = null;
+      state.inFlightEntries.delete(entry);
       throw err;
     } finally {
+      inThisCall = false;
       state.inWrite = false;
     }
     if (syncDone) settleChunk(state, entry);
@@ -210,7 +212,7 @@
     if (state.flushing || state.disposed || !state.term) return;
     state.flushing = true;
     try {
-      while (!state.manualPaused && !state.inFlightEntry && state.queue.length > 0 && !state.disposed) {
+      while (!state.manualPaused && state.queue.length > 0 && !state.disposed) {
         if (!dispatchOneChunk(state)) break;
       }
     } finally {
@@ -238,8 +240,10 @@
   function syncPause(state) {
     if (state.disposed || !state.term) return;
     if (isRenderPaused(state)) {
-      if (state.hiddenPaused && state.inFlightEntry) {
-        settleChunk(state, state.inFlightEntry);
+      if (state.hiddenPaused && state.inFlightEntries.size > 0) {
+        for (const entry of Array.from(state.inFlightEntries)) {
+          settleChunk(state, entry);
+        }
       }
       if (!state.manualPaused) flushQueue(state);
       return;
@@ -840,7 +844,7 @@
     state.mounted = false;
     state.queue.length = 0;
     state.pendingBytes = 0;
-    state.inFlightEntry = null;
+    state.inFlightEntries.clear();
     state.inputListeners.clear();
     state.replyListeners.clear();
     state.titleListeners.clear();
@@ -866,7 +870,7 @@
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
       term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
-      backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
+      backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       linkDragStart: null, linkDragged: false,

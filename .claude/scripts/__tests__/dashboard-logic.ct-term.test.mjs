@@ -601,11 +601,13 @@ test('mount, resize, and fit clamp dimensions and ignore non-finite resize value
   }
 });
 
-// Bug it catches: oversized single write() calls exceed 16 KiB, lose byte order, fire onDone early, or alias caller buffers.
+// Bug it catches: oversized single write() calls exceed 16 KiB, lose byte order, fire onDone early or twice,
+// double-decrement credit on duplicate acks, or alias caller buffers.
 test('write chunks payloads at 16 KiB, copies input bytes, fires onDone once, and ignores duplicate chunk acks', async () => {
   const env = makeEnv();
   try {
-    const adapter = env.makeAdapter();
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
     await adapter.mount(env.host);
     const term = env.terms[0];
     const src = new Uint8Array(40 * 1024);
@@ -615,24 +617,29 @@ test('write chunks payloads at 16 KiB, copies input bytes, fires onDone once, an
 
     adapter.write(src, () => { doneCount += 1; });
     src.fill(0xaa); // Mutate caller buffer immediately after enqueueing.
-    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384]);
+    const srcWrites = term.writes.slice();
+    assert.deepEqual(srcWrites.map((c) => c.byteLength), [16384, 16384, 8192]);
     assert.equal(doneCount, 0);
 
     const cb0 = term.writeCallbacks.shift();
+    const cb1 = term.writeCallbacks.shift();
+    const cb2 = term.writeCallbacks.shift();
     cb0();
-    cb0(); // Duplicate ack must not double-decrement credit or advance twice.
-    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384, 16384]);
+    cb0(); // Duplicate ack must not double-decrement credit.
+    assert.equal(doneCount, 0);
+    // 24 KiB remains after cb0; 240 KiB reaches 264 KiB (>= 256 KiB) only without a duplicate decrement (8 + 240 = 248 KiB).
+    assert.equal(adapter.write(new Uint8Array(240 * 1024)), false);
+    assert.deepEqual(bp, [true]);
+
+    cb1();
     assert.equal(doneCount, 0);
 
-    term.writeCallbacks.shift()();
-    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384, 16384, 8192]);
-    assert.equal(doneCount, 0);
-
-    term.writeCallbacks.shift()();
+    cb2();
+    cb2(); // Duplicate ack on the last chunk must not fire onDone twice.
     assert.equal(doneCount, 1);
     const got = new Uint8Array(expected.length);
     let off = 0;
-    for (const c of term.writes) { got.set(c, off); off += c.byteLength; }
+    for (const c of srcWrites) { got.set(c, off); off += c.byteLength; }
     assert.deepEqual(got, expected);
     adapter.dispose();
   } finally {
@@ -741,8 +748,9 @@ test('hidden visibility settles in-flight writes without stalling or tripping fa
     assert.equal(term.writes.length, 21);
 
     adapter.resume();
-    assert.equal(term.writes.length, 22);
+    assert.equal(term.writes.length, 23);
     assert.equal(term.writes[21].byteLength, 16384);
+    assert.equal(term.writes[22].byteLength, 16384);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -2096,5 +2104,60 @@ test('real vendored ProgressAddon parses OSC 9;4, clamps values, drops invalid s
     assert.deepEqual(afterUnsub, [{ state: 1, value: 10 }]);
   } finally {
     window.close();
+  }
+});
+
+// Bug it catches (#3847 slice 1): hidden-tab transition only settled one in-flight chunk, or an earlier chunk's
+// callback firing during a later chunk's synchronous term.write() saw state.inWrite === true and never settled.
+test('unblocked writes settle multiple in-flight chunks on hide and ignore another chunk inWrite flag', async () => {
+  const env = makeEnv();
+  try {
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+
+    // Dispatch 3 chunks in flight before hiding; all 3 settle when visibility switches to hidden.
+    const done = [];
+    adapter.write(new Uint8Array(16 * 1024), () => done.push(0));
+    adapter.write(new Uint8Array(16 * 1024), () => done.push(1));
+    adapter.write(new Uint8Array(16 * 1024), () => done.push(2));
+    assert.equal(term.writes.length, 3);
+    assert.equal(term.writeCallbacks.length, 3);
+    const stale = term.writeCallbacks.splice(0);
+    env.setVisibility('hidden');
+    assert.deepEqual(done, [0, 1, 2]);
+    for (const cb of stale) cb();
+    assert.deepEqual(done, [0, 1, 2]);
+
+    // Back to visible: fire chunk 0 callback synchronously inside chunk 1's term.write() (while state.inWrite is true).
+    env.setVisibility('visible');
+    const origWrite = term.write.bind(term);
+    let sawFirst = false;
+    let injected = false;
+    let reentrantSettled = 0;
+    term.write = (chunk, cb) => {
+      if (!sawFirst) {
+        sawFirst = true;
+        return origWrite(chunk, cb);
+      }
+      if (!injected) {
+        injected = true;
+        term.writeCallbacks.shift()();
+      }
+      return origWrite(chunk, cb);
+    };
+    assert.equal(adapter.write(new Uint8Array(256 * 1024), () => { reentrantSettled += 1; }), false);
+    assert.deepEqual(bp, [true]);
+    // 1 chunk (16 KiB) was already settled re-entrantly during chunk 1's write; 11 more drop remaining to 64 KiB.
+    for (let i = 0; i < 10; i += 1) term.writeCallbacks.shift()();
+    assert.deepEqual(bp, [true]);
+    term.writeCallbacks.shift()();
+    assert.deepEqual(bp, [true, false]);
+    while (term.writeCallbacks.length > 0) term.writeCallbacks.shift()();
+    assert.equal(reentrantSettled, 1);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
   }
 });
