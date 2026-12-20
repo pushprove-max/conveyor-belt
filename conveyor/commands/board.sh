@@ -56,9 +56,7 @@ board_open_now() { # <has_pw: 0|1> [password file]
         return 1 ;;
     esac
   fi
-  if ! board_launch "$url"; then
-    echo "conveyor: could not open the browser automatically; open $url"
-  fi
+  board_launch "$url" || :
   return 0
 }
 

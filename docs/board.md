@@ -251,14 +251,19 @@ command line.
 
 When a Claude Code session starts in a project with a Conveyor pack, the Board opens in your browser. It opens once
 for each Claude Code session start. A `/clear`, a resume or a compact in that session opens no new tab. A Foreman
-claim in that session opens no new tab either. To stop this, set **Open at start** to Off in Preferences (below), or
-set the plugin option `boardAutoOpen` to false in `/plugin`.
+claim in that session opens no new tab either. On WSL2, the opener tries `wslview`, `cmd.exe` and `xdg-open` in that
+order, skipping `cmd.exe` when interop is disabled. When the Board is already running and every opener fails or none can
+run, or when the Board is down and no usable opener is on `PATH`, the session start prints
+`conveyor: could not open the browser automatically; open <url>`. When the Board is down and a usable opener is on `PATH`
+but every opener fails after the Board answers, that line goes to the start log named in the session output. To stop the
+Board from opening automatically, set **Open at start** to Off in Preferences (below), or set the plugin option
+`boardAutoOpen` to false in `/plugin`.
 
 To open the Board in your browser from a terminal, run `conveyor.sh board --open` in your project's checkout. It
 checks the Board's port (from 1 to 65535), starts the Board when nothing listens on that port, waits until the Board
 answers with its login page under its own certificate, and opens `https://localhost:<port>/`. It ignores **Open at
 start**, `boardAutoOpen`, and the once-per-session limit. It never opens a listener that fails the certificate check.
-If the browser opener fails or is missing, it prints the URL to open.
+It uses the same opener order. If every opener fails or none can run, it prints the URL to open.
 
 The address that opens in the browser is always `https://localhost:<port>/`. When the host file says
 `{"board": {"lan": true}}` and **No login on this device** is off, `conveyor.sh board` names

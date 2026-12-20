@@ -44,6 +44,26 @@ bo_cert() { # <auth path>
   : > "$(dirname "$1")/dashboard-tls/cert.pem"
 }
 
+bo_mk_op() { # <bin dir> <log> <name> <rc>
+  local b=$1 log=$2 n=$3 r=$4
+  cat > "$b/$n" <<EOF
+#!/usr/bin/env bash
+printf '%s:' $(printf '%q' "$n") >> $(printf '%q' "$log")
+printf '<%s>' "\$@" >> $(printf '%q' "$log")
+printf '\n' >> $(printf '%q' "$log")
+exit $r
+EOF
+  chmod +x "$b/$n"
+}
+
+bo_wsl_roots() { # <base dir>
+  mkdir -p "$1/wsl/proc" "$1/dis/proc/sys/fs/binfmt_misc" "$1/lin/proc"
+  printf 'Linux version 5.15.153.1-microsoft-standard-WSL2 (root@build)\n' > "$1/wsl/proc/version"
+  printf 'disabled\n' > "$1/dis/proc/sys/fs/binfmt_misc/WSLInterop"
+  printf 'Linux version 5.15.153.1-microsoft-standard-WSL2 (root@build)\n' > "$1/dis/proc/version"
+  printf 'Linux version 6.8.0-generic (gcc 13)\n' > "$1/lin/proc/version"
+}
+
 bo_open_pref_off() { # <dir>
   local d=$1
   mkdir -p "$d"
@@ -245,4 +265,107 @@ t_boardopenfallback() {
     bash "$X" board --open 2>&1); rc=$?
   [ "$rc" = 0 ] && [ "$out" = 'conveyor: could not open the browser automatically; open https://localhost:8791/' ] \
     || fail "missing opener did not print fallback URL: rc=$rc out=$out"
+}
+
+# Bug caught: board_launch ignored p_wsl(), tried WSL openers on non-WSL Linux (or via WSL_INTEROP alone), skipped
+# validation before invoking WSL openers, passed wrong cmd.exe args, failed to handle disabled WSLInterop or cmd.exe
+# exit 126, stopped before xdg-open under set -e, or failed to print the URL when all openers fail or are missing.
+t_boardopenwsl() {
+  local b=$T/$CASE/bin log=$T/$CASE/open.log wsl=$T/$CASE/wsl dis=$T/$CASE/dis lin=$T/$CASE/lin noopen out rc u name
+  mkdir -p "$b" && bo_wsl_roots "$T/$CASE" || fail "fixture failed"
+  noopen=$(without wslview cmd.exe xdg-open open) || fail "without wslview cmd.exe xdg-open open failed"
+  run_wsl() { # <hostroot> <url> [WSL_INTEROP]
+    env -u WSL_INTEROP PATH="$b:$noopen" ${3:+"WSL_INTEROP=$3"} \
+      bash -euo pipefail -c '. "$1" && P_OS=Linux P_HOSTROOT="$2" && board_launch "$3"' _ "$BO_LIB" "$1" "$2" 2>&1
+  }
+  # 1. Invalid URLs are refused on WSL2 before any opener runs and never print the fallback open-URL line.
+  for name in wslview cmd.exe xdg-open; do bo_mk_op "$b" "$log" "$name" 0; done
+  for u in 'http://localhost:8791/' 'https://localhost:0/' 'https://localhost:08791/' 'https://localhost:65536/' \
+    'https://localhost:8791/?x=1' $'https://localhost:8791/\n'; do
+    out=$(run_wsl "$wsl" "$u"); rc=$?
+    [ "$rc" = 2 ] && [[ $out != *'could not open the browser automatically'* ]] \
+      || fail "WSL2 invalid URL '$u' was not refused cleanly: rc=$rc out=$out"
+  done
+  [ ! -s "$log" ] || fail "WSL2 invoked opener on invalid URL: $(cat "$log")"
+  # 2. Non-WSL Linux with WSL_INTEROP set ignores wslview/cmd.exe and calls xdg-open only.
+  out=$(run_wsl "$lin" 'https://localhost:8791/' '/run/WSL/123_interop'); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && [ "$(cat "$log")" = 'xdg-open:<https://localhost:8791/>' ] \
+    || fail "non-WSL Linux with WSL_INTEROP used wrong opener: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 3. wslview success short-circuits cmd.exe and xdg-open.
+  : > "$log"
+  out=$(run_wsl "$wsl" 'https://localhost:8791/'); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && [ "$(cat "$log")" = 'wslview:<https://localhost:8791/>' ] \
+    || fail "wslview success did not short-circuit: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 4. wslview failure falls back to cmd.exe with exact `/d /c start "" <url>` args and short-circuits xdg-open.
+  : > "$log"; bo_mk_op "$b" "$log" wslview 1
+  out=$(run_wsl "$wsl" 'https://localhost:8791/'); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] \
+    && [ "$(cat "$log")" = $'wslview:<https://localhost:8791/>\ncmd.exe:</d></c><start><><https://localhost:8791/>' ] \
+    || fail "cmd.exe fallback failed or passed wrong args: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 5. Missing wslview + cmd.exe exit 126 (disabled interop / exec format error) falls back to xdg-open.
+  : > "$log"; rm -f "$b/wslview"; bo_mk_op "$b" "$log" cmd.exe 126
+  out=$(run_wsl "$wsl" 'https://localhost:8791/'); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] \
+    && [ "$(cat "$log")" = $'cmd.exe:</d></c><start><><https://localhost:8791/>\nxdg-open:<https://localhost:8791/>' ] \
+    || fail "cmd.exe exit 126 did not fall back to xdg-open: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 6. WSLInterop explicitly set to disabled skips cmd.exe even when present and succeeding, falling back to xdg-open.
+  : > "$log"; bo_mk_op "$b" "$log" cmd.exe 0
+  out=$(run_wsl "$dis" 'https://localhost:8791/'); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && [ "$(cat "$log")" = 'xdg-open:<https://localhost:8791/>' ] \
+    || fail "disabled WSLInterop did not skip cmd.exe: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 7. All three failing attempts them in order, prints the URL, and returns the last exit code (3).
+  : > "$log"; bo_mk_op "$b" "$log" wslview 1; bo_mk_op "$b" "$log" cmd.exe 2; bo_mk_op "$b" "$log" xdg-open 3
+  out=$(run_wsl "$wsl" 'https://localhost:8791/'); rc=$?
+  [ "$rc" = 3 ] && [ "$out" = 'conveyor: could not open the browser automatically; open https://localhost:8791/' ] \
+    && [ "$(cat "$log")" = $'wslview:<https://localhost:8791/>\ncmd.exe:</d></c><start><><https://localhost:8791/>\nxdg-open:<https://localhost:8791/>' ] \
+    || fail "all-failing WSL2 chain did not print URL / return 3: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 8. All three missing prints the URL and returns 127.
+  : > "$log"; rm -f "$b/wslview" "$b/cmd.exe" "$b/xdg-open"
+  out=$(run_wsl "$dis" 'https://localhost:8791/'); rc=$?
+  [ "$rc" = 127 ] && [ "$out" = 'conveyor: could not open the browser automatically; open https://localhost:8791/' ] \
+    || fail "missing WSL2 openers did not print URL / return 127: rc=$rc out=$out"
+}
+
+# Bug caught: board_open (SessionStart / foreman claim path) dropped board_launch's fallback URL line behind the
+# closed fd 3 pipe when the Board was up on WSL2 with disabled interop or failing openers, or failed to report the
+# fallback URL immediately on the down path when no opener is usable.
+t_boardopenhookwsl() {
+  local b=$T/$CASE/bin clog=$T/$CASE/curl.log log=$T/$CASE/open.log wsl=$T/$CASE/wsl dis=$T/$CASE/dis cc=$T/$CASE/cc auth noopen out rc
+  doctor_sample
+  auth=$CONVEYOR_DASHBOARD_AUTH
+  bo_bin "$b" "$clog" "$log" 0
+  rm -f "$b/xdg-open" "$b/open"
+  bo_cert "$auth"
+  mkdir -p "$cc/sessions" && bo_wsl_roots "$T/$CASE" || fail "fixture failed"
+  noopen=$(without wslview cmd.exe xdg-open open) || fail "without wslview cmd.exe xdg-open open failed"
+  run_hook() { # <hostroot> <curl mode>
+    (cd "$S" && env -u WSL_INTEROP PATH="$b:$noopen" CONVEYOR_DASHBOARD_PORT=8791 CONVEYOR_DASHBOARD_AUTH="$auth" \
+      CLAUDE_CONFIG_DIR="$cc" CLAUDE_PLUGIN_OPTION_boardAutoOpen=true BO_CURL_MODE="$2" \
+      CONVEYOR_BOARD_START_CMD="exit 1" \
+      bash -euo pipefail -c '. "$1" && P_OS=Linux P_HOSTROOT="$2" && board_open "$3"' _ "$BO_LIB" "$1" "$S" 2>&1)
+  }
+  # 1. Board up, WSLInterop disabled, no wslview/xdg-open (only cmd.exe on PATH): prints URL and skips cmd.exe.
+  bo_mk_op "$b" "$log" cmd.exe 0
+  out=$(run_hook "$dis" board); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = 'conveyor: could not open the browser automatically; open https://localhost:8791/' ] \
+    && [ ! -s "$log" ] \
+    || fail "board_open dropped URL on disabled WSLInterop: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 2. Board up, all three openers present and failing: tries all three in order and prints URL.
+  : > "$log"; bo_mk_op "$b" "$log" wslview 1; bo_mk_op "$b" "$log" cmd.exe 126; bo_mk_op "$b" "$log" xdg-open 3
+  out=$(run_hook "$wsl" board); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = 'conveyor: could not open the browser automatically; open https://localhost:8791/' ] \
+    && [ "$(cat "$log")" = $'wslview:<https://localhost:8791/>\ncmd.exe:</d></c><start><><https://localhost:8791/>\nxdg-open:<https://localhost:8791/>' ] \
+    || fail "board_open dropped URL when all WSL2 openers failed: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 3. Board up, wslview succeeds: prints nothing and short-circuits cmd.exe/xdg-open.
+  : > "$log"; bo_mk_op "$b" "$log" wslview 0
+  out=$(run_hook "$wsl" board); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && [ "$(cat "$log")" = 'wslview:<https://localhost:8791/>' ] \
+    || fail "board_open printed fallback line when wslview succeeded: rc=$rc out=$out log=$(cat "$log" 2>/dev/null)"
+  # 4. Board down, WSLInterop disabled, no wslview/xdg-open: prints fallback URL immediately without claiming it opens.
+  : > "$log"; rm -f "$b/wslview" "$b/xdg-open"; bo_mk_op "$b" "$log" cmd.exe 0
+  out=$(run_hook "$dis" down); rc=$?
+  [ "$rc" = 0 ] \
+    && [[ $out == *'conveyor: could not open the browser automatically; open https://localhost:8791/'* ]] \
+    && [[ $out != *'it opens when it answers'* ]] \
+    || fail "board_open down path did not print URL with no usable opener: rc=$rc out=$out"
 }
