@@ -6,11 +6,21 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
 
+const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
+const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
+const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
+const UNICODE11_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-unicode11.js', import.meta.url), 'utf8');
+const WEBGL_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-webgl.js', import.meta.url), 'utf8');
+const SEARCH_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-search.js', import.meta.url), 'utf8');
+const IMAGE_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-image.js', import.meta.url), 'utf8');
+const LIGATURES_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-ligatures.js', import.meta.url), 'utf8');
+const PROGRESS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-progress.js', import.meta.url), 'utf8');
+const PROGRAM_STATUS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-program-status.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
@@ -50,12 +60,18 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   window.clearTimeout = (id) => { timers.delete(id); };
 
   vm.runInNewContext(TERMINAL_UI_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERM_OSC52_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
+  vm.runInNewContext(STATUS_SRC, { window });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
   const terms = [];
   const fits = [];
   const webLinks = [];
+  const unicode11s = [];
+  const searches = [];
+  const programStatuses = [];
 
   class FakeTerminal {
     constructor(opts) {
@@ -69,6 +85,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.syncWrite = false;
       this.writeReply = null;
       this.dataListeners = new Set();
+      this.userInputListeners = new Set();
       this.titleListeners = new Set();
       this.csiHandlers = [];
       this.dataSubDisposed = false;
@@ -78,10 +95,22 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.selectionActive = false;
       this.selectedText = '';
       this.selections = [];
+      this.clearSelectionCalls = 0;
       this.customKeyHandler = null;
+      this.unicode = {
+        activeVersion: '6',
+        registered: null,
+        register(provider) { this.registered = provider; },
+      };
       this.buffer = { active: { viewportY: 0 } };
       this.listenerCounts = new Map();
       this._core = {
+        coreService: {
+          onUserInput: (cb) => {
+            this.userInputListeners.add(cb);
+            return { dispose: () => { this.userInputListeners.delete(cb); } };
+          },
+        },
         _renderService: {
           dimensions: { css: { cell: { width: 8, height: 16 } } },
           handleCharSizeChangedCalls: 0,
@@ -108,6 +137,10 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
         return { dispose: () => { this.titleSubDisposed = true; this.titleListeners.delete(cb); } };
       };
       this.emitData = (d) => { for (const cb of this.dataListeners) cb(d); };
+      this.emitUserInput = (d) => {
+        for (const cb of this.userInputListeners) cb(d);
+        this.emitData(d);
+      };
       this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
       this.triggerCsi = (prefix, final, params) => {
         for (const h of this.csiHandlers) {
@@ -144,6 +177,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     }
     hasSelection() { return this.selectionActive; }
     getSelection() { return this.selectedText; }
+    clearSelection() { this.clearSelectionCalls += 1; this.selectedText = ''; this.selections = []; }
     select(col, row, length) { this.selections.push({ col, row, length }); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
@@ -181,12 +215,66 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     dispose() { this.disposed = true; }
   }
 
+  class FakeUnicode11Addon {
+    constructor() { this.activated = false; this.disposed = false; unicode11s.push(this); }
+    activate(t) {
+      this.activated = Boolean(t);
+      t.unicode.register({ version: '11' });
+    }
+    dispose() { this.disposed = true; }
+  }
+
+  class FakeSearchAddon {
+    constructor() {
+      this.activated = false;
+      this.disposed = false;
+      this.calls = [];
+      this.cleared = 0;
+      this.returnVal = true;
+      this.throwErr = null;
+      searches.push(this);
+    }
+    activate(t) { this.activated = Boolean(t); }
+    findNext(term, opts) {
+      this.calls.push({ method: 'findNext', term, opts: opts ? { ...opts } : undefined });
+      if (this.throwErr) throw this.throwErr;
+      return this.returnVal;
+    }
+    findPrevious(term, opts) {
+      this.calls.push({ method: 'findPrevious', term, opts: opts ? { ...opts } : undefined });
+      if (this.throwErr) throw this.throwErr;
+      return this.returnVal;
+    }
+    clearDecorations() { this.cleared += 1; }
+    dispose() { this.disposed = true; }
+  }
+
+  class FakeProgramStatusAddon {
+    constructor() {
+      this.activated = false;
+      this.disposed = false;
+      this.subDisposed = false;
+      this.listeners = new Set();
+      programStatuses.push(this);
+    }
+    onChange(cb) {
+      this.listeners.add(cb);
+      return { dispose: () => { this.subDisposed = true; this.listeners.delete(cb); } };
+    }
+    emit(records) { for (const cb of this.listeners) cb(records); }
+    activate(t) { this.activated = Boolean(t); }
+    dispose() { this.disposed = true; this.listeners.clear(); }
+  }
+
   const makeAdapter = (extra = {}) => window.CT_TERM.createTermAdapter({
     win: window,
     doc,
     Terminal: FakeTerminal,
     FitAddon: FakeFitAddon,
     WebLinksAddon: FakeWebLinksAddon,
+    Unicode11Addon: FakeUnicode11Addon,
+    SearchAddon: FakeSearchAddon,
+    ProgramStatusAddon: FakeProgramStatusAddon,
     encode: (s) => new TextEncoder().encode(s),
     ...extra,
   });
@@ -204,12 +292,41 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   };
 
   return {
-    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks,
+    dom, window, doc, host, CT: window.CT_TERM, terms, fits, webLinks, unicode11s, searches, programStatuses,
     focusCalls, openCalls, clipboardWrites, timers, fireTimers, makeAdapter, setVisibility,
     getClipboardReads: () => clipboardReads,
     setClipboard: (next) => { clipboardImpl = next; },
     cleanup: () => window.close(),
   };
+}
+
+function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
+  const hostAttr = hostClass ? ` class="${hostClass}"` : '';
+  const dom = new JSDOM(`<!doctype html><html><body><div id="host"${hostAttr}></div></body></html>`, {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const rafs = new Map();
+  let nextRaf = 1;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = (cb) => { const id = nextRaf++; rafs.set(id, cb); return id; };
+  window.cancelAnimationFrame = (id) => { rafs.delete(id); };
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(UNICODE11_JS);
+    for (const s of scripts) window.eval(s);
+    window.eval(TERM_OSC52_SRC);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
+    window.eval(SRC);
+  } catch (err) {
+    window.close();
+    throw err;
+  }
+  return { dom, window, doc: window.document, host: window.document.getElementById('host'), rafs, cleanup: () => window.close() };
 }
 
 // Bug it catches (#3754): mount dropped 10k scrollback cap, cursorBlink: true default (or override),
@@ -484,11 +601,13 @@ test('mount, resize, and fit clamp dimensions and ignore non-finite resize value
   }
 });
 
-// Bug it catches: oversized single write() calls exceed 16 KiB, lose byte order, fire onDone early, or alias caller buffers.
+// Bug it catches: oversized single write() calls exceed 16 KiB, lose byte order, fire onDone early or twice,
+// double-decrement credit on duplicate acks, or alias caller buffers.
 test('write chunks payloads at 16 KiB, copies input bytes, fires onDone once, and ignores duplicate chunk acks', async () => {
   const env = makeEnv();
   try {
-    const adapter = env.makeAdapter();
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
     await adapter.mount(env.host);
     const term = env.terms[0];
     const src = new Uint8Array(40 * 1024);
@@ -498,24 +617,29 @@ test('write chunks payloads at 16 KiB, copies input bytes, fires onDone once, an
 
     adapter.write(src, () => { doneCount += 1; });
     src.fill(0xaa); // Mutate caller buffer immediately after enqueueing.
-    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384]);
+    const srcWrites = term.writes.slice();
+    assert.deepEqual(srcWrites.map((c) => c.byteLength), [16384, 16384, 8192]);
     assert.equal(doneCount, 0);
 
     const cb0 = term.writeCallbacks.shift();
+    const cb1 = term.writeCallbacks.shift();
+    const cb2 = term.writeCallbacks.shift();
     cb0();
-    cb0(); // Duplicate ack must not double-decrement credit or advance twice.
-    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384, 16384]);
+    cb0(); // Duplicate ack must not double-decrement credit.
+    assert.equal(doneCount, 0);
+    // 24 KiB remains after cb0; 240 KiB reaches 264 KiB (>= 256 KiB) only without a duplicate decrement (8 + 240 = 248 KiB).
+    assert.equal(adapter.write(new Uint8Array(240 * 1024)), false);
+    assert.deepEqual(bp, [true]);
+
+    cb1();
     assert.equal(doneCount, 0);
 
-    term.writeCallbacks.shift()();
-    assert.deepEqual(term.writes.map((c) => c.byteLength), [16384, 16384, 8192]);
-    assert.equal(doneCount, 0);
-
-    term.writeCallbacks.shift()();
+    cb2();
+    cb2(); // Duplicate ack on the last chunk must not fire onDone twice.
     assert.equal(doneCount, 1);
     const got = new Uint8Array(expected.length);
     let off = 0;
-    for (const c of term.writes) { got.set(c, off); off += c.byteLength; }
+    for (const c of srcWrites) { got.set(c, off); off += c.byteLength; }
     assert.deepEqual(got, expected);
     adapter.dispose();
   } finally {
@@ -554,7 +678,7 @@ test('write enforces 256 KiB high / 64 KiB low credit backpressure hysteresis', 
   }
 });
 
-// Bug it catches: synchronous write() callbacks cause recursive overflow or leave inWrite stuck true during onDone.
+// Bug it catches: synchronous write() callbacks cause recursive overflow or drop user input triggered in onDone.
 test('write drains synchronous callbacks cleanly and normalizes empty, string, and ArrayBuffer inputs', async () => {
   const env = makeEnv();
   try {
@@ -573,9 +697,9 @@ test('write drains synchronous callbacks cleanly and normalizes empty, string, a
 
     assert.equal(adapter.write('hi'), true);
     assert.equal(adapter.write(new Uint8Array([65, 66]).buffer), true);
-    assert.equal(adapter.write(new Uint8Array(40 * 1024), () => { bigDone += 1; term.emitData('x'); }), true);
+    assert.equal(adapter.write(new Uint8Array(40 * 1024), () => { bigDone += 1; term.emitUserInput('x'); }), true);
     assert.equal(bigDone, 1);
-    assert.deepEqual(inputs, ['x'], 'inWrite must be cleared before onDone runs');
+    assert.deepEqual(inputs, ['x'], 'onDone user input must still route to onUserInput after sync write');
     assert.deepEqual(term.writes.map((c) => c.byteLength), [2, 2, 16384, 16384, 8192]);
     adapter.dispose();
   } finally {
@@ -624,8 +748,9 @@ test('hidden visibility settles in-flight writes without stalling or tripping fa
     assert.equal(term.writes.length, 21);
 
     adapter.resume();
-    assert.equal(term.writes.length, 22);
+    assert.equal(term.writes.length, 23);
     assert.equal(term.writes[21].byteLength, 16384);
+    assert.equal(term.writes[22].byteLength, 16384);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -660,10 +785,10 @@ test('routes terminal replies to onTermReply and keeps keyboard and paste input 
     assert.deepEqual(inputs, []);
 
     // 3. Genuine keyboard input, bracketed paste, and unbracketed paste stay on onUserInput.
-    term.emitData('a');
-    term.emitData('\r');
-    term.emitData(`${ESC}[A`);
-    term.emitData(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
+    term.emitUserInput('a');
+    term.emitUserInput('\r');
+    term.emitUserInput(`${ESC}[A`);
+    term.emitUserInput(`${ESC}[200~${ESC}[1;1R${ESC}[201~`);
     term.paste(`${ESC}[1;1R`);
     assert.equal(adapter.paste(`${ESC}[1;1R`), true);
     assert.deepEqual(inputs, ['a', '\r', `${ESC}[A`, `${ESC}[200~${ESC}[1;1R${ESC}[201~`, `${ESC}[1;1R`, `${ESC}[1;1R`]);
@@ -880,26 +1005,14 @@ test('setTheme, setFontSize, remeasureFont, and fitAdapter col clamping work cle
   }
 });
 
-// Bug it catches (#3754, E1, E3; #3753): vendored xterm.js UMD scripts fail to mount through CT_TERM,
+// Bug it catches (#3754, #3753): vendored xterm.js UMD scripts fail to mount through CT_TERM,
 // drop onTitleChange on Uint8Array writes, misroute async DECRQM/OSC 11 replies to onUserInput instead of
 // onTermReply, break bracketed paste encoding and input routing, default cursorBlink off, or rewrite
 // explicit truecolor cell RGB values on setTheme() like the removed remapCell() helper.
 test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate async replies from input, and bracket pastes', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
-    runScripts: 'outside-only',
-  });
-  const { window } = dom;
-  const rafs = new Map();
-  let nextRaf = 1;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.requestAnimationFrame = (cb) => { const id = nextRaf++; rafs.set(id, cb); return id; };
-  window.cancelAnimationFrame = (id) => { rafs.delete(id); };
+  const env = makeRealXtermEnv({ scripts: [PROGRAM_STATUS_JS] });
+  const { window, rafs } = env;
   try {
-    window.eval(XTERM_JS);
-    window.eval(FIT_JS);
-    window.eval(WEBLINKS_JS);
-    window.eval(SRC);
     let mountedTerm = null;
     class SpyTerminal extends window.Terminal {
       constructor(options) {
@@ -911,9 +1024,11 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     const titles = [];
     const inputs = [];
     const replies = [];
+    const statuses = [];
     adapter.onTitleChange((t) => titles.push(t));
     adapter.onUserInput((d) => inputs.push(d));
     adapter.onTermReply((d) => replies.push(d));
+    adapter.onProgramStatusChange((s) => statuses.push(plain(s)));
     const dims = await adapter.mount(window.document.getElementById('host'), {
       cols: 80,
       rows: 24,
@@ -922,6 +1037,8 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     assert.deepEqual(plain(dims), { cols: 80, rows: 24 });
     assert.ok(window.document.querySelector('#host .xterm'), 'xterm root element must mount');
     assert.equal(mountedTerm.options.cursorBlink, true, 'real xterm.js must mount with cursorBlink enabled by default');
+    assert.equal(mountedTerm.options.allowProposedApi, true, 'Unicode11Addon requires allowProposedApi on xterm.js 6.0.0');
+    assert.equal(mountedTerm.unicode.activeVersion, '11', 'real xterm.js must activate Unicode 11');
 
     const enc = new TextEncoder();
     await new Promise((resolve) => {
@@ -929,14 +1046,42 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     });
     assert.deepEqual(titles, ['xterm-title-ok']);
 
+    // Verify Unicode 11 width rules are active: U+1F973 (partying face, added in Unicode 11.0) takes 2 cells.
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}[H\u{1F973}Z`), resolve);
+    });
+    const emojiLine = mountedTerm.buffer.active.getLine(0);
+    assert.equal(emojiLine.getCell(0).getChars(), '\u{1F973}');
+    assert.equal(emojiLine.getCell(0).getWidth(), 2, 'Unicode 11 emoji must occupy 2 cells');
+    assert.equal(emojiLine.getCell(2).getChars(), 'Z', 'text after Unicode 11 emoji must start at column 2');
+
+    // Verify ProgramStatusAddon parses OSC 7501 reports and routes '?' replies to onTermReply, not onUserInput.
+    const psTitle = Buffer.from('Running build').toString('base64');
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]7501;state=working:progress=42:title=${psTitle}${ESC}\\`), resolve);
+    });
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]7501;state=clear${ESC}\\`), resolve);
+    });
+    assert.deepEqual(statuses, [
+      { state: 'working', progress: 42, label: 'Running build' },
+      null,
+    ]);
+    await new Promise((resolve) => {
+      adapter.write(enc.encode(`${ESC}]7501;?\x07`), resolve);
+    });
+    assert.equal(replies.length, 1, 'OSC 7501 query reply must route to onTermReply');
+    assert.equal(replies[0], `${ESC}]7501;?${ESC}\\`);
+    assert.deepEqual(inputs, [], 'OSC 7501 query reply must never leak into onUserInput');
+
     // DECRQM and OSC 11 queries run inside xterm's async setTimeout write buffer, so inWrite is false
     // when xterm emits the replies; they must still route to onTermReply and never onUserInput.
     await new Promise((resolve) => {
       adapter.write(enc.encode(`${ESC}[?2004$p${ESC}]11;?\x07`), resolve);
     });
-    assert.equal(replies.length, 2, 'DECRQM and OSC 11 replies must both route to onTermReply');
-    assert.match(replies[0], /^\u001b\[\?2004;[0-4]\$y$/);
-    assert.match(replies[1], /^\u001b\]11;rgb:[0-9a-f]+\/[0-9a-f]+\/[0-9a-f]+\u001b\\$/i);
+    assert.equal(replies.length, 3, 'DECRQM and OSC 11 replies must both route to onTermReply');
+    assert.match(replies[1], /^\u001b\[\?2004;[0-4]\$y$/);
+    assert.match(replies[2], /^\u001b\]11;rgb:[0-9a-f]+\/[0-9a-f]+\/[0-9a-f]+\u001b\\$/i);
     assert.deepEqual(inputs, [], 'async terminal replies must never leak into onUserInput');
 
     // Enable bracketed paste mode and verify paste wraps text, normalizes LF to CR, and stays on onUserInput.
@@ -949,7 +1094,7 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
       `${ESC}[200~line1\rline2${ESC}[201~`,
       `${ESC}[200~${ESC}[?1;2c${ESC}[201~`,
     ]);
-    assert.equal(replies.length, 2, 'pasted text (including reply-like sequences) must never route to onTermReply');
+    assert.equal(replies.length, 3, 'pasted text (including reply-like sequences) must never route to onTermReply');
 
     // Explicit 24-bit RGB cells matching the initial theme's fg/bg must not be rewritten on setTheme().
     await new Promise((resolve) => {
@@ -978,7 +1123,7 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
     adapter.dispose();
     assert.equal(rafs.size, 0, 'dispose must leave no pending requestAnimationFrame callbacks');
   } finally {
-    window.close();
+    env.cleanup();
   }
 });
 
@@ -986,21 +1131,9 @@ test('real vendored xterm.js UMD scripts mount, fire onTitleChange, separate asy
 // subtracts only .xterm's zero padding, so fitAdapter proposed 35 rows for a 600px container with 8px
 // desktop padding (10px on phones) and 17px cells, clipping the bottom row past the clip edge.
 test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on desktop and phone viewports', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="host" class="gcanvas"></div></body></html>', {
-    runScripts: 'outside-only',
-  });
-  const { window } = dom;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.requestAnimationFrame = () => 1;
-  window.cancelAnimationFrame = () => {};
+  const env = makeRealXtermEnv({ hostClass: 'gcanvas', scripts: [TERMINAL_UI_SRC] });
+  const { window } = env;
   try {
-    window.eval(XTERM_JS);
-    window.eval(FIT_JS);
-    window.eval(WEBLINKS_JS);
-    window.eval(TERMINAL_UI_SRC);
-    window.eval(SRC);
-
     const host = window.document.getElementById('host');
     let clientW = 800;
     let clientH = 600;
@@ -1113,26 +1246,16 @@ test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on deskto
 
     adapter.dispose();
   } finally {
-    window.close();
+    env.cleanup();
   }
 });
 
 // Bug it catches (#3830): CT_TERM left term.textarea inputmode unset with no setInputMode/blur control,
 // so mobile browsers raised the soft keyboard whenever xterm focused the textarea on tmux mouse taps.
 test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux screen mousedown, toggles modes, and blurs active textarea', async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
-    runScripts: 'outside-only',
-  });
-  const { window } = dom;
-  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.requestAnimationFrame = () => 1;
-  window.cancelAnimationFrame = () => {};
+  const env = makeRealXtermEnv();
+  const { window } = env;
   try {
-    window.eval(XTERM_JS);
-    window.eval(FIT_JS);
-    window.eval(WEBLINKS_JS);
-    window.eval(SRC);
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
     await adapter.mount(window.document.getElementById('host'), {
       cols: 80,
@@ -1183,6 +1306,858 @@ test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux scree
     assert.equal(adapter.setInputMode('none'), false);
     assert.equal(adapter.blur(), false);
   } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): WebglAddon was not loaded on mount when available, or adapter.dispose()
+// failed to dispose WebglAddon and its onContextLoss subscription once before term.dispose().
+test('WebglAddon loads when available and dispose() cleans up addon and onContextLoss listener once before term.dispose()', async () => {
+  const env = makeEnv();
+  try {
+    const events = [];
+    const webgls = [];
+    class FakeWebglAddon {
+      constructor() {
+        this.activated = false;
+        this.disposeCalls = 0;
+        this.subDisposed = 0;
+        this.lossListeners = new Set();
+        webgls.push(this);
+      }
+      onContextLoss(cb) {
+        this.lossListeners.add(cb);
+        return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+      }
+      activate(t) {
+        this.activated = Boolean(t);
+        events.push('webgl-activate');
+      }
+      dispose() {
+        this.disposeCalls += 1;
+        events.push('webgl-dispose');
+      }
+    }
+    const adapter = env.makeAdapter({ WebglAddon: FakeWebglAddon });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const origTermDispose = term.dispose.bind(term);
+    term.dispose = () => { events.push('term-dispose'); origTermDispose(); };
+
+    assert.equal(webgls.length, 1);
+    assert.equal(webgls[0].activated, true);
+    assert.equal(webgls[0].lossListeners.size, 1);
+    assert.equal(term.addons.includes(webgls[0]), true);
+
+    adapter.dispose();
+    adapter.dispose();
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls[0].lossListeners.size, 0);
+    assert.equal(term.disposed, true);
+    assert.deepEqual(events, ['webgl-activate', 'webgl-dispose', 'term-dispose']);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): a throw from new WebglAddon() or loadAddon() aborted mountAdapter(),
+// leaked the onContextLoss subscription, or retried WebGL instead of falling back permanently to DOM.
+test('WebglAddon constructor and loadAddon throws fall back cleanly to DOM without retrying or leaking listeners', async () => {
+  const env = makeEnv();
+  try {
+    let ctorCalls = 0;
+    class ThrowingCtorWebglAddon {
+      constructor() {
+        ctorCalls += 1;
+        throw new Error('webgl2 unsupported');
+      }
+    }
+    const adapter1 = env.makeAdapter({ WebglAddon: ThrowingCtorWebglAddon });
+    const dims1 = await adapter1.mount(env.host);
+    assert.deepEqual(plain(dims1), { cols: 80, rows: 24 });
+    assert.equal(ctorCalls, 1);
+    assert.equal(env.terms[0].opened, true);
+    assert.equal(env.fits[0].activated, true);
+    assert.equal(env.webLinks[0].activated, true);
+    assert.equal(env.unicode11s[0].activated, true);
+    assert.equal(env.programStatuses[0].activated, true);
+    assert.equal(env.searches[0].activated, true);
+    assert.equal(env.terms[0].addons.length, 5);
+    adapter1.dispose();
+    assert.equal(ctorCalls, 1);
+
+    const activateFailed = [];
+    class ThrowingActivateWebglAddon {
+      constructor() {
+        this.disposeCalls = 0;
+        this.subDisposed = 0;
+        this.lossListeners = new Set();
+        activateFailed.push(this);
+      }
+      onContextLoss(cb) {
+        this.lossListeners.add(cb);
+        return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+      }
+      activate() { throw new Error('WebGL2 context creation failed'); }
+      dispose() { this.disposeCalls += 1; }
+    }
+    const adapter2 = env.makeAdapter({ WebglAddon: ThrowingActivateWebglAddon });
+    const dims2 = await adapter2.mount(env.host);
+    assert.deepEqual(plain(dims2), { cols: 80, rows: 24 });
+    assert.equal(activateFailed.length, 1);
+    assert.equal(activateFailed[0].subDisposed, 1);
+    assert.equal(activateFailed[0].disposeCalls, 1);
+    assert.equal(activateFailed[0].lossListeners.size, 0);
+    assert.equal(env.terms[1].opened, true);
+    adapter2.dispose();
+    assert.equal(activateFailed[0].subDisposed, 1);
+    assert.equal(activateFailed[0].disposeCalls, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): onContextLoss did not dispose WebglAddon once, leaked its listener,
+// or double-disposed when context loss fired again or adapter.dispose() ran afterward.
+test('WebglAddon onContextLoss disposes addon and listener once and does not double-dispose on repeat loss or adapter.dispose()', async () => {
+  const env = makeEnv();
+  try {
+    let fireLoss = null;
+    const webgls = [];
+    class LossWebglAddon {
+      constructor() {
+        this.disposeCalls = 0;
+        this.subDisposed = 0;
+        this.lossListeners = new Set();
+        webgls.push(this);
+      }
+      onContextLoss(cb) {
+        this.lossListeners.add(cb);
+        fireLoss = cb;
+        return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+      }
+      activate() {}
+      dispose() { this.disposeCalls += 1; }
+    }
+    const adapter = env.makeAdapter({ WebglAddon: LossWebglAddon });
+    await adapter.mount(env.host);
+    assert.equal(webgls.length, 1);
+    assert.equal(webgls[0].disposeCalls, 0);
+
+    fireLoss();
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls[0].lossListeners.size, 0);
+
+    // Repeat context-loss callback and later adapter.dispose() must not dispose WebglAddon again.
+    fireLoss();
+    adapter.dispose();
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls.length, 1);
+    assert.equal(env.terms[0].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3841): real vendored addon-webgl.js global export shape changed or failed
+// to fall back cleanly to the DOM renderer when WebGL2 is unavailable in the browser environment.
+test('real vendored addon-webgl.js exports WebglAddon.WebglAddon and falls back cleanly to DOM when WebGL2 is unavailable', async () => {
+  const env = makeRealXtermEnv({ scripts: [WEBGL_JS] });
+  const { window } = env;
+  try {
+    assert.equal(typeof window.WebglAddon.WebglAddon, 'function');
+
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    const dims = await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
+    assert.deepEqual(plain(dims), { cols: 80, rows: 24 });
+    assert.ok(window.document.querySelector('#host .xterm'), 'DOM renderer must stay mounted after WebGL2 fallback');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3843): CT_TERM fails to load Unicode11Addon, omits allowProposedApi required by xterm.js 6.0.0,
+// leaves unicode.activeVersion on '6', crashes when the addon global is absent, or leaks the addon on error/dispose.
+test('Unicode11Addon loads once, activates version 11, skips safely when absent, and disposes cleanly', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    assert.equal(env.unicode11s.length, 1);
+    assert.equal(env.unicode11s[0].activated, true);
+    assert.equal(env.terms[0].opts.allowProposedApi, true);
+    assert.equal(env.terms[0].unicode.registered.version, '11');
+    assert.equal(env.terms[0].unicode.activeVersion, '11');
+    assert.equal(env.unicode11s[0].disposed, false);
+    adapter.dispose();
+    assert.equal(env.unicode11s[0].disposed, true);
+    adapter.dispose();
+    assert.equal(env.unicode11s.length, 1);
+
+    // Absent proposed-API addon globals (for example a unit test stub): skip cleanly and leave allowProposedApi unset.
+    const noAddon = env.makeAdapter({ Unicode11Addon: null, SearchAddon: null });
+    await noAddon.mount(env.host);
+    assert.equal(env.unicode11s.length, 1);
+    assert.equal(Object.hasOwn(env.terms[1].opts, 'allowProposedApi'), false);
+    assert.equal(env.terms[1].unicode.activeVersion, '6');
+    noAddon.dispose();
+
+    // Error during a later addon load still disposes the already-loaded Unicode11Addon.
+    class FailingFitAddon {
+      activate() { throw new Error('fit failed'); }
+      dispose() {}
+    }
+    const failing = env.makeAdapter({ FitAddon: FailingFitAddon });
+    await assert.rejects(() => failing.mount(env.host), /fit failed/);
+    assert.equal(env.unicode11s.length, 2);
+    assert.equal(env.unicode11s[1].disposed, true);
+    assert.equal(env.terms[2].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3842): CT_TERM failed to load SearchAddon, dropped options or decoration colors,
+// allowed >500-char regex queries, threw on invalid regex, or skipped clearing/disposing decorations.
+test('CT_TERM forwards findNext/findPrevious with 500-char cap, catches errors, picks theme decorations, and disposes SearchAddon', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 80, rows: 24, terminalOptions: { theme: { background: '#0b0e14' } } });
+    const search = env.searches[0];
+    const term = env.terms[0];
+    assert.equal(search.activated, true);
+    assert.equal(term.opts.allowProposedApi, true);
+
+    assert.equal(adapter.findNext('needle', { caseSensitive: true, regex: true, incremental: true }), true);
+    assert.equal(search.calls[0].method, 'findNext');
+    assert.equal(search.calls[0].term, 'needle');
+    assert.equal(search.calls[0].opts.caseSensitive, true);
+    assert.equal(search.calls[0].opts.regex, true);
+    assert.equal(search.calls[0].opts.incremental, true);
+    assert.match(search.calls[0].opts.decorations.matchBackground, /^#[0-9a-f]{6}$/i);
+    assert.match(search.calls[0].opts.decorations.activeMatchBackground, /^#[0-9a-f]{6}$/i);
+    const darkBg = search.calls[0].opts.decorations.matchBackground;
+
+    // findPrevious omits incremental and uses light decoration colors after switching to a light theme.
+    adapter.setTheme({ background: '#fbfcfe' });
+    assert.equal(adapter.findPrevious('a'.repeat(650), { incremental: true }), true);
+    assert.equal(search.calls[1].method, 'findPrevious');
+    assert.equal(search.calls[1].term.length, env.CT.MAX_SEARCH_LEN);
+    assert.equal(search.calls[1].opts.incremental, undefined);
+    assert.notEqual(search.calls[1].opts.decorations.matchBackground, darkBg);
+
+    // Empty query clears decorations and selection without invoking findNext.
+    const callsBeforeEmpty = search.calls.length;
+    assert.equal(adapter.findNext(''), false);
+    assert.equal(search.calls.length, callsBeforeEmpty);
+    assert.equal(search.cleared, 1);
+    assert.equal(term.clearSelectionCalls, 1);
+
+    // Invalid regex error thrown by SearchAddon is caught and clears stale decorations/selection.
+    search.throwErr = new SyntaxError('invalid regex');
+    assert.equal(adapter.findNext('[unclosed', { regex: true }), false);
+    assert.equal(search.cleared, 2);
+    assert.equal(term.clearSelectionCalls, 2);
+
+    // dispose() clears decorations and disposes SearchAddon; subsequent calls return false safely.
+    adapter.dispose();
+    assert.equal(search.cleared, 3);
+    assert.equal(search.disposed, true);
+    assert.equal(adapter.findNext('needle'), false);
+    assert.equal(adapter.clearSearch(), false);
+  } finally {
+    env.window.close();
+  }
+});
+
+// Bug it catches (#3842): vendored @xterm/addon-search failed to load under window.SearchAddon.SearchAddon,
+// broke case/regex matching, threw on malformed regex, or left selection after clearSearch().
+test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex, invalid-regex safety, and clear', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = (cb) => window.setTimeout(cb, 0);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(SEARCH_JS);
+    window.eval(TERM_OSC52_SRC);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
+    window.eval(SRC);
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
+    await new Promise((resolve) => {
+      adapter.write('Alpha beta ALPHA gamma\r\nerror err-42 happened\r\n', resolve);
+    });
+
+    assert.equal(adapter.findNext('alpha', { caseSensitive: false }), true);
+    assert.equal(adapter.getSelection(), 'Alpha');
+    assert.equal(adapter.findNext('alpha', { caseSensitive: false }), true);
+    assert.equal(adapter.getSelection(), 'ALPHA');
+    assert.equal(adapter.findPrevious('alpha', { caseSensitive: true }), false);
+    assert.equal(adapter.findNext('err-\\d+', { regex: true }), true);
+    assert.equal(adapter.getSelection(), 'err-42');
+
+    // Malformed regex must not throw and must clear the active selection.
+    assert.equal(adapter.findNext('[unclosed', { regex: true }), false);
+    assert.equal(adapter.getSelection(), '');
+
+    // clearSearch() clears the active selection after a successful match.
+    assert.equal(adapter.findNext('gamma'), true);
+    assert.equal(adapter.getSelection(), 'gamma');
+    assert.equal(adapter.clearSearch(), true);
+    assert.equal(adapter.getSelection(), '');
+
+    adapter.dispose();
+  } finally {
     window.close();
+  }
+});
+
+// Bug it catches (#3844): ImageAddon mounted with unbounded or wrong options (e.g. sixelMaxSize instead of
+// sixelSizeLimit), shared mutable option object across panes, enabled windowOptions size reports, or leaked on dispose.
+test('mount loads one ImageAddon with bounded options, isolates option copies, and disposes it once', async () => {
+  const env = makeEnv();
+  try {
+    const images = [];
+    class FakeImageAddon {
+      constructor(opts) {
+        this.opts = { ...opts };
+        opts.storageLimit = 9999; // Mutate to prove mount passes a fresh copy per pane.
+        this.activated = false;
+        this.disposeCalls = 0;
+        images.push(this);
+      }
+      activate(t) { this.activated = Boolean(t); }
+      dispose() { this.disposeCalls += 1; }
+    }
+    const wantOpts = {
+      storageLimit: 64,
+      pixelLimit: 16777216,
+      sixelSizeLimit: 16 * 1024 * 1024,
+      iipSizeLimit: 16 * 1024 * 1024,
+      enableSizeReports: false,
+    };
+
+    const adapter1 = env.makeAdapter({ ImageAddon: FakeImageAddon });
+    const adapter2 = env.makeAdapter({ ImageAddon: FakeImageAddon });
+    await adapter1.mount(env.host);
+    await adapter2.mount(env.host);
+
+    assert.equal(images.length, 2);
+    assert.equal(env.terms[0].addons.filter((a) => a instanceof FakeImageAddon).length, 1);
+    assert.deepEqual(plain(images[0].opts), wantOpts);
+    assert.deepEqual(plain(images[1].opts), wantOpts);
+    assert.equal(images[0].activated, true);
+    assert.equal(images[1].activated, true);
+
+    adapter1.dispose();
+    adapter1.dispose();
+    assert.equal(images[0].disposeCalls, 1);
+    assert.equal(images[1].disposeCalls, 0);
+    adapter2.dispose();
+    assert.equal(images[1].disposeCalls, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3844): missing ImageAddon, constructor throw, or loadAddon/activate throw prevented terminal
+// mounting or leaked a partially activated ImageAddon instance.
+test('mount falls back cleanly when ImageAddon is missing or throws during construction or activation', async () => {
+  const env = makeEnv();
+  try {
+    // 1. Missing addon (explicit null disables fallback to window.ImageAddon).
+    env.window.ImageAddon = { ImageAddon: class { constructor() { throw new Error('must not be called'); } } };
+    const missing = env.makeAdapter({ ImageAddon: null });
+    await missing.mount(env.host);
+    assert.equal(env.terms[0].opened, true);
+    missing.dispose();
+
+    // 2. Constructor throw leaves terminal mounted and functional.
+    class ThrowingCtorAddon {
+      constructor() { throw new Error('wasm blocked'); }
+    }
+    const ctorFail = env.makeAdapter({ ImageAddon: ThrowingCtorAddon });
+    await ctorFail.mount(env.host);
+    assert.equal(env.terms[1].opened, true);
+    assert.equal(ctorFail.write('ok'), true);
+    ctorFail.dispose();
+
+    // 3. Activation throw disposes the partially constructed addon before clearing it.
+    let partialDisposes = 0;
+    class ThrowingActivateAddon {
+      activate() { throw new Error('activate failed'); }
+      dispose() { partialDisposes += 1; }
+    }
+    const activateFail = env.makeAdapter({ ImageAddon: ThrowingActivateAddon });
+    await activateFail.mount(env.host);
+    assert.equal(env.terms[2].opened, true);
+    assert.equal(partialDisposes, 1);
+    activateFail.dispose();
+    assert.equal(partialDisposes, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3844): real vendored addon-image.js fails to load through CT_TERM with xterm.js 6.0.0,
+// turns on windowOptions size reports, or throws during disposal.
+test('real vendored addon-image.js mounts through CT_TERM with size reports disabled and disposes cleanly', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(IMAGE_JS);
+    window.eval(TERM_OSC52_SRC);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
+    window.eval(SRC);
+    let mountedTerm = null;
+    let imageInstance = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(opts) { super(opts); mountedTerm = this; }
+    }
+    class SpyImageAddon extends window.ImageAddon.ImageAddon {
+      constructor(opts) { super(opts); imageInstance = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window,
+      doc: window.document,
+      Terminal: SpyTerminal,
+      ImageAddon: SpyImageAddon,
+    });
+    await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
+    assert.ok(imageInstance, 'real vendored ImageAddon must instantiate');
+    assert.equal(imageInstance.storageLimit, 64);
+    assert.equal(mountedTerm.options.windowOptions?.getWinSizePixels, undefined);
+    assert.equal(mountedTerm.options.windowOptions?.getCellSizePixels, undefined);
+    assert.equal(mountedTerm.options.windowOptions?.getWinSizeChars, undefined);
+    adapter.dispose();
+  } finally {
+    window.close();
+  }
+});
+
+function setFakeLocalStorage(win, impl) {
+  Object.defineProperty(win, 'localStorage', { configurable: true, get: impl });
+}
+
+// Bug it catches (#3845): LigaturesAddon loaded without opt-in, on corrupt/non-boolean/throwing localStorage,
+// or reading conveyor-terminal-prefs-1 more than once or enabling allowProposedApi by default.
+test('ligatures addon stays disabled by default and ignores invalid or throwing localStorage prefs', async () => {
+  const cases = [
+    () => ({ getItem: () => null }),
+    () => ({ getItem: () => '' }),
+    () => ({ getItem: () => '{bad json' }),
+    () => ({ getItem: () => '[]' }),
+    () => ({ getItem: () => JSON.stringify({ ligatures: false }) }),
+    () => ({ getItem: () => JSON.stringify({ ligatures: 'true' }) }),
+    () => ({ getItem: () => JSON.stringify({ ligatures: 1 }) }),
+    () => { throw new Error('storage blocked'); },
+  ];
+  const env = makeEnv();
+  try {
+    let constructs = 0;
+    class FakeLigaturesAddon {
+      constructor() { constructs += 1; }
+      activate() {}
+      dispose() {}
+    }
+    for (let i = 0; i < cases.length; i += 1) {
+      const storageFactory = cases[i];
+      let reads = 0;
+      setFakeLocalStorage(env.window, () => {
+        const store = storageFactory();
+        return {
+          getItem(key) {
+            assert.equal(key, 'conveyor-terminal-prefs-1');
+            reads += 1;
+            return store.getItem(key);
+          },
+        };
+      });
+      // Omit Unicode11Addon/SearchAddon so allowProposedApi reflects only ligatures.
+      const adapter = env.makeAdapter({
+        Unicode11Addon: null,
+        SearchAddon: null,
+        LigaturesAddon: FakeLigaturesAddon,
+      });
+      await adapter.mount(env.host);
+      assert.equal(constructs, 0);
+      assert.equal(env.terms[i].opts.allowProposedApi, undefined);
+      assert.ok(reads <= 1, `expected at most 1 localStorage read, got ${reads}`);
+      adapter.dispose();
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3845): opt-in ligatures fails to enable allowProposedApi, constructs more than one
+// LigaturesAddon, reads localStorage repeatedly, or leaks the addon on unmount or mount rollback.
+test('ligatures addon loads once when opted in and disposes on unmount and mount rollback', async () => {
+  const env = makeEnv();
+  const instances = [];
+  let reads = 0;
+  class FakeLigaturesAddon {
+    constructor() {
+      this.activated = false;
+      this.disposed = false;
+      instances.push(this);
+    }
+    activate(t) { this.activated = Boolean(t); }
+    dispose() { this.disposed = true; }
+  }
+  setFakeLocalStorage(env.window, () => ({
+    getItem(key) {
+      assert.equal(key, 'conveyor-terminal-prefs-1');
+      reads += 1;
+      return JSON.stringify({ ligatures: true });
+    },
+  }));
+  try {
+    // Omit Unicode11Addon/SearchAddon so allowProposedApi is proven to come from ligatures.
+    const adapter = env.makeAdapter({
+      Unicode11Addon: null,
+      SearchAddon: null,
+      LigaturesAddon: FakeLigaturesAddon,
+    });
+    await adapter.mount(env.host);
+    assert.equal(reads, 1);
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].activated, true);
+    assert.equal(instances[0].disposed, false);
+    assert.equal(env.terms[0].opts.allowProposedApi, true);
+    adapter.dispose();
+    assert.equal(instances[0].disposed, true);
+
+    // Mount rollback: if a step after ligatures load throws, the addon is disposed during rollback.
+    const rollbackAdapter = env.makeAdapter({
+      LigaturesAddon: FakeLigaturesAddon,
+      Terminal: class extends env.terms[0].constructor {
+        open(el) {
+          super.open(el);
+          Object.defineProperty(this, 'textarea', {
+            configurable: true,
+            get() { throw new Error('textarea boom'); },
+          });
+        }
+      },
+    });
+    await assert.rejects(() => rollbackAdapter.mount(env.host, { inputMode: 'none' }), /textarea boom/);
+    assert.equal(instances.length, 2);
+    assert.equal(instances[1].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3845): a throwing LigaturesAddon constructor or loadAddon/activate breaks terminal mount
+// or leaks a half-activated addon without disposing it.
+test('ligatures addon constructor and activation errors fall back cleanly without breaking mount', async () => {
+  const env = makeEnv();
+  setFakeLocalStorage(env.window, () => ({
+    getItem: () => JSON.stringify({ ligatures: true }),
+  }));
+  try {
+    class CtorThrowsAddon {
+      constructor() { throw new Error('missing font access'); }
+      activate() {}
+      dispose() {}
+    }
+    const a1 = env.makeAdapter({ LigaturesAddon: CtorThrowsAddon });
+    await a1.mount(env.host);
+    assert.equal(env.terms[0].opened, true);
+    assert.equal(env.fits[0].activated, true);
+    a1.dispose();
+    assert.equal(env.terms[0].disposed, true);
+
+    let failedDisposed = 0;
+    class ActivateThrowsAddon {
+      constructor() { this.disposed = false; }
+      activate() { throw new Error('renderer incompatible'); }
+      dispose() { this.disposed = true; failedDisposed += 1; }
+    }
+    const a2 = env.makeAdapter({ LigaturesAddon: ActivateThrowsAddon });
+    await a2.mount(env.host);
+    assert.equal(env.terms[1].opened, true);
+    assert.equal(failedDisposed, 1, 'half-activated addon must be disposed on load failure');
+    a2.dispose();
+    assert.equal(failedDisposed, 1, 'failed addon must not be disposed a second time');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3848): CT_TERM fails to load ProgramStatusAddon, forwards unvalidated OSC 7501 states/kinds,
+// leaves bidi/invisible chars or >40-char labels untruncated, crashes when absent, or leaks addon/subscription on error/dispose.
+test('ProgramStatusAddon loads once, normalizes OSC 7501 records, unsubscribes, skips when absent, and disposes cleanly', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const seen = [];
+    const unsub = adapter.onProgramStatusChange((s) => seen.push(plain(s)));
+    await adapter.mount(env.host);
+    assert.equal(env.programStatuses.length, 1);
+    const addon = env.programStatuses[0];
+    assert.equal(addon.activated, true);
+    assert.equal(addon.disposed, false);
+
+    // Picks newest valid record, ignores unknown trailing state, clamps progress, strips bidi/invisible chars, truncates to 40 code points.
+    const longEmojiLabel = 'A'.repeat(39) + '\u{1F973}overflow';
+    addon.emit([
+      { state: 'blocked', kind: 'permission', progress: 150, title: `\u202e\u200b  ${longEmojiLabel}` },
+      { state: 'running', title: 'ignored unknown state' },
+    ]);
+    // Falls back to message when sanitized title is empty; drops invalid kind and drops progress on non-active state.
+    addon.emit([{ state: 'done', kind: 'permission', progress: 50, title: '\u200b\u202e\ufeff', message: 'Tests\tpassed' }]);
+    // Empty list clears status to null.
+    addon.emit([]);
+    // Unknown-only list also normalizes to null.
+    addon.emit([{ state: 'bogus' }]);
+    assert.deepEqual(seen, [
+      { state: 'blocked', kind: 'permission', progress: 100, label: 'A'.repeat(39) + '\u{1F973}' },
+      { state: 'done', label: 'Tests passed' },
+      null,
+      null,
+    ]);
+
+    // Unsubscribe stops further updates.
+    unsub();
+    addon.emit([{ state: 'error', app: 'agent' }]);
+    assert.equal(seen.length, 4);
+
+    adapter.dispose();
+    assert.equal(addon.subDisposed, true);
+    assert.equal(addon.disposed, true);
+    adapter.dispose();
+    assert.equal(env.programStatuses.length, 1);
+
+    // Absent addon global (for example unit stubs and term-chain.mjs) skips cleanly.
+    const noAddon = env.makeAdapter({ ProgramStatusAddon: null });
+    await noAddon.mount(env.host);
+    assert.equal(env.programStatuses.length, 1);
+    noAddon.dispose();
+
+    // Error during a later addon load still disposes the already-subscribed ProgramStatusAddon.
+    class FailingFitAddon {
+      activate() { throw new Error('fit failed'); }
+      dispose() {}
+    }
+    const failing = env.makeAdapter({ FitAddon: FailingFitAddon });
+    await assert.rejects(() => failing.mount(env.host), /fit failed/);
+    assert.equal(env.programStatuses.length, 2);
+    assert.equal(env.programStatuses[1].subDisposed, true);
+    assert.equal(env.programStatuses[1].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3845): vendored addon-ligatures.js fails to load or activate against vendored xterm.js 6.0.0,
+// omits fontFeatureSettings, or leaks its character joiner on dispose.
+test('real vendored xterm.js loads, activates, and disposes vendored addon-ligatures.js when opted in', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+    runScripts: 'dangerously',
+    url: 'https://board.example.com/terminal',
+  });
+  const { window } = dom;
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  window.ResizeObserver = class { observe() {} disconnect() {} };
+  window.requestAnimationFrame = () => 1;
+  window.cancelAnimationFrame = () => {};
+  window.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ ligatures: true }));
+  try {
+    window.eval(XTERM_JS);
+    window.eval(FIT_JS);
+    window.eval(WEBLINKS_JS);
+    window.eval(LIGATURES_JS);
+    window.eval(TERM_OSC52_SRC);
+    window.eval(TERM_SEARCH_SRC);
+    window.eval(STATUS_SRC);
+    window.eval(SRC);
+    const joinerCalls = [];
+    const deregisterCalls = [];
+    const RealTerminal = window.Terminal;
+    class TrackingTerminal extends RealTerminal {
+      registerCharacterJoiner(handler) {
+        const id = super.registerCharacterJoiner(handler);
+        joinerCalls.push(id);
+        return id;
+      }
+      deregisterCharacterJoiner(id) {
+        deregisterCalls.push(id);
+        return super.deregisterCharacterJoiner(id);
+      }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, Terminal: TrackingTerminal });
+    await adapter.mount(window.document.getElementById('host'), {
+      cols: 80,
+      rows: 24,
+      terminalOptions: { fontFamily: 'Fira Code, monospace' },
+    });
+    const el = window.document.querySelector('#host .xterm');
+    assert.ok(el, 'expected mounted .xterm element');
+    assert.equal(el.style.fontFeatureSettings, '"calt"');
+    assert.equal(joinerCalls.length, 1);
+    assert.equal(deregisterCalls.length, 0);
+    adapter.dispose();
+    assert.equal(el.style.fontFeatureSettings, '');
+    assert.deepEqual(deregisterCalls, joinerCalls);
+  } finally {
+    window.close();
+  }
+});
+
+// Bug it catches (#3846): ct-term.js failed to load ProgressAddon, dropped OSC 9;4 events,
+// forwarded unnormalized states/values, or leaked onChange listeners after dispose().
+test('real vendored ProgressAddon parses OSC 9;4, clamps values, drops invalid states, and disposes cleanly', async () => {
+  const env = makeRealXtermEnv({ scripts: [PROGRESS_JS] });
+  const { window, host } = env;
+  try {
+    const RealProgressAddon = window.ProgressAddon.ProgressAddon;
+    let instance = null;
+    class SpyProgressAddon extends RealProgressAddon {
+      constructor() { super(); instance = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window,
+      doc: window.document,
+      ProgressAddon: SpyProgressAddon,
+    });
+    const events = [];
+    const unsub = adapter.onProgressChange((ev) => events.push(plain(ev)));
+    await adapter.mount(host, { cols: 80, rows: 24 });
+
+    // Real OSC 9;4 sequences over the xterm parser: normal, error, indeterminate, pause, remove, and >100 clamp.
+    await new Promise((resolve) => {
+      adapter.write(
+        `${ESC}]9;4;1;42\x07${ESC}]9;4;1;150\x07${ESC}]9;4;2;15\x07${ESC}]9;4;3\x07${ESC}]9;4;4;80\x07${ESC}]9;4;0;99\x07`,
+        resolve,
+      );
+    });
+    assert.deepEqual(events, [
+      { state: 1, value: 42 },
+      { state: 1, value: 100 },
+      { state: 2, value: 15 },
+      { state: 3, value: 15 },
+      { state: 4, value: 80 },
+      { state: 0, value: 0 },
+    ]);
+
+    // Direct addon mutations verify strict integer-state filtering and float/negative/NaN value clamping.
+    events.length = 0;
+    const origWarn = window.console.warn;
+    window.console.warn = () => {};
+    try {
+      instance.progress = { state: 1.5, value: 50 };
+      instance.progress = { state: 5, value: 50 };
+      instance.progress = { state: 1, value: -10 };
+      instance.progress = { state: 1, value: 42.9 };
+      instance.progress = { state: 1, value: Number.NaN };
+      instance.progress = { state: 0, value: 75 };
+    } finally {
+      window.console.warn = origWarn;
+    }
+    assert.deepEqual(events, [
+      { state: 1, value: 0 },
+      { state: 1, value: 42 },
+      { state: 1, value: 0 },
+      { state: 0, value: 0 },
+    ]);
+
+    // Unsubscribing stops delivery to that listener; dispose() stops delivery and disposes the addon cleanly.
+    events.length = 0;
+    const afterUnsub = [];
+    adapter.onProgressChange((ev) => afterUnsub.push(plain(ev)));
+    unsub();
+    instance.progress = { state: 1, value: 10 };
+    assert.deepEqual(events, []);
+    assert.deepEqual(afterUnsub, [{ state: 1, value: 10 }]);
+
+    let addonDisposed = 0;
+    const origDispose = instance.dispose.bind(instance);
+    instance.dispose = () => { addonDisposed += 1; origDispose(); };
+    adapter.dispose();
+    assert.equal(addonDisposed, 1);
+    instance.progress = { state: 1, value: 90 };
+    assert.deepEqual(afterUnsub, [{ state: 1, value: 10 }]);
+  } finally {
+    window.close();
+  }
+});
+
+// Bug it catches (#3847 slice 1): hidden-tab transition only settled one in-flight chunk, or an earlier chunk's
+// callback firing during a later chunk's synchronous term.write() saw state.inWrite === true and never settled.
+test('unblocked writes settle multiple in-flight chunks on hide and ignore another chunk inWrite flag', async () => {
+  const env = makeEnv();
+  try {
+    const bp = [];
+    const adapter = env.makeAdapter({ onBackpressure: (v) => bp.push(v) });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+
+    // Dispatch 3 chunks in flight before hiding; all 3 settle when visibility switches to hidden.
+    const done = [];
+    adapter.write(new Uint8Array(16 * 1024), () => done.push(0));
+    adapter.write(new Uint8Array(16 * 1024), () => done.push(1));
+    adapter.write(new Uint8Array(16 * 1024), () => done.push(2));
+    assert.equal(term.writes.length, 3);
+    assert.equal(term.writeCallbacks.length, 3);
+    const stale = term.writeCallbacks.splice(0);
+    env.setVisibility('hidden');
+    assert.deepEqual(done, [0, 1, 2]);
+    for (const cb of stale) cb();
+    assert.deepEqual(done, [0, 1, 2]);
+
+    // Back to visible: fire chunk 0 callback synchronously inside chunk 1's term.write() (while state.inWrite is true).
+    env.setVisibility('visible');
+    const origWrite = term.write.bind(term);
+    let sawFirst = false;
+    let injected = false;
+    let reentrantSettled = 0;
+    term.write = (chunk, cb) => {
+      if (!sawFirst) {
+        sawFirst = true;
+        return origWrite(chunk, cb);
+      }
+      if (!injected) {
+        injected = true;
+        term.writeCallbacks.shift()();
+      }
+      return origWrite(chunk, cb);
+    };
+    assert.equal(adapter.write(new Uint8Array(256 * 1024), () => { reentrantSettled += 1; }), false);
+    assert.deepEqual(bp, [true]);
+    // 1 chunk (16 KiB) was already settled re-entrantly during chunk 1's write; 11 more drop remaining to 64 KiB.
+    for (let i = 0; i < 10; i += 1) term.writeCallbacks.shift()();
+    assert.deepEqual(bp, [true]);
+    term.writeCallbacks.shift()();
+    assert.deepEqual(bp, [true, false]);
+    while (term.writeCallbacks.length > 0) term.writeCallbacks.shift()();
+    assert.equal(reentrantSettled, 1);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
   }
 });

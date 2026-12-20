@@ -17,15 +17,17 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 SCHEMA=$SRC/schema/pack.schema.json
 
-# Print the canonical CLI list read from pack.schema.json and assert it matches CLINAMES from lib/paths.sh.
-schema_clis() {
-  local got want
+# Populate the caller's named array with the canonical CLI list read from pack.schema.json and assert it matches CLINAMES from lib/paths.sh.
+schema_clis() { # <array-name>
+  local -n _sc_out=$1
+  local raw want
   read -r -a want <<<"$CLINAMES"
   [ "${#want[@]}" -gt 0 ] || fail "CLINAMES could not be read from $SRC/lib/paths.sh"
-  mapfile -t got < <(jq -r '.properties.lanes.properties.research.properties.cli.enum[]' "$SCHEMA")
-  [ "${got[*]}" = "${want[*]}" ] \
-    || fail "pack.schema.json cli enum (${got[*]}) drifted from CLINAMES (${want[*]})"
-  printf '%s\n' "${got[@]}"
+  raw=$(jq -r '.properties.lanes.properties.research.properties.cli.enum[]' "$SCHEMA") \
+    || fail "pack.schema.json cli enum could not be read from $SCHEMA"
+  if [ -n "$raw" ]; then mapfile -t _sc_out <<<"$raw"; else _sc_out=(); fi
+  [ "${_sc_out[*]}" = "${want[*]}" ] \
+    || fail "pack.schema.json cli enum (${_sc_out[*]}) drifted from CLINAMES (${want[*]})"
 }
 
 # Create recording CLI wrappers in <dir>/bin that log the invoked CLI name to <dir>/called before delegating to $STUB.
@@ -80,7 +82,7 @@ t_enumenginepin() {
 t_cliroutes() {
   local d=$T/$CASE/rt clis cli
   setup '[]'; agystub
-  mapfile -t clis < <(schema_clis)
+  schema_clis clis
   cli_rec_bins "$d"
   tune '.models.allowed = {claude: ["cl-1"], "claude-reviewer": ["cl-1"], codex: ["cx-1"], "codex-builder": ["cx-1"], opencode: ["opencode:p/m"], antigravity: ["gem-1"]}'
   echo '{}' > "$d/host.json"
@@ -125,7 +127,7 @@ t_cliroutes() {
 t_clitasess() {
   local d=$T/$CASE/ta clis cli w want_bin
   setup '[]'; agystub
-  mapfile -t clis < <(schema_clis)
+  schema_clis clis
   cli_rec_bins "$d"
   echo 'OK' > "$STUB/codex-answer"
   echo 'OK' > "$STUB/opencode-answer"
@@ -165,7 +167,7 @@ t_clitasess() {
 t_clihealsrun() {
   local d=$T/$CASE/hc clis cli w want_bin
   setup '[]'; agystub
-  mapfile -t clis < <(schema_clis)
+  schema_clis clis
   cli_rec_bins "$d"
   echo 'OK' > "$STUB/codex-answer"
   echo 'OK' > "$STUB/opencode-answer"
@@ -207,7 +209,7 @@ t_clihealsrun() {
 t_clihiddenauthor() {
   local d=$T/$CASE/ha clis cli awt want_bin
   setup '[]'; agystub
-  mapfile -t clis < <(schema_clis)
+  schema_clis clis
   cli_rec_bins "$d"
   echo '{"candidates":[]}' > "$STUB/codex-answer"
   echo '{"candidates":[]}' > "$STUB/opencode-answer"

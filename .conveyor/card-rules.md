@@ -73,6 +73,12 @@
   handoff between them (not hand-crafted single-line or local-only mocks), and verify remote-SSH behavior
   (`records[].main` not existing locally, non-interactive macOS SSH `PATH`).
 
+- Before adding logic or probes, check for an existing rule or helper and reuse it instead of copying it (even across languages), and stub any newly called host command in every existing test that runs that path.
+
+- Before editing dashboard scripts, check for and reuse existing shared helpers and patterns instead of reimplementing them, and make any facade forward patches to every split module that holds the name rather than stopping at the first match.
+
+- In tests, pull repeated stub and fixture setup into shared file-level helpers instead of copying it, prove each assertion fails when the bug it targets is present, and run the affected test files to verify every case passes.
+
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).

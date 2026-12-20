@@ -60,7 +60,14 @@ class VendorXterm(unittest.TestCase):
         assets = (
             ('/vendor/xterm/xterm.js', 'xterm.js', 'text/javascript'),
             ('/vendor/xterm/addon-fit.js', 'addon-fit.js', 'text/javascript'),
+            ('/vendor/xterm/addon-search.js', 'addon-search.js', 'text/javascript'),
             ('/vendor/xterm/addon-web-links.js', 'addon-web-links.js', 'text/javascript'),
+            ('/vendor/xterm/addon-image.js', 'addon-image.js', 'text/javascript'),
+            ('/vendor/xterm/addon-ligatures.js', 'addon-ligatures.js', 'text/javascript'),
+            ('/vendor/xterm/addon-progress.js', 'addon-progress.js', 'text/javascript'),
+            ('/vendor/xterm/addon-unicode11.js', 'addon-unicode11.js', 'text/javascript'),
+            ('/vendor/xterm/addon-program-status.js', 'addon-program-status.js', 'text/javascript'),
+            ('/vendor/xterm/addon-webgl.js', 'addon-webgl.js', 'text/javascript'),
             ('/vendor/xterm/xterm.css', 'xterm.css', 'text/css'),
         )
         accept_gz = [('Accept-Encoding', 'gzip')]
@@ -115,10 +122,24 @@ class VendorXterm(unittest.TestCase):
         readme = dh.read(readme_path)
 
         sha512s = re.findall(r'sha512-[A-Za-z0-9+/]+={0,2}', readme)
-        self.assertEqual(len(sha512s), 3, 'README.md must record SHA-512 integrity for all 3 npm packages')
+        self.assertEqual(len(sha512s), 10, 'README.md must record SHA-512 integrity for all 10 npm packages')
 
         manifest = _parse_vendor_manifest(readme)
-        required = {'LICENSE', 'xterm.js', 'xterm.css', 'addon-fit.js', 'addon-web-links.js'}
+        required = {
+            'LICENSE',
+            'xterm.js',
+            'xterm.css',
+            'addon-fit.js',
+            'addon-image.js',
+            'addon-ligatures.js',
+            'addon-ligatures.js.LICENSE.txt',
+            'addon-program-status.js',
+            'addon-progress.js',
+            'addon-search.js',
+            'addon-web-links.js',
+            'addon-unicode11.js',
+            'addon-webgl.js',
+        }
         self.assertTrue(required.issubset(manifest.keys()))
 
         actual_files = set()

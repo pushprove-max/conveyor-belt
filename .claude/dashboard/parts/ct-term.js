@@ -20,17 +20,23 @@
   const DEFAULT_COLS = 80;
   const DEFAULT_ROWS = 24;
   const ESC = '\u001b';
-  const REPLY_BODY_RE = /^(?:\?[\d;]*c|>[\d;]*c|\d+;\d+R|[03]n)$/;
   const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
   const DRAG_THRESHOLD_PX = 4;
   const TOUCH_HOLD_MS = 350;
   const TOUCH_MOVE_CANCEL_PX = 8;
   const MAX_KITTY_STACK = 16;
-  const MAX_OSC52_BYTES = 64 * 1024;
-  const MAX_OSC52_B64_LEN = Math.ceil(MAX_OSC52_BYTES / 3) * 4;
-  const MAX_OSC52_CODE_LEN = 4;
-  const MAX_OSC52_PC_LEN = 16;
-  const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+  const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
+  const TERM_OSC52 = window.CT_TERM_OSC52;
+  const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
+  const TERM_SEARCH = window.CT_TERM_SEARCH;
+  const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
+  const IMAGE_OPTIONS = Object.freeze({
+    storageLimit: 64,
+    pixelLimit: 16777216,
+    sixelSizeLimit: 16 * 1024 * 1024,
+    iipSizeLimit: 16 * 1024 * 1024,
+    enableSizeReports: false,
+  });
 
   function clampInt(value, min, max, fallback) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -56,17 +62,6 @@
       return new Uint8Array(input).slice();
     }
     throw new TypeError('write() expects a string, ArrayBuffer, or typed array');
-  }
-
-  // Matches DA1, DA2, CPR, and DSR 5/6 replies without control characters in the regex literal.
-  function isTermReplyData(data) {
-    if (typeof data !== 'string' || data.length < 4 || !data.startsWith(ESC + '[')) return false;
-    const parts = data.split(ESC + '[');
-    if (parts[0] !== '') return false;
-    for (let i = 1; i < parts.length; i += 1) {
-      if (!REPLY_BODY_RE.test(parts[i])) return false;
-    }
-    return true;
   }
 
   function hasControlChar(text) {
@@ -106,18 +101,47 @@
     return typeof DASH_FOCUS !== 'undefined' ? DASH_FOCUS : null;
   }
 
+  function resolveAddon(deps, win, name) {
+    if (deps && deps[name] !== undefined) return deps[name];
+    return (win && win[name] && win[name][name]) || null;
+  }
+
   function loadRuntime(deps, win) {
     const Terminal = (deps && deps.Terminal) || (win && win.Terminal);
     if (typeof Terminal !== 'function') {
       throw new Error('xterm.js failed to load');
     }
-    const FitAddon = deps && deps.FitAddon !== undefined
-      ? deps.FitAddon
-      : (win && win.FitAddon && win.FitAddon.FitAddon) || null;
-    const WebLinksAddon = deps && deps.WebLinksAddon !== undefined
-      ? deps.WebLinksAddon
-      : (win && win.WebLinksAddon && win.WebLinksAddon.WebLinksAddon) || null;
-    return { Terminal, FitAddon, WebLinksAddon };
+    return {
+      Terminal,
+      FitAddon: resolveAddon(deps, win, 'FitAddon'),
+      WebLinksAddon: resolveAddon(deps, win, 'WebLinksAddon'),
+      Unicode11Addon: resolveAddon(deps, win, 'Unicode11Addon'),
+      WebglAddon: resolveAddon(deps, win, 'WebglAddon'),
+      SearchAddon: resolveAddon(deps, win, 'SearchAddon'),
+      ImageAddon: resolveAddon(deps, win, 'ImageAddon'),
+      LigaturesAddon: resolveAddon(deps, win, 'LigaturesAddon'),
+      ProgressAddon: resolveAddon(deps, win, 'ProgressAddon'),
+      ProgramStatusAddon: resolveAddon(deps, win, 'ProgramStatusAddon'),
+    };
+  }
+
+  function readLigaturesPref(win) {
+    try {
+      const raw = win && win.localStorage && win.localStorage.getItem(PREFS_STORE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ligatures === true);
+    } catch {
+      return false;
+    }
+  }
+
+  function normalizeProgress(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const state = raw.state;
+    if (!Number.isInteger(state) || state < 0 || state > 4) return null;
+    if (state === 0) return { state: 0, value: 0 };
+    return { state, value: clampInt(raw.value, 0, 100, 0) };
   }
 
   function notifySet(listeners, payload) {
@@ -137,7 +161,7 @@
   function settleChunk(state, entry) {
     if (!entry || entry.settled || state.disposed) return;
     entry.settled = true;
-    if (state.inFlightEntry === entry) state.inFlightEntry = null;
+    state.inFlightEntries.delete(entry);
     state.pendingBytes = Math.max(0, state.pendingBytes - entry.chunk.byteLength);
     if (state.backpressured && state.pendingBytes <= LOW_WATER_BYTES) {
       emitBackpressure(state, false);
@@ -145,165 +169,10 @@
     if (entry.onDone) entry.onDone();
   }
 
-  function createOsc52State() {
-    return { mode: 'idle', code: '', pc: '', pd: '' };
-  }
-
-  function resetOsc52(osc) {
-    osc.mode = 'idle';
-    osc.code = '';
-    osc.pc = '';
-    osc.pd = '';
-  }
-
-  function skipOsc52(osc) {
-    osc.mode = 'skip';
-    osc.code = '';
-    osc.pc = '';
-    osc.pd = '';
-  }
-
-  function isOsc52SelByte(b) {
-    return b === 0x63 || b === 0x70 || b === 0x73 || (b >= 0x30 && b <= 0x37);
-  }
-
-  function isBase64Byte(b) {
-    return (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a)
-      || (b >= 0x30 && b <= 0x39) || b === 0x2b || b === 0x2f || b === 0x3d;
-  }
-
-  function decodeOsc52Base64(b64, win) {
-    if (b64 === '') return '';
-    if (!b64 || b64.length > MAX_OSC52_B64_LEN || !BASE64_RE.test(b64)) return null;
-    if (!win || typeof win.atob !== 'function' || typeof win.TextDecoder !== 'function') return null;
-    let bin;
-    try {
-      bin = win.atob(b64);
-    } catch {
-      return null;
-    }
-    if (bin.length > MAX_OSC52_BYTES) return null;
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    try {
-      return new win.TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      return null;
-    }
-  }
-
-  function writeOsc52Clipboard(win, b64) {
-    const clip = win && win.navigator && win.navigator.clipboard;
-    if (!clip || typeof clip.writeText !== 'function') return;
-    const text = decodeOsc52Base64(b64, win);
-    if (text === null) return;
-    try {
-      const res = clip.writeText(text);
-      if (res && typeof res.catch === 'function') res.catch(() => {});
-    } catch {
-      // Missing clipboard permission or unfocused document; leave terminal stream intact.
-    }
-  }
-
-  function isOsc52Abort(b) {
-    return b === 0x18 || b === 0x1a;
-  }
-
-  function stepOsc52Esc(osc, b) {
-    if (b === 0x5d) {
-      osc.mode = 'code';
-      osc.code = '';
-    } else if (b !== 0x1b) {
-      resetOsc52(osc);
-    }
-  }
-
-  function stepOsc52Skip(osc, b) {
-    if (b === 0x07 || isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x1b) osc.mode = 'esc';
-  }
-
-  function stepOsc52Code(osc, b) {
-    if (b === 0x07 || isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x1b) { resetOsc52(osc); osc.mode = 'esc'; }
-    else if (b === 0x3b) {
-      if (osc.code === '52') { osc.mode = 'pc'; osc.pc = ''; }
-      else skipOsc52(osc);
-    } else if (b >= 0x30 && b <= 0x39 && osc.code.length < MAX_OSC52_CODE_LEN) {
-      osc.code += String.fromCharCode(b);
-    } else {
-      skipOsc52(osc);
-    }
-  }
-
-  function stepOsc52Pc(osc, b) {
-    if (b === 0x07 || isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x1b) { resetOsc52(osc); osc.mode = 'esc'; }
-    else if (b === 0x3b) {
-      if (osc.pc === '' || osc.pc.includes('c')) { osc.mode = 'pd'; osc.pd = ''; }
-      else skipOsc52(osc);
-    } else if (isOsc52SelByte(b) && osc.pc.length < MAX_OSC52_PC_LEN) {
-      osc.pc += String.fromCharCode(b);
-    } else {
-      skipOsc52(osc);
-    }
-  }
-
-  function stepOsc52Pd(osc, b, win) {
-    if (isOsc52Abort(b)) resetOsc52(osc);
-    else if (b === 0x07) {
-      const payload = osc.pd;
-      resetOsc52(osc);
-      writeOsc52Clipboard(win, payload);
-    } else if (b === 0x1b) {
-      osc.mode = 'pd_esc';
-    } else if (b === 0x0d || b === 0x0a) {
-      // Allow line-wrapped base64 payloads emitted by multiplexers and CLI tools.
-    } else if (isBase64Byte(b) && osc.pd.length < MAX_OSC52_B64_LEN) {
-      osc.pd += String.fromCharCode(b);
-    } else {
-      // Rejects '?' read queries, invalid bytes, and oversized payloads in O(1) space.
-      skipOsc52(osc);
-    }
-  }
-
-  function stepOsc52PdEsc(osc, b, win) {
-    const payload = osc.pd;
-    resetOsc52(osc);
-    if (b === 0x5c) writeOsc52Clipboard(win, payload);
-    else if (b === 0x5d) osc.mode = 'code';
-    else if (b === 0x1b) osc.mode = 'esc';
-  }
-
-  const OSC52_STEPS = {
-    esc: stepOsc52Esc,
-    skip: stepOsc52Skip,
-    code: stepOsc52Code,
-    pc: stepOsc52Pc,
-    pd: stepOsc52Pd,
-    pd_esc: stepOsc52PdEsc,
-  };
-
-  // Scans raw PTY bytes for 7-bit OSC 52 write-only copy sequences (ESC ] 52 ; <Pc> ; <Pd> BEL|ESC \).
-  // Ignores 8-bit C1 controls so UTF-8 continuation bytes (0x9c/0x9d) never trigger or end parsing.
-  function scanOsc52Chunk(state, chunk) {
-    const osc = state.osc52;
-    for (let i = 0; i < chunk.byteLength; i += 1) {
-      if (osc.mode === 'idle') {
-        const nextEsc = chunk.indexOf(0x1b, i);
-        if (nextEsc === -1) break;
-        osc.mode = 'esc';
-        i = nextEsc;
-        continue;
-      }
-      OSC52_STEPS[osc.mode](osc, chunk[i], state.win);
-    }
-  }
-
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    scanOsc52Chunk(state, entry.chunk);
+    TERM_OSC52.scanOsc52Chunk(state, entry.chunk);
     // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
     if (state.hiddenPaused) {
       state.inWrite = true;
@@ -316,11 +185,12 @@
       return true;
     }
     let syncDone = false;
-    state.inFlightEntry = entry;
+    let inThisCall = true;
+    state.inFlightEntries.add(entry);
     state.inWrite = true;
     try {
       state.term.write(entry.chunk, () => {
-        if (state.inWrite) {
+        if (inThisCall) {
           syncDone = true;
           return;
         }
@@ -328,9 +198,10 @@
         if (!state.flushing) flushQueue(state);
       });
     } catch (err) {
-      if (state.inFlightEntry === entry) state.inFlightEntry = null;
+      state.inFlightEntries.delete(entry);
       throw err;
     } finally {
+      inThisCall = false;
       state.inWrite = false;
     }
     if (syncDone) settleChunk(state, entry);
@@ -341,7 +212,7 @@
     if (state.flushing || state.disposed || !state.term) return;
     state.flushing = true;
     try {
-      while (!state.manualPaused && !state.inFlightEntry && state.queue.length > 0 && !state.disposed) {
+      while (!state.manualPaused && state.queue.length > 0 && !state.disposed) {
         if (!dispatchOneChunk(state)) break;
       }
     } finally {
@@ -369,8 +240,10 @@
   function syncPause(state) {
     if (state.disposed || !state.term) return;
     if (isRenderPaused(state)) {
-      if (state.hiddenPaused && state.inFlightEntry) {
-        settleChunk(state, state.inFlightEntry);
+      if (state.hiddenPaused && state.inFlightEntries.size > 0) {
+        for (const entry of Array.from(state.inFlightEntries)) {
+          settleChunk(state, entry);
+        }
       }
       if (!state.manualPaused) flushQueue(state);
       return;
@@ -380,17 +253,9 @@
 
   function handleIncomingData(state, data) {
     if (state.disposed) return;
-    if (state.hasCoreUserInput) {
-      const isUser = state.pendingUserInput || state.inPaste;
-      state.pendingUserInput = false;
-      notifySet(isUser ? state.inputListeners : state.replyListeners, data);
-      return;
-    }
-    if (state.inWrite || (!state.inPaste && isTermReplyData(data))) {
-      notifySet(state.replyListeners, data);
-      return;
-    }
-    notifySet(state.inputListeners, data);
+    const isUser = state.pendingUserInput || state.inPaste;
+    state.pendingUserInput = false;
+    notifySet(isUser ? state.inputListeners : state.replyListeners, data);
   }
 
   function shiftEnterSequence(state) {
@@ -583,11 +448,11 @@
       };
     }
     const coreService = term && term._core && term._core.coreService;
-    if (coreService && typeof coreService.onUserInput === 'function') {
-      state.hasCoreUserInput = true;
-      const sub = coreService.onUserInput(() => { state.pendingUserInput = true; });
-      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    if (!coreService || typeof coreService.onUserInput !== 'function') {
+      throw new Error('Terminal missing _core.coreService.onUserInput');
     }
+    const sub = coreService.onUserInput(() => { state.pendingUserInput = true; });
+    if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
     if (typeof term.onData === 'function') {
       const sub = term.onData((data) => handleIncomingData(state, data));
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
@@ -600,13 +465,16 @@
     }
   }
 
-  function buildTermOptions(state, dims, opts) {
+  function buildTermOptions(state, dims, opts, useLigatures) {
     const allowed = opts && opts.terminalOptions;
     const base = allowed && typeof allowed === 'object' ? Object.assign({}, allowed) : {};
     base.cursorBlink = typeof base.cursorBlink === 'boolean' ? base.cursorBlink : true;
     base.scrollback = SCROLLBACK_LINES;
     base.cols = dims.cols;
     base.rows = dims.rows;
+    if (useLigatures && typeof base.allowProposedApi !== 'boolean') {
+      base.allowProposedApi = true;
+    }
     base.linkHandler = {
       allowNonHttpProtocols: false,
       activate: (ev, uri) => openSafeLink(state, ev, uri),
@@ -624,28 +492,52 @@
     trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
   }
 
-  function cleanupMount(state, term, fitAddon, webLinksAddon) {
+  function disposeWebgl(state) {
+    const sub = state.webglLossSub;
+    state.webglLossSub = null;
+    disposeOne(sub);
+    const addon = state.webglAddon;
+    state.webglAddon = null;
+    disposeOne(addon);
+  }
+
+  function disposeOne(obj) {
+    if (obj && typeof obj.dispose === 'function') obj.dispose();
+  }
+
+  function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon, progressAddon, programStatusAddon) {
     clearTouchTimer(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
         item.target.removeEventListener(item.type, item.fn, item.opts);
       }
     }
-    for (const sub of state.disposables.splice(0)) {
-      if (sub && typeof sub.dispose === 'function') sub.dispose();
-    }
-    if (webLinksAddon && typeof webLinksAddon.dispose === 'function') webLinksAddon.dispose();
-    if (fitAddon && typeof fitAddon.dispose === 'function') fitAddon.dispose();
-    if (term && typeof term.dispose === 'function') term.dispose();
+    for (const sub of state.disposables.splice(0)) disposeOne(sub);
+    disposeWebgl(state);
+    disposeOne(imageAddon);
+    if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
+    disposeOne(searchAddon);
+    disposeOne(ligaturesAddon);
+    disposeOne(programStatusAddon);
+    disposeOne(unicode11Addon);
+    disposeOne(progressAddon);
+    disposeOne(webLinksAddon);
+    disposeOne(fitAddon);
+    disposeOne(term);
     state.term = null;
     state.fitAddon = null;
     state.webLinksAddon = null;
+    state.unicode11Addon = null;
+    state.searchAddon = null;
+    state.imageAddon = null;
+    state.ligaturesAddon = null;
+    state.progressAddon = null;
+    state.programStatusAddon = null;
     state.container = null;
     state.linkDragStart = null;
     state.linkDragged = false;
     state.kittyStack.length = 0;
     state.modifyOtherKeys = 0;
-    state.hasCoreUserInput = false;
     state.pendingUserInput = false;
     state.touch.id = null;
     state.touch.active = false;
@@ -657,6 +549,115 @@
     else if (typeof addon.activate === 'function') addon.activate(term);
   }
 
+  function tryLoadLigatures(term, LigaturesAddon) {
+    let addon = null;
+    try {
+      addon = new LigaturesAddon();
+      loadAddon(term, addon);
+      return addon;
+    } catch {
+      if (addon && typeof addon.dispose === 'function') {
+        try { addon.dispose(); } catch { /* ignore cleanup failure from rejected addon */ }
+      }
+      return null;
+    }
+  }
+
+  function loadImageAddon(runtime, term) {
+    if (!runtime.ImageAddon) return null;
+    let candidate = null;
+    try {
+      candidate = new runtime.ImageAddon(Object.assign({}, IMAGE_OPTIONS));
+      loadAddon(term, candidate);
+      return candidate;
+    } catch {
+      disposeOne(candidate);
+      return null;
+    }
+  }
+
+  function loadWebglAddon(state, term, WebglAddon) {
+    if (!WebglAddon) return;
+    try {
+      const addon = new WebglAddon();
+      state.webglAddon = addon;
+      if (typeof addon.onContextLoss === 'function') {
+        const sub = addon.onContextLoss(() => disposeWebgl(state));
+        if (sub && typeof sub.dispose === 'function') state.webglLossSub = sub;
+      }
+      loadAddon(term, addon);
+    } catch {
+      disposeWebgl(state);
+    }
+  }
+
+  function attachProgressAddon(state, term, ProgressAddon) {
+    if (!ProgressAddon) return null;
+    const progressAddon = new ProgressAddon();
+    loadAddon(term, progressAddon);
+    if (typeof progressAddon.onChange === 'function') {
+      const sub = progressAddon.onChange((raw) => {
+        if (state.disposed) return;
+        const next = normalizeProgress(raw);
+        if (next) notifySet(state.progressListeners, next);
+      });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
+    return progressAddon;
+  }
+
+  function mountProgramStatusAddon(state, term, ProgramStatusAddon) {
+    if (!ProgramStatusAddon) return null;
+    const statusApi = state.win && state.win.CT_TERM_STATUS;
+    if (!statusApi || typeof statusApi.normalizeProgramStatus !== 'function') {
+      throw new Error('ct-term-status.js failed to load');
+    }
+    const addon = new ProgramStatusAddon();
+    let sub = null;
+    try {
+      if (typeof addon.onChange === 'function') {
+        sub = addon.onChange((records) => {
+          if (!state.disposed) {
+            notifySet(state.programStatusListeners, statusApi.normalizeProgramStatus(records, clampInt));
+          }
+        });
+      }
+      loadAddon(term, addon);
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+      return addon;
+    } catch (err) {
+      disposeOne(sub);
+      disposeOne(addon);
+      throw err;
+    }
+  }
+
+  function loadAddons(state, term, runtime, addons, useLigatures) {
+    if (runtime.Unicode11Addon) {
+      addons.unicode11Addon = new runtime.Unicode11Addon();
+      loadAddon(term, addons.unicode11Addon);
+      term.unicode.activeVersion = '11';
+    }
+    addons.programStatusAddon = mountProgramStatusAddon(state, term, runtime.ProgramStatusAddon);
+    if (runtime.WebLinksAddon) {
+      addons.webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
+      loadAddon(term, addons.webLinksAddon);
+    }
+    if (runtime.FitAddon) {
+      addons.fitAddon = new runtime.FitAddon();
+      loadAddon(term, addons.fitAddon);
+    }
+    addons.progressAddon = attachProgressAddon(state, term, runtime.ProgressAddon);
+    if (useLigatures) {
+      addons.ligaturesAddon = tryLoadLigatures(term, runtime.LigaturesAddon);
+    }
+    if (runtime.SearchAddon) {
+      addons.searchAddon = new runtime.SearchAddon();
+      loadAddon(term, addons.searchAddon);
+    }
+    addons.imageAddon = loadImageAddon(runtime, term);
+    loadWebglAddon(state, term, runtime.WebglAddon);
+  }
   async function mountAdapter(state, el, opts) {
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
     if (state.mounted) throw new Error('Terminal adapter is already mounted');
@@ -664,35 +665,24 @@
     if (opts && typeof opts.onBackpressure === 'function') state.onBackpressure = opts.onBackpressure;
     const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
-    const termOpts = buildTermOptions(state, dims, opts);
+    const useLigatures = readLigaturesPref(state.win) && typeof runtime.LigaturesAddon === 'function';
+    const termOpts = buildTermOptions(state, dims, opts, useLigatures);
+    if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
-    let fitAddon = null;
-    let webLinksAddon = null;
+    const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null };
     try {
       term.open(el);
       wireTerminal(state, term);
       installLinkDragGuard(state, term, el);
       installTouchSelection(state, term, el);
-      if (runtime.WebLinksAddon) {
-        webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
-        loadAddon(term, webLinksAddon);
-      }
-      if (runtime.FitAddon) {
-        fitAddon = new runtime.FitAddon();
-        loadAddon(term, fitAddon);
-      }
+      loadAddons(state, term, runtime, addons, useLigatures);
       state.term = term;
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
-      state.fitAddon = fitAddon;
-      state.webLinksAddon = webLinksAddon;
-      state.container = el;
-      state.cols = dims.cols;
-      state.rows = dims.rows;
-      state.mounted = true;
+      Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
       return dims;
     } catch (err) {
-      cleanupMount(state, term, fitAddon, webLinksAddon);
+      cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon, addons.programStatusAddon);
       throw err;
     }
   }
@@ -854,12 +844,14 @@
     state.mounted = false;
     state.queue.length = 0;
     state.pendingBytes = 0;
-    state.inFlightEntry = null;
+    state.inFlightEntries.clear();
     state.inputListeners.clear();
     state.replyListeners.clear();
     state.titleListeners.clear();
-    resetOsc52(state.osc52);
-    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon);
+    state.progressListeners.clear();
+    state.programStatusListeners.clear();
+    TERM_OSC52.resetOsc52(state.osc52);
+    cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
   function addListener(state, set, cb) {
@@ -876,17 +868,17 @@
       doc: (deps && deps.doc) || win.document || document,
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
-      term: null, fitAddon: null, webLinksAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
-      backpressured: false, inFlightEntry: null, flushing: false, inWrite: false, inPaste: false,
-      hasCoreUserInput: false, pendingUserInput: false,
+      backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
+      pendingUserInput: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, startX: 0, startY: 0, startCell: null },
-      osc52: createOsc52State(),
+      osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
-      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(),
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(),
     };
   }
 
@@ -904,6 +896,8 @@
       onUserInput: (cb) => addListener(state, state.inputListeners, cb),
       onTermReply: (cb) => addListener(state, state.replyListeners, cb),
       onTitleChange: (cb) => addListener(state, state.titleListeners, cb),
+      onProgressChange: (cb) => addListener(state, state.progressListeners, cb),
+      onProgramStatusChange: (cb) => addListener(state, state.programStatusListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),
@@ -912,6 +906,9 @@
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
+      findNext: (query, opts) => TERM_SEARCH.runSearch(state, 'findNext', query, opts),
+      findPrevious: (query, opts) => TERM_SEARCH.runSearch(state, 'findPrevious', query, opts),
+      clearSearch: () => TERM_SEARCH.clearSearchAdapter(state),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       blur: () => blurAdapter(state),
@@ -932,5 +929,6 @@
     MIN_ROWS,
     MAX_ROWS,
     MAX_OSC52_BYTES,
+    MAX_SEARCH_LEN,
   });
 })();

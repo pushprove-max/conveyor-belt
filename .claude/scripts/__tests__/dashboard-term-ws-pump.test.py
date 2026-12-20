@@ -5,7 +5,9 @@
 - WebSocket initial winsize parsing and optional TIOCSWINSZ in _term_spawn_attach.
 - Binary BytesMessage / JSON ping grant checks, ping flood cap, closing ignore, and 30s keepalive.
 - Close code 1007, _handle_close_event PTY close, double-close guard, and eviction flush grace."""
+import errno
 import json
+import socket
 import threading
 import time
 import unittest
@@ -390,6 +392,188 @@ class TermWsPumpUnitTests(unittest.TestCase):
         elapsed = time.monotonic() - t0
         self.assertEqual(reason, 'server-restart')
         self.assertLess(elapsed, 0.8)
+
+    def _drain_socket(self, sock):
+        chunks = []
+        while True:
+            try:
+                chunk = sock.recv(4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b''.join(chunks)
+
+    def test_remote_dead_probe_wakes_selector_before_recheck(self):
+        # Bug (self-heals hfcaa0a6be7f3): _run_dead_probe set _dead_probe_done without calling slot.wake(),
+        # leaving a quiet dead remote pane Connected in sel.select() until next_recheck / next_dead_check.
+        sid = 'host-ct-wakeprobe01'
+        my_srv, my_cli = socket.socketpair()
+        my_srv.setblocking(False)
+        my_cli.settimeout(2.0)
+        pump, slot, cli_ws, _ = self._new_pump(sid, sock=my_srv)
+        pump.recheck_interval = 30.0
+        now = time.monotonic()
+        pump.next_recheck = now + 30.0
+        pump.next_keepalive = now + 30.0
+        pump.next_dead_check = now
+
+        started, release, in_select = threading.Event(), threading.Event(), threading.Event()
+        select_timeouts, result = [], []
+        real_select = pump.sel.select
+
+        def spy_select(timeout=None):
+            select_timeouts.append(timeout)
+            in_select.set()
+            return real_select(timeout)
+
+        def slow_probe(target):
+            self.assertEqual(target, sid)
+            started.set()
+            release.wait(timeout=5.0)
+            return (True, 9)
+
+        pump_thread = threading.Thread(target=lambda: result.append(pump.run(b'')),
+                                       name='test-term-ws-pump', daemon=True)
+        raw = b''
+        try:
+            with mock.patch.object(pump.sel, 'select', side_effect=spy_select), \
+                    mock.patch.object(ds, 'term_pane_dead_status', side_effect=slow_probe):
+                pump_thread.start()
+                self.assertTrue(started.wait(timeout=5.0), 'remote dead probe did not start')
+                self.assertTrue(in_select.wait(timeout=5.0), 'pump did not enter sel.select()')
+                self.assertGreater(select_timeouts[0], 10.0, 'sel.select() was not waiting for recheck interval')
+                release.set()
+                # Without slot.wake(), sel.select() stays blocked for ~30 s until next_recheck/next_dead_check.
+                pump_thread.join(timeout=2.0)
+                self.assertFalse(pump_thread.is_alive(), 'dead probe did not wake sel.select() before recheck')
+        finally:
+            release.set()
+            slot.trigger_evict()
+            if pump_thread.ident is not None:
+                pump_thread.join(timeout=5.0)
+            if pump._dead_probe_thread is not None:
+                pump._dead_probe_thread.join(timeout=5.0)
+            slot.close_wake_pipe()
+            my_srv.close()
+            raw = self._drain_socket(my_cli)
+            my_cli.close()
+
+        self.assertEqual(result, ['pane-dead'])
+        cli_ws.receive_data(raw)
+        evs = list(cli_ws.events())
+        self.assertEqual(len(evs), 2)
+        self.assertEqual((type(evs[0]), json.loads(evs[0].data)),
+                         (ws_events.TextMessage, {'type': 'exited', 'exitStatus': 9}))
+        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
+
+    @staticmethod
+    def _fake_pty_read(steps, asked=None):
+        def fake_read(_fd, n):
+            if asked is not None:
+                asked.append(n)
+            item = steps.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item[:n]
+        return fake_read
+
+    def test_read_pty_coalesces_bursts_and_stops_on_wouldblock(self):
+        # Bug (#3847): single os.read() per selector turn split bursty PTY output into multiple small WS frames.
+        for label, stop_err in (
+            ('BlockingIOError', BlockingIOError('empty')),
+            ('EAGAIN', OSError(errno.EAGAIN, 'try again')),
+            ('EWOULDBLOCK', OSError(errno.EWOULDBLOCK, 'would block')),
+        ):
+            with self.subTest(stop=label):
+                pump, _, cli_ws, _ = self._new_pump('ct-coalesce0001')
+                pump.chunk_size = 64
+                asked = []
+                steps = [b'ab', b'cde', b'fghi', stop_err]
+
+                with mock.patch.object(ds.os, 'read', side_effect=self._fake_pty_read(steps, asked)):
+                    pump._read_pty()
+
+                self.assertEqual(asked, [64, 62, 59, 55])
+                self.assertEqual(pump.unacked_bytes, 9)
+                self.assertTrue(pump.pty_open)
+                self.assertFalse(pump.closing)
+                cli_ws.receive_data(bytes(pump.ws_out))
+                evs = list(cli_ws.events())
+                self.assertEqual([(type(e), e.data) for e in evs], [(ws_events.BytesMessage, b'abcdefghi')])
+
+        # Immediate EAGAIN with no bytes ready must emit nothing and leave the PTY open.
+        pump_empty, _, _, _ = self._new_pump('ct-coalesce0002')
+        with mock.patch.object(ds.os, 'read', side_effect=BlockingIOError('empty')):
+            pump_empty._read_pty()
+        self.assertEqual((bytes(pump_empty.ws_out), pump_empty.unacked_bytes, pump_empty.pty_open, pump_empty.closing),
+                         (b'', 0, True, False))
+
+    def test_read_pty_caps_coalesced_frame_at_chunk_size(self):
+        # Bug (#3847): coalescing past chunk_size would exceed the 16 KiB WS binary frame limit and starve timers.
+        pump, _, cli_ws, _ = self._new_pump('ct-chunkcap0001')
+        pump.chunk_size = 10
+        asked = []
+        steps = [b'0123', b'4567', b'89', b'tail', BlockingIOError('empty')]
+
+        with mock.patch.object(ds.os, 'read', side_effect=self._fake_pty_read(steps, asked)):
+            pump._read_pty()
+            self.assertEqual(asked, [10, 6, 2])
+            self.assertEqual(pump.unacked_bytes, 10)
+            self.assertTrue(pump.pty_open)
+            self.assertFalse(pump.closing)
+
+            pump._read_pty()
+
+        self.assertEqual(asked, [10, 6, 2, 10, 6])
+        self.assertEqual(pump.unacked_bytes, 14)
+        cli_ws.receive_data(bytes(pump.ws_out))
+        evs = list(cli_ws.events())
+        self.assertEqual([(type(e), e.data) for e in evs],
+                         [(ws_events.BytesMessage, b'0123456789'), (ws_events.BytesMessage, b'tail')])
+
+    def test_read_pty_emits_trailing_bytes_before_eof_or_error_close(self):
+        # Bug (#3847): closing on EOF/EIO/EBADF before flushing accumulated bytes would drop trailing PTY output
+        # or emit BytesMessage after CloseConnection (invalid WS frame order).
+        for label, term_item in (
+            ('EOF', b''),
+            ('EIO', OSError(errno.EIO, 'input/output error')),
+            ('EBADF', OSError(errno.EBADF, 'bad fd')),
+        ):
+            with self.subTest(end=label):
+                pump, _, cli_ws, _ = self._new_pump('ct-trailing0001')
+                pump.chunk_size = 64
+                steps = [b'last-', b'bytes', term_item]
+
+                with mock.patch.object(ds.os, 'read', side_effect=self._fake_pty_read(steps)):
+                    pump._read_pty()
+
+                self.assertFalse(pump.pty_open)
+                self.assertTrue(pump.closing)
+                self.assertEqual(pump.close_reason, 'pty-eof')
+                self.assertEqual(pump.unacked_bytes, 10)
+                cli_ws.receive_data(bytes(pump.ws_out))
+                evs = list(cli_ws.events())
+                self.assertEqual(len(evs), 2)
+                self.assertEqual((type(evs[0]), evs[0].data), (ws_events.BytesMessage, b'last-bytes'))
+                self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1000))
+
+            with self.subTest(immediate=label):
+                pump2, _, cli_ws2, _ = self._new_pump('ct-trailing0002')
+                if isinstance(term_item, BaseException):
+                    cm = mock.patch.object(ds.os, 'read', side_effect=term_item)
+                else:
+                    cm = mock.patch.object(ds.os, 'read', return_value=term_item)
+                with cm:
+                    pump2._read_pty()
+                self.assertFalse(pump2.pty_open)
+                self.assertTrue(pump2.closing)
+                self.assertEqual(pump2.close_reason, 'pty-eof')
+                self.assertEqual(pump2.unacked_bytes, 0)
+                cli_ws2.receive_data(bytes(pump2.ws_out))
+                evs2 = list(cli_ws2.events())
+                self.assertEqual([(type(e), e.code) for e in evs2], [(ws_events.CloseConnection, 1000)])
 
 
 if __name__ == '__main__':

@@ -95,6 +95,7 @@
 
   function setEntryError(entry, msg) {
     entry.status = 'error';
+    entry.programStatus = null;
     entry.errorMessage = msg;
   }
 
@@ -248,18 +249,6 @@
     termModals.openNewModal(spec);
   }
 
-  function sendWsJson(entry, payload) {
-    const ws = entry && entry.ws;
-    if (!ws || ws.readyState !== 1) return;
-    ws.send(JSON.stringify(payload));
-  }
-
-  function sendWsBinary(entry, bytes) {
-    const ws = entry && entry.ws;
-    if (!ws || ws.readyState !== 1) return;
-    ws.send(bytes);
-  }
-
   function populateCliOptions() { termChrome.populateCliOptions(); }
 
   function updatePaneHead(entry) { termChrome.updatePaneHead(entry); }
@@ -271,7 +260,7 @@
     if (!dims || !dims.cols || !dims.rows) return;
     entry.cols = dims.cols;
     entry.rows = dims.rows;
-    sendWsJson(entry, { type: 'resize', cols: entry.cols, rows: entry.rows });
+    window.DASH_TERM_WS.sendWsJson(entry, { type: 'resize', cols: entry.cols, rows: entry.rows });
     updatePaneHead(entry);
     if (entry.id === state.activeId) termChrome.renderStatusBar();
   }
@@ -303,8 +292,9 @@
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
-      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null,
-      exitOutputLoaded: false, hasOutput: false, exitStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null,
+      exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+      pendingAckBytes: 0, ackTimer: null,
     };
     state.tabs.set(session.id, entry);
     updatePaneHead(entry);
@@ -332,9 +322,13 @@
     entry.inputUnsub = adapter.onUserInput((data) => {
       if (entry.id !== state.activeId) return;
       const out = termUi ? termUi.applyCtrlModifier(data) : data;
-      sendWsJson(entry, { type: 'userInput', data: out });
+      window.DASH_TERM_WS.sendWsJson(entry, { type: 'userInput', data: out });
     });
-    entry.replyUnsub = adapter.onTermReply((data) => sendWsBinary(entry, new window.TextEncoder().encode(data)));
+    entry.replyUnsub = adapter.onTermReply((data) => (
+      window.DASH_TERM_WS.sendWsBinary(entry, new window.TextEncoder().encode(data))
+    ));
+    entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
+    termChrome.bindProgramStatus(entry, adapter);
     termChrome.syncAdapterTheme(entry);
   }
 
@@ -388,15 +382,9 @@
     return state.splitIds ? state.splitIds.includes(entry.id) : entry.id === state.activeId;
   }
 
-  function clearReconnectTimer(entry) {
-    if (!entry || entry.reconnectTimer === null) return;
-    window.clearTimeout(entry.reconnectTimer);
-    entry.reconnectTimer = null;
-  }
-
   function cancelPendingConnect(entry) {
     if (!entry) return;
-    clearReconnectTimer(entry);
+    window.DASH_TERM_WS.clearReconnectTimer(entry);
     entry.connectSeq += 1;
     entry.connectPromise = null;
     if (!entry.ws && entry.status === 'connecting') entry.status = 'idle';
@@ -412,7 +400,7 @@
     if (!entry || entry.disposed || state.unloading || !state.unlocked || entry.ws) return;
     if (state.tabs.get(entry.id) !== entry) return;
     if (entry.status === 'ended' || entry.status === 'exited' || entry.status === 'error') return;
-    clearReconnectTimer(entry);
+    window.DASH_TERM_WS.clearReconnectTimer(entry);
     const ui = window.DASH_TERM_UI;
     if (entry.reconnectAttempts >= ui.RECONNECT_MAX_ATTEMPTS) {
       entry.status = 'disconnected';
@@ -437,7 +425,7 @@
   function attachWsEvents(entry, ws) {
     ws.addEventListener('open', () => {
       if (entry.ws !== ws) return;
-      clearReconnectTimer(entry);
+      window.DASH_TERM_WS.clearReconnectTimer(entry);
       entry.reconnectAttempts = 0;
       entry.status = 'connected';
       entry.errorMessage = '';
@@ -455,7 +443,10 @@
     ws.addEventListener('close', (ev) => {
       if (entry.ws !== ws) return;
       entry.ws = null;
-      clearReconnectTimer(entry);
+      entry.progress = null;
+      entry.programStatus = null;
+      window.DASH_TERM_WS.clearReconnectTimer(entry);
+      window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
       if (ev && (ev.code === 1008 || (ev.code === 1000 && ev.reason === 'attachment evicted'))) {
         entry.reconnectAttempts = 0;
@@ -476,7 +467,7 @@
     });
     ws.addEventListener('error', () => {
       if (entry.ws !== ws || state.unloading) return;
-      clearReconnectTimer(entry);
+      window.DASH_TERM_WS.clearReconnectTimer(entry);
       setEntryError(entry, 'Terminal WebSocket connection failed.');
       renderChrome();
     });
@@ -528,21 +519,14 @@
     return promise;
   }
 
-  function closeEntryWs(entry) {
-    if (!entry || !entry.ws) return false;
-    const ws = entry.ws;
-    entry.ws = null;
-    try { ws.close(); } catch { /* closing */ }
-    return true;
-  }
-
   function disconnectEntry(entry) {
     if (!entry) return;
     cancelPendingConnect(entry);
     entry.reconnectAttempts = 0;
     entry.status = 'disconnected';
+    entry.programStatus = null;
     entry.errorMessage = '';
-    closeEntryWs(entry);
+    window.DASH_TERM_WS.closeEntryWs(entry);
     if (termUi && (state.activeId === entry.id || termUi.historySessionId() === entry.id)) {
       termUi.resetTouch();
       termUi.closeHistory(false);
@@ -553,9 +537,9 @@
 
   function retryEntry(entry) {
     if (!entry || entry.disposed) return Promise.resolve();
-    clearReconnectTimer(entry);
+    window.DASH_TERM_WS.clearReconnectTimer(entry);
     entry.reconnectAttempts = 0;
-    if (entry.status === 'error') closeEntryWs(entry);
+    if (entry.status === 'error') window.DASH_TERM_WS.closeEntryWs(entry);
     return entry.adapter ? connectSession(entry) : mountAndConnectEntry(entry);
   }
 
@@ -640,7 +624,7 @@
         state.splitIds = state.splitIds.map((sid) => (sid === prevId ? id : sid));
         if (prevEntry) {
           cancelPendingConnect(prevEntry);
-          if (closeEntryWs(prevEntry)) prevEntry.status = 'idle';
+          if (window.DASH_TERM_WS.closeEntryWs(prevEntry)) prevEntry.status = 'idle';
         }
       } else if (prevEntry && !prevEntry.ws) {
         cancelPendingConnect(prevEntry);
@@ -655,15 +639,17 @@
 
   function disposeEntry(entry) {
     entry.disposed = true;
-    clearReconnectTimer(entry);
+    window.DASH_TERM_WS.clearReconnectTimer(entry);
     entry.connectSeq += 1;
     entry.mountPromise = null;
     entry.connectPromise = null;
-    closeEntryWs(entry);
+    window.DASH_TERM_WS.closeEntryWs(entry);
     if (entry.inputUnsub) entry.inputUnsub();
     entry.inputUnsub = null;
     if (entry.replyUnsub) entry.replyUnsub();
     entry.replyUnsub = null;
+    if (entry.progressUnsub) entry.progressUnsub();
+    entry.progressUnsub = null;
     const adapter = entry.adapter;
     entry.adapter = null;
     safeDisposeAdapter(adapter);
@@ -737,7 +723,7 @@
       return;
     }
     const cli = els.newCli.value;
-    const payload = window.DASH_TERM_MODALS.buildNewPayload(state.newKind, repo, cli);
+    const payload = window.DASH_TERM_MODALS.buildNewPayload(state.newKind, repo, cli, els.newMode.value);
     els.newSubmit.disabled = true;
     let session;
     try {
@@ -825,6 +811,7 @@
 
   function handleKeydown(ev) {
     if (termChrome.handleFocusEscape(ev)) return;
+    if (termUi && termUi.handleFindShortcut(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       if (state.openModal) {
@@ -856,11 +843,7 @@
     els.formUnlock.addEventListener('submit', handleUnlockSubmit);
     els.newClose.addEventListener('click', () => setModalState(els.modalNew, false));
     els.newCancel.addEventListener('click', () => setModalState(els.modalNew, false));
-    els.newProject.addEventListener('change', () => {
-      termModals.syncCliOptions();
-      termModals.updateCliNote();
-    });
-    els.newCli.addEventListener('change', () => termModals.updateCliNote());
+    termModals.wireNewModalEvents();
     els.formNew.addEventListener('submit', handleNewSubmit);
     els.takeoverClose.addEventListener('click', () => setModalState(els.modalTakeover, false));
     els.takeoverCancel.addEventListener('click', () => setModalState(els.modalTakeover, false));
@@ -962,7 +945,7 @@
       setModalState,
       fetchJson,
       postJson,
-      sendWsJson,
+      sendWsJson: window.DASH_TERM_WS.sendWsJson,
       connectSession,
       scheduleReconnect,
       retryEntry,

@@ -142,10 +142,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         real_wt = os.path.realpath(default_wt)
         env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
         for cli, expect_cmd in (
-            ('claude', 'claude'),
-            ('codex', 'codex'),
-            ('opencode', 'opencode'),
-            ('antigravity', 'agy'),
+            ('claude', 'claude --permission-mode auto'),
+            ('codex', 'codex --approve-for-me'),
+            ('opencode', 'opencode --auto'),
+            ('antigravity', 'agy --mode auto'),
             ('shell-local', shlex.join(['sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])),
         ):
             r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': cli}, jar)
@@ -154,6 +154,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertEqual(sess['kind'], 'lane-fast')
             self.assertEqual(sess['repo'], 'api')
             self.assertEqual(sess['cli'], cli)
+            if cli == 'shell-local':
+                self.assertNotIn('mode', sess)
+            else:
+                self.assertEqual(sess['mode'], 'auto')
             want_label = 'api fast lane (shell)' if cli == 'shell-local' else f'api fast lane ({cli})'
             self.assertEqual(sess['label'], want_label)
             tmux_lines = dh.lines(log)
@@ -162,6 +166,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertIn('@conveyor_kind lane-fast', launch)
             self.assertIn('@conveyor_repo api', launch)
             self.assertIn(f'@conveyor_cli {cli}', launch)
+            if cli == 'shell-local':
+                self.assertNotIn('@conveyor_mode', launch)
+            else:
+                self.assertIn('@conveyor_mode auto', launch)
             self.assertIn(f'-c {real_wt} {env_prefix} {expect_cmd} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
@@ -328,11 +336,13 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             tmux_lines = dh.lines(log)
             launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {wt_real}' in ln), '')
             self.assertTrue(launch, f'expected tmux launch in {wt_real} for {cli}: {tmux_lines!r}')
-            expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli}'
+            expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode auto'
             self.assertIn(f'-c {wt_real} {expected_cmd} ; set-option', launch)
             self.assertIn('@conveyor_kind lane-research', launch)
             self.assertIn('@conveyor_repo api', launch)
             self.assertIn(f'@conveyor_cli {cli}', launch)
+            self.assertIn('@conveyor_mode auto', launch)
+            self.assertEqual(sess['mode'], 'auto')
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # Explicit records[].lanes.research.worktree is also honored when it is a verified detached worktree.
@@ -422,7 +432,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(r_pref.status, 201, r_pref.body)
         pref_id = r_pref.json()['id']
         pref_launch = next((ln for ln in dh.lines(log) if f'-s {pref_id} -c {wt_real}' in ln), '')
-        self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex ; set-option', pref_launch)
+        self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex --mode auto ; set-option', pref_launch)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': pref_id}, jar).status, 200)
 
         # Also succeed when PLUGIN_ROOT has no conveyor.sh.
@@ -433,7 +443,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertEqual(r.status, 201, r.body)
             sess_id = r.json()['id']
             launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
-            self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex ; set-option', launch)
+            self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex --mode auto ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
 
         # When neither checkout nor PLUGIN_ROOT has conveyor.sh, return 503.
@@ -555,6 +565,82 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         with mock.patch.object(ds, 'run_script', side_effect=fake_ssh('https://github.com/org/app.git', fail=True)):
             self.assertEqual(dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'app', 'cli': 'claude'}, jar).status, 409)
             self.assertEqual(dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'app', 'cli': 'codex'}, jar).status, 409)
+
+    def test_lane_permission_mode_validation_flags_and_listing(self):
+        # Bug (#3839): POST /api/terms ignored or rejected mode ('auto'|'yolo') for lane-fast and lane-research,
+        # accepted invalid modes or mode on plain shells, passed hook-bypass flags, or failed to store/echo
+        # @conveyor_mode on GET /api/terms.
+        log = self._start_tmux_fixture()
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        fast_wt = add_worktree(api, os.path.join(dh.M, 'fast-wt'), 'fast-lane')
+        res_wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
+        self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': fast_wt}}}])
+        jar = self._enroll_and_unlock()
+        fast_real = os.path.realpath(fast_wt)
+        res_real = os.path.realpath(res_wt)
+        env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
+        conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
+
+        for bad_mode in (None, '', 'AUTO', 'auto ', 'manual', 'bypass', True, 1, ['yolo'], {'mode': 'auto'}):
+            for kind in ('lane-fast', 'lane-research'):
+                r = dh.post('/api/terms', {'kind': kind, 'repo': 'api', 'cli': 'claude', 'mode': bad_mode}, jar)
+                self.assertEqual(r.status, 400, f'should reject {kind} mode={bad_mode!r}')
+        for shell_body in (
+            {'kind': 'shell-local', 'repo': 'api', 'mode': 'auto'},
+            {'kind': 'shell-host', 'repo': 'api', 'mode': 'yolo'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'mode': 'auto'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'mode': 'yolo'},
+        ):
+            self.assertEqual(dh.post('/api/terms', shell_body, jar).status, 400, f'should reject {shell_body!r}')
+
+        fast_cases = (
+            ('claude', 'auto', 'claude --permission-mode auto'),
+            ('claude', 'yolo', 'claude --permission-mode bypassPermissions'),
+            ('codex', 'auto', 'codex --approve-for-me'),
+            ('codex', 'yolo', 'codex --dangerously-bypass-approvals-and-sandbox'),
+            ('opencode', 'auto', 'opencode --auto'),
+            ('opencode', 'yolo', 'opencode --auto'),
+            ('antigravity', 'auto', 'agy --mode auto'),
+            ('antigravity', 'yolo', 'agy --dangerously-skip-permissions'),
+        )
+        for cli, mode, expect_cmd in fast_cases:
+            r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': cli, 'mode': mode}, jar)
+            self.assertEqual(r.status, 201, f'{cli}/{mode}: {r.body!r}')
+            sess = r.json()
+            self.assertEqual(sess['mode'], mode)
+            launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
+            self.assertIn(f'-c {fast_real} {env_prefix} {expect_cmd} ; set-option', launch)
+            self.assertIn(f'@conveyor_mode {mode}', launch)
+            self.assertNotIn('--dangerously-bypass-hook-trust', launch)
+            self.assertNotIn('--bare', launch)
+            listed = next(s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == sess['id'])
+            self.assertEqual(listed['mode'], mode)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        # Plain shell sessions omit mode in GET /api/terms (and legacy 11-field list-sessions lines parse cleanly).
+        r_sh = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local'}, jar)
+        self.assertEqual(r_sh.status, 201)
+        listed_sh = next(s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == r_sh.json()['id'])
+        self.assertNotIn('mode', listed_sh)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r_sh.json()['id']}, jar).status, 200)
+        legacy = ds._term_parse_session_line('ct-1\t1700000000\t0\tforeman\tapi\tmax\tlbl\tclaude\t/tmp/s\t0\t')
+        self.assertNotIn('mode', legacy)
+
+        pack_path = os.path.join(api, '.conveyor', 'project.json')
+        for cli in ('claude', 'codex', 'opencode', 'antigravity'):
+            dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': cli, 'model': 'm', 'effort': 'low'}}}))
+            for mode in ('auto', 'yolo'):
+                r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'mode': mode}, jar)
+                self.assertEqual(r.status, 201, f'research {cli}/{mode}: {r.body!r}')
+                sess = r.json()
+                self.assertEqual(sess['mode'], mode)
+                launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {res_real}' in ln), '')
+                expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode {mode}'
+                self.assertIn(f'-c {res_real} {expected_cmd} ; set-option', launch)
+                self.assertIn(f'@conveyor_mode {mode}', launch)
+                self.assertNotIn('--dangerously-bypass-hook-trust', launch)
+                self.assertNotIn('--bare', launch)
+                self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
 
 if __name__ == '__main__':

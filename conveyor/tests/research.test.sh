@@ -35,7 +35,7 @@ t_researchmcp() {
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}
     | .models.allowed += {"codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"&& claude --strict-mcp-config --mcp-config /dev/null" ]] &&
+  [[ $out == *"&& claude --strict-mcp-config --mcp-config /dev/null --permission-mode auto" ]] &&
     jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}' "$w/.claude/settings.local.json" >/dev/null ||
     fail "default Claude launch inherits MCP: $out"
 
@@ -53,7 +53,7 @@ t_researchmcp() {
 
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"XDG_CONFIG_HOME=$ST/lanes/research-config/research.ochome OPENCODE_CONFIG=$ST/lanes/research-config/research.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1"*"CONVEYOR_GUARD_SETTINGS=$ST/lanes/research-config/research.settings"*"CONVEYOR_RESEARCH_CLI=opencode"*'opencode --model p/model#high' ]] &&
+  [[ $out == *"XDG_CONFIG_HOME=$ST/lanes/research-config/research.ochome OPENCODE_CONFIG=$ST/lanes/research-config/research.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1"*"CONVEYOR_GUARD_SETTINGS=$ST/lanes/research-config/research.settings"*"CONVEYOR_RESEARCH_CLI=opencode"*'opencode --model p/model#high --auto' ]] &&
     jq -e --arg p "file://$engine/opencode/v2" '.mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' "$ST/lanes/research-config/research.opencode.json" >/dev/null ||
     fail "OpenCode inherits project or global MCP or misses v2 guard plugin: $out"
 
@@ -64,7 +64,7 @@ t_researchmcp() {
   [[ $out == *"cannot replace"* ]] && grep -q mail "$CODEX_HOME/config.toml" || fail "unsafe MCP write: $out"
   rm "$w/.agents/mcp_config.json"
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"agy --model gem-1 --effort high" ]] && jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null ||
+  [[ $out == *"agy --model gem-1 --effort high --mode auto" ]] && jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null ||
     fail "agy inherits workspace MCP: $out"
   hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") || fail "missing agy guard"
   bash -c "$hook" <<<'{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"mail","ToolName":"send"}}}' |

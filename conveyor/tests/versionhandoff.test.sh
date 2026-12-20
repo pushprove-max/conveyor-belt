@@ -245,7 +245,7 @@ t_conveyorpidcheck() {
         bad-json) printf '{bad' > "$ST/loop.json" ;;
         dead-pid) jq -n --argjson p "$deadpid" --arg s "$dead_st" --arg c "$B" '{pid:$p,started:$s,commit:$c}' > "$ST/loop.json" ;;
         bad-started) jq -n --argjson p "$livepid" --arg c "$B" '{pid:$p,started:"Mon Jan  1 00:00:00 1999",commit:$c}' > "$ST/loop.json" ;;
-        # @tsv emits two adjacent tabs for ""/null started; IFS=$'\t' read (conveyor.sh:76) collapses them, putting
+        # @tsv emits two adjacent tabs for ""/null started; IFS=$'\t' read (conveyor.sh:103) collapses them, putting
         # commit into ol_t and leaving ol_c empty, so these catch a handoff leak from empty/null started, not p_alive.
         empty-started) jq -n --argjson p "$livepid" --arg c "$B" '{pid:$p,started:"",commit:$c}' > "$ST/loop.json" ;;
         null-started) jq -n --argjson p "$livepid" --arg c "$B" '{pid:$p,started:null,commit:$c}' > "$ST/loop.json" ;;
@@ -258,7 +258,7 @@ t_conveyorpidcheck() {
     done
     [ ! -e "$log" ] || fail "invalid PID/start-time handed off: $(cat "$log")"
 
-    # Check p_alive directly for an empty start time because conveyor.sh:76's IFS=$'\t' read never passes "" to it.
+    # Check p_alive directly for an empty start time because conveyor.sh:103's IFS=$'\t' read never passes "" to it.
     local pa_rc=0
     ( . "$SRC/lib/portable.sh" && p_alive "$livepid" "" ) || pa_rc=$?
     [ "$pa_rc" = 1 ] || fail "p_alive empty start time: expected rc=1, got rc=$pa_rc"

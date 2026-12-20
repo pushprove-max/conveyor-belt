@@ -8,9 +8,10 @@
 (() => {
   'use strict';
   let ctx, how;  // the panel's ctx and its way of placing (ids, nest, stay), for the draw in progress (placed)
-  // A row's key: the id its data gives it (a rule, a group of rules, an issue, a preset, a model, a seat, a figure, an
-  // action), else its tag and class. Rows of one box with the same key are told apart by their place among them (keyed).
-  const IDS = ['rule', 'set', 'issue', 'group', 'preset', 'model', 'seat', 'figure', 'act'];
+  // A row's key: the id its data gives it (a rule, a group of rules, an issue, a card, a preset, a model, a seat, a
+  // figure, an action, a lane kind, a queue tier), else its tag and class. Rows of one box with the same key are told
+  // apart by their place among them (keyed).
+  const IDS = ['rule', 'set', 'issue', 'card', 'group', 'preset', 'model', 'seat', 'figure', 'act', 'kind', 'tier'];
   function keyOf(n) {
     const id = how.ids.find((k) => n.dataset[k] !== undefined);
     return id ? `${n.tagName}:${id}:${n.dataset[id]}` : `${n.tagName}.${n.className}`;
@@ -31,7 +32,8 @@
   const CONTROLS = 'a[href], button, input, textarea, select, label, summary';
   const NEST = ['section, nav, ul, ol, li, table, thead, tbody, tr, details, .rules-top, .rules-indexed, .rules-pick, .rules-sets',
     '.rules-row, .rules-split-grid, .rules-stats, .rules-price-seats, [data-price-group], .pre-two, .pre-listbox, .pre-tools, .pre-tscroll, .pre-cards, .pre-card, .pre-detail',
-    '.rules-row[data-rule="lanes"] > .rules-ctl, .lanes, .lanes-grid, .lanes-lane', '.rules-subnav, .rules-subnav-views, .rules-subnav-side, .rules-summary'].join(', ');
+    '.rules-row[data-rule="lanes"] > .rules-ctl, .lanes, .lanes .rules-seg, .lanes-tray, .lanes-grid, .lanes-lane, .lanes-body, .lanes-tok, .lanes-now, .lanes-queue, .lanes-counts, .lanes-alerts, .lanes-one',
+    '.rules-subnav, .rules-subnav-views, .rules-subnav-side, .rules-summary'].join(', ');
   const whole = (n) => !n.matches(how.nest) && (n.matches(CONTROLS) || !!n.querySelector(CONTROLS));
   // A panel may name the controls it keeps (how.stay: those whose handlers read only the page and the panel's state,
   // or are their onclick or onchange, which the kept node takes from its new copy: handlers). Then such a control, and
@@ -39,7 +41,9 @@
   // control, and each part that holds one, is put in as its new copy at each draw.
   const stays = (n) => !how.stay || [n, ...n.querySelectorAll(CONTROLS)].every((x) => !x.matches(CONTROLS) || x.matches(how.stay));
   const anew = (o, f) => o.tagName !== f.tagName || (whole(f) && !(how.stay && stays(f)));
-  const RULES = { ids: IDS, nest: NEST, stay: null };
+  // Buttons and links inside Lanes (and queue links at cap 1) stay in place: their click handlers are onclick (button())
+  // and their drag/press handlers use on(), so put() updates them in place without replacing nodes.
+  const RULES = { ids: IDS, nest: NEST, stay: '.lanes button, .lanes a[href], .lanes-one a[href]' };
   // A kept control's handler set as a property (onclick, onchange) is its new copy's: it reads the new snapshot.
   const ON = ['onclick', 'onchange'];
   function handlers(n, f) { ON.forEach((k) => { if (n[k] !== f[k]) n[k] = f[k]; }); }
@@ -64,8 +68,8 @@
     return box;
   }
   // A field's value, check and part check (indeterminate) are not in its markup: a kept field n (and each under it)
-  // takes its new copy's, which the draw set from the record, the draft or the text typed. Each kept control under it
-  // takes its new copy's handlers.
+  // takes its new copy's, which the draw set from the record, the draft or the text typed. Each kept descendant also
+  // takes its new copy's on() handlers (carry), and each kept control its onclick/onchange handlers.
   const FIELDS = 'input, select, textarea';
   function field(x, y) {
     if (x.value !== y.value) x.value = y.value;
@@ -73,10 +77,14 @@
     if (x.indeterminate !== y.indeterminate) x.indeterminate = y.indeterminate;
   }
   function values(n, f) {
-    const of = (x, sel) => [x, ...x.querySelectorAll(sel)].filter((y) => y.matches(sel));
-    const fs = of(f, FIELDS), cs = of(f, CONTROLS);
-    of(n, FIELDS).forEach((x, i) => { if (fs[i]) field(x, fs[i]); });
-    of(n, CONTROLS).forEach((x, i) => { if (cs[i]) handlers(x, cs[i]); });
+    const all = (x) => [x, ...x.querySelectorAll('*')], ns = all(n), fs = all(f);
+    ns.forEach((x, i) => {
+      const y = fs[i];
+      if (!y) return;
+      if (i) carry(x, y);
+      if (x.matches(FIELDS)) field(x, y);
+      if (x.matches(CONTROLS)) handlers(x, y);
+    });
   }
   // The field the user is in (FIELDS, with the focus) stays the node it is when its new copy is drawn the same: put in
   // as its copy, an open list of a select closes, and a key typed in a field can be lost. It takes its copy's value

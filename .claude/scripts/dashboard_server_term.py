@@ -15,9 +15,11 @@ import urllib.parse
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_term_create as _term_create
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
+import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
 import dashboard_server_term_ws as _term_ws
@@ -26,7 +28,7 @@ import dashboard_server_term_ws_proto as _term_ws_proto
 
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
-TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?}
+TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, takeover?, new?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
 TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
@@ -37,7 +39,7 @@ TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
-    '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}'
+    '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}'
 )
 TERM_TMUX_PANES_FMT = (
     '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
@@ -126,10 +128,10 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line):
-    parts = line.split('\t', 10)
-    if len(parts) < 11:
-        parts += [''] * (11 - len(parts))
-    sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s = parts[:11]
+    parts = line.split('\t', 11)
+    if len(parts) < 12:
+        parts += [''] * (12 - len(parts))
+    sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None
     dead = pane_dead_s == '1'
@@ -147,6 +149,8 @@ def _term_parse_session_line(line):
     }
     if cli:
         item['cli'] = cli
+    if mode:
+        item['mode'] = mode
     attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -390,9 +394,9 @@ def term_kill_session(session_id):
     return {'killed': True, 'sessionId': session_id}
 
 
-def _term_history_session_id(path):
-    """Extract <id> from /api/terms/<id>/history (single segment), or return None for other paths."""
-    prefix, suffix = '/api/terms/', '/history'
+def _term_subpath_session_id(path, suffix):
+    """Extract <id> from /api/terms/<id><suffix> (single segment), or return None for other paths."""
+    prefix = '/api/terms/'
     if not (path.startswith(prefix) and path.endswith(suffix)):
         return None
     session_id = path[len(prefix):-len(suffix)]
@@ -661,7 +665,7 @@ class Terms:
     def terms_get(self, path):
         """GET /api/terms and GET /api/terms/<id>/history: behind authed(); local mode grants direct access from
         Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
-        history_sid = _term_history_session_id(path)
+        history_sid = _term_subpath_session_id(path, '/history')
         action = 'term-history' if history_sid is not None else 'term-status'
         store = _auth.read_store()
         user = self.authed(store)
@@ -745,9 +749,10 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy}]: requires own_page() and authed(); audits every action
-        and refusal."""
-        action = {
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy}] and /api/terms/<id>/image: requires own_page()
+        (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
+        image_sid = _term_subpath_session_id(path, '/image')
+        action = 'term-image' if image_sid is not None else {
             '/api/terms': 'term-create',
             '/api/terms/kill': 'term-kill',
             '/api/terms/unlock': 'term-unlock',
@@ -755,14 +760,18 @@ class Terms:
             '/api/terms/ticket': 'term-ticket',
             '/api/terms/policy': 'term-policy',
         }.get(path, 'term-post')
-        if not self.own_page():
-            self._term_audit(action, '-', result='refused', status=403, reason='own-page')
+        ok_origin = self.own_origin() if image_sid is not None else self.own_page()
+        if not ok_origin:
+            self._term_audit(action, '-', result='refused', status=403,
+                             reason='own-origin' if image_sid is not None else 'own-page')
             return self.send_error(403)
         store = _auth.read_store()
         user = self.authed(store)
         if not user:
             self._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
             return self.reply(401, 'log in to use terminals')
+        if image_sid is not None:
+            return _term_image.term_image_handle(self, user, store, image_sid)
         if path == '/api/terms':
             return self.terms_create(user, store)
         if path == '/api/terms/kill':
@@ -779,20 +788,17 @@ class Terms:
         return self.send_error(404)
 
     def terms_create(self, user, store):
-        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli}."""
+        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli, mode?}."""
         body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
         if body is None:
             return None
-        kind, repo, cli = body.get('kind'), body.get('repo'), body.get('cli')
-        repo_ok = isinstance(repo, str) and bool(_base.REPO.fullmatch(repo))
-        shell_ok = kind in ('shell-local', 'shell-host') and set(body) == {'kind', 'repo'} and repo_ok
-        foreman_ok = kind == 'foreman' and repo_ok and _term_foreman.term_foreman_body_ok(body)
-        lane = _term_lane.TERM_LANE_LAUNCHERS.get(kind) if isinstance(kind, str) else None
-        lane_ok = (lane is not None and set(body) == {'kind', 'repo', 'cli'} and repo_ok
-                   and isinstance(cli, str) and cli in lane[0])
-        if not (shell_ok or foreman_ok or lane_ok):
+        parsed, err_msg = _term_create.parse_create_body(body)
+        if parsed is None:
             self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
-            return self.send_error(400)
+            return self.reply(400, err_msg) if err_msg else self.send_error(400)
+        kind, repo, cli, lane, perm_mode = (
+            parsed['kind'], parsed['repo'], parsed['cli'], parsed['lane'], parsed['mode'],
+        )
         more = {'cli': cli} if (kind == 'foreman' or lane is not None) else {}
         if kind == 'foreman':
             more.update({k: True for k in ('takeover', 'new') if body.get(k) is True})
@@ -807,9 +813,10 @@ class Terms:
             )
             if kind == 'foreman':
                 takeover, new = body.get('takeover') is True, body.get('new') is True
-                session = _term_foreman.term_create_foreman(repo, cli, grant['user'], takeover=takeover, new=new)
+                session = _term_foreman.term_create_foreman(repo, cli, grant['user'], takeover=takeover, new=new,
+                                                            mode=perm_mode)
             elif lane is not None:
-                session = lane[1](repo, cli, grant['user'])
+                session = lane[1](repo, cli, grant['user'], mode=perm_mode)
             elif kind == 'shell-host':
                 session = _term_host.term_create_host_shell(repo, grant['user'])
             else:

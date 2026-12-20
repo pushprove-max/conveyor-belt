@@ -36,6 +36,14 @@ def _term_local_checkout_mod():
     return local_checkout
 
 
+def _term_mode_mod():
+    conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+    from pylib import term_mode
+    return term_mode
+
+
 def _term_read_json_nofollow(path):
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
@@ -93,7 +101,7 @@ def _term_valid_groups(raw_groups):
 
 
 def _term_host_meta():
-    """Read hostfile.sh output plus raw host.json foreman.groups, stateDir, and records[].ledger."""
+    """Read hostfile.sh output plus raw host.json foreman.groups and stateDir."""
     host_data = _control.read_host_file(_control.board_main())
     try:
         raw = _control.host_file()
@@ -107,14 +115,7 @@ def _term_host_meta():
     state_dir = _term_expand_tilde(state_dir) if isinstance(state_dir, str) and state_dir else None
     if state_dir and (not os.path.isabs(state_dir) or _base.CONTROL_CHAR.search(state_dir)):
         state_dir = None
-    ledgers = {}
     raw_recs = raw.get('records')
-    if isinstance(raw_recs, list):
-        for rec in raw_recs:
-            if isinstance(rec, dict) and isinstance(rec.get('repo'), str) and isinstance(rec.get('ledger'), str):
-                led = _term_expand_tilde(rec['ledger'])
-                if os.path.isabs(led) and not _base.CONTROL_CHAR.search(led):
-                    ledgers[rec['repo']] = led
     records = [(r['repo'], r['main']) for r in host_data['records']]
     return {
         'host': host_data['host'],
@@ -128,7 +129,6 @@ def _term_host_meta():
         'groups': groups,
         'stateDir': state_dir,
         'stateOwner': _term_state_owner(raw),
-        'ledgers': ledgers,
     }
 
 
@@ -350,9 +350,10 @@ def _term_foreman_script(cwd):
 
 
 def term_foreman_body_ok(body):
-    """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional boolean takeover/new."""
+    """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional takeover/new/mode.
+    The POST handler validates mode values once via term_mode.parse_mode."""
     keys = set(body)
-    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new'}):
+    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new', 'mode'}):
         return False
     if 'takeover' in body and not isinstance(body['takeover'], bool):
         return False
@@ -362,11 +363,25 @@ def term_foreman_body_ok(body):
     return isinstance(cli, str) and cli in TERM_FOREMAN_CLIS
 
 
-def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
-    """Validate cli and repo, resolve verified local checkout (or group's first project), enforce MAX_TERM_SESSIONS,
-    detect external Foremen (refusing with 409 when external and takeover is False), and start the official
-    `foreman --cli <cli>` (with `--new` when new is True) inside conveyor-term tmux. When takeover is True, sets
-    CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
+def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False):
+    env_args = [f'CONVEYOR_MAIN={cwd}']
+    if takeover:
+        env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
+    argv = ['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli]
+    if new:
+        argv.append('--new')
+    if cli == 'claude':
+        argv.extend(_term_mode_mod().cli_mode_args('claude', mode))
+    return argv
+
+
+def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto'):
+    """Validate cli and repo, resolve verified local checkout (or group's first project), enforce
+    MAX_TERM_SESSIONS, detect external Foremen (refusing with 409 when external and takeover is False), and start the
+    official `foreman --cli <cli>` (with `--new` when new is True, and `--permission-mode <...>` for Claude) inside
+    conveyor-term tmux. Non-Claude Foremen run terminal.launch (deny_all) with no interactive CLI permission prompts
+    and accept only mode='auto' (the POST handler validates mode once and refuses mode='yolo'). When takeover is
+    True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under claim.lock."""
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
@@ -376,14 +391,8 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')
     primary = info['primaryRepo']
     label = f'{primary} foreman ({cli})'
-    env_args = [f"CONVEYOR_MAIN={info['cwd']}"]
-    if takeover:
-        env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
-    argv = ['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli]
-    if new:
-        argv.append('--new')
-    cmd = shlex.join(argv)
-    extra_fields = {'cli': cli, 'group': info['group'], 'projects': info['projects']}
+    cmd = shlex.join(_term_foreman_argv(conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new))
+    extra_fields = {'cli': cli, 'mode': mode, 'group': info['group'], 'projects': info['projects']}
     if takeover:
         extra_fields['takeover'] = True
     if new:
@@ -407,7 +416,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False):
         owner=owner,
         cwd=info['cwd'],
         command=cmd,
-        extra_options=(('@conveyor_cli', cli),),
+        extra_options=(('@conveyor_cli', cli), ('@conveyor_mode', mode)),
         before_create=before_create,
         extra_fields=extra_fields,
     )

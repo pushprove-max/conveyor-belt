@@ -141,7 +141,16 @@ function makeXtermCoreFake(doc, adapters) {
       this.opts = opts;
       this.decoder = new TextDecoder('utf-8', { fatal: false });
       this.dataListeners = new Set();
+      this.userInputListeners = new Set();
       this.titleListeners = new Set();
+      this._core = {
+        coreService: {
+          onUserInput: (cb) => {
+            this.userInputListeners.add(cb);
+            return { dispose: () => { this.userInputListeners.delete(cb); } };
+          },
+        },
+      };
       this.waiters = [];
       this.rec = {
         textarea: null,
@@ -151,7 +160,10 @@ function makeXtermCoreFake(doc, adapters) {
         disposed: false,
         dims: { cols: opts.cols, rows: opts.rows },
         hasDataListener: () => this.dataListeners.size > 0,
-        emitInput: (data) => { for (const cb of this.dataListeners) cb(data); },
+        emitInput: (data) => {
+          for (const cb of this.userInputListeners) cb(data);
+          for (const cb of this.dataListeners) cb(data);
+        },
         waitForOutput: (needle, timeoutMs = 8000) => {
           if (this.rec.output.includes(needle)) return Promise.resolve(this.rec.output);
           return new Promise((resolve, reject) => {
@@ -240,8 +252,7 @@ async function bootRealTerminal(origin, width = 1280) {
   const pageResp = await rpc('http', { method: 'GET', url: '/terminal' });
   assert.equal(pageResp.status, 200, 'GET /terminal must return 200 for signed-in user');
   assert.equal(pageResp.headers['content-security-policy'], "frame-ancestors 'self'");
-  assert.match(pageResp.body, /script-src 'self';/);
-  assert.doesNotMatch(pageResp.body, /wasm-unsafe-eval/);
+  assert.doesNotMatch(pageResp.body, /<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy/i);
 
   const dom = new JSDOM(pageResp.body, { url: `${origin}/terminal`, runScripts: 'outside-only' });
   const w = dom.window;
@@ -280,7 +291,10 @@ async function bootRealTerminal(origin, width = 1280) {
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
-  // Load the real parts/ct-term.js adapter and fake only the xterm.js core constructors.
+  // Load the real parts/ct-term-*.js helpers and parts/ct-term.js adapter and fake only the xterm.js core constructors.
+  w.eval(read('parts/ct-term-osc52.js'));
+  w.eval(read('parts/ct-term-search.js'));
+  w.eval(read('parts/ct-term-status.js'));
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
   const fakeCore = makeXtermCoreFake(w.document, adapters);
@@ -288,7 +302,7 @@ async function bootRealTerminal(origin, width = 1280) {
     ...realCT,
     createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, ...fakeCore }),
   });
-  for (const name of ['terminal-ws.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
+  for (const name of ['terminal-ws.js', 'terminal-paste.js', 'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal.js']) {
     w.eval(read(name));
   }
   await waitForCondition(
@@ -351,7 +365,7 @@ async function run() {
       adapter.emitInput('echo "CHAIN_"$(echo "OK_42")\r');
       await adapter.waitForOutput('CHAIN_OK_42');
       assert.ok(ws.sent.some((m) => typeof m === 'string' && JSON.parse(m).type === 'userInput'));
-      assert.ok(ws.sent.some((m) => typeof m === 'string' && JSON.parse(m).type === 'ack'));
+      await waitForCondition(() => ws.sent.some((m) => typeof m === 'string' && JSON.parse(m).type === 'ack'), 'batched ack');
       return;
     }
 

@@ -1825,10 +1825,15 @@ host must run its own `conveyor-term` service.
 
 ### xterm.js isolation
 
-`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `@xterm/addon-web-links` 0.12.0 are vendored under
-`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page keeps `script-src 'self'` with no
-`'wasm-unsafe-eval'`, allows `'unsafe-inline'` in `style-src` on `/terminal` only for xterm.js styles, and sends
-`frame-ancestors 'self'` on `/terminal` routes so only the Board can frame it.
+`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0, `@xterm/addon-web-links` 0.12.0, `@xterm/addon-unicode11` 0.9.0,
+`@xterm/addon-webgl` 0.19.0, `@xterm/addon-search` 0.16.0, `@xterm/addon-image` 0.9.0, `@xterm/addon-progress` 0.2.0,
+`@xterm/addon-program-status` 0.1.0 and `@xterm/addon-ligatures` 0.11.0-beta.334 are vendored under
+`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page uses WebGL2 when available and falls back to
+the built-in DOM renderer on errors or context loss. Ligatures stay off by default; set `{"ligatures":true}` in
+`localStorage` under `conveyor-terminal-prefs-1` to turn them on with locally installed fonts. `/terminal` does not set
+a `<meta http-equiv="Content-Security-Policy">` tag, so it does not restrict WebAssembly decoders, inline images or
+fonts. The server still sends `Content-Security-Policy: frame-ancestors 'self'` on `/terminal` routes so only the Board
+can frame it. The rest of the Board keeps `script-src 'self'` and `img-src 'self'` with no `'wasm-unsafe-eval'`.
 
 ## Cores kept for you
 

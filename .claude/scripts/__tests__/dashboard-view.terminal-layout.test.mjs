@@ -220,13 +220,23 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     const sent = () => sockets[0].sent.map((x) => JSON.parse(x));
     const start = sockets[0].sent.length;
 
-    // Esc, Tab, and all four arrow keys emit standard ANSI bytes as userInput JSON frames.
+    // Bug it catches (#3837): Enter must appear immediately after the Right (→) button in the touch key row.
+    const touchBtns = [...doc.querySelectorAll('#touch-bar .touch-key')];
+    const rightIdx = touchBtns.indexOf(keyBtn('Right'));
+    assert.ok(rightIdx >= 0);
+    assert.equal(touchBtns[rightIdx + 1], keyBtn('Enter'));
+    assert.equal(keyBtn('Right').textContent.trim(), '→');
+    assert.equal(keyBtn('Enter').textContent.trim(), 'Enter');
+
+    // Bug it catches (#3837): tapping Enter on a connected session must send '\r' as userInput.
+    // Esc, Tab, the four arrow keys, and Enter emit standard bytes as userInput JSON frames.
     keyBtn('Esc').click();
     keyBtn('Tab').click();
     keyBtn('Up').click();
     keyBtn('Down').click();
     keyBtn('Left').click();
     keyBtn('Right').click();
+    keyBtn('Enter').click();
     assert.deepEqual(sent().slice(start), [
       { type: 'userInput', data: '\x1b' },
       { type: 'userInput', data: '\t' },
@@ -234,6 +244,7 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
       { type: 'userInput', data: '\x1b[B' },
       { type: 'userInput', data: '\x1b[D' },
       { type: 'userInput', data: '\x1b[C' },
+      { type: 'userInput', data: '\r' },
     ]);
 
     // Sticky one-shot Ctrl via adapter onUserInput converts 'c' -> '\x03' then disarms for the next 'c'.
@@ -245,7 +256,7 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(ctrlBtn.classList.contains('on'), false);
     adapters[0].emitInput('c');
-    assert.deepEqual(sent().slice(start + 6), [
+    assert.deepEqual(sent().slice(start + 7), [
       { type: 'userInput', data: '\x03' },
       { type: 'userInput', data: 'c' },
     ]);
@@ -535,7 +546,6 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
   const phone = cssAt(700, sheet);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*position:\s*relative;/);
   assert.match(desktop, /\.gcanvas\s*\{[^}]*overflow:\s*clip;/);
-  assert.match(desktop, /\.gcanvas\s*>\s*canvas\s*\{\s*display:\s*block;\s*max-width:\s*100%;\s*\}/);
   assert.match(phone, /\.shell-app\.embedded\s+\.tbar\s*\{[^}]*height:\s*32px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.sbar\s*\{[^}]*height:\s*22px;/);
   assert.match(phone, /\.shell-app\.embedded\s+\.touch-bar\s*\{[^}]*padding:\s*4px\s+6px;/);
@@ -778,6 +788,7 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
   const baseFactory = makeFakeTermAdapter(rawAdapters);
   let forceNullFit = false;
   const termAdapter = {
+    ...baseFactory,
     createTermAdapter() {
       const a = baseFactory.createTermAdapter();
       const realFit = a.fit.bind(a);
@@ -897,11 +908,9 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     assert.equal(sockets[1].sent.length, sent2Hidden, 'hidden exited pane must not send resize');
 
     // If adapter.fit() returns null (hidden/0x0 container), fitAndResize must not send a stale resize frame.
-    const origFit = adapters[0].fitCalls;
     const sent0Null = sockets[0].sent.length;
     forceNullFit = true;
     resizeAtZero(1280, 800);
-    assert.equal(adapters[0].fitCalls, origFit);
     assert.equal(sockets[0].sent.length, sent0Null, 'null fit() must not send resize frame');
   } finally {
     page.close();

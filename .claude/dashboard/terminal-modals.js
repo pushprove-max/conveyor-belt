@@ -122,9 +122,21 @@
     );
   }
 
-  function buildNewPayload(newKind, repo, cli) {
-    if (NEW_LANE_KINDS.has(newKind)) return { kind: newKind, repo, cli };
-    return (cli === 'shell-local' || cli === 'shell-host') ? { kind: cli, repo } : { kind: 'foreman', repo, cli };
+  function isShellCli(cli) {
+    return cli === 'shell-local' || cli === 'shell-host';
+  }
+
+  function supportsYoloMode(newKind, cli) {
+    if (!cli || isShellCli(cli)) return false;
+    return NEW_LANE_KINDS.has(newKind) || cli === 'claude';
+  }
+
+  function buildNewPayload(newKind, repo, cli, mode) {
+    const payload = NEW_LANE_KINDS.has(newKind)
+      ? { kind: newKind, repo, cli }
+      : (isShellCli(cli) ? { kind: cli, repo } : { kind: 'foreman', repo, cli });
+    if (supportsYoloMode(newKind, cli) && mode === 'yolo') payload.mode = 'yolo';
+    return payload;
   }
 
   function openUnlockModal(ctx) {
@@ -154,11 +166,19 @@
   function resolveCliValue(current, isResearch, configured, policy) {
     if (isResearch) {
       if (configured) return configured;
-      return (current === 'shell-local' || current === 'shell-host') ? 'claude' : current;
+      return isShellCli(current) ? 'claude' : current;
     }
     if (!policy.allowHost && current === 'shell-host') return 'shell-local';
     if (policy.remoteOnly && (!current || current === 'shell-local')) return 'shell-host';
     return current;
+  }
+
+  function syncModeField(ctx) {
+    const { els, state } = ctx;
+    const hide = !supportsYoloMode(state.newKind, els.newCli.value);
+    els.newModeRow.hidden = hide;
+    els.newMode.disabled = hide;
+    if (hide) els.newMode.value = 'auto';
   }
 
   function syncCliOptions(ctx) {
@@ -180,6 +200,7 @@
     els.newCli.value = resolveCliValue(els.newCli.value, isResearch, configured, policy);
     els.newCli.disabled = isResearch && !configured;
     els.newSubmit.disabled = !repo || !els.newCli.value || (isResearch && !configured);
+    syncModeField(ctx);
   }
 
   function choiceSummaryFor(state, repo, cli) {
@@ -298,6 +319,8 @@
     actions.setErr(els.newError, '');
     const rawKind = openSpec && openSpec.kind;
     state.newKind = resolveOpenLaneKind(rawKind);
+    els.newSession.value = state.newKind || 'foreman';
+    els.newMode.value = 'auto';
     fillNewProjectSelect(ctx, openSpec);
     syncCliOptions(ctx);
     const mapped = mappedOpenCli(rawKind);
@@ -310,6 +333,7 @@
     } else if (policy.remoteOnly) {
       els.newCli.value = 'shell-host';
     }
+    syncModeField(ctx);
     updateCliNote(ctx);
     actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
   }
@@ -650,6 +674,26 @@
     await actions.activateSession(created.id);
   }
 
+  function handleSessionChange(ctx) {
+    const { els, state } = ctx;
+    state.newKind = resolveOpenLaneKind(els.newSession.value);
+    syncCliOptions(ctx);
+    updateCliNote(ctx);
+  }
+
+  function wireNewModalEvents(ctx) {
+    const { els } = ctx;
+    els.newProject.addEventListener('change', () => {
+      syncCliOptions(ctx);
+      updateCliNote(ctx);
+    });
+    els.newSession.addEventListener('change', () => handleSessionChange(ctx));
+    els.newCli.addEventListener('change', () => {
+      syncModeField(ctx);
+      updateCliNote(ctx);
+    });
+  }
+
   function createTermModals(deps) {
     const ctx = {
       els: deps.els,
@@ -672,6 +716,7 @@
       handlePolicySubmit: (ev) => handlePolicySubmit(ctx, ev),
       syncCliOptions: () => syncCliOptions(ctx),
       updateCliNote: () => updateCliNote(ctx),
+      wireNewModalEvents: () => wireNewModalEvents(ctx),
     };
   }
 

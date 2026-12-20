@@ -1,7 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
-// WebSocket message handling, exited-session output replay, and disconnect reconciliation for /terminal.
+// WebSocket transport helpers, message handling, exited-session output replay, and disconnect reconciliation for /terminal.
 (() => {
   'use strict';
+
+  const ACK_FLUSH_BYTES = 16384;
+  const ACK_FLUSH_DELAY_MS = 100;
+
+  function sendWsJson(entry, payload) {
+    const ws = entry && entry.ws;
+    if (!ws || ws.readyState !== 1) return;
+    ws.send(JSON.stringify(payload));
+  }
+
+  function sendWsBinary(entry, bytes) {
+    const ws = entry && entry.ws;
+    if (!ws || ws.readyState !== 1) return;
+    ws.send(bytes);
+  }
+
+  function clearReconnectTimer(entry) {
+    if (!entry || entry.reconnectTimer === null) return;
+    window.clearTimeout(entry.reconnectTimer);
+    entry.reconnectTimer = null;
+  }
+
+  function clearPendingAck(entry) {
+    if (!entry) return;
+    if (entry.ackTimer !== null && entry.ackTimer !== undefined) {
+      window.clearTimeout(entry.ackTimer);
+      entry.ackTimer = null;
+    }
+    entry.pendingAckBytes = 0;
+  }
+
+  function closeEntryWs(entry) {
+    if (!entry) return false;
+    entry.progress = null;
+    clearPendingAck(entry);
+    if (!entry.ws) return false;
+    const ws = entry.ws;
+    entry.ws = null;
+    try { ws.close(); } catch { /* closing */ }
+    return true;
+  }
+
+  function flushPendingAck(ctx, entry) {
+    if (!entry) return;
+    const bytes = entry.pendingAckBytes || 0;
+    clearPendingAck(entry);
+    if (bytes > 0 && entry.ws && entry.ws.readyState === 1) {
+      ctx.actions.sendWsJson(entry, { type: 'ack', bytes });
+    }
+  }
 
   async function loadExitOutput(ctx, entry) {
     if (!entry || entry.disposed || entry.exitOutputLoaded || !entry.adapter) return;
@@ -63,17 +113,23 @@
         : null);
     if (!bytes || bytes.byteLength === 0) return;
     const len = bytes.byteLength;
+    const ws = entry.ws;
     entry.hasOutput = true;
-    entry.adapter.write(bytes, () => ctx.actions.sendWsJson(entry, { type: 'ack', bytes: len }));
+    entry.adapter.write(bytes, () => {
+      if (entry.disposed || !ws || entry.ws !== ws || ws.readyState !== 1) return;
+      entry.pendingAckBytes = (entry.pendingAckBytes || 0) + len;
+      if (entry.pendingAckBytes >= ACK_FLUSH_BYTES) {
+        flushPendingAck(ctx, entry);
+      } else if (entry.ackTimer === null || entry.ackTimer === undefined) {
+        entry.ackTimer = window.setTimeout(() => flushPendingAck(ctx, entry), ACK_FLUSH_DELAY_MS);
+      }
+    });
   }
 
   async function openExitedSession(ctx, entry) {
-    if (entry.ws) {
-      const ws = entry.ws;
-      entry.ws = null;
-      try { ws.close(); } catch { /* closing */ }
-    }
+    closeEntryWs(entry);
     entry.status = 'exited';
+    entry.programStatus = null;
     const bannerWasHidden = ctx.els.bannerDisc.hidden;
     ctx.actions.renderChrome();
     if (bannerWasHidden === ctx.els.bannerDisc.hidden) {
@@ -83,6 +139,7 @@
   }
 
   async function reconcileClosedSession(ctx, entry) {
+    clearPendingAck(entry);
     const { state, actions } = ctx;
     if (!state.unlocked || entry.disposed || state.tabs.get(entry.id) !== entry) return;
     let data;
@@ -119,6 +176,13 @@
   }
 
   window.DASH_TERM_WS = Object.freeze({
+    ACK_FLUSH_BYTES,
+    ACK_FLUSH_DELAY_MS,
+    sendWsJson,
+    sendWsBinary,
+    clearReconnectTimer,
+    clearPendingAck,
+    closeEntryWs,
     loadExitOutput,
     parseWsControlMessage,
     handleWsMessage,

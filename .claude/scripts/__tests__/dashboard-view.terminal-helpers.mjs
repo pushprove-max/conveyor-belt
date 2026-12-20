@@ -35,9 +35,12 @@ export function makeFakeWsClass(sockets) {
 
 export function makeFakeTermAdapter(adapters) {
   return {
+    MAX_SEARCH_LEN: 500,
     createTermAdapter() {
       const inputCbs = new Set();
       const replyCbs = new Set();
+      const progressCbs = new Set();
+      const programStatusCbs = new Set();
       const textarea = { kind: 'term-textarea', focus() {} };
       const rec = {
         textarea,
@@ -54,6 +57,9 @@ export function makeFakeTermAdapter(adapters) {
         pasteCalls: [],
         selectedText: '',
         getSelectionCalls: 0,
+        findCalls: [],
+        findResult: true,
+        clearSearchCalls: 0,
         bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
@@ -61,6 +67,8 @@ export function makeFakeTermAdapter(adapters) {
         dims: { cols: 80, rows: 24 },
         emitInput: (data) => { for (const cb of inputCbs) cb(data); },
         emitReply: (data) => { for (const cb of replyCbs) cb(data); },
+        emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
+        emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
       };
       const adapter = {
         async mount(el, opts) {
@@ -99,6 +107,8 @@ export function makeFakeTermAdapter(adapters) {
         },
         onUserInput(cb) { inputCbs.add(cb); return () => inputCbs.delete(cb); },
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
+        onProgressChange(cb) { progressCbs.add(cb); return () => progressCbs.delete(cb); },
+        onProgramStatusChange(cb) { programStatusCbs.add(cb); return () => programStatusCbs.delete(cb); },
         resize(cols, rows) { rec.dims = { cols, rows }; return { cols, rows }; },
         fit() { rec.fitCalls += 1; rec.fontCalls.push('fit'); return { cols: 120, rows: 36 }; },
         paste(text) {
@@ -107,6 +117,15 @@ export function makeFakeTermAdapter(adapters) {
           return true;
         },
         getSelection() { rec.getSelectionCalls += 1; return rec.selectedText; },
+        findNext(query, opts) {
+          rec.findCalls.push({ dir: 'next', query, opts: opts ? { ...opts } : undefined });
+          return typeof rec.findResult === 'function' ? Boolean(rec.findResult('next', query, opts)) : Boolean(rec.findResult);
+        },
+        findPrevious(query, opts) {
+          rec.findCalls.push({ dir: 'prev', query, opts: opts ? { ...opts } : undefined });
+          return typeof rec.findResult === 'function' ? Boolean(rec.findResult('prev', query, opts)) : Boolean(rec.findResult);
+        },
+        clearSearch() { rec.clearSearchCalls += 1; return true; },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };
@@ -127,6 +146,31 @@ export function jsonResp(body, status = 200) {
 
 export function setViewportWidth(w, width) {
   Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: width });
+}
+
+export function installFakeTimers(w) {
+  let nextId = 1;
+  const timers = [];
+  w.setTimeout = (fn, ms) => {
+    const rec = { id: nextId++, fn, ms, cleared: false, ran: false };
+    timers.push(rec);
+    return rec.id;
+  };
+  w.clearTimeout = (id) => {
+    const rec = timers.find((t) => t.id === id);
+    if (rec) rec.cleared = true;
+  };
+  return {
+    timers,
+    flush(delayMs) {
+      for (const rec of timers) {
+        if (!rec.cleared && !rec.ran && (delayMs === undefined || rec.ms <= delayMs)) {
+          rec.ran = true;
+          rec.fn();
+        }
+      }
+    },
+  };
 }
 
 export async function bootTerminalPage({
@@ -161,6 +205,8 @@ export async function bootTerminalPage({
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
   w.eval(read('terminal-ws.js'));
+  w.eval(read('terminal-paste.js'));
+  w.eval(read('terminal-find.js'));
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-chrome.js'));
   w.eval(read('terminal-modals.js'));

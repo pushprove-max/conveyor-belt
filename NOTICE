@@ -8,9 +8,13 @@ Copyright © 2010-2024 three.js authors, licensed under the MIT License
 (see .claude/dashboard/vendor/three/LICENSE).
 
 This product includes xterm.js 6.0.0 (@xterm/xterm 6.0.0, @xterm/addon-fit 0.11.0,
-@xterm/addon-web-links 0.12.0; https://xtermjs.org), in .claude/dashboard/vendor/xterm/,
+@xterm/addon-web-links 0.12.0, @xterm/addon-unicode11 0.9.0, @xterm/addon-webgl 0.19.0, @xterm/addon-search 0.16.0, @xterm/addon-image 0.9.0, @xterm/addon-program-status 0.1.0, @xterm/addon-ligatures 0.11.0-beta.334; https://xtermjs.org), in .claude/dashboard/vendor/xterm/,
 Copyright (c) 2017-2019, The xterm.js authors, licensed under the MIT License
-(see .claude/dashboard/vendor/xterm/LICENSE).
+(see .claude/dashboard/vendor/xterm/LICENSE). @xterm/addon-ligatures includes font-ligatures code,
+Copyright (c) 2018 Jeffrey Principe, licensed under the MIT License, and bundles opentype.js,
+Copyright (c) 2020 Frederik De Bleser, licensed under the MIT License, and lru-cache,
+licensed under the Blue Oak Model License 1.0.0 (https://blueoakcouncil.org/license/1.0.0)
+(all in .claude/dashboard/vendor/xterm/addon-ligatures.js.LICENSE.txt).
 
 This product includes STE80 Humanizer (https://github.com/Dodaios/ste80-humanizer), its SKILL.md at commit
 0d6f7994a581205aba615e0663a4c509d8a35c7d, in conveyor/rules/ste80.md, Copyright (c) 2026 Dodaios,

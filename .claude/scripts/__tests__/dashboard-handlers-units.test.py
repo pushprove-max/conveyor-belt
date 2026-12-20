@@ -132,7 +132,7 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
 
     def test_framing_headers_for_pulse_login_and_board(self):
         # Bug it catches (#3717): /pulse lacked frame-ancestors 'self' for /terminal embedding, /login or /index.html
-        # lacked frame-ancestors 'none', or CSP weakened /terminal or /pulse script-src.
+        # lacked frame-ancestors 'none', or CSP weakened /pulse script-src.
         import gzip
 
         pulse_page = (Path(h.VIEW) / 'pulse.html').read_bytes()

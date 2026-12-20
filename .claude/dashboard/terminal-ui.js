@@ -37,6 +37,7 @@
     Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
     Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
     Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
+    Object.freeze({ id: 'Enter', label: 'Enter', bytes: '\r' }),
     Object.freeze({ id: 'Copy', label: 'Copy', bytes: null }),
     Object.freeze({ id: 'Paste', label: 'Paste', bytes: null }),
   ]);
@@ -191,6 +192,15 @@
       btnSplit: byId('btn-split'),
       srailBackdrop: byId('srail-backdrop'),
       touchBar: byId('touch-bar'),
+      btnFind: byId('btn-find'),
+      findBar: byId('find-bar'),
+      findInput: byId('find-input'),
+      btnFindCase: byId('btn-find-case'),
+      btnFindRegex: byId('btn-find-regex'),
+      btnFindPrev: byId('btn-find-prev'),
+      btnFindNext: byId('btn-find-next'),
+      btnFindClose: byId('btn-find-close'),
+      findStatus: byId('find-status'),
       btnHistory: byId('btn-history'),
       sendkeyMenu: byId('sendkey-menu'),
       sendkeySummary: byId('sendkey-summary'),
@@ -469,6 +479,7 @@
     els.btnSplit.classList.toggle('on', splitOn);
     els.btnSplit.setAttribute('aria-pressed', String(splitOn));
     syncTouchBar(ctx);
+    if (window.DASH_TERM_FIND) window.DASH_TERM_FIND.syncFindUi(ctx);
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
     els.btnSbarDisconnect.hidden = !connected;
@@ -564,79 +575,6 @@
     ctx.actions.focusEntry(entry);
   }
 
-  function handlePasteEvent(ctx, ev) {
-    const { state } = ctx;
-    if (isInputBlocked(ctx)) return;
-    const entry = activeEntryOf(state);
-    const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(entry) || !entry.adapter) return;
-    const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
-      ? ev.clipboardData.getData('text/plain')
-      : '';
-    const info = splitPasteLines(raw);
-    if (!info.isMultiline) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    entry.adapter.paste(info.text);
-  }
-
-  async function writeClipboardText(text) {
-    const clip = window.navigator && window.navigator.clipboard;
-    if (!clip || typeof clip.writeText !== 'function') return false;
-    try {
-      await clip.writeText(text);
-    } catch {
-      return false;
-    }
-    return true;
-  }
-
-  async function handleTouchCopy(ctx) {
-    const { state, actions } = ctx;
-    const entry = activeEntryOf(state);
-    if (isInputBlocked(ctx) || !isEntryConnected(entry) || !entry.adapter) return;
-    const targetId = entry.id;
-    const text = entry.adapter.getSelection();
-    if (!text) {
-      actions.showNotice('No text selected. Press and hold on the terminal to select text.');
-      return;
-    }
-    const copied = await writeClipboardText(text);
-    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
-    if (!copied) {
-      actions.showNotice('Clipboard write is unavailable. Allow clipboard access and try again.', null, true);
-      return;
-    }
-    actions.showNotice('Copied selected text.');
-  }
-
-  async function handleTouchPaste(ctx) {
-    const { state, actions } = ctx;
-    const entry = activeEntryOf(state);
-    if (isInputBlocked(ctx) || !isEntryConnected(entry)) return;
-    const targetId = entry.id;
-    const clip = window.navigator && window.navigator.clipboard;
-    if (!clip || typeof clip.readText !== 'function') {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
-      return;
-    }
-    let raw;
-    try {
-      raw = await clip.readText();
-    } catch {
-      actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
-      return;
-    }
-    if (isInputBlocked(ctx) || state.activeId !== targetId) return;
-    const liveEntry = activeEntryOf(state);
-    const session = activeSessionOf(state);
-    if (!session || !isEntryConnected(liveEntry)) return;
-    if (typeof raw !== 'string' || !raw) return;
-    if (liveEntry.adapter) {
-      liveEntry.adapter.paste(raw);
-    }
-  }
-
   function handleTouchKeyClick(ctx, ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
     if (!btn || btn.disabled) return;
@@ -657,11 +595,11 @@
     }
     setCtrlArmed(ctx, false);
     if (id === 'Copy') {
-      handleTouchCopy(ctx);
+      window.DASH_TERM_PASTE.handleTouchCopy(ctx);
       return;
     }
     if (id === 'Paste') {
-      handleTouchPaste(ctx);
+      window.DASH_TERM_PASTE.handleTouchPaste(ctx);
       return;
     }
     const bytes = touchBytesForKey(id);
@@ -687,6 +625,7 @@
     if (!ctx.ui.ctrlArmed || isInputBlocked(ctx)) return false;
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
     if (isEditableOutsidePanes(ctx, ev.target)) return false;
+    if (ctx.els.findBar && ctx.els.findBar.contains(ev.target)) return false;
     const mapped = ctrlByteForChar(ev.key);
     if (mapped === null) return false;
     const entry = activeEntryOf(ctx.state);
@@ -796,6 +735,7 @@
       closeHistory(ctx, true);
       return true;
     }
+    if (window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleEscape(ctx)) return true;
     return false;
   }
 
@@ -826,7 +766,7 @@
     document.addEventListener('click', (ev) => {
       if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) setSendkeyOpen(els, false);
     });
-    els.panes.addEventListener('paste', (ev) => handlePasteEvent(ctx, ev), true);
+    els.panes.addEventListener('paste', (ev) => window.DASH_TERM_PASTE.handlePasteEvent(ctx, ev), true);
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(pointer: coarse)');
@@ -843,7 +783,7 @@
     const session = activeSessionOf(state);
     const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
     if (!cmd) return;
-    if (!(await writeClipboardText(cmd))) {
+    if (!(await window.DASH_TERM_PASTE.writeClipboardText(cmd))) {
       actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
       return;
     }
@@ -921,12 +861,18 @@
         historyLines: [],
         historySeq: 0,
         historyLoaded: false,
+        searchOpen: false,
+        searchSessionId: null,
+        searchQuery: '',
+        searchCase: false,
+        searchRegex: false,
         endSessionId: null,
         killingIds: new Set(),
         ctrlArmed: false,
         keyboardOpen: false,
       },
     };
+    if (window.DASH_TERM_FIND) window.DASH_TERM_FIND.wireFindEvents(ctx);
     wireHistoryEvents(ctx);
     wireControlEvents(ctx);
     wireLifecycleEvents(ctx);
@@ -937,6 +883,7 @@
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
+      handleFindShortcut: (ev) => Boolean(window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleShortcut(ctx, ev)),
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,
       desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
@@ -981,6 +928,12 @@
     readTermFontFamily,
     pickSplitPair,
     collectUiEls,
+    activeSessionOf,
+    activeEntryOf,
+    isEntryConnected,
+    isInputBlocked,
+    setCtrlArmed,
+    setSendkeyOpen,
     splitPasteLines,
     filterHistoryLines,
     formatHistoryTitle,

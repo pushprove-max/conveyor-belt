@@ -118,8 +118,13 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to start a local shell, a build-host shell over non-multiplexed SSH (`ControlMaster=no`,
-`ControlPath=none`), a Foreman or a lane session. At 820 pixels
+terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane** or **Research lane**
+(default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
+non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`); **Fast lane** and **Research lane** start the selected
+lane session. For agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
+guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
+(SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
+and accept only **Auto**. At 820 pixels
 wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
@@ -134,6 +139,12 @@ build host's name in place of `LOCAL` in the status bar and pane header, and in 
 header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
 local and remote sessions, the rail header shows each label separated by a comma.
 
+- **Find** opens a live search bar over the active terminal (`@xterm/addon-search`). With focus in the terminal pane,
+  press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
+  terminal. Press `Enter` for the next match and `Shift+Enter` for the previous match. Select `Aa` to match case, or
+  `.*` to search by regular expression. The search bar limits queries to 500 characters. Invalid regular expressions
+  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar, clear
+  highlights, and return focus to the terminal.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -141,6 +152,15 @@ local and remote sessions, the rail header shows each label separated by a comma
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
 - Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
+- Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
+  under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
+  local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
+- Programs inside the terminal can display inline images with SIXEL or iTerm2's inline image protocol (IIP: PNG, JPEG
+  and GIF). Kitty graphics protocol is not supported. Each pane loads `@xterm/addon-image` with bounded memory and size
+  limits (`storageLimit` 64 MiB, `pixelLimit` 4096 × 4096, `sixelSizeLimit` and `iipSizeLimit` 16 MiB, and
+  `enableSizeReports` off). `/terminal` has no `<meta>` Content-Security-Policy tag. The rest of the Board keeps
+  `script-src 'self'` and `img-src 'self'` with no `'wasm-unsafe-eval'` or `blob:`. If the addon fails to load, the
+  terminal still opens without inline image rendering.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
@@ -153,9 +173,18 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
+- Programs inside the terminal can report progress with OSC 9;4. `/terminal` draws a thin bar along the bottom edge of
+  that session's tab and rail row. Normal progress uses the theme's accent color. Error progress uses the error color
+  (red), paused uses the warning color (amber), and indeterminate progress uses a moving info bar (static with reduced
+  motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
+- While a session is connected, its tab and left-rail row show live program status from OSC 7501 sequences: a colored
+  dot, a status badge (`idle`, `working`, `done`, `blocked` or `error`, with progress percentage or `permission`,
+  `question` or `auth` kind when reported) and an optional plain-text label (up to 40 characters). The status bar
+  still shows **Connected**. Disconnecting, an error or a session exit clears the program status so only the
+  connection status or **exited** badge shows.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Copy** and **Paste**. On those screens, the terminal keeps
+  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
   **Keyboard** to open the on-screen keyboard and focus the terminal, and select it again to close the keyboard. Opening
   **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. On phones (700 pixels wide or
@@ -184,7 +213,7 @@ local and remote sessions, the rail header shows each label separated by a comma
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
   and writable.
-- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal canvas. When embedded in the Board, it
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal. When embedded in the Board, it
   moves focus back to the Board shell.
 - Keyboard focus on the first control in the top bar shows a **Skip to terminal** link that moves focus to the
   terminal workspace.
@@ -206,6 +235,38 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
   to the active terminal.
+
+### Mermaid diagrams
+
+You can render Mermaid diagrams as Unicode or ASCII box-drawing art inside `/terminal` with
+[`termaid`](https://github.com/fasouto/termaid), an optional pure-Python CLI. It needs no `@xterm/addon-image` and no
+Chromium.
+
+Install it yourself when you want it (Conveyor does not auto-install or vendor it):
+
+- `brew install termaid`
+- `pip install termaid`
+- `uvx termaid`
+
+Run `termaid` from Claude Code, Codex, Antigravity, OpenCode, or a plain shell:
+
+```sh
+termaid diagram.mmd
+echo "graph LR; A-->B" | termaid
+termaid --ascii diagram.mmd
+termaid --theme <name> diagram.mmd
+```
+
+Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. For inline
+rendering in Claude Code replies, you can also install the optional Claude Code plugin:
+
+```sh
+/plugin install termaid --marketplace fasouto/termaid
+```
+
+See [fasouto/termaid](https://github.com/fasouto/termaid) for upstream install and theme options.
+`conveyor.sh doctor` reports the path to `termaid` when it is on `PATH`, or `not installed (optional)` otherwise. It
+never runs `termaid` or `uvx`.
 
 ## Install the Board
 
