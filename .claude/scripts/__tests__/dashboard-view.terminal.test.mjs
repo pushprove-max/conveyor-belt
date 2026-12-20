@@ -4363,3 +4363,188 @@ test('New terminal shows 409 error in #new-error and stays open when Fast lane s
     page.close();
   }
 });
+
+// Bug it catches (#3839): New terminal Mode field did not default to Auto, omitted mode:'yolo' on YOLO-capable agent
+// sessions (foreman claude, lane-fast, lane-research), or failed to hide/disable/reset Mode and omit mode on shells or non-Claude Foremen.
+test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, and hides/omits mode for shells', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' },
+  ];
+  const posted = [];
+  let seq = 0;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: { api: 'opencode' },
+      });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      seq += 1;
+      return jsonResp({ id: `s-mode-${seq}`, ...body, label: `mode ${seq}` }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: `tok-mode-${seq}` });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const btnNew = doc.getElementById('btn-new');
+    const sessionSel = doc.getElementById('new-session');
+    const cliSel = doc.getElementById('new-cli');
+    const modeRow = doc.getElementById('new-mode-row');
+    const modeSel = doc.getElementById('new-mode');
+    const submit = () => findButton(doc, 'Start terminal').click();
+    const change = (el, value) => {
+      el.value = value;
+      el.dispatchEvent(new w.Event('change'));
+    };
+
+    // Initial open defaults to Foreman + shell-local with Mode hidden/disabled and defaulted to Auto.
+    btnNew.click();
+    assert.deepEqual([...modeSel.options].map((o) => [o.value, o.textContent]), [['auto', 'Auto'], ['yolo', 'YOLO']]);
+    assert.equal(modeSel.value, 'auto');
+    assert.equal(cliSel.value, 'shell-local');
+    assert.equal(modeRow.hidden, true);
+    assert.equal(modeSel.disabled, true);
+    submit();
+    await settle();
+    await settle();
+
+    // shell-host hides/disables Mode and omits mode from POST body.
+    btnNew.click();
+    change(cliSel, 'shell-host');
+    assert.equal(modeRow.hidden, true);
+    assert.equal(modeSel.disabled, true);
+    submit();
+    await settle();
+    await settle();
+
+    // Foreman + Claude Code shows Mode, defaults to Auto, and posts mode: 'yolo'.
+    btnNew.click();
+    change(cliSel, 'claude');
+    assert.equal(modeRow.hidden, false);
+    assert.equal(modeSel.disabled, false);
+    assert.equal(modeSel.value, 'auto');
+    change(modeSel, 'yolo');
+    submit();
+    await settle();
+    await settle();
+
+    // Foreman + non-Claude CLIs hide/disable Mode, reset YOLO back to Auto, and omit mode from POST body.
+    for (const cli of ['codex', 'opencode', 'antigravity']) {
+      btnNew.click();
+      change(cliSel, 'claude');
+      change(modeSel, 'yolo');
+      change(cliSel, cli);
+      assert.equal(modeRow.hidden, true);
+      assert.equal(modeSel.disabled, true);
+      assert.equal(modeSel.value, 'auto');
+      submit();
+      await settle();
+      await settle();
+    }
+
+    // Fast lane + Codex posts mode: 'yolo'; switching to Login shell hides Mode and omits mode.
+    btnNew.click();
+    change(sessionSel, 'lane-fast');
+    change(cliSel, 'shell-local');
+    assert.equal(modeRow.hidden, true);
+    assert.equal(modeSel.disabled, true);
+    submit();
+    await settle();
+    await settle();
+
+    btnNew.click();
+    change(sessionSel, 'lane-fast');
+    change(cliSel, 'codex');
+    assert.equal(modeRow.hidden, false);
+    assert.equal(modeSel.disabled, false);
+    assert.equal(modeSel.value, 'auto');
+    change(modeSel, 'yolo');
+    submit();
+    await settle();
+    await settle();
+
+    // Research lane + configured OpenCode shows Mode and posts mode: 'yolo'.
+    btnNew.click();
+    change(sessionSel, 'lane-research');
+    assert.equal(cliSel.value, 'opencode');
+    assert.equal(modeRow.hidden, false);
+    assert.equal(modeSel.disabled, false);
+    assert.equal(modeSel.value, 'auto');
+    change(modeSel, 'yolo');
+    submit();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted, [
+      { kind: 'shell-local', repo: 'api' },
+      { kind: 'shell-host', repo: 'api' },
+      { kind: 'foreman', repo: 'api', cli: 'claude', mode: 'yolo' },
+      { kind: 'foreman', repo: 'api', cli: 'codex' },
+      { kind: 'foreman', repo: 'api', cli: 'opencode' },
+      { kind: 'foreman', repo: 'api', cli: 'antigravity' },
+      { kind: 'lane-fast', repo: 'api', cli: 'shell-local' },
+      { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' },
+      { kind: 'lane-research', repo: 'api', cli: 'opencode', mode: 'yolo' },
+    ]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3839): closing #modal-new left Mode set to YOLO so the next open silently reused YOLO.
+test('closing #modal-new resets Mode to Auto', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [] });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const btnNew = doc.getElementById('btn-new');
+    const cliSel = doc.getElementById('new-cli');
+    const modeSel = doc.getElementById('new-mode');
+    const pickYolo = () => {
+      btnNew.click();
+      cliSel.value = 'claude';
+      cliSel.dispatchEvent(new w.Event('change'));
+      modeSel.value = 'yolo';
+      modeSel.dispatchEvent(new w.Event('change'));
+      assert.equal(modeSel.value, 'yolo');
+    };
+
+    pickYolo();
+    doc.getElementById('new-close').click();
+    assert.equal(modeSel.value, 'auto');
+    btnNew.click();
+    cliSel.value = 'claude';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.equal(modeSel.value, 'auto');
+    doc.getElementById('new-cancel').click();
+
+    pickYolo();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(modeSel.value, 'auto');
+    btnNew.click();
+    cliSel.value = 'claude';
+    cliSel.dispatchEvent(new w.Event('change'));
+    assert.equal(modeSel.value, 'auto');
+  } finally {
+    page.close();
+  }
+});

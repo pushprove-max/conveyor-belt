@@ -523,3 +523,19 @@ test('isCoarsePointer, isTouchViewport, and inputModeForViewport handle phone wi
   assert.equal(ui.inputModeForViewport(true, false), 'none');
   assert.equal(ui.inputModeForViewport(true, true), 'text');
 });
+
+// Bug it catches (#3839): buildNewPayload dropped mode:'yolo' on YOLO-capable agent sessions or leaked mode on shells or non-Claude Foremen.
+test('buildNewPayload sends mode yolo only for YOLO-capable agent sessions', () => {
+  const modals = loadModals();
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'claude', 'yolo'), { kind: 'foreman', repo: 'api', cli: 'claude', mode: 'yolo' });
+  assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'codex', 'yolo'), { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' });
+  assert.deepEqual(modals.buildNewPayload('lane-research', 'api', 'opencode', 'yolo'), { kind: 'lane-research', repo: 'api', cli: 'opencode', mode: 'yolo' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'claude', 'auto'), { kind: 'foreman', repo: 'api', cli: 'claude' });
+  assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'codex'), { kind: 'lane-fast', repo: 'api', cli: 'codex' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'codex', 'yolo'), { kind: 'foreman', repo: 'api', cli: 'codex' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'opencode', 'yolo'), { kind: 'foreman', repo: 'api', cli: 'opencode' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'antigravity', 'yolo'), { kind: 'foreman', repo: 'api', cli: 'antigravity' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-local', 'yolo'), { kind: 'shell-local', repo: 'api' });
+  assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-host', 'yolo'), { kind: 'shell-host', repo: 'api' });
+  assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'shell-local', 'yolo'), { kind: 'lane-fast', repo: 'api', cli: 'shell-local' });
+});

@@ -737,7 +737,7 @@
       return;
     }
     const cli = els.newCli.value;
-    const payload = window.DASH_TERM_MODALS.buildNewPayload(state.newKind, repo, cli);
+    const payload = window.DASH_TERM_MODALS.buildNewPayload(state.newKind, repo, cli, els.newMode.value);
     els.newSubmit.disabled = true;
     let session;
     try {

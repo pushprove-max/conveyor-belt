@@ -602,6 +602,7 @@
     } else if (modalEl === els.modalNew) {
       state.newKind = null;
       els.newSession.value = 'foreman';
+      els.newMode.value = 'auto';
       actions.syncCliOptions();
       actions.setErr(els.newError, '');
     } else if (modalEl === els.modalPolicy) {
@@ -659,6 +660,8 @@
       newSession: byId('new-session'),
       newCli: byId('new-cli'),
       newCliHost: byId('new-cli-host'),
+      newModeRow: byId('new-mode-row'),
+      newMode: byId('new-mode'),
       newChoiceTitle: byId('new-choice-title'),
       newChoiceDesc: byId('new-choice-desc'),
       newCliNote: byId('new-cli-note'),
