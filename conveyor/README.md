@@ -954,7 +954,7 @@ call goes to `guard.sh`. A refusal is exit 2 with the hook's message, which Code
 | No web search beyond what the hooks see | (Claude's WebSearch goes through the hooks) | Codex's web search is off: Codex runs it on its side and gives it no hook |
 
 The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite), `view_image` (as Read) and Serena's search
-tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `lib/serena.sh`); any other tool is refused. An
+tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `data/serena-tools.json`); any other tool is refused. An
 `update_plan` or `view_image` call runs without `opencode/guard.sh` only under the plain-matcher and plain-glob
 conditions above. Guards that cannot run (no settings file, the runner failing) refuse every call. No guard of a
 Claude session goes unenforced in a Codex one, so the card's report names none. The seat refuses to start, and the

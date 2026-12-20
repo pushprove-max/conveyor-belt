@@ -12,7 +12,6 @@
 // refused, as is any call when the guards cannot run: never run unguarded.
 // Usage: node guard.mjs <the card's settings file> <worktree> < <the call>
 import { readFileSync, writeSync } from "node:fs"
-import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { abs, patchcalls, screen, unguarded } from "../opencode/screen.mjs"
 
@@ -33,19 +32,42 @@ const TOOLS = {
 }
 
 // The MCP tools a card session may call: mcp__serena__<tool> for each tool of SERENAREAD, Serena's search tools, read
-// from its one source, ../lib/serena.sh (its one line `SERENAREAD=(<tool> ...)`). Every other MCP tool writes, runs a
-// command or changes Serena, and is refused; so is every MCP call when that line cannot be read.
+// from its shared validated JSON source ../data/serena-tools.json (shared with ../lib/serena.sh). Every other MCP tool
+// writes, runs a command or changes Serena, and is refused; so is every MCP call when that JSON cannot be read or
+// fails validation.
+const SERENATOOLS = fileURLToPath(new URL("../data/serena-tools.json", import.meta.url))
+const TOOL_RE = /^[a-z_]+$/
+
+const checktoollist = (obj, key, src) => {
+  const list = obj[key]
+  if (!Array.isArray(list) || list.length === 0) no(`conveyor: ${key} in ${src} must be a nonempty JSON array, so no MCP tool may be used: refused`)
+  const seen = new Set()
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i]
+    if (typeof t !== "string" || !TOOL_RE.test(t)) no(`conveyor: ${key}[${i}] in ${src} is not a permitted tool name (${JSON.stringify(t)}), so no MCP tool may be used: refused`)
+    if (seen.has(t)) no(`conveyor: ${key}[${i}] in ${src} repeats tool ${t}, so no MCP tool may be used: refused`)
+    seen.add(t)
+  }
+  return seen
+}
+
 const serenaread = () => {
-  const src = join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "serena.sh")
-  let lines, why
-  try {
-    lines = readFileSync(src, "utf8").split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => l.startsWith("SERENAREAD="))
-    why = lines.length ? `lines ${lines.map(([i]) => i).join(" and ")} each set it` : "no line sets it"
-  } catch (e) { lines = []; why = `the file does not read: ${e.code || e.message}` }
-  const m = lines.length === 1 ? /^SERENAREAD=\(([a-z_]+(?: [a-z_]+)*)\)$/.exec(lines[0][1]) : null
-  if (lines.length === 1 && !m) why = `line ${lines[0][0]} is ${JSON.stringify(lines[0][1])}`
-  if (!m) no(`conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in ${src}) cannot be read (${why}), so no MCP tool may be used: refused`)
-  return m[1].split(" ").map((t) => `mcp__serena__${t}`)
+  let raw, data
+  try { raw = readFileSync(SERENATOOLS, "utf8") } catch (e) {
+    no(`conveyor: the Serena tool list ${SERENATOOLS} cannot be read (${e.code || e.message}), so no MCP tool may be used: refused`)
+  }
+  try { data = JSON.parse(raw) } catch (e) {
+    no(`conveyor: the Serena tool list ${SERENATOOLS} is not valid JSON (${e.message}), so no MCP tool may be used: refused`)
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data))
+    no(`conveyor: the Serena tool list ${SERENATOOLS} must be a JSON object, so no MCP tool may be used: refused`)
+  const keys = Object.keys(data).sort()
+  if (keys.length !== 2 || keys[0] !== "SERENAREAD" || keys[1] !== "SERENAWRITE")
+    no(`conveyor: the Serena tool list ${SERENATOOLS} must contain only SERENAREAD and SERENAWRITE (got ${keys.join(",") || "none"}), so no MCP tool may be used: refused`)
+  const read = checktoollist(data, "SERENAREAD", SERENATOOLS)
+  const write = checktoollist(data, "SERENAWRITE", SERENATOOLS)
+  for (const t of read) if (write.has(t)) no(`conveyor: tool ${t} in ${SERENATOOLS} appears in both SERENAREAD and SERENAWRITE, so no MCP tool may be used: refused`)
+  return [...read].map((t) => `mcp__serena__${t}`)
 }
 
 try {

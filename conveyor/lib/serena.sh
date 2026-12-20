@@ -21,19 +21,50 @@ SERENAMISS='Serena rule on, but serena is not installed'
 # itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a Codex or Antigravity session
 # and a Claude review or judge get SERENAREAD alone (agy/mcp.mjs reads it from the file serenaagy()
 # writes), and a Claude build, fix or testfix session (bypass mode, where only a refusal holds) is refused SERENAWRITE.
-# The Codex guard hook (codex/guard.mjs) reads this one line as it is: keep it one line of names.
-SERENAREAD=(find_symbol find_referencing_symbols get_symbols_overview)
+# Both lists load from data/serena-tools.json (serenatools()), shared with codex/guard.mjs.
+SERENAREAD=() SERENAWRITE=() SERENALOAD='' SERENA_ERR=''
+# The shared JSON file that lists SERENAREAD and SERENAWRITE: from CODE (a card's pinned copy), else HERE, else beside
+# this file (a test that sources lib/serena.sh directly).
+serenatoolsfile() {
+  if [ -n "${CODE:-}" ]; then printf '%s\n' "$CODE/data/serena-tools.json"
+  elif [ -n "${HERE:-}" ]; then printf '%s\n' "$HERE/data/serena-tools.json"
+  else printf '%s\n' "${BASH_SOURCE[0]%/*}/../data/serena-tools.json"; fi
+}
+# Reads and validates SERENAREAD and SERENAWRITE from data/serena-tools.json (one JSON object with only those two keys,
+# each a nonempty array of unique [a-z_]+ names, disjoint between the lists). Clears all three globals and sets
+# SERENA_ERR on failure so callers fail closed without emitting an empty tool restriction.
 # A Claude session gets MCP tools deferred, by name alone, until a ToolSearch call loads them: a session that is not
-# told so never calls them (#1823's first cards made no Serena call). Its prompt gives the one call that loads them. A
+# told so never calls them (#1823's first cards made no Serena call). SERENALOAD gives the one call that loads them. A
 # Claude review or judge gets no such line: its tools (reviewtools(), lib/review.sh) hold no ToolSearch, so Serena's
 # tools load at its start. Nor does a session through a proxy whose toolSearch is "false" (proxytoolsearch(),
 # lib/control.sh): it gets no ToolSearch either (serenaargs()).
-SERENALOAD="Serena's tools start deferred: before your first search of code, load them with one ToolSearch call, \
-query \"select:$(printf 'mcp__serena__%s,' "${SERENAREAD[@]}" | sed 's/,$//')\"."
-SERENAWRITE=(create_text_file replace_content replace_in_files delete_lines replace_lines insert_at_line replace_symbol_body
-  insert_after_symbol insert_before_symbol rename_symbol safe_delete_symbol write_memory edit_memory delete_memory rename_memory
-  execute_shell_command serena_repl open_dashboard activate_project remove_project onboarding jet_brains_move
-  jet_brains_safe_delete jet_brains_inline_symbol jet_brains_rename jet_brains_debug)
+serenatools() {
+  local f out r=() w=()
+  f=$(serenatoolsfile)
+  SERENAREAD=() SERENAWRITE=() SERENALOAD='' SERENA_ERR=''
+  [ -f "$f" ] && [ -r "$f" ] || { SERENA_ERR="$f is missing or unreadable"; return 1; }
+  out=$(jq -ser '
+    def check($k):
+      if (.[$k] | type) != "array" then error($k + " must be an array")
+      elif (.[$k] | length) == 0 then error($k + " must not be empty")
+      elif any(.[$k][]; (type != "string") or (test("\\A[a-z_]+\\z") | not)) then error($k + " has an invalid tool name")
+      elif (.[$k] | length) != (.[$k] | unique | length) then error($k + " has duplicate tool names")
+      else .[$k] end;
+    if length != 1 then error("must contain exactly one JSON value")
+    elif (.[0] | type) != "object" then error("top-level value must be an object")
+    elif (.[0] | keys_unsorted | sort) != ["SERENAREAD", "SERENAWRITE"] then error("keys must be SERENAREAD and SERENAWRITE")
+    else
+      (.[0] | check("SERENAREAD")) as $r | (.[0] | check("SERENAWRITE")) as $w |
+      if any($r[]; . as $x | any($w[]; . == $x)) then error("SERENAREAD and SERENAWRITE overlap")
+      else ($r | join(" ")), ($w | join(" ")) end
+    end
+  ' "$f" 2>&1) || { SERENA_ERR="$f: ${out//$'\n'/; }"; return 1; }
+  IFS=' ' read -r -a r <<<"${out%%$'\n'*}"
+  IFS=' ' read -r -a w <<<"${out#*$'\n'}"
+  SERENAREAD=("${r[@]}") SERENAWRITE=("${w[@]}")
+  SERENALOAD="Serena's tools start deferred: before your first search of code, load them with one ToolSearch call, query \"select:$(printf 'mcp__serena__%s,' "${SERENAREAD[@]}" | sed 's/,$//')\"."
+}
+serenatools || :
 
 # The serena on PATH, as one JSON object: {installed, path, version}; version is the first line `serena --version`
 # prints within 10 seconds, null when it prints none. The snapshot's key serena (snapshot()) and doctor read it.
@@ -81,6 +112,7 @@ serenaargs() { # <worktree> <role> <agent>
   SERENA_A=() SERENA_SAY='' SERENA_NO=''; rm -f "$1.mcp.json"
   [ "$3" != antigravity ] || serenaagyoff "$1"
   [ -n "$2" ] && [ "$3" != opencode ] && [[ ,$(serenarule), == *",$2,"* ]] || return 0
+  serenatools || { echo "conveyor: card ${1##*/}: Serena tool list is invalid ($SERENA_ERR): its $2 session starts without Serena" >&2; return 0; }
   p=$(type -P serena) || { echo "conveyor: card ${1##*/}: $SERENAMISS: its $2 session starts without it" >&2; return 0; }
   serenaexclude "$1" || { echo "conveyor: card ${1##*/}: .serena/ could not be added to git's exclude file, so Serena's project files would join the change: its $2 session starts without Serena" >&2; return 0; }
   # --agent-interface tools only for a Serena whose start-mcp-server lists it (read within 10 seconds): Serena 1.x has
