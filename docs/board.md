@@ -254,6 +254,12 @@ for each Claude Code session start. A `/clear`, a resume or a compact in that se
 claim in that session opens no new tab either. To stop this, set **Open at start** to Off in Preferences (below), or
 set the plugin option `boardAutoOpen` to false in `/plugin`.
 
+To open the Board in your browser from a terminal, run `conveyor.sh board --open` in your project's checkout. It
+checks the Board's port (from 1 to 65535), starts the Board when nothing listens on that port, waits until the Board
+answers with its login page under its own certificate, and opens `https://localhost:<port>/`. It ignores **Open at
+start**, `boardAutoOpen`, and the once-per-session limit. It never opens a listener that fails the certificate check.
+If the browser opener fails or is missing, it prints the URL to open.
+
 The address that opens in the browser is always `https://localhost:<port>/`. When the host file says
 `{"board": {"lan": true}}` and **No login on this device** is off, `conveyor.sh board` names
 `https://<this host>.local:<port>/`. While the setting is on, only `localhost` lets this machine in with no password.

@@ -250,7 +250,7 @@ t_setupusage() {
     || fail "setup desktop extra gave rc=$RC out=$OUT"
   for spec in '--bad' '--password-file'; do
     ob_run bash -c 'cd "$1" && bash "$2" board "$3"' _ "$S" "$X" "$spec"
-    [ "$RC" = 2 ] && [ "$OUT" = 'usage: conveyor.sh board [--password-file <file>]' ] \
+    [ "$RC" = 2 ] && [ "$OUT" = 'usage: conveyor.sh board [--password-file <file>] [--open]' ] \
       || fail "board $spec gave rc=$RC out=$OUT"
   done
   [ ! -e "$S/.conveyor/project.json" ] && [ ! -e "$S/conveyor/state/control.json" ] \
