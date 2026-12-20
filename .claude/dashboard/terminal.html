@@ -210,10 +210,18 @@
       <button type="button" class="btn" id="new-close">Close</button>
     </div>
     <div class="mbody">
+      <div class="field">
+        <label for="new-project">Project</label>
+        <select id="new-project" name="project"></select>
+      </div>
       <div class="field-grid">
         <div class="field">
-          <label for="new-project">Project</label>
-          <select id="new-project" name="project"></select>
+          <label for="new-session">Session</label>
+          <select id="new-session" name="session">
+            <option value="foreman">Foreman</option>
+            <option value="lane-fast">Fast lane</option>
+            <option value="lane-research">Research lane</option>
+          </select>
         </div>
         <div class="field">
           <label for="new-cli">CLI</label>

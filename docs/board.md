@@ -118,8 +118,10 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to start a local shell, a build-host shell over non-multiplexed SSH (`ControlMaster=no`,
-`ControlPath=none`), a Foreman or a lane session. At 820 pixels
+terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane** or **Research lane**
+(default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
+non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`); **Fast lane** and **Research lane** start the selected
+lane session. At 820 pixels
 wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,

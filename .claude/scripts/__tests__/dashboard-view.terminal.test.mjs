@@ -4002,3 +4002,218 @@ test('desktop fine-pointer viewport keeps inputMode empty and focuses on touch-b
     desktop.close();
   }
 });
+
+// Bug it catches (#3836): picking Fast lane in Session failed to update state.newKind, hide shell-host,
+// update the Fast lane note, or submit {kind: 'lane-fast', repo, cli} to /api/terms.
+test('New terminal Session field picks Fast lane, updates options and note, and posts lane-fast', async () => {
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'api', label: 'api (buildbox shell)' },
+  ];
+  const created = { id: 's-new-lf', kind: 'lane-fast', repo: 'api', cli: 'codex', label: 'api fast lane (codex)' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [] });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-new-lf' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    doc.getElementById('btn-new').click();
+    const sessionSel = doc.getElementById('new-session');
+    const cliSel = doc.getElementById('new-cli');
+    const hostOpt = doc.getElementById('new-cli-host');
+    assert.equal(sessionSel.value, 'foreman');
+    assert.equal(hostOpt.hidden, false);
+
+    cliSel.value = 'codex';
+    cliSel.dispatchEvent(new w.Event('change'));
+    sessionSel.value = 'lane-fast';
+    sessionSel.dispatchEvent(new w.Event('change'));
+    assert.equal(hostOpt.hidden, true);
+    assert.equal(hostOpt.disabled, true);
+    assert.equal(cliSel.value, 'codex');
+    assert.match(doc.getElementById('new-choice-title').textContent, /Fast lane · Codex/);
+    assert.match(doc.getElementById('new-cli-note').textContent, /Fast lane worktree/);
+
+    // Closing resets Session back to Foreman so the next open does not carry Fast lane over.
+    doc.getElementById('new-close').click();
+    assert.equal(sessionSel.value, 'foreman');
+    doc.getElementById('btn-new').click();
+    assert.equal(sessionSel.value, 'foreman');
+    assert.equal(hostOpt.hidden, false);
+
+    sessionSel.value = 'lane-fast';
+    sessionSel.dispatchEvent(new w.Event('change'));
+    cliSel.value = 'codex';
+    cliSel.dispatchEvent(new w.Event('change'));
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'lane-fast', repo: 'api', cli: 'codex' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3836): picking Research lane in Session did not select the project's configured
+// lanes.research CLI or submit {kind: 'lane-research', repo, cli} to /api/terms.
+test('New terminal Session field picks Research lane, locks to lanes.research CLI, and posts lane-research', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const created = { id: 's-new-lr', kind: 'lane-research', repo: 'api', cli: 'opencode', label: 'api research lane' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: { api: 'opencode' },
+      });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-new-lr' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    doc.getElementById('btn-new').click();
+    const sessionSel = doc.getElementById('new-session');
+    const cliSel = doc.getElementById('new-cli');
+    sessionSel.value = 'lane-research';
+    sessionSel.dispatchEvent(new w.Event('change'));
+    assert.equal(cliSel.value, 'opencode');
+    assert.equal(cliSel.disabled, false);
+    for (const opt of cliSel.options) {
+      if (opt.value === 'opencode') {
+        assert.equal(opt.hidden, false);
+        assert.equal(opt.disabled, false);
+      } else {
+        assert.equal(opt.hidden, true);
+        assert.equal(opt.disabled, true);
+      }
+    }
+    assert.match(doc.getElementById('new-choice-title').textContent, /Research lane · OpenCode/);
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'lane-research', repo: 'api', cli: 'opencode' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3836): ?open=lane-research did not sync the Session select to Research lane.
+test('?open=lane-research&repo= selects Research lane in New terminal Session field', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootPage('https://localhost:8443/terminal?open=lane-research&repo=api', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: { api: 'claude' },
+      });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { doc } = page;
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-session').value, 'lane-research');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3836): adding the Session field changed Foreman + Local shell submission from {kind: 'shell-local', repo}.
+test('New terminal Session field keeps Foreman + Local shell posting shell-local without cli', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const created = { id: 's-new-sh', kind: 'shell-local', repo: 'api', label: 'api shell' };
+  const posted = [];
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [] });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return jsonResp(created, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-new-sh' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    doc.getElementById('btn-new').click();
+    const sessionSel = doc.getElementById('new-session');
+    const cliSel = doc.getElementById('new-cli');
+    sessionSel.value = 'foreman';
+    sessionSel.dispatchEvent(new w.Event('change'));
+    cliSel.value = 'shell-local';
+    cliSel.dispatchEvent(new w.Event('change'));
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.deepEqual(posted, [{ kind: 'shell-local', repo: 'api' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3836): a 409 missing-worktree refusal for Fast lane closed the modal or hid the error message.
+test('New terminal shows 409 error in #new-error and stays open when Fast lane start is refused', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const refusal = 'Fast lane worktree for api is missing. Run conveyor.sh lane create in its checkout.';
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [] });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      return jsonResp(refusal, 409);
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    doc.getElementById('btn-new').click();
+    const sessionSel = doc.getElementById('new-session');
+    sessionSel.value = 'lane-fast';
+    sessionSel.dispatchEvent(new w.Event('change'));
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    assert.equal(doc.getElementById('new-error').hidden, false);
+    assert.equal(doc.getElementById('new-error').textContent, refusal);
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+  } finally {
+    page.close();
+  }
+});

@@ -856,11 +856,7 @@
     els.formUnlock.addEventListener('submit', handleUnlockSubmit);
     els.newClose.addEventListener('click', () => setModalState(els.modalNew, false));
     els.newCancel.addEventListener('click', () => setModalState(els.modalNew, false));
-    els.newProject.addEventListener('change', () => {
-      termModals.syncCliOptions();
-      termModals.updateCliNote();
-    });
-    els.newCli.addEventListener('change', () => termModals.updateCliNote());
+    termModals.wireNewModalEvents();
     els.formNew.addEventListener('submit', handleNewSubmit);
     els.takeoverClose.addEventListener('click', () => setModalState(els.modalTakeover, false));
     els.takeoverCancel.addEventListener('click', () => setModalState(els.modalTakeover, false));

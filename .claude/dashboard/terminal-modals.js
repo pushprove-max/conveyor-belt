@@ -298,6 +298,7 @@
     actions.setErr(els.newError, '');
     const rawKind = openSpec && openSpec.kind;
     state.newKind = resolveOpenLaneKind(rawKind);
+    els.newSession.value = state.newKind || 'foreman';
     fillNewProjectSelect(ctx, openSpec);
     syncCliOptions(ctx);
     const mapped = mappedOpenCli(rawKind);
@@ -650,6 +651,23 @@
     await actions.activateSession(created.id);
   }
 
+  function handleSessionChange(ctx) {
+    const { els, state } = ctx;
+    state.newKind = resolveOpenLaneKind(els.newSession.value);
+    syncCliOptions(ctx);
+    updateCliNote(ctx);
+  }
+
+  function wireNewModalEvents(ctx) {
+    const { els } = ctx;
+    els.newProject.addEventListener('change', () => {
+      syncCliOptions(ctx);
+      updateCliNote(ctx);
+    });
+    els.newSession.addEventListener('change', () => handleSessionChange(ctx));
+    els.newCli.addEventListener('change', () => updateCliNote(ctx));
+  }
+
   function createTermModals(deps) {
     const ctx = {
       els: deps.els,
@@ -672,6 +690,7 @@
       handlePolicySubmit: (ev) => handlePolicySubmit(ctx, ev),
       syncCliOptions: () => syncCliOptions(ctx),
       updateCliNote: () => updateCliNote(ctx),
+      wireNewModalEvents: () => wireNewModalEvents(ctx),
     };
   }
 

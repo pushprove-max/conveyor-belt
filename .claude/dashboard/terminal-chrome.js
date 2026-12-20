@@ -601,6 +601,7 @@
       actions.setErr(els.unlockError, '');
     } else if (modalEl === els.modalNew) {
       state.newKind = null;
+      els.newSession.value = 'foreman';
       actions.syncCliOptions();
       actions.setErr(els.newError, '');
     } else if (modalEl === els.modalPolicy) {
@@ -655,6 +656,7 @@
       newCancel: byId('new-cancel'),
       newSubmit: byId('new-submit'),
       newProject: byId('new-project'),
+      newSession: byId('new-session'),
       newCli: byId('new-cli'),
       newCliHost: byId('new-cli-host'),
       newChoiceTitle: byId('new-choice-title'),
