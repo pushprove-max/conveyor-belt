@@ -308,6 +308,11 @@ class Turn(unittest.TestCase):
         self.group()
         root = Path(common.CONVEYOR_MAIN)
         subprocess.run(["git", "init", "-q", root], check=True)
+        # Bug caught (release 1.60.0): remote-SSH local_checkout() skips records[].main and requires
+        # .conveyor/project.json plus a canonical owner/repo remote, so a bare git init fails read_evidence().
+        (root / ".conveyor").mkdir()
+        (root / ".conveyor" / "project.json").write_text("{}")
+        subprocess.run(["git", "-C", root, "remote", "add", "origin", "https://example.com/org/project.git"], check=True)
         plan = root / name
         plan.parent.mkdir(exist_ok=True)
         plan.write_text("## Done when\n- First\n## Done when\n- Second")
