@@ -9,7 +9,7 @@ Conveyor turns your GitHub issues into reviewed, tested commits on your default 
 
 ## What Conveyor is
 
-Conveyor is a Claude Code plugin that turns GitHub issues into reviewed, tested commits on your default branch. Each open issue enters the belt as one card and moves through Pick, Build, Review, Test, Land and Push.
+Conveyor is a standalone command-line tool and local Board that turn GitHub issues into reviewed, tested commits on your default branch. Each open issue enters the belt as one card and moves through Pick, Build, Review, Test, Land and Push. An optional Claude Code plugin adds the `/pulse` side pane, slash commands and session hooks.
 
 Conveyor is built to run several projects at once on one machine. The Board and the /pulse pane show the cards of every project together, and each project keeps its own rules, queue and Foreman. You can pause one project, or all of them at once.
 
@@ -21,22 +21,31 @@ When a card passes, Conveyor lands one commit on your default branch. By default
 
 ## Install
 
-In Claude Code, add the plugin marketplace:
+Run the standalone installer from a copy of this repository (optional `--repo <url>` and `--ref <tag|branch|sha>`):
+
+```
+sh install.sh
+```
+
+The installer downloads into a private temporary directory, installs missing core tools, installs the engine under `~/.local/share/conveyor/versions/<commit>`, and installs the `conveyor` launcher to `~/.local/bin/conveyor`. If `~/.local/bin` is not on your `PATH`, it prints the line to add.
+
+Or install with Homebrew. The formula installs only the `conveyor` launcher under Homebrew's prefix and bootstraps your first engine into per-user storage on first run:
+
+```
+brew tap pushprove-max/conveyor-belt https://github.com/pushprove-max/conveyor-belt
+brew install --HEAD pushprove-max/conveyor-belt/conveyor
+```
+
+### Optional Claude Code plugin
+
+If you use Claude Code, you can also install the plugin for the `/pulse` side pane, slash commands and session hooks:
 
 ```
 /plugin marketplace add pushprove-max/conveyor-belt
-```
-
-Then install the plugin:
-
-```
 /plugin install conveyor-belt@conveyor-belt
 ```
 
-Setup turns on auto-update for this marketplace, so you get each new release. It writes
-`extraKnownMarketplaces.conveyor-belt.autoUpdate: true` in your Claude Code settings file (`~/.claude/settings.json`).
-The `/plugin` toggle cannot turn it off: to turn it off, change that key to `false`
-([Install](docs/setup.md#install)).
+Setup turns on auto-update for this marketplace when Claude Code and the marketplace are present, so you get each new release. It writes `extraKnownMarketplaces.conveyor-belt.autoUpdate: true` in your Claude Code settings file (`~/.claude/settings.json`). The `/plugin` toggle cannot turn it off: to turn it off, change that key to `false` ([Install](docs/setup.md#install)).
 
 Next: [set up, start and start the Foreman](#quick-start).
 
@@ -506,13 +515,27 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 
 ### Set up
 
-In Claude Code, in your project's main checkout, run setup:
+In your project's main checkout, run setup:
 
 ```
-/conveyor-belt:setup
+conveyor setup
 ```
 
-Setup asks who approves changes users will see, where product code lives and which command runs the tests. When your project has test files and no Card Spine yet, it then asks whether each card runs a short list of core tests, the Card Spine, and a release runs every test. On yes, it proposes a first list for you to confirm or edit ([The Card Spine](docs/configuration.md#the-card-spine)). It checks and installs missing requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
+On an interactive terminal, `conveyor setup` asks each setup question without making model calls. It asks who approves changes users will see, where product code lives and which command runs the tests. When your project has test files and no Card Spine yet, it asks whether each card runs a short list of core tests, the Card Spine, and a release runs every test. On yes, it proposes a first list for you to confirm or edit ([The Card Spine](docs/configuration.md#the-card-spine)). It checks and installs missing core requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
+
+Sign in to GitHub and any AI CLI you want to use:
+
+```
+conveyor login <claude|codex|opencode|agy|gh>
+```
+
+To use only the Board with no AI CLI signed in, run Board-only setup. It keeps the project paused until you configure models and resume it:
+
+```
+conveyor setup --board-only
+```
+
+With the optional Claude Code plugin installed, you can run `/conveyor-belt:setup` inside Claude Code for the same steps.
 
 Then open the Board's **Rules** tab and confirm your project rules from the defaults, a preset or another project ([Set up a new repository](docs/board.md#set-up-a-new-repository)).
 
@@ -524,11 +547,19 @@ Answer yes when setup offers to make the test map. The map records which test fi
 
 ### Start
 
-Setup's last questions offer to start Conveyor as this machine's service and start the Board. To start either one later, run setup again in your project's checkout and answer yes ([Run](docs/setup.md#run)):
+Open the Board from your project's checkout (this starts the Board if it is not running yet):
 
 ```
-/conveyor-belt:setup
+conveyor board --open
 ```
+
+Start Conveyor as this machine's service from your project's checkout ([Run](docs/setup.md#run)):
+
+```
+conveyor install-service
+```
+
+With the optional Claude Code plugin installed, `/conveyor-belt:setup` ends by asking whether to start the service and the Board inside Claude Code.
 
 Open issues start held at setup so Conveyor builds nothing until you release an issue on the Board or from the CLI.
 
@@ -559,7 +590,9 @@ Setup holds every open issue and starts new issues held by default, so Conveyor 
 
 ## Commands
 
-Run these commands inside Claude Code. See [Commands](docs/commands.md) for every `conveyor.sh` shell command.
+From a terminal, use `conveyor setup` (or `conveyor setup --board-only`), `conveyor login <claude|codex|opencode|agy|gh>`, `conveyor board --open` and `conveyor doctor`. See [Commands](docs/commands.md) for every `conveyor.sh` shell command.
+
+With the optional Claude Code plugin installed, you can run these slash commands inside Claude Code:
 
 ```
 /conveyor-belt:setup
@@ -617,7 +650,7 @@ Picks the skill or ordered skills from `mattpocock-skills` for your task and tel
 
 ## Requirements
 
-A default setup runs on macOS or Linux and needs bash 5.1 or newer, jq 1.8 or newer, git, `flock`, Python 3 (with `python3-venv` on Debian or Ubuntu), the GitHub CLI (`gh`, signed in), `openssl` (with `-addext`), `tmux` 3.2 or newer when standalone terminals are enabled, and `node` when Codex or Antigravity guards are enabled. On macOS, setup uses Homebrew and installs coreutils, findutils, gnu-sed and grep. The AI CLIs (`claude`, `codex`, `opencode`, `agy`) are optional and setup does not install them: guarded Claude sessions need Claude Code 2.1.329 or newer (2.1.337 or newer only for the optional `/pulse` plugin pane), and the Codex CLI runs the default reviewer. `/conveyor-belt:setup` installs missing or outdated core requirements and installs `ast-grep` for syntax-aware code search; standalone fix hints point to `conveyor setup` ([Requirements](docs/setup.md#requirements)).
+Conveyor runs on macOS or Linux. Core requirements are bash 5.1 or newer, jq 1.8 or newer, git, `flock`, Python 3 (with `python3-venv` on Debian or Ubuntu), the GitHub CLI (`gh`, signed in) and `openssl` (with `-addext`). On macOS, setup uses Homebrew and installs coreutils, findutils, gnu-sed and grep. `tmux` 3.2 or newer is required only when standalone terminals on `/terminal` are enabled (skipped when terminal mode is `off`). `node` is required only when Codex or Antigravity guards are enabled. The AI CLIs (`claude`, `codex`, `opencode`, `agy`) are optional globally, and setup does not install them: Board-only mode needs no AI CLI signed in, guarded Claude sessions need Claude Code 2.1.329 or newer, and only the optional `/pulse` plugin pane needs Claude Code 2.1.337 or newer. The Codex CLI runs the default reviewer. `conveyor setup` (or `/conveyor-belt:setup` in the optional Claude Code plugin) installs missing or outdated core requirements and installs `ast-grep` for syntax-aware code search ([Requirements](docs/setup.md#requirements)).
 
 ### Built-in language support
 
