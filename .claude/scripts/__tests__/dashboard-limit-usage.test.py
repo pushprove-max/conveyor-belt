@@ -40,6 +40,16 @@ class UsagePricing(unittest.TestCase):
                 self.assertEqual(board.rate_at(board.known(slug), "2026-12-18T00:00:00Z"), (1.50, 7.50, 0.075))
         self.assertEqual(board.unpriced({"models": slugs, "prices": {}}), [])
 
+    def test_gemini_4_helium_slugs_price_as_gemini_helium(self):
+        # Bug #3826: gemini-4-helium-high stripped to gemini-4-helium and missed the gemini-helium PRICES row.
+        slugs = ["gemini-4-helium", "gemini-4-helium-low", "gemini-4-helium-medium",
+                 "gemini-4-helium-high", "gemini-4-helium-xhigh"]
+        for slug in slugs:
+            with self.subTest(slug=slug):
+                self.assertEqual(limit.known(slug), "gemini-helium")
+        self.assertEqual(limit.unpriced({"models": ["gemini-4-helium-high"]}), [])
+        self.assertEqual(limit.unpriced({"models": slugs}), [])
+
 
 class UsageHistory(unittest.TestCase):
     def test_poll_keeps_five_hour_samples_once_without_changing_weekly_rows(self):
