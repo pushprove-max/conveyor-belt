@@ -130,7 +130,6 @@
   async function tryTouchImagePaste(ctx, targetId, clip) {
     const ui = window.DASH_TERM_UI;
     const { state, actions } = ctx;
-    if (!clip || typeof clip.read !== 'function') return false;
     let img;
     try {
       img = await readClipboardImage(clip);
@@ -154,8 +153,10 @@
     if (ui.isInputBlocked(ctx) || !ui.isEntryConnected(entry)) return;
     const targetId = entry.id;
     const clip = window.navigator && window.navigator.clipboard;
-    if (await tryTouchImagePaste(ctx, targetId, clip)) return;
-    if (ui.isInputBlocked(ctx) || state.activeId !== targetId) return;
+    if (clip && typeof clip.read === 'function') {
+      if (await tryTouchImagePaste(ctx, targetId, clip)) return;
+      if (ui.isInputBlocked(ctx) || state.activeId !== targetId) return;
+    }
     if (!clip || typeof clip.readText !== 'function') {
       actions.showNotice('Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.', null, true);
       return;
