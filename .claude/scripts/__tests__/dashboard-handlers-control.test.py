@@ -656,5 +656,16 @@ class FacadePatchPropagation(unittest.TestCase):
                 self.assertIs(getattr(h.ds._handler, name), sentinel, f'_handler.{name} kept stale from-import copy')
 
 
+class WholeDismissControl(unittest.TestCase):
+    # Issue 3858, D3. Bug it catches: control_ok or control_script did not wire whole-dismiss to
+    # `conveyor.sh whole dismiss --by "Board user <user>" <issue>`, so Board Dismiss could not persist to whole.jsonl.
+    def test_whole_dismiss_control_validation_and_script(self):
+        self.assertTrue(h.ds.control_ok({'action': 'whole-dismiss', 'args': ['3801'], 'repo': 'sample'}))
+        for bad in ([], ['0'], ['abc'], ['3801', '3802'], ['--by', 'x', '3801']):
+            self.assertFalse(h.ds.control_ok({'action': 'whole-dismiss', 'args': bad, 'repo': 'sample'}), bad)
+        script = h.ds.control_script('whole-dismiss', ['3801'], '/srv/main', '2026-12-20', record='/srv/rec', user='owner')
+        self.assertIn("whole dismiss --by 'Board user owner' 3801", script)
+
+
 if __name__ == '__main__':
     unittest.main()

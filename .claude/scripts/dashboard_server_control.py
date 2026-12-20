@@ -250,6 +250,8 @@ def control_ok(body):
         return n == 1 and DECLINED_ID.fullmatch(v[0]) is not None
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
+    if a == 'whole-dismiss':  # a failed whole-feature review in Needs you, by its parent issue number
+        return issues(1, 1)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
         if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids (of either list for the last two: the check reads the Docs list too); Moved up to harm's "Queue again": harm --again and one dropped entry's id
             ids = (_base.HEALS_ID, _base.DOCS_ID) if v[0] in ('fixed', 'keep') else (_base.HEALS_ID,)
@@ -764,9 +766,10 @@ done'''
     if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file', 'ssot-audit', 'ssot-audit-stop', 'ssot-dismiss', 'ssot-restore', 'ssot-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and SSOT audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
         script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
         return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
-    if action in ('build', 'dismiss', 'push-now'):
+    if action in ('build', 'dismiss', 'whole-dismiss', 'push-now'):
         return (f'{conv} declined build {q(args[0])}' if action == 'build'
                 else f'{conv} declined dismiss --by {q(f"Board user {user}")} {" ".join(q(x) for x in args)}' if action == 'dismiss'
+                else f'{conv} whole dismiss --by {q(f"Board user {user}")} {q(args[0])}' if action == 'whole-dismiss'
                 else f'{conv} push-now')
     if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
         sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')

@@ -709,9 +709,11 @@ closes the parent. It runs one time for each parent.
   is done: the belt does not show it, and Needs you does not list it as stuck.
 - If the review does not run (its CLI fails 2 times), the parent closes, and Needs you shows the line
   "The whole-feature review of #<parent> did not run: <reason>". The line stays in Needs you while the parent's
-  line in `whole.jsonl` in the state folder says that the review failed.
-- The parent's line in `whole.jsonl` keeps the result, the follow-ups and the cost of the review. A restart reads
-  it, so the review does not run again for that parent.
+  last line in `whole.jsonl` in the state folder says that the review failed. Run
+  `conveyor.sh whole dismiss [--by <who>] <issue>` to write a `dismissed` line and clear that item for every viewer.
+  The command writes only when the issue's last line says `failed`.
+- The parent's line in `whole.jsonl` keeps the result (`kept`, `none`, `failed`, `unfiled` or `dismissed`), the
+  follow-ups and the cost of the review. A restart reads it, so the review does not run again for that parent.
 
 A parent of 1 part, an issue with no parts, and a parent whose parts were all closed with none landed, get no such
 review.

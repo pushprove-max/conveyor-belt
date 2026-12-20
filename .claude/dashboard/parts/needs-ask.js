@@ -161,7 +161,28 @@
     button('Release', 'release', [x.card], 'rec-btn btn-ok');
     button('Shut', 'shut', [x.card], 'alt-btn');
   }
-  function opsRow(x, ctx, sent, kind, dismiss) {
+  function wholeDismissControls(x, ctx, sent, li, head, form, note, fill) {
+    head.append(ctx.chip('REVIEW FAILED', 'bad'), ctx.issueLink(x));
+    const off = ctx.h('button', 'btn alt-btn', 'Dismiss');
+    off.type = 'button';
+    off.dataset.act = JSON.stringify([x.repo, 'whole-dismiss', [String(x.issue)]]);
+    off.addEventListener('click', async () => {
+      off.disabled = true;
+      const g = li.closest('[data-group]');
+      li.hidden = true;
+      if (g && Array.from(g.querySelectorAll('.rows > li')).every((el) => el.hidden)) g.hidden = true;
+      note.replaceChildren();
+      const r = await sent(ctx, { repo: x.repo, action: 'whole-dismiss', args: [String(x.issue)] }, x);
+      if (!r.ok) {
+        li.hidden = false;
+        if (g) g.hidden = false;
+        off.disabled = false;
+        fill(note, `Not dismissed: ${r.said}`);
+      }
+    });
+    form.append(off);
+  }
+  function opsRow(x, ctx, sent, kind) {
     const { h } = ctx, { push, issue, dependency, triage } = x;
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
     const li = h('li', 'row ops-item'), head = h('div', 'item-title');
@@ -174,11 +195,7 @@
       form.append(b);
     };
     if (kind === 'whole') {
-      head.append(ctx.chip('REVIEW FAILED', 'bad'), ctx.issueLink(x));
-      const off = h('button', 'btn alt-btn', 'Dismiss');
-      off.type = 'button';
-      off.addEventListener('click', dismiss);
-      form.append(off);
+      wholeDismissControls(x, ctx, sent, li, head, form, note, fill);
     } else if (kind === 'stopped' || kind === 'nightly') {
       const stopped = kind === 'stopped';
       head.append(ctx.chip(stopped ? 'STOPPED' : 'NIGHTLY OFF', stopped ? 'bad' : 'warn'), fill(h('span'), x.title || ''));

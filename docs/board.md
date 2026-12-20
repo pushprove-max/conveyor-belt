@@ -1073,7 +1073,8 @@ Conveyor waits for the removal to succeed before it sends the release.
 If another card landed your change on main, choose **Shut card** to close the blocked card.
 For a split part already on main, **Shut card** runs `shut <card> --done`, which lands the part with no commit so the parts that depend on it can start.
 If a whole-feature review failed, follow the issue number to the parent issue. **Dismiss** hides that
-failure until you reload the Board. A new failure appears even if you dismissed the last one.
+failure at once and runs `conveyor.sh whole dismiss` so it stays hidden for every viewer and after a reload.
+If the build machine refuses the dismiss, the row comes back with the reason.
 
 **Custom instructions**
 

@@ -342,9 +342,12 @@ test('Ops replaces the shut hint, sends exact controls and keeps only the dismis
   assert.equal(row('future').querySelector('button'), null);
   assert.equal(row('whole').querySelector('a.issue').href, url);
   assert.deepEqual(Array.from(row('whole').querySelectorAll('button'), b => b.textContent), ['Dismiss']);
+  // Issue 3858, D3. Bug it catches: Dismiss on REVIEW FAILED only updated an in-memory Set and sent no control action.
   row('whole').querySelector('button').click();
-  assert.equal(row('whole'), null);
-  assert.equal(w.posts.length, 0);
+  assert.equal(row('whole').hidden, true);
+  assert.equal(deck.querySelector('[data-group="whole"]').hidden, true);
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo, action: 'whole-dismiss', args: [String(issue)] } }]);
   const refresh = () => w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   data.entries.stopped[0].triage = { diag: 'New signal' };
   delete card.onMain;
@@ -353,10 +356,19 @@ test('Ops replaces the shut hint, sends exact controls and keeps only the dismis
   assert.ok(!row('blocked').classList.contains('ops-item'));
   assert.doesNotMatch(row('blocked').textContent, /Shut card/);
   assert.equal(row('stopped').querySelector('.diag-strip').textContent, 'New signal');
-  assert.equal(row('whole'), null);
+  assert.equal(row('whole').hidden, true);
   data.entries.whole[0].since = d.updatedAt;
   refresh();
+  assert.equal(row('whole').hidden, false);
+  assert.equal(deck.querySelector('[data-group="whole"]').hidden, false);
   assert.equal(row('whole').querySelector('button').textContent, 'Dismiss');
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('already dismissed') } };
+  row('whole').querySelector('button').click();
+  await settle();
+  assert.equal(row('whole').hidden, false);
+  assert.equal(deck.querySelector('[data-group="whole"]').hidden, false);
+  assert.equal(row('whole').querySelector('button').disabled, false);
+  assert.equal(row('whole').querySelector('.answer-note').textContent, 'Not dismissed: already dismissed');
 });
 
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {
