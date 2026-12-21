@@ -328,11 +328,13 @@ prvwhy() {
 # <id> <round> <seat json> [<output file>]: the seat's spend, from its output (seats/<seat>.out when no file is
 # given), added to the ledger; then a Codex seat's session file (rollout()) removed, so no seat after it can read it.
 prvspend() {
-  local k c m e o
+  local k c m e o line
   jqget "$3" seat k cli c model m effort e || return 1
   o=${4:-$PLANS/$1/reviews/$2/seats/$k.out}
-  planspend "$(jq -cn --arg p "$1" --argjson n "$2" --argjson k "$k" --arg now "$(clock)" --arg c "$c" --arg m "$m" --arg e "$e" \
-    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "$o" > /dev/null || return 1
+  line=$(jq -cn --arg p "$1" --argjson n "$2" --argjson k "$k" --arg now "$(clock)" --arg c "$c" --arg m "$m" --arg e "$e" \
+    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}') || return 1
+  # Hold index.lock so plan move cannot replace spend.jsonl while a review seat appends.
+  planlocked "$1" planspend "$line" "$c" "$m" "$e" "$o" > /dev/null || return 1
   [ "$c" != codex ] || rm -f "$(rollout "$o")"
 }
 # <id> <round> <worktree> <reviewer seat json>...: those reviewers run at once (prvblind()), then each one's spend

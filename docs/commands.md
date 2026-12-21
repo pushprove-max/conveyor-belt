@@ -1137,6 +1137,12 @@ Plans:
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
   decisions, mockups, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
+- `plan move <id> --to <project> --rev <planRev>` moves an idle, unfiled plan to another local project in
+  `conveyor/host.json`. It keeps the plan id, revision, messages, artifacts and spend lines, checks the copy,
+  and removes the plan and its spend lines from the source record. It changes nothing and exits 2 if the
+  target is unknown, invalid or the same project, if the revision changed, if the plan is in Trash, if a run,
+  review or filing is active, if the plan has a filed issue, if a path uses a link, or if the target already
+  has that plan id.
 - `plan archive <id> --rev <planRev>` sets `archivedAt` to the UTC time. Archived plans stay in the list.
   Use `plan unarchive <id> --rev <planRev>` to clear the date.
 - `plan delete <id> --rev <planRev>` moves a plan to Trash. Use `plan restore <id> --rev <planRev>` to

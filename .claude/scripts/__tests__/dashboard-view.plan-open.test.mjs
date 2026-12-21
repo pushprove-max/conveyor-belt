@@ -1960,7 +1960,7 @@ test('plan header marks a plan whose project is no longer in the host file as no
     assert.ok(proj.classList.contains('chip-warn'), `${stage}: stale project chip uses warn tone`);
     assert.equal(proj.nextElementSibling, idChip, `${stage}: stale project chip stays before plan id chip`);
   }
-  for (const act of ['rename', 'copy', 'archive', 'delete']) {
+  for (const act of ['rename', 'move', 'copy', 'archive', 'delete']) {
     assert.equal($(w, `#plan-${act}-${plan.id}`).disabled, true, `${act} is disabled when project left the host file`);
   }
   assert.equal((w.plansAsks || []).filter((u) => u.includes('repo=Studio')).length, studioCallsBefore, 'no further Studio plan fetches after removal');
@@ -1969,4 +1969,55 @@ test('plan header marks a plan whose project is no longer in the host file as no
   $(w, '#plan-back').click();
   await settle(); await settle();
   assert.equal(w.document.querySelector('.plan-studio')?.dataset.repo, 'Workshop');
+});
+
+// Bug it catches (#3891): Move to… was missing beside Rename, listed the current project, failed to POST {repo, to, rev},
+// or stayed enabled when the plan had a filed issue or a run in progress.
+test('plan header shows Move to… beside Rename and gates filed, running, and missing-host plans', async () => {
+  const posts = [];
+  const openWith = async (plan, repos = ['Workshop', 'Studio', 'Lab']) => {
+    const d = full();
+    d.panels.rules.data.repo = 'Workshop';
+    d.panels.rules.data.repos = repos;
+    d.panels.rules.data.others = Object.fromEntries(repos.filter((r) => r !== 'Workshop').map((r) => [r, { repo: r }]));
+    const w = v2({ query: '?tab=plan' });
+    const origFetch = w.fetch;
+    w.fetch = async (url, init) => {
+      if (init?.method === 'POST' && String(url).includes('/move')) {
+        posts.push({ url: String(url), body: JSON.parse(init.body) });
+        return { ok: true, status: 200, text: async () => `conveyor: plan ${plan.id} moved` };
+      }
+      return origFetch(url, init);
+    };
+    w.plansReply = reply([plan]);
+    deliver(w, d);
+    await settle(); await settle();
+    $(w, `#plan-resume-${plan.id}`).click();
+    await settle(); await settle();
+    return w;
+  };
+
+  const w = await openWith({ ...PLAN });
+  const renameBtn = $(w, `#plan-rename-${PLAN.id}`);
+  const moveBtn = $(w, `#plan-move-${PLAN.id}`);
+  assert.ok(moveBtn, 'Move to… button renders');
+  assert.equal(moveBtn.textContent, 'Move to…');
+  assert.equal(renameBtn.nextElementSibling, moveBtn, 'Move to… sits beside Rename');
+  assert.equal(moveBtn.disabled, false);
+
+  moveBtn.click();
+  await settle();
+  const sel = $(w, '#plan-move-to');
+  assert.ok(sel, 'target project select renders');
+  assert.deepEqual(Array.from(sel.options, (o) => o.value), ['Studio', 'Lab'], 'lists only the other projects');
+  sel.value = 'Lab';
+  $(w, '#plan-confirm-move').click();
+  await settle(); await settle();
+  assert.deepEqual(posts, [{ url: `api/plans/${PLAN.id}/move`, body: { repo: 'Workshop', to: 'Lab', rev: PLAN.planRev } }]);
+
+  const wFiled = await openWith({ ...PLAN, filing: { state: 'done', running: false, issues: [{ at: 1, title: 'T', state: 'filed', number: 5 }] } });
+  assert.equal($(wFiled, `#plan-move-${PLAN.id}`).disabled, true, 'filed plan disables Move to…');
+
+  const wRunning = await openWith({ ...PLAN, state: 'running', live: { run: 1, kind: 'chat' } });
+  assert.equal($(wRunning, `#plan-move-${PLAN.id}`).disabled, true, 'running plan disables Move to…');
 });

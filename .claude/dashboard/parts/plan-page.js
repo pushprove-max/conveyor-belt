@@ -793,9 +793,9 @@
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, screen, inFlight, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
-    const openPlan = (id) => view?.repo === repo && screen('work', id);
     const locked = Boolean(dr.busy || r.failed || r.readOnly || view?.missingHost);
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
+    const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
       (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act, openPlan));

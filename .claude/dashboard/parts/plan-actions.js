@@ -42,6 +42,24 @@
   }
   // True when hostRepos is a loaded host list that no longer contains repo.
   const hostMissing = (repo, hostRepos) => Boolean(repo && Array.isArray(hostRepos) && !hostRepos.includes(repo));
+  // Other projects available on this Board for moving a plan.
+  const otherProjects = (repo, hostRepos) => (Array.isArray(hostRepos) ? hostRepos.filter((r) => typeof r === 'string' && r && r !== repo) : []);
+  // Whether Move to… is enabled for plan, with a plain-English reason when disabled.
+  function moveState(plan, repo, hostRepos, opts = {}) {
+    const targets = otherProjects(repo, hostRepos);
+    const missing = hostMissing(repo, hostRepos);
+    const filed = Boolean(plan && (CT().planSaved(plan).filed || (plan.filing && (plan.filing.state === 'done'
+      || (Array.isArray(plan.filing.issues) && plan.filing.issues.some((x) => x?.state === 'filed'))))));
+    const unfinished = Boolean(plan?.filing && plan.filing.state !== 'done');
+    const running = Boolean(opts.inFlight || plan?.live || CT().planBusy([plan]));
+    if (missing) return { disabled: true, title: 'This project is no longer on this Board.', targets };
+    if (running) return { disabled: true, title: 'A run of this plan is in progress.', targets };
+    if (filed) return { disabled: true, title: 'Cannot move a plan that has filed issues.', targets };
+    if (unfinished) return { disabled: true, title: 'Finish or stop the filing before moving this plan.', targets };
+    if (opts.locked) return { disabled: true, title: 'Cannot move this plan right now.', targets };
+    if (!targets.length) return { disabled: true, title: 'No other projects on this Board.', targets };
+    return { disabled: false, title: 'Move this plan to another project', targets };
+  }
   // The plan header's project chip: its folder's project name, marked when absent from the host file's repo list.
   function projectChip(repo, hostRepos) {
     const name = typeof repo === 'string' ? repo.trim() : '';
@@ -94,7 +112,7 @@
       seatChip.title = 'Planner seat used by this plan';
       row.append(seatChip);
     }
-    window.PLAN_LIST.actions(row, api, plan);
+    window.PLAN_LIST.actions(row, api, plan, h, ctx, dr);
     const spend = ctx.text.measure('Plan spend', spendOf(ctx, plan));
     const tip = spendTip(ctx, plan);
     if (tip) spend.title = tip;
@@ -363,5 +381,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
 })();

@@ -1325,3 +1325,25 @@ test('PLAN_ACTIONS.projectChip and resolveView: flag projects removed from the h
   };
   assert.notEqual(renderKey({ ...base, hostRepos: ['Workshop'] }), renderKey(base), 'hostRepos change updates renderKey');
 });
+
+// Bug it catches (#3891): Move to… stayed enabled for filed, running, missing-host, or single-project plans, or listed the current project.
+test('PLAN_ACTIONS.otherProjects and moveState gate moving plans between projects', () => {
+  const { otherProjects, moveState } = ctx.window.PLAN_ACTIONS;
+  assert.deepEqual(plain(otherProjects('Workshop', ['Workshop', 'Studio', 'Lab'])), ['Studio', 'Lab']);
+  assert.deepEqual(plain(otherProjects('Workshop', ['Workshop'])), []);
+  assert.deepEqual(plain(otherProjects('Workshop', null)), []);
+
+  const idle = { id: '0123456789ab', state: 'done', planRev: 2 };
+  assert.deepEqual(plain(moveState(idle, 'Workshop', ['Workshop', 'Studio'])), {
+    disabled: false, title: 'Move this plan to another project', targets: ['Studio'],
+  });
+  assert.equal(moveState(idle, 'Workshop', ['Workshop']).disabled, true, 'single project disables move');
+  assert.equal(moveState(idle, 'Studio', ['Workshop']).disabled, true, 'project removed from host disables move');
+  assert.equal(moveState({ ...idle, state: 'running' }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'running turn disables move');
+  assert.equal(moveState({ ...idle, live: { run: 1, kind: 'chat' } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'live run disables move');
+  assert.equal(moveState({ ...idle, round: { n: 1, state: 'running' } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'running review disables move');
+  assert.equal(moveState({ ...idle, filing: { state: 'done', issues: [{ state: 'filed', number: 1 }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'filed journal disables move');
+  assert.equal(moveState({ ...idle, filing: { state: 'stopped', issues: [{ state: 'filed', number: 1 }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'partial filed journal disables move');
+  assert.equal(moveState({ ...idle, filing: { state: 'stopped', issues: [{ state: 'ambiguous' }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'unfinished filing disables move');
+  assert.equal(moveState({ ...idle, saved: { decision: false, filed: true, mockup: false, review: false } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'saved filed flag disables move');
+});

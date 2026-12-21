@@ -1172,6 +1172,11 @@ Click **Save Changes** or **Cancel**. In an open plan, click **Rename** and **Sa
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 
+In an open plan header, click **Move to…** beside **Rename** to move the plan to another project on this Board.
+Pick the target project and click **Move plan**. The plan keeps its id, messages and spend in the target project.
+**Move to…** stays off when the plan has a filed issue, a run in progress, an unfinished filing, or no other project to move to, or when its project is no longer in the host file.
+From the command line, run `conveyor.sh plan move <id> --to <project> --rev <revision>`.
+
 After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.

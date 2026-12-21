@@ -52,6 +52,8 @@ case $2 in
   rename) cat > "F/plan-stdin" ;;
   edit) cat > "F/plan-stdin"; echo 'Draft saved · rev 4' ;;
   copy) cat > "F/plan-stdin"; echo fedcba987654 ;;
+  move) [ ! -e "F/move-refuse" ] || { echo "conveyor: Plan $3 has a filed issue and cannot move to another project; nothing moved" >&2; exit 2; }
+    echo "conveyor: plan $3 moved to $5" ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
   shots)
     d="F/state/plans/$4/attachments"
@@ -185,6 +187,22 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (200, 'fedcba987654'))
         self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan copy {ID} --rev 3 -')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), body['name'])
+
+    def test_move_invokes_plan_move_and_forwards_refusal(self):
+        # Bug it catches (#3891): POST /api/plans/<id>/move dropped target or rev, accepted invalid bodies, or hid engine refusals.
+        path = f'/api/plans/{ID}/move'
+        for bad in ({'repo': 'sample', 'rev': 3}, {'repo': 'sample', 'to': 'sample', 'rev': 3},
+                    {'repo': 'sample', 'to': '../evil', 'rev': 3}, {'repo': 'sample', 'to': 'widgetshop', 'rev': '3'},
+                    {'repo': 'sample', 'to': 'widgetshop', 'rev': 3, 'extra': 1}):
+            self.assertEqual(dh.post(path, bad, self.adm).status, 400, f'bad body {bad!r} accepted')
+        self.assert_nothing_ran('invalid_move_runs_nothing')
+        r = dh.post(path, {'repo': 'sample', 'to': 'widgetshop', 'rev': 3}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} moved to widgetshop'))
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan move {ID} --to widgetshop --rev 3')
+        dh.write(os.path.join(F, 'move-refuse'), '1')
+        refused = dh.post(path, {'repo': 'sample', 'to': 'widgetshop', 'rev': 3}, self.adm)
+        self.assertEqual(refused.status, 409)
+        self.assertIn('filed issue', refused.text)
 
     def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
         path = f'/api/plans/{ID}/rename'
