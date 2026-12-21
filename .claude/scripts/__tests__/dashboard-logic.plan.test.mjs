@@ -1225,3 +1225,151 @@ test('PLAN_DEC.previewTheme: resolves explicit data-theme and system prefers-col
   assert.equal(previewTheme({ dataset: { theme: 'dark' } }, mm(false)), 'dark', 'explicit dark overrides light OS');
   assert.equal(previewTheme({ dataset: {} }, null), 'light', 'missing matchMedia defaults to light');
 });
+
+// Bug it catches (#3891 D1): planStartGate allowed Start under All projects without a chosen project, or
+// briefValidation falsely marked a brief invalid with the missing-project message or stopped flagging a
+// blank brief when the gate's message wording changed.
+test('planStartGate and briefValidation require a chosen project and key off gate reason', () => {
+  const { briefValidation } = ctx.window.PLAN_START;
+  const dr = { source: 'prompt', brief: 'Build filters', briefTouched: true, startError: '', shots: [] };
+  const gated = CT.planStartGate(dr, { needProject: true, project: '' });
+  assert.deepEqual(plain(gated), { disabled: true, reason: 'project', title: 'Choose a project before starting.' });
+  assert.deepEqual(plain(briefValidation(dr, { needProject: true, project: '' }, gated)),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ ...dr, brief: '' }, { needProject: true, project: '' }, gated)),
+    { invalid: false, error: '' });
+  const reworded = { disabled: true, reason: 'brief', title: 'Custom brief prompt.' };
+  assert.deepEqual(plain(briefValidation({ ...dr, brief: '' }, {}, reworded)),
+    { invalid: true, error: 'Custom brief prompt.' });
+  assert.deepEqual(plain(CT.planStartGate(dr, { needProject: true, project: 'widgetshop' })),
+    { disabled: false, reason: '', title: '' });
+});
+
+// Bug it catches (#3891): a plan header hid which project record owned the plan, or failed to keep an open plan visible
+// and marked when its project disappeared from the host file's repo list in a real server snapshot.
+test('PLAN_ACTIONS.projectChip and resolveView: flag projects removed from the host file and keep open plans visible', () => {
+  const { projectChip, hostMissing, resolveView } = ctx.window.PLAN_ACTIONS;
+  assert.deepEqual(plain(projectChip('Workshop', ['Workshop', 'Studio'])), { text: 'Workshop', missing: false });
+  assert.deepEqual(plain(projectChip('Studio', ['Workshop'])), { text: 'Studio (not on this Board)', missing: true });
+  assert.deepEqual(plain(projectChip('Workshop', [])), { text: 'Workshop (not on this Board)', missing: true });
+  assert.deepEqual(plain(projectChip('sample', null)), { text: 'sample', missing: false });
+  assert.deepEqual(plain(projectChip('sample', undefined)), { text: 'sample', missing: false });
+  assert.equal(projectChip('', ['Workshop']), null);
+  assert.equal(projectChip(null, ['Workshop']), null);
+  assert.equal(hostMissing('Studio', ['Workshop']), true);
+  assert.equal(hostMissing('Workshop', ['Workshop']), false);
+  assert.equal(hostMissing('Workshop', null), false);
+
+  const studioRules = { repo: 'Studio' }, workshopRules = { repo: 'Workshop' };
+  const prev = { repo: 'Studio', global: 'Workshop', d: studioRules };
+  // Real server shape after removing Studio: repo ('Workshop') is in repos (['Workshop']).
+  const removed = { repo: 'Workshop', repos: ['Workshop'], others: {} };
+  const kept = resolveView(prev, removed, 'Workshop', null, { sameEl: true, hasOpenPlan: true, steering: false });
+  assert.equal(kept.keep, true);
+  assert.equal(kept.repo, 'Studio');
+  assert.equal(kept.d, studioRules, 'keeps the removed project own rules instead of borrowing Workshop');
+  assert.deepEqual(plain(kept.hostRepos), ['Workshop']);
+  assert.equal(kept.missingHost, true);
+
+  // Without an open plan, Plan falls back to the Board project as before.
+  const fellBack = resolveView(prev, removed, 'Workshop', null, { sameEl: true, hasOpenPlan: false, steering: false });
+  assert.equal(fellBack.keep, false);
+  assert.equal(fellBack.repo, 'Workshop');
+  assert.equal(fellBack.missingHost, false);
+
+  // Explicit choice switches away from the removed project.
+  const switched = resolveView(prev, removed, 'Workshop', 'Workshop', { sameEl: true, hasOpenPlan: true, steering: false });
+  assert.equal(switched.keep, false);
+  assert.equal(switched.repo, 'Workshop');
+  assert.equal(switched.missingHost, false);
+
+  // Global/steered project replaced by another project still keeps its open plan visible (even while steering).
+  const prevGlobal = { repo: 'Workshop', global: 'Workshop', d: workshopRules };
+  const replaced = { repo: 'Studio', repos: ['Studio'], others: {} };
+  const keptGlobal = resolveView(prevGlobal, replaced, 'Studio', null, { sameEl: true, hasOpenPlan: true, steering: true });
+  assert.equal(keptGlobal.keep, true);
+  assert.equal(keptGlobal.repo, 'Workshop');
+  assert.equal(keptGlobal.d, workshopRules);
+  assert.equal(keptGlobal.missingHost, true);
+
+  // Last project removed from host file (global null, repos []).
+  const empty = resolveView(prevGlobal, { repo: null, repos: [], others: {} }, null, null, { sameEl: true, hasOpenPlan: true, steering: true });
+  assert.equal(empty.keep, true);
+  assert.equal(empty.repo, 'Workshop');
+  assert.deepEqual(plain(empty.hostRepos), []);
+  assert.equal(empty.missingHost, true);
+
+  // Project re-added to host file resumes live rules and clears missingHost.
+  const newStudio = { repo: 'Studio', updated: true };
+  const restored = resolveView(
+    { ...prev, missingHost: true },
+    { repo: 'Workshop', repos: ['Workshop', 'Studio'], others: { Studio: newStudio } },
+    'Workshop', null, { sameEl: true, hasOpenPlan: true, steering: false },
+  );
+  assert.equal(restored.keep, false);
+  assert.equal(restored.repo, 'Studio');
+  assert.equal(restored.d, newStudio);
+  assert.equal(restored.missingHost, false);
+
+  const pageCtx = {
+    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    document: { addEventListener() {} },
+  };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
+  const { renderKey } = pageCtx.window.PLAN_PAGE;
+  const plan = { id: '0123456789ab', planRev: 1, state: 'done', run: 1, spent: 0, planusd: 5, live: null, decisions: [], round: null, filing: null };
+  const base = {
+    repo: 'Studio', repos: ['Workshop', 'Studio'], hostRepos: ['Workshop', 'Studio'],
+    dr: { screen: 'work', open: plan.id, sections: { [plan.id]: 2 }, busy: false, armed: null, note: null, dec: {} },
+    r: { list: [plan], failed: null, readOnly: false }, plan, selected: plan,
+  };
+  assert.notEqual(renderKey({ ...base, hostRepos: ['Workshop'] }), renderKey(base), 'hostRepos change updates renderKey');
+});
+
+// Bug it catches (#3891): Move to… stayed enabled for filed, running, missing-host, or single-project plans, or listed the current project.
+test('PLAN_ACTIONS.otherProjects and moveState gate moving plans between projects', () => {
+  const { otherProjects, moveState } = ctx.window.PLAN_ACTIONS;
+  assert.deepEqual(plain(otherProjects('Workshop', ['Workshop', 'Studio', 'Lab'])), ['Studio', 'Lab']);
+  assert.deepEqual(plain(otherProjects('Workshop', ['Workshop'])), []);
+  assert.deepEqual(plain(otherProjects('Workshop', null)), []);
+
+  const idle = { id: '0123456789ab', state: 'done', planRev: 2 };
+  assert.deepEqual(plain(moveState(idle, 'Workshop', ['Workshop', 'Studio'])), {
+    disabled: false, title: 'Move this plan to another project', targets: ['Studio'],
+  });
+  assert.equal(moveState(idle, 'Workshop', ['Workshop']).disabled, true, 'single project disables move');
+  assert.equal(moveState(idle, 'Studio', ['Workshop']).disabled, true, 'project removed from host disables move');
+  assert.equal(moveState({ ...idle, state: 'running' }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'running turn disables move');
+  assert.equal(moveState({ ...idle, live: { run: 1, kind: 'chat' } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'live run disables move');
+  assert.equal(moveState({ ...idle, round: { n: 1, state: 'running' } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'running review disables move');
+  assert.equal(moveState({ ...idle, filing: { state: 'done', issues: [{ state: 'filed', number: 1 }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'filed journal disables move');
+  assert.equal(moveState({ ...idle, filing: { state: 'stopped', issues: [{ state: 'filed', number: 1 }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'partial filed journal disables move');
+  assert.equal(moveState({ ...idle, filing: { state: 'stopped', issues: [{ state: 'ambiguous' }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'unfinished filing disables move');
+  assert.equal(moveState({ ...idle, saved: { decision: false, filed: true, mockup: false, review: false } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'saved filed flag disables move');
+});
+
+// Bug it catches (follow-up of #3891): clearing dr.live when missingHost interrupts readLog must not clobber a newer
+// live handle, must clear only a log-read error note owned by that handle, and must preserve cursor, ran, and liveEvents.
+test('PLAN_ACTIONS.dropLive clears only the matching live handle and its own log error note', () => {
+  const { dropLive } = ctx.window.PLAN_ACTIONS;
+  const oldLive = { id: '0123456789ab', run: 2, cursor: 3 };
+  const newLive = { id: '0123456789ab', run: 3, cursor: 0 };
+  const otherNote = { word: 'error', tone: 'bad', text: 'unrelated', forRun: { id: oldLive.id, run: 2 } };
+  const dr = { live: newLive, note: otherNote, cursor: { [oldLive.id]: 3 }, ran: {}, liveEvents: { [oldLive.id]: { run: 2, items: [1] } }, shared: { [oldLive.id]: { run: 2, on: true } } };
+
+  assert.equal(dropLive(dr, oldLive), false, 'stale live handle cannot clear a newer handle');
+  assert.equal(dr.live, newLive);
+  assert.equal(dr.note, otherNote);
+
+  assert.equal(dropLive(dr), true, 'omitting live clears the current handle');
+  assert.equal(dr.live, null);
+  assert.equal(dr.note, otherNote, 'forRun note is preserved');
+  assert.equal(dr.cursor[oldLive.id], 3, 'saved cursor is preserved');
+  assert.deepEqual(plain(dr.liveEvents[oldLive.id]), { run: 2, items: [1] }, 'live events are preserved');
+  assert.deepEqual(plain(dr.shared[oldLive.id]), { run: 2, on: true }, 'shared flag is preserved');
+
+  const drLog = { live: oldLive, note: { word: 'error', tone: 'bad', text: 'log failed', forLog: oldLive } };
+  assert.equal(dropLive(drLog, oldLive), true);
+  assert.equal(drLog.live, null);
+  assert.equal(drLog.note, null, 'forLog note owned by the dropped handle is cleared');
+});

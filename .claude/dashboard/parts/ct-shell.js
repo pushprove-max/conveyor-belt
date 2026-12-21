@@ -10,8 +10,8 @@
 // popovers, Preferences and Keys take the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS).
 (() => {
   'use strict';
-  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM;  // TOP: parts/ct-top.js, the top row's figures
-  if (!CT || !OV || !TOP || !CT_TERM || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
+  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM, CT_UPD = window.CT_SHELL_UPDATE, UPD_R = window.UPDATE_RULES;  // TOP: parts/ct-top.js, the top row's figures
+  if (!CT || !OV || !TOP || !CT_TERM || !CT_UPD || !UPD_R || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawTabs and tick, which the shell's wrap.
   let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null,
@@ -228,6 +228,7 @@
       },
       // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
+      steer: (repo) => { if (typeof repo === 'string' && app.repoNames().includes(repo)) steer(repo); },
       terminalsOn: () => term.isOn(),
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
@@ -366,15 +367,19 @@
   }
   function drawPulse() {
     const b = byId('pill-pulse'), m = app.machinePart(), chip = headEl().querySelector(':scope > .chip');
-    const tone = (chip && (/chip-(ok|warn|bad)/.exec(chip.className) || [])[1]) || 'warn';
+    const pip = upd.pipInfo();
+    const baseTone = (chip && (/chip-(ok|warn|bad)/.exec(chip.className) || [])[1]) || 'warn';
+    const tone = pip && pip.dotTone && (pip.dotTone === 'bad' || (pip.dotTone === 'warn' && baseTone === 'ok')) ? pip.dotTone : baseTone;
     const word = !m || !chip ? 'Not read' : limited() ? 'Limit paused' : chip.textContent;
     const { slots, cost, day, left } = pulseFigures(m), said = headEl().querySelector('.machine-slots');
     app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.dataset.said || '' : '', left].filter(Boolean).join(' · '));
-    if (!keyed(b, [tone, word, slots, cost, day, left])) return;
+    if (!keyed(b, [tone, word, slots, cost, day, left, pip])) return;
     b.replaceChildren(h('span', `pulse-dot ${tone}`), h('span', 'ct-mono pulse-word', word), h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${slots} slots`),
       h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${cost}${day}`));
     if (left) { const mark = h('span', 'pulse-left'); mark.append(app.icon('warn')); b.append(mark); }
-    b.setAttribute('aria-label', `Machine Pulse: ${word}, ${slots} slots, ${cost}${day} today`);
+    const pipEl = upd.makePipEl(pip);
+    if (pipEl) b.append(pipEl);
+    b.setAttribute('aria-label', `Machine Pulse: ${word}, ${slots} slots, ${cost}${day} today${pip ? `, ${pip.label}` : ''}`);
   }
   // What needs you in the project Scope shows: head.js's Needs you tile over each part as its panel shows it.
   function needsCount() {
@@ -412,17 +417,20 @@
     const why = headEl().querySelector('.machine-paused'), text = why ? why.textContent : '';
     // Polling (app-feed.js status()): fresh data with no live feed, which index.html does not count a fault.
     const polling = byId('status').dataset.word === 'Polling';
-    if (keyed(box, [paused, limit, text, polling])) {
+    const updRow = upd.alertNode();
+    if (keyed(box, [paused, limit, text, polling, updRow ? updRow.key : null])) {
       const rows = [];
       if (paused) rows.push(alertRow('Machine paused', text || app.pausedSaid('paused', null, null), 'Resume all projects', pressHead('machine-resume')));
       if (limit) rows.push(alertRow('Paused by the all-projects daily limit', text, 'Raise or turn off the limit', pressHead('machine-raise')));
       if (polling) rows.push(alertRow('Polling', 'The live feed is not open. The page reads the Board\'s data again at each refresh.', 'Restart the Board\'s feed', restartFeed, true));
+      if (updRow) rows.push(updRow.node);
       box.replaceChildren(...rows);
     }
     const banner = byId('banner'), feed = !banner.hidden || !byId('restart').hidden, fresh = !byId('new-view').hidden;
     const noted = byId('restart-note').textContent.trim() !== '';
+    const hasWarn = paused || limit || polling;
     app.setHidden(byId('alert-strip'), !(box.childElementCount || feed || fresh || noted));
-    app.setData(byId('alert-strip'), 'tone', box.childElementCount ? 'warn' : feed ? banner.dataset.tone || 'bad' : 'info');
+    app.setData(byId('alert-strip'), 'tone', hasWarn ? 'warn' : feed ? banner.dataset.tone || 'bad' : updRow ? updRow.tone : 'info');
   }
   // The count a panel's head shows (app-feed.js putCount()), or null.
   const panelCount = (id) => { const p = app.panels.get(id); return p && p.count && !p.count.hidden && p.count.textContent !== '' ? p.count.textContent : null; };
@@ -493,6 +501,7 @@
   function draw() {
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
+    upd.renderIfOpen();
   }
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
   const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
@@ -598,13 +607,39 @@
     row.append(left, right);
     return row;
   }
-  function quickPause(repo, act, note) {
-    const who = app.answerer(), say = (text) => { pauseSaid = text; const now = byId('pulse-more').querySelector('.pulse-note'); app.setText(now || note, text); };
+  function quickPause(repo, act, note, onToast = false) {
+    const who = app.answerer(), say = (text) => {
+      pauseSaid = text;
+      const pulseMore = byId('pulse-more'), now = (pulseMore && pulseMore.querySelector('.pulse-note')) || note;
+      if (now) app.setText(now, text);
+    };
     say(`Asking ${who} to ${act} ${repo}…`);
-    app.post('control', { action: act, args: [], repo }).then((r) => r.text().then((t) => (r.ok
-      ? `${act === 'pause' ? `Paused ${repo} after current` : `Resumed ${repo}`}. The Board shows it in about a minute.`
-      : `Not changed: ${String(t).trim() || `${who} answered ${r.status}`}`)), () => `Not changed: ${who} did not answer. Check it is on, then try again.`)
-      .then(say);
+    app.post('control', { action: act, args: [], repo }).then((r) => r.text().then((t) => {
+      const said = String(t).trim();
+      if (r.ok) {
+        let rec = null;
+        try { rec = JSON.parse(said); } catch { /* text answer */ }
+        if (rec && typeof rec === 'object' && typeof rec.mode === 'string') DA.control.answered(null, repo, rec, DA.answeredAt(r), true);
+        const msg = `${act === 'pause' ? `Paused ${repo} after current` : `Resumed ${repo}`}. The Board shows it in about a minute.`;
+        if (onToast) OV.toast(msg, 'ok', () => quickPause(repo, act === 'pause' ? 'resume' : 'pause', null, true));
+        return msg;
+      }
+      const err = `Not changed: ${said || `${who} answered ${r.status}`}`;
+      if (onToast) OV.toast(err, 'bad');
+      return err;
+    }), () => {
+      const err = `Not changed: ${who} did not answer. Check it is on, then try again.`;
+      if (onToast) OV.toast(err, 'bad');
+      return err;
+    }).then(say);
+  }
+  function pauseMachine(act, back = false) {
+    const send = app.headMod && app.headMod.machine && app.headMod.machine.send;
+    if (typeof send !== 'function' || !send(act, back, (msg, undo, ok) => {
+      OV.toast(msg, ok ? 'ok' : 'bad', undo ? () => pauseMachine(undo, true) : null);
+    })) {
+      OV.toast(`Not changed: ${app.answerer()} state is not ready.`, 'bad');
+    }
   }
   // The feed's state as the status mark says it, and its restart: two clicks, as the costed restart is on index.html.
   function feedBlock() {
@@ -616,8 +651,8 @@
     return el;
   }
   function drawPulseMore() {
-    const m = app.machinePart() || {};
-    byId('pulse-more').replaceChildren(limitBlock(m), weeklyBlock(m), projectsBlock(m), feedBlock());
+    const m = app.machinePart() || {}, ver = upd.pulseBlock();
+    byId('pulse-more').replaceChildren(limitBlock(m), ...(ver ? [ver] : []), weeklyBlock(m), projectsBlock(m), feedBlock());
   }
   function drawMenu() {
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
@@ -798,18 +833,33 @@
     drawSections(counts);
     p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
   }
-  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
-  function showDock(on) {
+  // Shows (on) or hides the dock, optionally switching its filter. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
+  function showDock(on, filter) {
     const el = byId('action-dock'), p = docked();
     if (!p) return;
     const inside = el.contains(document.activeElement);
     dock.open = on;
+    if (typeof filter === 'string' && filter) dock.filter = filter;
     drawDock();
     if (on) { TOP.dockTop(); p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
+  function openNeeds(filter) {
+    if (cur.dest === 'plan') go('live', 'active');
+    if (filter && CT.DOCK_FILTERS.some(([k]) => k === filter)) dock.filter = filter;
+    showDock(true);
+  }
   // ---- the page's clicks and keys ----
   const plain = (e) => !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+  const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
+    if (!started) return;
+    draw();
+    const hp = app.panels.get('health');
+    if (hp && hp.ctx && hp.state === 'ready' && !hp.body.hidden && !hp.el.hasAttribute('data-ct-off')) hp.ctx.redraw();
+    const mp = app.panels.get('machine-all');
+    if (mp && mp.ctx && mp.state === 'ready' && !mp.body.hidden && !mp.el.hasAttribute('data-ct-off')) mp.ctx.redraw();
+  } });
+  DA.update = upd;
   const term = CT_TERM.create({
     app: () => app,
     CT,
@@ -930,12 +980,14 @@
     apply();
     openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
-    OV.start({ app, go });
+    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine, update: upd });
+    window.CT_NOTIFY?.start?.({ app, go, openNeeds });
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();
     term.watchTerminal();
     term.loadTerminalCapability();
+    upd.loadMe();
     started = true;
     draw();
   }

@@ -1,40 +1,55 @@
 # SPDX-License-Identifier: Apache-2.0
 # Whether the privacy check runs: the repository's visibility on GitHub (privmode()), the one reader of it. The pack's
 # privacy.mode is not read: a pack that still has it is no error. Sourced by lib/issues.sh.
-. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(), which privrepo() reads the remote's URL with
+. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghpackhost(), ghurlhost(), ghslug(): privrepo() and privhere()
 PRIVVIS_MAX=3600    # seconds a kept visibility is used before GitHub is asked again
 PRIVVIS_TIMEOUT=30  # total seconds privmode() may spend (lock wait plus its own gh ask), leaving gh_write's 60 s inside the Board's 90 s GH_LIMIT
 PRIVVIS_WAIT=5      # seconds privmode() waits for another caller's ask (its lock) before it asks GitHub itself
 
-# The repository of the pack's remote: GitHub's <owner>/<name> when its URL names one there, else the URL as git gives
-# it, else the remote's name. The remote is REMOTE (names()), read from the pack when a command has not set it (doctor).
+# The repository of the pack's remote: <owner>/<name> when its URL matches the pack's configured GitHub host
+# (ghpackhost(): tracker.host when tracker.type is unset or github, else github.com), else the URL as git gives it,
+# else the remote's name. The remote is REMOTE (names()), read from the pack when a command has not set it (doctor).
 privrepo() {
-  local u m=${REMOTE:-}
+  local u m=${REMOTE:-} h=''
   [ -n "$m" ] || packget remote m || m=''
   u=$(git -C "$MAIN" remote get-url "$m" 2>/dev/null) || u=$m
-  ghslug "$u" || { u=${u%/}; printf '%s\n' "${u%.git}"; }
+  if h=$(ghpackhost) && [ "$(ghurlhost "$u" "$h" 2>/dev/null)" = "$h" ]; then
+    ghslug "$u" "$h" && return 0
+  fi
+  u=${u%/}; printf '%s\n' "${u%.git}"
 }
 # The gh switches (options with no value) that leave a write's host and repository as they are: privhere() reads a
-# write with any option not in GHVALUE (pylib/ghwrite.py), ghvalue() (lib/issues.sh), the file options or this list as one that may go
+# write with any option not in GHVALUE (pylib/tracker/writegate.py), ghvalue() (lib/issues.sh), the file options or this list as one that may go
 # elsewhere (--hostname), and gh_write checks its text as a public repository's.
 GHSWITCH='--merge --squash --rebase --delete-branch --admin --auto --disable-auto --draft --verify-tag --prerelease
   --latest --generate-notes --paginate --silent --include --verbose --approve --request-changes --comment --fill --force
   --yes --confirm -a -c -d -i -m -r -s -y'
 GHSWITCH=${GHSWITCH//$'\n'/ }
-# Whether a gh write (gh_write(), lib/issues.sh) surely goes to the pack remote's repository (privrepo()), on
-# github.com. An allowlist of each part of the target: it holds only when GH_HOST is unset or github.com; each option
+# Whether a gh write (gh_write(), lib/issues.sh) surely goes to the pack remote's repository (privrepo()), on the
+# pack's configured GitHub host (ghpackhost(): tracker.host, defaulting to github.com; never GH_HOST). An allowlist of
+# each part of the target: it holds only when ghpackhost() succeeds and GH_HOST is unset or matches that host
+# (case-insensitively); when the pack remote is a URL (scheme:// or user@host:), its host matches that host; each option
 # is one whose name gh_write knows (a value option of the command, ghvalue(); a file option; a switch of GHSWITCH) and
 # none other (--hostname, or any that may send the write to another host or repository); the repository its --repo or
 # -R value <repo> names (- when none is given: then GH_REPO's, as gh reads it, or the pack remote's) is the pack
-# remote's; api's endpoint in <command> (gh_cmd(), pylib/ghwrite.py) is repos/<owner>/<name>/... (repos/{owner}/{repo}/... keeps that
-# target); and no argument is a whole URL (<scheme>://, no space) but one of https://github.com/<the pack remote>/. A
+# remote's; api's endpoint in <command> (gh_cmd(), pylib/tracker/writegate.py) is repos/<owner>/<name>/... (repos/{owner}/{repo}/... keeps that
+# target); and no argument is a whole URL (<scheme>://, no space) but one of https://<pack host>/<the pack remote>/. A
 # group of short options is read letter by letter until a value option (or F) takes the rest. It fails for any other
 # shape (another host, another repository, its URL, an api endpoint that names no repository such as graphql, an option
-# it does not know): gh_write then checks the text as a public repository's. Bug: from a private project, a write to a
-# public repository posted its text unchecked.
+# it does not know, an invalid tracker.host or non-GitHub tracker.type): gh_write then checks the text as a public
+# repository's. Bug: from a private project, a write to a public repository posted its text unchecked.
 privhere() { # <repo> <command> <gh arguments>
-  local t=$1 c=$2 a p i k val ended='' skip=''; shift 2; p=$(privrepo); [ "$t" != - ] || t=${GH_REPO:--}
-  [ "${GH_HOST:-github.com}" = github.com ] || return 1
+  local t=$1 c=$2 a p h gh u m=${REMOTE:-} i k val ended='' skip=''; shift 2
+  h=$(ghpackhost) || return 1
+  gh=${GH_HOST:-$h}; gh=${gh,,}
+  [ "$gh" = "$h" ] || return 1
+  [ -n "$m" ] || packget remote m || m=''
+  u=$(git -C "$MAIN" remote get-url "$m" 2>/dev/null) || u=$m
+  # A URL-shaped pack remote (scheme:// or SCP user@host:) must match the pack's configured GitHub host.
+  if [ -n "$u" ] && [[ $u =~ ^[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*$ || $u =~ ^[^/[:space:]]+@[^:/[:space:]]+: ]]; then
+    [ "$(ghurlhost "$u" "$h" 2>/dev/null)" = "$h" ] || return 1
+  fi
+  p=$(privrepo); [ "$t" != - ] || t=${GH_REPO:--}
   if [[ $c == "api "* ]]; then
     [[ ${c#api } =~ ^/?repos/([^/]+/[^/]+)(/|$) ]] || return 1
     [ "${BASH_REMATCH[1]}" = '{owner}/{repo}' ] || t=${BASH_REMATCH[1]}
@@ -51,7 +66,7 @@ privhere() { # <repo> <command> <gh arguments>
         k=-${a:i:1}; [[ $k == -[[:alpha:]] ]] || break
         [[ $val == *" $k "* ]] && { [ $((i + 1)) != ${#a} ] || skip=1; break; }; [[ " $GHSWITCH " == *" $k "* ]] || return 1
       done
-    else skip=''; [[ ! $a =~ ^[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*$ ]] || { [ -n "$p" ] && [[ $a == "https://github.com/$p/"* ]]; } || return 1; fi
+    else skip=''; [[ ! $a =~ ^[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*$ ]] || { [ -n "$p" ] && [[ $a == "https://$h/$p/"* ]]; } || return 1; fi
   done
   [ "$t" = - ] || [ "$t" = "$p" ]
 }

@@ -8,9 +8,11 @@ import subprocess
 import time
 
 from ..control import core
+from ..tracker import get_tracker
+from ..tracker.base import TrackerError
 from . import benefit
 from .cards import needs
-from .facts import readjson, readtext
+from .facts import PackError, readjson, readtext
 from .jqv import loads, todate, unique
 
 FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation,stateReason"
@@ -149,6 +151,80 @@ def stamped(f):
         return None
 
 
+def trackertype(f):
+    """The pack's configured tracker.type, defaulting to 'github'."""
+    try:
+        t = f.get("tracker.type")
+    except PackError:
+        return "github"
+    return t if isinstance(t, str) and t else "github"
+
+
+def _tracker_openissues(f):
+    """List open issues from the configured non-GitHub tracker driver; returns (issues, driver)."""
+    try:
+        drv = get_tracker(repo_root=f.main)
+        out = drv.list_issues(state="open")
+    except (TrackerError, OSError, ValueError, TypeError) as e:
+        raise GhFailed(f"tracker open issues failed: {e}") from None
+    if not isinstance(out, list):
+        raise GhFailed("tracker open issues did not return a JSON array")
+    return out, drv
+
+
+def _tracker_benefityes(f, drv, issues):
+    """Verify benefit approvals for non-GitHub trackers without GraphQL when edit_history is false."""
+    ns = benefit.wanted(issues)
+    if not ns:
+        return issues
+    try:
+        caps = drv.capabilities()
+    except (TrackerError, OSError, ValueError, TypeError) as e:
+        raise GhFailed(f"tracker capabilities failed: {e}") from None
+    if not isinstance(caps, dict) or caps.get("edit_history") is not False:
+        return issues
+    try:
+        auth = drv.auth_status()
+        viewer = auth.get("login") if isinstance(auth, dict) and isinstance(auth.get("login"), str) else None
+    except (TrackerError, OSError, ValueError, TypeError):
+        viewer = None
+    entries = {}
+    for n in ns:
+        try:
+            iv = drv.get_issue(n)
+            ev = drv.label_events(n)
+        except (TrackerError, OSError, ValueError, TypeError) as e:
+            raise GhFailed(f"the benefit approvals of issue #{n} could not be read from the tracker: {e}") from None
+        comments = [
+            {
+                "author": c.get("author"),
+                "body": c.get("body") if isinstance(c.get("body"), str) else "",
+                "lastEditedAt": c.get("lastEditedAt") if c.get("lastEditedAt") is not None else c.get("editedAt"),
+            }
+            for c in ((iv.get("comments") if isinstance(iv, dict) else None) or [])
+            if isinstance(c, dict)
+        ]
+        timeline = []
+        for e in (ev if isinstance(ev, list) else []):
+            if not isinstance(e, dict):
+                continue
+            tn = e.get("__typename")
+            if not isinstance(tn, str) or not tn:
+                name = e.get("event").lower() if isinstance(e.get("event"), str) else ""
+                tn = "LabeledEvent" if name == "labeled" else ("UnlabeledEvent" if name == "unlabeled" else "")
+            lbl = e.get("label")
+            label = lbl if isinstance(lbl, dict) else ({"name": lbl} if isinstance(lbl, str) else {"name": ""})
+            timeline.append({"__typename": tn, "actor": e.get("actor"), "label": label})
+        entries[f"i{n}"] = {
+            "number": n,
+            "body": "",
+            "comments": {"nodes": comments},
+            "timelineItems": {"nodes": timeline},
+        }
+    r = {"data": {"viewer": {"login": viewer}, "repository": {"owner": {"login": None}, **entries}}}
+    return benefit.benefityes(issues, r, f.get("owners") or [], edit_history=False)
+
+
 def openissues(f, fields):
     """openissues <fields>: every open issue with those fields (see lib/issues.sh); GhFailed when it cannot be read.
     A hold or release stamped after readstart() and before GitHub's answer may be older than what the list shows, yet
@@ -156,6 +232,12 @@ def openissues(f, fields):
     with a new readAt. A fixed clock (CONVEYOR_NOW) reads it once."""
     if f.github:
         return kept(f)
+    if trackertype(f) != "github":
+        t, _ = readstart(f)
+        out, drv = _tracker_openissues(f)
+        out = _tracker_benefityes(f, drv, out)
+        out = farstates(f, out)
+        return [{**i, "readAt": t} for i in out]
     fl = [x for x in fields.split(",") if x != "authorAssociation"]
     while True:
         t, h = readstart(f)

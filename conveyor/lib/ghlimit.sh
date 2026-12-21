@@ -10,22 +10,67 @@
 GHLIMIT_MAX=3600
 # GitHub asks a client its secondary limit refused, with no Retry-After header given, to wait at least a minute.
 GHLIMIT_SECONDARY=60
-# Whether <gh's stderr> says GitHub's limit refused the call: the hourly one ("API rate limit") or the secondary one.
-ghlimited() { [[ $1 == *'API rate limit'* || $1 == *'secondary rate limit'* ]]; } # <gh's stderr>
+# Whether <stderr> says a tracker or GitHub's limit refused the call: hourly, secondary, or HTTP 429.
+ghlimited() { [[ $1 == *'API rate limit'* || $1 == *'secondary rate limit'* || $1 == *'HTTP 429'* || $1 == *'Too Many Requests'* ]]; } # <stderr>
 # The number in header <name> (lower case) of <a `gh api -i` reply, with no CR>, the first one; nothing when not there.
 ghheader() { awk -F': *' -v h="$1" '$0 == "" { exit } tolower($1) == h && $2 ~ /^[0-9]+$/ { print $2; exit }' <<<"$2"; } # <name> <reply>
-# The Retry-After wait (positive integer seconds) from a refused gh stderr (raw headers or GH_DEBUG=api `< Retry-After: N`).
+# The Retry-After wait (positive integer seconds) from a refused stderr (raw headers or GH_DEBUG=api `< Retry-After: N`).
 ghretryafter() { awk -F': *' '{ sub(/\r$/, ""); sub(/^<[[:space:]]*/, ""); if (tolower($1) == "retry-after" && $2 ~ /^[0-9]+$/ && $2 + 0 > 0) a = $2 } END { if (a != "") print a }' <<<"$1"; } # <stderr>
-# The time the limit resets, as an ISO time (UTC), from one `gh api -i` call, which prints the headers of a refused
-# reply too. Optional [retry-after seconds] from the refused call that triggered this reset check is honored (taking the
-# larger when the reset query also returns Retry-After). With optional [rest], queries REST `rate_limit` for
-# resources.core instead of GraphQL rateLimit (so a REST refusal does not read GraphQL's separate quota). Else, while
-# the hourly limit has calls left (remaining above 0), the refusal was the secondary limit's, whose wait is not the
-# hourly reset: it is GHLIMIT_SECONDARY from now. Else it is the body's reset time, else the X-RateLimit-Reset header
-# (seconds since 1970).
+# The reset epoch (seconds since 1970, clamped to now + GHLIMIT_MAX) parsed from Retry-After, RateLimit-Reset, or
+# X-RateLimit-Reset headers (raw HTTP headers or debug `< Header: N` lines). Values < 1000000000 for RateLimit-Reset
+# and X-RateLimit-Reset are treated as delta seconds from now; larger values are treated as Unix epoch seconds.
+# Prints nothing when none of the three headers holds a non-negative integer.
+ghresetheader() { # <headers> [now_epoch]
+  local now=${2:-$EPOCHSECONDS} ra rl xl t=''
+  read -r ra rl xl < <(awk -F': *' '
+    { sub(/\r$/, ""); sub(/^<[[:space:]]*/, ""); k = tolower($1); v = $2; sub(/[[:space:]]+$/, "", v) }
+    k == "retry-after" && v ~ /^[0-9]+$/ && v + 0 > 0 { ra = v }
+    k == "ratelimit-reset" && v ~ /^[0-9]+$/ { rl = v }
+    k == "x-ratelimit-reset" && v ~ /^[0-9]+$/ { xl = v }
+    END { print (ra == "" ? "-" : ra), (rl == "" ? "-" : rl), (xl == "" ? "-" : xl) }' <<<"$1")
+  if [ "$ra" != - ]; then t=$((now + ra))
+  elif [ "$rl" != - ]; then if [ "$rl" -ge 1000000000 ]; then t=$rl; else t=$((now + rl)); fi
+  elif [ "$xl" != - ]; then if [ "$xl" -ge 1000000000 ]; then t=$xl; else t=$((now + xl)); fi
+  fi
+  [ -n "$t" ] || return 0
+  [ "$t" -le $((now + GHLIMIT_MAX)) ] || t=$((now + GHLIMIT_MAX))
+  printf '%s\n' "$t"
+}
+# The wait (positive integer seconds, clamped to GHLIMIT_MAX) parsed from Retry-After, RateLimit-Reset, or
+# X-RateLimit-Reset headers in a refused tracker stderr, via ghresetheader(). Prints nothing when absent or elapsed.
+ghretrywait() { # <stderr> [now_epoch]
+  local now=${2:-$EPOCHSECONDS} ep
+  ep=$(ghresetheader "$1" "$now")
+  [ -n "$ep" ] && [ "$ep" -gt "$now" ] || return 0
+  printf '%s\n' "$((ep - now))"
+}
+# The time the limit resets, as an ISO time (UTC). For non-GitHub trackers, reads `tracker_call rate_limit`; for GitHub,
+# runs one `gh api -i` call, which prints the headers of a refused reply too. Optional [retry-after seconds] from the
+# refused call that triggered this reset check is honored (taking the larger when the reset query also returns
+# Retry-After). With optional [rest], queries REST `rate_limit` for resources.core instead of GraphQL rateLimit (so a
+# REST refusal does not read GraphQL's separate quota). Else, while the hourly limit has calls left (remaining above 0),
+# the refusal was the secondary limit's, whose wait is not the hourly reset: it is GHLIMIT_SECONDARY from now. Else it is
+# the body's reset time, else RateLimit-Reset or X-RateLimit-Reset header.
 ghreset() { # [retry-after seconds] [rest]
-  local o b t r a=${1:-} a2
+  local o b t='' r a=${1:-} a2 tt=github
   [[ $a =~ ^[0-9]{1,12}$ ]] && [ "$a" -gt 0 ] || a=''
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" != github ] && declare -F tracker_call >/dev/null 2>&1; then
+    o=$(tracker_call rate_limit 2>/dev/null) || o=''
+    a2=$(jq -er '.retryAfter | numbers | floor | select(. > 0)' <<<"$o" 2>/dev/null) || a2=''
+    if [[ $a2 =~ ^[0-9]{1,12}$ ]] && { [ -z "$a" ] || [ "$a2" -gt "$a" ]; }; then a=$a2; fi
+    r=$(jq -er '.remaining | numbers | floor' <<<"$o" 2>/dev/null) || r=''
+    if [ -n "$a" ]; then t=$((EPOCHSECONDS + a))
+    elif [[ $r =~ ^[0-9]{1,12}$ ]] && [ "$r" -gt 0 ]; then t=$((EPOCHSECONDS + GHLIMIT_SECONDARY))
+    else
+      t=$(jq -er '.resetAt | strings | fromdateiso8601 | floor' <<<"$o" 2>/dev/null) \
+        || t=$(jq -er '.resetEpoch | numbers | floor' <<<"$o" 2>/dev/null) || t=''
+      if [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -lt 1000000000 ]; then t=$((EPOCHSECONDS + t)); fi
+    fi
+    [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -le $((EPOCHSECONDS + GHLIMIT_MAX)) ] || t=$((EPOCHSECONDS + GHLIMIT_MAX))
+    jq -nr --argjson t "$t" '$t | todate'
+    return
+  fi
   if [ "${2:-}" = rest ]; then
     o=$(timeout 30 gh api -i rate_limit 2>/dev/null < /dev/null) || :
   else
@@ -41,8 +86,8 @@ ghreset() { # [retry-after seconds] [rest]
   fi
   if [ -n "$a" ]; then t=$((EPOCHSECONDS + a))
   elif [[ $r =~ ^[0-9]{1,12}$ ]] && [ "$r" -gt 0 ]; then t=$((EPOCHSECONDS + GHLIMIT_SECONDARY))
-  elif [ "${2:-}" = rest ]; then t=$(jq -er '.resources.core.reset | numbers | floor' <<<"$b" 2>/dev/null) || t=$(ghheader x-ratelimit-reset "$o")
-  else t=$(jq -er '.data.rateLimit.resetAt | strings | fromdateiso8601 | floor' <<<"$b" 2>/dev/null) || t=$(ghheader x-ratelimit-reset "$o"); fi
+  elif [ "${2:-}" = rest ]; then t=$(jq -er '.resources.core.reset | numbers | floor' <<<"$b" 2>/dev/null) || t=$(ghresetheader "${o%%$'\n\n'*}" "$EPOCHSECONDS")
+  else t=$(jq -er '.data.rateLimit.resetAt | strings | fromdateiso8601 | floor' <<<"$b" 2>/dev/null) || t=$(ghresetheader "${o%%$'\n\n'*}" "$EPOCHSECONDS"); fi
   [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -le $((EPOCHSECONDS + GHLIMIT_MAX)) ] || t=$((EPOCHSECONDS + GHLIMIT_MAX))
   jq -nr --argjson t "$t" '$t | todate'
 }
@@ -62,11 +107,27 @@ ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$
 # With fresh, always asked of GitHub: a slice's parent (sliceget(), lib/paths.sh) is not the issue the pick read, and the
 # list can be older than the owner's last edit of it (land-branch reads no list). Bug: a part missed a ruling saved since.
 ghissue() { # <issue> [fresh]
-  local v f rc err a
-  [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone}' "$ISSUES" 2>/dev/null) \
+  local v f rc err a tt=github
+  [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone} + (if (.key | type) == "string" and .key != "" then {key} else {} end)' "$ISSUES" 2>/dev/null) \
     && { printf '%s\n' "$v"; return 0; }
   [ -z "${GHRETRY:-}" ] || rm -f "$GHRETRY"
   f=$(mktemp) || return 1
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" != github ] && declare -F tracker_call >/dev/null 2>&1; then
+    v=$(tracker_call get_issue "$(jq -cn --argjson n "$1" '{number: $n}')" 2>"$f"); rc=$?
+    err=$(<"$f")
+    [ ! -s "$f" ] || cat "$f" >&2
+    if [ "$rc" = 0 ]; then
+      v=$(jq -ce 'objects | select((.number | type) == "number" and (.body | type) == "string") | {number, title, body, labels, milestone} + (if (.key | type) == "string" and .key != "" then {key} else {} end)' <<<"$v" 2>/dev/null) || rc=1
+    elif ghlimited "$err"; then
+      rc=3
+      a=$(ghretrywait "$err")
+      [ -z "$a" ] || [ -z "${GHRETRY:-}" ] || printf '%s\n' "$a" > "$GHRETRY"
+    fi
+    rm -f "$f"
+    if [ "$rc" = 0 ]; then printf '%s\n' "$v"; return 0; fi
+    return "$rc"
+  fi
   # GH_DEBUG=api logs response headers (including Retry-After) on stderr; debug request/response blocks are stripped before printing.
   v=$(GH_DEBUG=api gh issue view "$1" --json number,title,body,labels,milestone 2>"$f"); rc=$?
   err=$(<"$f")

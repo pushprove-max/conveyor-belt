@@ -469,6 +469,41 @@ class CardCostsZeroToken(unittest.TestCase):
         self.assertEqual(out["state"], "unknown")
         self.assertEqual(out["unpriced"], 1)
 
+    def test_step_that_ran_no_model_prices_at_zero_and_with_model_stays_unpriced(self):
+        # Bug #3892: a whole-feature review that failed before any model ran (tokens 0, no model, no usage)
+        # stayed unpriced ("no token split recorded") for 7 days instead of pricing at $0.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        since = "2026-12-01T00:00:00Z"
+        zero_tk = {"claude": 0, "codex": 0}
+        steps = [
+            {"step": "whole", "time": "2026-12-20T13:41:59Z", "tokens": dict(zero_tk)},
+            {"step": "whole", "time": "2026-12-20T13:42:00Z", "tokens": dict(zero_tk), "ran": False},
+            {"step": "whole", "time": "2026-12-20T13:42:01Z", "tokens": dict(zero_tk), "model": "claude-opus-5-5"},
+            {"step": "whole", "time": "2026-12-20T13:42:02Z", "tokens": {"claude": 1, "codex": 0}},
+            {"step": "whole", "time": "2026-12-20T13:42:03Z", "tokens": dict(zero_tk),
+             "stats": {"byModel": {"claude-opus-5-5": {"input": 0}}}},
+            {"step": "whole", "time": "2026-12-20T13:42:04Z", "tokens": dict(zero_tk),
+             "stats": {"byModel": {"<synthetic>": {"input": 0}}}},
+            {"step": "whole", "time": "2026-12-20T13:42:05Z", "tokens": dict(zero_tk),
+             "stats": {"models": ["m1", "m2"]}},
+            {"step": "whole", "time": "2026-12-20T13:42:06Z"},
+            {"step": "whole", "time": "2026-12-20T13:42:07Z", "tokens": dict(zero_tk), "ran": 0, "model": "claude-opus-5-5"},
+            {"step": "whole", "time": "2026-12-20T13:42:08Z", "tokens": dict(zero_tk), "unread": "truncated"},
+        ]
+        out = board.card_costs({"since": since, "cards": [{"steps": steps, "models": {"claude": "claude-opus-5-5"},
+                                                           "live": {"step": "build", "tokens": dict(zero_tk)}}]})
+        got = out["cards"][0]["steps"]
+        for i in (0, 1, 5):
+            with self.subTest(i=i):
+                self.assertEqual(got[i]["usd"], 0)
+                self.assertNotIn("unpriced", got[i])
+        for i in (2, 3, 4, 6, 7, 8, 9):
+            with self.subTest(i=i):
+                self.assertIsNone(got[i]["usd"])
+                self.assertIn("unpriced", got[i])
+        self.assertIsNone(out["cards"][0]["live"]["usd"])
+
 
 class Python39Compat(unittest.TestCase):
     def test_epoch_accepts_z_without_py311_fromisoformat(self):

@@ -70,7 +70,7 @@ def _limit(lim):
             return 45
 
 
-def _bodies(args, main):
+def _bodies(args, main, project=""):
     """The check of a filing ask's bodies: each must have a benefit line, pass issueform and then the mockup Controls
     check (filing_actions.issue_no_actions; issueform has read the body's fences) and the Data check
     (filing_data.issue_no_data, read in the main checkout main, None when it is on the build host, filing_data.here; a body of `parts` or `planissues` may name another part
@@ -80,7 +80,7 @@ def _bodies(args, main):
         if not benefit_line(args[-1]):
             return None
         ok, why, _ = issueform(args[-1])
-        why = why if not ok else _drawn(common.unfenced(args[-1]), main, 0, 0)
+        why = why if not ok else _drawn(common.unfenced(args[-1]), main, 0, 0, project)
         if why:
             print(f"foreman: not filed: {why}", file=sys.stderr)
             return None
@@ -92,16 +92,16 @@ def _bodies(args, main):
         if not benefit_line(b, f"{w} {k}: "):
             return None
         ok, why, _ = issueform(b)
-        why = why if not ok else _drawn(common.unfenced(b), main, k, len(bodies))
+        why = why if not ok else _drawn(common.unfenced(b), main, k, len(bodies), project)
         if why:
             print(f"foreman: not filed: {w} {k}: {why}", file=sys.stderr)
             return None
     return k
 
 
-def _drawn(text, main, part, parts):
+def _drawn(text, main, part, parts, project=""):
     """The refusal of the Controls check, else of the Data check, of a body with its fences out; None when both pass."""
-    return filing_actions.issue_no_actions(text) or filing_data.issue_no_data(text, main, part, parts)
+    return filing_actions.issue_no_actions(text) or filing_data.issue_no_data(text, main, part, parts, project=project)
 
 
 def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None, host=None):
@@ -121,7 +121,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     if not isinstance(lim, int):
         print(f"foreman: ask: ASK_LIMIT {lim} is not a whole number of seconds", file=sys.stderr)
         return 1, ""
-    k = _bodies(args, filing_data.here(main))
+    k = _bodies(args, filing_data.here(main), repo)
     if k is None:
         return 2, ""
     why = "" if host is not None else filing_plan.mockup_left(args)

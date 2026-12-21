@@ -40,6 +40,46 @@
     }
     return `${clean.slice(0, cutIdx).trimEnd()}…`;
   }
+  // True when hostRepos is a loaded host list that no longer contains repo.
+  const hostMissing = (repo, hostRepos) => Boolean(repo && Array.isArray(hostRepos) && !hostRepos.includes(repo));
+  // Other projects available on this Board for moving a plan.
+  const otherProjects = (repo, hostRepos) => (Array.isArray(hostRepos) ? hostRepos.filter((r) => typeof r === 'string' && r && r !== repo) : []);
+  // Whether Move to… is enabled for plan, with a plain-English reason when disabled.
+  function moveState(plan, repo, hostRepos, opts = {}) {
+    const targets = otherProjects(repo, hostRepos);
+    const missing = hostMissing(repo, hostRepos);
+    const filed = Boolean(plan && (CT().planSaved(plan).filed || (plan.filing && (plan.filing.state === 'done'
+      || (Array.isArray(plan.filing.issues) && plan.filing.issues.some((x) => x?.state === 'filed'))))));
+    const unfinished = Boolean(plan?.filing && plan.filing.state !== 'done');
+    const running = Boolean(opts.inFlight || plan?.live || CT().planBusy([plan]));
+    if (missing) return { disabled: true, title: 'This project is no longer on this Board.', targets };
+    if (running) return { disabled: true, title: 'A run of this plan is in progress.', targets };
+    if (filed) return { disabled: true, title: 'Cannot move a plan that has filed issues.', targets };
+    if (unfinished) return { disabled: true, title: 'Finish or stop the filing before moving this plan.', targets };
+    if (opts.locked) return { disabled: true, title: 'Cannot move this plan right now.', targets };
+    if (!targets.length) return { disabled: true, title: 'No other projects on this Board.', targets };
+    return { disabled: false, title: 'Move this plan to another project', targets };
+  }
+  // The plan header's project chip: its folder's project name, marked when absent from the host file's repo list.
+  function projectChip(repo, hostRepos) {
+    const name = typeof repo === 'string' ? repo.trim() : '';
+    if (!name) return null;
+    const missing = hostMissing(name, hostRepos);
+    return { text: missing ? `${name} (not on this Board)` : name, missing };
+  }
+  // Pick the project, rules and host list for Plan; keep an open plan visible read-only if its project leaves the host file.
+  function resolveView(prev, data, global, choice, opts = {}) {
+    const steering = Boolean(opts.steering);
+    const hostRepos = Array.isArray(data?.repos) ? data.repos : null;
+    const keep = !choice && Boolean(prev && opts.sameEl && prev.repo && prev.d && opts.hasOpenPlan && hostMissing(prev.repo, hostRepos));
+    const local = steering ? null : (choice || (prev?.global === global && prev.repo));
+    const picked = global ? CT().planProject(data, global, local) : { repos: [], repo: '', d: null };
+    const repo = keep ? prev.repo : picked.repo;
+    const d = keep ? prev.d : picked.d;
+    const repos = picked.repos;
+    const localPicker = CT().planShowLocalPicker(repos, steering);
+    return { repo, d, repos, hostRepos, localPicker, missingHost: hostMissing(repo, hostRepos), keep };
+  }
   function el(h, ctx, plan, api, dr, seat) {
     const sec = h('section', 'plan-tools'), row = h('div', 'plan-head');
     sec.append(row);
@@ -57,7 +97,14 @@
       row.append(h('strong', 'plan-title', 'No plan open yet'));
       return sec;
     }
-    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'), h('span', 'chip chip-quiet plan-id-chip', plan.id));
+    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'));
+    const proj = projectChip(api?.repo, api?.hostRepos);
+    if (proj) {
+      const chip = h('span', `chip ${proj.missing ? 'chip-warn' : 'chip-quiet'} plan-project-chip`, proj.text);
+      chip.title = proj.missing ? 'This project is no longer in the host file.' : 'Project this plan belongs to';
+      row.append(chip);
+    }
+    row.append(h('span', 'chip chip-quiet plan-id-chip', plan.id));
     if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
     const recorded = api.seatWords(plan);
     if (recorded && !CT().planSameSeat(plan, seat)) {
@@ -65,7 +112,7 @@
       seatChip.title = 'Planner seat used by this plan';
       row.append(seatChip);
     }
-    window.PLAN_LIST.actions(row, api, plan);
+    window.PLAN_LIST.actions(row, api, plan, h, ctx, dr);
     const spend = ctx.text.measure('Plan spend', spendOf(ctx, plan));
     const tip = spendTip(ctx, plan);
     if (tip) spend.title = tip;
@@ -230,6 +277,20 @@
     dr.liveEvents[live.id] = bucket;
     return changed;
   }
+  function started(dr, live, mine) {
+    const start = mine.filter((e) => e.kind === 'start').pop();
+    if (!dr.shared) dr.shared = {};
+    const was = (dr.shared[live.id] || {}).on === true;
+    if (start) dr.shared[live.id] = { run: live.run, on: start.sharedAccount === true };
+    return was;
+  }
+  // Clear a live log handle (and any error note owned by it) without disturbing cursor, ran, or liveEvents.
+  function dropLive(dr, live = dr?.live) {
+    if (!dr || !live || dr.live !== live) return false;
+    dr.live = null;
+    if (dr.note?.forLog === live) dr.note = null;
+    return true;
+  }
   const ACTIVITY_TONE = { start: 'info', saved: 'ok', note: 'warn', activity: 'quiet' };
   function activityEl(h, ctx, plan, live, dr) {
     const bucket = dr.liveEvents?.[plan.id];
@@ -334,5 +395,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, started, dropLive, discardDialog };
 })();

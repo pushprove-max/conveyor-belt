@@ -208,8 +208,9 @@ def firstused: (.firstTry.spent // {}) as $f
 def resumed: {resumedFix: (if .step == "fix" and .resumedFix == true then true else null end),
               resumeLost: (if .step == "fix" and .resumeLost == true then true else null end)};
 # A step of a line that is no mark and not the card's first such line: $pt is the time of the one before it (a line's
-# own sec goes in ran, which Metrics reads first). A warm line moves no clock (see fold()) and may carry no sec, so its
-# sec stays its own call's .sec, not the time since $pt.
+# own sec goes in ran, which Metrics reads first; a whole line with ran: false keeps false in ran so pricing treats it
+# as no model run). A warm line moves no clock (see fold()) and may carry no sec, so its sec stays its own call's .sec,
+# not the time since $pt.
 def stepline($pt): firstused | {step, time, sec: (if .step == "warm" then .sec else (.time | fromdate) - ($pt | fromdate) end), tokens, usage} + (if .model then {model} else {} end)
       # judgeWrites: the cache writes of a review's judge session (the review line's judge), {model, write, write1h},
       # when it wrote any. A Claude judge keeps no transcript (--no-session-persistence), so its line is their one record.
@@ -222,7 +223,7 @@ def stepline($pt): firstused | {step, time, sec: (if .step == "warm" then .sec e
       # none on a line from before it, whose seconds rates() places back from its time.
       # resumedFix, resumeLost: a fix line's, true only (session1(), lib/session.sh): resumeroll() (jq/metrics.jq) counts
       # the fixes that resumed the review's session and the ones whose resume was lost.
-      + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route, wait: (if .step == "test" then .slotWait // .wait else null end),
+      + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: (if .step == "whole" and .ran == false then false else .sec end), route, wait: (if .step == "test" then .slotWait // .wait else null end),
           waitAt: (if .step == "test" then .slotWaitAt else null end), runEnd: (if .step == "test" then .runEnd else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
             then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} + resumed

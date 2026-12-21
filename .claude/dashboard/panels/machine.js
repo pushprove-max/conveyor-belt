@@ -312,30 +312,227 @@
     return apRow(ctx, h('span', 'board-label', 'Each project\'s own limit'), 'Set on each project\'s Rules panel. Whichever limit is reached first pauses.',
       body.firstChild ? table : h('span', 'board-from', `No project on ${ctx.machine} yet.`));
   }
+  // ---- Machine-wide Conveyor updates and version pin (Rules -> All projects) ----
+  const UP = { winDraft: null, note: '', busy: false, sentPol: null };
+  const updApiOf = () => window.DASH_APP.update || null;
+  const updRulesOf = () => window.UPDATE_RULES || null;
+
+  function updPost(ctx, again, path, body, okMsg, onOk) {
+    const api = updApiOf();
+    if (!api || !api.isAdmin() || UP.busy) return;
+    UP.busy = true;
+    UP.note = '';
+    again();
+    api.postUpdate(path, body, okMsg).then((ok) => {
+      UP.busy = false;
+      UP.note = ok ? okMsg : 'Not saved. Check the notice for details.';
+      if (ok && onOk) onOk();
+      again();
+    });
+  }
+
+  function updPolicyOf(R, cu) {
+    const base = R.policyDetailsOf(cu);
+    if (!UP.sentPol) return base;
+    const out = { ...base, ...UP.sentPol };
+    const parts = out.windowUtc.split('-');
+    if (parts.length === 2) { out.winStart = parts[0]; out.winEnd = parts[1]; }
+    return out;
+  }
+
+  function updSeg(h, label, options, current, disabled, act, onPick) {
+    const seg = h('div', 'rules-seg');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', label);
+    options.forEach(([val, word]) => {
+      const b = h('button', 'btn rules-tog', word);
+      b.type = 'button';
+      b.dataset.act = act;
+      b.dataset.val = String(val);
+      b.disabled = disabled;
+      b.setAttribute('aria-pressed', String(current === val));
+      b.addEventListener('click', () => onPick(val));
+      seg.append(b);
+    });
+    return seg;
+  }
+
+  function updWindowLine(h, ctx, pol, admin, again, sendPol) {
+    const line = h('div', 'upd-rules-line');
+    const draft = UP.winDraft || { start: pol.winStart, end: pol.winEnd };
+    const keepDraft = () => { UP.winDraft = UP.winDraft || { ...draft }; return UP.winDraft; };
+    const sIn = h('input', 'field upd-win-in');
+    sIn.id = 'upd-win-start';
+    sIn.type = 'text';
+    sIn.value = draft.start;
+    sIn.disabled = !admin || UP.busy;
+    sIn.dataset.act = 'upd-win-start';
+    sIn.setAttribute('aria-label', 'Window start UTC');
+    const eIn = h('input', 'field upd-win-in');
+    eIn.id = 'upd-win-end';
+    eIn.type = 'text';
+    eIn.value = draft.end;
+    eIn.disabled = !admin || UP.busy;
+    eIn.dataset.act = 'upd-win-end';
+    eIn.setAttribute('aria-label', 'Window end UTC');
+    const save = h('button', 'btn btn-quiet btn-sm', 'Save window');
+    save.type = 'button';
+    save.dataset.act = 'upd-win-save';
+    const dirty = () => {
+      const d = UP.winDraft;
+      return Boolean(d && (d.start.trim() !== pol.winStart || d.end.trim() !== pol.winEnd));
+    };
+    save.disabled = !admin || UP.busy || !dirty();
+    const onType = () => {
+      const d = keepDraft();
+      d.start = sIn.value;
+      d.end = eIn.value;
+      save.disabled = !admin || UP.busy || !dirty();
+    };
+    sIn.addEventListener('input', onType);
+    eIn.addEventListener('input', onType);
+    const submitWin = () => {
+      const chk = updRulesOf().validateWindow(sIn.value, eIn.value);
+      if (!chk.ok) { UP.note = `Not saved: ${chk.error}`; again(); return; }
+      sendPol({ windowUtc: chk.windowUtc }, `Saved quiet window ${chk.windowUtc} UTC.`, () => { UP.winDraft = null; });
+    };
+    save.addEventListener('click', submitWin);
+    [sIn, eIn].forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !save.disabled) { e.preventDefault(); submitWin(); } }));
+    line.append(sIn, h('span', 'ct-muted', 'to'), eIn, h('span', 'ct-muted upd-sub', 'UTC'), save);
+    return line;
+  }
+
+  function updPolicyRow(cu, R, ctx, admin, again) {
+    const h = ctx.h, api = updApiOf(), pol = updPolicyOf(R, cu), off = !admin || UP.busy;
+    const sendPol = (patch, msg, onOk) => updPost(ctx, again, 'api/update/policy', patch, msg, () => {
+      UP.sentPol = { ...(UP.sentPol || {}), ...patch };
+      if (onOk) onOk();
+    });
+    const status = R.rulesStatusChipOf(cu);
+    const chipNode = api && typeof api.chipEl === 'function' ? api.chipEl(status.label, status.tone, false) : ctx.chip(status.label, status.tone === 'purple' ? 'quiet' : status.tone);
+    const modeLine = h('div', 'upd-rules-line');
+    modeLine.append(updSeg(h, 'Conveyor update mode', [['auto', 'Auto-update'], ['notify', 'Notify only'], ['off', 'Off']], pol.mode, off, 'upd-mode',
+      (v) => sendPol({ mode: v }, `Saved update mode: ${v}.`)), chipNode);
+    if (admin) {
+      const chk = h('button', 'btn btn-quiet btn-sm', UP.busy ? 'Working…' : 'Check now');
+      chk.type = 'button'; chk.dataset.act = 'upd-check'; chk.disabled = UP.busy;
+      chk.addEventListener('click', () => updPost(ctx, again, 'api/update/check', { force: true }, 'Checked for Conveyor updates.'));
+      const openV = h('button', 'btn btn-primary btn-sm', 'Versions, Pin & Rollback…');
+      openV.type = 'button'; openV.dataset.act = 'upd-open-versions';
+      openV.addEventListener('click', () => api && api.openModal && api.openModal('versions', openV));
+      modeLine.append(chk, openV);
+    }
+    const items = [modeLine];
+    if (!admin) items.push(h('span', 'upd-admin-lock', 'Read-only: signed in as a member. An admin manages Conveyor updates.'));
+    if (pol.mode !== 'off') {
+      const chLine = h('div', 'upd-rules-line');
+      chLine.append(h('span', 'upd-rules-label', 'Machine channel'), updSeg(h, 'Machine-wide release channel', [['releases', 'Stable releases'], ['main', 'Main']], pol.channel, off, 'upd-channel',
+        (v) => sendPol({ channel: v }, `Saved release channel: ${R.channelLabel(v)}.`)));
+      items.push(chLine);
+      if (pol.mode === 'auto') {
+        const wLine = h('div', 'upd-rules-line');
+        wLine.append(h('span', 'upd-rules-label', 'When to restart'), updSeg(h, 'Auto-update restart timing', [['idle', 'When idle'], ['window', 'Quiet window']], pol.when, off, 'upd-when',
+          (v) => sendPol({ when: v }, `Saved restart timing: ${v === 'window' ? 'Quiet window (UTC)' : 'When idle'}.`)));
+        items.push(wLine);
+        if (pol.when === 'window') items.push(updWindowLine(h, ctx, pol, admin, again, sendPol));
+      }
+      const ivLine = h('div', 'upd-rules-line');
+      ivLine.append(h('span', 'upd-rules-label', 'Check interval'), updSeg(h, 'Check interval', R.UPDATE_INTERVALS, pol.checkMinutes, off, 'upd-every',
+        (v) => sendPol({ checkMinutes: v }, `Saved check interval: ${v} min.`)));
+      items.push(ivLine);
+    }
+    const note = ctx.text.fill(
+      h('span', 'board-note'),
+      UP.note || 'Saved in the host file. Applies to `conveyor-machine`, Board, `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects.',
+      null,
+      new Set(),
+      'declined',
+    );
+    note.setAttribute('role', 'status');
+    items.push(note);
+    return apRow(ctx, h('span', 'board-label', 'Conveyor updates'), 'Machine-wide update policy for services, CLI launcher, and non-pinned projects. Admin only.', ...items);
+  }
+
+  function updPinRow(cu, R, ctx, admin, again) {
+    const h = ctx.h, api = updApiOf(), pin = R.pinOf(cu), run = R.runningOf(cu);
+    const line = h('div', 'upd-rules-line');
+    if (pin) {
+      const chipNode = api && typeof api.chipEl === 'function' ? api.chipEl(`Pinned at ${pin.version}`, 'purple', false) : ctx.chip(`Pinned at ${pin.version}`, 'quiet');
+      line.append(chipNode, h('span', 'ct-muted upd-sub', `Auto-update paused while pinned${pin.reason ? ` · ${pin.reason}` : ''}`));
+      if (admin) {
+        const unpin = h('button', 'btn btn-primary btn-sm', 'Unpin & resume');
+        unpin.type = 'button'; unpin.dataset.act = 'upd-unpin'; unpin.disabled = UP.busy;
+        unpin.addEventListener('click', () => updPost(ctx, again, 'api/update/unpin', {}, 'Removed machine-wide pin. Auto-update resumed.'));
+        const chg = h('button', 'btn btn-quiet btn-sm', 'Rollback / Pin specific…');
+        chg.type = 'button'; chg.dataset.act = 'upd-pin-open';
+        chg.addEventListener('click', () => api && api.openModal && api.openModal('versions', chg));
+        line.append(unpin, chg);
+      }
+    } else {
+      line.append(h('span', 'ct-muted upd-sub', 'Not pinned (follows machine channel).'));
+      if (admin) {
+        const hasSha = R.validatePinSha(run.commit).ok;
+        const pinCur = h('button', 'btn btn-quiet btn-sm', run.version ? `Pin at current (${run.version})` : 'Pin at current');
+        pinCur.type = 'button'; pinCur.dataset.act = 'upd-pin-current'; pinCur.disabled = UP.busy || !hasSha;
+        pinCur.addEventListener('click', () => updPost(ctx, again, 'api/update/pin',
+          { target: R.validatePinSha(run.commit).sha, ...(run.version ? { version: run.version } : {}), mode: 'idle', reason: '' },
+          `Pinned machine-wide at ${run.version || R.shortSha(run.commit)}.`));
+        const rb = h('button', 'btn btn-quiet btn-sm', 'Rollback / Pin specific…');
+        rb.type = 'button'; rb.dataset.act = 'upd-pin-open';
+        rb.addEventListener('click', () => api && api.openModal && api.openModal('versions', rb));
+        line.append(pinCur, rb);
+      }
+    }
+    const lock = !admin ? h('span', 'upd-admin-lock', 'Admin required to pin or unpin.') : null;
+    return apRow(ctx, h('span', 'board-label', 'Machine version pin'), 'Lock this machine to one release or commit SHA. Pauses auto-update until unpinned.', line, lock);
+  }
+
+  function heldFocusOf(el) {
+    const at = el.ownerDocument.activeElement;
+    return at && el.contains(at) && at.dataset.act ? [at.dataset.act, at.dataset.project, at.dataset.val] : null;
+  }
+
+  function restoreFocus(el, ctx, held) {
+    if (!held) return;
+    const one = held[1] === undefined ? '' : ofProject(held[1]);
+    const val = held[2] === undefined ? '' : `[data-val="${String(held[2]).replace(/["\\]/g, '\\$&')}"]`;
+    ctx.focusQuiet(el.querySelector(`[data-act="${held[0]}"]${one}${val}`));
+  }
+
+  function allProjectsKey(d, ctx, cu, admin) {
+    const rows = projectsOf(d).map((p) => [p.repo, p.todayUsd, p.todayEstimate, p.rules && p.rules.dayusd]);
+    return JSON.stringify([d.dayUsd, d.state, d.todayUsd, d.todayEstimate, rows,
+      ctx.machine, AP.draft && AP.draft.on, AP.sent, AP.note, admin, UP.note, UP.busy, UP.sentPol, Boolean(UP.winDraft), cu]);
+  }
+
   // Drawn again only when what it shows changed (each refresh draws every panel), so a limit being typed keeps its
   // field; a change made here (again) draws it at once.
   function allProjects(el, d, ctx, force) {
-    // The control in focus, by its act and, for a project's row (each row has its own Edit project limit), its project.
-    const h = ctx.h, doc = el.ownerDocument, at = doc.activeElement, held = at && el.contains(at) && at.dataset.act ? [at.dataset.act, at.dataset.project] : null;
+    // The control in focus, by its act, project (for project rows), and value (for segmented buttons).
+    const h = ctx.h, held = heldFocusOf(el);
+    const R = updRulesOf(), api = updApiOf(), admin = Boolean(api && api.isAdmin());
+    const cu = d.conveyorUpdate && typeof d.conveyorUpdate === 'object' ? d.conveyorUpdate : null;
     // The limit saved stays shown until a part reads another limit than the one it was saved over.
     AP.read = num(d.dayUsd) ? d.dayUsd : 0;
     if (AP.sent && AP.read !== AP.sent.was) AP.sent = null;
-    const key = JSON.stringify([d.dayUsd, d.state, d.todayUsd, d.todayEstimate, projectsOf(d).map((p) => [p.repo, p.todayUsd, p.todayEstimate, p.rules && p.rules.dayusd]),
-      ctx.machine, AP.draft && AP.draft.on, AP.sent, AP.note]);
+    if (UP.sentPol && cu && R) {
+      const incoming = R.policyDetailsOf(cu);
+      if (Object.entries(UP.sentPol).every(([k, v]) => incoming[k] === v)) UP.sentPol = null;
+    }
+    const key = allProjectsKey(d, ctx, cu, admin);
     if (!force && el.dataset.key === key && el.querySelector('.allp')) return;  // drawn, and not replaced since by an error or empty state
     el.dataset.key = key;
     const again = () => allProjects(el, d, ctx, true);
     const top = h('p', 'allp-top'), box = h('div', 'allp');
     top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'));
-    box.append(apLimit(d, ctx, again), apOwn(d, ctx),
+    box.append(apLimit(d, ctx, again));
+    if (cu && R) box.append(updPolicyRow(cu, R, ctx, admin, again), updPinRow(cu, R, ctx, admin, again));
+    box.append(apOwn(d, ctx),
       apRow(ctx, h('span', 'board-label', 'Where it is kept'), 'So every project\'s loop on this machine reads the same limit.',
         h('span', 'board-from', `The host file of ${ctx.machine}. Another machine keeps its own limit.`)));
     el.replaceChildren(top, box);
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
-    if (held) {
-      const one = held[1] === undefined ? '' : ofProject(held[1]);
-      const back = el.querySelector(`[data-act="${held[0]}"]${one}`); ctx.focusQuiet(back);
-    }
+    restoreFocus(el, ctx, held);
   }
 
   window.DASH_APP.panel({

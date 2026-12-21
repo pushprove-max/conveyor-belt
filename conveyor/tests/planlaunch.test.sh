@@ -137,3 +137,66 @@ t_planagydropped() {
   [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
     || fail "plan resume on a dropped agy model was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
 }
+
+# Issue 3893. Bug it catches: a shot whose attachment file is missing broke the run or emitted a stale path instead
+# of "Reference screenshot <name>: its file is missing".
+t_planshotmissing() {
+  local id path base
+  pl_setup_nohost
+  printf '\211PNG\r\n\032\n' > "$STUB/screen"
+  id=$(loop plan start --shot screen "$STUB/screen" --cli claude --model claude-sonnet-5-5 --effort high - <<< "Explain") || fail "start with screenshot"
+  pl_wait "$id" 'done'
+  path=$(pl_rec "$id" '.shots[0].path'); base=${path##*/}
+  rm -f "$path" || fail "could not remove attachment"
+  loop plan step "$id" "$STUB/pl-msg" || fail "step with missing screenshot failed"
+  pl_wait "$id" 'done'
+  grep -Fxq "Reference screenshot screen: its file is missing" "$STUB/pl-prompt" \
+    && ! grep -Fq ".rv/shots/$base" "$STUB/pl-prompt" \
+    || fail "missing screenshot line wrong or stale path kept: $(cat "$STUB/pl-prompt")"
+}
+
+# Issue 3893. Bug it catches: a failed screenshot copy let the run proceed with a missing image or left <wt>.rv behind.
+# Uses a directory in place of the file so the copy fails even when running as root.
+t_planshotfail() {
+  local id path wt
+  pl_setup_nohost
+  printf '\211PNG\r\n\032\n' > "$STUB/screen"
+  id=$(loop plan start --shot screen "$STUB/screen" --cli claude --model claude-sonnet-5-5 --effort high - <<< "Explain") || fail "start with screenshot"
+  pl_wait "$id" 'done'
+  path=$(pl_rec "$id" '.shots[0].path')
+  rm -f "$path" && mkdir "$path" || fail "could not replace attachment with directory"
+  wt=$T/$CASE/cards/plans/$id.2
+  fx_in ". \"\$HERE/lib/planrun.sh\" && . \"\$HERE/lib/planreview.sh\" && planprompt '$id' '' '' '$wt'"
+  [ "$RC" = 0 ] && ! grep -Fq "its file is missing" "$T/$CASE/run.out" && ! grep -Fq ".rv/shots/" "$T/$CASE/run.out" \
+    || fail "planprompt misreported directory shot: $(cat "$T/$CASE/run.out")"
+  loop plan step "$id" "$STUB/pl-msg" || fail "step failed to launch"
+  pl_wait "$id" failed
+  [ "$(pl_rec "$id" .reason)" = "the screenshot screen could not be copied for the planner" ] \
+    || fail "unexpected failure reason: $(pl_rec "$id" .reason)"
+  [ ! -e "$wt" ] && [ ! -e "$wt.rv" ] || fail "worktree or .rv folder left behind after failed copy"
+}
+
+# Issue 3893. Bug it catches: plan review's worktree setup (prvreview()) omitted copying screenshots into <wt>.rv/shots/
+# or left <wt>.rv behind when the review ended.
+t_planshotreview() {
+  local id path base wt
+  pl_setup
+  printf '\211PNG\r\n\032\n' > "$STUB/screen"
+  cat > "$STUB/pl-answerer" <<EOF
+#!/usr/bin/env bash
+for f in "\$PWD.rv/shots/"*; do
+  [ -f "\$f" ] && cp "\$f" "\$STUB/review-shot" && echo "\${f##*/}" > "\$STUB/review-shot-name"
+done
+echo '{"findings":[]}'
+EOF
+  chmod +x "$STUB/pl-answerer"
+  id=$(loop plan start --shot screen "$STUB/screen" --cli claude --model claude-sonnet-5-5 --effort high - <<< "Explain") || fail "start with screenshot"
+  pl_wait "$id" 'done'
+  path=$(pl_rec "$id" '.shots[0].path'); base=${path##*/}; wt=$T/$CASE/cards/plans/$id.review1
+  mkdir -p "$ST/plans/$id/artifacts/decision" && printf '%s\n' '{"plan":"plan","mockup":"stage1","issues":[{"title":"a","body":"b"},{"title":"c","body":"d"}]}' \
+    > "$ST/plans/$id/artifacts/decision/batch" || fail "batch could not be written"
+  loop plan review "$id" --seat claude,claude-sonnet-5-5,high,arch > "$T/$CASE/rev.out" || fail "plan review failed: $(cat "$T/$CASE/rev.out")"
+  [ "$(cat "$STUB/review-shot-name")" = "$base" ] && cmp "$path" "$STUB/review-shot" \
+    || fail "review worktree did not receive matching screenshot copy"
+  [ ! -e "$wt.rv" ] || fail "review .rv folder was left behind"
+}

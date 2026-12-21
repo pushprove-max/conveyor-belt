@@ -58,3 +58,65 @@ t_patternfilelockread() {
     && grep -q 'which a scan closed: its target gone/lint.sh is no longer in the project' "$T/$CASE/run.out" \
     || fail "a scan that closed g1 just before its card's check took the lock did not stop the filing (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: psmark() and ssotmark() leaked their lock fd when flock failed, duplicated the store-update frame
+# and #<n>/filedIssues jq logic, or broke ref parsing, legacy filedIssue folding, dedup, pslockfd skip, unreadable-store
+# preservation, filedEvidence recording, or Open/protected-status semantics during extraction into psstoreupdate().
+t_psstoreupdate() {
+  setup '[]'
+  local ta=$ST/testactions pid=duplicate-helper:1111111111111111
+  mkdir -p "$ta" || fail "the test actions' folder could not be made"
+  jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "g1", status: "filed", filedIssue: 11, target: "a.sh"}]}' > "$ta/patterns.json" \
+    && jq -n '{id: "0000000000c5", action: "pattern-scan", area: "ops", patterns: [{id: "g1", signature: "sig1", match: "foo", matchGlob: "*.sh", baselinePerWeek: 2, healIds: ["h1"]}]}' > "$ta/0000000000c5.json" \
+    && jq -n --arg p "$pid" '{id: "0000000000c6", action: "ssot-audit", area: "core", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      findings: [{pairId: $p, summary: "dup"}], cards: [{n: 1, pairId: $p, title: "T", body: "B"}]}' > "$ta/0000000000c6.json" \
+    || fail "fixtures could not be written"
+  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1
+    pid="'"$pid"'"
+    # 1. flock failure must close the opened lock descriptor in both psmark() and ssotmark() (no fd leak).
+    badfd=""; flock() { badfd=$1; return 1; }
+    psmark 0000000000c5 g1 filed "#77"; rc1=$?
+    [ "$rc1" != 0 ] && [ -n "$badfd" ] && ! { : >&"$badfd"; } 2>/dev/null || { echo "psmark leaked fd $badfd (rc=$rc1)"; exit 1; }
+    badfd=""; ssotmark 0000000000c6 "$pid" filed "#88"; rc2=$?
+    [ "$rc2" != 0 ] && [ -n "$badfd" ] && ! { : >&"$badfd"; } 2>/dev/null || { echo "ssotmark leaked fd $badfd (rc=$rc2)"; exit 1; }
+    unset -f flock
+    # 2. Both callers must route through psstoreupdate().
+    calls=()
+    eval "orig_$(declare -f psstoreupdate)" || { echo "missing psstoreupdate"; exit 1; }
+    psstoreupdate() { calls+=("$1|$2"); orig_psstoreupdate "$@"; }
+    # Unreadable store is left untouched (return 1).
+    printf "{bad" > "$TESTACTS/bad.json"
+    psstoreupdate bad.json bad.lock "$PSEMPTY" "$PSSTOREOK" "." && { echo "accepted unreadable store"; exit 1; }
+    [ "$(cat "$TESTACTS/bad.json")" = "{bad" ] || { echo "overwrote unreadable store"; exit 1; }
+    # psmark(): #<n> -> number, legacy filedIssue folded, dedup on repeat, filedEvidence recorded, dismissed kept.
+    psmark 0000000000c5 g1 filed "#77" && psmark 0000000000c5 g1 filed "#77" \
+      && psmark 0000000000c5 g1 dismissed "accepted" && psmark 0000000000c5 g1 filed "c1-0" || { echo "psmark failed"; exit 1; }
+    jq -e '\''.patterns[0] | .status == "dismissed" and .dismissReason == "accepted" and .filedIssue == "c1-0"
+      and .filedIssues == [11, 77, "c1-0"]
+      and ([.filedEvidence[].ref] == [77, "c1-0"])
+      and (.filedEvidence[0] == {ref: 77, signature: "sig1", match: "foo", matchGlob: "*.sh", baselinePerWeek: 2, healIds: ["h1"], area: "ops"})'\'' "$TESTACTS/patterns.json" > /dev/null \
+      || { echo "bad pattern store: $(cat "$TESTACTS/patterns.json")"; exit 1; }
+    # ssotmark(): seeds missing store with Open->Filed and null timestamps; skips flock when pslockfd is already held.
+    ssotmark 0000000000c6 "$pid" filed "#88" || { echo "ssotmark seed failed"; exit 1; }
+    jq -e --arg p "$pid" '\''.findings[0] | .pairId == $p and .status == "Filed" and .filedIssue == 88 and .filedIssues == [88]
+      and (.writtenAt | type == "string") and .dismissReason == null and .dismissedAt == null and .restoredAt == null
+      and .landedSha == null and .landedAt == null and .verifiedSha == null and .verifiedAt == null and .verifyReason == null'\'' "$TESTACTS/ssot/findings.json" > /dev/null \
+      || { echo "bad ssot seed: $(cat "$TESTACTS/ssot/findings.json")"; exit 1; }
+    pslockfd=""
+    { exec {pslockfd}>>"$TESTACTS/$SSOTLOCK"; } 2>/dev/null && command flock "$pslockfd" || { echo "hold pslockfd"; exit 1; }
+    flock() { echo "unexpected flock while pslockfd held"; return 99; }
+    ssotmark 0000000000c6 "$pid" filed "c2-0" && ssotmark 0000000000c6 "$pid" filed "#88" || { exec {pslockfd}>&-; echo "ssotmark under pslockfd failed"; exit 1; }
+    { : >&"$pslockfd"; } 2>/dev/null || { echo "psstoreupdate closed caller pslockfd"; exit 1; }
+    exec {pslockfd}>&-; pslockfd=""; unset -f flock
+    jq -e '\''.findings[0] | .status == "Filed" and .filedIssue == 88 and .filedIssues == [88, "c2-0"]'\'' "$TESTACTS/ssot/findings.json" > /dev/null \
+      || { echo "bad ssot dedup/ref: $(cat "$TESTACTS/ssot/findings.json")"; exit 1; }
+    # Protected status (Dismissed) is preserved by ssotmark().
+    jq '\''.findings[0].status = "Dismissed"'\'' "$TESTACTS/ssot/findings.json" > "$TESTACTS/ssot/f.tmp" && mv "$TESTACTS/ssot/f.tmp" "$TESTACTS/ssot/findings.json"
+    ssotmark 0000000000c6 "$pid" filed "#99" || { echo "ssotmark on Dismissed failed"; exit 1; }
+    jq -e '\''.findings[0] | .status == "Dismissed" and .filedIssue == 99 and .filedIssues == [88, "c2-0", 99]'\'' "$TESTACTS/ssot/findings.json" > /dev/null \
+      || { echo "ssotmark overwrote Dismissed: $(cat "$TESTACTS/ssot/findings.json")"; exit 1; }
+    printf "%s\n" "${calls[@]}"'
+  [ "$RC" = 0 ] && [ "$(grep -c '^patterns.json|patterns.lock$' "$T/$CASE/run.out")" = 4 ] \
+    && [ "$(grep -c '^ssot/findings.json|ssot/findings.lock$' "$T/$CASE/run.out")" = 4 ] \
+    || fail "psstoreupdate contract check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

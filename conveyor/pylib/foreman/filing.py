@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 
 from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
-from . import common, filing_data, filing_target, plugin_issue, run
+from . import common, filing_data, filing_fast, filing_target, plugin_issue, run
 from . import common_filing as cf
 from .common_filing import ask, last_line
 from .filing_cause import (
@@ -156,7 +156,7 @@ def _data(pairs):
     f = filing_read(run.IN)
     if f is None or f.card or f.ti:
         return ""
-    return f.refuse or filing_data.issue_no_data(f.text, pairs[0][1]) or ""
+    return f.refuse or filing_data.issue_no_data(f.text, pairs[0][1], project=pairs[0][0]) or ""
 
 
 def _enter():
@@ -232,6 +232,16 @@ def filing():
     return 0
 
 
+def fast_edited():
+    """Run _edited() for a non-filing PostToolUse edit in a Fast lane session."""
+    if files(run.IN):
+        return 0
+    got = hook_command(run.IN)
+    if got is None or filing_fast.fast_lane_context(got[0]) is None:
+        return 0
+    return _edited()
+
+
 def admit(expected=None, *, check_only=False):
     """Check Foreman and lane filings first, other filings once we know the records the command files
     in (filing-target.sh targets), where a `gh issue create` about Conveyor itself in a host project is refused
@@ -239,6 +249,9 @@ def admit(expected=None, *, check_only=False):
     then, unless check_only, each record is marked and set to start new issues held, so an issue is held
     from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the
     command is refused, naming each record, its main and why (filing_bad)."""
+    fast_verdict = filing_fast.fast_check(deny)
+    if fast_verdict is not None:
+        return fast_verdict
     bad = []
     early = common.foreman(run.SID) or os.environ.get("CONVEYOR_LANE") in ("research", "fast")
     if _refused(early, check_only):
@@ -532,37 +545,70 @@ def _hold(gh, nums, pairs, bad, lists):
             to.append(f"{repo}: {', '.join(got)}")
 
 
+def _edited_target(cmd, response):
+    """Parse a successful `gh [-R r] issue [-R r] edit <n>` call and stdout URL into (slug, number, url, has_body), or None."""
+    try:
+        words = strict_words(cmd)
+    except Refused:
+        return None
+    parsed = filing_fast.parse_gh_edit(words)
+    stdout = response.get("stdout")
+    url = stdout.strip() if isinstance(stdout, str) else ""
+    if (parsed is None or not parsed[1]
+            or not url.startswith("https://") or not ISSUE.fullmatch(url.removeprefix("https://"))):
+        return None
+    target_num, rest_opts = parsed
+    owner, repo, _, number = url.split("/")[-4:]
+    if number != target_num:
+        return None
+    has_body = any(w.split("=")[0] in ("--body", "--body-file", "-b", "-F") for w in rest_opts)
+    return f"{owner}/{repo}", number, url, has_body
+
+
+def _refresh_edited_body(slug, number, has_body):
+    """Refresh Conveyor's release state when an issue body was edited. Returns (exit_code, block_msg)."""
+    if not has_body:
+        return None, ""
+    records = common.records()
+    if records is None:
+        return 1, ""
+    rec = common.record_of(slug, records)
+    if rec is None:
+        return None, f"Cannot check the release. No Conveyor record for {slug}."
+    rc, out = common.ask(*rec, "control", "refresh", number, merge=True)
+    if rc:
+        return None, f"Cannot check the release of {slug}#{number}. {last_line(out)}"
+    return None, ""
+
+
 def _edited():
     """Use gh's success URL to route a single edit. The record checks the current body and editor under lock."""
     event, cmd = hook_command(run.IN) or ({}, "")
     response = event.get("tool_response")
-    if (event.get("hook_event_name") != "PostToolUse" or event.get("error") or not common.holds(run.SID)
+    if (event.get("hook_event_name") != "PostToolUse" or event.get("error")
             or not isinstance(response, dict) or response.get("interrupted") or response.get("exitCode", 0) != 0):
         return 0
-    try:
-        words = strict_words(cmd)
-    except Refused:
+    fast = filing_fast.fast_lane_context(event)
+    foreman_or_research = common.holds(run.SID) or os.environ.get("CONVEYOR_LANE") == "research"
+    if not (foreman_or_research or fast is not None):
         return 0
-    stdout = response.get("stdout")
-    url = stdout.strip() if isinstance(stdout, str) else ""
-    if (words[:3] != ["gh", "issue", "edit"] or len(words) < 5
-            or not any(w.split("=")[0] in ("--body", "--body-file", "-b", "-F") for w in words[4:])
-            or not url.startswith("https://") or not ISSUE.fullmatch(url.removeprefix("https://"))):
+    target = _edited_target(cmd, response)
+    if target is None:
         return 0
-    owner, repo, _, number = url.split("/")[-4:]
-    if number != words[3]:
+    slug, number, url, has_body = target
+    if fast is not None and not foreman_or_research and (not fast[1] or slug.lower() != fast[1].lower()):
+        run.say({"decision": "block",
+                 "reason": f"Refused: {url} is not in the fast lane's project ({fast[1] or 'unknown repository'})."})
         return 0
-    slug = f"{owner}/{repo}"
-    records = common.records()
-    if records is None:
-        return 1
-    rec = common.record_of(slug, records)
-    if rec is None:
-        run.say({"decision": "block", "reason": f"Cannot check the release. No Conveyor record for {slug}."})
-        return 0
-    rc, out = common.ask(*rec, "control", "refresh", number, merge=True)
-    if rc:
-        run.say({"decision": "block", "reason": f"Cannot check the release of {slug}#{number}. {last_line(out)}"})
+    rc_override, block_msg = _refresh_edited_body(slug, number, has_body)
+    if rc_override is not None:
+        return rc_override
+    if fast is not None:
+        err = filing_fast.log_fast_ruling(fast[0], "edit", f"edit #{number}", [int(number)])
+        if err:
+            block_msg = f"{block_msg} Edited #{number}, but not logged in rulings.jsonl: {err}".strip()
+    if block_msg:
+        run.say({"decision": "block", "reason": block_msg})
     return 0
 
 

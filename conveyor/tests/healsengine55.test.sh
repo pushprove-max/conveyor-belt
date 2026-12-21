@@ -37,16 +37,20 @@ t_h55privlock() {
     || fail "two callers with an old kept row: A's ask '$ev', B's first act '$bev' (lock before read is right), A gave '$(cat "$D/a.out")', B gave '$(cat "$D/b.out")', gh asked $(wc -l < "$STUB/visibility-asked" 2>&1) time(s), not once"
 }
 
-# What it guards: cards() (lib/views.sh) reads the remote's URL with the one GitHub URL parser, ghslug()
-# (lib/ghremote.sh), in place of a copy of it; a parser that drops a form, or keeps .git, gives the Board a wrong repoUrl. The command `cards` is
-# run whole, as the Board reads it: an scp-form URL with .git gives https://github.com/<owner>/<name>, and the
-# fixture's own remote, a local folder, gives null.
+# What it guards: cards() (lib/views.sh) reads the remote's URL with the one GitHub URL parser, ghparse()
+# (lib/ghremote.sh), in place of a copy of it; a parser that drops a form, keeps .git, or hardcodes github.com gives the
+# Board a wrong repoUrl. The command `cards` is run whole, as the Board reads it: an scp-form URL with .git gives
+# https://github.com/<owner>/<name>, a configured GHES host gives https://<host>/<owner>/<name>, and the fixture's
+# own remote, a local folder, gives null.
 t_h55cardsrepourl() {
   local out
   setup '[]'
   out=$(loop cards | jq -r '.repoUrl') && [ "$out" = null ] || fail "a remote that is a local folder gave the repoUrl '$out', not null"
   git -C "$R" remote set-url origin 'git@github.com:o-1/r.x.git' || fail "the remote's URL could not be set"
   out=$(loop cards | jq -r '.repoUrl') && [ "$out" = https://github.com/o-1/r.x ] || fail "git@github.com:o-1/r.x.git gave the repoUrl '$out'"
+  tune '.tracker = {type: "github", host: "ghe.example.com"}'
+  git -C "$R" remote set-url origin 'git@ghe.example.com:o-1/r.x.git' || fail "the GHES remote's URL could not be set"
+  out=$(loop cards | jq -r '.repoUrl') && [ "$out" = https://ghe.example.com/o-1/r.x ] || fail "git@ghe.example.com:o-1/r.x.git gave the repoUrl '$out'"
 }
 
 # Bug it catches: the scan's prompt always told the model "Cite in PROOF only commits of the scanned range", while a

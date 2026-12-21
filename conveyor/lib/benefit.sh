@@ -63,21 +63,26 @@ def benefitwait: (.body // "" | benefitclaims) and (.benefitmarked | type != "st
 # answer to jq as a file, neither as an argument: a question about some 300 issues, or a long edit history, is over
 # Linux's limit for one argument (128 KiB), and gh or jq could not start, so no issue could be picked.
 benefityes() { # <open issues json>
-  local qs='' n ns r fe
+  local qs='' n ns r fe edit_hist=true
   ns=$(jq -r "$BENEFIT"' .[] | select(.body // "" | benefitclaims) | .number' <<<"$1") || return 1
-  for n in $ns; do
-    qs+=" i$n: issue(number: $n) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } }"
-    qs+=" comments(last: 100) { nodes { author { login } body lastEditedAt } }"
-    qs+=" timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 100) { nodes { __typename"
-    qs+=" ... on LabeledEvent { actor { login } label { name } } ... on UnlabeledEvent { actor { login } label { name } } } } }"
-  done
-  [ -n "$qs" ] || { printf '%s\n' "$1"; return 0; }
-  # An issue deleted between the two reads makes gh fail with the others' answers: it gets no yes.
-  r=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F query=@- <<<"query(\$owner: String!, \$repo: String!) { viewer { login }
-    repository(owner: \$owner, name: \$repo) { owner { login }$qs } }") || jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"${r:-null}" \
-    || { echo "conveyor: the benefit approvals of the open issues could not be read (gh api graphql)" >&2; return 1; }
+  [ -n "$ns" ] || { printf '%s\n' "$1"; return 0; }
+  if declare -F _tracker_cap >/dev/null 2>&1; then edit_hist=$(_tracker_cap edit_history); fi
+  if [ "$edit_hist" = false ]; then
+    r=$(_benefityes_nohist "$ns") || return 1
+  else
+    for n in $ns; do
+      qs+=" i$n: issue(number: $n) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } }"
+      qs+=" comments(last: 100) { nodes { author { login } body lastEditedAt } }"
+      qs+=" timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 100) { nodes { __typename"
+      qs+=" ... on LabeledEvent { actor { login } label { name } } ... on UnlabeledEvent { actor { login } label { name } } } } }"
+    done
+    # An issue deleted between the two reads makes gh fail with the others' answers: it gets no yes.
+    r=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F query=@- <<<"query(\$owner: String!, \$repo: String!) { viewer { login }
+      repository(owner: \$owner, name: \$repo) { owner { login }$qs } }") || jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"${r:-null}" \
+      || { echo "conveyor: the benefit approvals of the open issues could not be read (gh api graphql)" >&2; return 1; }
+  fi
   fe=$(benefitfences <<<"$r") || { echo "conveyor: the code fences of the benefit approvals could not be read" >&2; return 1; }
-  jq -c --argjson ow "${PACKOWNERS:-[]}" --slurpfile fe <(printf '%s\n' "$fe") --slurpfile r <(printf '%s\n' "$r") "$BENEFIT"' $r[0] as $r | $fe[0] as $fe
+  jq -c --argjson ow "${PACKOWNERS:-[]}" --argjson hist "$edit_hist" --slurpfile fe <(printf '%s\n' "$fe") --slurpfile r <(printf '%s\n' "$r") "$BENEFIT"' $r[0] as $r | $fe[0] as $fe
     | def bycomment($who): any(.comments.nodes // [] | .[]; .lastEditedAt == null and (.author.login | IN($who[])) and any($fe[.body // ""] // [] | .[]; benefitapproval));
     def bylabel($who): [.timelineItems.nodes // [] | .[] | select(.label.name == "benefit-approved")] | last
       | . != null and .__typename == "LabeledEvent" and (.actor.login | IN($who[]));
@@ -89,7 +94,34 @@ benefityes() { # <open issues json>
     [$r.data.viewer.login, $r.data.repository.owner.login, ($ow | arrays | .[]) | strings] as $who
     | [$r.data.repository // {} | .[] | objects | select(.number != null)] as $got
     | map(.number as $n | (first($got[] | select(.number == $n)) // null) as $i
-      | if $i == null then . else .benefitYes = ($i | bycomment($who) or bylabel($who) or bytext($who)) end)' <<<"$1"
+      | if $i == null then . else .benefitYes = ($i | bycomment($who) or bylabel($who) or ($hist and bytext($who))) end)' <<<"$1"
+}
+# Build the GraphQL-shaped approval payload when the active tracker reports edit_history=false (no GraphQL call).
+# benefityes() runs the shared bycomment/bylabel jq rules over this payload with hist=false.
+_benefityes_nohist() { # <space-separated issue numbers>
+  local ns=$1 n iv ev viewer='' entries='{}'
+  viewer=$(tracker_call auth_status 2>/dev/null | jq -r '.login | strings' 2>/dev/null) || viewer=''
+  for n in $ns; do
+    iv=$(tracker_call get_issue "{\"number\": $n}" 2>/dev/null) \
+      && ev=$(tracker_call label_events "{\"number\": $n}" 2>/dev/null) \
+      || { echo "conveyor: the benefit approvals of issue #$n could not be read from the tracker" >&2; return 1; }
+    entries=$(jq -c --argjson n "$n" --argjson i "$iv" --argjson e "$ev" '.[("i" + ($n | tostring))] = {
+      number: $n,
+      body: "",
+      comments: {nodes: [($i.comments // [])[] | objects | {
+        author: (.author // null),
+        body: (.body // ""),
+        lastEditedAt: (.lastEditedAt // .editedAt // null)
+      }]},
+      timelineItems: {nodes: [($e | arrays | .[]) | objects | {
+        __typename: (.__typename // (if (.event // "" | ascii_downcase) == "labeled" then "LabeledEvent"
+          elif (.event // "" | ascii_downcase) == "unlabeled" then "UnlabeledEvent" else "" end)),
+        actor: (.actor // null),
+        label: (if (.label | type) == "object" then .label elif (.label | type) == "string" then {name: .label} else {name: ""} end)
+      }]}
+    }' <<<"$entries") || return 1
+  done
+  jq -cn --arg v "$viewer" --argjson rep "$entries" '{data: {viewer: {login: (if $v == "" then null else $v end)}, repository: ({owner: {login: null}} + $rep)}}'
 }
 # The code fences in the text the benefit hold reads (benefitwait, which upread() in lib/pick.sh gives the issues this
 # way): each issue with a claim in its text (benefitclaims) gets benefitmarked, that text as unfenced()

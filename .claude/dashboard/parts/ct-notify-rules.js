@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pure, DOM-free notification rules for Control Tower v2 (window.CT_NOTIFY_RULES).
+// Compares previous and next Board snapshots (needs, belt, release, landed, board, belt3d) and emits
+// bounded, deduplicated plain-text alerts for newly appeared items only.
+(() => {
+  'use strict';
+
+  const MAX_BATCH = 5;
+  const TERMINAL_SUITES = new Set(['passed', 'failed', 'flaky']);
+  const DEFAULTS = Object.freeze({
+    enabled: false,
+    events: Object.freeze({ needs: true, suite: true, idle: false }),
+    sound: false,
+  });
+
+  const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  const posInt = (v) => Number.isInteger(v) && v > 0;
+  const shortSha = (sha) => (typeof sha === 'string' && sha.trim() ? sha.trim().slice(0, 7) : '');
+  const listOf = (v) => (Array.isArray(v) ? v : []);
+  const strOr = (v, fallback) => (typeof v === 'string' && v.trim() ? v.trim() : fallback);
+
+  function stripControl(value) {
+    let out = '';
+    for (const ch of value) {
+      const code = ch.charCodeAt(0);
+      out += (code < 32 || code === 127 || ch === '`') ? ' ' : ch;
+    }
+    return out;
+  }
+
+  function cleanText(value, max = 140) {
+    if (typeof value !== 'string') return '';
+    // Strip control chars and backticks so browser notifications stay plain text with no code markup.
+    const text = stripControl(value).replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    const chars = Array.from(text);
+    return chars.length > max ? `${chars.slice(0, Math.max(0, max - 1)).join('').trimEnd()}…` : text;
+  }
+
+  function keyPart(value, fallback = 'item') {
+    const raw = stripControl(String(value == null ? '' : value));
+    const s = raw.replace(/[:\s]+/g, '-').replace(/^-+|-+$/g, '');
+    return s || fallback;
+  }
+
+  function normalizePrefs(raw) {
+    const src = isObj(raw) ? raw : {};
+    const ev = isObj(src.events) ? src.events : {};
+    return {
+      enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULTS.enabled,
+      events: {
+        needs: typeof ev.needs === 'boolean' ? ev.needs : DEFAULTS.events.needs,
+        suite: typeof ev.suite === 'boolean' ? ev.suite : DEFAULTS.events.suite,
+        idle: typeof ev.idle === 'boolean' ? ev.idle : DEFAULTS.events.idle,
+      },
+      sound: typeof src.sound === 'boolean' ? src.sound : DEFAULTS.sound,
+    };
+  }
+
+  function samePrefs(a, b) {
+    const na = normalizePrefs(a);
+    const nb = normalizePrefs(b);
+    return na.enabled === nb.enabled && na.sound === nb.sound
+      && na.events.needs === nb.events.needs && na.events.suite === nb.events.suite
+      && na.events.idle === nb.events.idle;
+  }
+
+  function partData(part) {
+    if (!isObj(part)) return null;
+    if (typeof part.error === 'string' && part.error) return null;
+    if (Object.prototype.hasOwnProperty.call(part, 'data')) {
+      return isObj(part.data) ? part.data : null;
+    }
+    return part;
+  }
+
+  const safeRepo = (item) => strOr(item?.repo, 'default');
+
+  function itemLabel(item) {
+    if (strOr(item?.name, '') !== '') return cleanText(item.name, 48);
+    if (posInt(item?.issue)) return `#${item.issue}`;
+    if (strOr(item?.card, '') !== '') return cleanText(item.card, 48);
+    return 'item';
+  }
+
+  function itemId(item) {
+    if (strOr(item?.card, '') !== '') return keyPart(item.card);
+    if (posInt(item?.issue)) return String(item.issue);
+    if (strOr(item?.name, '') !== '') return keyPart(item.name);
+    return 'item';
+  }
+
+  function makeEvent({ category, repo, kind, id, state, title, body, tone, target }) {
+    const r = keyPart(repo, 'default');
+    const k = keyPart(kind, 'event');
+    const i = keyPart(id, 'item');
+    const st = keyPart(state, 'open');
+    return {
+      key: `${r}:${k}:${i}:${st}`,
+      category,
+      repo: r,
+      kind: k,
+      id: i,
+      state: st,
+      title: cleanText(title, 90),
+      body: cleanText(body, 140),
+      tone: ['ok', 'warn', 'bad', 'info'].includes(tone) ? tone : 'info',
+      target,
+    };
+  }
+
+  function cardTitle(prefix, item) {
+    const ref = itemLabel(item);
+    const title = cleanText(item?.title, 64);
+    return title ? `${prefix}: ${ref} ${title}` : `${prefix}: ${ref}`;
+  }
+
+  function blockedEvent(x) {
+    const repo = safeRepo(x);
+    if (x.push === true) {
+      return makeEvent({
+        category: 'needs', repo, kind: 'push', id: itemId(x), state: 'failed',
+        title: `Push failed in ${repo}`, body: cardTitle('Push failed', x),
+        tone: 'bad', target: { kind: 'view', dest: 'live', sub: 'push' },
+      });
+    }
+    return makeEvent({
+      category: 'needs', repo, kind: 'blocked', id: itemId(x), state: 'blocked',
+      title: `Card blocked in ${repo}`, body: cardTitle('Blocked', x),
+      tone: 'bad', target: { kind: 'dock', filter: 'blocked' },
+    });
+  }
+
+  function groupEvents(list, kind, label, prefix, state, tone, filter) {
+    const out = [];
+    for (const x of listOf(list)) {
+      if (!isObj(x)) continue;
+      const repo = safeRepo(x);
+      out.push(makeEvent({
+        category: 'needs', repo, kind, id: itemId(x), state,
+        title: `${label} in ${repo}`, body: cardTitle(prefix, x),
+        tone, target: { kind: 'dock', filter },
+      }));
+    }
+    return out;
+  }
+
+  function mainRedEvents(tests) {
+    const out = [];
+    for (const x of listOf(tests)) {
+      if (!isObj(x)) continue;
+      const repo = safeRepo(x);
+      const id = posInt(x.issue) ? String(x.issue) : 'main';
+      const ref = posInt(x.issue) ? `#${x.issue}` : 'main';
+      out.push(makeEvent({
+        category: 'needs', repo, kind: 'main-red', id, state: 'failed',
+        title: `Main tests failing in ${repo}`, body: `Full test failed on main (${ref}).`,
+        tone: 'bad', target: { kind: 'dock', filter: 'alerts' },
+      }));
+    }
+    return out;
+  }
+
+  function needsEvents(d) {
+    const cards = isObj(d?.cards) ? d.cards : null;
+    const out = [];
+    if (cards) {
+      for (const x of listOf(cards.blocked)) if (isObj(x)) out.push(blockedEvent(x));
+      out.push(...groupEvents(cards.asks, 'ask', 'Question waiting', 'Needs answer', 'asked', 'warn', 'asks'));
+      out.push(...groupEvents(cards.waiting, 'waiting', 'Approval needed', 'Approval needed', 'approval', 'info', 'held'));
+      out.push(...groupEvents(cards.before, 'before', 'Approve before build', 'Approve before build', 'approval', 'info', 'held'));
+      out.push(...groupEvents(cards.pipeline, 'pipeline', 'Pipeline approval held', 'Pipeline approval held', 'approval', 'warn', 'held'));
+    }
+    out.push(...mainRedEvents(d?.tests));
+    return out;
+  }
+
+  const isSuiteKind = (s) => isObj(s) && (s.kind === 'release' || s.kind === 'full test');
+  const suiteTone = (state) => (state === 'passed' ? 'ok' : state === 'flaky' ? 'warn' : 'bad');
+
+  function runningSuites(relData) {
+    const out = new Set();
+    for (const rec of listOf(relData?.records)) {
+      if (!isObj(rec)) continue;
+      const repo = safeRepo(rec);
+      for (const s of listOf(rec.suites)) {
+        if (isSuiteKind(s) && s.state === 'running' && (s.ended === null || s.ended === undefined)) {
+          out.add(`${repo}\0${s.kind}`);
+        }
+      }
+    }
+    return out;
+  }
+
+  function releaseSuiteEvent(repo, s) {
+    const isRel = s.kind === 'release';
+    const base = s.version || shortSha(s.sha);
+    const stamp = s.ended || s.since;
+    const detail = s.version ? `v${cleanText(String(s.version), 24)}` : shortSha(s.sha);
+    // Include the run timestamp so a re-run on the same version or SHA emits a new alert key.
+    const runId = keyPart(stamp ? (base ? `${base}-${stamp}` : stamp) : (base || 'run'), 'run');
+    return makeEvent({
+      category: 'suite', repo, kind: isRel ? 'release' : 'fulltest', id: runId, state: s.state,
+      title: `${isRel ? 'Release' : 'Full test'} suite ${s.state}`,
+      body: detail ? `${repo} · ${detail} · ${s.state}` : `${repo} · ${s.state}`,
+      tone: suiteTone(s.state),
+      target: { kind: 'view', dest: 'live', sub: isRel ? 'release' : 'push' },
+    });
+  }
+
+  function releaseSuiteEvents(prevRelease, nextRelease, fulltestRepos) {
+    if (!prevRelease || !nextRelease) return [];
+    const running = runningSuites(prevRelease);
+    const out = [];
+    for (const rec of listOf(nextRelease.records)) {
+      if (!isObj(rec)) continue;
+      const repo = safeRepo(rec);
+      for (const s of listOf(rec.suites)) {
+        if (!isSuiteKind(s) || !TERMINAL_SUITES.has(s.state) || !running.has(`${repo}\0${s.kind}`)) continue;
+        if (s.kind === 'full test') fulltestRepos.add(repo);
+        out.push(releaseSuiteEvent(repo, s));
+      }
+    }
+    return out;
+  }
+
+  function beltSuiteEvents(prevBelt, nextBelt, fulltestRepos) {
+    if (!Array.isArray(prevBelt?.pushes) || !Array.isArray(nextBelt?.pushes)) return [];
+    const prevPush = new Map();
+    for (const p of prevBelt.pushes) if (isObj(p) && typeof p.repo === 'string') prevPush.set(p.repo, p);
+    const out = [];
+    for (const p of nextBelt.pushes) {
+      if (!isObj(p) || typeof p.repo !== 'string' || fulltestRepos.has(p.repo)) continue;
+      const was = prevPush.get(p.repo);
+      if (!was || was.suite !== 'running' || !TERMINAL_SUITES.has(p.suite)) continue;
+      out.push(makeEvent({
+        category: 'suite', repo: p.repo, kind: 'fulltest', id: keyPart(p.lastPushAt || 'latest', 'latest'),
+        state: p.suite, title: `Full test suite ${p.suite}`, body: `${p.repo} · ${p.suite}`,
+        tone: suiteTone(p.suite), target: { kind: 'view', dest: 'live', sub: 'push' },
+      }));
+    }
+    return out;
+  }
+
+  function suiteEvents(prevRelease, nextRelease, prevBelt, nextBelt) {
+    const fulltestRepos = new Set();
+    return releaseSuiteEvents(prevRelease, nextRelease, fulltestRepos)
+      .concat(beltSuiteEvents(prevBelt, nextBelt, fulltestRepos));
+  }
+
+  function activeCount(beltData) {
+    if (!beltData || !Array.isArray(beltData.cards)) return null;
+    return beltData.cards.filter((c) => isObj(c) && c.landed !== true).length;
+  }
+
+  function boardQueueReady(board) {
+    let total = board.queue.length;
+    const others = isObj(board.others) ? board.others : {};
+    if (Array.isArray(board.repos) && board.repos.length > 1) {
+      for (const repo of board.repos) {
+        if (repo === board.repo) continue;
+        const other = others[repo];
+        if (!isObj(other) || !Array.isArray(other.queue)) return null;
+        total += other.queue.length;
+      }
+      return total;
+    }
+    for (const other of Object.values(others)) {
+      if (!isObj(other)) continue;
+      if (other.queue === null) return null;
+      if (Array.isArray(other.queue)) total += other.queue.length;
+    }
+    return total;
+  }
+
+  function queueReadyCount(snap) {
+    const belt3d = partData(snap?.belt3d);
+    if (belt3d && isObj(belt3d.queue) && Array.isArray(belt3d.queue.next)) return belt3d.queue.next.length;
+    const board = partData(snap?.board);
+    if (board && Array.isArray(board.queue)) return boardQueueReady(board);
+    const belt = partData(snap?.belt);
+    if (belt && typeof belt.queueReady === 'number' && Number.isFinite(belt.queueReady)) return belt.queueReady;
+    return null;
+  }
+
+  function newNeeds(prevNeeds, nextNeeds) {
+    if (!prevNeeds || !nextNeeds) return [];
+    const prevKeys = new Set(needsEvents(prevNeeds).map((ev) => ev.key));
+    return needsEvents(nextNeeds).filter((ev) => !prevKeys.has(ev.key));
+  }
+
+  function idleEvent(prevBelt, nextBelt, nextSnap) {
+    const prevActive = activeCount(prevBelt);
+    const nextActive = activeCount(nextBelt);
+    if (prevActive === null || nextActive === null || prevActive < 1 || nextActive !== 0) return [];
+    if (queueReadyCount(nextSnap) !== 0) return [];
+    const landed = partData(nextSnap.landed);
+    const count = landed && Number.isInteger(landed.count) && landed.count >= 0 ? landed.count : null;
+    return [makeEvent({
+      category: 'idle', repo: 'all', kind: 'idle', id: 'belt', state: 'idle',
+      title: 'Belt is idle',
+      body: count === null ? 'No active cards and nothing ready in the queue.' : `No active cards and empty queue (${count} landed today).`,
+      tone: 'info', target: { kind: 'view', dest: 'live', sub: 'active' },
+    })];
+  }
+
+  function diff(prevSnap, nextSnap, prefs, seen) {
+    if (!isObj(prevSnap) || !isObj(nextSnap)) return [];
+    const p = normalizePrefs(prefs);
+    if (!p.enabled) return [];
+    const prevBelt = partData(prevSnap.belt);
+    const nextBelt = partData(nextSnap.belt);
+    const candidates = [
+      ...(p.events.needs ? newNeeds(partData(prevSnap.needs), partData(nextSnap.needs)) : []),
+      ...(p.events.suite ? suiteEvents(partData(prevSnap.release), partData(nextSnap.release), prevBelt, nextBelt) : []),
+      ...(p.events.idle ? idleEvent(prevBelt, nextBelt, nextSnap) : []),
+    ];
+    // Duck-type Set so callers across JS realms (e.g. vm unit tests) deduplicate identically.
+    const hasSeen = seen && typeof seen.has === 'function';
+    const batch = new Set();
+    const out = [];
+    for (const ev of candidates) {
+      if ((hasSeen && seen.has(ev.key)) || batch.has(ev.key)) continue;
+      batch.add(ev.key);
+      out.push(ev);
+      if (out.length >= MAX_BATCH) break;
+    }
+    return out;
+  }
+
+  function releaseFullTestRepos(rel) {
+    const out = new Set();
+    for (const rec of listOf(rel?.records)) {
+      if (isObj(rec) && listOf(rec.suites).some((s) => isObj(s) && s.kind === 'full test')) out.add(safeRepo(rec));
+    }
+    return out;
+  }
+
+  function clearByPrefix(seen, prefix) {
+    for (const k of Array.from(seen)) if (typeof k === 'string' && k.startsWith(prefix)) seen.delete(k);
+  }
+
+  function rearmSeen(nextSnap, seen) {
+    if (!seen || typeof seen.delete !== 'function') return;
+    const nextBelt = partData(nextSnap?.belt);
+    // Clear the idle dedup key once work starts again so a later busy-to-idle cycle alerts once.
+    const active = activeCount(nextBelt);
+    if (active !== null && active >= 1) seen.delete('all:idle:belt:idle');
+    if (!Array.isArray(nextBelt?.pushes)) return;
+    const relFullRepos = releaseFullTestRepos(partData(nextSnap?.release));
+    // belt.pushes carries only lastPushAt, so clear prior fulltest keys when a new run starts without a release entry.
+    for (const p of nextBelt.pushes) {
+      if (isObj(p) && typeof p.repo === 'string' && p.suite === 'running' && !relFullRepos.has(safeRepo(p))) {
+        clearByPrefix(seen, `${keyPart(p.repo, 'default')}:fulltest:`);
+      }
+    }
+  }
+
+  window.CT_NOTIFY_RULES = {
+    DEFAULTS,
+    MAX_BATCH,
+    cleanText,
+    normalizePrefs,
+    samePrefs,
+    activeCount,
+    queueReadyCount,
+    rearmSeen,
+    diff,
+  };
+})();

@@ -125,6 +125,17 @@ class Snap:
         self.parents = {tostring(f): c.get("issue") for c in self.all0 if g(c, "x", "followups") is not None for f in each(c["x"]["followups"])}
         self.ums = {tostring(x.get("number")): x["umbrella"] for x in alt(self.iss, []) if x.get("umbrella") is not None}
         self.bys = {tostring(x.get("number")): self.byis(x) for x in alt(self.iss, [])}
+        self.iss_meta = {}
+        for x in alt(self.iss, []):
+            if not isinstance(x, dict) or not isnum(x.get("number")) or x["number"] <= 0:
+                continue
+            m = {}
+            if isinstance(x.get("key"), str) and x["key"]:
+                m["issueKey"] = x["key"]
+            if "url" in x:
+                m["issueUrl"] = x["url"] if isinstance(x["url"], str) and x["url"] else None
+            if m:
+                self.iss_meta[tostring(x["number"])] = m
         self.splits, self.places = self.splitsof()
         pe = self.h.get("pushError")
         self.perr = None if pe is None else ". ".join(
@@ -235,6 +246,25 @@ class Snap:
             return {} if fl is None else {"from": fl}
         return alt(self.bys.get(tostring(c.get("issue"))), {})
 
+    def issmeta(self, item, num=None):
+        """Normalized issueKey (and issueUrl when known or local) for an issue/card entry."""
+        n = item.get("issue") if num is None and isinstance(item, dict) else num
+        if not isnum(n) or n <= 0:
+            return {}
+        meta = self.iss_meta.get(tostring(n), {})
+        d = item if isinstance(item, dict) else {}
+        key = next((v for v in (d.get("issueKey"), d.get("key"), meta.get("issueKey")) if isinstance(v, str) and v), None)
+        out = {"issueKey": key or f"#{n}"}
+        if "issueUrl" in d:
+            out["issueUrl"] = d["issueUrl"] if isinstance(d["issueUrl"], str) and d["issueUrl"] else None
+        elif "url" in d:
+            out["issueUrl"] = d["url"] if isinstance(d["url"], str) and d["url"] else None
+        elif "issueUrl" in meta:
+            out["issueUrl"] = meta["issueUrl"]
+        elif self.h.get("trackerType") == "local":
+            out["issueUrl"] = None
+        return out
+
     def landedrow(self, c):
         x = alt(c.get("x"), {})
         r = {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": c.get("step"), "time": x.get("endAt"), "usd": c.get("usd"),
@@ -242,7 +272,7 @@ class Snap:
              "fixes": c.get("runFixes"), "track": self.track(c, self.perr), "sha": c.get("sha"),
              "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else not jin(c.get("sha"), self.un), "metrics": c.get("metrics"),
              "doneWhen": x.get("doneWhen"), "split": x.get("split"), "seats": seatsof(c), "stalls": x.get("stalls"), "batch": x.get("batch"),
-             "rollout": x.get("rollout"), **self.times(c)}
+             "rollout": x.get("rollout"), **self.times(c), **self.issmeta(c)}
         # What the owner's FILE answers filed (the row's asked: an issue number or a follow-up card's id), only when any.
         if x.get("asked"):
             r["asked"] = x["asked"]

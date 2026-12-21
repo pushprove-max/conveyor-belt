@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revivecase.sh"
 # A description-only edit was lost, or a later name-only save cleared it. Archive must keep the plan listed.
 t_planmetadata() {
   local f
@@ -53,4 +54,73 @@ t_plantitle() {
   printf 'Custom name' | loop plan rename "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - || fail "rename failed"
   printf '# Drafted heading\n' > "$p" && pf_put decision plan "$p"
   loop plan list | jq -e '.[0] | .name == "Custom name" and .title == "Drafted heading"' >/dev/null || fail "manual name lost"
+}
+# Bug it catches (#3891 D3): plan move left the plan behind in the source, dropped messages or spend lines,
+# allowed moving a plan with a filed issue, running review, unfinished filing or run in progress, or skipped locking both records' index.lock.
+t_planmove() {
+  local src tgt tplans rev slk tlk mp msg='{"run":1,"role":"user","text":"move me","time":"2026-12-01T00:00:00Z"}'
+  pl_bare
+  src=$ST/plans/$PFID
+  tgt=$T/$CASE/beta
+  tplans=$tgt/conveyor/state/plans
+  mkdir -p "$tgt/.conveyor" "$tplans" "$XDG_CONFIG_HOME/conveyor" && git init -q "$tgt" && cp "$R/.conveyor/project.json" "$tgt/.conveyor/project.json" || fail "target dir failed"
+  jq -n --arg a "$R" --arg b "$tgt" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host file failed"
+  printf '%s\n' "$msg" > "$src/messages.jsonl" || fail "messages write failed"
+  printf '{"plan":"%s","run":1,"usd":2.94}\n{"plan":"%s","review":1,"seat":1,"usd":0.50}\n{"plan":"otherplan123","run":1,"usd":1.25}\n' \
+    "$PFID" "$PFID" > "$ST/plans/spend.jsonl" || fail "source spend write failed"
+  printf '{"plan":"existing1234","run":1,"usd":3.00}\n' > "$tplans/spend.jsonl" || fail "target spend write failed"
+  rev=$(pl_rec "$PFID" .planRev)
+  # Refuses stale rev and unknown project without moving.
+  loop plan move "$PFID" --to beta --rev "$((rev + 1))" 2>/dev/null && fail "stale rev accepted"
+  loop plan move "$PFID" --to missing --rev "$rev" 2>/dev/null && fail "unknown target accepted"
+  # Refuses a plan with a run in progress, running review, unfinished filing, or filed issue (via planidle).
+  jq '.state = "running"' "$src/plan.json" > "$src/plan.json.tmp" && mv "$src/plan.json.tmp" "$src/plan.json"
+  loop plan move "$PFID" --to beta --rev "$rev" 2>/dev/null && fail "moved running plan"
+  jq '.state = "done"' "$src/plan.json" > "$src/plan.json.tmp" && mv "$src/plan.json.tmp" "$src/plan.json"
+  mkdir -p "$src/reviews/1"
+  printf '{"round":1,"state":"running","pid":null,"pstart":null}\n' > "$src/reviews/1/round.json"
+  loop plan move "$PFID" --to beta --rev "$rev" 2>/dev/null && fail "moved plan with running review"
+  rm -rf "$src/reviews"
+  mkdir -p "$src/filing"
+  printf '{"state":"stopped","issues":[{"at":1,"state":"pending"}]}\n' > "$src/filing/journal.json"
+  loop plan move "$PFID" --to beta --rev "$rev" 2>/dev/null && fail "moved plan with unfinished filing"
+  printf '{"state":"done","issues":[{"at":1,"state":"filed","number":7}]}\n' > "$src/filing/journal.json"
+  loop plan move "$PFID" --to beta --rev "$rev" 2>/dev/null && fail "moved filed plan"
+  rm -rf "$src/filing"
+  # Source index.lock contention: hold source lock, wait for move's flock, bump planRev, release -> refused.
+  exec {slk}>>"$ST/plans/index.lock" && flock "$slk" || fail "source lock failed"
+  ( exec {slk}>&-; loop plan move "$PFID" --to beta --rev "$rev" ) 2>"$T/$CASE/src.err" & mp=$!
+  # Poll: flock waiting on the held source index.lock emits no FIFO event before acquiring it.
+  wait_until "rv_lockwaits $mp || ! kill -0 $mp 2>/dev/null" || { flock -u "$slk"; exec {slk}>&-; wait "$mp" 2>/dev/null; fail "move did not wait on source lock"; }
+  rv_lockwaits "$mp" && [ ! -e "$tplans/$PFID" ] || { flock -u "$slk"; exec {slk}>&-; wait "$mp" 2>/dev/null; fail "move bypassed source index.lock"; }
+  jq '.planRev += 1' "$src/plan.json" > "$src/plan.json.tmp" && mv "$src/plan.json.tmp" "$src/plan.json"
+  flock -u "$slk"; exec {slk}>&-
+  if wait "$mp"; then fail "move accepted rev changed while source index.lock was held"; fi
+  [ -e "$src" ] && [ ! -e "$tplans/$PFID" ] || fail "move changed files after source lock conflict"
+  rev=$(pl_rec "$PFID" .planRev)
+  # Target index.lock contention: hold target lock, wait for move's flock, place conflicting target plan, release -> refused.
+  exec {tlk}>>"$tplans/index.lock" && flock "$tlk" || fail "target lock failed"
+  ( exec {tlk}>&-; loop plan move "$PFID" --to beta --rev "$rev" ) 2>"$T/$CASE/tgt.err" & mp=$!
+  # Poll: flock waiting on the held target index.lock emits no FIFO event before acquiring it.
+  wait_until "rv_lockwaits $mp || ! kill -0 $mp 2>/dev/null" || { flock -u "$tlk"; exec {tlk}>&-; wait "$mp" 2>/dev/null; fail "move did not wait on target lock"; }
+  rv_lockwaits "$mp" && [ ! -e "$tplans/$PFID" ] || { flock -u "$tlk"; exec {tlk}>&-; wait "$mp" 2>/dev/null; fail "move bypassed target index.lock"; }
+  mkdir -p "$tplans/$PFID" && printf '{"id":"%s","conflict":true}\n' "$PFID" > "$tplans/$PFID/plan.json"
+  flock -u "$tlk"; exec {tlk}>&-
+  if wait "$mp"; then fail "move overwrote target plan created while target index.lock was held"; fi
+  [ -e "$src" ] && jq -e '.conflict == true' "$tplans/$PFID/plan.json" >/dev/null || fail "move corrupted source or conflicting target"
+  rm -rf "${tplans:?}/${PFID:?}"
+  # Moves cleanly when idle and unfiled, preserving id, planRev, messages, and spend lines, and removes source.
+  loop plan move "$PFID" --to beta --rev "$rev" >/dev/null || fail "move failed"
+  [ ! -e "$src" ] || fail "source folder remained after move"
+  [ -f "$tplans/$PFID/plan.json" ] || fail "target plan.json missing"
+  [ "$(jq -r '.id' "$tplans/$PFID/plan.json")" = "$PFID" ] || fail "target plan id changed"
+  [ "$(jq -r '.planRev' "$tplans/$PFID/plan.json")" = "$rev" ] || fail "target planRev changed"
+  [ "$(cat "$tplans/$PFID/messages.jsonl")" = "$msg" ] || fail "target messages changed"
+  [ "$(jq -sc --arg p "$PFID" 'map(select(.plan == $p)) | length' "$ST/plans/spend.jsonl")" = 0 ] || fail "moved plan spend stayed in source"
+  [ "$(jq -sc 'map([.plan, .usd])' "$ST/plans/spend.jsonl")" = '[["otherplan123",1.25]]' ] || fail "source spend for other plan changed"
+  CONVEYOR_MAIN=$tgt CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan list \
+    | jq -e --arg p "$PFID" '.[0] | .id == $p and ((.spent - 3.44) | fabs < 0.0001)' >/dev/null \
+    || fail "target plan list did not preserve moved spend"
+  jq -se 'map(select(.plan == "existing1234") | .usd) == [3]' "$tplans/spend.jsonl" >/dev/null || fail "target existing spend changed"
 }

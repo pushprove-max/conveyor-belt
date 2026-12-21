@@ -274,6 +274,101 @@ class PackCheckTests(unittest.TestCase):
         self.assertTrue(lines[0].endswith("/conveyor/schema/pack.schema.json"))
         self.assertEqual(json.loads(lines[1]), ["landBatch"])
 
+    def _base_pack_without_tracker(self):
+        repo_pack = os.path.join(os.path.dirname(CONVEYOR), ".conveyor", "project.json")
+        with open(repo_pack, encoding="utf-8") as f:
+            base = json.load(f)
+        base.pop("tracker", None)
+        return base
+
+    def _write_pack(self, path, obj):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(obj, f)
+
+    def _check_with_stderr(self, path):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            return pack.check_pack(path), err.getvalue()
+
+    def test_tracker_schema_omitted_and_valid(self):
+        # Bug it catches: pack.schema.json rejecting packs without tracker, failing to default omitted tracker.type
+        # to github, or rejecting valid tracker blocks for any of the five providers.
+        base = self._base_pack_without_tracker()
+        valid_trackers = [
+            {"type": "github", "host": "github.com", "repo": "example-org/example-repo", "visibility": "public", "closeOnPush": True, "forge": "same", "authRef": "gh-main"},
+            {"type": "gitlab", "host": "gitlab.example.com", "repo": "group/sub/repo", "project": "42", "visibility": "private", "syncPriority": True, "forge": "same", "authRef": "gl-main"},
+            {"type": "azure-devops", "host": "dev.azure.com", "org": "example-org", "project": "app", "repo": "app", "workItemType": "User Story", "areaPath": "app\\Team", "stateMap": {"open": "New", "closed": "Done"}, "markdownFields": ["System.Description"], "useWorkItems": True, "forge": "auto", "authRef": "azdo-main"},
+            {"type": "linear", "org": "example-org", "team": "ENG", "stateMap": {"open": "Todo", "closed": "Done"}, "syncPriority": False, "forge": "none", "authRef": "linear-main"},
+            {"type": "local", "storage": "state", "path": "issues", "autoCommit": False, "forge": "none"},
+            {"type": "local", "storage": "repo", "path": ".issues", "autoCommit": True, "forge": "auto"},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            pp = os.path.join(d, "project.json")
+            self._write_pack(pp, base)
+            rc, err = self._check_with_stderr(pp)
+            self.assertEqual(rc, 0, err)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pack.get_field("tracker", pp), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"type": "github"})
+
+            for candidate in (base, {**base, "tracker": {}}):
+                with self.subTest(tracker=candidate.get("tracker")):
+                    self._write_pack(pp, candidate)
+                    rc, err = self._check_with_stderr(pp)
+                    self.assertEqual(rc, 0, err)
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(pack.get_field("tracker.type", pp), 0)
+                    self.assertEqual(out.getvalue(), "github\n")
+
+            for tracker in valid_trackers:
+                with self.subTest(tracker=tracker):
+                    self._write_pack(pp, {**base, "tracker": tracker})
+                    rc, err = self._check_with_stderr(pp)
+                    self.assertEqual(rc, 0, err)
+
+            # CLI smoke check for valid tracker block through conveyor/lib/pack.sh.
+            self._write_pack(pp, {**base, "tracker": valid_trackers[1]})
+            p_ok = subprocess.run(["bash", PACK_SH, "check", pp], capture_output=True, text=True, check=False)
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+
+    def test_tracker_schema_secrets_and_invalid(self):
+        # Bug it catches: pack.sh check accepting embedded secret keys without directing users to tracker.authRef,
+        # or accepting invalid tracker enums, null, or unknown fields.
+        base = self._base_pack_without_tracker()
+        with tempfile.TemporaryDirectory() as d:
+            pp = os.path.join(d, "project.json")
+            for secret_key in ("token", "apiKey", "pat", "password"):
+                with self.subTest(secret_key=secret_key):
+                    self._write_pack(pp, {**base, "tracker": {"type": "gitlab", secret_key: "redacted-value"}})
+                    rc, err = self._check_with_stderr(pp)
+                    self.assertEqual(rc, 1)
+                    self.assertIn(f".tracker.{secret_key}:", err)
+                    self.assertIn("not allowed in .conveyor/project.json", err)
+                    self.assertIn("tracker.authRef", err)
+
+            # CLI smoke check for secret-bearing tracker block through conveyor/lib/pack.sh.
+            self._write_pack(pp, {**base, "tracker": {"type": "github", "token": "redacted-value"}})
+            p_sec = subprocess.run(["bash", PACK_SH, "check", pp], capture_output=True, text=True, check=False)
+            self.assertEqual(p_sec.returncode, 1)
+            self.assertIn(".tracker.token:", p_sec.stderr)
+            self.assertIn("tracker.authRef", p_sec.stderr)
+
+            for bad_tracker, expected in (
+                (None, ".tracker: null, not object"),
+                ({"type": "jira"}, '.tracker.type: "jira" is not one of'),
+                ({"type": "local", "storage": "cloud"}, '.tracker.storage: "cloud" is not one of'),
+                ({"visibility": "internal"}, '.tracker.visibility: "internal" is not one of'),
+                ({"forge": "custom"}, '.tracker.forge: "custom" is not one of'),
+                ({"unknownField": "x"}, ".tracker.unknownField: not a field of the schema"),
+            ):
+                with self.subTest(bad_tracker=bad_tracker):
+                    self._write_pack(pp, {**base, "tracker": bad_tracker})
+                    rc, err = self._check_with_stderr(pp)
+                    self.assertEqual(rc, 1)
+                    self.assertIn(expected, err)
+
 
 if __name__ == "__main__":
     unittest.main()

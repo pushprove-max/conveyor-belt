@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // On the belt's views on Control Tower v2 (panels/belt.js, which asks for this part by name: DASH_APP.use): the Stages
-// board (a column a step, with the Push terminus), the Card Inspector (a drawer with four tabs) and the Live Activity
+// board (a column a step, with the Push terminus), the Card Inspector (a drawer with five tabs) and the Live Activity
 // modal of a card's `now:` line. Each takes the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS). The
 // Inspector draws the card's whole detail, which the belt row leaves out (its live line, reviews and notes): Steps & Timeline is
 // the card's step track and its timeline (ctx.track, ctx.trackDetail: the Lint command folds, the failing Test file
 // folds with Expected, Got and Timed out, and a test step's wait · run split), Reviews is a fold a review
-// (parts/belt-reviews.js) over the judge's chips, each of which opens its findings, Done when is the card's check, and Seats & Actions is its
+// (parts/belt-reviews.js) over the judge's chips, each of which opens its findings, Diff loads the card's unified patch
+// from GET /diff on demand (shared with Needs you's Inspect diff fold), Done when is the card's check, and Seats & Actions is its
 // seats (Judge's reason, Clamped:, Shadow and guard, Pick for me and Apply) and its buttons
 // (DASH_APP.cardFoot, panels/board.js). The rules (columns, tabs, counts) are parts/belt-rules.js's.
 (() => {
@@ -22,6 +23,8 @@
   // items whose read failed); judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
   const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, sumSig: null, tabsSig: null, tabSig: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
+  const DIFFS = new Map();  // In-flight and last-read GET /diff state keyed by [repo, card], shared by Inspector and Needs you folds
+  const diffKey = (repo, card) => JSON.stringify([repo, card]);
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -259,6 +262,7 @@
     if (S.tab === 'donewhen') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.landed, c.doneWhen, c.step, c.stepAt, c.time]);
     if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), c.repo, c.card, c.issue, c.landed, c.acts, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
     if (S.tab === 'reviews') return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.landed, c.reviews, c.track, c.earlier]);
+    if (S.tab === 'diff') return JSON.stringify([S.tab, c.repo, c.card]);
     return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
   }
   function drawSummary(ctx, c, el, card) {
@@ -351,6 +355,7 @@
   }
   function tabBody(ctx, c) {
     if (S.tab === 'donewhen' || S.tab === 'seats') return own(ctx, c, S.tab);
+    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card)];
     return steps(ctx, c);
   }
   // Steps & Timeline: the step track, then every recorded step open (its lint and test folds, wait · run).
@@ -512,8 +517,113 @@
     live.replaceChildren(head, body, foot);
     OV.dialog(live, 'modal', close, from);
   }
+  // ---- card diff (shared by Card Inspector's Diff tab and Needs you's Inspect diff fold) ----
+  const hasCardId = (repo, card) => typeof repo === 'string' && repo !== '' && typeof card === 'string' && card !== '';
+  // Fetch GET /diff?repo=<repo>&card=<card> fresh on each open (sharing an in-flight read), repainting every
+  // .diff-view showing that key when it settles.
+  function readDiff(box) {
+    const k = box.dataset.diffKey, was = DIFFS.get(k);
+    if (was && was.busy) { paintDiff(box); return; }
+    const o = { busy: true, meta: null, error: null, shown: new Set() };
+    DIFFS.set(k, o);
+    new Set([box, ...document.querySelectorAll('.diff-view')]).forEach((el) => {
+      if (el.ctx && el.dataset.diffKey === k) paintDiff(el);
+    });
+    const q = `diff?repo=${encodeURIComponent(box.dataset.repo)}&card=${encodeURIComponent(box.dataset.card)}`;
+    window.fetch(q)
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${r.status}`)))))
+      .then((x) => {
+        const meta = R().diffMeta(x);
+        if (meta) o.meta = meta;
+        else o.error = 'the answer did not read';
+      }, (e) => { o.error = e && e.message ? e.message : 'no answer'; })
+      .then(() => {
+        const shown = o.shown;
+        o.busy = false;
+        o.shown = null;
+        if (DIFFS.get(k) !== o) return;
+        shown.forEach((el) => { if (el.ctx && el.dataset.diffKey === k) paintDiff(el); });
+      });
+  }
+  function paintDiff(box) {
+    const ctx = box.ctx, h = ctx.h, k = box.dataset.diffKey, got = DIFFS.get(k);
+    if (got && got.busy && got.shown) got.shown.add(box);
+    if (!got || got.busy) { box.replaceChildren(h('p', 'board-from', 'Reading the diff…')); return; }
+    if (got.error) { box.replaceChildren(h('p', 'board-from', `The diff did not come: ${got.error}`)); return; }
+    const m = got.meta, head = h('div', 'diff-summary');
+    head.append(ctx.chip(m.label, m.tone));
+    if (m.source === 'none' && !m.diff) {
+      box.replaceChildren(head, h('p', 'board-from', 'No diff is available for this card.'));
+      return;
+    }
+    const stat = h('span', 'diff-stat');
+    stat.append(h('span', 'diff-stat-files', `${m.fileCount} ${m.fileCount === 1 ? 'file' : 'files'}`), ' · ',
+      h('span', 'diff-stat-add', `+${m.added}`), ' / ', h('span', 'diff-stat-del', `-${m.removed}`));
+    head.append(stat);
+    const out = [head];
+    if (m.truncated) out.push(h('p', 'diff-truncated why-block', `Diff truncated: showing the first part of ${R().diffBytes(m.totalBytes)} total.`));
+    if (m.fileCount) {
+      const ul = h('ul', 'diff-files');
+      ul.append(...m.files.map((f) => {
+        const li = h('li', 'diff-file'), s = h('span', 'diff-stat');
+        s.append(h('span', 'diff-stat-add', `+${f.added}`), ' / ', h('span', 'diff-stat-del', `-${f.removed}`));
+        li.append(h('code', 'diff-file-path', f.path), s);
+        return li;
+      }));
+      out.push(ul);
+    }
+    out.push(m.diff ? ctx.text.unifiedDiff(m.diff, 'Patch diff') : h('p', 'board-from', 'No text diff for this card.'));
+    box.replaceChildren(...out);
+  }
+  // Diff view container for the Card Inspector's Diff tab (load: true fetches immediately when opened).
+  function diffView(ctx, repo, card, load = true) {
+    const box = ctx.h('div', 'diff-view');
+    if (!hasCardId(repo, card)) {
+      box.append(ctx.h('p', 'board-from', 'No diff is available for this card.'));
+      return box;
+    }
+    box.ctx = ctx;
+    box.dataset.repo = repo;
+    box.dataset.card = card;
+    box.dataset.diffKey = diffKey(repo, card);
+    if (load) readDiff(box);
+    return box;
+  }
+  // Collapsed <details> fold for Needs you rows: fetches /diff only when the operator opens it.
+  function diffFold(ctx, c) {
+    const h = ctx.h, det = h('details', 'diff-fold'), sum = h('summary', null, 'Inspect diff');
+    const view = diffView(ctx, c.repo, c.card, false);
+    det.ctx = ctx;
+    det.dataset.repo = c.repo;
+    det.dataset.card = c.card;
+    det.append(sum, view);
+    let wasOpen = false;
+    det.addEventListener('toggle', () => {
+      const open = det.open;
+      if (open === wasOpen) return;
+      wasOpen = open;
+      if (open) readDiff(view);
+    });
+    return det;
+  }
+  // Insert or retain a Needs you row's collapsed Inspect diff fold outside ctx.renew()'s made nodes (as shotsIn does).
+  function diffIn(li, c, ctx) {
+    const old = li.querySelector(':scope > details.diff-fold');
+    if (!c || !hasCardId(c.repo, c.card)) { if (old) old.remove(); return; }
+    if (old && old.dataset.repo === c.repo && old.dataset.card === c.card) {
+      old.ctx = ctx;
+      const v = old.querySelector(':scope > .diff-view');
+      if (v) v.ctx = ctx;
+      return;
+    }
+    if (old) old.remove();
+    const det = diffFold(ctx, c), before = li.querySelector(':scope > .yes, :scope > .row-meta');
+    if (before) before.before(det);
+    else li.append(det);
+  }
+
   // Whether the page is Control Tower v2 (index.html: its overlay slot, parts/ct-overlays.js), where the Inspector opens.
   const v2 = () => Boolean(window.CT_OVERLAYS && document.getElementById('overlay-bg'));
   window.DASH_APP.watchParts?.(() => (shown() && (S.tab === 'donewhen' || S.tab === 'seats') && S.card && typeof S.card.repo === 'string' && S.card.repo ? [['overview', S.card.repo]] : []));
-  window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity, v2 }));
+  window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity, diffView, diffFold, diffIn, v2 }));
 })();

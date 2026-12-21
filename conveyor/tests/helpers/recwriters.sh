@@ -7,15 +7,19 @@ snapfeed() { # <folder> [<issues file>]
     && echo '{}' > "$1/labelled" && echo true > "$1/gh" && : > "$1/ghwhy" && echo true > "$1/ghreach" # stub: watch feed sign-in status file, not a gh CLI stub
 }
 
-# flock wrapper signaling FLOCK_AT once right before exec'ing real flock on descriptor FLOCK_FD of file FLOCK_OF,
-# checking the open descriptor against FLOCK_OF with portable.sh p_fdis().
+# flock wrapper signaling FLOCK_AT once right before exec'ing real flock on descriptor FLOCK_FD (or any numeric
+# descriptor when FLOCK_FD is '*') of file FLOCK_OF, checking the open descriptor against FLOCK_OF with portable.sh
+# p_fdis(). When FLOCK_GO is set, waits for a line on that pipe before exec'ing real flock.
 mkflock() { # <bin folder>
   [ -x "$1/flock" ] && return 0
   mkdir -p "$1" && printf '%s\n' \
     '#!/usr/bin/env bash' \
-    'if [ -n "${FLOCK_FD:-}" ] && [ "$1" = "$FLOCK_FD" ] && [ -n "${FLOCK_AT:-}" ] && [ -n "${FLOCK_OF:-}" ] && [ ! -e "$FLOCK_AT.once" ]; then' \
+    'if [ -n "${FLOCK_FD:-}" ] && [[ ${1:-} =~ ^[0-9]+$ ]] && { [ "$FLOCK_FD" = "*" ] || [ "$1" = "$FLOCK_FD" ]; } && [ -n "${FLOCK_AT:-}" ] && [ -n "${FLOCK_OF:-}" ] && [ ! -e "$FLOCK_AT.once" ]; then' \
     "  . $(printf %q "$SRC/lib/portable.sh")" \
-    '  if p_fdis "$1" "$FLOCK_OF" && mkdir "$FLOCK_AT.once" 2>/dev/null; then printf "at\n" 1<> "$FLOCK_AT"; fi' \
+    '  if p_fdis "$1" "$FLOCK_OF" && mkdir "$FLOCK_AT.once" 2>/dev/null; then' \
+    '    printf "at\n" 1<> "$FLOCK_AT"' \
+    '    if [ -n "${FLOCK_GO:-}" ]; then exec {gfd}<> "$FLOCK_GO" && read -r -t 30 _ <&"$gfd" && exec {gfd}<&-; fi' \
+    '  fi' \
     'fi' \
     "exec $(printf %q "$(command -v flock)") \"\$@\"" > "$1/flock" && chmod +x "$1/flock"
 }

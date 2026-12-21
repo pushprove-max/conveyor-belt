@@ -52,6 +52,8 @@ owner's yes kept (dashboard.sh --shot): Needs you shows it beside the card's App
 review kept them from the tree it read (dashboard.sh --excerpts): the Board asks for it when a finding's place is opened.
 `GET /reviews?repo=<repo>&card=<card id>`, behind the login too, gives a card's reviews with each one's findings, as the
 judge sorted them, and its answers on earlier findings (dashboard.sh --reviews).
+`GET /diff?repo=<repo>&card=<card id>`, behind the login too, gives a card's unified diff, which data.js does not carry
+(dashboard.sh --diff).
 `GET /debug?repo=<repo>&round=<round>`, behind the login too, gives one debug run of the Tests page: each debugger's
 whole report and diff, and each Evidence line compared at the run's commit and on main now (dashboard.sh --debug).
 `GET /bench?repo=<repo>[&run=<run id>]`, behind the login too, gives the Benchmarks tab's history of the SWE-bench
@@ -126,6 +128,7 @@ import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_handler as _handler
 import dashboard_server_history as _history
+import dashboard_server_notes as _notes
 import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
 import dashboard_server_plans as _plans
@@ -144,10 +147,11 @@ import dashboard_server_term_ws as _term_ws
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
 import dashboard_server_testsreset as _testsreset
+import dashboard_server_update as _update
 
 _PARTS = (
-    _base, _feed, _control, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
-    _pages, _plans, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
+    _base, _feed, _control, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
+    _pages, _plans, _update, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
     _term_file, _term_ws_attach, _term_ws_proto, _term_ws, _handler,
 )
 

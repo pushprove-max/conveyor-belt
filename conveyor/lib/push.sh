@@ -297,15 +297,34 @@ pushone() { # <card> <issue> [<commit>]
 }
 
 # A direct push checks every issue, even if posting its reminder failed.
+# When the active tracker reports close_on_push=false, explicitly closes each issue via tracker_write close_issue
+# instead of waiting for CLOSE_WAIT polling.
 pushclosed() { # <card issue sha>...
-  local a c n s t state round=0 pend=() rest=()
+  local a c n s t state round=0 pend=() rest=() auto_close=true payload err=''
   local -A said=()
   for a in "$@"; do
     read -r c n s <<<"$a"
     [ "$n" != 0 ] || continue
-    dwkept "$c" "$n" "$s" main
     pend+=("$a")
   done
+  [ ${#pend[@]} != 0 ] || return 0
+  if declare -F _tracker_cap >/dev/null 2>&1; then auto_close=$(_tracker_cap close_on_push); fi
+  for a in "${pend[@]}"; do
+    read -r c n s <<<"$a"
+    dwkept "$c" "$n" "$s" main "$auto_close"
+  done
+  if [ "$auto_close" = false ]; then
+    for a in "${pend[@]}"; do
+      read -r c n s <<<"$a"
+      payload=$(jq -cn --argjson n "$n" --arg c "Landed on $BRANCH in $s." '{number: $n, reason: "completed", comment: $c}') || payload=''
+      if [ -n "$payload" ] && err=$(tracker_write close_issue "$payload" 2>&1 >/dev/null); then
+        record "$c" "$n" issue ok
+      else
+        record "$c" "$n" issue fail "$(jq -cn --arg r "tracker could not close issue #$n after the push of $s: ${err:0:400}" '{reason:$r}')"
+      fi
+    done
+    return 0
+  fi
   t=$SECONDS
   while [ ${#pend[@]} != 0 ]; do
     round=$((round + 1)); rest=()

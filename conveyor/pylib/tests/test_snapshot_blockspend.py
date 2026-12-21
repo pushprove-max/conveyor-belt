@@ -165,8 +165,9 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
 # and "back":null, as jq/track.jq gives them, and its Build step model, effort, usd and cli (a journal line from
 # before cli was written: cli null), as jq/track.jq gives them on each step that ran a model. The file also starts with
 # the snapshot's "day" (19 bytes), which historySum leaves out, so HISTSUM is the bash snapshot's still.
-HISTSUM = "3937021751-30808"
-HISTSHA, HISTSIZE = "7dcb913013c82cd037f12919a537f93b14fa2ef55eadee9e10b6a27f8844cfe6", 32179
+# Each landed card with issue > 0 also emits "issueKey":"#<n>" (3 cards * 17 bytes = 51 bytes).
+HISTSUM = "4076338544-30859"
+HISTSHA, HISTSIZE = "b3a571de16b19a462db059bdae82308b9fcfefa378c80e28a5402a39cae4de90", 32230
 
 
 class Same(unittest.TestCase):

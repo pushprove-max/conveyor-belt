@@ -111,7 +111,7 @@ RELRULES='- No file, script or function names, no paths, no issue or pull reques
   the Board (for example "Conveyor'"'"'s doctor check"), not by the file that runs it.'
 # The prompt that has the model rewrite a draft the style check refuses (relfix()); the draft and the check's findings
 # are added after it.
-RELFIXEND='- A line that ends with its sources in square brackets (for example "[#12]") keeps them as they are: they are not
+RELFIXEND='- A line that ends with its sources in square brackets (for example "[#12]" or "[ENG-42]") keeps them as they are: they are not
   part of the style, and they are taken off before anyone reads the notes.
 Answer with the whole notes alone, in Markdown, and nothing else.'
 RELFIX='These release notes break the release notes style: the style check refuses the lines it lists below the notes.
@@ -136,10 +136,11 @@ RELNOTESLAYOUT='- Begin with the line "# VERSION", then one sentence that says w
 - Plain-English bullets about the effect for the user, one change per bullet.'
 RELNOTESHIDE='- Leave out changes that only touch tests, refactors or tooling, or put them in one plain line if they change nothing
   a user sees.'
-RELNOTESEND='- End each line that is not a heading with the sources it comes from, in square brackets: the numbers of the issues
-  below (for example "[#12, #15]") or, for a commit that names no issue, its short hash as listed below (for example
-  "[1a2b3c4]"). Write only what an issue or commit below says was changed: a line with no source below is left out.
-  These brackets are the only place for issue numbers, and they are taken off before anyone reads the notes.
+RELNOTESEND='- End each line that is not a heading with the sources it comes from, in square brackets: the numbers or keys of
+  the issues below (for example "[#12, #15]" or "[ENG-42]") or, for a commit that names no issue, its short hash as
+  listed below (for example "[1a2b3c4]"). Write only what an issue or commit below says was changed: a line with no
+  source below is left out. These brackets are the only place for issue numbers or keys, and they are taken off before
+  anyone reads the notes.
 '"$RELANSWER"
 RELNOTES=$RELNOTESHEAD$'\n'$RELNOTESLAYOUT$'\n'$RELRULES$'\n'$RELNOTESHIDE$'\n'$RELNOTESEND
 # The first release (no vX.Y.Z tag yet) has no changes to list: its notes are an overview of the project (relfirst()).
@@ -156,9 +157,10 @@ RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$REL
 # Byte length of $1 in REPLY (LC_ALL=C counts bytes, not UTF-8 characters).
 relbytes() { local LC_ALL=C; REPLY=${#1}; }
 # The notes draft (<file>), written by a model (askmodel) from the issues the commits since <last tag> up to <commit>
-# name ("(#N)" at a subject's end, or a "Closes #N" line: their titles and bodies, as gh reads them) and those commits'
-# subjects, merges left out, each with its trailing (#N) taken off. An issue gh cannot read is left out, with a
-# warning; its commit's subject is still given. Each issue is given with its number and each subject with its commit's
+# name ("(#N)" at a subject's end or a "Closes #N" line on GitHub; also "(ENG-N)" and "Closes ENG-N" on a non-GitHub
+# tracker: their titles and bodies, as relissues() reads them) and those commits'
+# subjects, merges left out, each with its trailing ref taken off. An issue the tracker cannot read is left out, with a
+# warning; its commit's subject is still given. Each issue is given with its key or number and each subject with its commit's
 # short hash, which the model names after each line (RELNOTES); per-issue body excerpts shrink (4000 -> 1500 -> 600 ->
 # 200 -> 0 characters) when needed to keep the prompt at or below RELNOTES_MAX (default 140000 bytes) while keeping
 # every issue number, title and commit subject intact. An answer most of whose lines name no source is asked for once more with its sources (relsources(), lib/relsrc.sh), and
@@ -168,13 +170,21 @@ relbytes() { local LC_ALL=C; REPLY=${#1}; }
 # With the pack's release.notesStyle (relstyle(), lib/relstyle.sh): the prompt gives the style file's text in place of
 # its layout lines, and the style checks let a ### heading pass (relnotesck()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns iss p nums hs t first s secs headings max=${RELNOTES_MAX:-140000} lim body try REPLY
+  local subj ns iss p nums hs t first s secs headings max=${RELNOTES_MAX:-140000} lim body try REPLY tt=github
   if [ -z "$2" ]; then p=$(relfirst "$1" "$3") || { echo "$p"; return 1; }; relask "$p" "$4" || return 1; t=$(relfix "$3" "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
     printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
   [[ $max =~ ^[1-9][0-9]*$ ]] || { echo "invalid RELNOTES_MAX: $max"; return 1; }
-  subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
-    && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
-  nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" = github ]; then
+    subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
+      && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
+    nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
+  else
+    subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \((#[1-9][0-9]*|'"$TRACKER_KEY_RE"')\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
+      && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
+    nums=$(grep -oE '(\((#[1-9][0-9]*|'"$TRACKER_KEY_RE"')\)$|^Closes (#[1-9][0-9]*|'"$TRACKER_KEY_RE"')$)' <<<"$ns" \
+      | sed -E -e 's/^Closes //' -e 's/^\((.*)\)$/\1/' -e 's/^#//' | sort -u)
+  fi
   iss=$(relissues "$nums") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
   s=$(relstyle "$3") || { echo "$s"; return 1; }
   secs=$(relsections "$3")
@@ -188,7 +198,7 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
   fi
   [ -z "$secs" ] || p+=$'\n\n# The README sections\n\n'$(sed 's/^/- /' <<<"$secs")
   for lim in 4000 1500 600 200 0; do
-    body=$(jq -r --argjson n "$lim" --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")" + (if $n > 0 then "\n\n\((.body // "")[0:$n])\n" else "\n" end)) | join("\n"))
+    body=$(jq -r --argjson n "$lim" --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## \(if (.key // "") != "" then .key else "#\(.number)" end): \(.title // "")" + (if $n > 0 then "\n\n\((.body // "")[0:$n])\n" else "\n" end)) | join("\n"))
       + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
     try=$p$'\n\n'$body
     relbytes "$try"
@@ -201,20 +211,50 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
   p=$(relfix "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
   p=$(reltested "$1" "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
 }
-# The issues of <numbers> that gh reads, a JSON array of {number, title, body} in the order of <numbers>: asked in one
-# GraphQL question for each 100 of them, each read under 60 s (issuesread(), lib/partwait.sh), not one `gh issue view`
-# each (#3202). Each issue neither read gives is left out, with a warning.
-relissues() { # <the issue numbers, one a line>
-  local got n
-  got=$(issuesread 'number title body' 60 "$1") || return 1
-  for n in $(jq -r --arg ns "$1" '. as $g | $ns | split("\n")[] | select(test("^[0-9]+$")) | select(($g[tonumber | tostring] | type) != "object")' <<<"$got"); do
-    echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
+# The issues of <refs> that the tracker reads, a JSON array of {number, title, body} (plus key on non-GitHub trackers)
+# in the order of <refs>, each read under 60 s: on GitHub, one GraphQL question for each 100 of them (issuesread(),
+# lib/partwait.sh), not one `gh issue view` each (#3202); on a non-GitHub tracker, `tracker_call get_issue` with
+# `{"number": <int>}` or `{"number": "<key>"}`, never `gh` (keeping `issuesread()` GitHub-only for flaky and whole
+# callers). Each issue the tracker cannot read is left out, with a warning.
+relissues() { # <the issue numbers or keys, one a line>
+  local got='{}' n tt=github arg j r refs k
+  local -a ns=()
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" = github ]; then
+    got=$(issuesread 'number title body' 60 "$1") || return 1
+    for n in $(jq -r --arg ns "$1" '. as $g | $ns | split("\n")[] | select(test("^[0-9]+$")) | select(($g[tonumber | tostring] | type) != "object")' <<<"$got"); do
+      echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
+    done
+    jq -c --arg ns "$1" '. as $g | [$ns | split("\n")[] | select(test("^[0-9]+$")) | $g[tonumber | tostring] | objects]' <<<"$got"
+    return
+  fi
+  declare -F tracker_call >/dev/null 2>&1 || { echo "conveyor: release-prep: tracker_call is not available for tracker '$tt'" >&2; return 1; }
+  refs=$(jq -Rrn "[inputs | gsub(\"^\\\\s+|\\\\s+$\"; \"\") | select(. != \"\") | $TRACKER_REF_JQ] | .[]" <<<"$1")
+  mapfile -t ns < <(jq -Rrn '[inputs | select(. != "")] | unique[]' <<<"$refs")
+  for n in "${ns[@]}"; do
+    if [[ $n =~ ^${TRACKER_KEY_RE}$ ]]; then
+      arg=$(jq -cn --arg k "$n" '{number: $k}') || continue
+    else
+      arg=$(jq -cn --argjson k "$n" '{number: $k}') || continue
+    fi
+    j=$(TRACKER_TIMEOUT=60 tracker_call get_issue "$arg" < /dev/null 2>/dev/null \
+      | jq -ce 'objects | select(length > 0) | with_entries(select(.key | IN("number", "key", "title", "body"))) | select(length > 0)' 2>/dev/null) \
+      && r=$(jq -c --arg n "$n" --slurpfile j <(printf '%s' "$j") '.[$n] = $j[0]' <<<"$got") && got=$r
   done
-  jq -c --arg ns "$1" '. as $g | [$ns | split("\n")[] | select(test("^[0-9]+$")) | $g[tonumber | tostring] | objects]' <<<"$got"
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    if [[ $k =~ ^[A-Z] ]]; then
+      echo "conveyor: release-prep: issue $k could not be read; the notes are written without it" >&2
+    else
+      echo "conveyor: release-prep: issue #$k could not be read; the notes are written without it" >&2
+    fi
+  done < <(jq -r --arg ns "$refs" '. as $g | $ns | split("\n")[] | select(. != "") | select(($g[.] | type) != "object")' <<<"$got")
+  jq -c --arg ns "$refs" '. as $g | [$ns | split("\n")[] | select(. != "") | $g[.] | objects]' <<<"$got"
 }
-# The draft <raw> traced to the release's issues (<issues>: those its commits name that gh read, a JSON array of
-# {number, title, body}) and commits (<commit hashes>, one a line) since <last tag>, and written to <file>. Each line
-# that is not blank or a heading must end with its sources in square brackets (RELNOTES): an issue of <issues> (#N) or
+# The draft <raw> traced to the release's issues (<issues>: those its commits name that the tracker read, a JSON array of
+# {number, title, body} with optional key) and commits (<commit hashes>, one a line) since <last tag>, and written to
+# <file>. Each line that is not blank or a heading must end with its sources in square brackets (RELNOTES): an issue of
+# <issues> (#N, or its key such as ENG-42) or
 # a commit's hash (7 to 40 of its first hex digits). A source in the range is not enough: the model is given each line
 # with its sources' text (up to 4,000 characters per issue body or commit message) and names the lines they do not
 # support (RELTRACE), as 1.8.0's draft named a doctor check beside an issue that made no such check. Checks split
@@ -238,7 +278,10 @@ reltrace() { # <raw> <file> <issues> <commit hashes> <last tag>
     if [[ $line =~ ^(.*[^[:space:]])[[:space:]]*\[([^]]*)\][[:space:]]*$ ]]; then n_bare[i]=${BASH_REMATCH[1]} tags=${BASH_REMATCH[2]}; fi
     for t in ${tags//,/ }; do
       if [[ $t =~ ^#([0-9]+)$ ]] && n=$((10#${BASH_REMATCH[1]})) && j=$(jq -ce --argjson n "$n" '.[] | select(.number == $n)' <<<"$3" 2>/dev/null); then
-        iss+=$n$'\n' txt+=$(jq -r '"### Issue #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])"' <<<"$j")$'\n\n'
+        iss+=$n$'\n' txt+=$(jq -r '"### Issue \(if (.key // "") != "" then .key else "#\(.number)" end): \(.title // "")\n\n\((.body // "")[0:4000])"' <<<"$j")$'\n\n'
+      elif [[ $t =~ ^${TRACKER_KEY_RE}$ ]] && j=$(jq -ce --arg k "$t" '.[] | select(.key == $k)' <<<"$3" 2>/dev/null); then
+        n=$(jq -r '.number // empty' <<<"$j"); [ -z "$n" ] || iss+=$n$'\n'
+        txt+=$(jq -r '"### Issue \(.key): \(.title // "")\n\n\((.body // "")[0:4000])"' <<<"$j")$'\n\n'
       elif [[ $t =~ ^[0-9a-f]{7,40}$ ]] && c=$(grep -m 1 "^$t" <<<"$4"); then
         msg=$(git log -1 --format=%B "$c")
         com+=$c$'\n' txt+="### Commit ${c:0:12}"$'\n\n'${msg:0:4000}$'\n\n'

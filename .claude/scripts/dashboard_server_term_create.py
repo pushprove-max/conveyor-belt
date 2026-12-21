@@ -158,21 +158,53 @@ def term_engine_bin_dir(main_dir=None):
     return None
 
 
+_TERM_POSIX_LOGIN_SHELLS = 'sh|bash|zsh|dash|ksh|ash|mksh'
+
+
+def term_login_shell_run_sh(has_bin):
+    """POSIX sh snippet that resolves the user's login shell PATH (for POSIX login shells) before running the command.
+
+    With has_bin=True, reads $1 as the engine bin/ dir and $2 as the command, keeping bin/ first on PATH even if login
+    profiles (e.g. macOS path_helper or brew shellenv) rewrite PATH. With has_bin=False, reads $1 as the command.
+    Exports __cv_bin/__cv_cmd so profile scripts that run `set --` cannot clobber them, and unsets both before exec.
+    """
+    prepend_bin = 'case "$PATH:" in "$__cv_bin:"*) ;; *) PATH="$__cv_bin${PATH:+:$PATH}"; export PATH ;; esac; '
+    run_cmd = '__cv_run=$__cv_cmd; unset __cv_cmd; exec sh -c "$__cv_run"'
+    if has_bin:
+        inner = f'{prepend_bin}__cv_run=$__cv_cmd; unset __cv_bin __cv_cmd; exec sh -c "$__cv_run"'
+        setup = '__cv_bin=$1; __cv_cmd=$2; export __cv_bin __cv_cmd; '
+        fallback = inner
+    else:
+        inner = run_cmd
+        setup = '__cv_cmd=$1; export __cv_cmd; '
+        fallback = run_cmd
+    return (
+        f'{setup}'
+        '__cv_sh="${SHELL:-/bin/sh}"; '
+        'case "${__cv_sh##*/}" in '
+        f'{_TERM_POSIX_LOGIN_SHELLS}) exec "$__cv_sh" -l -c {shlex.quote(inner)} ;; '
+        f'*) {fallback} ;; '
+        'esac'
+    )
+
+
 def term_prepend_path_cmd(bin_dir, command=None, env_args=()):
     """Wrap a tmux session command in POSIX sh so bin_dir is first on PATH (preserving the tmux server's PATH).
 
     When command is None, starts a login shell via term_login_shell_exec_sh() so macOS path_helper and login profiles
-    cannot move bin_dir behind system or Homebrew directories. env_args (e.g. Fast lane env -u ... VAR=val) wrap the
-    launched shell directly so they apply without bypassing the login-shell wrapper.
+    cannot move bin_dir behind system or Homebrew directories. When command is provided, runs it through a POSIX login
+    shell via term_login_shell_run_sh() so Fast lane, Research lane, and Foreman sessions resolve user login PATH
+    entries while keeping bin_dir first. env_args (e.g. Fast lane env -u ... VAR=val) wrap the launched shell directly.
     """
-    if not bin_dir:
-        if command is None and env_args:
-            return shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
-        return command
     if command is None:
+        if not bin_dir:
+            if env_args:
+                return shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
+            return None
         return shlex.join([*env_args, 'sh', '-c', term_login_shell_exec_sh(shlex.quote(bin_dir))])
-    script = f'PATH={shlex.quote(bin_dir)}${{PATH:+:$PATH}}; export PATH; '
-    return shlex.join([*env_args, 'sh', '-c', f'{script}exec sh -c "$1"', '_', command])
+    if bin_dir:
+        return shlex.join([*env_args, 'sh', '-c', term_login_shell_run_sh(True), '_', bin_dir, command])
+    return shlex.join([*env_args, 'sh', '-c', term_login_shell_run_sh(False), '_', command])
 
 
 def _parse_model(body):

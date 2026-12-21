@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
-    num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
+    num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
     fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
@@ -234,7 +234,7 @@
       return el;
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
+    rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
     rulesPick(el, d, r); rulesReviews(el, r, c); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
@@ -333,6 +333,33 @@
       h('span', 'board-from', capSet !== null ? 'set here' : 'the default'),
       capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => capTo('off')) : null));
     rulesLanes(el, c, capNow); // the lanes (parts/rules-lanes.js)
+  }
+  function rulesQuiet(el, r) {
+    const h = S.ctx.h, name = 'Quiet hours (UTC)', what = 'Conveyor starts no new card during this UTC window (such as 22:00-06:00). Cards in progress finish.';
+    if (!ownKey(r, 'quiet')) { el.append(row('quiet', name, what, newer(false))); return; }
+    const repo = S.d.repo, cur = typeof r.quiet === 'string' && r.quiet ? r.quiet : '';
+    const chip = cur ? S.ctx.chip(`${cur} UTC`, 'warn') : S.ctx.chip('Off', 'quiet');
+    const field = h('input', 'field rules-field');
+    field.type = 'text'; field.placeholder = '22:00-06:00'; field.dataset.act = 'quiet-window';
+    field.setAttribute('aria-label', 'Quiet hours window in UTC (HH:MM-HH:MM)');
+    field.value = S.quietDraft.has(repo) ? S.quietDraft.get(repo) : cur;
+    field.addEventListener('input', () => { S.quietDraft.set(repo, field.value); });
+    const save = () => {
+      const raw = field.value.trim(), val = raw === '' ? 'off' : raw;
+      if (val !== 'off' && !quietOk(val)) {
+        say('Quiet hours take HH:MM-HH:MM in UTC with different start and end times (such as 22:00-06:00), or off.');
+        return;
+      }
+      send('rules', [`quiet=${val}`]).then((ok) => { if (ok) { S.quietDraft.delete(repo); draw(); } });
+    };
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    const off = cur ? button('Off', 'btn-quiet', 'quiet-off', 'Turn off quiet hours', () => {
+      send('rules', ['quiet=off']).then((ok) => { if (ok) { S.quietDraft.delete(repo); draw(); } });
+    }) : null;
+    const form = h('span', 'rules-add');
+    form.append(field, button('Save', 'btn-quiet', 'quiet-save', 'Save quiet hours window in UTC', save));
+    if (off) form.append(off);
+    el.append(row('quiet', name, what, chip, form));
   }
   function rulesAtOnce(el, c) {
     const h = S.ctx.h, at = num(c.suiteAtOnce), slots = S.cores && typeof S.cores.slots === 'number' ? S.cores.slots : null;
@@ -823,7 +850,7 @@
   }
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
-      num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
+      num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind } = shared);

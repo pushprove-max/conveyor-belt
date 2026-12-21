@@ -10,9 +10,9 @@
 # command outside: systemd-run --user) and with no Unix socket of its own making (seccomp: a host server's socket, a
 # tmux one say, could run a command outside, wherever it is), and in a network namespace of its own, which reaches no
 # host but itself. macOS: sandbox-exec, which lets it write no device but the terminal and null and make no outbound
-# connection at all. So nothing in it reaches GitHub (curl, gh api) but through the lane's filing command
-# (research-file), whose filer it runs outside the sandbox, on file descriptors 7 and 6 of the command: an issue filed
-# that way starts held.
+# connection at all. So nothing in it reaches GitHub (curl, gh api) or another model CLI but through the lane's filing
+# command (research-file) and read-only ask broker (research-ask), served outside the sandbox on file descriptors 7 and
+# 6 of the command: an issue filed that way starts held, and cross-CLI asks run strictly read-only.
 # Exit 126, running nothing, when a folder is not there, one holds or is in the worktree or its git folders (but
 # reports/), git tracks a file in reports/, or no sandbox can run here.
 set -uo pipefail
@@ -34,8 +34,9 @@ for i in "${!w[@]}"; do
   done
 done
 [ -z "$(git -C "$top" ls-files -- "${w[0]}")" ] || no "git tracks a file in its reports folder (${w[0]})"
-# The filer, outside the sandbox, in the worktree, reading requests on 7 and answering on 6 until every process in the
-# sandbox has ended. Its pipes are named only until both ends are open. Its lock is in its folder (research-filer,
+# The broker (research-file --serve, also dispatching {ask} requests to research-ask --serve-one), outside the sandbox,
+# in the worktree, reading requests on 7 and answering on 6 until every process in the sandbox has ended. Its pipes are
+# named only until both ends are open. Its lock is in its folder (research-filer,
 # beside the lane's folder), and what it keeps between holding new issues and starting them in the queue again is in
 # the filing folder every Foreman and filer shares, beside the host file (foreman/foreman.sh, SF): neither may be in a
 # folder the sandbox may write, as what is read there decides whether an issue is filed held. Each is compared where

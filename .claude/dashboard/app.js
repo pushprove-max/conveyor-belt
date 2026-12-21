@@ -340,8 +340,13 @@
     try { s = JSON.parse(window.localStorage.getItem(STORE_KEY)); } catch { s = null; }
     return s && typeof s === 'object' ? s : {};
   }
-  const prefsOf = (s) => ({ density: DENSITIES.includes(s.density) ? s.density : PREFS0.density, theme: THEMES.includes(s.theme) ? s.theme : PREFS0.theme,
-    time: CLOCKS.includes(s.time) ? s.time : PREFS0.time, date: DATES.includes(s.date) ? s.date : PREFS0.date });
+  const prefsOf = (s) => {
+    const out = { density: DENSITIES.includes(s.density) ? s.density : PREFS0.density, theme: THEMES.includes(s.theme) ? s.theme : PREFS0.theme,
+      time: CLOCKS.includes(s.time) ? s.time : PREFS0.time, date: DATES.includes(s.date) ? s.date : PREFS0.date };
+    // pulse.html loads app.js without parts/ct-notify-rules.js and calls prefsOf() via stamp().
+    if (window.CT_NOTIFY_RULES) out.notify = window.CT_NOTIFY_RULES.normalizePrefs(s.notify);
+    return out;
+  };
   // By keyboard: up a row shorter, down a row longer (to all at the last), Page Up and Down five, Home one, End all.
   function lengthKey(p, e) {
     const n = Number(p.el.dataset.rows) || 0, want = wantOf(p), cur = want === 'all' ? n : Math.min(n, want);
@@ -484,6 +489,7 @@
       picking: () => app.needsPick(mod),
       // steering(): true while the shell's single-project steering bar is shown for this view (parts/ct-shell.js).
       steering: () => Boolean(app.steering && app.steering()),
+      steer: (repo) => { if (app.steer) app.steer(repo); },
       // terminalsOn(): true when /api/terms reports terminals are enabled (parts/ct-shell.js).
       terminalsOn: () => Boolean(app.terminalsOn && app.terminalsOn()),
       // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
@@ -823,6 +829,6 @@
     },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

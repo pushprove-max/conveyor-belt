@@ -46,6 +46,33 @@
       }
     },
     "owners": { "description": "GitHub logins whose issues count as the owner's (you): they start as the control record's start says, not as a collaborator's or an outside issue's (docs/configuration.md, Who opened an issue).", "type": "array", "default": [], "items": { "type": "string", "minLength": 1 } },
+    "tracker": {
+      "description": "Issue tracker configuration (optional; defaults to GitHub when omitted). Holds non-secret provider fields only; store credentials outside the repository and reference them with authRef.",
+      "type": "object",
+      "default": { "type": "github" },
+      "additionalProperties": false,
+      "properties": {
+        "type": { "description": "The issue tracker provider.", "type": "string", "enum": ["github", "gitlab", "azure-devops", "linear", "local"], "default": "github" },
+        "host": { "description": "Tracker host name (such as github.com, gitlab.example.com, or dev.azure.com).", "type": "string", "minLength": 1 },
+        "repo": { "description": "Repository path or slug (including nested subgroups for GitLab, such as group/sub/repo).", "type": "string", "minLength": 1 },
+        "project": { "description": "Provider project name or identifier (such as an Azure DevOps project).", "type": "string", "minLength": 1 },
+        "org": { "description": "Organization name or slug (such as an Azure DevOps or Linear organization).", "type": "string", "minLength": 1 },
+        "team": { "description": "Team key or identifier (such as a Linear team).", "type": "string", "minLength": 1 },
+        "workItemType": { "description": "Work item type name for trackers that use work items (such as Azure DevOps).", "type": "string", "minLength": 1 },
+        "stateMap": { "description": "Map from normalized Conveyor state names to provider state names.", "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+        "markdownFields": { "description": "Provider field names that hold Markdown text.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "areaPath": { "description": "Area path for trackers that organize items by area path (such as Azure DevOps).", "type": "string", "minLength": 1 },
+        "useWorkItems": { "description": "Whether to use work items instead of issues when the provider offers both.", "type": "boolean" },
+        "syncPriority": { "description": "Whether to sync priority labels or fields with the tracker.", "type": "boolean" },
+        "storage": { "description": "Where a local tracker stores issues: in Conveyor's state folder (state) or in the repository (repo).", "type": "string", "enum": ["state", "repo"] },
+        "path": { "description": "Directory path for a local tracker's issue files.", "type": "string", "minLength": 1 },
+        "autoCommit": { "description": "Whether a local tracker using repository storage commits issue edits automatically.", "type": "boolean" },
+        "visibility": { "description": "Repository visibility hint for the tracker or forge (public or private).", "type": "string", "enum": ["public", "private"] },
+        "closeOnPush": { "description": "Whether pushing landed commits closes matching issues in the tracker.", "type": "boolean" },
+        "forge": { "description": "Git forge used for pull or merge requests, commit statuses, and releases: same host as the tracker (same), auto-detect from the remote (auto), or none (none).", "type": "string", "enum": ["same", "auto", "none"] },
+        "authRef": { "description": "Reference key in the machine-local tracker auth store; never put tokens, API keys, PATs, or passwords in .conveyor/project.json.", "type": "string", "minLength": 1 }
+      }
+    },
     "labels": {
       "type": "object",
       "required": ["built", "followup", "type", "priorities", "areaPrefix", "nonProductAreas"],

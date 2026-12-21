@@ -8,6 +8,14 @@ the line of a hold on an issue with a card in flight, goes to stderr. To see the
 the change, run `conveyor.sh control`. A refused action prints nothing on stdout: its error is on stderr. A new project starts
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
+`conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` sets `mode` to `"pause"` so the loop starts no new
+cards while cards in progress finish. `--for` accepts `<N>m` (1 to 1440) or `<N>h` (1 to 168). `--until` accepts a UTC
+time `YYYY-MM-DDTHH:MM:SSZ` within 7 days, or `HH:MM` for the next UTC time of that clock hour. A timed pause saves
+that UTC ISO-8601 time in `pauseUntil`. Plain `control pause`, `control resume` and `control stop` clear `pauseUntil`
+to `null`. At the start of a turn, when `pauseUntil` has passed and no sign-in pause is active (`signin` is `null`),
+the loop sets `mode` back to `"run"`, clears `pauseUntil`, and logs `conveyor: timed pause ended at <time>; resuming`.
+A timed pause never clears a sign-in pause.
+
 `conveyor.sh control hold <issue>...` puts issues on the held list of the record. When Conveyor reads the open issues
 and an issue is closed, its number leaves the held list when an open issue has a higher number. A number above every
 open issue stays: that issue can be newer than the list. If you hold or release an issue after Conveyor started that
@@ -199,6 +207,10 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
   100; `0` turns the pause off (`conveyor.sh control rules blockrun=<0-100>`; [Blocked cards in a row](../docs/configuration.md#blocked-cards-in-a-row)).
+- `quiet`: recurring UTC quiet hours as `HH:MM-HH:MM`, or `off` (`conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`).
+  Start and end must differ. Overnight wrap windows such as `22:00-06:00` are supported. While UTC time is inside the
+  window (from start up to end, excluding end), Conveyor starts no new cards and reports
+  `paused by quiet hours (until <HH:MM> UTC)`. Running cards finish, and picks resume when the window ends.
 - `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
   number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
   [Mutation checks](#mutation-checks)).
@@ -209,7 +221,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -3865,6 +3877,13 @@ of this list would hide, the reviewer still reports it, as a finding of its leve
 finding: accepted, it is a finding of the card's change; declined, it goes to the declined list with the kind
 `claim wrong`. A project with neither is told nothing. The check of an ALREADY-DONE claim is not a review of a change and is not told.
 
+## Status
+
+`conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. When `snapshot.json` exists in the state folder, `status` reads it through `snapprint` without starting a background writer; otherwise it builds the snapshot locally with `pylib.snapshot` against cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
+
+- Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
+- `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
+
 ## The snapshot
 
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
@@ -3951,6 +3970,13 @@ earlier review of the card gets the findings of that earlier review's judge. Whe
 findings are the review's `[P<n>]` lines, with no sort. It reads a card that the archive run moved to the archive too.
 The page server gives the same to a logged-in
 page at `GET /reviews`.
+`conveyor.sh history diff <card>` prints one card's unified diff as compact JSON: `card`, `source`, `files`
+(`path`, `added`, `removed`), `diff`, `truncated` and `totalBytes`. It checks the card ID against `CARDIDRE` and
+runs read-only. It resolves the patch in this order: the live worktree under `$CARDS/<card>` (`git diff HEAD` plus
+an untracked file summary when dirty, else `git diff <base>..HEAD` when ahead of its base), a regular non-symlink
+kept patch at `$ST/kept/<card>/<card>.patch`, then the card's last `landed` commit `.sha` in `$MAIN` with
+`git show --format= --patch <sha>`. It refuses a symlink kept patch. When no source exists, `source` is `none`.
+It cuts a diff over 256 KiB (UTF-8) at a line boundary, sets `truncated` to `true`, and keeps the full raw byte size in `totalBytes`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
 the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the
 card used at that start to reload new Conveyor code, also when the new code did not load and the card kept its old
@@ -4229,3 +4255,74 @@ and Enter to answer in the picker. Waiting costs no model turns. Each action can
 release runs to finish before it restarts `conveyor-machine`. Set `CONVEYOR_RESTART_LIMIT` in the environment to a
 positive whole number of minutes. When cards or a release run still run at that limit, the command removes the restart
 marker, leaves the service running, names each busy project and exits with an error.
+
+## Self-update
+
+`conveyor.sh self-update` manages machine-wide updates, version pins, cached upstream checks, local version lists, and
+detached five-phase switches (`staging`, `precheck`, `draining`, `applying`, `verifying`). It reads and writes the
+`updates` object in `~/.config/conveyor/host.json` under lock. State, lock, history, and log files live
+under `${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine/` (`self-update.json`, `self-update.lock`,
+`self-update-history.jsonl`, and `self-update.log`). See
+[Machine-wide updates](../docs/configuration.md#machine-wide-updates) for every `host.json` key.
+
+Subcommands:
+
+- `self-update policy [<key>=<value>...]`: prints the effective `updates` JSON when given no arguments, or updates one
+  or more keys (`mode`, `channel`, `when`, `window`, `every`, or `keep`). The short CLI keys map to `host.json` fields:
+  `window` sets `windowUtc`, `every` sets `checkMinutes`, and `keep` sets `keepVersions`.
+- `self-update pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now]`: writes `updates.pin` right away
+  when the target matches the running commit. Otherwise it starts a detached switch with auto-pin enabled so auto-update
+  stays paused until unpinned.
+- `self-update unpin`: clears `updates.pin` to `null` and keeps all other policy keys.
+- `self-update check [--channel releases|main] [--force] [--json]`: checks the latest `vX.Y.Z` release (using `gh`,
+  or `git ls-remote --tags` when `gh` is missing or signed out) or `main` commit. It caches the result in
+  `${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/update-check.json` and stores release notes in `update-check-notes.json`.
+  `checkMinutes` sets the cache TTL, and `--force` enforces a 60-second cooldown across channel switches.
+- `self-update status [--json]`: makes no network calls. It reports the running version, commit, source,
+  `machineCommit`, `defaultVersion`, policy, pin, launcher state (`user-managed`, `homebrew`, `absent`, or `other`),
+  cached check, local installs, active cards, release run status, and each project's pin, follow, and engine state.
+- `self-update versions [--limit 20] [--json]`: makes no network calls. It merges local installs with cached releases
+  and accepts `--limit` from `1` to `50`.
+- `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
+  for cards when no release run is active. `--auto` returns `0` with no change when `updates.pin` is set, `updates.mode`
+  is not `auto`, or the machine already runs the target.
+- `self-update rollback [<tag|sha>] [--now] [--reason <text>]`: switches to the given target or the previous taken
+  local install and sets `updates.pin` automatically so auto-update stays paused.
+- `self-update cancel`: requests cancellation during `staging` or `precheck`, or cancels a waiting drain. It refuses
+  once `applying` or `verifying` has started, or while another machine restart is going.
+
+During `applying`, Conveyor updates `default-version`, atomically refreshes a regular-file `~/.local/bin/conveyor`
+launcher (leaving symlinks and absent launchers unchanged), restarts `conveyor-machine` and the Board when needed, and
+runs `prune` using `updates.keepVersions` while keeping `updates.pin.commit`. Projects that pin `plugin.commit` in
+`.conveyor/project.json` are skipped by `precheck`, `apply`, `rollback`, and `pin`.
+
+## Help
+
+`conveyor.sh help`, `-h`, `--help`, and no arguments source `commands/help.sh` before `lib/paths.sh`, the older-copy
+handoff check, and `lib/records.sh`. They work outside a git checkout and create no state files. `help.sh` reads the
+`cmd` lines from `conveyor.sh` and prints the public commands in seven groups (`Core loop`, `Issues & cards`,
+`Rules & control`, `Tests & releases`, `Lanes & Foreman`, `Board & diagnostics`, and `Setup & login`), with an
+`Other` group for any unmapped public command. Internal commands with usage `-` are left out.
+
+`conveyor.sh help <command>` and `conveyor.sh <command> --help` print each usage line from the `cmd` table for that
+command, a short description, and a pointer to `docs/commands.md`. They exit 2 for unknown or internal commands and for
+extra arguments. `bin/conveyor` and `conveyor.sh` skip early `--help` dispatch for `release`, `gh-write`, and
+`foreman` because those commands handle or forward `--help` themselves. Use `help <command>` for them.
+
+## Completion
+
+`conveyor.sh completion <bash|zsh>` sources `commands/completion.sh` before `lib/paths.sh`, the older-copy handoff
+check, and `lib/records.sh`. It works outside any git checkout and creates no state files. It exits 2 for unsupported,
+empty, missing, or extra shell arguments.
+
+`completion.sh` loads `commands/help.sh` with `HELP_LIB_ONLY=1` and reuses `help_load_cmds` to read public top-level
+commands from `conveyor.sh`'s `cmd` table. Internal commands with usage `-` stay out. The emitted scripts also cover
+`control` actions, `preset` subcommands, `lane` subcommands, `login` CLIs, `completion` shells, `help` commands, and
+`status --json`.
+
+Both emitted scripts include a dynamic helper that runs only when `CONVEYOR_MAIN` is set or the git root holds
+`.conveyor/project.json`. It invokes `status --json` under a 2-second timeout (`timeout`, `gtimeout`, or `perl`) and
+stays silent when the command fails or times out. It returns unique active and blocked issue numbers and card IDs from
+`.belt` and `.needsYou.items` for `retry`, `shut`, `unblock`, `decide`, `control hold`, `control release`, and
+`control now`. The bash script avoids bash 4+ features and registers `conveyor` and `conveyor.sh`. The zsh script
+starts with `#compdef conveyor conveyor.sh` and supports both `eval` loading and `$fpath` autoloading.

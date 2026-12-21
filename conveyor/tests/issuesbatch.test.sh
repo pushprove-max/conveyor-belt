@@ -78,3 +78,42 @@ t_ibrelnotes() {
   [ "$(grep -c '^conveyor: release-prep: issue #9 could not be read; the notes are written without it$' "$T/$CASE/run.out")" = 2 ] \
     || fail "deleted #9 was not said unread once a read: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (E1): putting non-GitHub tracker dispatch inside shared issuesread() sent GitHub flaky issue numbers
+# to tracker_call get_issue on a linear pack, where the real driver fails, leaving st[7] empty so closed flaky issues
+# stayed kept off every card test step.
+t_ibflakylinear() {
+  setup '[]'
+  local at out
+  at=$(utcat "$((EPOCHSECONDS - 3600))")
+  tune '.tracker = {"type": "linear"}' \
+    && echo CLOSED > "$STUB/state.7" && echo "$at" > "$STUB/closedAt.7" || fail "the fixture could not be written"
+  # shellcheck disable=SC2016 # $R is expanded before fx_in runs; st is expanded inside fx_in's shell
+  fx_in 'declare -A st=()
+    cd "'"$R"'" && flakyghall st "7" && printf "%s\n" "${st[7]:-}"'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$out" = $'CLOSED\t'"$at" ] \
+    || fail "flakyghall did not read closed GitHub flaky issue #7 on linear pack (rc=$RC): $out"
+  [ "$(cat "$STUB/state-viewed" 2>&1)" = 7 ] \
+    || fail "flakyghall did not query GitHub for flaky issue #7: $(cat "$STUB/state-viewed" 2>&1)"
+}
+
+# Bug it catches (E2): RELNOTESEND still told the model to cite "the numbers of the issues below" ("[ #12, #15 ]")
+# even when keyed issues appear as "## ENG-42: Add widget" with no number shown.
+t_ibrelnotesprompt() {
+  setup '[]'
+  local out=$T/$CASE/notes.md
+  tune '.tracker = {"type": "linear"}' \
+    && git -C "$R" tag rb0 && git -C "$R" commit -q --allow-empty -m $'feat(product): Add widget (ENG-42)\n\nCloses ENG-42' \
+    || fail "the fixture could not be written"
+  # shellcheck disable=SC2016 # $HERE and $1/$2 are expanded inside fx_in's shell
+  fx_in 'eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relissues() { printf "[{\"number\":42,\"key\":\"ENG-42\",\"title\":\"Add widget\",\"body\":\"widget body\"}]\n"; }
+    relstyle() { :; }; relsections() { :; }; relsources() { :; }; relfix() { :; }; reltested() { :; }; relheadsrefuse() { :; }
+    relask() { printf "%s" "$1" > "'"$T/$CASE"'/prompt"; return 1; }
+    cd "'"$R"'" && relnotes 1.1.0 rb0 HEAD "'"$out"'"'
+  grep -qF '## ENG-42: Add widget' "$T/$CASE/prompt" \
+    && grep -qF 'numbers or keys' "$T/$CASE/prompt" \
+    && grep -qF '[ENG-42]' "$T/$CASE/prompt" \
+    || fail "relnotes prompt did not tell the model to cite issue keys (E2): $(cat "$T/$CASE/prompt" 2>/dev/null)"
+}

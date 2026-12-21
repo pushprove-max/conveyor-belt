@@ -260,7 +260,14 @@ are drawn twice. The bundled `mermaid` skill guides Claude to write diagrams as 
 
 Each `/terminal` session (shell, Foreman, Fast lane, Research lane, and remote shell-host) puts the project's engine
 install `bin/` folder first on `PATH`. That lets Codex, Antigravity, OpenCode, and shells run `termaid`, `ast-grep`,
-`cb-ast`, and `conveyor` directly, with no path or separate install:
+`cb-ast`, and `conveyor` directly, with no path or separate install. Local shell sessions load your login shell
+`PATH`, and Foreman, Fast lane, and Research lane sessions do the same when `SHELL` is a POSIX shell (`sh`, `bash`,
+`zsh`, `dash`, `ksh`, `ash`, or `mksh`), so they can run installed CLIs such as `codex`, `claude`, `agy`, `opencode`,
+and `orca`. Non-POSIX shells such as `fish` keep the terminal service's `PATH`. When set, the terminal service
+forwards `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
+`ANTIGRAVITY_APP_DATA_DIR`, and `ORCA_CLI_COMMAND` into the session environment.
+
+For example, run `termaid` directly in `/terminal`:
 
 ```sh
 termaid diagram.mmd
@@ -419,8 +426,11 @@ the note under **Pause all projects** say what the button does, at each width.
   is zero, the title is "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
   `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
-  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
-    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The pause is saved within seconds of your click, also while
+  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, a **For…** timed-pause
+    menu (**1 hour**, **2 hours**, **4 hours**, and **Until next 5h reset** when a future reset time is known), **Stop now and requeue N cards** and
+    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
+    is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
+    time). This is the one pause of a project. The pause is saved within seconds of your click, also while
     a turn picks cards. When the pause is not saved and you picked another project before the answer came, the line
     names the project of the pause: "Not done for <project>: ...". After it is saved, the loop picks no more cards, also in a turn that started before it. Cards
     that started before the pause go on to their end. A release that waits on its fix cards or its notes card still
@@ -727,7 +737,27 @@ Keys on the page:
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
 - `n` shows or hides the Needs you dock.
 - `/` goes to the Queue filter.
-- `⌘K` (or `Ctrl+K`) opens the command palette.
+- `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
+  **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
+  rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
+  Conveyor Update modal on its **Overview & Status** tab. The rollback and pin entries open the modal on its
+  **Versions, Pin & Rollback** tab. Both tabs have **Auto-update settings →** to jump to **Rules › All projects**.
+  - **Overview & Status** shows the current version, any active pin banner, drift warnings, the machine-wide update
+    scope table, and collapsible release notes. While draining or applying, it shows a 5-step progress list. When
+    blocked before restart, it shows the pre-check output and **Sync Board** when the Board differs from the build
+    host. Admins get **Skip `<tag>`** when an update is scheduled or available, **Rollback to `<version>`…** when up to
+    date or pinned, **Update now** and **Update when idle** when an update is ready, **Cancel drain** while draining,
+    **Retry update** when blocked, and **Check now** otherwise.
+  - **Versions, Pin & Rollback** lists available versions with a filter field for all users. Admins see **Switch &
+    pin**, **Rollback & pin**, **Pin here**, or **Unpin** in the version table, plus a **Pin SHA** field for a
+    40-character hexadecimal commit SHA (converted to lowercase) and **Pin at current** when unpinned. Rolling back or switching to a
+    selected version automatically sets a machine-wide pin and pauses auto-update until an admin unpins it. Picking a
+    version or SHA opens a confirmation box with an optional reason field and a choice between running now and running
+    when idle. **Pin here** and **Pin at current** pin the running version with no restart. When cards are active,
+    click the restart-now button a second time to confirm. While a release run is active, the restart-now button is
+    disabled.
+  - Members can open both tabs, filter versions, and read scope, drift, and release notes. Mutating buttons are
+    hidden, and the modal shows an **Admin only** chip.
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys, including the Plan shortcuts. `Esc` closes it, and the focus goes back to where it was.
 - On **Plan** (**2. Decisions**), `Alt+1` to `Alt+8` pick an option, and `ArrowLeft` and `ArrowRight` step to the previous or next decision.
@@ -803,6 +833,20 @@ open, a change in one tab does not undo a choice that you made in the other.
 
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
+
+Preferences also has **Notifications**. It is off by default and saved in this browser. Turn on **Browser notifications**
+to get alerts across all tabs, including when the Board tab is in the background:
+
+- **Needs you** (on by default): alerts for a new blocked card, question, approval, failed push, or main-branch test failure.
+- **Suite finished** (on by default): alerts when a full-test or release suite moves from running to passed, failed, or flaky.
+- **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
+- **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
+- **Test alert**: sends one sample alert so you can check your browser settings and sound.
+
+When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
+browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
+the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
+Release**, or **Live Floor › Push & Checks**.
 
 The status mark in the head tells you how new the data is:
 
@@ -961,15 +1005,31 @@ On the right of the strip:
 - **Show** (only with two or more projects) filters the whole page to one project, and sorts every list of more than
   one project by project.
 - **Machine Pulse** shows the machine's state, the machine slots in use and today's cost of every project. Click it for
-  **Pause all projects**, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
-  Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
+  **Pause all projects**, a **For…** timed-pause menu beside it (**1 hour**, **2 hours**, **4 hours**, and **Until next
+  5h reset** when a future reset time is known), a **Resumes in <remaining>** countdown chip while a timed machine pause
+  is active, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
+  Claude limit against its project's guard, and **Restart feed**, which asks for a second click. The pill also shows a
+  badge for Conveyor update state: **Update blocked**, `<step>/5` while applying, **Draining → `<version>`** (or
+  **Draining**), purple **Pinned `<version>`**, `<version>` when an update is available, or **Drift** when the Board
+  and build host differ. In the popover, the **Conveyor version** block shows the installed version or the host and
+  Board versions, the update policy chip, and when Conveyor last checked. Everyone gets **Versions & Rollback** (or
+  **Details** when an update is available and unpinned for a member). Admins also get **Check now**, **Unpin**,
+  **Sync Board**, and **Update / Rollback** (when an update is available and unpinned). Members see a read-only note
+  that checks and updates need an Admin account.
 - **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
   **Show** filters to, or of every project when **Show** is at all projects.
-- **⌘K** opens the command palette. Type a few words to find a view, such as **Tests › Diff Scan** or **Rules ›
-  Lanes**, a card on the belt by its label on the Board (its `#` number, or a name such as **Main is red** for a card
-  with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
-  action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
-  any place on the page, unless a busy modal such as Bulk Optimize while filing is open.
+- **⌘K** opens the command palette. Type a few words to find a view (such as **Tests › Diff Scan** or **Rules ›
+  Lanes**), a Rules group (such as **Rule Group: Belt & lanes**), or a card or issue by its Board label (its `#`
+  number, or a name such as **Main is red** for a card with no issue) or its title across **On the Belt**, **Needs
+  you**, **Queue**, **Held** and **Landed Today**. Queries like `#42` or `42` put matching cards ahead of other
+  labels. Select a **Needs you** card to open the Action Dock and focus it, a **Queue** or **Held** issue to open
+  **Queue › Held & Queued** and focus it (filtering the column if it is hidden), or a **Landed Today** card to open
+  **Live Floor › Landed Today** and its Card Inspector. You can also run quick actions: pause or resume the steered
+  project (or all projects) with an **Undo** toast, jump to **Push landed** on **Push & Checks** with focus on its
+  confirm button (no push runs on one press), switch project scope, open a Foreman, Fast lane or Research lane
+  terminal when terminals are enabled, open **Pulse** in a new tab, toggle the theme or density, or open **Account**.
+  Use `↑` and `↓` to move and `↵` to run. `⌘K` or `Ctrl+K` opens it from any place on the page, unless a busy modal
+  such as Bulk Optimize while filing is open.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
@@ -980,7 +1040,7 @@ On the right of the strip:
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off.
-- **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
+- **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
@@ -1139,6 +1199,11 @@ Click **Save Changes** or **Cancel**. In an open plan, click **Rename** and **Sa
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 
+In an open plan header, click **Move to…** beside **Rename** to move the plan to another project on this Board.
+Pick the target project and click **Move plan**. The plan keeps its id, messages and spend in the target project.
+**Move to…** stays off when the plan has a filed issue, a run in progress, an unfinished filing, or no other project to move to, or when its project is no longer in the host file.
+From the command line, run `conveyor.sh plan move <id> --to <project> --rev <revision>`.
+
 After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
@@ -1168,9 +1233,9 @@ Before you open a plan, the later steps target only an active plan: a running ac
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
-The open plan header stays left-aligned across **2. Decisions** and **3. Draft & Review** and shows the plan title, id, actions and **Plan spend**. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
+The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions and **Plan spend**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
 
-In **New Idea**, write a plan brief. **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
+In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
 Pick an issue to read its text. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
@@ -1342,7 +1407,13 @@ project.
 
 The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
 the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
-feed, and when a new version waits for a reload.
+feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled,
+available (in **Notify only** mode), draining, applying, blocked, or pinned. Everyone sees the read-only view actions
+for that state: **What's new**, **Details**, **View progress**, **View details**, or **Versions & Rollback**. Admins
+also get the action buttons for that state: **Drain & update** (or **Update now**), **Cancel**, **Sync Board**,
+**Retry**, **Unpin & resume**, and **Hide**. **Hide** hides the row for this visit only, and you can reopen updates
+from Machine Pulse. Members see no mutating buttons (including **Hide**) and see an **Admin only** chip in every state
+except applying, where everyone sees only **View progress**.
 
 Where a panel shows a count as a count tile, the number comes first, in bold, then its word, such as **12** open. A
 failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the colour.
@@ -1384,7 +1455,7 @@ issue, lane, step and chips, and its title. For a card on the belt, the head als
 line in full. The step line shows what the card waits on, for example "Waiting on #12 (landing)", and "Review 3
 passed". For a card that went back to Build, it shows **Back to Build** and the reason. The live line shows the time
 in the step, **now:** and what the card does, its model replies, "Push failed" and the reason, and the time since
-its last output. The Card Inspector has four tabs. The arrow keys move between the tabs.
+its last output. The Card Inspector has five tabs. The arrow keys move between the tabs.
 
 - **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
@@ -1404,6 +1475,11 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
   none because the judge declined it. When a finding names a file and line, open **Reviewed lines** to see the lines
   that the review read. A finding that names a file alone has no **Reviewed lines**.
+- **Diff**: shows the card's patch when you open the tab. It shows a source badge (**Live worktree**, **Kept patch**,
+  **Landed commit**, or **No diff**), a file-change summary with total `+added / -removed` counts and each changed
+  file, and the patch with a **Copy diff** button. When the patch is larger than the size limit, a notice says that the
+  diff is truncated and gives the total size. Each time you open the tab, it reads the card's latest patch. Updates to
+  the belt do not redraw the open tab or read the patch again.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
@@ -1537,6 +1613,10 @@ The Board records each successful action in the ruling log.
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
   within five minutes, and a card that is still blocked shows as Blocked again.
+- **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
+  shows the same source badge, file-change summary, truncation notice, and patch pane with **Copy diff** as the Card
+  Inspector **Diff** tab. The Board reads the patch only when you open the fold, reads the latest patch each time you
+  open it, and keeps the fold open without reading again when the row updates.
 - **Retried.** After a retry, the card shows "Retried, waiting for its turn" in place of Blocked, with no buttons.
   The card leaves Needs you at the Board's next full read of Conveyor, and a new card builds the issue in its turn.
   This needs the live feed. Without it, the card shows as Blocked until that read. A card that you held is not shown
@@ -1674,7 +1754,29 @@ The Board records each successful action in the ruling log.
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
   from, for example "The Board runs from the plugin's install 0123456789ab.", with no Next step. The project's
-  cards that wait for a push show in its **Last push** row.
+  cards that wait for a push show in its **Last push** row. On each update cycle, an installed Board runs
+  `conveyor.sh self-update check --json` and writes `conveyor-update.json` in its output folder. That file holds the
+  running and latest versions, the update policy, any pin, the launcher state, and any active worker progress. The
+  Board also starts a machine-wide Conveyor update with `conveyor.sh self-update apply --auto` when all of these hold:
+  `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
+  `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, and `updates.when`
+  allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`,
+  `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks
+  again. Admins manage updates, pins, rollbacks, skips in `update-dismissed.json`, and policy over HTTPS through the
+  `/api/update` endpoints ([Board update endpoints](configuration.md#board-update-endpoints)). When an installed Board
+  reports Conveyor update status, Health replaces **Dashboard code** with these rows:
+  - **Conveyor version**: shows the running version (or build host and Board versions), the machine-wide channel, and
+    any active pin, drain, apply step, or block reason. Everyone gets **Versions / Rollback** (or **View details**
+    when blocked). Admins also get **Unpin** (when pinned) and **Check now**. Members see **Admin only**.
+  - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
+    **Sync Board** to match the build host. Members see **Admin only**.
+  - **CLI launcher**: shows whether `~/.local/bin/conveyor` is **Synced** (a regular file refreshed on each update),
+    **Homebrew** (a symlink left unchanged), **Not found**, or **Unmanaged** (left unchanged with a warning).
+  - **Board & Terminal service**: shows the read-only install that the Board and `conveyor-term` run from.
+  - **Pinned projects**: lists each project that pins `plugin.commit` in `.conveyor/project.json`. Machine-wide
+    updates leave pinned projects unchanged.
+
+  On a checkout Board without update status, **Dashboard code** stays unchanged.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
   **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
   project is under way, as in Push and tests. When they are on, click one, then click again. A click
@@ -1797,7 +1899,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
-3. **Belt & lanes**: Cards at once and Lanes.
+3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
 4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Card Spine, Run tests in the Test
    step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once,
    Release suite runs on and Nightly whole-suite test.
@@ -1935,7 +2037,19 @@ as a chip, then the measures **Cards at once** (the cards running of its limit, 
 show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
 show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
 **Raise or turn off the limit** in the machine head opens
-that view. It has three rows:
+that view. It has five rows:
+
+- **Conveyor updates**: sets the machine-wide `updates` object in `host.json`
+  ([Machine-wide updates](configuration.md#machine-wide-updates)). It applies to `conveyor-machine`, the Board,
+  `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects. Choose **Auto-update**, **Notify only**, or **Off**,
+  plus **Machine channel** (**Stable releases** or **Main**) and **Check interval** (**15 min**, **30 min**,
+  **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window** (with UTC start and end
+  fields in `HH:MM` and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
+  the controls disabled with a read-only note.
+- **Machine version pin**: shows whether this machine follows its channel or is pinned to one release or commit SHA.
+  A pin pauses auto-update until an admin unpins it. Admins get **Pin at current** (pins the running version with no
+  restart) when unpinned, **Unpin & resume** when pinned, and **Rollback / Pin specific…** to open the **Versions,
+  Pin & Rollback** tab. Members see a note that an admin manages pins.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
@@ -2092,6 +2206,10 @@ one control, and the value in force is the selected part.
      on the belt. A card in its land step does not count while it is actively landing, though it keeps its lane. A landing
      card that is waiting on main or another card still counts. When you lower Cards at once below the
      cards on the belt, a free lane that would start a queued card says that the belt is full.
+
+     **Quiet hours (UTC)** sets a recurring daily UTC window (`HH:MM-HH:MM`, including overnight windows such as
+     `22:00-06:00`) when Conveyor starts no new cards while running cards finish. Leave the field empty or press **Off**
+     to clear it.
    - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
      test limits.

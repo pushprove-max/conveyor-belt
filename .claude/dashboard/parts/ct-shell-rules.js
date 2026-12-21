@@ -328,29 +328,74 @@
   const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    { label: 'Open Pulse', group: 'Observe', act: 'pulse' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },
     { label: 'Account & Security (Users / MFA)', group: 'Admin', act: 'account' },
   ].map((e) => Object.freeze(e)));
   // The entries whose label or group holds the words typed (q; any case), the first max of them in the list's order.
-  // A label is read as the palette shows it: a `code` span's backticks are not shown (ct-overlays.js paint), so a
-  // search across one finds it.
+  // A label's `code` span backticks are stripped during matching; issue-number queries rank matching cards first.
   function paletteHits(entries, q, max = 16) {
     const want = String(q || '').trim().toLowerCase();
-    return (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.replace(/`/g, '').toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want))).slice(0, max);
+    const list = (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.replace(/`/g, '').toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want) || String(e.hint || '').replace(/`/g, '').toLowerCase().includes(want)));
+    const numQ = /^#?(\d+)$/.exec(want);
+    if (!numQ) return list.slice(0, max);
+    const digits = numQ[1];
+    const rank = (e) => {
+      if (typeof e.ref !== 'string') return 3;
+      const r = e.ref.replace(/^#/, '').toLowerCase();
+      return r === digits ? 0 : r.startsWith(digits) ? 1 : 2;
+    };
+    return list.sort((a, b) => rank(a) - rank(b)).slice(0, max);
   }
-  // The palette's entries now (the mockup's: M5885-5887): base (PALETTE), then each card on the belt (cards: the Belt
-  // part's, {repo, card, issue, title}) at Live Floor › On the Belt, then each Rules group (groups: panels/rules.js's,
-  // {key, name}) at Rules › Rules. A card or a group of any other shape is left out. ref(card): the Board's label of a
-  // card (parts/app-text.js issueLabel: "#57", or an issue-0 card's snapshot name); a card's entry keeps it and its
-  // title apart (ref, title), and its label is the two, which the search reads.
-  function paletteEntries(base, cards, groups, ref) {
-    const str = (v) => typeof v === 'string' && v !== '';
-    const belt = (Array.isArray(cards) ? cards : []).filter((c) => obj(c) && Number.isInteger(c.issue) && c.issue >= 0 && str(c.title) && str(c.repo) && str(c.card))
-      .map((c) => { const r = ref(c); return { label: `${r} ${c.title}`, ref: r, title: c.title, group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` }; });
+  function paletteActions(d) {
+    const str = (v) => typeof v === 'string' && v !== '', out = [];
+    const repos = [...new Set((Array.isArray(d.repos) ? d.repos : []).filter(str))];
+    const st = obj(d.steered) && str(d.steered.repo) ? d.steered : null;
+    if (st) {
+      const pa = projectAct(st);
+      out.push({ label: `${pa === 'pause' ? 'Pause' : 'Resume'} ${st.repo}`, group: 'Control', act: 'project-toggle', repo: st.repo, doAct: pa });
+    }
+    if (repos.length || str(d.machineState)) {
+      const ma = d.machineState === 'paused' ? 'resume' : 'pause';
+      out.push({ label: `${ma === 'pause' ? 'Pause' : 'Resume'} all projects`, group: 'Control', act: 'machine-toggle', doAct: ma });
+    }
+    const un = st && st.unpushed;
+    if (Array.isArray(un) ? un.length > 0 : num(un) && un > 0) out.push({ label: `Push landed (${st.repo})`, group: 'Control', act: 'push-landed', repo: st.repo });
+    if (repos.length) out.push({ label: 'Switch scope: All projects', group: 'Scope', act: 'scope', repo: null }, ...repos.map((r) => ({ label: `Switch scope: ${r}`, group: 'Scope', act: 'scope', repo: r })));
+    if (d.terminalsOn === true) {
+      const tRepos = repos.length ? repos : (st ? [st.repo] : []);
+      const termKinds = [['foreman', 'Foreman'], ['lane-fast', 'Fast lane'], ['lane-research', 'Research lane']];
+      tRepos.forEach((r) => termKinds.forEach(([open, name]) => out.push({ label: `Open ${name} terminal (${r})`, group: 'Terminal', act: 'terminal-open', open, repo: r })));
+    }
+    return out;
+  }
+  // Palette entries: base (PALETTE), cards across belt/needs/queue/held/landed (or legacy belt array), Rules groups,
+  // and quick actions when data is an object ({belt, queue, held, blocked, landed, repos, steered, terminalsOn, machineState}).
+  // Cards/issues are deduplicated by repo:card and repo:#issue (issue > 0) in state priority order.
+  function paletteEntries(base, data, groups, ref) {
+    const str = (v) => typeof v === 'string' && v !== '', seen = new Set();
+    const d = Array.isArray(data) ? { belt: data } : (obj(data) ? data : {});
+    const isCard = (c) => obj(c) && Number.isInteger(c.issue) && c.issue >= 0 && str(c.title) && str(c.repo) && str(c.card);
+    const isIssue = (c) => obj(c) && Number.isInteger(c.issue) && c.issue > 0 && str(c.title) && str(c.repo);
+    const fresh = (c) => {
+      const ck = str(c.card) ? `${c.repo}:${c.card}` : null, ik = c.issue > 0 ? `${c.repo}:#${c.issue}` : null;
+      if ((ck && seen.has(ck)) || (ik && seen.has(ik))) return false;
+      if (ck) seen.add(ck); if (ik) seen.add(ik);
+      return true;
+    };
+    const pick = (list, ok, extra) => (Array.isArray(list) ? list : []).filter((c) => ok(c) && fresh(c))
+      .map((c) => { const r = ref(c); return { label: `${r} ${c.title}`, ref: r, title: c.title, ...extra(c) }; });
+    const items = [
+      ...pick(d.belt, isCard, (c) => ({ group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` })),
+      ...pick(d.blocked, isCard, (c) => ({ group: `Needs you · ${c.repo}`, section: 'needs', repo: c.repo, card: c.card, issue: c.issue })),
+      ...pick(d.queue, isIssue, (c) => ({ group: `Queue · ${c.repo}`, dest: 'queue', sub: 'board', col: 'queue', repo: c.repo, issue: c.issue })),
+      ...pick(d.held, isIssue, (c) => ({ group: `Held · ${c.repo}`, dest: 'queue', sub: 'board', col: 'held', repo: c.repo, issue: c.issue })),
+      ...pick(d.landed, isCard, (c) => ({ group: `Landed today · ${c.repo}`, dest: 'live', sub: 'landed', landed: `${c.repo}/${c.card}`, repo: c.repo, card: c.card })),
+    ];
     const sets = (Array.isArray(groups) ? groups : []).filter((g) => obj(g) && str(g.key) && str(g.name))
       .map((g) => ({ label: `Rule Group: ${g.name}`, group: 'Rules', dest: 'rules', sub: 'rules', set: g.key }));
-    return (Array.isArray(base) ? base : []).concat(belt, sets);
+    return (Array.isArray(base) ? base : []).concat(items, sets, !Array.isArray(data) && obj(data) ? paletteActions(d) : []);
   }
   // The t and d keys: the Theme and the Density they change to from now (Theme: dark and light in turn, System to dark).
   const TOGGLES = { theme: ['dark', 'light'], density: ['comfortable', 'compact'] };
@@ -553,14 +598,15 @@
     return { hasBrief, hasIdea, hasIssue, shotCount, hasDraft: hasBrief || hasIdea || hasIssue || shotCount > 0, needsConfirm: hasBrief || hasIdea || shotCount > 0 };
   }
   function planStartGate(dr, opts) {
-    const { selected, blocked, running } = obj(opts) || {};
+    const { selected, blocked, running, needProject, project } = obj(opts) || {};
     const d = obj(dr) || {}, issue = d.source === 'issue';
     const reading = Array.isArray(d.shots) && d.shots.some((shot) => !shot?.src);
-    if (running) return { disabled: true, title: 'A run of this plan is in flight' };
-    if (blocked || d.busy || reading) return { disabled: true, title: '' };
-    if (!issue && !planDraftState(d).hasBrief) return { disabled: true, title: 'Write a plan brief before starting.' };
-    if (issue && !selected) return { disabled: true, title: 'Pick a GitHub issue before starting.' };
-    return { disabled: false, title: '' };
+    if (running) return { disabled: true, reason: 'running', title: 'A run of this plan is in flight' };
+    if (blocked || d.busy || reading) return { disabled: true, reason: 'blocked', title: '' };
+    if (needProject && !project) return { disabled: true, reason: 'project', title: 'Choose a project before starting.' };
+    if (!issue && !planDraftState(d).hasBrief) return { disabled: true, reason: 'brief', title: 'Write a plan brief before starting.' };
+    if (issue && !selected) return { disabled: true, reason: 'issue', title: 'Pick a GitHub issue before starting.' };
+    return { disabled: false, reason: '', title: '' };
   }
   function planShortTitle(title, max = 32) {
     const text = typeof title === 'string' ? title.trim() : '';

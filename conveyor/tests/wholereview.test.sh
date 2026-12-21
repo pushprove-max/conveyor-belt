@@ -293,6 +293,19 @@ t_wholereviewfail() {
     || fail "a review that failed twice did not close #7 with a failed line and its reason (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
+# Issue 3892, D2. Bug it catches: when git worktree add failed before reviewed() ran, wrrun() wrote no spent.ran=false
+# and wrrec() wrote a whole step line with no ran=false, so the Board showed the failed review as "not priced".
+t_wholereviewcheckoutfail() {
+  setup '[]'; wrparts
+  fx_in "git() { [ \"\${1:-} \${2:-}\" != 'worktree add' ] || { echo 'fatal: missing but already registered worktree' >&2; return 128; }; command git \"\$@\"; }
+    $(wrstub '"VERDICT: GO"')
+    umbrellas '$WR7'"
+  [ ! -e "$STUB/wr.calls" ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
+    && [ "$(jq -c '{result, ran: .spent.ran}' "$ST/whole.jsonl")" = '{"result":"failed","ran":false}' ] \
+    && [ "$(jq -c 'select(.step == "whole" and .issue == 7) | {result, ran}' "$ST/cards.jsonl")" = '{"result":"failed","ran":false}' ] \
+    || fail "a worktree checkout failure did not write spent.ran=false to whole.jsonl and ran=false to cards.jsonl (calls: $(cat "$STUB/wr.calls" 2>/dev/null); whole: $(cat "$ST/whole.jsonl" 2>/dev/null); cards: $(grep whole "$ST/cards.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 3214, D5. Bug it catches: a parent of 1 part, or a split umbrella with no parts, got a whole review.
 t_wholereviewone() {
   setup '[]'; wrparts

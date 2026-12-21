@@ -11,7 +11,7 @@
     if (r.readOnly) box.append(h('p', 'board-from', 'Read only. An admin can change plans.'));
   }
   function lockRun(root) {
-    root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-archive-"], [id^="plan-unarchive-"], [id^="plan-delete-"],
+    root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-move-"], [id^="plan-copy-"], [id^="plan-archive-"], [id^="plan-unarchive-"], [id^="plan-delete-"],
       #plan-start, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled:not(#plan-md-copy):not(#plan-md-download)`).forEach((b) => {
       b.disabled = true;
       b.title = 'A run of this plan is in flight';
@@ -23,7 +23,7 @@
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
       if (!b.matches('#plan-cancel, #plan-review-close, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download')) b.disabled = true;
     });
-    studio.prepend(box);
+    if (box.childNodes.length) studio.prepend(box);
   }
   function picker(h, view, select) {
     const project = select(h, 'plan-scope', 'Plan project', view.repos.map((v) => [v, v]), view.repo);
@@ -68,8 +68,16 @@
     };
     return { controls, sync };
   }
-  function actions(row, api, p) {
-    row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
+  function moveButton(h, ctx, api, p, dr) {
+    const ms = window.PLAN_ACTIONS.moveState(p, api.repo, api.hostRepos, { locked: api.locked, inFlight: api.inFlight(p) });
+    const btn = api.button(h, 'Move to…', 'btn btn-quiet', `plan-move-${p.id}`, ms.disabled,
+      (event) => moveDialog(h, ctx, api, p, event.currentTarget, ms, dr));
+    if (ms.title) btn.title = ms.title;
+    return btn;
+  }
+  function actions(row, api, p, h, ctx, dr) {
+    row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), moveButton(h, ctx, api, p, dr),
+      api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
       api.archive(p), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
     if (api.inFlight(p)) lockRun(row);
   }
@@ -425,5 +433,57 @@
     else dialog.open = true;
     ctx.focusQuiet(cancel);
   }
-  window.PLAN_LIST = { actions, changePlan, confirm, emptyTrash, renderList, lock, lockRun, picker };
+  async function submitMove({ ctx, api, p, dr, to, close, save, cancel, dismiss, field, error }) {
+    save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
+    try {
+      const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/move`, { repo: api.repo, to, rev: p.planRev });
+      if (!res.ok) throw Object.assign(new Error(await res.text() || `The server answered ${res.status}.`), { status: res.status });
+      Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: `Moved plan to ${to}.` });
+      await api.reread(api.repo);
+      await api.reread(to);
+      close();
+      window.CT_OVERLAYS?.toast?.(ctx.text.fill(ctx.h('span'), `Moved "${window.PLAN_ACTIONS.titleOf(p)}" to ${to}`, '', new Set(), 'title'), 'ok', null, 5000);
+    } catch (e) {
+      const lost = isLostReply(e);
+      if (lost) { await api.reread(api.repo); await api.reread(to); }
+      error.replaceChildren();
+      ctx.text.fill(error, copyFailMsg(e, lost, 'moving'), '', new Set(), 'reason');
+      cancel.disabled = dismiss.disabled = false;
+      if (!lost) save.disabled = field.disabled = false;
+      ctx.focusQuiet(field.disabled ? cancel : field);
+    }
+  }
+  function moveDialog(h, ctx, api, p, from, ms, dr) {
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', null, 'Move plan'), label = h('label', 'plan-name', 'Target project');
+    const field = api.select(h, 'plan-move-to', 'Target project', ms.targets.map((v) => [v, v]), ms.targets[0]);
+    const error = h('div'), acts = h('div', 'plan-name-actions');
+    heading.id = 'plan-move-heading';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    error.setAttribute('role', 'alert');
+    label.append(field);
+    function close() {
+      dialog.remove();
+      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-query'));
+    }
+    const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
+    const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
+    const save = api.button(h, 'Move plan', 'btn btn-primary', 'plan-confirm-move', false,
+      () => submitMove({ ctx, api, p, dr, to: field.value, close, save, cancel, dismiss, field, error }));
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      if (!cancel.disabled) close();
+    });
+    head.append(heading, dismiss);
+    acts.append(cancel, save);
+    dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_ACTIONS.titleOf(p), '', new Set(), 'title'),
+      h('small', 'board-from', `${api.repo} · ${p.id} · rev ${p.planRev}`), label,
+      h('div', 'plan-bar plan-name-info', 'Move this plan and its messages, decisions, mockups, and reviews to the selected project.'),
+      acts, error);
+    document.body.append(dialog);
+    if (dialog.showModal) dialog.showModal();
+    else dialog.open = true;
+    ctx.focusQuiet(field);
+  }
+  window.PLAN_LIST = { actions, changePlan, confirm, moveDialog, emptyTrash, renderList, lock, lockRun, picker };
 })();

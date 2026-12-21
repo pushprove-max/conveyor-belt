@@ -184,6 +184,9 @@ class AdoptedHeld(unittest.TestCase):
             def clock(self):
                 return 0
 
+            def get(self, key):
+                return ""
+
         with mock.patch.object(issues, "gh", gh):
             opn = issues.snapissues(F())
         c = adopted(record([], []), opn)
@@ -211,6 +214,9 @@ class ReadStart(unittest.TestCase):
 
         class F:
             github, main = "", ""
+
+            def get(self, key):
+                return ""
 
             def __init__(self):
                 self.now = now

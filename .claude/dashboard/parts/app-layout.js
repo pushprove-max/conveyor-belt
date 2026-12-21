@@ -67,13 +67,14 @@
   // This tab's preferences as it last read or saved them (readLayout(), save()). Other tabs share the store and do not
   // tell this one of their changes.
   let ownPrefs = {};
+  const clonePrefs = (p) => ({ ...p, notify: window.CT_NOTIFY_RULES.normalizePrefs(p.notify) });
   function readLayout() {
     const s = stored();
     // A layout kept before the tabs was the Overview's.
     const kept = s.tabs && typeof s.tabs === 'object' ? s.tabs : { overview: s };
     app.layouts = Object.fromEntries(TABS.map(([t]) => [t, tidy(t, kept[t])]));
     app.prefs = prefsOf(s);
-    ownPrefs = { ...app.prefs };
+    ownPrefs = clonePrefs(app.prefs);
   }
   // The Time goes to the server (time.json) for the plugin's Build pane on its machine; a send that fails leaves the pane on
   // its own `time` option or the Time sent before. Until the server saves it, this browser keeps the change as not sent
@@ -92,8 +93,9 @@
   // not write this tab's old Time over a Time another tab set (the next visit would send that old Time: sendKeptTime).
   function save() {
     const s = stored(), keep = app.fixedLayout ? s : { tabs: app.layouts }, now = prefsOf(s);
-    const prefs = Object.fromEntries(Object.entries(app.prefs).map(([k, v]) => [k, v === ownPrefs[k] ? now[k] : v]));
-    ownPrefs = { ...app.prefs };
+    const same = (k, v) => (k === 'notify' ? window.CT_NOTIFY_RULES.samePrefs(v, ownPrefs[k]) : v === ownPrefs[k]);
+    const prefs = Object.fromEntries(Object.entries(app.prefs).map(([k, v]) => [k, same(k, v) ? now[k] : v]));
+    ownPrefs = clonePrefs(app.prefs);
     try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...prefs })); } catch { /* the layout then lasts for this visit */ }
   }
   const lay = () => app.layouts[app.tab];

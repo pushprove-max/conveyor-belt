@@ -800,6 +800,19 @@ class WholeReview(unittest.TestCase):
                             input=data, capture_output=True, text=True, check=True)
         self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(jq.stdout)[0]["steps"]], want, "rows.jq's steps")
 
+    def test_a_whole_line_with_ran_false_keeps_ran_false(self):
+        """Bug caught (issue 3892): stepline() replaced ran with sec, so a whole line marked ran: false (failed before
+        any model ran) lost ran: false before dashboard_limit_pricing.py saw it; rows.jq must match."""
+        data = line("whole", time="2026-12-20T13:41:59Z", card="whole-3801", issue=3801, result="failed", ran=False, followups=[]) + "\n"
+        want = [["whole", None, None, False]]
+        code, out, err = run("rows", *ROWARGS, data=data)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(out)[0]["steps"]], want)
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input=data, capture_output=True, text=True, check=True)
+        self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(jq.stdout)[0]["steps"]], want, "rows.jq's steps")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -406,7 +406,7 @@ echo colliding > "$LDIR/fast/notes.md"
 # Health functions intact and still failing render, republish, and --history on malformed HEALOFJQ.
 LZ=$T/lazy
 mkdir -p "$LZ/.claude/scripts" "$LZ/conveyor/lib" "$LZ/cfg/conveyor" "$LZ/main" "$LZ/out/cache" "$LZ/bin"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$LZ/.claude/scripts/"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$LZ/.claude/scripts/"
 cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$SOURCE/conveyor/lib/portable.sh" "$LZ/conveyor/lib/"
 printf '# malformed heals.sh with no HEALOFJQ\n' > "$LZ/conveyor/lib/heals.sh"
 printf '%s\n' '{"host":"devbox","main":"/srv/p0","ssh":"devbox","records":[{"repo":"p0","main":"/srv/p0"}]}' > "$LZ/cfg/conveyor/host.json"

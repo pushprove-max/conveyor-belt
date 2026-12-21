@@ -252,9 +252,10 @@ window.DASH_APP.panel({
     const r = d && Array.isArray(d.retrying) ? d.retrying.filter((x) => x && typeof x === 'object') : [];
     if (r.length) {
       const seen = new Set(), fixes = r.filter((x) => Number.isInteger(x.fix) && x.fix > 0 && !seen.has(`${x.repo}#${x.fix}`) && seen.add(`${x.repo}#${x.fix}`));
-      const line = ctx.h('p', 'hint needs-retrying fact-row'), href = (i) => { const repo = ctx.text.repoOf(fixes[i]); return repo ? `${repo}/issues/${fixes[i].fix}` : ''; };
+      const fixItem = (x) => ({ issue: x.fix, ...(typeof x.fixKey === 'string' && x.fixKey ? { issueKey: x.fixKey } : {}), ...(Object.prototype.hasOwnProperty.call(x, 'fixUrl') ? { issueUrl: x.fixUrl } : {}) });
+      const line = ctx.h('p', 'hint needs-retrying fact-row'), href = (i) => ctx.text.issueHref(fixItem(fixes[i]), ctx.text.repoOf(fixes[i])) || '';
       line.append(ctx.chip('Nothing needs you', 'ok'), ctx.text.count(r.length, `${r.length === 1 ? 'push fails' : 'pushes fail'}, tried again`, 'warn'), ...(fixes.length
-        ? [ctx.h('span', 'fact-label', fixes.length === 1 ? 'Fix card' : 'Fix cards'), ctx.text.names('issue', fixes.map((x) => `#${x.fix}`), href), ctx.chip('on the belt', 'info')] : []));
+        ? [ctx.h('span', 'fact-label', fixes.length === 1 ? 'Fix card' : 'Fix cards'), ctx.text.names('issue', fixes.map((x) => ctx.text.issueLabel(fixItem(x))), href), ctx.chip('on the belt', 'info')] : []));
       line.setAttribute('role', 'status');
       el.append(line);
     }
@@ -879,6 +880,7 @@ window.DASH_APP.panel({
           const block = key === 'blocked' || key === 'pushes';
           if (block) { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); } else if (key === 'waiting') shotsIn(li, x);
           if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
+          if (key === 'blocked' || key === 'waiting') window.DASH_APP.use('belt-inspect', {}).diffIn?.(li, x, ctx);
         });
         recs.forEach((was, k) => {
           const now = was.isConnected ? null : Array.from(rows.children).find((n) => n.dataset.key && idOf(n) === k);

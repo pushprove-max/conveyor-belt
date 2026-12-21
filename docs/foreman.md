@@ -820,7 +820,8 @@ these forms:
 - `- none: this part draws no data`, as the only bullet.
 
 If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
-form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This check
+form, or a file or function that the checkout does not have, is refused, and the reason names the bullet; for a
+missing file or function, it also names the checkout path it read and that checkout's project. This check
 runs after the Controls check. In `conveyor.sh planissues` (`conveyor.sh plan preflight` and `conveyor.sh plan file`),
 the `Labels:`, `Benefit:` or `Guards:`, privacy, plugin-issue and `Depends on:` checks still run after it on each body.
 It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue

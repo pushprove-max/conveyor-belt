@@ -419,3 +419,112 @@ test('droppedCount and SUBS.selfheals dropped figure prefer droppedTotal with fa
   assert.equal(CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: 'sample' }).dropped, '5500');
   assert.equal(CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: 'other' }).dropped, '1');
 });
+
+// Bug it catches (#3876): paletteEntries dropped non-belt states, duplicated items across states, collided distinct
+// issue-0 cards, leaked terminal actions when terminals were off, or broke legacy array callers; Open Pulse missing.
+test('paletteEntries indexes all card states with dedup, dynamic actions, terminal gating, and backward compatibility', () => {
+  const ref = (c) => (c.issue > 0 ? `#${c.issue}` : c.name || c.card);
+  const belt = [{ repo: 'alpha', card: 'c1-10', issue: 10, title: 'On belt' }];
+  // Legacy array call stays unchanged (no extra Control/Scope/Terminal actions).
+  const legacy = CT.paletteEntries(CT.PALETTE, belt, [{ key: 'g1', name: 'Belt & lanes' }], ref);
+  assert.ok(legacy.some((e) => e.label === 'Open Pulse' && e.act === 'pulse'));
+  assert.ok(legacy.some((e) => e.label === '#10 On belt' && e.card === 'alpha:c1-10'));
+  assert.ok(legacy.some((e) => e.label === 'Rule Group: Belt & lanes' && e.set === 'g1'));
+  assert.equal(legacy.some((e) => e.group === 'Control' || e.group === 'Scope' || e.group === 'Terminal'), false);
+
+  const data = {
+    belt: [
+      { repo: 'alpha', card: 'c1-10', issue: 10, title: 'Belt 10' },
+      { repo: 'alpha', card: 'c2-0', issue: 0, name: 'Main is red (a)', title: 'Main red A' },
+      { repo: 'alpha', card: 'c3-0', issue: 0, name: 'Main is red (b)', title: 'Main red B' },
+    ],
+    blocked: [
+      { repo: 'alpha', card: 'c1-10', issue: 10, title: 'Dup belt 10' },
+      { repo: 'alpha', card: 'c4-11', issue: 11, title: 'Blocked 11' },
+    ],
+    queue: [
+      { repo: 'alpha', card: null, issue: 11, title: 'Dup issue 11' },
+      { repo: 'alpha', card: null, issue: 20, title: 'Queued 20' },
+    ],
+    held: [
+      { repo: 'alpha', card: null, issue: 20, title: 'Dup queued 20' },
+      { repo: 'alpha', card: null, issue: 30, title: 'Held 30' },
+    ],
+    landed: [
+      { repo: 'alpha', card: 'c5-40', issue: 40, title: 'Landed 40' },
+      { repo: 'alpha', card: 'c4-11', issue: 11, title: 'Dup card 11' },
+    ],
+    repos: ['alpha', 'beta'],
+    steered: { repo: 'alpha', mode: 'run', state: 'paused', unpushed: [{ issue: 40 }] },
+    machineState: 'paused',
+    terminalsOn: true,
+  };
+  const on = CT.paletteEntries(CT.PALETTE, data, [], ref);
+  assert.deepEqual(plain(on.filter((e) => e.ref).map((e) => [e.group, e.label])), [
+    ['On the belt · alpha', '#10 Belt 10'],
+    ['On the belt · alpha', 'Main is red (a) Main red A'],
+    ['On the belt · alpha', 'Main is red (b) Main red B'],
+    ['Needs you · alpha', '#11 Blocked 11'],
+    ['Queue · alpha', '#20 Queued 20'],
+    ['Held · alpha', '#30 Held 30'],
+    ['Landed today · alpha', '#40 Landed 40'],
+  ]);
+  assert.ok(on.some((e) => e.label === 'Pause alpha' && e.act === 'project-toggle' && e.doAct === 'pause'));
+  assert.ok(on.some((e) => e.label === 'Resume all projects' && e.act === 'machine-toggle' && e.doAct === 'resume'));
+  assert.ok(on.some((e) => e.label === 'Push landed (alpha)' && e.act === 'push-landed' && e.repo === 'alpha'));
+  assert.deepEqual(plain(on.filter((e) => e.group === 'Scope').map((e) => e.label)), [
+    'Switch scope: All projects',
+    'Switch scope: alpha',
+    'Switch scope: beta',
+  ]);
+  assert.deepEqual(plain(on.filter((e) => e.group === 'Terminal').map((e) => e.label)), [
+    'Open Foreman terminal (alpha)',
+    'Open Fast lane terminal (alpha)',
+    'Open Research lane terminal (alpha)',
+    'Open Foreman terminal (beta)',
+    'Open Fast lane terminal (beta)',
+    'Open Research lane terminal (beta)',
+  ]);
+
+  const off = CT.paletteEntries(CT.PALETTE, {
+    ...data,
+    steered: { repo: 'alpha', mode: 'pause', state: 'running', unpushed: [] },
+    machineState: 'running',
+    terminalsOn: false,
+  }, [], ref);
+  assert.ok(off.some((e) => e.label === 'Resume alpha' && e.doAct === 'resume'));
+  assert.ok(off.some((e) => e.label === 'Pause all projects' && e.doAct === 'pause'));
+  assert.equal(off.some((e) => e.act === 'push-landed'), false, 'no Push landed without unpushed commits');
+  assert.equal(off.some((e) => e.group === 'Terminal'), false, 'terminal actions hidden when terminals are off');
+});
+
+// Bug it catches (#3876): paletteHits ranked unrelated view/rule labels ahead of exact #number matches or broke backtick stripping.
+test('paletteHits ranks exact issue-number queries ahead of prefixes, title mentions, and unrelated labels', () => {
+  const entries = [
+    { label: 'Rules › 42 settings', group: 'Rules' },
+    { label: '#99 Mentions `#42` in title', ref: '#99', title: 'Mentions `#42` in title', group: 'Held · alpha' },
+    { label: '#420 Prefix match', ref: '#420', title: 'Prefix match', group: 'Queue · alpha' },
+    { label: '#42 Exact match', ref: '#42', title: 'Exact match', group: 'On the belt · alpha' },
+  ];
+  assert.deepEqual(plain(CT.paletteHits(entries, '#42').map((e) => e.label)), [
+    '#42 Exact match',
+    '#420 Prefix match',
+    '#99 Mentions `#42` in title',
+  ]);
+  assert.deepEqual(plain(CT.paletteHits(entries, '42').map((e) => e.label)), [
+    '#42 Exact match',
+    '#420 Prefix match',
+    '#99 Mentions `#42` in title',
+    'Rules › 42 settings',
+  ]);
+});
+
+// Bug it catches: Command Palette search ignoring entry hint text (e.g. "Pinned at v1.60.0" or "Drift") when filtering update entries.
+test('paletteHits matches hint text with backticks stripped', () => {
+  const entries = [
+    { label: 'Open Conveyor Update details', hint: 'Pinned at `v1.60.0` · Drift', group: 'Update' },
+    { label: 'Rules › All projects', group: 'Configure' },
+  ];
+  assert.deepEqual(plain(CT.paletteHits(entries, 'v1.60.0').map((e) => e.label)), ['Open Conveyor Update details']);
+  assert.deepEqual(plain(CT.paletteHits(entries, 'drift').map((e) => e.label)), ['Open Conveyor Update details']);
+});

@@ -41,6 +41,7 @@ class S:
         self.track = lambda c, p, rv=None: None
         self.umbrella = self.byof = self.times = lambda c: {}
         self.partof = lambda c, n: {}
+        self.issmeta = lambda c: {}
 
 
 class NoPaths(unittest.TestCase):

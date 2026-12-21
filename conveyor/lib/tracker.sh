@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+# Bash bridge to the active project's Python Tracker/Forge driver (`pylib.tracker`), invoked through
+# `python3 -S -c "$PYMOD" pylib.tracker` so modules planted in the caller's cwd never shadow stdlib or pylib.
+# Reuses PYMOD from lib/records.sh when already loaded, otherwise reads that exact definition from lib/records.sh.
+
+_tracker_root() {
+  if [ -n "${CODE:-}" ]; then
+    printf '%s\n' "$CODE"
+  elif [ -n "${HERE:-}" ]; then
+    printf '%s\n' "$HERE"
+  else
+    (cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)
+  fi
+}
+
+_tracker_py() {
+  local root PYMOD=${PYMOD:-}
+  root=$(_tracker_root) || return 1
+  if [ -z "$PYMOD" ]; then
+    eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$root/lib/records.sh")" && [ -n "$PYMOD" ] \
+      || { echo "conveyor: tracker: no PYMOD in lib/records.sh" >&2; return 1; }
+  fi
+  command -v python3 >/dev/null 2>&1 || { echo "conveyor: python3 is required for tracker" >&2; return 1; }
+  if [ -n "${TRACKER_TIMEOUT:-}" ]; then
+    PYTHONPATH="$root" timeout "$TRACKER_TIMEOUT" python3 -S -c "$PYMOD" pylib.tracker "$@"
+  else
+    PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker "$@"
+  fi
+}
+
+# Call an allowlisted normalized operation on the active tracker (or `forge.<op>` on the active forge).
+# Optional second argument is a JSON object string (or `-` to read it from stdin).
+tracker_call() { # <op> [<json-args> | -]
+  [ $# -ge 1 ] && [ -n "$1" ] || { echo "usage: tracker_call <op> [<json-args> | -]" >&2; return 2; }
+  _tracker_py call "$@"
+}
+
+# Print the active tracker's capability descriptor as JSON.
+tracker_caps() {
+  _tracker_py caps
+}
+
+# Check whether credentials are available for the active tracker (prints JSON, exits 0 when ok else 1).
+tracker_auth_ok() {
+  _tracker_py auth-ok "$@"
+}
+
+# Verify the active tracker endpoint is reachable (prints JSON, exits 0 when ok else 1).
+tracker_reach() {
+  _tracker_py reach
+}
+
+# Every JSON and GraphQL string escape (\uXXXX, \u{X...}, \n, \/ ...) decoded, again on each result until nothing is
+# left to decode; one line per decoding that changed the text. A high and low surrogate \uXXXX pair decodes as the one
+# character it names, as JSON parsers read it; any other code point that is not a character decodes as U+FFFD.
+UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if $d >= 97 then $d - 87 else $d - 48 end));
+  def ch: if . > 1114111 or (. >= 55296 and . < 57344) then "\ufffd" else [.] | implode end;
+  def dec: gsub("\\\\(?:u\\{(?<b>[0-9A-Fa-f]+)\\}|u(?<p>[dD][89abAB][0-9A-Fa-f]{2})\\\\u(?<q>[dD][c-fC-F][0-9A-Fa-f]{2})|u(?<h>[0-9A-Fa-f]{4})|(?<c>[^u]))";
+    if .b then .b | hex | ch elif .p then (.p | hex) as $p | .q | hex | 65536 + ($p - 55296) * 1024 + . - 56320 | ch
+    elif .h then .h | hex | ch else .c as $c | {n: "\n", t: "\t", r: "\r", b: "\b", f: "\f"}[$c] // $c end);
+  def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
+
+# Tracker issue key pattern (e.g. ENG-42): uppercase prefix starting with a letter, hyphen, positive integer.
+# shellcheck disable=SC2034 # read by commands/release-prep.sh
+TRACKER_KEY_RE='[A-Z][A-Z0-9]*-[1-9][0-9]*'
+# jq filter normalizing one trimmed line to a tracker key, positive integer string, or empty.
+# shellcheck disable=SC2034 # read by commands/release-prep.sh
+TRACKER_REF_JQ='if test("^'"$TRACKER_KEY_RE"'$") then . elif test("^[0-9]+$") then (tonumber | select(. >= 1) | tostring) else empty end'
+
+# Print the active tracker's configured type (default "github").
+_tracker_type() {
+  local t=''
+  if declare -F packget >/dev/null 2>&1; then
+    packget tracker.type t 2>/dev/null || t=''
+  fi
+  printf '%s\n' "${t:-github}"
+}
+
+# Print "false" when the active tracker explicitly reports capability <key> as false, else "true".
+_tracker_cap() { # <capability key>
+  local out
+  out=$(tracker_caps 2>/dev/null) \
+    && jq -r --arg k "$1" 'if .[$k] == false then "false" else "true" end' <<<"$out" 2>/dev/null \
+    || echo true
+}
+
+# Print "private" only when tracker_reach succeeds and reports private/internal visibility; fail closed to "public".
+_tracker_vis() {
+  local r v
+  r=$(tracker_reach 2>/dev/null) || { echo public; return 0; }
+  v=$(jq -r '.visibility | strings | ascii_downcase' <<<"$r" 2>/dev/null) || v=''
+  case $v in
+    private | internal) echo private ;;
+    *) echo public ;;
+  esac
+}
+
+# Print "private" only when forge.repo_visibility succeeds and reports "private" or "internal" (and privmode() agrees
+# when the active tracker is github); fail closed to "public".
+_forge_vis() {
+  local r v gv
+  r=$(tracker_call forge.repo_visibility 2>/dev/null) || { echo public; return 0; }
+  v=$(jq -er 'strings | ascii_downcase' <<<"$r" 2>/dev/null) || v=''
+  case $v in
+    private | internal) ;;
+    *) echo public; return 0 ;;
+  esac
+  if [ "$(_tracker_type)" = github ] && declare -F privmode >/dev/null 2>&1; then
+    gv=$(privmode) || gv=public
+    [ "$gv" = private ] || { echo public; return 0; }
+  fi
+  echo private
+}
+
+# Shared fail-closed privacy gate for every outbound tracker, forge, and gh write.
+# Forms:
+#   tracker_write gh <gh arguments...>     (called by gh_write() compatibility wrapper)
+#   tracker_write <op> [<json-args> | -]   (normalized mutating tracker or forge.<op> call)
+# GHGATE: optional command run after the privacy check, just before posting; on failure exits 1 without posting.
+# A lock fd left in GHGATEFD is closed across the child process and released when tracker_write finishes.
+tracker_write() {
+  local op st d h root mode terms hits rc=0 GHGATEFD='' cmd='' repo=- body='' payload='{}' args=() meta=()
+  [ $# -ge 1 ] && [ -n "$1" ] || { echo "usage: tracker_write gh <gh args...> | <op> [<json-args> | -]" >&2; return 2; }
+  op=$1; shift
+  root=$(_tracker_root) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+  st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
+  mkdir -p "$d" && : > "$h" || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+  if [ "$op" = gh ]; then
+    mode=$(privmode) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+    if ! PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker.writegate prepare "$CARDS" "$st" "$h" "$h.body" "$h.body.meta" \
+        3< <([ $# -eq 0 ] || printf '%s\0' "$@"); then
+      rm -f "$h".body.*; return 3
+    fi
+  else
+    [ $# -le 1 ] || { rm -f "$h"; echo "usage: tracker_write <op> [<json-args> | -]" >&2; return 2; }
+    if [ $# -eq 1 ]; then
+      if [ "$1" = - ]; then payload=$(cat) || { rm -f "$h"; echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+      else payload=$1; fi
+    fi
+    mode=$(_tracker_vis)
+    if [[ $op == forge.* && $mode == private ]]; then
+      mode=$(_forge_vis)
+    fi
+    if ! PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker.writegate prepare-op "$op" "$CARDS" "$st" "$h" "$h.body" "$h.body.meta" \
+        3< <(printf '%s' "$payload"); then
+      rm -f "$h".body.*; return 3
+    fi
+  fi
+  mapfile -d '' -t meta < "$h.body.meta" || { rm -f "$h".body.*; echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
+  cmd=${meta[0]:-}; repo=${meta[1]:--}; body=${meta[2]:-}; args=("${meta[@]:3}")
+  # ISSUEFROZEN (heldissues(), a plan's filing that goes on): the body is frozen, so issueform() makes no Data check.
+  local fa=("${MAIN:-}" "${ISSUEPART:-0}" "${ISSUEPARTS:-0}"); [ -z "${ISSUEFROZEN:-}" ] || fa=()
+  if [[ $cmd == "issue create" || $cmd == "issue new" || $cmd == "create_issue" ]] \
+      && { ! issueform "$body" "${fa[@]}" >&2 || ! pluginissue "$repo" "$h"; }; then
+    rm -f "$h" "$h".body.*; return 1
+  fi
+  # Providers decode escapes in posted text (JSON, GraphQL): check each decoding until none is left.
+  jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \
+    || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; rm -f "$h".body.*; return 3; }
+  terms=''
+  if [ "$op" = gh ]; then
+    terms=$(termsfile); privhere "$repo" "$cmd" "$@" || mode=public # writes to another repository are checked as public
+  elif declare -F termsfile >/dev/null 2>&1; then
+    terms=$(termsfile)
+  fi
+  if [ "$mode" != public ]; then hits='' # private tracker/repository text is posted with no check and no warning
+  elif [ -z "$terms" ] && declare -F termsnamed >/dev/null 2>&1 && termsnamed; then hits="the host file's terms file cannot be read"
+  else hits=$("$root/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
+  hits=${hits//$'\n'/; }
+  if [ -n "$hits" ]; then
+    rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
+  fi
+  [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
+  if [ "$op" = gh ]; then
+    if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi
+  else
+    if [ -n "$GHGATEFD" ]; then tracker_call "$op" - < "${args[0]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else tracker_call "$op" - < "${args[0]}"; rc=$?; fi
+  fi
+  rm -f "$h" "$h".body.*; return $rc
+}
+
+# List normalized open issues for the active tracker as JSON.
+# Optional arguments: `[--fields <csv>] [--label <name>]...` (a bare first non-flag argument is accepted as fields).
+tracker_openissues() { # [<fields>] [--label <name>]...
+  local args=()
+  if [ $# -gt 0 ] && [[ $1 != -* ]]; then
+    args+=(--fields "$1")
+    shift
+  fi
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --label)
+        [ $# -ge 2 ] || { echo "usage: tracker_openissues [<fields>] [--label <name>]..." >&2; return 2; }
+        args+=(--label "$2"); shift 2 ;;
+      --fields)
+        [ $# -ge 2 ] || { echo "usage: tracker_openissues [<fields>] [--label <name>]..." >&2; return 2; }
+        args+=(--fields "$2"); shift 2 ;;
+      -l)
+        [ $# -ge 2 ] || { echo "usage: tracker_openissues [<fields>] [--label <name>]..." >&2; return 2; }
+        args+=(--label "$2"); shift 2 ;;
+      *)
+        echo "conveyor: tracker_openissues: unknown option $1" >&2; return 2 ;;
+    esac
+  done
+  _tracker_py openissues "${args[@]}"
+}

@@ -1884,3 +1884,234 @@ test('Plan narrow and coarse CSS clamps GitHub inputs, stacks tradeoffs, wraps c
     .find((r) => r.selectorText?.split(',').some((s) => s.trim() === '.saved-card .btn-xs'));
   assert.ok(coarseBtn && parseFloat(coarseBtn.style.minHeight) >= 44, 'ct-base.css enlarges .saved-card .btn-xs under pointer: coarse');
 });
+
+// Bug it catches (#3891): the open plan header omitted the project name before the plan id, so a plan made in another
+// project's record looked identical to one in the intended project across Decisions, Draft & Review and Preflight & File.
+test('plan header shows the plan project chip before the plan id on every stage', async () => {
+  const d = full();
+  const rules = d.panels.rules.data;
+  rules.repo = 'Workshop';
+  rules.repos = ['Workshop', 'Studio'];
+  rules.others = { Studio: { repo: 'Studio' } };
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, batch, batchFresh: true };
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = reply([plan]);
+  deliver(w, d);
+  await settle(); await settle();
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
+    $(w, sel).click();
+    await settle();
+    const head = $(w, '.plan-head');
+    const proj = head.querySelector('.plan-project-chip');
+    const idChip = head.querySelector('.plan-id-chip');
+    assert.ok(proj, `${stage}: project chip renders`);
+    assert.ok(idChip, `${stage}: plan id chip renders`);
+    assert.equal(proj.textContent, 'Workshop', `${stage}: shows project name`);
+    assert.ok(proj.classList.contains('chip-quiet') && !proj.classList.contains('chip-warn') && !proj.classList.contains('chip-info'), `${stage}: uses quiet chip tone`);
+    assert.equal(proj.querySelector('svg'), null, `${stage}: no leading icon`);
+    assert.equal(proj.nextElementSibling, idChip, `${stage}: project chip sits directly before plan id chip`);
+  }
+});
+
+// Bug it catches (#3891 E1): when Studio was selected on Plan, a plan was opened, and a later real server snapshot
+// dropped Studio from repos (keeping Workshop in both repo and repos), Plan silently switched to Workshop's list
+// instead of keeping the open plan read-only with "Studio (not on this Board)".
+test('plan header marks a plan whose project is no longer in the host file as not on this Board', async () => {
+  const d = full();
+  d.panels.machine.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.repo = 'Workshop';
+  d.panels.rules.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.others = { Studio: { ...d.panels.rules.data, repo: 'Studio' } };
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, batch, batchFresh: true };
+  const w = v2({ query: '?tab=plan&project=Workshop' });
+  w.plansReply = reply([plan]);
+  deliver(w, d);
+  await settle(); await settle();
+  const scope = $(w, '#plan-scope');
+  scope.value = 'Studio';
+  scope.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(); await settle();
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+
+  assert.equal($(w, '.plan-head .plan-project-chip')?.textContent, 'Studio');
+
+  const studioCallsBefore = (w.plansAsks || []).filter((u) => u.includes('repo=Studio')).length;
+  const stale = full();
+  stale.panels.machine.data.repos = ['Workshop'];
+  stale.panels.rules.data.repo = 'Workshop';
+  stale.panels.rules.data.repos = ['Workshop'];
+  stale.panels.rules.data.others = {};
+  next(w, stale);
+  await settle(); await settle();
+
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
+    $(w, sel).click();
+    await settle();
+    const proj = $(w, '.plan-head .plan-project-chip');
+    const idChip = $(w, '.plan-head .plan-id-chip');
+    assert.ok(proj, `${stage}: stale project chip renders`);
+    assert.equal(proj.textContent, 'Studio (not on this Board)', `${stage}: names removed project`);
+    assert.ok(proj.classList.contains('chip-warn'), `${stage}: stale project chip uses warn tone`);
+    assert.equal(proj.nextElementSibling, idChip, `${stage}: stale project chip stays before plan id chip`);
+  }
+  for (const act of ['rename', 'move', 'copy', 'archive', 'delete']) {
+    assert.equal($(w, `#plan-${act}-${plan.id}`).disabled, true, `${act} is disabled when project left the host file`);
+  }
+  assert.equal((w.plansAsks || []).filter((u) => u.includes('repo=Studio')).length, studioCallsBefore, 'no further Studio plan fetches after removal');
+
+  // Leaving via 1. Brief returns to the live host project list.
+  $(w, '#plan-back').click();
+  await settle(); await settle();
+  assert.equal(w.document.querySelector('.plan-studio')?.dataset.repo, 'Workshop');
+});
+
+// Bug it catches (#3891): Move to… was missing beside Rename, listed the current project, failed to POST {repo, to, rev},
+// or stayed enabled when the plan had a filed issue or a run in progress.
+test('plan header shows Move to… beside Rename and gates filed, running, and missing-host plans', async () => {
+  const posts = [];
+  const openWith = async (plan, repos = ['Workshop', 'Studio', 'Lab']) => {
+    const d = full();
+    d.panels.rules.data.repo = 'Workshop';
+    d.panels.rules.data.repos = repos;
+    d.panels.rules.data.others = Object.fromEntries(repos.filter((r) => r !== 'Workshop').map((r) => [r, { repo: r }]));
+    const w = v2({ query: '?tab=plan' });
+    const origFetch = w.fetch;
+    w.fetch = async (url, init) => {
+      if (init?.method === 'POST' && String(url).includes('/move')) {
+        posts.push({ url: String(url), body: JSON.parse(init.body) });
+        return { ok: true, status: 200, text: async () => `conveyor: plan ${plan.id} moved` };
+      }
+      return origFetch(url, init);
+    };
+    w.plansReply = reply([plan]);
+    deliver(w, d);
+    await settle(); await settle();
+    $(w, `#plan-resume-${plan.id}`).click();
+    await settle(); await settle();
+    return w;
+  };
+
+  const w = await openWith({ ...PLAN });
+  const renameBtn = $(w, `#plan-rename-${PLAN.id}`);
+  const moveBtn = $(w, `#plan-move-${PLAN.id}`);
+  assert.ok(moveBtn, 'Move to… button renders');
+  assert.equal(moveBtn.textContent, 'Move to…');
+  assert.equal(renameBtn.nextElementSibling, moveBtn, 'Move to… sits beside Rename');
+  assert.equal(moveBtn.disabled, false);
+
+  moveBtn.click();
+  await settle();
+  const sel = $(w, '#plan-move-to');
+  assert.ok(sel, 'target project select renders');
+  assert.deepEqual(Array.from(sel.options, (o) => o.value), ['Studio', 'Lab'], 'lists only the other projects');
+  sel.value = 'Lab';
+  $(w, '#plan-confirm-move').click();
+  await settle(); await settle();
+  assert.deepEqual(posts, [{ url: `api/plans/${PLAN.id}/move`, body: { repo: 'Workshop', to: 'Lab', rev: PLAN.planRev } }]);
+
+  const wFiled = await openWith({ ...PLAN, filing: { state: 'done', running: false, issues: [{ at: 1, title: 'T', state: 'filed', number: 5 }] } });
+  assert.equal($(wFiled, `#plan-move-${PLAN.id}`).disabled, true, 'filed plan disables Move to…');
+
+  const wRunning = await openWith({ ...PLAN, state: 'running', live: { run: 1, kind: 'chat' } });
+  assert.equal($(wRunning, `#plan-move-${PLAN.id}`).disabled, true, 'running plan disables Move to…');
+});
+
+function hostSnap(repos) {
+  const d = full();
+  d.panels.machine.data.repos = repos;
+  d.panels.rules.data.repo = 'Workshop';
+  d.panels.rules.data.repos = repos;
+  d.panels.rules.data.others = Object.fromEntries(repos.filter((r) => r !== 'Workshop').map((r) => [r, { ...d.panels.rules.data, repo: r }]));
+  return d;
+}
+
+async function openStudioRunning(plan) {
+  const w = v2({ query: '?tab=plan&project=Workshop' });
+  w.listNow = [plan];
+  w.plansReply = () => reply(w.listNow)();
+  w.logReply = { events: [], cursor: 1, more: false };
+  deliver(w, hostSnap(['Workshop', 'Studio']));
+  await settle(); await settle();
+  const scope = $(w, '#plan-scope');
+  scope.value = 'Studio';
+  scope.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(); await settle();
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+  return w;
+}
+
+// Bug it catches (follow-up of #3891): when view.missingHost made reading() false in readLog, readLog returned without
+// clearing dr.live, so after the project returned and the run ended, followLive skipped that run and turnCannot kept
+// refusing questions with "The planner is still writing its answer" until reload.
+test('a running plan cleared by missingHost allows planner turns after the project returns and the run ends', async () => {
+  const running = { ...RUNNING, live: { kind: 'chat', run: 2, alive: true, startedAt: new Date(Date.now() - 5000).toISOString() } };
+  const w = await openStudioRunning(running);
+  assert.deepEqual(w.logAsks, [`api/plans/${running.id}/log?repo=Studio&cursor=0`]);
+
+  // Remove Studio from the host file and let readLog's timer fire while missingHost is true.
+  next(w, hostSnap(['Workshop']));
+  await settle(); await settle();
+  assert.equal($(w, '.plan-head .plan-project-chip')?.textContent, 'Studio (not on this Board)');
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(w.logAsks.length, 1, 'no log fetch runs while the project is missing from the host file');
+
+  // Add Studio back and let the run finish.
+  w.listNow = [{ ...running, state: 'done', planRev: 2, live: null }];
+  next(w, hostSnap(['Workshop', 'Studio']));
+  await settle(); await settle();
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-head .plan-project-chip')?.textContent, 'Studio');
+
+  const custom = $(w, '#plan-dec-custom');
+  custom.value = 'Keep the compact layout';
+  custom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-apply').click();
+  await settle();
+  assert.doesNotMatch($(w, '#plan-bar')?.textContent || '', /still writing/i, 'turnCannot no longer blocks after missingHost clears dr.live');
+  assert.ok($(w, '#plan-confirm'), 'Apply arms the planner turn confirmation once the run has ended');
+});
+
+// Bug it catches (follow-up of #3891): dropping dr.live on missingHost must preserve the saved log cursor and must not
+// mark dr.ran, so if the project returns while the run is still active, followLive resumes reading /log from the saved
+// cursor and clears dr.live when the end event arrives.
+test('a running plan resumes log polling from its saved cursor when its project returns mid-run', async () => {
+  const running = { ...RUNNING, live: { kind: 'chat', run: 2, alive: true, startedAt: new Date(Date.now() - 5000).toISOString() } };
+  const w = await openStudioRunning(running);
+  assert.deepEqual(w.logAsks, [`api/plans/${running.id}/log?repo=Studio&cursor=0`]);
+
+  next(w, hostSnap(['Workshop']));
+  await settle(); await settle();
+  advance(w, 2000);
+  await settle(); await settle();
+
+  // Studio returns while run 2 is still active; the next log read should resume from cursor=1 and deliver end.
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  next(w, hostSnap(['Workshop', 'Studio']));
+  await settle(); await settle();
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.deepEqual(w.logAsks, [
+    `api/plans/${running.id}/log?repo=Studio&cursor=0`,
+    `api/plans/${running.id}/log?repo=Studio&cursor=1`,
+  ], 'followLive resumes /log from the saved cursor after missingHost clears dr.live');
+
+  w.listNow = [{ ...running, state: 'done', planRev: 2, live: null }];
+  advance(w, 2000);
+  await settle(); await settle();
+  const custom = $(w, '#plan-dec-custom');
+  custom.value = 'Keep the compact layout';
+  custom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-apply').click();
+  await settle();
+  assert.doesNotMatch($(w, '#plan-bar')?.textContent || '', /still writing/i);
+  assert.ok($(w, '#plan-confirm'));
+});

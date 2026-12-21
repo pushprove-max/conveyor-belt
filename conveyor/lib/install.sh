@@ -248,6 +248,20 @@ mainof() { # <branch>
   h=$(timeout 60 git ls-remote "$src" "refs/heads/$1" 2>/dev/null) && h=${h%%[[:space:]]*} && [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s\t%s\n' "$src" "$h"
 }
+# The plugin's repository URL: the origin of this engine's clone, or what its manifest names (manifestrepo).
+releaserepo() {
+  local src
+  { ownclone && src=$(git -C "$HERE" remote get-url origin 2>/dev/null); } || src=$(manifestrepo) || return 1
+  printf '%s\n' "$src"
+}
+# The commit that tag <tag> names on repository <src>; an annotated tag names it on the peeled line (^{}).
+tagcommit() { # <src> <tag>
+  local h
+  h=$(timeout 60 git ls-remote -- "$1" "refs/tags/$2" "refs/tags/$2^{}" 2>/dev/null \
+    | awk -v t="refs/tags/$2" '$2 == t && !h {h = $1} $2 == t "^{}" {p = $1} END {print (p != "" ? p : h)}') \
+    && [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s\n' "$h"
+}
 # The plugin's newest release: "<repository> TAB <commit> TAB <tag>". The repository is the origin of the plugin
 # checkout this engine was installed from (an install's origin; run from a checkout, that checkout's origin), or, for
 # a plugin folder that is no clone or has no origin, the one its manifest names (manifestrepo); the
@@ -255,13 +269,11 @@ mainof() { # <branch>
 # the commit is the one that tag names on the repository.
 releaseof() {
   local src t h
-  { ownclone && src=$(git -C "$HERE" remote get-url origin 2>/dev/null); } || src=$(manifestrepo) || return 1
+  src=$(releaserepo) || return 1
   t=$(timeout 60 gh release list -R "$src" --limit 100 --json tagName,isDraft,isPrerelease 2>/dev/null \
     | jq -r '[.[] | select((.isDraft or .isPrerelease) | not) | .tagName | strings | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
         | max_by(ltrimstr("v") | split(".") | map(tonumber)) // empty' 2>/dev/null) && [ -n "$t" ] || return 1
-  # An annotated tag names its commit on the peeled line (^{}).
-  h=$(timeout 60 git ls-remote "$src" "refs/tags/$t" "refs/tags/$t^{}" 2>/dev/null | awk -v t="refs/tags/$t" '$2 == t && !h {h = $1} $2 == t "^{}" {p = $1} END {print (p != "" ? p : h)}') \
-    && [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
+  h=$(tagcommit "$src" "$t") || return 1
   printf '%s\t%s\t%s\n' "$src" "$h" "$t"
 }
 # What a pack following <follow> (main or releases) would take now: "<repository> TAB <commit> TAB <name>", the name
@@ -347,17 +359,11 @@ taken() { # [force: 1] [wait: 1]
     # An install that worked writes stderr only for the lean settings (leansettings(), lib/lean.sh) and auto-update
     # for Conveyor's marketplace (autoupdate(), lib/lean.sh): shown.
     [ -z "$why" ] || printf '%s\n' "$why"
-    if ! why=$("$VERSIONS/$tc/conveyor/lib/pack.sh" check "$PACK" 2>&1); then why="its check of the pack failed: ${why//$'\n'/; }"
-    elif why=$(hooksmissing "$VERSIONS/$tc") && [ -n "$why" ]; then why="it lacks hooks .claude/settings.json runs through shim.sh: ${why//$'\n'/, }"
-    else why=''; fi
+    why=$(targetcheck "$tc" "$MAIN" "$PACK") || :
     [ -n "$why" ] || [ -n "$pin_c" ] || default_version_set "$tc" || return 1
-    t=$(mktemp "$ENGINE.XXXXXX") || return 1
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
-    { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$tc" --arg r "$why" --arg v "$rel" '(input? | objects) // {}
-      | if $r == "" then {commit: $c, taken: ((.taken // []) - [$c] + [$c]), head} + (if $v != "" then {release: $v} else {} end)
-      else . + {refused: ({commit: $c, reason: $r[0:1500], since: (now | todate)} + (if $v != "" then {release: $v} else {} end))} end' > "$t" \
-      && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
+    enginerecord "$ENGINE" "$tc" "$why" "$rel" || return 1
     if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop restarts on it at its next pick unless it changes no engine code"
       # The Board does not restart on it by itself: one on the commit before is started again on this one.
       [ -n "$held" ] || boardrenew

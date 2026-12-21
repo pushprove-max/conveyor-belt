@@ -301,7 +301,9 @@
 - `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
   `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
   Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
-- `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
+- `conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` pauses new picks until you resume or until the
+  set time passes (`conveyor/README.md`, Control). `conveyor.sh control` with no action prints the control record. Its
+  other actions (cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
   succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
   `conveyor.sh control hold 12` prints `conveyor: control hold 12: saved`. A hold or release of card IDs alone prints a
@@ -341,6 +343,10 @@
   reviewing**, shows why the reviews ended for each of this project's last 50 cards that ended them, one count for
   each reason: a clean review (`go`), minor findings (`new-p2`), the `reviewsmax` limit (`max-reviews`), a repeat
   finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
+  `control rules quiet=<HH:MM-HH:MM|off>` sets or clears recurring UTC quiet hours (`rules.quiet`). Start and end must
+  differ, and overnight wrap windows such as `22:00-06:00` are supported. During the window, new picks wait and the
+  loop reports `paused by quiet hours (until <HH:MM> UTC)`, while running cards finish. Picks resume when UTC time
+  leaves the window.
 
   With the three defaults, a card gets 3 reviews at most. Extra reviews can still follow a fix of a privacy hit, of a
   P0 or P1 on a last review, or of lint findings at the landing gate. The first review whose findings are all new and
@@ -352,13 +358,14 @@
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
 the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
-it cannot find the project's main checkout. `version` runs before checkout lookup, handoff checks, and state folder
-creation, so it works outside any git checkout and prints this copy's version and commit.
-`login <claude|codex|opencode|agy|gh> [--account <name>]` uses the same early dispatch so it runs outside any git
-checkout. It starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`,
-`opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's
-`configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets
-`CLAUDE_CONFIG_DIR`.
+it cannot find the project's main checkout. `version`, `login`, `help`, and `completion` run before checkout lookup, handoff checks,
+and state folder creation, so they work outside any git checkout and create no state files.
+
+- `help` (also `-h`, `--help`, or no arguments) prints a grouped summary of commands from `conveyor.sh`'s command table and exits 0.
+- `help <command>` (also `<command> --help`) prints the exact usage lines for that command, a short description, and a pointer to `docs/commands.md`. It exits 2 for an unknown command. `release`, `gh-write`, and `foreman` keep their own `--help` handling, so use `help <command>` for them.
+- `completion <bash|zsh>` prints a bash or zsh completion script to standard output and exits 0. Run `eval "$(conveyor completion bash)"` or `eval "$(conveyor completion zsh)"` to enable it in your shell, or save the zsh output as `_conveyor` in a directory on `$fpath`. The script completes public top-level commands, `control` actions, `preset` subcommands, `lane` subcommands, and `login` CLIs. Inside a Conveyor checkout, it also completes active and blocked issue numbers and card IDs for `retry`, `shut`, `unblock`, `decide`, `control hold`, `control release`, and `control now` using `conveyor status --json` with a short timeout. It exits 2 for any other shell name.
+- `version` prints this copy's version and commit.
+- `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
@@ -368,7 +375,7 @@ with no commit of its own names only the project's commit and tells you to run `
 no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
 command runs on the copy it was started from. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
 `machine-restart` and `state-dir` choose or start their engine themselves, so they always run on the copy they were
-started from. `self-update` only reads and writes the host file, so it also runs on the copy it was started from. An older copy without this check runs its own code on the project's state, so start each command from
+started from. `self-update` manages machine-wide update policy, cached upstream checks, local status and the version catalog, so it also runs on the copy it was started from. An older copy without this check runs its own code on the project's state, so start each command from
 the copy the project runs.
 
 The loop:
@@ -383,8 +390,13 @@ The loop:
   chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
   issue that the turn did not read, the turn stops at the wake. The next turn then starts at once, and reads that issue.
   With no wake, a turn fills every free slot.
-- `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
-  `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
+- `machine` runs the machine's one Conveyor, a loop for every record of the host file.
+  `machine pause [--for <duration> | --until <UTC|HH:MM>]` and `machine resume` pause and resume every project.
+  With `--for`, give `<N>m` (1 to 1440) or `<N>h` (1 to 168). With `--until`, give a UTC time `YYYY-MM-DDTHH:MM:SSZ`
+  within 7 days, or `HH:MM` for the next UTC time of that clock hour. A timed pause writes `pauseUntil` in the host
+  file. Plain `machine pause` and `machine resume` clear `pauseUntil`. Once that time passes, the machine's Conveyor
+  clears `mode` and `pauseUntil`, resumes, and logs `conveyor: timed pause ended at <time>; resuming`.
+  `machine daylimit <1-100000 | off>` sets the all-projects daily
   dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
   has a card or release run in progress ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
@@ -1125,6 +1137,12 @@ Plans:
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
   decisions, mockups, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
+- `plan move <id> --to <project> --rev <planRev>` moves an idle, unfiled plan to another local project in
+  `conveyor/host.json`. It keeps the plan id, revision, messages, artifacts and spend lines, checks the copy,
+  and removes the plan and its spend lines from the source record. It changes nothing and exits 2 if the
+  target is unknown, invalid or the same project, if the revision changed, if the plan is in Trash, if a run,
+  review or filing is active, if the plan has a filed issue, if a path uses a link, or if the target already
+  has that plan id.
 - `plan archive <id> --rev <planRev>` sets `archivedAt` to the UTC time. Archived plans stay in the list.
   Use `plan unarchive <id> --rev <planRev>` to clear the date.
 - `plan delete <id> --rev <planRev>` moves a plan to Trash. Use `plan restore <id> --rev <planRev>` to
@@ -1278,11 +1296,24 @@ Plans:
 Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
-  ([Lanes](lanes.md)). For research, set `cli`, `model` and `effort` under `lanes.research` in
+  ([Lanes](lanes.md)). In a fast lane, `gh issue edit <n>` edits an issue in the project repository and refuses another
+  repository's issue. The fast lane also allows these plain `gh` subcommands with no environment prefix or wrapper:
+  `issue create`, `issue comment`, `issue view`, `issue list`, `issue status`, `pr create`, `pr comment`, `pr edit`,
+  `pr view`, `pr list`, `pr status`, `pr diff`, `pr checks`, and `repo view`. It refuses any other `gh` command (for
+  example `gh issue close`, `gh run view`, or `gh api`), `gh-write` (including `conveyor.sh gh-write`), a `gh` call with
+  an environment prefix (such as `GH_PAGER=cat`), and any other non-data command that names `gh`. Plain read,
+  metadata, check, and syntax-check commands (`cat`, `head`, `tail`, `nl`, `wc`, `ls`, `stat`, `file`, `cmp`, `diff`,
+  `chmod`, `shellcheck`, `sed -n <range>p`, and `sh`, `bash`, or `dash` with `-n` and no environment prefix) may name
+  files whose paths include `gh`. In a fast lane,
+  `conveyor.sh control release <n>...` releases held issues in the project record and refuses another project's record.
+  For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
   that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
-  branch.
+  branch. In a research lane, `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
+  repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
+  `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or
+  foreign issues.
 - `foreman [--new] [<claude argument>...]` starts Claude Code by default. Run it at the root of the main checkout,
   outside a card or lane. The project must have a pack and a record in the host file.
   Use `foreman --cli <name> [--model <name>] [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)
@@ -1338,7 +1369,11 @@ Setup and the engine:
   If the push fails, the commit stays, and main's next push takes it.
 - `install <commit>` installs that commit read-only.
 - `take [wait] [--force] | stale`: a project that follows `main` or releases takes the newest commit when it passes its check. When `updates.pin` is set or `updates.mode` is `notify` or `off` in the host file, `take` only records `.head` and does not switch commits or restart services unless you pass `--force`; `take wait` still installs a project's first commit (the pinned commit when `updates.pin` is set) and repairs a missing install without switching an existing commit.
-- `self-update policy [<key>=<value>...] | pin <commit> [--version <v>] [--by <actor>] [--reason <text>] | unpin`: reads or writes the machine-wide `updates` policy and version pin in the host file (`$XDG_CONFIG_HOME/conveyor/host.json`). Policy keys are `mode` (`auto`, `notify`, or `off`), `channel` (`releases` or `main`), `when` (`idle` or `window`), `window` (`HH:MM-HH:MM` UTC), `every` (15 to 1440 minutes), and `keep` (2 to 10 installs). `pin` writes `updates.pin` immediately when `<commit>` is the running commit or is already installed read-only, without restarting services. `unpin` clears `updates.pin` to `null`.
+- `self-update policy [<key>=<value>...] | pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now] | unpin | check [--channel releases|main] [--force] [--json] | status [--json] | versions [--limit 20] [--json] | apply [--target <sha|tag>] [--now] [--auto] | rollback [<tag|sha>] [--now] [--reason <text>] | cancel`: manages machine-wide Conveyor updates in the host file (`$XDG_CONFIG_HOME/conveyor/host.json`), update cache (`$XDG_CACHE_HOME/conveyor/update-check.json`, or under `$HOME/.cache`), and detached switch state (`$XDG_CONFIG_HOME/conveyor/machine/self-update.json` and `self-update-history.jsonl`). `policy` reads or sets `mode` (`auto`, `notify`, or `off`), `channel` (`releases` or `main`), `when` (`idle` or `window`), `window` (`HH:MM-HH:MM` UTC), `every` (15 to 1440 minutes), and `keep` (2 to 10 installs). `pin` writes `updates.pin` immediately when `<tag|sha>` resolves to the running commit; otherwise it runs the detached switch and writes `updates.pin`. `unpin` clears `updates.pin` to `null`. `check` looks up the latest release (falling back to `git ls-remote --tags` when `gh` is unavailable or unauthenticated) or `main` commit once per `every` interval, enforces a 60-second cooldown with `--force` (refusing the other channel while the cooldown is active), and caches release notes capped at 16384 bytes. `status` makes no network calls and reports the running version, machine loop commit, default version, policy, pin, launcher state (`user-managed`, `homebrew`, `absent`, or `other`), local installs, active cards, release runs, and each project's pin or refused state. `versions` makes no network calls and merges local installs (`local: true`, `running`, `previous`) with cached published releases, up to `--limit` (1 to 50, default 20). `apply` runs a detached five-phase switch (stage, pre-check, drain, apply and restart, verify) locked by `self-update.lock`; `--auto` skips when policy or `updates.pin` holds updates, and `--now` drains immediately unless a release run is active. An installed Board runs `self-update check --json` on each update cycle and writes `conveyor-update.json` in its output folder. It starts `self-update apply --auto` when all of these hold: `updates.mode` is `auto` (the default), `updates.pin` is `null`, no update worker holds `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, and `updates.when` allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`, `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks again. Every switch refreshes `default-version` and a regular-file `$HOME/.local/bin/conveyor`, leaving symlinked launchers untouched. `rollback` switches to the previous local version (or the given `<tag|sha>`) and writes `updates.pin` so auto-update stays paused. `cancel` delegates to `machine-restart --cancel` to stop a waiting drain and exits `1` once the restart has begun.
+- `tracker detect [--json] [--remote <name>]`: parses the configured Git remote (or `--remote <name>`, defaulting to `origin`) into suggested `tracker` and `forge` coordinates for GitHub, GHES, GitLab (including nested subgroups), Azure Repos, and bare SSH remotes. Strips userinfo from `http` and `https` URLs before printing `remoteUrl`.
+- `tracker capabilities [--type <github|gitlab|azure-devops|linear|local>] [--json]`: prints the default capability flags for `--type`, or for the project pack's `tracker.type` (default `github`). For a `github` tracker without `--type`, it refuses an invalid `tracker.host` or `tracker.repo`.
+- `tracker test [--json]`: checks the project pack's `tracker` configuration and its `authRef` entry (or default CLI on `PATH`) without printing raw tokens or environment variable values. For a `github` tracker with no `authRef`, it runs `gh auth token`, `gh repo view`, and `gh label list` on the configured host (using the pack's `remote` when `tracker.repo` is unset), checks `auth`, `repo`, `labels`, and `visibility`, and reports `visibility` (`public` or `private`). With a `cli` `authRef`, it checks that `gh` is on `PATH` and then runs `gh repo view` and `gh label list`.
+- `tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local> --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin] | list [--json] | remove <ref>`: manages machine-local tracker credentials in `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`) at mode `0600`. Refuses symlinked or wrong-owner files and directories. Pass tokens on stdin with `--token-stdin`, not as a command-line flag. `auth list` shows only masked last-4 tokens (`****` for 4 characters or fewer) and never prints raw tokens.
 - `wording adversarial|review` prints the review wording.
 - `clis` reads each CLI's models again and prints them. The CLIs are claude, codex, opencode and antigravity (the
   `agy` command), each one that is installed.
@@ -1377,6 +1412,7 @@ Reading the belt:
   used more than 5 minutes of processor time: `pid`, `ageSec` (the seconds since it started) and `cpuSec` (its
   processor time in seconds). Such a fork spun on a core, and may spin still. `conveyor.sh doctor` shows a `warning:` line for each one,
   with its pid, its age, its processor time and the `kill` command that stops it.
+- `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
   When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
   as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The

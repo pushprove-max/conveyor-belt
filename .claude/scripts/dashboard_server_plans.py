@@ -14,6 +14,7 @@
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
 #   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
 #   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -` (rename also takes description)
+#   POST /api/plans/<id>/move {repo, to, rev}                    `plan move <id> --to <to> --rev <rev>`
 #   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
 #                                                        a run number or a review round (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo, rev}           `plan preflight --rev <rev>`: each check of a filing, nothing filed
@@ -56,7 +57,7 @@ PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, 
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick)')
 PLAN_SHOT = re.compile(r'/api/plans/([^/]*)/shots/([^/]*)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -90,15 +91,16 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'rename': ({'repo', 'rev', 'name'}, {'description'}),
              'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
              'copy': ({'repo', 'rev', 'name'}, set()),
+             'move': ({'repo', 'to', 'rev'}, set()),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()),
              **{act: ({'repo', 'rev'}, set()) for act in PLAN_CHANGES},
              'shots': ({'repo', 'name', 'data'}, set()), 'remove': ({'repo'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan <act> --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
-               'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
+               'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'move': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
                'pick': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
-PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
+PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'move', 'delete', 'restore', 'pick', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, rev, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -197,6 +199,8 @@ def plan_body_ok(act, body):
         return (isinstance(desc, str) and not re.search(r'[\x00\ud800-\udfff]', desc)
                 and isinstance(name, str) and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]', name)
                 and 1 <= len(name.strip()) <= 80)
+    if act == 'move':
+        return isinstance(body['to'], str) and _base.REPO.fullmatch(body['to']) is not None and body['to'] != body['repo']
     if act == 'stop':
         return plan_stop_ok(body)
     if act in ('step', 'draft'):
@@ -267,6 +271,8 @@ def plan_script(act, conv, plan, body, main):
     if act == 'stop':
         return (f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
                 + (f' --round {int(body["round"])}' if 'round' in body else ''))
+    if act == 'move':
+        return f'{conv} plan move {q(plan)} --to {q(body["to"])} --rev {int(body["rev"])}'
     if act in ('preflight', 'file', 'edit', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):  # on the planRev the owner confirmed
         desc = f' --description {q(body["description"])}' if 'description' in body else ''
         return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}{desc}'
@@ -871,7 +877,7 @@ class Plans:
         if (delete and not PLAN_ID.fullmatch(m.group(2))) or (plan is not None and not PLAN_ID.fullmatch(plan)):
             return self.reply(400, 'check the plan and screenshot ids')
         limits = {'edit': 16 << 20, 'start': PLAN_BODY + PLAN_SHOT_COUNT * PLAN_SHOT_BODY, 'shots': PLAN_SHOT_BODY,
-                  'rename': 4096, 'copy': 4096, 'delete': 4096, 'restore': 4096}
+                  'rename': 4096, 'copy': 4096, 'move': 4096, 'delete': 4096, 'restore': 4096}
         body = self.json_body(limits.get(act, PLAN_BODY))
         if body is None:
             return None

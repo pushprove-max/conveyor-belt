@@ -36,6 +36,10 @@ PSSTOREOK="$PSSTOREONE"' | select(.patterns | all(.[]; type == "object" and (.id
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
 PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, match: ((.match | strings) // null), matchGlob: ((.matchGlob | strings) // null), area: $area, baselinePerWeek, status: "proposed", dismissReason: null, closedReason: null, closedAt: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: (if (.match | type) == "string" then true else null end),
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
+# Shared jq helpers for psmark() and ssotmark(): parse a #<n> ref as a number (else keep the card id), and append a
+# ref to .filedIssues (also folding a legacy .filedIssue) without duplicates.
+PSMARK='def psref: if test("^#[0-9]+$") then .[1:] | tonumber else . end;
+  def psaddissue($r): reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
 PSASK="You find the classes of bugs that come back in this project, and propose how to stop each one. Below is the dossier of the commits you scan, read from the git history (no test was run): the review findings and their severity, the files where findings come in bursts (cascades), the diff signatures that bug commits share, the hotspot files and the rules and lint commands the project has now (defenses). Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Give a pattern only when you can propose a card that prevents it, and give one card or more for each pattern. A file that only has many findings, with no prevention to propose, is not a pattern. Give your answer in two parts. First, each pattern on a line of its own:
@@ -704,6 +708,22 @@ psstopok() { # <id>
     || { echo "conveyor: there is no pattern scan $1; nothing stopped" >&2; return 2; }
 }
 
+# Locked store update frame shared by psmark() and ssotmark(): skips taking the lock when spfile() (lib/suiteplan.sh)
+# already holds it on pslockfd (a second open of the lock file would wait for that one for good), reads <store> or
+# falls back to <empty>, validates with <storeok>, runs jq -ce with any extra jq args before <jq program>, writes the
+# result with taput, and closes any lock descriptor it opened. An unreadable store is left untouched (return 1).
+psstoreupdate() { # <store> <lock> <empty> <storeok> <jq program> [jq args...]
+  local f=$TESTACTS/$1 lockf=$TESTACTS/$2 empty=$3 ok=$4 prog=$5 lock='' cur new rc=1
+  shift 5
+  [ -n "${pslockfd:-}" ] || { { exec {lock}>>"$lockf"; } 2>/dev/null && flock "$lock"; } || { [ -z "$lock" ] || exec {lock}>&-; return 1; }
+  if [ ! -e "$f" ]; then cur=$empty; else cur=$(jq -cse "$ok" "$f" 2>/dev/null) || cur=''; fi
+  if [ -n "$cur" ] && new=$(jq -ce "$@" "$prog" <<<"$cur"); then
+    taput "$f" "$new" && rc=0
+  fi
+  [ -z "$lock" ] || exec {lock}>&-
+  return "$rc"
+}
+
 # One pattern's status set in the store, under its lock, as psstore() writes it: filed, with filedIssue the issue's
 # number of a ref #<n>, else the card id of a card with no GitHub issue, added to filedIssues, which keeps each card
 # filed for the pattern so that psland() finds the landing of any of them, and to filedEvidence, which keeps the
@@ -712,29 +732,22 @@ psstopok() { # <id>
 # dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>, and a proposed
 # one set filed takes that record's entry (a later scan's proposal held there would drop this card's evidence). A
 # store that does not read is left as it is, and so is one that lacks the pattern when the scan has none (return 1).
-# Under spfile() (lib/suiteplan.sh), which holds the store's lock on its pslockfd while it files a card, it takes the
-# lock no second time: a second open of the lock file would wait for that one for good.
 psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
-  local f=$TESTACTS/$PSSTORE lock='' cur p new rc=1
+  local p
   p=$(jq -c --arg p "$2" '(.area | if type == "string" then . else null end) as $a | first(.patterns | arrays | .[] | objects | select(.id == $p) | {p: ., a: $a}) // null' "$TESTACTS/$1.json" 2>/dev/null) && [ -n "$p" ] || p=null
-  [ -n "${pslockfd:-}" ] || { { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock"; } || return 1
-  if [ ! -e "$f" ]; then cur=$PSEMPTY; else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
-  if [ -n "$cur" ] && new=$(jq -ce --arg id "$2" --arg s "$3" --arg v "$4" --argjson p "$p" "$PSENTRY"'
+  psstoreupdate "$PSSTORE" "$PSLOCK" "$PSEMPTY" "$PSSTOREOK" "$PSENTRY$PSMARK"'
     any(.patterns[]; .id == $id) as $had
     | if $had then . elif $p == null then null else .patterns += [$p.p | psentry($p.a)] end
     | objects | .patterns |= map(if .id != $id then .
       elif $s == "dismissed" then .status = "dismissed" | .dismissReason = $v
       else (if $had and .status == "proposed" and $p != null then $p.p | psentry($p.a) else . end)
-        | (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) as $r
+        | ($v | psref) as $r
         | (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end)
-        | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
+        | .filedIssues = psaddissue($r)
         | .filedEvidence = ((.filedEvidence | arrays) // [])
         | (if any(.filedEvidence[]; .ref == $r) then . else .filedEvidence += [{ref: $r} + (if $p == null then . else $p.p + {area: $p.a} end | {signature, match, matchGlob, baselinePerWeek, healIds: ((.healIds | arrays) // []), area})] end)
-        | .filedIssue = $r end)' <<<"$cur"); then
-    taput "$f" "$new" && rc=0
-  fi
-  [ -z "$lock" ] || exec {lock}>&-
-  return "$rc"
+        | .filedIssue = $r end)' \
+    --arg id "$2" --arg s "$3" --arg v "$4" --argjson p "$p"
 }
 
 # `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` (README.md, Test actions):

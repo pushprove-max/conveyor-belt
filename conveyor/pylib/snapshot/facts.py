@@ -300,6 +300,7 @@ class Facts:
 
 KNOWN = _pack.KNOWN
 MOVED = _pack.MOVED
+TRACKER_SECRETS = _pack.TRACKER_SECRETS
 PACKSH = _pack.PACKSH
 packgone = _pack.packgone
 
@@ -354,7 +355,8 @@ def _fields(v, s, p, out):
         elif p == "" and k in packgone():
             continue
         elif ap is False:
-            out.append(f"{p}.{k}: {MOVED.get(f'{p}.{k}', 'not a field of the schema')}")
+            path = f"{p}.{k}"
+            out.append(f"{path}: {MOVED.get(path) or TRACKER_SECRETS.get(path) or 'not a field of the schema'}")
         elif isinstance(ap, dict):
             _errs(x, ap, f"{p}.{k}", out)
 

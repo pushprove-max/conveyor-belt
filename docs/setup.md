@@ -194,7 +194,9 @@ and `--ref <tag|branch|sha>`). It downloads into a private temporary directory, 
 (noting macOS `flock` and GNU tools), installs a verified read-only engine checkout under
 `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/<commit>`, updates the per-user default pointer, and installs
 the `conveyor` launcher to `~/.local/bin/conveyor`. If `~/.local/bin` is not on your `PATH`, it prints the `export`
-line to add. The plugin files (`.claude-plugin/`, `hooks/`, `commands/`) stay intact inside the installed tree, so
+line to add. Later machine-wide updates atomically refresh a regular-file `~/.local/bin/conveyor` launcher, and leave
+symlinked (Homebrew) or absent launchers unchanged ([Machine-wide updates](configuration.md#machine-wide-updates)).
+The plugin files (`.claude-plugin/`, `hooks/`, `commands/`) stay intact inside the installed tree, so
 Claude Code plugin activation stays optional. An existing pinned project and any running loop stay on their pinned
 commit until you move them.
 
@@ -683,6 +685,22 @@ The pack's `plugin` names the engine the project runs, in one of three ways:
 - `{"follow": "main"}`, to test changes before they are released. The loop takes each new commit of the plugin's
   pushed `main` in the same way.
 - `plugin.commit`: the project runs exactly that commit. Nothing changes when `main` moves or a release is published.
+  Repo-level `plugin.commit` takes precedence over machine-wide `updates` settings and `updates.pin` in
+  `~/.config/conveyor/host.json`. Machine-wide updates, rollbacks, and pins skip projects that set `plugin.commit`.
+
+For projects using `plugin.follow`, the machine-wide `updates` object in `~/.config/conveyor/host.json` controls
+automatic updates across the machine (`mode`, `channel`, `when`, `windowUtc`, `checkMinutes`, `keepVersions`, and
+`pin`). See [Machine-wide updates](configuration.md#machine-wide-updates) for every key and where to change it.
+
+- When `updates.pin` is set or `updates.mode` is `notify` or `off`, background `take` only records the remote head and
+  leaves running commits unchanged. `take wait` still installs a missing first commit (using `updates.pin.commit` when
+  pinned) without switching an existing commit.
+- When `updates.pin` is `null` and `updates.mode` is `auto`, an explicit `updates.channel` in `host.json` overrides
+  `plugin.follow` for that project. Otherwise the project uses its own `plugin.follow` value.
+- On two machines over SSH, updates run and pass checks on the build host first. Only then does the Board device
+  install the commit, refresh its own `~/.local/bin/conveyor`, and restart the Board and `conveyor-term`.
+- On the Board, **Rules › All projects** holds the machine-wide update and pin controls. Only a Board admin can run
+  update actions, change policy, pin, unpin, or roll back ([Board](board.md#all-projects)).
 
 The loop moves to the new engine at its next pick when the new commit changes engine code, when the loop cannot read
 which files the commit changes, or when you change `plugin.commit` and the loop runs from an installed commit
@@ -871,8 +889,12 @@ The host file holds the machine's settings. Each is unset by default:
 
 - `cap`: the most cards that build, review or test at once on this machine, across every project. Projects with work
   waiting take the free slots in turn.
-- `"mode": "pause"` pauses every project. `conveyor.sh machine pause` and `machine resume` write it, and so does the
-  Board's machine head.
+- `"mode": "pause"` pauses every project. `conveyor.sh machine pause [--for <duration> | --until <UTC|HH:MM>]` and
+  `machine resume` write it, and so does the Board's machine head.
+- `pauseUntil`: the UTC ISO-8601 time when a timed machine pause ends. `conveyor.sh machine pause --for <N>m|<N>h`
+  (1 to 1440 minutes, or 1 to 168 hours) and `--until <YYYY-MM-DDTHH:MM:SSZ|HH:MM>` set it beside `"mode": "pause"`.
+  Plain `machine pause` and `machine resume` clear it. Once that time passes, the machine's Conveyor clears `mode` and
+  `pauseUntil`, resumes, and logs `conveyor: timed pause ended at <time>; resuming`.
 - `testSlots`: the size of the machine's pool of test slots, one core each (`conveyor/README.md`, Test slots).
 - `testTmpMB`: 2048 when unset. The share of the temp space, in MB, that each test file of this repository's full
   suite and of a card's test step can write ([Releases](releases.md)).

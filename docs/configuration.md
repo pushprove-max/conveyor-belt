@@ -64,6 +64,31 @@ Some pack settings that this site names:
   The temporary checkout is removed each time.
 - `owners`: the GitHub logins whose issues count as yours ([Who opened an issue](#who-opened-an-issue)). It is empty
   by default.
+- `tracker`: optional issue tracker configuration in `.conveyor/project.json`. When you omit `tracker` or
+  `tracker.type`, Conveyor defaults to `github`. Keep only non-secret provider fields in this block:
+  - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
+  - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
+    `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
+    subgroups for GitLab such as `group/sub/repo`. `project` is the provider project name or ID. `org` is the
+    organization name or slug. `team` is the team key or ID.
+  - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as Azure DevOps.
+    `useWorkItems` is `true` or `false`.
+  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names.
+    `markdownFields` lists provider field names that hold Markdown text.
+  - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
+    fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
+  - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (Conveyor's state folder) or
+    `repo` (the repository). `path` is the directory path for issue files. `autoCommit` is `true` or `false`, for
+    whether repository storage commits issue edits automatically.
+  - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
+  - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
+    merge requests, commit statuses and releases.
+  - `authRef`: key name in the machine-local tracker auth store for credentials kept outside the repository.
+
+  The pack check (`conveyor.sh check`) refuses `token`, `apiKey`, `pat` and `password` inside `tracker`. Each fails
+  with `.tracker.<key>: secret key '<key>' is not allowed in .conveyor/project.json: store credentials outside the
+  repository and reference them with tracker.authRef`. The pack check also refuses `null`, unknown fields and values
+  outside the allowed enum lists.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
   that changes one is filed held.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
@@ -1083,6 +1108,20 @@ picks again, find and fix the cause of the blocks, and then run `conveyor.sh con
 `conveyor.sh control release` of an issue or of a card that you run also sets the count back to zero. When Conveyor
 cannot read the count, the picks also stop, and `conveyor.sh control resume` starts the count again.
 
+## Timed pause and quiet hours
+
+A timed pause sets `mode` to `"pause"` and stores a UTC ISO-8601 end time in `pauseUntil` (in the project's control
+record for `conveyor.sh control pause`, or in the host file for `conveyor.sh machine pause`). When that time passes,
+Conveyor clears `pauseUntil`, sets `mode` back to running, and logs `conveyor: timed pause ended at <time>; resuming`.
+A project timed pause does not clear a sign-in pause (`signin` is not `null`). Plain `pause`, `resume`, and `stop`
+clear `pauseUntil` ([Commands](commands.md)).
+
+`rules.quiet` in the control record sets recurring UTC quiet hours as `HH:MM-HH:MM`, or `null` when off
+(`conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`, or **Quiet hours (UTC)** under **Rules › Belt & lanes** on the
+Board). Start and end must differ, and overnight windows such as `22:00-06:00` work. From the start time up to the end
+time in UTC, Conveyor starts no new cards and reports `paused by quiet hours (until <HH:MM> UTC)`. Running cards
+finish, and picks resume when the window ends.
+
 ## Split large issues
 
 The rule **Split large issues** on the Rules tab sets what Conveyor does with a large issue before it builds it. It
@@ -1721,6 +1760,87 @@ A notice is sent once for each card. The engine keeps the ids of the cards it se
 and writes an id only after the webhook answers with a 2xx code. When the send fails (no answer in 10 seconds, or a
 code that is not 2xx), the engine logs one line that does not hold the address, and sends the notice again in the next
 pass.
+
+### Machine-wide updates
+
+The `updates` object in `~/.config/conveyor/host.json` sets how Conveyor updates this machine. Change these settings
+in **Rules › All projects** on the Board (except `keepVersions`), with `conveyor.sh self-update policy`, or directly in
+`host.json`. Invalid keys or values exit with an error instead of falling back to defaults.
+
+- `mode`: `"auto"`, `"notify"`, or `"off"` (default `"auto"`). `"auto"` installs updates automatically when allowed.
+  `"notify"` alerts without installing. `"off"` stops automatic installs and hides the alert-strip row. An installed
+  Board still runs `self-update check --json` on each update pass.
+- `channel`: `"releases"` or `"main"` (default `"releases"`). `"releases"` follows published `vX.Y.Z` tags. `"main"`
+  follows pushed `main` commits.
+- `when`: `"idle"` or `"window"` (default `"idle"`). Under `mode: "auto"`, `"idle"` updates whenever the belt is idle,
+  and `"window"` updates only inside `windowUtc`.
+- `windowUtc`: `"HH:MM-HH:MM"` in UTC (default `"03:00-05:00"`). Sets the quiet window used when `when` is `"window"`.
+- `checkMinutes`: integer from `15` to `1440` (default `30`). Sets how long a cached upstream check stays fresh.
+- `keepVersions`: integer from `2` to `10` (default `3`). Sets how many taken commits `prune` keeps in
+  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/` for each project. `prune` also keeps `pin.commit` and any
+  commit still used by running cards, loops, services, or another project. Set it in `host.json` or with
+  `conveyor.sh self-update policy keep=<n>`.
+- `pin`: `null` or an object with `version`, `commit` (40-character lowercase hex SHA), `at` (UTC ISO timestamp),
+  `by` (actor name), and `reason` (0 to 240 characters). A non-null pin pauses auto-update until cleared. Rollback
+  and version pinning write this object automatically.
+
+On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
+policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board
+([Board update endpoints](#board-update-endpoints)).
+
+Each update refreshes `default-version` and a regular-file `~/.local/bin/conveyor` launcher atomically. Conveyor
+leaves symlinked launchers (such as Homebrew installs) and absent launchers unchanged. It also leaves other file types
+unchanged and reports a warning in **Telemetry › Health**.
+
+On a two-machine setup over SSH, the build host runs the update stages and passes `servicecheck` before the Board
+device installs that commit, refreshes its own `~/.local/bin/conveyor`, and runs `conveyor.sh board` to renew the
+Board and `conveyor-term`.
+
+A project-level `plugin.commit` pin in `.conveyor/project.json` takes precedence over machine-wide `updates.mode`,
+`updates.channel`, and `updates.pin` for that project. Machine-wide updates, rollbacks, and pins skip it. A project
+that uses `plugin.follow` obeys `updates.pin` and `updates.mode`, and when unpinned uses `updates.channel` if set in
+`host.json` (otherwise its own `plugin.follow` value).
+
+### Board update endpoints
+
+The Board serves HTTP endpoints under `/api/update` for machine-wide Conveyor updates. The handlers run
+`conveyor.sh self-update` locally on one machine, or over SSH on a separate build host.
+
+Any signed-in user can read status and versions:
+
+- `GET /api/update`: returns `self-update status --json` with `skipped` read from `update-dismissed.json` in the Board
+  output folder. It returns `500` if `update-dismissed.json` is a symlink, not a regular file, or invalid JSON with
+  anything other than the single key `skipped` (`vX.Y.Z` or `null`).
+- `GET /api/update/versions`: returns `self-update versions --json`. It accepts only `?limit=` from `1` to `50`.
+
+Only a Board admin can call `POST /api/update/*`. Each request needs a valid session, `Content-Type: application/json`,
+an allowed origin, and a JSON body of at most 4096 bytes. Signed-out requests return `401`, and non-admin members
+return `403` with `only an admin manages Conveyor updates`. Every accepted `POST` logs a ruling row with the acting
+admin user.
+
+- `POST /api/update/check`: runs `self-update check --json`. Accepts optional `channel` (`releases` or `main`) and
+  `force` (boolean).
+- `POST /api/update/apply`: runs `self-update apply`. Accepts optional `target` (40-character lowercase hex commit id),
+  `mode` (`idle` or `now`), `reason` (0 to 240 printable characters), and `scope` (`machine` or `board-only`).
+  `scope: "board-only"` requires `target` and updates only this device's Board, `conveyor-term`, and
+  `$HOME/.local/bin/conveyor`. `self-update apply` has no `--reason` flag, so `reason` is recorded in the ruling row
+  and server log.
+- `POST /api/update/rollback`: runs `self-update rollback`. Accepts optional `target`, `mode`, and `reason`.
+- `POST /api/update/pin`: runs `self-update pin`. Requires `target`, with optional `version` (1 to 128 printable
+  characters), `mode`, and `reason`. Pinning the commit already running returns `200` synchronously. Switching to a
+  different commit returns `202` before the worker runs.
+- `POST /api/update/unpin`: runs `self-update unpin`. Takes an empty JSON object.
+- `POST /api/update/cancel`: runs `self-update cancel`. Takes an empty JSON object.
+- `POST /api/update/skip`: atomically writes `{"skipped": "vX.Y.Z"}` or `{"skipped": null}` to
+  `update-dismissed.json` in the Board output folder. Refuses symlinks with `409`.
+- `POST /api/update/policy`: runs `self-update policy`. Requires at least one of `mode` (`auto`, `notify`, or `off`),
+  `channel` (`releases` or `main`), `when` (`idle` or `window`), `windowUtc` (`HH:MM-HH:MM`), `checkMinutes` (15 to
+  1440), or `keepVersions` (2 to 10).
+
+`apply`, `rollback`, and a switching `pin` flush HTTP `202` before the switch runs. On two machines, the Board runs
+the update on the build host first and waits for the build host's drain window and update stages to finish. Only after
+remote `servicecheck` passes does it install the commit on this device, refresh `$HOME/.local/bin/conveyor`, and run
+`conveyor.sh board` to renew the Board and `conveyor-term`.
 
 ## Standalone terminals
 
@@ -2647,10 +2767,12 @@ no visibility kept and GitHub does not answer, a hit posts nothing, and the stat
 text. In a private repository, Conveyor does not run the check, and it posts the text with no warning. Filing a note
 from the Board's Plugin problems pane is an exception: the Board always runs the privacy check first, even in a
 private repository, and files nothing on a hit. A write gets the check of a public repository when
-Conveyor cannot show that it goes to the project's own repository: `--repo`, `-R`, `GH_REPO` or an `api` path
-`repos/<owner>/<name>` names another repository, an argument is a URL of another repository, an `api` path names no
-repository (such as `graphql`), `GH_HOST` names a host other than `github.com`, or the write has an option that
-Conveyor does not know (such as `--hostname`). `conveyor.sh release` runs the
+Conveyor cannot show that it goes to the project's own repository on the pack's configured GitHub host
+(`tracker.host` in `.conveyor/project.json`, or `github.com` when unset): `--repo`, `-R`, `GH_REPO` or an `api` path
+`repos/<owner>/<name>` names another repository, an argument is a URL of another repository or host, an `api` path
+names no repository (such as `graphql`), `GH_HOST` names a host other than the pack's configured host, the pack
+remote's URL names a different host, `tracker.type` is set to something other than `github`, `tracker.host` is not a
+valid hostname, or the write has an option that Conveyor does not know (such as `--hostname`). `conveyor.sh release` runs the
 privacy check only when the repository is public on GitHub. In a private repository, it does not check the release
 notes, the tracked files, the commits or the coverage map. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`

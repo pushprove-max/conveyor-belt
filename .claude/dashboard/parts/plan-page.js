@@ -43,12 +43,13 @@
   // from the list read (tick()). A read asked for again while one runs (after a start) runs once it ends.
   function load(repo) {
     const r = readOf(repo);
-    if (r.busy) return;
+    if (r.busy || (view?.repo === repo && view.missingHost)) return;
     if ((r.at && Date.now() - r.at < READ_MS) || typeof window.fetch !== 'function') return;
     r.busy = true;
     readNow(repo).finally(() => {
       r.busy = false;
-      if (r.again) { r.again = false; r.at = 0; load(repo); } else (r.waits || []).splice(0).forEach((fn) => fn());
+      const missing = view?.repo === repo && view.missingHost;
+      if (r.again && !missing) { r.again = false; r.at = 0; load(repo); } else { if (missing) r.again = false; (r.waits || []).splice(0).forEach((fn) => fn()); }
       followLive(repo);
       redraw(repo);
       if (!r.busy) tick();
@@ -85,7 +86,7 @@
   // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops unless a run is live on another visible tab.
   function tick() {
     halt();
-    if ((!inView() && !watchAway()) || typeof window.fetch !== 'function') return;
+    if ((!inView() && !watchAway()) || view?.missingHost || typeof window.fetch !== 'function') return;
     const g = gen, { repo } = view, r = readOf(repo);
     const every = draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
     ticking = true;
@@ -148,7 +149,7 @@
   function reread(repo) {
     const r = readOf(repo);
     return new Promise((done) => {
-      if (!r.busy && typeof window.fetch !== 'function') return done();
+      if (!r.busy && (typeof window.fetch !== 'function' || (view?.repo === repo && view.missingHost))) return done();
       (r.waits = r.waits || []).push(done);
       if (r.busy) { r.again = true; return; }
       r.at = 0; load(repo);
@@ -240,7 +241,7 @@
   function arm(a) {
     const dr = draftOf(view.repo);
     const r = readOf(view.repo);
-    if (dr.busy || r.readOnly || r.failed) return;
+    if (dr.busy || r.readOnly || r.failed || view?.missingHost) return;
     a.from = document.activeElement.id;
     dr.armed = a; dr.note = null;
     paint();
@@ -250,15 +251,16 @@
   // only while the plan it was armed on keeps its rev there (paint drops it, and says why, when it does not). An action
   // disarmed or armed anew while the list is read is not sent.
   function confirm() {
-    const { repo } = view, dr = draftOf(repo), r = readOf(repo), a = dr.armed;
+    const { repo } = view, dr = draftOf(repo), a = dr.armed;
     if (!a || dr.busy) return;
+    const r = readOf((a.act === 'start' && a.repo) || repo);
     dr.busy = true; dr.note = null;
     paint();
-    reread(repo).then(() => {
+    reread((a.act === 'start' && a.repo) || repo).then(() => {
       dr.busy = false;
       if (dr.armed !== a) return redraw(repo);
       if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
-      if (r.readOnly) { dr.armed = null; return redraw(repo); }
+      if (r.readOnly || view?.missingHost) { dr.armed = null; return redraw(repo); }
       if (a.act === 'file') dropStaleArm(dr, r);
       if (dr.armed !== a || !CT().planArmedLive(a, r.list)) return redraw(repo);
       dr.armed = null;
@@ -275,14 +277,14 @@
     if (Number.isSafeInteger(round)) note.forRound = { id: a.id, round };
   }
   function send(repo, a) {
-    const { ctx } = view, dr = draftOf(repo);
+    const { ctx } = view, dr = draftOf(repo), postRepo = (a.act === 'start' && a.repo) || repo;
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
     const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
     dr.busy = true; dr.note = null;
     if (a.act === 'file') { dr.filingPending = true; tick(); }
     redraw(repo);
-    ctx.post(path, Object.assign({ repo }, a.body))
+    ctx.post(path, Object.assign({ repo: postRepo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
       .then(({ ok, status, t }) => {
         if (!ok) {
@@ -296,23 +298,35 @@
           tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
           return;
         }
-        openTaken(dr, a, j, sent, status);
-        if (a.act === 'start') redraw(repo);
-        if (run) {
-          followTaken(repo, dr, a, j);
-          dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
-            forRun: { id: j.plan, run: j.run } };
-        } else {
-          tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
-          tagReview(dr.note, a);
-        }
+        applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell });
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
         dr.filingPending = false;
-        await reread(repo);
+        await reread(postRepo);
         dr.busy = false;
-        redraw(repo);
+        redraw(view.repo);
       });
+  }
+  function applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell }) {
+    const sameRepo = postRepo === repo;
+    const targetDr = sameRepo ? dr : draftOf(postRepo);
+    if (a.act === 'start' && !sameRepo) {
+      Object.assign(dr, CT().planStartLeft(dr, sent));
+      dr.shots = []; dr.shotError = ''; dr.startRepo = '';
+    }
+    openTaken(targetDr, a, j, sameRepo ? sent : null, status);
+    if (a.act === 'start') {
+      if (sameRepo) redraw(repo);
+      else view.ctx.steer?.(postRepo);
+    }
+    if (run) {
+      followTaken(postRepo, targetDr, a, j);
+      targetDr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
+        forRun: { id: j.plan, run: j.run } };
+    } else {
+      tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
+      tagReview(dr.note, a);
+    }
   }
   function followTaken(repo, dr, a, j) {
     if (a.reseat && dr.reseat[a.id] === a.reseat) delete dr.reseat[a.id];  // the plan keeps the seat now
@@ -345,8 +359,7 @@
     // Until a list read holds it (dr.wait), the workspace shows a starting state instead of the list's newest, an
     // older plan. The page then opens Decisions.
     if (a.act === 'start' && id) {
-      Object.assign(dr, CT().planStartLeft(dr, sent));
-      dr.shots = []; dr.shotError = '';
+      if (sent) { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.shots = []; dr.shotError = ''; dr.startRepo = ''; }
       dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
       dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
       dr.sections[id] = 2;
@@ -400,19 +413,14 @@
   }
   function followLive(repo) {
     const dr = draftOf(repo), p = planOf(repo);
-    if (!p || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1
+    if (!p || (view?.repo === repo && view.missingHost) || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1
       || (dr.live && dr.live.id === p.id && dr.live.run === p.run) || (dr.ran && dr.ran[p.id] === p.run)) return;
     follow(repo, p.id, p.run);
   }
-  function started(dr, live, mine) {
-    const start = mine.filter((e) => e.kind === 'start').pop();
-    if (!dr.shared) dr.shared = {};
-    const was = (dr.shared[live.id] || {}).on === true;
-    if (start) dr.shared[live.id] = { run: live.run, on: start.sharedAccount === true };
-    return was;
-  }
   function readLog(repo, live) {
-    const dr = draftOf(repo), reading = () => dr.live === live, stop = (text) => {
+    const dr = draftOf(repo), missing = () => view?.repo === repo && view.missingHost;
+    const clear = () => { if (window.PLAN_ACTIONS.dropLive(dr, live)) redraw(repo); };
+    const reading = () => dr.live === live && !missing(), stop = (text) => {
       if (dr.live === live) dr.live = null;
       if (text) say(repo, 'error', text, live.id);
       else if ((dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) || dr.note?.forLog === live) dr.note = null;
@@ -421,17 +429,19 @@
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
       reread(repo);
     };
+    if (missing()) return clear();
     if (!reading() || typeof window.fetch !== 'function') return;
     window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
       .then((j) => {
+        if (missing()) return clear();
         if (!reading()) return;
         if (!j || !Array.isArray(j.events) || !Number.isInteger(j.cursor) || j.cursor < live.cursor) throw new Error('the server gave no log of the shape the Board reads');
         const mine = j.events.filter((e) => e && typeof e === 'object' && e.run === live.run);
         live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
         const cleared = dr.note?.forLog === live;
         if (cleared) dr.note = null;
-        const was = started(dr, live, mine);
+        const was = window.PLAN_ACTIONS.started(dr, live, mine);
         const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
         if (end) {
@@ -442,6 +452,7 @@
         if (cleared || evChanged || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
       })
       .catch((e) => {
+        if (missing()) return clear();
         if (!reading()) return;
         const text = `The Board could not read the planner's answer: ${(e && e.message) || e}`;
         const r = readOf(repo), inList = plansIn(r).find((x) => x.id === live.id);
@@ -458,7 +469,7 @@
   // Saved turns supply the estimate for More options on older plans.
   function readTalk(repo, plan) {
     const dr = draftOf(repo), at = plan ? `${plan.planRev}|${plan.state}` : '';
-    if (!plan || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
+    if (!plan || (view?.repo === repo && view.missingHost) || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
     const { id } = plan, was = dr.talk[id] || { messages: null, failed: false }, token = { at, messages: was.messages, failed: was.failed };
     dr.talk[id] = token;
     window.fetch(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
@@ -487,8 +498,8 @@
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
   }
   const pickApi = () => ({ decOf, planOf, plansIn, inFlight, say, redraw, reread });
-  const decide = (id, o, fresh, target = view) => window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target);
-  const pickRecommended = (target = view) => window.PLAN_PICKS.pickRecommended(pickApi(), target);
+  const decide = (id, o, fresh, target = view) => (target?.missingHost ? undefined : window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target));
+  const pickRecommended = (target = view) => (target?.missingHost ? undefined : window.PLAN_PICKS.pickRecommended(pickApi(), target));
   // The change typed to decision id's option: marks an existing draft or review stale (the stage is drawn again to say
   // so the first time; else only the bar, so the field keeps its caret).
   function customize(id, s) {
@@ -638,22 +649,11 @@
   }
   // Start Planning runs the same revision check as confirmed actions.
   function start() {
-    const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf()), list = readOf(repo).list;
-    if (got.error) {
-      dr.armed = null;
-      dr.startError = got.error;
-      if (dr.source !== 'issue') dr.briefTouched = true;
-      dr.note = { word: 'not started', tone: 'bad', text: got.error };
-      paint();
-      return;
-    }
-    dr.startError = '';
-    const b = got.body;
-    if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
-    dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
-    confirm();
+    const { repo, steering, repos } = view;
+    window.PLAN_START.armStart({ repo, projectRepos: steering ? repos : null, dr: draftOf(repo), role: roleOf(), readOf, reread, paint, redraw, confirm });
   }
   function screen(name, id = null, stage) {
+    if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(view.repo);
     Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
@@ -692,7 +692,7 @@
       right.append(bar(h, ctx, dr));
       return right;
     }
-    const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly);
+    const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly || view?.missingHost);
     let body;
     if (isDocStage(dr.sections[plan.id])) {
       const { repo } = view;
@@ -748,8 +748,9 @@
     // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
     // nowhere else on the page.
     const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
-    if (r.readOnly || (r.failed && !dr.busy)) dr.armed = null;
-    if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.`);
+    const ar = dr.armed?.act === 'start' && dr.armed.repo ? readOf(dr.armed.repo) : r;
+    if (ar.readOnly || (ar.failed && !dr.busy)) dr.armed = null;
+    if (dr.armed && !CT().planArmedLive(dr.armed, ar.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(ar.list, dr.armed.id)}). Arm it again.`);
     if (dr.armed?.act === 'file') {
       const plan = planOf(view.repo);
       const gate = plan && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), dr.armed.body);
@@ -776,6 +777,7 @@
     });
     const running = plansIn(r).some(inFlight);
     form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
+      select, projectRepos: view.steering ? view.repos : null, onProject: (name) => name && load(name),
       blocked: !r.list || r.failed || r.readOnly, running, button, paint, edited, start, refresh: () => redraw(repo) }));
     if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
@@ -789,14 +791,15 @@
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, screen, inFlight, repo, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
+    const locked = Boolean(dr.busy || r.failed || r.readOnly || view?.missingHost);
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
-      Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
+      Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
       (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act, openPlan));
     api.archive = (p) => {
       const act = p.archivedAt ? 'unarchive' : 'archive';
-      const off = Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (p.filing && p.filing.state !== 'done'));
+      const off = Boolean(locked || CT().planBusy([p]) || (p.filing && p.filing.state !== 'done'));
       return button(h, p.archivedAt ? 'Unarchive' : 'Archive', 'btn btn-quiet', `plan-${act}-${p.id}`, off,
         () => window.PLAN_LIST.changePlan(h, ctx, api, r, dr, p, act));
     };
@@ -811,7 +814,7 @@
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
-      if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
+      if (r.failed || r.readOnly || view?.missingHost) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
   }
@@ -860,7 +863,7 @@
     const shots = Array.isArray(dr.shots) ? dr.shots.map((s) => [s?.name || '', Boolean(s?.src)]) : [];
     const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
     return { last: dr.last || null, missing: dr.missing || null, listNotice: dr.listNotice || null, source: dr.source || 'prompt',
-      record: dr.record || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
+      record: dr.record || '', startRepo: dr.startRepo || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
       listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
   }
   function syncListFilter(repo) {
@@ -881,7 +884,7 @@
     const dr = state.dr || {}, r = state.r || {}, scr = dr.screen === 'work' ? 'work' : 'list';
     const plan = state.plan || null, selected = state.selected || null, current = scr === 'work' ? plan : null;
     return {
-      repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], localPicker: Boolean(state.localPicker), theme: state.theme || '',
+      repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], hostRepos: Array.isArray(state.hostRepos) ? state.hostRepos : null, localPicker: Boolean(state.localPicker), theme: state.theme || '',
       rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr,
       draft: draftSnap(dr, current, current || selected),
       body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null, state.now ?? Date.now()) : listSnap(dr, r, selected),
@@ -892,7 +895,7 @@
   function partsOf(repo, dr, r, plan, selected, now) {
     const mockup = dr.screen === 'work' && plan && isDocStage(dr.sections?.[plan.id])
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
-    return renderParts({ repo, repos: view.repos, localPicker: view.localPicker, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+    return renderParts({ repo, repos: view.repos, hostRepos: view.hostRepos, localPicker: view.localPicker, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
   }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
@@ -904,7 +907,7 @@
       dr.open = null;
       dr.armed = null;
     }
-    view.drawnRepos = JSON.stringify(view.repos);
+    view.drawnRepos = JSON.stringify([view.repos, view.hostRepos]);
     view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
@@ -937,28 +940,28 @@
   function sameView(el, repo, global, machine, d) {
     return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);
   }
+  const hasOpenWork = (sameEl, repo) => Boolean(sameEl && repo && draftOf(repo).screen === 'work' && planOf(repo));
   function setView(el, data, ctx, global, choice) {
-    const steering = Boolean(ctx.steering?.());
-    const local = steering ? null : (choice || (view?.global === global && view.repo));
-    const { repos, repo, d } = CT().planProject(data, global, local);
-    const localPicker = CT().planShowLocalPicker(repos, steering);
-    const host = window.DASH_APP.partData('health')?.host;
-    const machine = host?.local ? 'local' : host?.name;
-    const same = sameView(el, repo, global, machine, d);
-    if (view && !same) Object.assign(draftOf(view.repo), { armed: null, discardConfirm: false });
-    const prevRepo = view ? view.repo : null;
+    const prevRepo = view ? view.repo : null, sameEl = Boolean(view && view.el === el), steering = Boolean(ctx.steering?.());
+    const next = window.PLAN_ACTIONS.resolveView(view, data, global, choice, { steering, sameEl, hasOpenPlan: hasOpenWork(sameEl, prevRepo) });
+    if (!global && !next.keep) return false;
+    const host = window.DASH_APP.partData('health')?.host, machine = host?.local ? 'local' : host?.name;
+    const same = sameView(el, next.repo, global, machine, next.d);
+    const lostHost = Boolean(view && next.missingHost && !view.missingHost);
+    if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
+    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false });
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
-    view = { el, ctx, repo, d, global, repos, localPicker, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
-    if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
+    view = { el, ctx, ...next, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
+    if (prevRepo && prevRepo !== next.repo) window.DASH_APP.pruneStale?.();
+    return true;
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the workspace drawn
   // when the project list changes. Otherwise a field keeps its caret.
   function show(el, data, ctx, choice) {
-    const global = ctx.project(data)?.repo;
-    if (!CT() || !global) return;
-    setView(el, data, ctx, global, choice);
+    const global = ctx.project(data)?.repo || null;
+    if (!CT() || !setView(el, data, ctx, global, choice)) return;
     const { repo, d, drawnRepos: drawn, drawnLocalPicker } = view;
     if (!d) {
       bindPaste(null);
@@ -969,12 +972,12 @@
       if (why) el.append(button(ctx.h, 'Retry list', 'btn', 'plan-retry', false, () => view.choose(repo)));
       return;
     }
-    load(repo);
-    if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
-    if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn || view.localPicker !== drawnLocalPicker) paint();
+    if (view.missingHost) halt();
+    else { load(repo); if (!readOf(repo).busy) tick(); }  // a read started here sets the timer as it ends
+    if (!shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();
   }
   window.PLAN_PAGE = { renderKey };
-  window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && view.el.isConnected ? [['rules', view.repo]] : []));
+  window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && !view.missingHost && view.el.isConnected ? [['rules', view.repo]] : []));
   window.DASH_APP.panel({
     id: 'plan',
     title: 'Plan',

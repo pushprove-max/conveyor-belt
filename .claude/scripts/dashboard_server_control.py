@@ -6,7 +6,6 @@ import datetime
 import fcntl
 import json
 import os
-import platform
 import re
 import secrets
 import shlex
@@ -132,6 +131,44 @@ def preset_ok(v):
     return False
 
 
+PAUSE_FOR = re.compile(r'([1-9][0-9]{0,3})([mh])')
+PAUSE_UTC = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
+PAUSE_HHMM = re.compile(r'([01][0-9]|2[0-3]):([0-5][0-9])')
+QUIET = re.compile(r'([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]')
+
+
+def pause_args_ok(v):
+    """Whether v is valid args for control/machine pause: [], ['--for', <1-1440m|1-168h>], or
+    ['--until', <YYYY-MM-DDTHH:MM:SSZ|HH:MM>]. Matches pylib/control/core.py pauseuntil()."""
+    if not v:
+        return True
+    if len(v) != 2:
+        return False
+    flag, val = v
+    if flag == '--for':
+        m = PAUSE_FOR.fullmatch(val)
+        return m is not None and ((m.group(2) == 'm' and int(m.group(1)) <= 1440) or (m.group(2) == 'h' and int(m.group(1)) <= 168))
+    if flag == '--until':
+        if PAUSE_HHMM.fullmatch(val):
+            return True
+        if not PAUSE_UTC.fullmatch(val):
+            return False
+        try:
+            datetime.datetime.strptime(val, '%Y-%m-%dT%H:%M:%SZ')
+        except ValueError:
+            return False
+        return True
+    return False
+
+
+def quiet_rule_ok(x):
+    """Whether x is quiet=off or quiet=HH:MM-HH:MM (UTC) with distinct start and end. Matches pylib/control/checks.py."""
+    if not x.startswith('quiet='):
+        return False
+    val = x.removeprefix('quiet=')
+    return val == 'off' or (QUIET.fullmatch(val) is not None and val[:5] != val[6:])
+
+
 def body_ok(x):
     """Whether x is a multiline text body: non-blank printable lines, up to TEST_ISSUE_BODY chars."""
     return (1 <= len(x.strip()) and len(x) <= TEST_ISSUE_BODY
@@ -153,7 +190,9 @@ def control_ok(body):
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
     # record: the record as it is now; it changes nothing (control_script())
-    if a in ('pause', 'resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
+    if a == 'pause':
+        return pause_args_ok(v)
+    if a in ('resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
         return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next); cap <n> keep edit <lanes> from <lanes>: the Undo of a lower cap, its lanes in the same write
         six = n == 6 and v[1:3] == ['keep', 'edit'] and v[4] == 'from' and lanes_ok(v[3], edit=True) and lanes_ok(v[5])
@@ -193,7 +232,7 @@ def control_ok(body):
         # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to 100000, or off.
         if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
             return n == 1 and USD.fullmatch(v[0].partition('=')[2]) is not None
-        return 1 <= n <= 10 and all(RULE.fullmatch(x) for x in v)
+        return 1 <= n <= 10 and all(quiet_rule_ok(x) if x.startswith('quiet=') else RULE.fullmatch(x) for x in v)
     if a == 'judge' and v in (['on'], ['off']):  # the review's judge, on or off
         return True
     if a == 'judge' and n and v[0] == 'always':  # the finding kinds it always accepts, whole; none clears them
@@ -478,17 +517,27 @@ def test_settings_ok(v):
 
 
 def machine_ok(body):
-    """Whether the page's body is one machine action POST /machine takes: {action: pause | resume} and nothing else, or {action: daylimit, usd: <whole dollars 1 to 100000 | "off">} (`conveyor.sh machine daylimit`; a usd that is a bool, a float or a text of digits is refused).
+    """Whether the page's body is one machine action POST /machine takes: {action: pause | resume},
+    {action: pause, args: [--for <dur> | --until <ts>]}, or {action: daylimit, usd: <whole dollars 1 to 100000 | "off">}
+    (`conveyor.sh machine daylimit`; a usd that is a bool, a float or a text of digits is refused).
     It names no project: an action for a project goes to /control, which refuses one without its repo."""
     if not isinstance(body, dict):
         return False
-    return (set(body) == {'action'} and body['action'] in ('pause', 'resume')) or (set(body) == {'action', 'usd'} and body['action'] == 'daylimit' and (body['usd'] == 'off' or type(body['usd']) is int) and USD.fullmatch(str(body['usd'])) is not None)
+    keys = set(body)
+    if keys == {'action'} and body['action'] in ('pause', 'resume'):
+        return True
+    if keys == {'action', 'args'} and body['action'] == 'pause':
+        return isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and pause_args_ok(body['args'])
+    return keys == {'action', 'usd'} and body['action'] == 'daylimit' and (body['usd'] == 'off' or type(body['usd']) is int) and USD.fullmatch(str(body['usd'])) is not None
 
 
-def machine_script(action, main, target, usd=None):
-    """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()), steered as this checkout's (board_main(): ValueError when not found) on one machine (no target); daylimit with its usd after it."""
+def machine_script(action, main, target, usd=None, args=None):
+    """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()),
+    steered as this checkout's (board_main(): ValueError when not found) on one machine (no target); pause appends
+    quoted timed-pause args when given, daylimit appends its usd."""
     q = shlex.quote
-    return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}{f" {q(str(usd))}" if action == "daylimit" else ""}'
+    extra = f' {q(str(usd))}' if action == 'daylimit' else (' ' + ' '.join(q(a) for a in args) if action == 'pause' and args else '')
+    return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}{extra}'
 
 
 _BOARD_MAIN_CACHE = _base.HOSTCACHE.StatCache(limit=16)
@@ -529,107 +578,6 @@ def host_file():
             return json.load(f)
     except (OSError, ValueError) as e:
         raise ValueError('conveyor/host.json is missing or not understood') from e
-
-
-NOTE_LINE = re.compile(r'- (?P<at>\S+) · card (?P<card>\S+) · (?P<text>.*)')  # a plugin-bugs.md note (foreman/stop.sh)
-# A note that names the issue it was filed as (foreman/stop.sh's and foreman.sh's test): it is not filed again.
-# The note's guessed cause (foreman/stop.sh's "cause not checked: <text>" part): it ends at the card, evidence or filed part, each in its own shape, a card id or "-", a path or "-" (so a cause that says ", card lookups" goes on).
-NOTE_CAUSE = re.compile(r'(?:, |^)cause not checked: (?P<cause>.*?)(?=, card (?:(?:c[0-9]{8}T[0-9]{6}-|<card>)\S*|-)(?:, |$)|, evidence (?:\S*/\S*|-)(?:, |$)|, filed as #|$)', re.IGNORECASE)
-NOTE_FILED = re.compile(r'[\s,;]filed as #[1-9][0-9]*\s*\.? · evidence: ', re.IGNORECASE)
-NOTE_PRICE = re.compile(r' · No built-in price for (?P<model>[^ :]+): ')  # the Foreman's note for a model with no price (noprice(), lib/control.sh)
-# Any card id a note's text or evidence names (its card field's, or another card's, or a card's evidence file name): it
-# ends at its last '-<issue or lane>' part, so a file's extension (c...-alpha-7.err) and the stop that ends a sentence
-# (see c...-alpha-7.) stay out of it.
-NOTE_CARDS = re.compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*?-[A-Za-z0-9]+(?=\.[A-Za-z]+\b|[._-]*(?:[^A-Za-z0-9._-]|$))')
-
-
-def note_issue(line):
-    """The issue a Plugin problems note proposes, as (title, body): the title is the note's first clause (its text before
-    the first ' · ', cut at the first , ; : or . that ends a clause), but a repeated-block note's (repeatnote(),
-    lib/repeats.sh) is its signature and count, up to the ': ' after its '(<n> cards in <n> days)'; the body is the note, then the plugin's version,
-    the engine commit and the system of the checkout this Board runs from, then the "## Done when" section with one
-    bullet that the engine's GitHub write asks of every issue it files (issueform(), conveyor/lib/issueform.sh).
-    Card ids stay out: one names a project, so
-    each card id the note's text or evidence says (its own card's, another card it compares, a card's evidence file
-    name), whatever its card field is, is <card> in the body. An issue number names no project and stays.
-    The note's ' · evidence: <path>' part (the last one, as foreman/stop.sh reads it) is not in the body as it is: the
-    body has the text alone when the text already names the path (or the part is '-' or not there), else the text and
-    a line 'Evidence: <path>'. The note's 'cause not checked: <text>' part is not in the text: the body has it as its
-    own last line 'Cause (not checked): <text>', and has no such line when the note has no such part."""
-    m = NOTE_LINE.fullmatch(line)
-    text = m.group('text') if m else line[2:]
-    text, sep, evidence = text.rpartition(' · evidence: ')
-    if not sep:
-        text, evidence = evidence, ''
-    evidence = evidence.strip()
-    text, evidence = NOTE_CARDS.sub('<card>', text), NOTE_CARDS.sub('<card>', evidence)
-    cause = NOTE_CAUSE.search(text)
-    claim = text
-    if cause:
-        claim = text[:cause.start()].strip(', ')
-        text = (text[:cause.start()] + text[cause.end():]).lstrip(', ')
-        if not claim:  # the hook put the whole claim in the cause (a [likely] tag): the title is from it, not 'card <card>'
-            claim = cause.group('cause')
-    title = ((rep := re.match(r'Repeated block: .+? \([0-9]+ cards in [0-9]+ days\)(?=: )', claim)) and rep.group(0)) or re.split(r'[,;:.](?=\s|$)', claim.split(' · ')[0], maxsplit=1)[0].strip() or 'Plugin problem'
-    if evidence not in ('', '-') and evidence not in text:  # after the title: the Evidence line is no part of it
-        text += '\nEvidence: ' + evidence
-    if cause and cause.group('cause').strip():
-        text += '\nCause (not checked): ' + cause.group('cause').strip()
-    try:
-        with open(os.path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), encoding='utf-8') as f:
-            version = json.load(f).get('version')
-    except (OSError, ValueError, AttributeError):
-        version = None
-    try:
-        commit = subprocess.run(['git', '-C', PLUGIN_ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                                timeout=10, check=True).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        commit = ''
-    body = '%s\n\n%sPlugin version: %s\nEngine commit: %s\nSystem: %s %s %s\n' % (
-        text, 'Noted: %s\n' % m.group('at') if m else '', version if isinstance(version, str) and version else 'not known',
-        commit or 'not known', platform.system(), platform.release(), platform.machine())
-    return title, body + '\n## Done when\n- The problem this note names does not occur, and a test shows it.\n'
-
-
-def plugin_repo():
-    """The owner/name of the GitHub repository .claude-plugin/plugin.json names (its repository), where a plugin
-    problem is filed. ValueError when it names none."""
-    try:
-        with open(os.path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), encoding='utf-8') as f:
-            url = json.load(f).get('repository')
-    except (OSError, ValueError, AttributeError) as e:
-        raise ValueError('.claude-plugin/plugin.json does not read') from e
-    m = re.fullmatch(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?', url) if isinstance(url, str) else None
-    if not m:
-        raise ValueError('.claude-plugin/plugin.json names no GitHub repository')
-    return m.group(1)
-
-
-def privacy_hits(title, body):
-    """conveyor/privacy/check.sh on the title (line 1) and the body (the lines after it), with the host file's terms
-    file as gh_write reads it (lib/issues.sh): each hit as 'the title: <pattern>' or 'body line <n>: <pattern>', never
-    the matched text. ValueError when the check could not be made, which files nothing either. As in gh_write, a host
-    file that is there but does not read may name a terms file, so it fails the check; only a missing one means no terms."""
-    try:
-        cfg = host_file()
-    except ValueError:
-        if os.path.exists(host_path()):
-            raise ValueError("the host file does not read, so its terms file cannot be read") from None
-        cfg = None
-    terms = cfg.get('terms') if isinstance(cfg, dict) else None
-    if terms:
-        terms = os.path.expanduser(terms) if isinstance(terms, str) and terms.startswith('~/') else terms
-        if not (isinstance(terms, str) and os.path.isfile(terms) and os.access(terms, os.R_OK)):
-            raise ValueError("the host file's terms file cannot be read")
-    try:
-        r = subprocess.run(['bash', os.path.join(PLUGIN_ROOT, 'conveyor', 'privacy', 'check.sh')] + (['--terms', terms] if terms else []),
-                           input=title + '\n' + body + '\n', capture_output=True, text=True, timeout=30, check=False)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise ValueError('the privacy check could not run') from e
-    hits = [re.fullmatch(r'-:([0-9]+): (.+)', x) for x in r.stdout.splitlines()]
-    if r.returncode not in (0, 1) or not all(hits) or (r.returncode == 1) != bool(hits):
-        raise ValueError('the privacy check failed')
-    return ['the title: %s' % h.group(2) if h.group(1) == '1' else 'body line %d: %s' % (int(h.group(1)) - 1, h.group(2)) for h in hits]
 
 
 def record_ledger(repo):
@@ -989,8 +937,18 @@ def run_script(args, timeout, env=None, stdin=None):
     return sp.CompletedProcess(args, p.returncode, out, err)
 
 
-# Imported at end so circular callers (_pages, _auth, _patterns) see all _control definitions initialized.
+# Imported at end so circular callers (_pages, _auth, _notes, _patterns) see all _control definitions initialized.
 import dashboard_server_auth as _auth
 import dashboard_server_patterns as _patterns
 import dashboard_server_spine as _spine
 import dashboard_server_testsreset as _testsreset
+from dashboard_server_notes import (  # noqa: F401
+    NOTE_CARDS,
+    NOTE_CAUSE,
+    NOTE_FILED,
+    NOTE_LINE,
+    NOTE_PRICE,
+    note_issue,
+    plugin_repo,
+    privacy_hits,
+)

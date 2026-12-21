@@ -27,6 +27,14 @@ t_filingdata() {
     || fail "gh-write of a body with no Data section did not refuse it before gh, naming the section: $out"
   out=$(loop gh-write issue create --title Panel --body-file "$T/$CASE/writer" 2>&1) && [ -s "$STUB/filed" ] \
     || fail "gh-write refused a writer that is a file and function of MAIN ($R/lib/store.sh store_put): $out"
+  # Bug it catches (#3891): issuedata() must pass REPO (--project) so NO_FILE names the checkout and host record, not just "the main checkout".
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor" \
+    && jq -nc --arg m "$R" '{records: [{repo: "alpha-build", main: $m}]}' > "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json" \
+    && printf '%s' "${two/part <k>/lib/no-writer.sh:store_put}" > "$T/$CASE/missing" || fail "the missing-writer fixture could not be made"
+  out=$(loop gh-write issue create --title Panel --body-file "$T/$CASE/missing" 2>&1) && fail "gh-write filed a missing writer: $out"
+  grep -qF "which is not a file of the main checkout \`$R\` (alpha-build)" <<<"$out" \
+    || fail "gh-write missing-writer refusal did not name the checkout path and REPO: $out"
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json"
   rm -f "$STUB/filed" "$STUB/subs"
   out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/3}" 2>&1) && fail "parts --new filed a part that names part 3 of 2: $out"
   grep -qF 'part 2: Not run: the `## Data` bullet "- the plan (M1-M2): written by part 3; read again: page load only" names part 3' <<<"$out" && [ ! -e "$STUB/filed" ] \

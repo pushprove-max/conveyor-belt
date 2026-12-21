@@ -763,8 +763,49 @@ EOF
   [ ! -e "$d/config/systemd/user/conveyor-term.service" ] || fail "term_install wrote unit file without systemd --user"
 }
 
+# Bug it catches (#3880): conveyor-term systemd/launchd units dropping CLI/agent config env vars when set
+# (or emitting empty entries when unset), breaking Fast/Research lane sibling CLIs.
+case_forward_cli_env() {
+  local d=$T/fwd-env os out unset_out k val
+  mkdir -p "$d/home" "$d/config" "$d/bin"
+  make_tmux_stub "$d/bin/tmux" ok
+  local pairs=(
+    "XDG_DATA_HOME:$d/data"
+    "XDG_STATE_HOME:$d/state"
+    "XDG_CACHE_HOME:$d/cache"
+    "CODEX_HOME:$d/codex"
+    "CLAUDE_CONFIG_DIR:$d/claude"
+    "ANTIGRAVITY_APP_DATA_DIR:$d/agy"
+    "ORCA_CLI_COMMAND:$d/bin/orca"
+  )
+  local pat='XDG_DATA_HOME|XDG_STATE_HOME|XDG_CACHE_HOME|CODEX_HOME|CLAUDE_CONFIG_DIR|ANTIGRAVITY_APP_DATA_DIR|ORCA_CLI_COMMAND'
+  for os in Linux Darwin; do
+    out=$(CONVEYOR_HOST_OS=$os HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+      XDG_DATA_HOME="$d/data" XDG_STATE_HOME="$d/state" XDG_CACHE_HOME="$d/cache" \
+      CODEX_HOME="$d/codex" CLAUDE_CONFIG_DIR="$d/claude" \
+      ANTIGRAVITY_APP_DATA_DIR="$d/agy" ORCA_CLI_COMMAND="$d/bin/orca" \
+      CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+      bash "$SCRIPT" render-unit) || { fail "$os forward env render failed"; continue; }
+    for pair in "${pairs[@]}"; do
+      k=${pair%%:*}; val=${pair#*:}
+      if [ "$os" = Linux ]; then
+        check_has "$out" "Environment=\"$k=$val\"" "$os forwards $k"
+      else
+        check_has "$out" "<key>$k</key><string>$val</string>" "$os forwards $k"
+      fi
+    done
+    unset_out=$(env -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u CODEX_HOME \
+      -u CLAUDE_CONFIG_DIR -u ANTIGRAVITY_APP_DATA_DIR -u ORCA_CLI_COMMAND \
+      CONVEYOR_HOST_OS=$os HOME="$d/home" XDG_CONFIG_HOME="$d/config" \
+      CONVEYOR_TERM_TMUX_BIN="$d/bin/tmux" PATH="$d/bin:$PATH" \
+      bash "$SCRIPT" render-unit) || { fail "$os unset env render failed"; continue; }
+    check_lacks "$unset_out" "$pat" "$os omits unset CLI/agent env vars"
+  done
+}
+
 case_systemd_unit_and_install
 case_launchd_unit_and_install
+case_forward_cli_env
 case_socket_symlink_owner_mode_guards
 case_config_terminfo_and_probes
 case_term_tmux_args_and_absent

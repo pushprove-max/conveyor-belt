@@ -477,15 +477,15 @@ class Stream:
 
     # ---- the pieces of a snapshot line that conveyor.sh snapshot does not give ----
     def origin(self):
-        """The GitHub link of the main checkout's origin, read by the engine's one parser of it (ghslug(),
+        """The GitHub/GHES link of the main checkout's origin, read by the engine's one parser of it (ghparse(),
         lib/ghremote.sh); None for another URL. Bug: a parser of its own here gave None for a URL that ends in /."""
         try:
-            r = subprocess.run(['bash', '-c', '. "$1" && ghslug "$(git -C "$2" remote get-url origin 2>/dev/null)"', 'origin',
+            r = subprocess.run(['bash', '-c', '. "$1" && ghparse "$(git -C "$2" remote get-url origin 2>/dev/null)"', 'origin',
                                 os.path.join(HERE, 'lib', 'ghremote.sh'), self.main], capture_output=True, text=True, timeout=10, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return None
-        slug = r.stdout.strip()
-        return f'https://github.com/{slug}' if r.returncode == 0 and slug else None
+        host, sep, slug = r.stdout.strip().partition('\t')
+        return f'https://{host}/{slug}' if r.returncode == 0 and sep and host and slug else None
 
     def last_push(self):
         try:

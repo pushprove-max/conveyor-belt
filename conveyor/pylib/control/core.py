@@ -22,6 +22,7 @@ import math
 import os
 import re
 import time
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from .. import locks, tables
@@ -289,15 +290,22 @@ def write(path, old, rec, held, log, err, lockheld=False):
 
 
 def keepmode(path, was, rec):
-    """The mode on disk put in rec, when it differs from the record as read (was) and rec keeps the one read: a
-    `control pause` saved after the writer's read (it takes no card records' lock) is not undone. A writer that sets
-    the mode itself wins. A file that does not read keeps rec as it is."""
+    """The mode and pauseUntil on disk put in rec, when they differ from the record as read (was) and rec keeps the
+    ones read: a `control pause` saved after the writer's read (it takes no card records' lock) is not undone. A writer
+    that sets the mode or pauseUntil itself wins. A file that does not read keeps rec as it is."""
     try:
-        disk = json.loads(readfile(path)).get("mode")
-    except (OSError, ValueError, AttributeError):
+        disk = json.loads(readfile(path))
+    except (OSError, ValueError):
         return
-    if isinstance(was, dict) and isinstance(disk, str) and disk != was.get("mode") and rec.get("mode") == was.get("mode"):
-        rec["mode"] = disk
+    if not isinstance(was, dict) or not isinstance(disk, dict):
+        return
+    if rec.get("mode") != was.get("mode"):
+        return
+    dm, dp = disk.get("mode"), disk.get("pauseUntil")
+    if isinstance(dm, str) and dm != was.get("mode"):
+        rec["mode"] = dm
+    if (dp is None or isinstance(dp, str)) and dp != was.get("pauseUntil") and rec.get("pauseUntil") == was.get("pauseUntil"):
+        rec["pauseUntil"] = dp
 
 
 def written(path, old, was, rec, held, log, err):
@@ -339,13 +347,68 @@ def issues(a, args):
     return [int(x) for x in args]
 
 
+PAUSE_FOR = re.compile(r"([1-9][0-9]{0,3})([mh])")
+PAUSE_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+PAUSE_HHMM = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+
+
+def pausefor(val, now, cmd):
+    """--for <N>m (1-1440) or <N>h (1-168) as UTC ISO-8601; Refused (2) for any other value."""
+    m = PAUSE_FOR.fullmatch(val)
+    if not m:
+        raise Refused(f"conveyor: {cmd} --for {val}: expected <N>m (1-1440) or <N>h (1-168); nothing changed", 2)
+    n, unit = int(m[1]), m[2]
+    if (unit == "m" and n > 1440) or (unit == "h" and n > 168):
+        raise Refused(f"conveyor: {cmd} --for {val}: must be 1-1440m or 1-168h; nothing changed", 2)
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + n * (60 if unit == "m" else 3600)))
+
+
+def pauseat(val, now, cmd):
+    """--until <YYYY-MM-DDTHH:MM:SSZ|HH:MM> (UTC) as UTC ISO-8601; Refused (2) for any other value."""
+    if PAUSE_UTC.fullmatch(val):
+        try:
+            target = int(datetime.strptime(val, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp())
+        except ValueError as e:
+            raise Refused(f"conveyor: {cmd} --until {val}: not a valid UTC timestamp; nothing changed", 2) from e
+        if target <= now:
+            raise Refused(f"conveyor: {cmd} --until {val}: must be in the future; nothing changed", 2)
+        if target > now + 7 * 86400:
+            raise Refused(f"conveyor: {cmd} --until {val}: must be within 7 days; nothing changed", 2)
+        return val
+    m = PAUSE_HHMM.fullmatch(val)
+    if not m:
+        raise Refused(f"conveyor: {cmd} --until {val}: expected YYYY-MM-DDTHH:MM:SSZ or HH:MM (UTC); nothing changed", 2)
+    cur = datetime.fromtimestamp(now, UTC)
+    target = int(cur.replace(hour=int(m[1]), minute=int(m[2]), second=0, microsecond=0).timestamp())
+    if target <= now:
+        target += 86400
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(target))
+
+
+def pauseuntil(args, clock_raw=None, cmd="control pause"):
+    """args for `pause` ([] or [--for <N>m|<N>h] or [--until <YYYY-MM-DDTHH:MM:SSZ|HH:MM>]) as a UTC ISO-8601
+    pauseUntil string, or None for a plain pause; Refused (2) for any other shape, range or date."""
+    if not args:
+        return None
+    if len(args) != 2 or args[0] not in ("--for", "--until"):
+        raise Refused(f"conveyor: {cmd} {' '.join(args)}: expected --for <N>m|<N>h or --until <YYYY-MM-DDTHH:MM:SSZ|HH:MM>; nothing changed", 2)
+    now = epoch(clock(clock_raw))
+    return pausefor(args[1], now, cmd) if args[0] == "--for" else pauseat(args[1], now, cmd)
+
+
 def mode(c, a, args, o):
-    """pause, resume or stop; a resume clears the sign-in pause too."""
-    if args:
-        bad(a, args)
-    c["mode"] = {"pause": "pause", "resume": "run", "stop": "stop"}[a]
-    if a == "resume":
-        c["signin"] = None
+    """pause [--for <N>m|<N>h | --until <UTC|HH:MM>], resume or stop; plain pause, resume and stop clear pauseUntil,
+    and resume clears the sign-in pause too."""
+    if a != "pause":
+        if args:
+            bad(a, args)
+        c["mode"] = {"resume": "run", "stop": "stop"}[a]
+        c["pauseUntil"] = None
+        if a == "resume":
+            c["signin"] = None
+        return
+    c["pauseUntil"] = pauseuntil(args, o.get("clock"))
+    c["mode"] = "pause"
 
 
 def lanelist(text, o, edit):

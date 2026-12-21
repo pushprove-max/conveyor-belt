@@ -514,8 +514,8 @@ t_preinitinstalled() {
   [ "$rc" = 2 ] && [[ $out == *login* ]] && [ ! -e "$ST" ] \
     || fail "installed login failed on malformed pack or created ST: rc=$rc out=$out"
   _vh_assert_clean_iso
-  # No-command usage names both version and login from the cmd table.
+  # No-command grouped help exits 0, names help, version, and login from the cmd table, and creates no ST.
   out=$(env -u CONVEYOR_RERAN CONVEYOR_MAIN="$R" XDG_DATA_HOME="$XDG_DATA_HOME" HOME="$iso/home" bash "$V/$A/conveyor/conveyor.sh" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh '* && $out == *' | version | login | '* ]] \
-    || fail "no-command usage missing version or login: rc=$rc out=$out"
+  [ "$rc" = 0 ] && [[ $out == *'Setup & login:'* && $out == *'  help '* && $out == *'  version '* && $out == *'  login '* ]] && [ ! -e "$ST" ] \
+    || fail "no-command help missing version/login/help or created ST: rc=$rc out=$out"
 }

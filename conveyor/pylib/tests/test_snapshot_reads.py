@@ -166,8 +166,8 @@ class Benefit(unittest.TestCase):
             json.dump(ANSWER, f)
             g.write(fe)
         try:
-            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--slurpfile", "fe", g.name,
-                      "--slurpfile", "r", f.name)
+            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--argjson", "hist", "true",
+                      "--slurpfile", "fe", g.name, "--slurpfile", "r", f.name)
         finally:
             os.unlink(f.name)
             os.unlink(g.name)
@@ -322,6 +322,9 @@ class F:
 
     def clock(self):
         return NOW
+
+    def get(self, key):
+        return ""
 
 
 class OpenIssues(unittest.TestCase):
@@ -604,6 +607,16 @@ class Pack(unittest.TestCase):
         self.assertEqual(facts.packcheck({"review": {"minReviews": 3, "maxReviews": 2}}, s), [".review.minReviews: 3 is more than review.maxReviews 2"])
         self.assertEqual(facts.packcheck({"review": {"minReviews": 50, "maxReviews": 50}}, s), [])
         self.assertEqual(facts.packcheck({}, s), [])
+
+    def test_packcheck_tracker_secrets(self):
+        # Bug it catches: Python facts.packcheck() drifting from packcheck.jq and reporting a generic unknown-field
+        # error (or passing) for secret keys under tracker instead of the tracker.authRef message.
+        schema = {"type": "object", "properties": {"tracker": {"type": "object", "additionalProperties": False,
+                                                               "properties": {"type": {"type": "string"}}}}}
+        for key in ("token", "apiKey", "pat", "password"):
+            with self.subTest(key=key):
+                errs = facts.packcheck({"tracker": {"type": "github", key: "redacted"}}, schema)
+                self.assertEqual(errs, [f".tracker.{key}: {facts.TRACKER_SECRETS[f'.tracker.{key}']}"])
 
     def test_packcheck_shots_before(self):
         # Bug it catches: review.screenshots {before: true} with no command passed the check, and the Before capture

@@ -368,7 +368,19 @@ turnopen() {
   # The control record, at every turn: the cap in force, the guard's reading (taken here, outside the lock:
   # it may go over the network), and a stop, which ends the loop's own cards in progress.
   # Read in this shell (ctlread), so the turn's subshells and the cards it starts find it kept while it stands.
-  why=''; if ctlread 2>/dev/null; then ctl=$CTL_V; else ctl=''; why=$(notwhole); fi
+  why=''; if ctlread 2>/dev/null; then
+    ctl=$CTL_V
+    if [[ $ctl == *'"mode":"pause"'* && $ctl == *'"pauseUntil":"'* ]]; then
+      local pu
+      if pu=$(jq -r --arg t "$(clock)" 'select(.mode == "pause" and .signin == null and (.pauseUntil | type) == "string"
+        and (try (.pauseUntil | fromdate) catch null) != null and (.pauseUntil | fromdate) <= ($t | fromdate)) | .pauseUntil' <<<"$ctl") && [ -n "$pu" ]; then
+        if pu=$(ctllocked pauseexpire) && [ -n "$pu" ]; then
+          echo "conveyor: timed pause ended at $pu; resuming" >&2
+          if ctlread 2>/dev/null; then ctl=$CTL_V; else ctl=''; why=$(notwhole); fi
+        fi
+      fi
+    fi
+  else ctl=''; why=$(notwhole); fi
   # A record that does not read keeps the last cap read; with none read, nothing is picked. One that names no cap
   # has the seed's.
   IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // .guard5h // "")"' <<<"${ctl:-null}" 2>/dev/null)"

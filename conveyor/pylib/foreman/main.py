@@ -855,7 +855,7 @@ def _filing_hook(cmd):
     rows = common._read(common_filing.SF + "/in").split("\n")
     if run.SID and any("\t".join(x.split("\t")[:3]) == k for x in rows):
         return filing.filed()
-    return 0
+    return filing.fast_edited()
 
 
 def main(argv):

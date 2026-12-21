@@ -10,7 +10,8 @@
 // plugin's install an installed Board runs from, which does not move the checkout), pluginBugs: [{repo, projects, count, file, url}] (the plugin
 // problems each Foreman noted, their file, and the Board's copy of it)}.
 // A row whose chip is a fault or a warning is failing: the failing rows come first, faults before warnings, each with
-// one line of what to do next ("Next: …"); the rows that are fine fold into one "N checks fine" that opens to them.
+// one line of what to do next ("Next: …"); the rows that are fine fold into one "N checks fine" that opens to them,
+// except rows marked alwaysShow (such as Conveyor update status rows), which stay visible with their Next line.
 // A row is one plain line: a long or many-line text (a push's output) shows its first line, cut, and the whole under
 // "Show output"; a one-line error shows a plain sentence of what failed, the raw line under "Raw error"; a wait given in
 // seconds ("retry after 1022 s") reads "try again in 17 min".
@@ -26,7 +27,7 @@ window.DASH_APP.panel({
   projects: true,  // filtered to one project, its record's checks and the limits of its accounts alone; the host, this machine's limit and the accounts stay the machine's
   rows: 'all',  // a figures panel: every check shows
   rowSelector: '.checks > dt',
-  isEmpty: (d) => !d.host.name && !d.records && !d.limit,
+  isEmpty: (d) => !d.host.name && !d.records && !d.limit && !d.conveyorUpdate,
   empty(el, ctx) { window.DASH_APP.use('health-tuning', {}).bare(ctx, el, ctx.state('empty', 'No health reading yet', 'This checkout names no Conveyor host, and the Board read no usage limit.')); },
   error(el, message, ctx) { window.DASH_APP.use('health-tuning', {}).bare(ctx, el, ctx.state('error', 'The Board could not read Health', message)); },
   render(el, d, ctx) {
@@ -35,7 +36,7 @@ window.DASH_APP.panel({
     const lastPair = (r) => window.DASH_APP.pushPair?.(r, ctx, ctx.redraw, `last:${r.repo}`) || null;
     // When the first kept snapshot shown as new turns old (oldMs, parts/health-snap.js): tick draws the panel again then (an equal part that comes again draws nothing).
     let snapOldAt = Infinity;
-    // A row: its label, its chip and what it says; next is what to do when it is failing (a row that is fine says none).
+    // A row: its label, its chip and what it says; next is what to do when it is failing or stays visible (alwaysShow).
     // A row's output ({ tail } in its detail) is drawn here (ctx.output); the panel is drawn in place (ctx.patch), so
     // the row's "Show output" of the draw before stays the box it is while its output is the same, and stays open when
     // its output changed. A row is keyed by its label (the second row of one label by its place after it).
@@ -428,8 +429,46 @@ window.DASH_APP.panel({
     // with Push landed and Push now (DASH_APP.pushPair) for the steered record on one machine (host.local) only while a card that landed there waits for a push (the engine refuses push-now with none). That record is read from the whole part (ctx.unfiltered): with Show at another project, d holds that project's record alone.
     // A Board the plugin installed (install, its version or "install") does not update the project's checkout: the row
     // says which install it runs from, with no next step (installedCode, parts/health-snap.js).
+    // When conveyorUpdate is present, render Conveyor version, Host / Board drift, CLI launcher, Board & Terminal
+    // service, and Pinned projects checks (parts/update-rules.js) in place of the opaque Dashboard code row.
+    // Otherwise preserve the existing Dashboard code row (installedCode or checkout record) unchanged.
+    const whole = ctx.unfiltered && ctx.unfiltered();
+    const updApi = window.DASH_APP.update || null;
+    const updRules = window.UPDATE_RULES || null;
+    const cu = (d.conveyorUpdate && typeof d.conveyorUpdate === 'object' ? d.conveyorUpdate : null)
+      || (whole && whole.conveyorUpdate && typeof whole.conveyorUpdate === 'object' ? whole.conveyorUpdate : null)
+      || (updApi && typeof updApi.cu === 'function' ? updApi.cu() : null);
+    const updRows = cu && updRules && typeof updRules.healthChecksOf === 'function'
+      ? updRules.healthChecksOf(cu, {
+        me: updApi && typeof updApi.me === 'function' ? updApi.me() : null,
+        checking: Boolean(updApi && typeof updApi.checking === 'function' && updApi.checking()),
+        checkedAgo: updApi && typeof updApi.checkedAgo === 'function' ? updApi.checkedAgo() : '',
+        pinAgo: updApi && typeof updApi.pinAgo === 'function' ? updApi.pinAgo() : '',
+      })
+      : null;
     const u = d.update, inst = window.DASH_APP.use('health-snap', {}).installedCode(u);
-    if (inst) {
+    if (Array.isArray(updRows) && updRows.length) {
+      updRows.forEach((ur) => {
+        const chipNode = updApi && typeof updApi.chipEl === 'function'
+          ? updApi.chipEl(ur.chip.label, ur.chip.tone, ur.chip.spinner)
+          : ctx.chip(ur.chip.label, ur.chip.tone === 'purple' ? 'quiet' : ur.chip.tone);
+        const detail = [ctx.text.fill(h('span', 'detail'), ur.text, null, new Set(), 'text-sentence')];
+        ur.actions.forEach((a) => {
+          const btn = h('button', `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-quiet'}`, a.label);
+          btn.type = 'button';
+          btn.dataset.act = `update-${a.id}`;
+          if (a.disabled) btn.disabled = true;
+          if (a.title) btn.title = a.title;
+          btn.addEventListener('click', () => { if (updApi && typeof updApi.act === 'function') updApi.act(a.id, cu, null); });
+          detail.push(btn);
+        });
+        if (ur.readonlyNote) detail.push(ctx.chip(ur.readonlyNote, 'quiet'));
+        if (ur.output) detail.push(ur.output);
+        const row = check(ur.label, chipNode, ...detail);
+        if (ur.next) row.next = ctx.text.fill(h('span'), ur.next, null, new Set(), 'text-sentence');
+        if (ur.alwaysShow) row.alwaysShow = true;
+      });
+    } else if (inst) {
       check('Dashboard code', ctx.chip(inst.chip, inst.tone), inst.text);
     } else if (u && typeof u === 'object') {
       const m = u.moved && typeof u.moved === 'object' ? u.moved : null, ahead = u.error && Number.isInteger(u.ahead) && u.ahead > 0 ? u.ahead : null;
@@ -455,17 +494,17 @@ window.DASH_APP.panel({
     });
     const pane = pluginPane(bugs, ctx);
     // Failing first (faults, then warnings, each in the order drawn), each with its next step before its output; the
-    // rest fold into "N checks fine". While a check here is a fault or another panel could not read its data
-    // (ctx.faults()), the Data row and its restart stay out of the fold, where the texts that name the restart send
-    // the owner (#115).
+    // rest (unless alwaysShow is set) fold into "N checks fine". While a check here is a fault or another panel could
+    // not read its data (ctx.faults()), the Data row and its restart stay out of the fold, where the texts that name
+    // the restart send the owner (#115).
     const rank = (row) => healthRank(row.dd);
-    const shown = (row) => rank(row) < 2 || (row === data && (rows.some((r) => rank(r) === 0) || ctx.faults()));
+    const shown = (row) => rank(row) < 2 || row.alwaysShow || (row === data && (rows.some((r) => rank(r) === 0) || ctx.faults()));
     const failing = rows.filter(shown).sort((a, b) => rank(a) - rank(b));
     const fine = rows.filter((row) => !shown(row));
     const list = (rs) => {
       const dl = h('dl', 'checks');
       rs.forEach((row) => {
-        if (row.next && rank(row) < 2) {
+        if (row.next && (rank(row) < 2 || row.alwaysShow)) {
           const p = h('p', 'check-next', 'Next: ');
           p.append(...[].concat(row.next)); // a next step is its text, or its text and nodes (a link)
           row.dd.insertBefore(p, row.dd.querySelector(':scope > details.output'));
@@ -741,8 +780,9 @@ function healthWorkView(ctx, d) {
     if (!groups.length && !other.length) det.append(h('p', 'work-state', 'Nothing is busy.'));
     groups.forEach((g) => {
       const div = h('div', g.closed ? 'work-group work-left' : 'work-group');
-      const head = h('p', 'work-head fact-row'), repo = ctx.text.repoOf(recordOf(g.project)); // as parts (ctx.text): its issue (a link in its project's record's repoUrl; else card id), its step (or left-over work) a chip, its CPU a measure
-      head.append(ctx.text.named(g.issue ? 'issue' : 'card', g.issue ? `#${g.issue}` : String(g.card || ''), repo && Number.isInteger(g.issue) && g.issue > 0 ? `${repo}/issues/${g.issue}` : undefined), h('span', null, `(${g.project})`), g.closed ? ctx.chip('closed: left over', 'warn') : ctx.chip(`${g.step || 'unknown'} step`, 'info'), ctx.text.measure('CPU', pct(g.cpu))); div.append(head, procs(g.processes));
+      const head = h('p', 'work-head fact-row'), repo = ctx.text.repoOf(recordOf(g.project)); // as parts (ctx.text): its issue (a link to issueUrl, falling back to repoUrl; else card id), its step (or left-over work) a chip, its CPU a measure
+      const issueItem = g.issue ? g : { name: String(g.card || '') };
+      head.append(ctx.text.named(g.issue ? 'issue' : 'card', ctx.text.issueLabel(issueItem), ctx.text.issueHref(issueItem, repo)), h('span', null, `(${g.project})`), g.closed ? ctx.chip('closed: left over', 'warn') : ctx.chip(`${g.step || 'unknown'} step`, 'info'), ctx.text.measure('CPU', pct(g.cpu))); div.append(head, procs(g.processes));
       if (g.stop) { const p = h('p', 'work-stop', 'Stop them: '); p.append(h('code', null, g.stop)); div.append(p); }
       det.append(div);
     });

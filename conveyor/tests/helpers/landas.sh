@@ -10,7 +10,8 @@ la_rec() { # <command...>
   local a=("$@")
   # shellcheck disable=SC2034 # HERE is read by the lines of conveyor.sh (and commands/run.sh: la_loop) run by the eval
   ( HERE=$SRC; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; set --
-    eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh")"
+    # Skip the checkout-independent dispatch block (no-arg / help / version / login) so set -- initializes the shell.
+    eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^# Checkout-independent commands/p; /^\. "\$HERE\/lib\/paths.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh")"
     "${a[@]}" )
 }
 

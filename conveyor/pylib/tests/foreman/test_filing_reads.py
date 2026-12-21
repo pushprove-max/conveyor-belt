@@ -6,6 +6,7 @@ refusal when the checks stop on an error (filing.py _cause). Run by conveyor/uni
 # unit: conveyor/pylib/foreman/filing_exceptions.py
 # unit: conveyor/pylib/foreman/filing_donewhen.py
 # unit: conveyor/pylib/foreman/filing.py
+# unit: conveyor/pylib/foreman/filing_fast.py
 import io
 import json
 import os
@@ -21,6 +22,7 @@ from pylib.foreman import (
     filing_cause,
     filing_donewhen,
     filing_exceptions,
+    filing_fast,
     main,
     run,
 )
@@ -177,6 +179,96 @@ class InProcess(unittest.TestCase):
         d = json.loads(out.getvalue())["hookSpecificOutput"]
         self.assertEqual(d["permissionDecision"], "deny", d)
         self.assertIn("the filing checks did not run (ValueError: bad body)", d["permissionDecisionReason"])
+
+    def test_fast_check_no_regex_bypass(self):
+        # Bug caught (follow-up #0 E1): fast_check() skipped parsing when _fast_mentions() found no plain-text
+        # gh+edit or control+release words, letting $'...' quotes, ${...} expansions, or piped shells bypass scoping.
+        denied_cmds = [
+            "gh issue -R other/beta edit 5 --body x",
+            "gh -R other/beta issue edit 5 --body x",
+            'g"h" issue edit 5 -R other/beta --body x',
+            r"gh issue -R other/beta $'\x65dit' 5 --body x",
+            "e=ed; gh issue -R other/beta ${e}it 5 --body x",
+            r"g$''h issue -R other/beta $'\x65dit' 5 --body x",
+            "g=g; e=ed; ${g}h issue -R other/beta ${e}it 5 --body x",
+            r"printf '\x67h issue -R other/beta \x65dit 5 --body x' | bash",
+            "bash -c 'conveyor.sh control release 5'",
+            "eval 'gh issue -R other/beta edit 5 --body x'",
+        ]
+        allowed_cmds = [
+            ("gh issue edit 5 --body-file b.md", True),
+            ("gh issue edit 5 -R example/alpha --title 'Updated'", True),
+            ("ls -la", None),
+            ('git commit -m "document gh issue edit"', None),
+            ("git add -A && git commit -m \"$(cat <<'EOF'\nfix: scope control release\nEOF\n)\"", None),
+            ("gh issue view 5", None),
+        ]
+        with mock.patch.object(filing_fast, "fast_lane_context", lambda _ev: ("/tmp/alpha", "example/alpha")), \
+                mock.patch.object(filing_fast, "_git_main", lambda _d: "/tmp/alpha"):
+            for cmd in denied_cmds:
+                reasons = []
+                with mock.patch.object(run, "IN", hook(cmd)):
+                    got = filing_fast.fast_check(reasons.append)
+                self.assertIs(got, False, f"expected deny for {cmd!r}, got {got!r}")
+                self.assertTrue(reasons, f"missing deny reason for {cmd!r}")
+            for cmd, want in allowed_cmds:
+                reasons = []
+                with mock.patch.object(run, "IN", hook(cmd)):
+                    got = filing_fast.fast_check(reasons.append)
+                self.assertIs(got, want, f"for {cmd!r}: got {got!r} want {want!r} reasons={reasons}")
+
+    def test_fast_check_gh_allowlist(self):
+        # Bug caught (follow-up #0 F1 / E1): _fast_words_unsafe() checked only for "edit" in gh commands, letting
+        # gh api PATCH, gh alias set / alias invocation, non-allowlisted gh subcommands, env overrides, and wrappers
+        # bypass fast_check() and admit() with no lane-fast deny or ruling log.
+        denied_cmds = [
+            "gh api -X PATCH repos/other/beta/issues/5 -f body=x",
+            "gh alias set e 'issue edit'",
+            "gh e 5 -R other/beta --body x",
+            "gh api repos/other/beta/issues/5",
+            "gh issue close 5 -R other/beta",
+            "gh -R other/beta issue view 5",
+            "gh issue -R other/beta view 5",
+            "GH_REPO=other/beta gh issue view 5",
+            "GH_PAGER=\"sh -c 'gh issue edit 5 -R other/beta --body x'\" gh issue view 5",
+            "gh-write issue view 5",
+            "/usr/bin/gh issue view 5",
+            "env gh api -X PATCH repos/other/beta/issues/5 -f body=x",
+            "env /usr/bin/gh e 5 -R other/beta --body x",
+            "env -S 'gh api -X PATCH repos/other/beta/issues/5 -f body=x'",
+            "nice gh e 5 -R other/beta --body x",
+            "gh issue view 5 && gh api -X PATCH repos/other/beta/issues/5 -f body=x",
+        ]
+        allowed_cmds = [
+            ("gh issue view 5", None),
+            ("gh issue list", None),
+            ("gh pr view 12", None),
+            ("gh repo view", None),
+            ("gh issue create --title t --body-file b.md", None),
+            ("git add -- conveyor/tests/stubs/gh", None),
+            ("gh issue edit 5 --body-file b.md", True),
+        ]
+        with mock.patch.object(filing_fast, "fast_lane_context", lambda _ev: ("/tmp/alpha", "example/alpha")), \
+                mock.patch.object(filing_fast, "_git_main", lambda _d: "/tmp/alpha"):
+            for cmd in denied_cmds:
+                reasons = []
+                with mock.patch.object(run, "IN", hook(cmd)):
+                    got = filing_fast.fast_check(reasons.append)
+                self.assertIs(got, False, f"expected deny for {cmd!r}, got {got!r}")
+                self.assertTrue(reasons, f"missing deny reason for {cmd!r}")
+            for cmd, want in allowed_cmds:
+                reasons = []
+                with mock.patch.object(run, "IN", hook(cmd)):
+                    got = filing_fast.fast_check(reasons.append)
+                self.assertIs(got, want, f"for {cmd!r}: got {got!r} want {want!r} reasons={reasons}")
+            # Verify through filing.admit() so files.jq unfiled dropping gh api PATCH cannot skip denial.
+            payload = hook("gh api -X PATCH repos/other/beta/issues/5 -f body=x")
+            out = io.StringIO()
+            with mock.patch.object(run, "IN", payload), mock.patch.object(run, "VALS", [json.loads(payload)]), \
+                    mock.patch("sys.stdout", out):
+                self.assertFalse(filing.admit(), out.getvalue())
+        got = json.loads(out.getvalue())["hookSpecificOutput"]
+        self.assertEqual(got["permissionDecision"], "deny", got)
 
 
 if __name__ == "__main__":

@@ -341,13 +341,21 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         os.makedirs(os.path.join(self.standalone, ".claude", "scripts"))
         os.makedirs(os.path.join(self.standalone, "conveyor", "lib"))
         shutil.copy2(os.path.join(SCRIPTS, "dashboard_panels.sh"), os.path.join(self.standalone, ".claude", "scripts"))
+        shutil.copy2(os.path.join(SCRIPTS, "dashboard_panels_history.sh"), os.path.join(self.standalone, ".claude", "scripts"))
         shutil.copy2(os.path.join(SCRIPTS, "dashboard_needs.json"), os.path.join(self.standalone, ".claude", "scripts"))
         shutil.copy2(os.path.join(CONVEYOR, "lib", "heals.sh"), os.path.join(self.standalone, "conveyor", "lib"))
         shutil.copy2(os.path.join(CONVEYOR, "lib", "control-defaults.json"), os.path.join(self.standalone, "conveyor", "lib"))
         self.run_dir = os.path.join(self.tmp, "run")
         os.makedirs(self.run_dir)
 
-    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None):
+    def _write_json_or_rm(self, path, obj):
+        if os.path.islink(path) or os.path.exists(path):
+            os.unlink(path)
+        if obj is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(obj, f)
+
+    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None, cupd=None, dism=None, plugin_ver=None):
         def dump(name, obj):
             p = os.path.join(self.run_dir, name)
             with open(p, "w", encoding="utf-8") as f:
@@ -365,19 +373,30 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         if fm is not None:
             paths["fm"] = dump("foremen.json", fm)
         upd_path = os.path.join(self.tmp, "update.json")
-        if upd is not None:
-            with open(upd_path, "w", encoding="utf-8") as f:
-                json.dump(upd, f)
-        elif os.path.exists(upd_path):
-            os.unlink(upd_path)
+        cupd_path = os.path.join(self.tmp, "conveyor-update.json")
+        dism_path = os.path.join(self.tmp, "update-dismissed.json")
+        self._write_json_or_rm(upd_path, upd)
+        self._write_json_or_rm(cupd_path, cupd)
+        self._write_json_or_rm(dism_path, dism)
+        pdir = os.path.join(self.standalone, ".claude-plugin")
+        pfile = os.path.join(pdir, "plugin.json")
+        if plugin_ver is not None:
+            os.makedirs(pdir, exist_ok=True)
+            self._write_json_or_rm(pfile, {"version": plugin_ver})
+        elif os.path.exists(pfile) or os.path.islink(pfile):
+            os.unlink(pfile)
         paths["upd"] = upd_path
+        paths["cupd"] = cupd_path
+        paths["dism"] = dism_path
+        paths["board_root"] = self.standalone
         return paths
 
-    def _run_jq_panels(self, mode, fnt="{}", inst="", idle="null"):
+    def _run_jq_panels(self, mode, fnt="{}", inst="", idle="null", here=None):
+        here = here or os.path.join(self.standalone, ".claude", "scripts")
         env = dict(os.environ)
         env.update(
             TZ="UTC",
-            HERE=os.path.join(self.standalone, ".claude", "scripts"),
+            HERE=here,
             RUN=self.run_dir,
             OUT=self.tmp,
             NOW=str(NOW),
@@ -426,7 +445,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
                 "--dec", paths["dec"], "--lanes", paths["lanes"], "--fm", paths["fm"],
                 "--kinds", os.path.join(SCRIPTS, "dashboard_needs.json"),
                 "--ctl0", os.path.join(CONVEYOR, "lib", "control-defaults.json"),
-                "--upd-file", paths["upd"], "--fnt", fnt, "--inst", inst,
+                "--upd-file", paths["upd"],
+                "--conveyor-upd-file", paths["cupd"],
+                "--dismissed-file", paths["dism"],
+                "--board-root", paths["board_root"],
+                "--fnt", fnt, "--inst", inst,
                 "--at", AT, "--idle", str(idle), "--local-day", LOCAL_DAY,
             ]
             if mode == "limit":
@@ -435,8 +458,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(rc, 0, f"py panels {mode} failed: {stderr}")
         return stdout
 
-    def _assert_parity(self, mode, paths, fnt="{}", inst="", idle="null"):
-        jq_out = self._run_jq_panels(mode, fnt=fnt, inst=inst, idle=idle)
+    def _assert_parity(self, mode, paths, fnt="{}", inst="", idle="null", here=None):
+        jq_out = self._run_jq_panels(mode, fnt=fnt, inst=inst, idle=idle, here=here)
         py_out = self._run_py_panels(mode, paths, fnt=fnt, inst=inst, idle=idle)
         jq_lines = jq_out.splitlines()
         py_lines = py_out.splitlines()
@@ -492,6 +515,389 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             )
             self.assertNotEqual(rc, 0)
             self.assertIn("panel assembly failed", stderr)
+
+    def test_machine_pause_until_and_quiet_parity(self):
+        """Bug caught: machine.pauseUntil, machine.projects[].pauseUntil, or rules.quiet missing or diverging
+        between Python panels.py and jq fallback dashboard_panels.sh."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        conv["records"][0]["snap"]["health"]["machine"].update({"paused": True, "pauseUntil": "2026-12-09T14:00:00Z"})
+        conv["records"][0]["snap"]["control"].update({"mode": "pause", "pauseUntil": "2026-12-09T13:30:00Z"})
+        conv["records"][0]["snap"]["control"]["rules"]["quiet"] = "22:00-06:00"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        self._assert_parity("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600")
+        out = json.loads(self._run_py_panels("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600").splitlines()[1])
+        machine = out["panels"]["machine"]["data"]
+        self.assertEqual(machine["pauseUntil"], "2026-12-09T14:00:00Z")
+        self.assertEqual(machine["projects"][0]["pauseUntil"], "2026-12-09T13:30:00Z")
+        self.assertEqual(machine["projects"][0]["rules"]["quiet"], "22:00-06:00")
+
+    def test_conveyor_update_and_skipped_parity(self):
+        """Bug caught: health and machine panels omitting conveyorUpdate, reading mismatched installs, or diverging
+        between Python panels.py and jq fallback on skipped tags or 12-char board_install prefix matching."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        host_sha = "b" * 12 + "1" * 28
+        conv["records"][0]["snap"]["health"].update({"machineCommit": host_sha, "machineVersion": "1.61.0"})
+        cupd = {
+            "checkedAt": AT,
+            "install": "bbbbbbbbbbbb",
+            "channel": "releases",
+            "current": {"version": "1.61.0", "commit": host_sha, "source": "install", "machineCommit": host_sha, "defaultVersion": host_sha},
+            "latest": {"version": "1.62.0", "commit": "c" * 40, "tag": "v1.62.0"},
+            "policy": {"mode": "auto", "when": "window", "windowUtc": "23:00-02:00", "channel": "releases", "pin": None},
+            "pin": None,
+            "launcher": {"path": "$HOME/.local/bin/conveyor", "state": "user-managed", "target": None},
+            "worker": None,
+            "error": None,
+            "autoApplied": False,
+            "autoSkipReason": "outside-window",
+            "backoffUntil": None,
+        }
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cupd=cupd, dism={"skipped": "v1.62.0"}, plugin_ver="1.61.0")
+        self._assert_parity("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600")
+        doc = json.loads(self._run_py_panels("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600").splitlines()[1])
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual(cu, doc["panels"]["machine"]["data"]["conveyorUpdate"])
+        self.assertEqual(cu["skipped"], "v1.62.0")
+        self.assertFalse(cu["drift"])
+        self.assertEqual(cu["host"], {"name": "devbox", "version": "1.61.0", "commit": host_sha})
+        self.assertEqual(cu["board"], {"version": "1.61.0", "commit": host_sha})
+        self.assertEqual(cu["autoSkipReason"], "outside-window")
+
+    def test_conveyor_update_drift_and_odd_inputs_parity(self):
+        """Bug caught: SSH host-vs-Board version/commit drift misreported, checkout mode losing drift, or invalid/symlink
+        update-dismissed.json and wrong-install conveyor-update.json leaking stale state."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        host_sha = "a" * 40
+        conv["records"][0]["snap"]["health"].update({"machineCommit": host_sha, "machineVersion": "1.60.0"})
+        fnt_s = json.dumps(fnt)
+        # 1. Version + commit mismatch on installed Board.
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cupd={"install": "aaaaaaaaaaaa", "latest": None}, dism={"skipped": None}, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual(cu, doc["panels"]["machine"]["data"]["conveyorUpdate"])
+        self.assertNotIn("latest", cu)
+        self.assertTrue(cu["drift"])
+        self.assertIsNone(cu["skipped"])
+        self.assertEqual(cu["host"], {"name": "devbox", "version": "1.60.0", "commit": host_sha})
+        self.assertEqual(cu["board"], {"version": "1.61.0", "commit": "bbbbbbbbbbbb"})
+        # 2. Matching version, differing commit -> drift True.
+        conv["records"][0]["snap"]["health"]["machineVersion"] = "1.61.0"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
+        self.assertTrue(doc["panels"]["health"]["data"]["conveyorUpdate"]["drift"])
+        # 3. Full 40-char install folder matching host commit -> board.commit is full SHA and drift is False.
+        inst_root = os.path.join(self.tmp, host_sha)
+        os.makedirs(os.path.join(inst_root, ".claude", "scripts"))
+        os.makedirs(os.path.join(inst_root, ".claude-plugin"))
+        os.makedirs(os.path.join(inst_root, "conveyor", "lib"))
+        for name in ("dashboard_panels.sh", "dashboard_panels_history.sh", "dashboard_needs.json"):
+            shutil.copy2(os.path.join(SCRIPTS, name), os.path.join(inst_root, ".claude", "scripts"))
+        shutil.copy2(os.path.join(CONVEYOR, "lib", "heals.sh"), os.path.join(inst_root, "conveyor", "lib"))
+        shutil.copy2(os.path.join(CONVEYOR, "lib", "control-defaults.json"), os.path.join(inst_root, "conveyor", "lib"))
+        with open(os.path.join(inst_root, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": "1.61.0"}, f)
+        paths["board_root"] = inst_root
+        self._assert_parity("full", paths, fnt=fnt_s, inst=host_sha[:12], here=os.path.join(inst_root, ".claude", "scripts"))
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=host_sha[:12]))
+        cu = doc["panels"]["machine"]["data"]["conveyorUpdate"]
+        self.assertFalse(cu["drift"])
+        self.assertEqual(cu["board"]["commit"], host_sha)
+        # 4. Checkout mode (inst="") over SSH with differing host version -> drift True and board.commit None.
+        conv["records"][0]["snap"]["health"]["machineVersion"] = "1.60.0"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertTrue(cu["drift"])
+        self.assertIsNone(cu["board"]["commit"])
+
+    def test_conveyor_update_invalid_dismissed_and_unreachable_parity(self):
+        """Bug caught: extra-key or symlink update-dismissed.json leaking a skipped tag, or unreachable host
+        (records: None) crashing or emitting bogus drift in health.conveyorUpdate."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        board_sha = "b" * 40
+        conv["records"][0]["snap"]["health"].update({"machineCommit": "a" * 40, "machineVersion": "1.60.0"})
+        fnt_s = json.dumps(fnt)
+        # Extra key and symlink update-dismissed.json are ignored as skipped: None.
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, dism={"skipped": "v9.9.9", "extra": 1}, plugin_ver="1.60.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        self.assertIsNone(doc["panels"]["health"]["data"]["conveyorUpdate"]["skipped"])
+        real_dism = os.path.join(self.tmp, "real-dism.json")
+        with open(real_dism, "w", encoding="utf-8") as f:
+            json.dump({"skipped": "v9.9.9"}, f)
+        os.unlink(paths["dism"])
+        os.symlink(real_dism, paths["dism"])
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        self.assertIsNone(doc["panels"]["health"]["data"]["conveyorUpdate"]["skipped"])
+        # Unreachable host (records: None) emits health.conveyorUpdate with drift False and machine.data None.
+        conv_down = {"host": "devbox", "local": False, "reachable": False, "error": "host down", "records": None}
+        paths = self._write_inputs(conv_down, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst=board_sha[:12])
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=board_sha[:12]))
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertFalse(cu["drift"])
+        self.assertEqual(cu["host"], {"name": "devbox", "version": None, "commit": None})
+        self.assertIsNone(doc["panels"]["machine"]["data"])
+
+    def test_issue_url_and_tracker_health_parity(self):
+        """Bug caught: link($r) / _link() ignored issueUrl (including explicit null for local trackers) or dropped
+        trackerType/trackerHealth from health.records between Python panels.py and jq dashboard_panels.sh."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        conv["records"][0]["snap"]["health"].update({
+            "trackerType": "gitlab",
+            "trackerHealth": {"type": "gitlab", "ok": True, "reached": True, "why": None, "readAt": "1"},
+        })
+        conv["records"][0]["snap"]["landed"][0].update({
+            "issueKey": "ENG-42",
+            "issueUrl": "https://gitlab.example.com/grp/proj/-/issues/42",
+        })
+        conv["records"][1]["snap"]["landed"] = [{
+            **conv["records"][0]["snap"]["landed"][0],
+            "card": "c-local",
+            "issue": 9,
+            "issueKey": "LOC-9",
+            "issueUrl": None,
+        }]
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
+        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
+        cards = {c["card"]: c for c in doc["panels"]["landed"]["data"]["cards"]}
+        self.assertEqual(cards["c-local"]["issueKey"], "LOC-9")
+        self.assertIsNone(cards["c-local"]["url"])
+        gl_card = next(c for c in cards.values() if c.get("issueKey") == "ENG-42")
+        self.assertEqual(gl_card["url"], "https://gitlab.example.com/grp/proj/-/issues/42")
+        rec0 = doc["panels"]["health"]["data"]["records"][0]
+        self.assertEqual(rec0["trackerType"], "gitlab")
+        self.assertEqual(rec0["trackerHealth"]["type"], "gitlab")
+
+    def test_retrying_and_followup_tracker_keys_and_urls_parity(self):
+        """Bug caught: panels.py / dashboard_panels.sh dropped fixKey/fixUrl on retrying items and
+        followupKey/followupUrl on landed cards when deriving them from belt/queue metadata."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        gl_fu = "https://gitlab.example.com/grp/proj/-/issues/105"
+        gl_fix = "https://gitlab.example.com/grp/proj/-/issues/106"
+        conv["records"][0]["snap"]["belt"].append({
+            "card": "c-fu", "issue": 105, "issueKey": "ENG-105", "issueUrl": gl_fu,
+            "title": "Follow-up", "step": "build", "landed": False,
+        })
+        conv["records"][0]["snap"]["belt"].append({
+            "card": "c-push-fail", "issue": 104, "issueKey": "ENG-104",
+            "title": "Push fail", "step": "push", "landed": True,
+            "track": {"steps": [{}, {}, {}, {}, {}, {"state": "failed"}], "reason": "push error"},
+        })
+        conv["records"][0]["snap"]["belt"].append({
+            "card": "c-fix", "issue": 106, "issueKey": "ENG-106", "issueUrl": gl_fix,
+            "title": "Fix", "step": "build", "landed": False, "parent": 104,
+        })
+        conv["records"][0]["snap"]["landed"][0].update({
+            "issueKey": "ENG-42",
+            "issueUrl": "https://gitlab.example.com/grp/proj/-/issues/42",
+            "followups": [105],
+        })
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
+        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
+        retrying = next(x for x in doc["panels"]["needs"]["data"]["retrying"] if x["card"] == "c-push-fail")
+        self.assertEqual((retrying["fix"], retrying["fixKey"], retrying["fixUrl"]), (106, "ENG-106", gl_fix))
+        landed = next(x for x in doc["panels"]["landed"]["data"]["cards"] if x.get("issueKey") == "ENG-42")
+        self.assertEqual((landed["followupKey"], landed["followupUrl"]), ("ENG-105", gl_fu))
+
+    def test_snapshot_emitters_issue_meta_and_tracker_health(self):
+        """Bug caught: snapshot/issues.py, snapshot/healthin.py, and snapshot/snapdefs.py never emitted
+        issueKey, issueUrl, trackerType, or trackerHealth into snapshot records."""
+        from unittest import mock
+
+        from pylib.snapshot import healthin as snap_healthin
+        from pylib.snapshot import issues as snap_issues
+        from pylib.snapshot.snapdefs import Snap
+
+        fake_f = mock.Mock()
+        fake_f.github = ""
+        fake_f.main = "/repo"
+        fake_f.now = "1700000000"
+        fake_f.clock.return_value = 1700000000.0
+        fake_f.get.return_value = "linear"
+        fake_f.path.return_value = "/nonexistent-control"
+
+        fake_drv = mock.Mock()
+        fake_drv.list_issues.return_value = [
+            {"number": 42, "key": "ENG-42", "url": "https://linear.example.com/issue/ENG-42", "body": "", "labels": []},
+        ]
+        fake_drv.auth_status.return_value = {"ok": True}
+        fake_drv.reach_check.return_value = {"ok": True}
+
+        with mock.patch.object(snap_issues, "get_tracker", return_value=fake_drv), \
+                mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
+            got_issues = snap_issues.openissues(fake_f, snap_issues.FIELDS)
+            tt, th = snap_healthin.trackerhealth(fake_f)
+
+        self.assertEqual(got_issues[0]["key"], "ENG-42")
+        self.assertEqual(got_issues[0]["url"], "https://linear.example.com/issue/ENG-42")
+        self.assertEqual(tt, "linear")
+        self.assertEqual((th["type"], th["ok"], th["reached"]), ("linear", True, True))
+
+        s = Snap({
+            "hs": {"time": AT, "trackerType": "linear", "unpushed": []},
+            "control": {}, "all": [[], []], "iss": got_issues, "max": 3,
+            "tt": {"tac": {}, "tid": {}}, "ow": [], "q": {}, "lim": [], "wait": 300,
+        })
+        self.assertEqual(s.issmeta({"issue": 42}), {
+            "issueKey": "ENG-42",
+            "issueUrl": "https://linear.example.com/issue/ENG-42",
+        })
+        self.assertEqual(s.issmeta({"issue": 99}), {"issueKey": "#99"})
+
+        s_local = Snap({
+            "hs": {"time": AT, "trackerType": "local", "unpushed": []},
+            "control": {}, "all": [[], []], "iss": [{"number": 7, "key": "LOC-7", "url": None}], "max": 3,
+            "tt": {"tac": {}, "tid": {}}, "ow": [], "q": {}, "lim": [], "wait": 300,
+        })
+        self.assertEqual(s_local.issmeta({"issue": 7}), {"issueKey": "LOC-7", "issueUrl": None})
+        self.assertEqual(s_local.issmeta({"issue": 8}), {"issueKey": "#8", "issueUrl": None})
+
+    def test_tracker_openissues_benefityes_no_edit_history(self):
+        """Bug caught: snapshot/issues.py skipped benefit approval checks on non-GitHub trackers, leaving
+        owner-approved issues held as nobenefit on the Board while the engine picked them."""
+        from unittest import mock
+
+        from pylib.snapshot import benefitwait as snap_bw
+        from pylib.snapshot import issues as snap_issues
+
+        fake_f = mock.Mock()
+        fake_f.github = ""
+        fake_f.main = "/repo"
+        fake_f.now = "1700000000"
+        fake_f.clock.return_value = 1700000000.0
+        fake_f.get.side_effect = lambda key: "local" if key == "tracker.type" else ["owner"] if key == "owners" else None
+        fake_f.path.return_value = "/nonexistent-control"
+
+        issues_data = [
+            {"number": 1, "title": "A", "body": "Benefit: Not measured", "labels": []},
+            {"number": 2, "title": "B", "body": "Benefit: Not measured", "labels": []},
+            {"number": 3, "title": "C", "body": "Benefit: Not measured", "labels": []},
+            {"number": 4, "title": "D", "body": "Benefit: Not measured", "labels": []},
+        ]
+        by_num = {
+            1: {"comments": [{"author": {"login": "owner"}, "body": "Benefit approved: ship it", "lastEditedAt": None}]},
+            2: {"comments": [{"author": {"login": "owner"}, "body": "Benefit approved: ship it", "lastEditedAt": "2026-12-20T00:00:00Z"}]},
+            3: {"comments": []},
+            4: {"comments": [{"author": {"login": "other"}, "body": "Benefit approved: lgtm", "lastEditedAt": None}]},
+        }
+        labels_by_num = {
+            1: [],
+            2: [],
+            3: [{"event": "labeled", "actor": {"login": "owner"}, "label": {"name": "benefit-approved"}}],
+            4: [{"event": "labeled", "actor": {"login": "other"}, "label": {"name": "benefit-approved"}}],
+        }
+        fake_drv = mock.Mock()
+        fake_drv.capabilities.return_value = {"edit_history": False}
+        fake_drv.auth_status.return_value = {"ok": True, "login": "owner"}
+        fake_drv.list_issues.return_value = issues_data
+        fake_drv.get_issue.side_effect = lambda n: by_num[n]
+        fake_drv.label_events.side_effect = lambda n: labels_by_num[n]
+
+        with mock.patch.object(snap_issues, "get_tracker", return_value=fake_drv), \
+                mock.patch.object(snap_issues, "gh", side_effect=AssertionError("gh must not be called")):
+            got = snap_issues.openissues(fake_f, snap_issues.FIELDS)
+
+        self.assertEqual([i.get("benefitYes") for i in got], [True, False, True, False])
+        self.assertEqual([snap_bw.benefitwait(i) for i in got], [False, True, False, True])
+
+    def test_trackerhealth_preserves_why_on_reach_failure(self):
+        """Bug caught: healthin.trackerhealth() dropped reach_check's why/error whenever auth_status returned ok=True."""
+        from unittest import mock
+
+        from pylib.snapshot import healthin as snap_healthin
+
+        fake_f = mock.Mock(main="/repo")
+        fake_f.get.return_value = "linear"
+        fake_drv = mock.Mock()
+        fake_drv.auth_status.return_value = {"ok": True}
+        fake_drv.reach_check.return_value = {"ok": False, "why": "API endpoint unreachable"}
+        with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
+            tt, th = snap_healthin.trackerhealth(fake_f)
+        self.assertEqual(tt, "linear")
+        self.assertEqual((th["ok"], th["reached"], th["why"]), (True, False, "API endpoint unreachable"))
+
+    def test_healthrun_emits_tracker_type_health_and_before_meta(self):
+        """Bug caught: healthrun.py omitted trackerType/trackerHealth from the health record or dropped
+        issueKey/issueUrl on before entries for non-GitHub trackers."""
+        from unittest import mock
+
+        from pylib.snapshot import healthin as snap_healthin
+        from pylib.snapshot import healthrun as snap_healthrun
+
+        fake_f = mock.Mock(main="/repo", cards="/nonexistent", st="/nonexistent", repo="example/ex", nowmax=3)
+        fake_f.get.side_effect = lambda key: "gitlab" if key == "tracker.type" else [] if key == "labels.nonProductAreas" else None
+        fake_f.o = {}
+        fake_f.tun.return_value = 60
+        fake_f.names.return_value = (None, "", "")
+        fake_f.path.return_value = "/nonexistent-file"
+
+        issues = [{
+            "number": 12,
+            "key": "GL-12",
+            "url": "https://gitlab.example.com/grp/proj/-/issues/12",
+            "title": "Visible change",
+            "body": "## What customers or staff will see\n\nA new status badge.\n",
+            "labels": [],
+            "createdAt": AT,
+        }]
+        bf = snap_healthrun.befores(fake_f, issues, [], {})
+        self.assertEqual([(b["issue"], b["issueKey"], b["issueUrl"]) for b in bf],
+                         [(12, "GL-12", "https://gitlab.example.com/grp/proj/-/issues/12")])
+
+        fake_th = {"type": "gitlab", "ok": True, "reached": True, "why": None, "readAt": "123"}
+        quiet = {k: mock.Mock(return_value=None) for k in ("blocknow", "pushing", "pushlast", "mhost", "guardhold", "capnow")}
+        with mock.patch.multiple(snap_healthin, loopruns=mock.Mock(return_value=False),
+                                 machinedaywhy=mock.Mock(return_value=None),
+                                 trackerhealth=mock.Mock(return_value=("gitlab", fake_th)),
+                                 machineinfo=mock.Mock(return_value=(None, None)),
+                                 machinerefuses=mock.Mock(return_value=False),
+                                 **quiet), \
+                mock.patch.multiple(snap_healthrun.procs, snaphook=mock.Mock(), dfk=mock.Mock(return_value=None)), \
+                mock.patch.multiple(snap_healthrun.hostcli, inforce=mock.Mock(return_value={"models": {}, "efforts": {}}),
+                                    homes=mock.Mock(return_value=[]), routesnow=mock.Mock(return_value={})), \
+                mock.patch.object(snap_healthrun, "timesadd", side_effect=lambda _f, d: d):
+            m = snap_healthrun.Machine(fake_f, {}, None, lambda: None, NOW)
+            k = mock.Mock(redpush=[], cards="", unknown=None)
+            v = {"m": m, "now": NOW, "files": {"live": {}, "proof": {}, "testout": {}}, "gone": [],
+                 "st": {"engine": None, "cards": {}}, "ahead": [], "carry": [], "own": {}, "guard": None,
+                 "pool": None, "host": None, "cyc": [], "bf": bf, "pl": None, "lp": None, "lm": None}
+            out = snap_healthrun.body(fake_f, k, {}, [], [], v)
+        self.assertEqual(out["trackerType"], "gitlab")
+        self.assertEqual(out["trackerHealth"], fake_th)
+        self.assertEqual(out["before"], bf)
+
+    def test_benefit_edit_history_false_ignores_body_edits(self):
+        """Bug caught: benefit.benefityes(..., edit_history=False) still fell through to bytext() and accepted
+        body-only approvals when a tracker had no edit history."""
+        from pylib.snapshot import benefit as snap_benefit
+
+        body_approval = "Benefit: Not measured\nBenefit approved: owner ok"
+        iss = [{"number": 10, "body": "Benefit: Not measured"}]
+        r = {
+            "data": {
+                "viewer": {"login": "owner"},
+                "repository": {
+                    "owner": {"login": "owner"},
+                    "i10": {
+                        "number": 10,
+                        "body": body_approval,
+                        "author": {"login": "owner"},
+                        "userContentEdits": {"totalCount": 0, "nodes": []},
+                        "comments": {"nodes": []},
+                        "timelineItems": {"nodes": []},
+                    },
+                },
+            },
+        }
+        self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=True)[0]["benefitYes"], True)
+        self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=False)[0]["benefitYes"], False)
 
 
 if __name__ == "__main__":

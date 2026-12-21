@@ -1209,3 +1209,62 @@ test('Saved Plan card shows live planner spend and patches .saved-card-spend in 
   await settle(); await settle();
   assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $2.00', 'settled card does not double-count');
 });
+
+function twoProjects() {
+  const d = full(), r = d.panels.rules.data;
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  r.repos = ['sample', 'widgetshop'];
+  r.others = { widgetshop: { ...JSON.parse(JSON.stringify(r)), repo: 'widgetshop', repos: undefined, others: undefined } };
+  return d;
+}
+
+// Bug it catches (#3891 D1): with All projects active, Start plan silently sent the new plan to the default project
+// instead of requiring a Project choice starting on "Choose a project" with no value.
+test('Start plan under All projects requires choosing a project before enabling Start and posts that project', async () => {
+  const plans = { sample: [], widgetshop: [PLAN] };
+  const w = await page('?tab=plan', plans, twoProjects());
+  const project = () => $(w, '#plan-start-project');
+  assert.ok(project(), 'required Project select renders under All projects');
+  assert.equal(project().required, true, 'Project select is required');
+  assert.deepEqual([...project().options].map((o) => [o.value, o.textContent]),
+    [['', 'Choose a project'], ['sample', 'sample'], ['widgetshop', 'widgetshop']]);
+  assert.equal(project().value, '', 'Project select starts on no value');
+  type(w, '#plan-brief', 'Add board filters');
+  assert.equal($(w, '#plan-start').disabled, true, 'Start stays disabled until a project is chosen');
+  assert.match($(w, '#plan-start').title, /Choose a project before starting/);
+  assert.equal($(w, '#plan-brief').classList.contains('is-invalid'), false, 'missing project does not highlight brief as invalid');
+  $(w, '#plan-start').click();
+  assert.deepEqual(w.planPosts, [], 'no POST is sent without a chosen project');
+  choose(w, '#plan-start-project', 'widgetshop');
+  assert.equal($(w, '#plan-start').disabled, false, 'Start enables once a project and brief are set');
+  const post = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === 'api/plans') plans.widgetshop = [{ ...PLAN, id: 'fedcba987654' }, PLAN];
+    return post(url, opt);
+  };
+  $(w, '#plan-start').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{
+    url: 'api/plans',
+    body: { repo: 'widgetshop', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add board filters' },
+  }]);
+  assert.equal(new URL(w.location.href).searchParams.get('project'), null, 'global Show stays on All projects');
+  assert.equal(new URL(w.location.href).searchParams.get('repo'), 'widgetshop', 'steering switches to the started plan project');
+  assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop', 'workspace opens under the chosen project');
+  assert.match($(w, '.plan-head').textContent, /fedcba987654/, 'started plan opens in the chosen project');
+});
+
+// Bug it catches (#3891 D1): filtering Show to one project at the top showed an extra Project select in the composer
+// instead of starting the plan directly in that selected project.
+test('Start plan with one project selected at the top omits the Project field and posts that project', async () => {
+  const w = await page('?tab=plan&project=widgetshop', { sample: [], widgetshop: [] }, twoProjects());
+  assert.equal($(w, '#plan-start-project'), null, 'no extra Project field when one project is selected at top');
+  type(w, '#plan-brief', 'Single project plan');
+  assert.equal($(w, '#plan-start').disabled, false, 'Start is enabled once brief is filled');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{
+    url: 'api/plans',
+    body: { repo: 'widgetshop', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Single project plan' },
+  }]);
+});

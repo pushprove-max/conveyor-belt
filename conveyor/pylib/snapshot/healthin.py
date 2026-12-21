@@ -14,8 +14,12 @@ import sys
 import time
 
 from .. import views
+from ..control.checks import quietok, utc
+from ..tracker import get_tracker
+from ..tracker.base import TrackerError
 from . import procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
+from .issues import trackertype
 from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -213,6 +217,18 @@ def statenow(f, c, pct, free, spent, mday=None):
     return "paused by all-projects daily limit" if (mday() if mday else machinedaywhy(f, spent)) else s
 
 
+def quietuntil(f, c):
+    """The UTC end HH:MM when c.rules.quiet holds f's UTC clock, else None."""
+    r = c.get("rules") if isinstance(c, dict) else None
+    q = r.get("quiet") if isinstance(r, dict) else None
+    if not isinstance(q, str) or not quietok(q):
+        return None
+    start, end = q.split("-", 1)
+    hm = f.clockstr()[11:16]
+    active = (start <= hm < end) if start < end else (hm >= start or hm < end)
+    return end if active else None
+
+
 def statefirst(f, c, pct, free, spent):
     """statenow() before the all-projects daily limit."""
     try:
@@ -233,6 +249,9 @@ def statefirst(f, c, pct, free, spent):
         return "paused by guard"
     if free is not None and free < fl * 1048576:
         return f"paused: free disk {tostring(floor(free * 10 / 1048576) / 10)} GB under the {tostring(fl)} GB floor"
+    qu = quietuntil(f, c)
+    if qu:
+        return f"paused by quiet hours (until {qu} UTC)"
     du = (c.get("rules") or {}).get("dayusd") if isinstance(c.get("rules"), dict) else None
     if isnum(du) and du > 0:
         return "paused by daily limit" if daywhy(c, spent()) else "running"
@@ -290,14 +309,18 @@ def nohost(f):
 
 
 def mhost(f):
-    """mhost(): the host's cap and pause, {unread: true} when the host file does not read; None with neither."""
+    """mhost(): the host's cap, pause, and timed pause end, {unread: true} when the host file does not read; None with neither."""
     if nohost(f):
         return None
     h = procs.hostjson(f)
     if not isinstance(h, dict):
         return {"unread": True}
     cap = h.get("cap")
-    o = {"cap": int(cap // 1) if isnum(cap) and cap >= 1 else None, "paused": h.get("mode") == "pause"}
+    paused = h.get("mode") == "pause"
+    pu = h.get("pauseUntil") if paused else None
+    o = {"cap": int(cap // 1) if isnum(cap) and cap >= 1 else None, "paused": paused}
+    if isinstance(pu, str) and utc(pu):
+        o["pauseUntil"] = pu
     return o if o["cap"] is not None or o["paused"] else None
 
 
@@ -342,6 +365,34 @@ def ghreach(f):
     return r is not None and r.returncode == 0
 
 
+def trackerhealth(f, gh_tuple=None):
+    """(trackerType, trackerHealth) for health.py/healthrun.py. Reuses gh_tuple=(ok, why, readAt, reached) for GitHub."""
+    tt = trackertype(f)
+    if tt == "github":
+        if gh_tuple is not None:
+            ok, why, rd, reached = gh_tuple
+        else:
+            ok, why, rd = ghok(f)
+            reached = ghreach(f) if ok else None
+        return tt, {"type": "github", "ok": ok, "reached": reached, "why": None if ok else (why or None), "readAt": rd}
+    rd = str(int(time.time() * 1e6))
+    try:
+        drv = get_tracker(repo_root=f.main)
+        st = drv.auth_status()
+        ok = bool(st.get("ok")) if isinstance(st, dict) else False
+        why = None if ok else (st.get("why") or st.get("error") or "tracker authentication failed" if isinstance(st, dict) else "tracker authentication failed")
+        if ok:
+            rc = drv.reach_check()
+            reached = bool(rc.get("ok")) if isinstance(rc, dict) else False
+            if not reached and isinstance(rc, dict):
+                why = rc.get("why") or rc.get("error") or why
+        else:
+            reached = None
+    except (TrackerError, OSError, ValueError, TypeError) as e:
+        ok, reached, why = False, None, str(e).replace("\n", " ")[:300]
+    return tt, {"type": tt, "ok": ok, "reached": reached, "why": None if (ok and reached is not False) else (str(why)[:300] if why else None), "readAt": rd}
+
+
 def says(f):
     """The loop's own record (SAYS), None when it does not read."""
     v = readjson(f.path("SAYS"))
@@ -382,15 +433,48 @@ def projects(f):
     return [(r.get("repo"), r.get("main")) for r in rs if isinstance(r, dict)] if isinstance(rs, list) else [(f.repo, f.main)]
 
 
+HEX_COMMIT = re.compile(r"[0-9a-f]{7,64}")
+
+
+def plugin_version(root, *, reject_symlink=False):
+    """The non-empty version string from <root>/.claude-plugin/plugin.json, or None."""
+    if not root:
+        return None
+    p = os.path.join(root, ".claude-plugin", "plugin.json")
+    if reject_symlink and (not os.path.isfile(p) or os.path.islink(p)):
+        return None
+    v = readjson(p)
+    ver = v.get("version") if isinstance(v, dict) else None
+    return ver if isinstance(ver, str) and ver else None
+
+
+def machinecommit(f):
+    """machinecommit() (lib/install.sh): the hex commit the machine's Conveyor loop runs, or None."""
+    m = readjson(os.path.join(os.path.dirname(f.host), "machine", "loop.json"))
+    c = m.get("commit") if isinstance(m, dict) else None
+    if isinstance(c, str) and HEX_COMMIT.fullmatch(c) and procs.alive(m.get("pid"), m.get("started")):
+        return c
+    return None
+
+
+def machineinfo(f):
+    """Build host's running machine commit (machinecommit()) and plugin version."""
+    mc = machinecommit(f)
+    vs = f.o.get("versions") or ""
+    ver = plugin_version(os.path.join(vs, mc)) if mc and vs else None
+    if ver is None:
+        ver = plugin_version(os.path.dirname(f.code))
+    return mc, ver
+
+
 def machinerefuses(f):
     """machinerefuses(): {commit, refused, project} of the machine's engine on another commit whose own check refuses
     this pack; None when it does not."""
     vs = f.o.get("versions") or ""
     if not vs or not any(isinstance(m, str) and os.path.exists(m) and os.path.samefile(m, f.main) for _, m in projects(f)):
         return None
-    m = readjson(os.path.join(os.path.dirname(f.host), "machine", "loop.json"))
-    c = m.get("commit") if isinstance(m, dict) else None
-    if not isinstance(c, str) or not c or c == f.o.get("own", "") or not procs.alive(m.get("pid"), m.get("started")):
+    c = machinecommit(f)
+    if not c or c == f.o.get("own", ""):
         return None
     pk = os.path.join(vs, c, "conveyor", "lib", "pack.sh")
     if not os.path.isfile(pk):

@@ -95,4 +95,4 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # command that holds the lock while GitHub answers (control start).
   # A pause takes the control record's own lock alone (ctllocked(), lib/control.sh), not the card records' one that a
   # turn's pick holds while it commits: it is saved at once, in the middle of a turn's picks too.
-  if [ $# = 0 ]; then control; elif [ "$*" = pause ]; then ctllocked control pause; else locked control "$@"; fi; fi
+  if [ $# = 0 ]; then control; elif [ "${1:-}" = pause ]; then ctllocked control "$@"; else locked control "$@"; fi; fi

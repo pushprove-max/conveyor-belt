@@ -30,7 +30,11 @@ All four CLIs keep tracked files in the worktree read-only on disk. Shell comman
 no-network sandbox. Only `reports/`, the lane's folder and the temp folder are writable, so sessions can write reports
 under `reports/`. Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
 `reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
-sessions use `research-file` through the filer outside the sandbox.
+sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
+read-only review outside the sandbox, sessions run
+`research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
+`conveyor.sh lane ask` with the same flags. `research-ask` checks the model and effort against the project's allowed
+lists, refuses extra flags, and runs in read-only mode.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`. If Claude Code is not installed, `create` skips without making the worktree and
@@ -103,3 +107,21 @@ The session's start tells it the command.
 
 The message comes to the Foreman in its next wake, as one line that names the lane. When no Foreman runs, it comes at
 the Foreman's next start. A message is one line. A long message is refused: write a report and send its path.
+
+## Call other CLIs, models, and agents
+
+A lane session started from the Board's `/terminal` keeps the project's engine `bin/` folder first on `PATH`. When
+`SHELL` is a POSIX shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`), it loads your login shell `PATH`
+first. Non-POSIX shells such as `fish` keep the terminal service's `PATH`. The terminal service forwards
+`XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `ANTIGRAVITY_APP_DATA_DIR`,
+and `ORCA_CLI_COMMAND` when they are set. That lets lane sessions find and authenticate other installed CLIs such as
+`codex`, `claude`, `agy`, `opencode`, and `orca`.
+
+- In the fast lane, call another installed CLI or agent directly on `PATH`, or run
+  `conveyor.sh lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>`
+  for a validated read-only review.
+- In the research lane, shell commands run inside the no-network sandbox, so direct calls to other model CLIs cannot
+  reach the network. Run
+  `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>`
+  (or `conveyor.sh lane ask` with the same flags) to run the query outside the sandbox in read-only mode.
+  Tracked files stay read-only, and issues filed with `research-file` still start held.

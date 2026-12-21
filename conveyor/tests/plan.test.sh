@@ -38,14 +38,39 @@ pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(
 # <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
 pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
 # Adding a shot after launch misses the first prompt and fails while the plan is busy.
+# Bug it catches (issue 3893): prompt named the state attachment path instead of <wt>.rv/shots/<file>, the copy was
+# missing/writable or had wrong bytes, agy's --readonly guard refused reading it, or <wt>.rv stayed after the run.
 t_planstartshot() {
-  local id path
+  local id path base wt
   pl_setup_nohost
+  command -v node >/dev/null || fail "node is needed to run the agy guard hook"
   printf '\211PNG\r\n\032\n' > "$STUB/screen"
+  cat > "$STUB/pl-answerer" <<EOF
+#!/usr/bin/env bash
+cat > "\$STUB/seen-prompt"
+base=\$(sed -n 's|^Reference screenshot: .*\.rv/shots/||p' "\$STUB/seen-prompt")
+if [ -n "\$base" ] && [ -f "\$PWD.rv/shots/\$base" ] && [[ \$(ls -l "\$PWD.rv/shots/\$base") == -r--* ]]; then
+  cp "\$PWD.rv/shots/\$base" "\$STUB/seen-shot"
+else
+  echo missing > "\$STUB/seen-shot"
+fi
+jq -cn --arg p "\$PWD.rv/shots/\$base" '{toolCall:{name:"read_file",args:{Path:\$p}}}' \
+  | node "$SRC/agy/guard.mjs" --readonly "\$PWD" > "\$STUB/guard-copy" 2>/dev/null
+orig=\$(jq -r 'select(.shots) | .shots[0].path' "$ST/plans/"*/plan.json)
+jq -cn --arg p "\$orig" '{toolCall:{name:"read_file",args:{Path:\$p}}}' \
+  | node "$SRC/agy/guard.mjs" --readonly "\$PWD" > "\$STUB/guard-orig" 2>/dev/null
+echo 'ok'
+EOF
+  chmod +x "$STUB/pl-answerer"
   id=$(loop plan start --shot screen "$STUB/screen" --cli claude --model claude-sonnet-5-5 --effort high - <<< "Explain") || fail "start with screenshot"
   pl_wait "$id" 'done' # Only the background runner delivers the first prompt.
-  path=$(pl_rec "$id" '.shots[0].path')
-  [ -f "$path" ] && grep -Fq "Reference screenshot: $path" "$STUB/pl-prompt" || fail "first prompt lost screenshot"
+  path=$(pl_rec "$id" '.shots[0].path'); base=${path##*/}; wt=$T/$CASE/cards/plans/$id.1
+  [ -f "$path" ] && grep -Fq "Reference screenshot: $wt.rv/shots/$base" "$STUB/pl-prompt" && ! grep -Fq "$path" "$STUB/pl-prompt" \
+    || fail "first prompt did not name the copied screenshot: $(cat "$STUB/pl-prompt")"
+  cmp "$path" "$STUB/seen-shot" || fail "copied screenshot bytes differed or was not read-only"
+  [ "$(cat "$STUB/guard-copy")" = '{"decision":"auto_approve"}' ] || fail "agy --readonly guard refused copied shot: $(cat "$STUB/guard-copy")"
+  grep -qF '"decision":"deny"' "$STUB/guard-orig" || fail "agy --readonly guard allowed original state path: $(cat "$STUB/guard-orig")"
+  [ ! -e "$wt.rv" ] || fail "the run's .rv folder was left behind"
 }
 # A stale revision must never edit #42, and a changed gh default must not send the plan elsewhere.
 t_planissue() {
@@ -88,8 +113,8 @@ t_planshots() {
   loop plan shots remove "$PFID" "$jpg" && [ ! -e "$path/$jpg.jpg" ] || fail "JPEG left on disk"
   loop plan shots list "$PFID" | jq -e --argjson shots "$shots" '. == ($shots | del(.[1]))' >/dev/null || fail "wrong shot removed"
   : > "$ST/plans/$PFID/messages.jsonl"
-  fx_in ". \"\$HERE/lib/planrun.sh\" && . \"\$HERE/lib/planreview.sh\" && planprompt $PFID"
-  [ "$RC" = 0 ] && grep -Fq "$path/$png.png" "$T/$CASE/run.out" && grep -Fq "$path/$webp.webp" "$T/$CASE/run.out" \
+  fx_in ". \"\$HERE/lib/planrun.sh\" && . \"\$HERE/lib/planreview.sh\" && planprompt $PFID '' '' '$T/$CASE/wt'"
+  [ "$RC" = 0 ] && grep -Fq "$T/$CASE/wt.rv/shots/$png.png" "$T/$CASE/run.out" && grep -Fq "$T/$CASE/wt.rv/shots/$webp.webp" "$T/$CASE/run.out" \
     && ! grep -Fq "$jpg.jpg" "$T/$CASE/run.out" || fail "prompt lost a screenshot or kept the removed one"
 }
 # An extension alone must not admit text, an extra byte or a ninth file.
@@ -553,7 +578,7 @@ t_planssot() {
   : > "$ST/plans/$PFID/messages.jsonl"
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
-    planprompt "'"$PFID"'" > "'"$p"'" && plandraftmsg > "'"$d"'"'
+    planprompt "'"$PFID"'" "" "" "'"$T/$CASE/wt"'" > "'"$p"'" && plandraftmsg > "'"$d"'"'
   [ "$RC" = 0 ] || fail "planprompt or plandraftmsg failed (exit $RC): $(cat "$T/$CASE/run.out")"
   prompt=$(<"$p")
   [[ $prompt == *'single sources of truth rather than parallel implementations'*'separate file path and function() references in ## Design'*'unsuccessful search'* ]] \

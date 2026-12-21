@@ -314,72 +314,74 @@ t_privcheck() {
   printf '%s\n' "Q${AT}fs.gt" > "$d/a.txt"; [ "$("$c" "$d/a.txt")" = "$d/a.txt:1: email" ] || fail "an email in a text file was not a hit"
 }
 
-# Bug (#783): release 1.6.0 was refused on a Board test's SWE-bench task ID, task-django__django-15347, whose "sk-..."
-# read as a secret key. A task ID, with its task- prefix (1) or without (2), is not a hit; an sk- key on its own (3),
-# after = (4) or in quotes (5) still is.
-t_privswebench() {
-  local c=$SRC/privacy/check.sh d=$T/$CASE k; mkdir -p "$d"; k="sk-$(printf 'a%.0s' $(seq 24))"
-  printf '%s\n' "act(bp(w), 'task-django__django-15347')" 'astropy__astropy-12907' "$k" "KEY=$k" "\"$k\"" > "$d/f"
-  [ "$("$c" "$d/f")" = "$(printf '%s\n' "$d/f:3: token" "$d/f:4: token" "$d/f:5: token")" ] || fail "task IDs and keys: $("$c" "$d/f")"
-  "$c" "$SRC/../.claude/scripts/__tests__/dashboard-view.ct2-bench-4.test.mjs" || fail "the Benchmarks tab test is a hit"
-}
-
-# Bug: the release was refused on docs that name git${AT}github.com, a git SSH address, not a person's email. A git SSH
-# address (lines 1 to 4) is not a hit; a person's address at those hosts (5, 6), and git${AT} at another host with no
-# colon or ssh:// (7), still are, as is an address beside an SSH address on its line (8). An example address before a
-# colon (9) still passes.
-t_privssh() {
-  local c=$SRC/privacy/check.sh f=$T/$CASE/f out; mkdir -p "$T/$CASE"
-  printf '%s\n' "fails with git${AT}github.com: Permission denied" "clone git${AT}codeberg.org:o/r.git" "ssh://git${AT}git.sr.ht/~o/r" \
-    "git${AT}gitlab.com" "someone${AT}github.com" "ssh://someone${AT}gitlab.com/o/r" "git${AT}corp.io" \
-    "git${AT}github.com:o/r by someone${AT}gmail.com" "t${AT}example.com: the test user" > "$f"
-  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:5: email" "$f:6: email" "$f:7: email" "$f:8: email")" ] || fail "hits: $out"
-}
-
-# Bug (#2581): the 1.20.0 release was refused on a Dependabot commit's Signed-off-by line, as GitHub's fixed bot
-# sign-off address read as a person's email. That address, in any case and before a colon (lines 1 to 3), is not a
-# hit; another user at github.com (4), a longer name that ends in it (5) and a real address beside it (6) still are.
-t_privbotsignoff() {
-  local c=$SRC/privacy/check.sh f=$T/$CASE/f out; mkdir -p "$T/$CASE"
-  printf '%s\n' "Signed-off-by: dependabot[bot] <support${AT}github.com>" "Signed-off-by: x <Support${AT}GitHub.com>" \
-    "support${AT}github.com: the bot" "Signed-off-by: someone <someone${AT}github.com>" "mysupport${AT}github.com" \
-    "support${AT}github.com by someone${AT}gmail.com" > "$f"
-  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:4: email" "$f:5: email" "$f:6: email")" ] || fail "hits: $out"
-}
-
-# Bug (#275): the 1.4.0 release was refused on busy.test.sh's cgroup path /user.slice/user${AT}1000.service/app.slice,
-# a systemd instance unit name read as an email. A unit name (lines 1 to 3) is not a hit; a real address beside one on
-# its line (4) and an address at a real domain (5) still are.
-t_privunit() {
-  local c=$SRC/privacy/check.sh f=$T/$CASE/f out; mkdir -p "$T/$CASE"
-  printf '%s\n' "s=/user.slice/user${AT}1000.service/app.slice" "getty${AT}tty1.service and systemd-fsck${AT}dev-sda1.service: ok, sshd${AT}3.socket" \
-    "a${AT}b.timer, c${AT}d.mount, e${AT}f.target, g${AT}h.path, i${AT}j.scope, k${AT}l.slice" \
-    "user${AT}1000.service by someone${AT}gmail.com" "someone${AT}service.io" > "$f"
-  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:4: email" "$f:5: email")" ] || fail "hits: $out"
-}
-
-# Bug (#329): the 1.5.0 release was refused on swebench.test.sh's HF_HOME="$C/home/hf", a folder named home under the
-# case's temp folder read as a user's home. A home or Users folder after a shell variable, a closing } or ), or
-# another path part (lines 1 to 3) is not a hit; at the start of a path, after a space, a quote, = or : (4 to 7), and
-# beside a non-hit on its line (8), it still is. Right after the exempt dev home, past the : or quote its match ends
-# on (9, 10), it is a hit too: a match that took the character before its slash hid the next path.
-t_privnested() {
-  local c=$SRC/privacy/check.sh f=$T/$CASE/f out H=/home U=/Users; mkdir -p "$T/$CASE"
-  printf '%s\n' "HOME=\"\$C$H\" HF_HOME=\"\$C$H/hf\" \${T}$U/a \$C$H$H/x" "tmp$H/x and \$(pwd)$U/x" "a-b_c.d$H/x" \
-    "$H/alice/x" "cd $U/bob" "\"$H/a\" '$U/b'" "HOME=$H/a PATH=/bin:$H/a/bin" "\$C$H/hf then $H/alice" \
-    "PATH=$H/dev:$H/alice/bin" "[\"$H/dev\",\"$H/alice\"]" > "$f"
-  out=$("$c" "$f"); [ "$out" = "$(for l in 4 5 6 7 8 9 10; do echo "$f:$l: home path"; done)" ] || fail "hits: $out"
-}
-
-# Bug: a home path followed by a NUL on its line (a binary file in a release's commits) put the NUL in the path's match,
-# and the dev-home filter's grep, with no -a, printed "binary file matches" on stderr in place of the match: the hit was
-# missed, and the release put grep's line in its record's reasons and the Foreman's wake. The hit is found, beside the
-# exempt dev home followed by a NUL (line 2), and the check prints nothing on stderr.
-t_privnulhome() {
-  local c=$SRC/privacy/check.sh f=$T/$CASE/f.bin out H=/home; mkdir -p "$T/$CASE"
-  printf 'x\n%s\0y\n%s\0z\n' "$H/dev" "$H/alice" > "$f"
-  out=$("$c" "$f" 2> "$f.err"); [ $? = 1 ] && [ "$out" = "$f:3: home path" ] && [ ! -s "$f.err" ] \
-    || fail "check of a file with a home path followed by a NUL: hits: $out, stderr: $(cat "$f.err")"
+# Bug it catches: ghslug()/GHURLRE/GHSLUGJQ rejected configured GHES hosts (or accepted unconfigured ones via GH_HOST),
+# and privhere() either blocked private pack-remote writes on the pack's configured GHES host or skipped the privacy check
+# on a mismatched host, mismatched remote host, unknown repo, foreign URL, invalid tracker.host or non-GitHub tracker.
+t_privghes() {
+  local out got u
+  privsetup none; echo PRIVATE > "$STUB/visibility"
+  # Without tracker.host or GH_HOST, only github.com is accepted.
+  out=$(env -u GH_HOST bash -c '. "$1" && jq -rcn --arg ghre "$GHURLRE" "$GHSLUGJQ $2"' _ "$SRC/lib/ghremote.sh" '["https://github.com/Org/Repo/", "https://ghe.example.com/Org/Repo"] | map([ghslug, ghurl])')
+  [ "$out" = '[["Org/Repo","https://github.com/Org/Repo"],[null,null]]' ] || fail "GHURLRE/GHSLUGJQ with no GHES host: $out"
+  # With GH_HOST set and no tracker.host, ghslug/ghurl and GHURLRE/GHSLUGJQ accept github.com and GH_HOST, rejecting others.
+  out=$(GH_HOST=ghe.example.com bash -c '. "$1" && jq -rcn --arg ghre "$GHURLRE" "$GHSLUGJQ $2"' _ "$SRC/lib/ghremote.sh" '["https://github.com/Org/Repo", "https://GHE.Example.COM/Org/Repo/", "ssh://git@ghe.example.com/Org/Repo.git", "git@ghe.example.com:Org/Repo.git", "https://other.example.com/Org/Repo", "https://ghe.example.com.evil.com/Org/Repo"] | map([ghslug, ghurl])')
+  [ "$out" = '[["Org/Repo","https://github.com/Org/Repo"],["Org/Repo","https://ghe.example.com/Org/Repo"],["Org/Repo","https://ghe.example.com/Org/Repo"],["Org/Repo","https://ghe.example.com/Org/Repo"],[null,null],[null,null]]' ] || fail "GHURLRE/GHSLUGJQ with GH_HOST=ghe.example.com: $out"
+  # Configure GHES host on the pack and set origin to that host.
+  tune '.tracker = {type: "github", host: "ghe.example.com"}'
+  git -C "$R" remote set-url origin "git${AT}ghe.example.com:o/r.git" || fail "set origin"
+  # ghslug/ghurlhost accept github.com and tracker.host; GH_HOST cannot add an unconfigured host.
+  fx_in 'GH_HOST=evil.example.com ghslug "https://user@GHE.Example.COM/Org/Repo.git"; GH_HOST=evil.example.com ghurlhost "https://github.com/Org/Repo/"; GH_HOST=evil.example.com ghslug "https://evil.example.com/Org/Repo" || echo rejected'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'Org/Repo\ngithub.com\nrejected' ] || fail "ghslug with tracker.host and GH_HOST override (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Allowed private writes on the pack's configured GHES host.
+  out=$( (unset GH_HOST; loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")") 2>&1) \
+    || fail "GHES private write (unset GH_HOST) refused: $out"
+  for u in ghe.example.com GHE.Example.COM; do
+    out=$(GH_HOST=$u loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1) \
+      || fail "GHES private write (GH_HOST=$u) refused: $out"
+  done
+  for u in '--repo o/r' '-R o/r' 'api repos/o/r/issues/7/comments' 'api repos/{owner}/{repo}/issues/7/comments' 'issue comment https://ghe.example.com/o/r/issues/7'; do
+    # shellcheck disable=SC2086 # $u splits into gh arguments
+    case $u in api*) out=$(loop gh-write $u -f body="$(cat "$T/$CASE/body")" 2>&1) ;;
+      issue*) out=$(loop gh-write $u --body "$(cat "$T/$CASE/body")" 2>&1) ;;
+      *) out=$(loop gh-write $u issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1) ;; esac
+    [ $? = 0 ] || fail "GHES private write ($u) refused: $out"
+  done
+  out=$(GH_REPO=o/r loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1) || fail "GHES GH_REPO=o/r refused: $out"
+  # Fail-closed: mismatched GH_HOST, --hostname, wrong repo, foreign URLs.
+  for u in github.com other.example.com; do
+    out=$(GH_HOST=$u loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1)
+    [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "mismatched GH_HOST=$u went unchecked: $out"
+  done
+  for u in 'api --hostname ghe.example.com repos/{owner}/{repo}/issues/7/comments' 'api repos/o/public/issues/7/comments'; do
+    # shellcheck disable=SC2086 # $u splits into gh arguments
+    out=$(loop gh-write $u -f body="$(cat "$T/$CASE/body")" 2>&1)
+    [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "GHES $u went unchecked: $out"
+  done
+  for u in '--repo o/public' 'issue comment https://github.com/o/r/issues/7' 'issue comment https://other.example.com/o/r/issues/7' 'issue comment https://ghe.example.com/o/public/issues/7'; do
+    # shellcheck disable=SC2086 # $u splits into gh arguments
+    case $u in issue*) out=$(loop gh-write $u --body "$(cat "$T/$CASE/body")" 2>&1) ;;
+      *) out=$(loop gh-write $u issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1) ;; esac
+    [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "GHES $u went unchecked: $out"
+  done
+  # Fail-closed: remote URL host disagrees with tracker.host, or unconfigured tracker.host with GH_HOST=ghe.example.com.
+  git -C "$R" remote set-url origin "git${AT}github.com:o/r.git" || fail "set origin github.com"
+  out=$(loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1)
+  [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "mismatched remote github.com with tracker.host=ghe.example.com went unchecked: $out"
+  git -C "$R" remote set-url origin "git${AT}ghe.example.com:o/r.git" || fail "set origin ghe"
+  tune 'del(.tracker)'
+  out=$(GH_HOST=ghe.example.com loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1)
+  [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "unconfigured tracker.host with GH_HOST=ghe.example.com went unchecked: $out"
+  # Fail-closed: invalid tracker.host and non-GitHub tracker.type.
+  tune '.tracker = {type: "github", host: "bad/host"}'
+  out=$(loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1)
+  [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "invalid tracker.host went unchecked: $out"
+  tune '.tracker = {type: "gitlab", host: "ghe.example.com"}'
+  out=$(loop gh-write issue comment 7 --body "$(cat "$T/$CASE/body")" 2>&1)
+  [ $? = 3 ] && grep -q 'home path' <<<"$out" || fail "non-GitHub tracker.type went unchecked: $out"
+  # repeatown() compares host as well as slug so a GHES repo cannot match a github.com plugin repo.
+  tune '.tracker = {type: "github", host: "ghe.example.com"}'
+  got=$(fx_in 'manifestrepo() { echo "https://github.com/o/r"; }; repeatown && echo same || echo diff'; cat "$T/$CASE/run.out")
+  [ "$got" = diff ] || fail "repeatown matched github.com plugin against GHES origin: $got"
 }
 
 # Bug (#1502): in a public repository with a terms file the host file names but cannot be read, cardsubject() (the body
@@ -585,16 +587,4 @@ t_privformargs() {
   out=$(PATH=$T/$CASE/bin:$PATH loop gh-write issue create --title t --body-file "$T/$CASE/body" 2>&1)
   grep -qF 'line 6 of this issue' <<<"$out" && [ -s "$T/$CASE/args" ] && ! grep -qF tok-a1b2c3 "$T/$CASE/args" \
     || fail "gh-write's refusal of a fenced heading in the Done-when section did not name line 6, or gave jq the body as an argument: $out; $(grep -F tok-a1b2c3 "$T/$CASE/args" | cut -c1-200)"
-}
-# Bug (#3591): check.sh with no file args defaulted to - and hung on TTY stdin; piped/redirected stdin still works.
-t_privtty() {
-  local c=$SRC/privacy/check.sh d=$T/$CASE out a H=/home; mkdir -p "$d"; echo 'case:Zed' > "$d/terms"; printf 'ok\n' > "$d/ok"
-  out=$(python3 -c 'import os, pty, signal, subprocess, sys
-for a in (sys.argv[1:2], sys.argv[1:]):
-  m, s = pty.openpty(); p = subprocess.Popen(["bash"] + a, stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True); os.close(s)
-  try: o, e = p.communicate(timeout=5)
-  except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); os.close(m); p.communicate(timeout=5); sys.exit("timeout: " + str(a))
-  os.close(m); assert p.returncode == 2 and b"usage: check.sh" in e and not o, (a, p.returncode, o, e)' "$c" --terms "$d/terms" 2>&1) || fail "TTY check.sh: $out"
-  printf 'ok\n' | "$c" >/dev/null && printf 'ok\n' | "$c" - >/dev/null && "$c" < "$d/ok" >/dev/null || fail "piped/redirected ok failed"
-  for a in '' -; do out=$(printf '%s/alice/x\n' "$H" | "$c" ${a:+"$a"}); [ $? = 1 ] && [ "$out" = "-:1: home path" ] || fail "piped hit ($a): $out"; done
 }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for conveyor/pylib/ghwrite.py."""
+"""Unit tests for conveyor/pylib/tracker/writegate.py."""
 from __future__ import annotations
 
 import importlib
@@ -13,7 +13,7 @@ import unittest
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
-ghwrite = importlib.import_module("pylib.ghwrite")
+ghwrite = importlib.import_module("pylib.tracker.writegate")
 
 # Built dynamically so this test file holds no literal home path.
 H = "/home"
@@ -158,7 +158,7 @@ class GhWriteTests(unittest.TestCase):
                 in_w = -1
                 env = {**os.environ, "PYTHONPATH": CONVEYOR}
                 proc = subprocess.run(
-                    [sys.executable, "-S", "-m", "pylib.ghwrite", "prepare", cards, state, scan, body_prefix, meta],
+                    [sys.executable, "-S", "-m", "pylib.tracker.writegate", "prepare", cards, state, scan, body_prefix, meta],
                     stdin=in_r,
                     pass_fds=(r_fd,),
                     env=env,

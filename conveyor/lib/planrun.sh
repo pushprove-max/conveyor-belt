@@ -205,7 +205,7 @@ plango() {
   if [ "$state" = running ]; then
     p=$(planclilive "$id" "$n")
     [ -z "$p" ] || { plandie "run $n of plan $id lost its runner, but its CLI (process $p) still runs: stop it (plan stop $id); nothing started"; return; }
-    [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
+    planwtdrop "$CARDS/plans/$id.$n"
     planfinish "$id" "$n" failed "its runner ended before the run did" || return 1
   fi
   if [ "$mk" = draft ]; then
@@ -262,7 +262,7 @@ plango() {
   # and its batch was still fresh. The runner reads this file and removes it (planrun()).
   local retry=''
   [ "${4:-}" != retry ] || retry=$(jq -r .reason <<<"$r") || return 1
-  planprompt "$id" "$mk" "$retry" > "$d/runs/$n.prompt" || return 1
+  planprompt "$id" "$mk" "$retry" "$CARDS/plans/$id.$n" > "$d/runs/$n.prompt" || return 1
   # Save a seat override before the runner starts: the runner reads its seat there (planrun()).
   [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
@@ -546,6 +546,8 @@ planrun() {
   if ! x=$( { [ -n "$sha" ] || { echo "$BRANCH has no commit"; false; }; } && mkdir -p "$CARDS/plans" \
     && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$cli" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1); then
     st=failed why="the read-only worktree could not be made: ${x:0:400}" gr=failed
+  elif ! x=$(planshotcopy "$d/plan.json" "$wt"); then
+    st=failed why=$x gr=failed
   else
     # A write that fails here leaves running, which the run's end sets again (planfinish()): the run goes on, as a
     # return would leave its worktree behind. Its error is in runs/<n>.err.
@@ -575,7 +577,7 @@ planrun() {
     if ! sources=$(planmockcheck "$wt" "$d/runs/$n.out"); then st=failed why=$PLANNOSAVE
     elif [[ $sources != "["* ]]; then st=refused why=$sources; fi
   fi
-  [ ! -e "$wt" ] || tadrop "$wt"
+  planwtdrop "$wt"
   rm -f "$d/runs/$n.prompt"
   planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4"
 }
@@ -608,7 +610,7 @@ planstop() {
   [ -z "${2:-}" ] || [ "$2" = "$n" ] || { plandie "run $2 is not the live run of plan $id (run $n is); nothing stopped"; return; }
   ! p_alive "$pid" "$ps" || taend "$pid"
   l=$(planclilive "$id" "$n"); [ -z "$l" ] || taend "$l" # the CLI of a run whose runner was killed alone
-  [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
+  planwtdrop "$CARDS/plans/$id.$n"
   planlocked "$id" planfinish "$id" "$n" stopped "stopped by plan stop" || return 1
   state=$(jq -rn --argjson n "$n" '[inputs | select(.run == $n and .kind == "end") | .state] | last // "running"' "$PLANS/$id/events.jsonl") || return 1
   if [ "$state" = stopped ]; then echo "conveyor: plan $id: run $n stopped"
@@ -882,7 +884,7 @@ plancmd() {
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
-    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-5] | file:[89])
+    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-5] | file:[89])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -931,6 +933,7 @@ plancmd() {
             *) planlocked "$1" planat "$1" "$3" planarchive "$1" "$c" ;;
           esac ;;
         rename|copy) planname "$c" "$@" ;;
+        move) planmove "$@" ;;
         edit) planedit "$@" ;;
         read-draft) planlocked "$1" planreaddraft "$1" ;;
         step) m=$(planmsg "$u") || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" "" "" "$cli" "$model" "$effort" ;;
@@ -952,6 +955,6 @@ plancmd() {
         preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

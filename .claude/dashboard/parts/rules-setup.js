@@ -21,6 +21,7 @@
   // answers stay with /conveyor-belt:setup.
   const NOT_ASKED = {
     mode: 'the loop\'s state: run, pause or stop',
+    pauseUntil: 'state: when a timed pause ends and the loop resumes',
     held: 'the queue\'s state: the issues held now',
     order: 'the queue\'s state: the issues pinned now',
     now: 'the queue\'s state: the issues control now puts on the belt at the next pick',
@@ -86,11 +87,8 @@
     const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));
     return groups.map(([name, ks]) => [name, ks.filter((k) => OB.keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
   }
-  // The repository as owner/repo, from its GitHub address (repoUrl); else the project's name.
-  function onbSlug() {
-    const x = /^https:\/\/github\.com\/([^/]+\/[^/]+)$/.exec(typeof S.d.repoUrl === 'string' ? S.d.repoUrl : '');
-    return x ? x[1] : S.d.repo;
-  }
+  // The repository as owner/repo, from its GitHub/GHES address (repoUrl); else the project's name.
+  const onbSlug = () => S.ctx.text.ownerRepo(S.d.repoUrl) || S.d.repo;
   // Each rule's default, in words; the changes that set it, sent as the Rules tab sends them, whatever the record holds
   // (none only for a Never build list that is empty already: no command sets it); and the record c with the rule at
   // its default, as the box shows it until it is set (control-defaults.json: a record with no setting). A rule with
@@ -116,6 +114,8 @@
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
     // Follow-up depth: 3, as control-defaults.json has it.
     if (k === 'followupdepth') return ['3', [['rules', ['followupdepth=3']]], at({}, { followupdepth: 3 })];
+    // Quiet hours: off (null), as control-defaults.json has it.
+    if (k === 'quiet') return ['Off', [['rules', ['quiet=off']]], at({}, { quiet: null })];
     // The review rules: the value in force (the record's, else the pack's, else 3, 1 and On), kept with nothing sent, as
     // no command puts a rule back to the pack's.
     if (REVIEW_ROWS.includes(k)) { const v = reviewsNow(r, S.d.packReviews); return [k === 'minorstop' ? (v.minorStop ? 'On' : 'Off') : String(k === 'reviewsmax' ? v.max : v.min), [], at({})]; }
@@ -794,8 +794,8 @@
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
     shared0 = shared;
-    // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
-    // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).
-    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick };
+    // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap,
+    // onbCopyPick and onbSlug for their test (dashboard-logic.rules-prices.test.mjs).
+    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick, onbSlug };
   });
 })();

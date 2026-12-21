@@ -5,12 +5,14 @@
 // reach calls them on window.DASH_FOCUS.
 // focusQuiet(el): the page stays where it is, for a draw, a redraw or a refresh, which must not make the page jump.
 // focusInto(el): the page scrolls to el, for a move the user asked for (a jump to a row, a link to a section).
-// Each does nothing for a missing element.
+// focusWindow(): brings the browser window forward when a browser notification is clicked.
+// Each does nothing when missing or blocked.
 (function () {
   'use strict';
   const can = (el) => Boolean(el) && typeof el.focus === 'function';
   window.DASH_FOCUS = Object.freeze({
     focusQuiet(el) { if (can(el)) el.focus({ preventScroll: true }); },
     focusInto(el) { if (can(el)) el.focus(); },
+    focusWindow() { try { if (can(window)) window.focus(); } catch { /* focus can be blocked */ } },
   });
 }());

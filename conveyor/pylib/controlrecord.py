@@ -64,6 +64,7 @@ class Rules(Shape):
     reviewsmin: float | None = ABSENT
     minorstop: bool | None = ABSENT
     hiddenauthor: bool | None = ABSENT
+    quiet: str | None = ABSENT
     serena: list[Literal["build", "fix", "testfix", "review", "judge"]] = ABSENT
 
 
@@ -149,6 +150,7 @@ class ControlRecord(Shape):
     """The control record. Each field may be left out: the engine reads the seed's in its place."""
     OPEN = True
     mode: Literal["run", "pause", "stop"] = ABSENT
+    pauseUntil: str | None = ABSENT
     cap: float | None = ABSENT
     lanes: list[list[str]] | None = ABSENT
     laneLend: bool | None = ABSENT

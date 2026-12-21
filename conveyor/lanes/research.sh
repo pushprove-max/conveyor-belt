@@ -32,7 +32,7 @@
 # guard (PreToolUse): refuses a git command that can change what git tracks (a commit, a push; git by any path; a
 #   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
 #   program whose commands cannot be read: a program the session could have written (a file git does not track, run by
-#   its path or given to a shell or an interpreter; this engine's research-file is allowed), any interpreter run for
+#   its path or given to a shell or an interpreter; this engine's research-file and research-ask are allowed), any interpreter run for
 #   more than its version or help (code inline, python -c, or on its input); for Claude (CONVEYOR_RESEARCH_CLI and
 #   CONVEYOR_INTERACTIVE_CLI unset or empty, or claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
 #   CLAUDE_CODE_SHELL names no program); for Antigravity, Codex and OpenCode, any allowed Bash call is rewritten via
@@ -43,29 +43,10 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
-
-research_check_model() { # <mode> <models> <cli> <model> <want_model>
-  local mode=$1 models=$2 cli=$3 model=$4 want_model=$5 host_models='[]' clis_file clis_json='{}' err
-  if [ "$mode" = exec ] && [ -n "$want_model" ]; then
-    clis_file=${CONVEYOR_STATE_DIR:-${STATE%/*}}/clis.json
-    [ ! -f "$clis_file" ] || clis_json=$(jq -c '.clis | objects' "$clis_file" 2>/dev/null) || clis_json='{}'
-    host_models=$(jq -cn --argjson h "$clis_json" --argjson d "$MODELS0" --arg cli "$cli" '
-      ($h[$cli] | if type == "array" and length > 0 then . else $d[$cli] // [] end)
-      | if $cli == "opencode" then map(strings | if startswith("opencode:") then . else "opencode:" + . end) else map(strings) end
-    ') || host_models='[]'
-  fi
-  err=$(jq -er --arg model "$model" --arg cli "$cli" --argjson host "$host_models" --argjson e "$EFFORTS" "$OKMODELS"'
-    (((okmodels("builder")[$cli] | arrays) + $host) | unique) as $all
-    | $all | if any(.[]; . == $model)
-        or ($cli == "antigravity" and ($model | agybase($e)) == $model and ($model | agyeffs($e; {antigravity: $all}) | length > 0))
-      then ""
-      else "\($model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
-    || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
-  [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
-}
+. "$HERE/research-model.sh" || exit 1
 
 prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effort]
-  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} pack lane_cli pin shim jail pd err b cfg branch st s
+  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} pack lane_cli pin shim jail pd err b cfg branch st
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
@@ -87,14 +68,7 @@ prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effo
   else
     effort=$(jq -er '.effort' <<<"$lane") || return 1
   fi
-  agy_effort=$effort
-  if [ "$cli" = antigravity ] && s=$(agyeffortsuffix "$model"); then
-    if [ -n "$want_effort" ] && [ "$s" != "$want_effort" ]; then
-      echo "conveyor: antigravity model $model conflicts with --effort $want_effort" >&2
-      return 2
-    fi
-    agy_effort=''
-  fi
+  agy_effort=$(research_agy_effort "$cli" "$model" "$want_effort" "$effort") || return $?
   research_check_model "$mode" "$models" "$cli" "$model" "$want_model" || return 1
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
   pin=$("$HERE/../lib/pack.sh" get plugin.commit "$pack") || return 1
@@ -203,8 +177,7 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--mo
       return 2 ;;
   esac
   if [ -n "$seen_effort" ]; then
-    jq -en --arg cli "$want_cli" --arg e "$want_effort" "$EFFORTS | .[\$cli] // [] | index(\$e) != null" >/dev/null 2>&1 \
-      || { echo "conveyor: invalid research lane effort '${want_effort}' for ${want_cli}" >&2; return 2; }
+    research_check_effort "$want_cli" "$want_effort" || return 2
   fi
   case $perm_mode in
     auto | yolo) ;;
@@ -359,7 +332,7 @@ research_cli() {
 }
 
 start() {
-  local in src at='' cli f
+  local in src at='' cli f a
   in=$(cat)
   cli=$(research_cli)
   src=$(jq -r '.source // empty | strings' <<<"$in" 2>/dev/null)
@@ -381,7 +354,11 @@ start() {
       echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes." ;;
   esac
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
+  echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."
+  echo "# Release held issues in this project: $f --release <issue>... (at most 20 issues at a time)."
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."
+  a=$(printf %q "$HERE/research-ask")
+  echo "# To ask another CLI or model for a read-only review (outside the sandbox): $a --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file> (or conveyor.sh lane ask)."
   [ -z "$at" ] || printf '%s\n' "$at"
 }
 
@@ -424,7 +401,9 @@ writable() {
   [[ $p != "~/"* ]] || p=$HOME/${p#"~/"}
   for b in "$@"; do
     if [[ $p == /* ]]; then e=$p; else [[ $b != *['$`']* ]] || return 0; e=$b/$p; fi
-    { [ -e "$e" ] || [ -L "$e" ]; } && ! tracked "$e" / && ! { [ -x "$HERE/research-file" ] && [ "$e" -ef "$HERE/research-file" ]; } && return 0
+    { [ -e "$e" ] || [ -L "$e" ]; } && ! tracked "$e" / \
+      && ! { [ -x "$HERE/research-file" ] && [ "$e" -ef "$HERE/research-file" ]; } \
+      && ! { [ -x "$HERE/research-ask" ] && [ "$e" -ef "$HERE/research-ask" ]; } && return 0
   done
   return 1
 }

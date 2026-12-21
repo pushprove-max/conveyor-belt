@@ -173,7 +173,7 @@ t_planputtemp() {
     jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
       > "$PLANS/p1/plan.json" || exit 1
     chmod() { local a=("$@"); [[ " $* " != *" -R "* ]] || a+=("$PLANS/p1/filing"); rm -rf "$PLANS/p1/filing"; command chmod "${a[@]}"; }
-    mv() { [ -n "${seen:-}" ] || { seen=1; plancmd list | jq -c ".[] | {decisions, decisionNames}"; planprompt p1 | grep "^### "; }; command mv "$@"; }
+    mv() { [ -n "${seen:-}" ] || { seen=1; plancmd list | jq -c ".[] | {decisions, decisionNames}"; planprompt p1 "" "" "$CARDS/plans/p1.1" | grep "^### "; }; command mv "$@"; }
     prvput p1 decision d1 "{\"id\": \"new\", \"title\": \"t\", \"options\": [{\"id\": \"A\", \"name\": \"a\"}, {\"id\": \"B\", \"name\": \"b\"}]}"'
   # Each decision has the whole form: plan list gives null for one that has not (plandecisions()).
   [ "$RC" = 0 ] && grep -qxF '{"decisions":[{"id":"old","title":"t","options":[{"id":"A","name":"a"},{"id":"B","name":"b"}]}],"decisionNames":["d1"]}' "$T/$CASE/run.out" \
@@ -540,7 +540,7 @@ t_plandecexample() {
     mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" || exit 1
     jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
       > "$PLANS/p1/plan.json" || exit 1
-    planprompt p1 > "$T/$CASE/prompt" || exit 3
+    planprompt p1 "" "" "$CARDS/plans/p1.1" > "$T/$CASE/prompt" || exit 3
     grep -B1 -A1 -xF "$PLANDECEXAMPLE" "$T/$CASE/prompt" | sed -n "1p;3p"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["ok",3,2,false]
 ```decision

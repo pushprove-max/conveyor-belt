@@ -16,7 +16,7 @@ PLANMOCKASK="Make the mockup from the plan's current decisions.
 6. Return one HTML page with nothing before or after it.
 7. Put all styles in one <style> block first. Write the visible page from top to bottom, then hidden parts such as dialogs and menus last. Do not use a script to build the page."
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
-# <id> [kind] [retry reason]: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
+# <id> [kind] [retry reason] <worktree>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
 # as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then the
 # findings of each review round that the owner accepted into the plan after the planner's last answer, so no turn of it
 # has had them (prvset(), lib/planreview.sh: each with its round, severity, title and detail; bug: an accept reached no
@@ -26,10 +26,10 @@ PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole 
 # names with `Update mockup <name> ` if the plan has it, else the newest numbered version (planmockvs()).
 # With neither, use the saved mockup from the chosen options if it exists.
 planprompt() {
-  local x hd='' f s n w r h t k
+  local x hd='' f s n w r h t k wt=$4
   printf '%s\n\n' "$PLANASK"
-  jq -r 'if .issueNum then "## GitHub issue #\(.issueNum) (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end,
-    (.shots[]? | "Reference screenshot: \(.path)")' "$PLANS/$1/plan.json" || return 1
+  jq -r 'if .issueNum then "## GitHub issue #\(.issueNum) (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end' "$PLANS/$1/plan.json" || return 1
+  planshoteach "$PLANS/$1/plan.json" planshotline "$wt" || return 1
   if [ "${2:-}" = mockup ]; then
     printf '%s\n\n' "$PLANMOCKASK"
     [ -z "${3:-}" ] || printf 'Try again because %s.\n\n' "$3"
@@ -68,4 +68,12 @@ planprompt() {
   printf '## %s\n\n### mockup/%s\n\n' "$h" "$x"
   if [ "$s" -le "$PLANMOCKUPBYTES" ]; then printf '%s\n' "$(<"$f")"
   else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
+}
+planshotline() {
+  local state=$1 name=$2 base=$4 wt=$5
+  case $state in
+    ok) printf 'Reference screenshot: %s.rv/shots/%s\n' "$wt" "$base" ;;
+    missing) printf 'Reference screenshot %s: its file is missing\n' "$name" ;;
+    bad) ;; # planshotcopy() fails the run for non-file, symlink or unsafe-name entries.
+  esac
 }

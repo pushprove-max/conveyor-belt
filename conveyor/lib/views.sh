@@ -248,14 +248,14 @@ rows() { # [records file: the retried file's lines are card records too] [file o
   [ -z "$states" ] || [[ $states == /* ]] || states=$PWD/$states
   pyview rows "${rv%% *}" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
 }
-. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(): cards()' repoUrl
+. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghparse(): cards()' repoUrl
 cards() {
   local out models url n t titles='{}' mj
   # metrics.jq at this engine's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on.
   jqran mj metrics.jq && check && out=$(rows | jq -c "$mj"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
-  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && url=$(ghslug "$url") && url=https://github.com/$url || url=''
+  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && url=$(ghparse "$url") && url="https://${url%%$'\t'*}/${url#*$'\t'}" || url=''
   for n in $(jq -r '.cards[] | select(.result == "" and .title == "") | .issue' <<<"$out"); do
     t=$(timeout 5 gh issue view "$n" --json title 2>/dev/null | jq -r '.title // "" | .[0:200]' 2>/dev/null) && [ -n "$t" ] || continue
     titles=$(jq -c --arg n "$n" --arg t "$t" '.[$n] = $t' <<<"$titles")
@@ -361,7 +361,8 @@ cards() {
 # A bad line is set aside first (check()); records that still do not check give no record: the reason and exit 1.
 # It also says what the control record makes of the loop: state (running, paused, stopped, "paused by guard":
 # a usage reading is at or over the guard, "paused: free disk <n> GB under the <floor> GB floor": the card
-# folder's free space is under tunables.minFreeDiskGb (state(), lib/control.sh), "paused by daily limit": today's spend
+# folder's free space is under tunables.minFreeDiskGb (state(), lib/control.sh), "paused by quiet hours (until <HH:MM> UTC)":
+# the UTC clock is inside rules.quiet, "paused by daily limit": today's spend
 # is 90% or more of the rule dayusd (daywhy(), lib/records.sh), "paused by all-projects daily limit": the spend of every record of the host file is 90%
 # or more of its dayUsd (machinedaywhy()), or "control record unreadable"; a loop that is not running picks nothing, whatever `loop` says of there being one; the running loop's own "control record unreadable" stands over
 # this code's reading) and reason (why the record is unreadable, or, paused by a sign-in failure, that failure and what

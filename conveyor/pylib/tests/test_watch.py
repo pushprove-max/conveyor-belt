@@ -614,6 +614,19 @@ class OriginUrl(unittest.TestCase):
                 got.append(watch.Stream.origin(mock.Mock(main=d)))
             self.assertEqual(got, ['https://github.com/o/r', None], 'the links of a GitHub origin ending in / and of another host')
 
+    def test_a_configured_ghes_host_gives_its_own_link(self):
+        """Bug caught (E2): origin() called ghslug() and prepended https://github.com/, so a GH_HOST remote linked to
+        github.com instead of the GHES host."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {'GH_HOST': 'ghe.example.com'}):
+            subprocess.run(['git', 'init', '-q', d], check=True)
+            got = []
+            for url in ('git@ghe.example.com:o/r.git', 'https://github.com/o/r/', 'https://other.example.com/o/r'):
+                subprocess.run(['git', '-C', d, 'remote', 'remove', 'origin'], capture_output=True, check=False)
+                subprocess.run(['git', '-C', d, 'remote', 'add', 'origin', url], check=True)
+                got.append(watch.Stream.origin(mock.Mock(main=d)))
+            self.assertEqual(got, ['https://ghe.example.com/o/r', 'https://github.com/o/r', None],
+                             'the links of a GHES origin, a github.com origin, and an unconfigured host')
+
 
 class LivePrice(Base):
     def test_running_steps_follow_each_snapshots_prices(self):

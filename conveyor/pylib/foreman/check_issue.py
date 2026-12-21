@@ -60,28 +60,29 @@ def check(body, kind, repo=""):
     except filing_target.Unknown as e:
         why = str(e)
     else:
-        why = filing_data.issue_no_data(text, target) if target is not None else ""
+        why = filing_data.issue_no_data(text, target[1], project=target[0]) if target is not None else ""
     if why:
         out.append(why)
     return [w.removeprefix("Not run: ") for w in out]
 
 
 def _data_main(repo):
-    """An explicit target outside the records has no Data check, as in filing._data."""
+    """(project, main) for the Data check; None when an explicit target is outside the records, as in filing._data."""
     if repo:
         records = common.records(quiet=True)
         if not records:
             raise filing_target.Unknown(f"check the project records in {common.HOSTF} before filing in {repo}")
         rec = filing_target._record(repo, records)
-        return rec[1] if rec else None
+        return (rec[0], rec[1]) if rec else None
     m = os.environ.get("CONVEYOR_MAIN", "")
     if not common.host_ssh():
-        return m
+        own = common.mine(quiet=True, own_only=True)
+        return (own[0][0], m) if own else ("", m)
     try:
         rec = filing_target.filing_checkout(m, common.records(quiet=True) or [])
     except filing_target.Unknown:
         rec = None
-    return rec[1] if rec and rec[1] else m
+    return (rec[0], rec[1]) if rec and rec[1] else ("", m)
 
 
 def die(why):
