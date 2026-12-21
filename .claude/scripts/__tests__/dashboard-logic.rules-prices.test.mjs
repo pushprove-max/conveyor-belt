@@ -133,3 +133,27 @@ test('presetsAfter, presetsShown: a preset saved or deleted shows in the list an
   assert.equal(ids(api.presetsShown()), 'lean@1 mine@1', 'a snapshot read after it shows its own list');
   S.presetsSaved.clear(); S.d = null; S.read = null;
 });
+
+// Bug it catches: onbSlug() kept its own GHES hostname regex without the 253-character host limit and with a looser
+// owner/repo pattern than app-text.js's ownerRepo(), so https://ghe.example.com/o/my%20r gave a slug while repoOf()
+// and fileUrl() returned null.
+test('onbSlug: shares ownerRepo() from S.ctx.text so GHES slug parsing agrees with links', () => {
+  const el = (tag, cls, text) => ({ tag, cls, text, kids: [], dataset: {}, append(...x) { this.kids.push(...x); } });
+  const textApp = { h: el, bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number' && Number.isFinite(v), tagged: (s, lead, text) => text(s) };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
+    { window: { DASH_APP: { core: (fn) => Object.assign(textApp, fn(textApp)) }, sessionStorage: { getItem: () => null, setItem() {} } } });
+  const wasCtx = S.ctx, wasD = S.d;
+  const overlong = `https://${`${'a'.repeat(63)}.`.repeat(4)}com/o/r`;
+  try {
+    S.ctx = { text: textApp.findingText };
+    S.d = { repo: 'fallback', repoUrl: 'https://ghe.example.com/o/r' };
+    assert.equal(setup.onbSlug(), 'o/r');
+    S.d = { repo: 'fallback', repoUrl: 'https://ghe.example.com/o/my%20r' };
+    assert.equal(setup.onbSlug(), 'fallback');
+    assert.equal(textApp.findingText.ownerRepo(S.d.repoUrl), null);
+    assert.equal(textApp.repoOf({ repoUrl: S.d.repoUrl }), null);
+    assert.equal(textApp.findingText.fileUrl(S.d.repoUrl, 'lib/a.sh'), null);
+    S.d = { repo: 'fallback', repoUrl: overlong };
+    assert.equal(setup.onbSlug(), 'fallback');
+  } finally { S.ctx = wasCtx; S.d = wasD; }
+});

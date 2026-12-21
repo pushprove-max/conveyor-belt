@@ -88,10 +88,7 @@
     return groups.map(([name, ks]) => [name, ks.filter((k) => OB.keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
   }
   // The repository as owner/repo, from its GitHub/GHES address (repoUrl); else the project's name.
-  function onbSlug() {
-    const x = /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\/([^/?#\s]+\/[^/?#\s]+)$/.exec(typeof S.d.repoUrl === 'string' ? S.d.repoUrl : '');
-    return x ? x[1] : S.d.repo;
-  }
+  const onbSlug = () => S.ctx.text.ownerRepo(S.d.repoUrl) || S.d.repo;
   // Each rule's default, in words; the changes that set it, sent as the Rules tab sends them, whatever the record holds
   // (none only for a Never build list that is empty already: no command sets it); and the record c with the rule at
   // its default, as the box shows it until it is set (control-defaults.json: a record with no setting). A rule with
@@ -797,8 +794,8 @@
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
     shared0 = shared;
-    // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
-    // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).
-    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick };
+    // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap,
+    // onbCopyPick and onbSlug for their test (dashboard-logic.rules-prices.test.mjs).
+    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick, onbSlug };
   });
 })();

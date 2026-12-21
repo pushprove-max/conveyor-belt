@@ -190,24 +190,29 @@
   // The paths with a directory that a text names before a :line ("conveyor/lib/claim.sh:99").
   const PATH_AT = /(?:^|[^A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+):[0-9]/g;
   const pathsIn = (s) => (typeof s === 'string' ? Array.from(s.matchAll(PATH_AT), (m) => m[1]) : []);
-  // A repository's GitHub address as owner/repo, or null when it is not one.
-  const ownerRepo = (u) => /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(typeof u === 'string' ? u : '')?.[1] || null;
-  // An item's repository on GitHub: its repoUrl, else the repository of its issue's url; null when it has neither.
+  // A GitHub/GHES DNS hostname (ghhostok(), lib/ghremote.sh) and its repository/issue URL patterns.
+  const GH_HOST = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*';
+  const REPO_URL = new RegExp(`^https://(${GH_HOST})/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$`);
+  const ISSUE_URL = new RegExp(`^https://(${GH_HOST})/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/\\d+$`);
+  const ghMatch = (re, u) => { const m = typeof u === 'string' ? re.exec(u) : null; return m && m[1].length <= 253 ? m : null; };
+  // A repository's GitHub/GHES address as owner/repo, or null when it is not one.
+  const ownerRepo = (u) => ghMatch(REPO_URL, u)?.[2] || null;
+  // An item's repository on GitHub/GHES: its repoUrl, else the repository of its issue's url; null when it has neither.
   function repoOf(x) {
     if (!x || typeof x !== 'object') return null;
     if (ownerRepo(x.repoUrl)) return x.repoUrl;
-    const m = typeof x.url === 'string' ? /^(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/issues\/\d+$/.exec(x.url) : null;
-    return m ? m[1] : null;
+    const m = ghMatch(ISSUE_URL, x.url);
+    return m ? `https://${m[1]}/${m[2]}` : null;
   }
   // A file of the repository at commit ref (a 40-hex id: a line moved since still links to the line meant; none: HEAD) on
-  // GitHub; null when the repository is not on GitHub, the path climbs out of it or ref is given but no such id.
+  // GitHub/GHES; null when the repository is not a valid address, the path climbs out of it or ref is given but no such id.
   function fileUrl(repoUrl, path, ref) {
     const repo = ownerRepo(repoUrl), badRef = ref !== undefined && !(typeof ref === 'string' && /^[0-9a-f]{40}$/.test(ref));
     if (!repo || badRef || typeof path !== 'string' || !/^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(path) || path.split('/').some((s) => s === '.' || s === '..')) return null;
-    return `https://github.com/${repo}/blob/${ref === undefined ? 'HEAD' : ref}/${path}`;
+    return `${repoUrl}/blob/${ref === undefined ? 'HEAD' : ref}/${path}`;
   }
-  // A `file:line` (or `file:a–b`), as a link to those lines on GitHub in the repository repoUrl; null when the span is no
-  // file and line, or the repository is not on GitHub. A short path ("issues.sh:636") is the one path of known (the
+  // A `file:line` (or `file:a–b`), as a link to those lines on GitHub/GHES in the repository repoUrl; null when the span is no
+  // file and line, or the repository is not a valid address. A short path ("issues.sh:636") is the one path of known (the
   // paths the text and its kin name) that ends with it; none or more than one, and it has no directory, it is no link,
   // as the repository root is only a guess. ref: as fileUrl's.
   function lineUrl(repoUrl, code, known, ref) {
@@ -289,7 +294,7 @@
   // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
   const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -759,7 +764,7 @@
     const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n} of ${p.of})` : '';
     return item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
   }
-  const issueUrl = (u) => typeof u === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(u); // a GitHub issue's address (also app-facts.js issueRef)
+  const issueUrl = (u) => Boolean(ghMatch(ISSUE_URL, u)); // a GitHub/GHES issue's address (also app-facts.js issueRef)
   function issueLink(item) {
     if (!item || !issueUrl(item.url)) return h('span', 'issue', issueLabel(item));
     const a = h('a', 'issue', issueLabel(item)); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;

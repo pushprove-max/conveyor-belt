@@ -184,3 +184,29 @@ test('findingParts: only a place with a line gets the Reviewed lines toggle', ()
   for (const at of ['conveyor/lib/card.sh', 'lib/a.sh:12']) app.findingText.findingParts({ at, sentence: 'The claim.', proof: '', mark: {}, lines }, '', new Set());
   assert.deepEqual(asked, ['lib/a.sh:12'], `places asked for their lines: ${JSON.stringify(asked)}`);
 });
+
+// Bug it catches: ownerRepo(), repoOf(), fileUrl(), lineUrl(), and issueUrl() accepted only https://github.com/
+// (and fileUrl() hardcoded github.com as the host), returning null/false or the wrong host for a GHES repoUrl.
+test('repoOf/fileUrl/lineUrl/issueUrl: accept a GHES repoUrl and preserve its host, rejecting invalid addresses', () => {
+  const ghes = 'https://ghe.example.com/o/r';
+  const issue = `${ghes}/issues/7`;
+  const ref = 'a'.repeat(40);
+  const { fileUrl, lineUrl, issueUrl, issueRef } = app.findingText;
+  assert.equal(app.repoOf({ repoUrl: ghes }), ghes);
+  assert.equal(app.repoOf({ url: issue }), ghes);
+  assert.equal(fileUrl(ghes, 'lib/a.sh'), `${ghes}/blob/HEAD/lib/a.sh`);
+  assert.equal(fileUrl(ghes, 'lib/a.sh', ref), `${ghes}/blob/${ref}/lib/a.sh`);
+  assert.deepEqual({ ...lineUrl(ghes, 'lib/a.sh:12-15', new Set()) }, { url: `${ghes}/blob/HEAD/lib/a.sh#L12-L15`, at: 'lib/a.sh:12' });
+  assert.equal(issueUrl(issue), true);
+  assert.equal(issueRef(issue, 'tools #7').url, 'https://ghe.example.com/o/tools/issues/7');
+  // github.com still works unchanged.
+  assert.equal(fileUrl('https://github.com/o/r', 'lib/a.sh'), 'https://github.com/o/r/blob/HEAD/lib/a.sh');
+  const overlong = `https://${`${'a'.repeat(63)}.`.repeat(4)}com/o/r`;
+  for (const bad of ['http://ghe.example.com/o/r', 'https://user@ghe.example.com/o/r', 'https://ghe.example.com:8443/o/r',
+    'https://ghe.example.com/o/r/', 'https://-bad.example.com/o/r', overlong]) {
+    assert.equal(app.repoOf({ repoUrl: bad }), null, `repoOf should reject ${bad}`);
+    assert.equal(fileUrl(bad, 'lib/a.sh'), null, `fileUrl should reject ${bad}`);
+    assert.equal(lineUrl(bad, 'lib/a.sh:1', new Set()), null, `lineUrl should reject ${bad}`);
+    assert.equal(issueUrl(`${bad}/issues/7`), false, `issueUrl should reject ${bad}/issues/7`);
+  }
+});
