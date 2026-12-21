@@ -9,7 +9,7 @@ TERM_SYSTEMD_UNIT=conveyor-term.service
 # Twin of LABEL_PREFIX (com.conveyor.) in dashboard_service.sh: a change to one is made to both.
 TERM_LAUNCHD_LABEL=com.conveyor.term
 # Optional environment variables forwarded into generated systemd and launchd units.
-TERM_FORWARD_ENV=(XDG_CONFIG_HOME TERMINFO TERMINFO_DIRS LANG LC_CTYPE LC_ALL SHELL)
+TERM_FORWARD_ENV=(XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME CODEX_HOME CLAUDE_CONFIG_DIR ANTIGRAVITY_APP_DATA_DIR ORCA_CLI_COMMAND TERMINFO TERMINFO_DIRS LANG LC_CTYPE LC_ALL SHELL)
 # macOS sockaddr_un.sun_path is 104 bytes including the trailing NUL terminator.
 TERM_SOCKET_MAX_BYTES=103
 

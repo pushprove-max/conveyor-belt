@@ -260,7 +260,14 @@ are drawn twice. The bundled `mermaid` skill guides Claude to write diagrams as 
 
 Each `/terminal` session (shell, Foreman, Fast lane, Research lane, and remote shell-host) puts the project's engine
 install `bin/` folder first on `PATH`. That lets Codex, Antigravity, OpenCode, and shells run `termaid`, `ast-grep`,
-`cb-ast`, and `conveyor` directly, with no path or separate install:
+`cb-ast`, and `conveyor` directly, with no path or separate install. Local shell sessions load your login shell
+`PATH`, and Foreman, Fast lane, and Research lane sessions do the same when `SHELL` is a POSIX shell (`sh`, `bash`,
+`zsh`, `dash`, `ksh`, `ash`, or `mksh`), so they can run installed CLIs such as `codex`, `claude`, `agy`, `opencode`,
+and `orca`. Non-POSIX shells such as `fish` keep the terminal service's `PATH`. When set, the terminal service
+forwards `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
+`ANTIGRAVITY_APP_DATA_DIR`, and `ORCA_CLI_COMMAND` into the session environment.
+
+For example, run `termaid` directly in `/terminal`:
 
 ```sh
 termaid diagram.mmd
