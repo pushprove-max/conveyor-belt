@@ -487,12 +487,22 @@ def jsonlines(path):
     return out
 
 
-def writeatomic(path, text):
+def writeatomic(path, text, mode=None):
     """text written beside path and renamed over it, so a reader never reads half of it; False when it cannot be."""
     tmp = f"{path}.{os.getpid()}"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(text)
+        if mode is None:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+        else:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
+            try:
+                os.fchmod(fd, mode)
+            except BaseException:
+                os.close(fd)
+                raise
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
         os.replace(tmp, path)
         return True
     except OSError:

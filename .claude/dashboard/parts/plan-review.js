@@ -249,7 +249,9 @@
     const card = h('div', 'finding'), top = h('div', 'plan-review-head');
     card.dataset.finding = f.id;
     top.append(fill(h('strong'), f.title), severityEl(h, f.severity));
-    card.append(top, fill(h('div', 'board-from'), f.detail));
+    const detail = window.PLAN_MD.el(h, f.detail);
+    detail.classList.add('board-from');
+    card.append(top, detail);
     const ids = tasksOf(f, issues);
     const mark = (on) => ids.forEach((id) => document.getElementById(id)?.classList.toggle('highlighted', on));
     card.addEventListener('mouseenter', () => mark(true));

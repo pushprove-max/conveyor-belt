@@ -345,11 +345,10 @@
     const parts = [];
     if (st.notice) parts.push(banner(st.notice, 'ok'));
     if (st.error) parts.push(banner(st.error, 'bad'));
-    if (!st.isAdmin) parts.push(banner('Read-only view. Admin access is required to edit, comment, close, or reopen issues.', 'warn'));
     parts.push(renderMeta(st.issue));
     const labelsRow = renderLabelsRow(st.issue);
     if (labelsRow) parts.push(labelsRow);
-    if (st.editing && st.isAdmin) {
+    if (st.editing) {
       parts.push(renderEditorForm(st));
     } else {
       const md = h('div', 'local-issue-md');
@@ -357,13 +356,12 @@
       parts.push(md);
     }
     parts.push(renderComments(st.issue));
-    if (st.isAdmin) parts.push(renderCommentForm(st));
+    parts.push(renderCommentForm(st));
     return parts;
   }
 
   function renderViewerFoot(st) {
     const parts = [];
-    if (!st.isAdmin) return parts;
     const isOpen = String(st.issue.state || '').toUpperCase() === 'OPEN';
     const editBtn = h('button', 'btn', st.editing ? 'Viewing' : 'Edit');
     editBtn.type = 'button'; editBtn.dataset.act = 'local-edit';
@@ -427,7 +425,6 @@
       const data = await apiJson(`/api/tracker/local/issues/${st.num}?repo=${q}`, { method: 'GET' });
       setTrackerType(st.repo, 'local');
       st.issue = data.issue;
-      st.isAdmin = data.isAdmin !== false;
       drawIssueView(st);
     } catch (err) {
       st.body.replaceChildren(banner(err.message || `Could not load issue #${st.num}.`, 'bad'));
@@ -438,7 +435,7 @@
     const num = Number(number);
     const { el, body, foot } = drawerShell(`Issue #${num}`, repo, 'viewer');
     body.append(h('p', 'tracker-hint', `Loading #${num}…`));
-    const st = { repo, num, el, body, foot, issue: null, isAdmin: true, editing: false, busy: false, notice: notice || null, error: null };
+    const st = { repo, num, el, body, foot, issue: null, editing: false, busy: false, notice: notice || null, error: null };
     showDrawer(el, el.querySelector('[data-close-overlay]'), opener);
     loadIssue(st);
   }

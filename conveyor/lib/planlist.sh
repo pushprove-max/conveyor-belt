@@ -71,23 +71,121 @@ planactivity() {
   PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.planreads --activity "$o" "$wt" 2>/dev/null \
     || echo '{"phase":"starting","reads":0,"recent":[]}'
 }
+# <id> <round> <seats json> <judge seat> <judge cli> <judge model> <judge effort>: aggregate active review seat
+# sidecars (reviews/<n>/seats/<k>.live.json, with seats/<judge>.out fallback for activity when no judge sidecar exists
+# and planuse() on seats/<judge>.out for Judge spend) into {lastOutputAt, usd, activity}. Excludes seats already
+# settled in spend.jsonl or no longer running in round.json so finished seats never affect live activity or spend.
+planreviewlive() {
+  local id=$1 n=$2 rseats=$3 jseat=$4 jcli=$5 jmodel=$6 jeffort=$7
+  local sdir=$PLANS/$1/reviews/$2/seats ledger inactive entries='[]' f item has_judge=false jo wt='' jact jmt juse u inflight=null
+  if [ -s "$PLANS/spend.jsonl" ]; then
+    ledger=$(jq -cs --arg p "$id" --argjson n "$n" \
+      '[.[] | objects | select(.plan == $p and .review == $n)] | {paid: (map(.usd) | add), settled: (map(.seat | tostring) | unique)}' \
+      "$PLANS/spend.jsonl") || return 1
+  else
+    ledger='{"paid":null,"settled":[]}'
+  fi
+  inactive=$(jq -cn --argjson settled "$(jq -c .settled <<<"$ledger")" --argjson rseats "$rseats" \
+    '($settled | map({key: ., value: true}) | from_entries)
+     + ($rseats | map(select((.status // "running") != "running") | {key: (.seat | tostring), value: true}) | from_entries)') || return 1
+  for f in "$sdir"/*.live.json; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    item=$(jq -ces 'select(length == 1) | .[0] | objects |
+      select((.seat | type == "number" and . == floor and . >= 1)
+        and (.role | type == "string" and IN("reviewer", "judge"))
+        and (.phase | type == "string" and IN("starting", "reading", "thinking", "writing"))
+        and (.reads | type == "number" and . >= 0 and . == floor)
+        and (.recent | type == "array" and length <= 15 and all(.[]; type == "string" and length <= 80))
+        and (.lastOutputAt | . == null or (type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")))
+        and (.usage | . == null or type == "object")
+        and (.cli | . == null or type == "string")
+        and (.model | . == null or type == "string")
+        and (.effort | . == null or type == "string")) |
+      {seat, role, cli, model, effort, phase, reads, recent, lastOutputAt, usage}' "$f" 2>/dev/null) || continue
+    [ -n "$item" ] || continue
+    entries=$(jq -c --argjson x "$item" '. + [$x]' <<<"$entries") || return 1
+  done
+  entries=$(jq -c --argjson inactive "$inactive" '[.[] | select($inactive[(.seat | tostring)] != true)]' <<<"$entries") || return 1
+  if [ -n "$jseat" ] && [ "$jseat" != null ] && jq -en --argjson inactive "$inactive" --arg k "$jseat" '$inactive[$k] != true' >/dev/null; then
+    has_judge=$(jq -r --argjson k "$jseat" 'any(.[]; .seat == $k)' <<<"$entries") || return 1
+    jo=$sdir/$jseat.out
+    if [ -f "$jo" ] && [ ! -L "$jo" ] && [ -s "$jo" ]; then
+      juse=null
+      if u=$(planuse "$jcli" "$jmodel" "$jeffort" "$jo") && [ -n "$u" ]; then juse=$u; fi
+      if [ "$has_judge" = true ]; then
+        entries=$(jq -c --argjson k "$jseat" --argjson u "$juse" \
+          'map(if .seat == $k then . + {stepLine: $u} else . end)' <<<"$entries") || return 1
+      else
+        [ -z "${CARDS:-}" ] || wt=$CARDS/plans/$id.review$n
+        jact=$(planactivity "$jo" "$wt")
+        jmt=$(p_mtimes "$jo") || jmt=null
+        entries=$(jq -c --argjson k "$jseat" --arg c "$jcli" --arg m "$jmodel" --arg e "$jeffort" \
+          --argjson a "$jact" --argjson mt "${jmt%% *}" --argjson u "$juse" \
+          '. + [{seat: $k, role: "judge", cli: $c, model: $m, effort: $e, phase: $a.phase, reads: $a.reads, recent: $a.recent,
+                  lastOutputAt: ($mt | if . then todate else null end), usage: null, stepLine: $u}]' <<<"$entries") || return 1
+      fi
+    fi
+  fi
+  local steps now
+  now=$(clock)
+  steps=$(jq -c --arg now "$now" \
+    '[.[] | if .stepLine != null and ((.stepLine.usage | type) == "object") then .stepLine
+       elif (.usage | type) == "object" and (.model | type == "string" and . != "") then
+         {step: "plan", model, cli: (.cli // ""), time: (.lastOutputAt // $now), usage}
+       else empty end]' <<<"$entries") || return 1
+  if [ "$steps" != '[]' ]; then
+    inflight=$(printf '%s' "$steps" | stepsusd) || inflight=null
+    [ -n "$inflight" ] || inflight=null
+  fi
+  jq -c --argjson rseats "$rseats" --argjson ledger "$ledger" --argjson inflight "$inflight" '
+    def phase_rank: {starting: 0, reading: 1, thinking: 2, writing: 3}[.] // 0;
+    def tag($s):
+      if $s.role == "judge" then "judge"
+      else (first($rseats[]? | select(.seat == $s.seat) | .lens | strings | select(. != "")) // "seat \($s.seat)") end;
+    def clip80: if length > 80 then .[0:79] + "…" else . end;
+    def merge_recent($lists):
+      ($lists | map(length) | max // 0) as $mx |
+      [range(0; $mx) as $d | $lists[] | select(length > $d) | .[length - 1 - $d]] | .[0:15] | reverse;
+    sort_by(.seat) |
+    {
+      lastOutputAt: ([.[] | select(.lastOutputAt | type == "string" and . != "") | .lastOutputAt] | max // null),
+      usd: (if $ledger.paid == null and $inflight == null then null
+            else ((($ledger.paid // 0) + ($inflight // 0)) * 10000 | round) / 10000 end),
+      activity: (if length == 0 then {phase: "starting", reads: 0, recent: []}
+                 elif length == 1 then {phase: .[0].phase, reads: .[0].reads, recent: .[0].recent}
+                 else {
+                   phase: (map(.phase) | max_by(phase_rank) // "starting"),
+                   reads: (map(.reads) | add),
+                   recent: merge_recent(map(. as $s | tag($s) as $t | .recent | map("[\($t)] \(.)" | clip80)))
+                 } end)
+    }' <<<"$entries"
+}
 # Read the runner from the same plan and round that planlist returns. A dead runner still needs a stop or retry.
 planlive() {
-  local r pid ps n kind cli model effort seat o mt u alive=false usd=null paid=null preview='{}' activity='null'
+  local r pid ps n kind cli model effort seat rseats o mt u alive=false usd=null preview='{}' activity='null' rev
   r=$(jq -cs 'if .[5].state == "running" then .[5] |
-      {run: .round, kind: "review", startedAt: .created, pid, pstart} + ([.seats[]? | select(.role == "judge")][0] // {})
+      {run: .round, kind: "review", startedAt: .created, pid, pstart, seats: (.seats // [])} + (([.seats[]? | select(.role == "judge")][0] // {}) | {cli, model, effort, seat})
     elif .[0].state == "running" then .[0] |
       {run, kind, startedAt, pid, pstart, cli, model, effort}
     else empty end') || return 1
   [ -n "$r" ] || { echo '{}'; return 0; }
   jqget "$r" pid pid pstart ps run n kind kind cli cli model model effort effort seat seat || return 1
   p_alive "$pid" "$ps" && alive=true
+  if [ "$kind" = review ]; then
+    rseats=$(jq -c '.seats // []' <<<"$r") || return 1
+    rev=$(planreviewlive "$1" "$n" "$rseats" "$seat" "$cli" "$model" "$effort") || return 1
+    jq -c --argjson alive "$alive" --argjson rev "$rev" \
+      '{live: ({run, kind, startedAt, alive: $alive} + $rev)}' <<<"$r"
+    return 0
+  fi
   o=$PLANS/$1/runs/$n.out
   if [[ $kind = mockup && $alive = true && -f ${o%.out}.preview.json && ! -L ${o%.out}.preview.json ]]; then
     preview=$(jq -ces --argjson n "$n" 'select(length == 1) | .[0] | select(.run == $n) |
       (if (.activity.reads | type == "number" and . >= 0 and . == floor) and
-          (.activity.files | type == "array" and length <= 5 and all(.[]; type == "string"))
-       then {activity: (.activity | {reads, files})} else {} end) +
+          (.activity.files | type == "array" and length <= 5 and all(.[]; type == "string")) and
+          (.activity.phase | type == "string" and IN("starting", "reading", "thinking", "writing")) and
+          (.activity.recent | type == "array" and length <= 15 and all(.[]; type == "string" and length <= 80))
+       then {activity: (.activity | {reads, files, phase, recent})} else {} end) +
       (if
       (.seq | type == "number" and . > 0 and . == floor) and (.bytes | type == "number" and . >= 0 and . == floor) and
       (.sha256 | test("^[0-9a-f]{64}$")) and (.at | type == "string")
@@ -98,23 +196,15 @@ planlive() {
     [ -z "${CARDS:-}" ] || wt=$CARDS/plans/$1.$n
     activity=$(planactivity "$o" "$wt")
   fi
-  if [ "$kind" = review ]; then
-    # Blind reviewers post spend before the judge runs. Only the judge streams to a visible file.
-    o=$PLANS/$1/reviews/$n/seats/$seat.out
-    if [ -s "$PLANS/spend.jsonl" ]; then
-      paid=$(jq -cs --arg p "$1" --argjson n "$n" --arg k "$seat" '[.[] | objects |
-        select(.plan == $p and .review == $n and (.seat | tostring) != $k) | .usd] | add' "$PLANS/spend.jsonl") || return 1
-    fi
-  fi
   mt=$(p_mtimes "$o") || mt=null
   if [ -s "$o" ] && u=$(planuse "$cli" "$model" "$effort" "$o") && [ -n "$u" ]; then
     usd=$(printf '[%s]' "$u" | stepsusd)
   fi
   local streams=false
   if [[ $cli = claude || $cli = antigravity || ( $cli = codex && -f ${o%.out}.streams ) ]]; then streams=true; fi
-  jq -c --argjson streams "$streams" --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
-    --argjson preview "$preview" --argjson activity "$activity" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
-      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: []}} + $preview
+  jq -c --argjson streams "$streams" --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" \
+    --argjson preview "$preview" --argjson activity "$activity" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: $usd}
+      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: [], phase: "starting", recent: []}} + $preview
          elif $activity != null then {activity: $activity}
          else {} end))}' <<<"$r"
 }

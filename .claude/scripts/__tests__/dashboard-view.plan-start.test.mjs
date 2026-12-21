@@ -1268,3 +1268,40 @@ test('Start plan with one project selected at the top omits the Project field an
     body: { repo: 'widgetshop', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Single project plan' },
   }]);
 });
+
+// Bug it catches (#3909): #gh-sel-body rendered loaded GitHub issue bodies as one flat plain-text paragraph instead of
+// formatted Markdown through window.PLAN_MD.el().
+test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body', async () => {
+  const w = await started();
+  w.issues = [{
+    number: 4100,
+    title: 'Render issue Markdown',
+    labels: [{ name: 'area:board' }],
+    body: [
+      '## Summary',
+      '> Quoted **bold** and ~~old~~',
+      '- [x] Done with `code`',
+      '',
+      '| A | B |',
+      '| - | - |',
+      '| 1 | 2 |',
+      '',
+      '<b>literal</b>',
+    ].join('\n'),
+  }];
+  const click = (text) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === text).click();
+  click('Load GitHub Issue');
+  await settle();
+  click('#4100 area:board Render issue Markdown');
+  const body = $(w, '#gh-sel-body');
+  assert.equal(body.tagName, 'DIV');
+  assert.ok(body.classList.contains('plan-md'));
+  assert.equal(body.querySelector('h2.plan-md-h').textContent, 'Summary');
+  assert.equal(body.querySelector('blockquote strong').textContent, 'bold');
+  assert.equal(body.querySelector('blockquote del').textContent, 'old');
+  assert.equal(body.querySelector('input.plan-md-check').checked, true);
+  assert.equal(body.querySelector('code.why-code').textContent, 'code');
+  assert.ok(body.querySelector('.plan-md-table-wrap table.cmp-table'));
+  assert.equal(body.querySelector('b'), null);
+  assert.match(body.textContent, /<b>literal<\/b>/);
+});

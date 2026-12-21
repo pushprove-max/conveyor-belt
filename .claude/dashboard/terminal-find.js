@@ -52,7 +52,7 @@
 
   function clearAdapterById(ctx, sessionId) {
     const entry = sessionId ? ctx.state.tabs.get(sessionId) : null;
-    if (entry && entry.adapter && typeof entry.adapter.clearSearch === 'function') {
+    if (entry && entry.adapter) {
       entry.adapter.clearSearch();
     }
   }
@@ -63,19 +63,19 @@
     const query = clampQuery(ui.searchQuery);
     ui.searchQuery = query;
     if (!adapter || !query) {
-      if (adapter && typeof adapter.clearSearch === 'function') adapter.clearSearch();
+      if (adapter) adapter.clearSearch();
       setStatus(ctx, '', false);
       return false;
     }
     if (ui.searchRegex && !isValidRegex(query)) {
-      if (typeof adapter.clearSearch === 'function') adapter.clearSearch();
+      adapter.clearSearch();
       setStatus(ctx, 'Invalid regex', true);
       return false;
     }
     const opts = searchOpts(ui, dir === 'next' && Boolean(incremental));
     const found = dir === 'prev'
-      ? (typeof adapter.findPrevious === 'function' && adapter.findPrevious(query, opts))
-      : (typeof adapter.findNext === 'function' && adapter.findNext(query, opts));
+      ? adapter.findPrevious(query, opts)
+      : adapter.findNext(query, opts);
     setStatus(ctx, found ? '' : 'No matches', false);
     return Boolean(found);
   }

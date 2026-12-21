@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: Apache-2.0
+// Queue Studio layout, compact rows, Issue Inspector controls, control reply reflection, narrow slide-over drawer,
+// and CT_OVERLAYS.focusQueuedCard() (slice 2 of #3908). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+import assert from 'node:assert/strict';
+import { cases, full, next, settle, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
+import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const QUIET_ICON_PATH = 'M8 12h8';
+
+function studioData() {
+  const d = full();
+  const b = d.panels.board.data;
+  b.modelSettings = {
+    builder: { model: 'claude-sonnet-4-5', effort: 'medium', choices: ['claude-sonnet-4-5', 'gpt-6.1-sol'], allowed: { claude: ['claude-sonnet-4-5'], codex: ['gpt-6.1-sol'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] }, codex: { efforts: ['medium', 'high'] } } },
+    reviewer: { model: 'claude-opus-4-6', effort: 'high', choices: ['claude-opus-4-6', 'claude-sonnet-4-5'], allowed: { claude: ['claude-opus-4-6', 'claude-sonnet-4-5'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] } } },
+    judge: { model: 'claude-sonnet-4-5', effort: 'medium', choices: ['claude-sonnet-4-5', 'claude-opus-4-6'], allowed: { claude: ['claude-sonnet-4-5', 'claude-opus-4-6'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] } } },
+  };
+  const open = clone(OPEN);
+  open.issues = [
+    { issue: 20, title: 'Next up', url: `${P}/20`, priority: 'P2', labels: ['bug'], dependsOn: [] },
+    { issue: 21, title: 'Later issue', url: `${P}/21`, priority: 'P3', labels: ['docs'], dependsOn: [] },
+    { issue: 22, title: 'Last issue', url: `${P}/22`, priority: 'P1', labels: ['feat'], dependsOn: [] },
+    { issue: 76, title: 'Split umbrella', url: `${P}/76`, priority: 'P3', labels: [], dependsOn: [] },
+    { issue: 77, title: 'Owner held', url: `${P}/77`, priority: 'P2', labels: [], dependsOn: [] },
+  ];
+  b.queue[0].priority = 'P2';
+  b.queue[1].priority = 'P3';
+  b.queue[2].priority = 'P1';
+  b.held = [
+    { repo: 'sample', card: null, issue: 76, title: 'Split umbrella', url: `${P}/76`, priority: 'P3',
+      reasons: [{ kind: 'split', cards: ['c20261221T131315-conveyor-belt-0', 'c20261221T131315-conveyor-belt-1'], waiting: 2 }],
+      sliceCards: [{ card: 'c20261221T131315-conveyor-belt-0', state: 'waiting' }, { card: 'c20261221T131315-conveyor-belt-1', state: 'waiting' }] },
+    { repo: 'sample', card: null, issue: 77, title: 'Owner held', url: `${P}/77`, priority: 'P2', reasons: [{ kind: 'you' }] },
+    { repo: 'sample', card: null, issue: 78, title: 'Label held', url: `${P}/78`, priority: 'P3', reasons: [{ kind: 'label', label: 'hold' }] },
+  ];
+  b.control.held = [77];
+  open.held = b.held;
+  b.open = open;
+  return d;
+}
+
+const insp = (w) => shown(w, 'board').querySelector('.board-inspector');
+const quietIconsIn = (el) => Array.from(el.querySelectorAll('svg.ico path')).filter((p) => p.getAttribute('d') === QUIET_ICON_PATH);
+
+// D2: Queue Studio renders stacked Up Next and Held Back sections, clean icon-less neutral badges,
+// readable Split · N parts on rows without raw card IDs, and full card IDs + hold guidance in the Inspector.
+test('Queue Studio: stacked sections, icon-less neutral badges, compact split count, and full Inspector guidance', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  const studio = shown(w, 'board').querySelector('.board-studio');
+  assert.ok(studio, '.board-studio renders');
+  const cols = Array.from(studio.querySelectorAll('.board-studio-list > .board-col'), (c) => c.dataset.col);
+  assert.deepEqual(cols, ['queue', 'held'], 'Up Next stacks above Held Back');
+
+  const row76 = bcard(w, 76);
+  const row20 = bcard(w, 20);
+  assert.equal(quietIconsIn(row20).length, 0, 'queued row P2 badge has no ICONS.quiet minus-bar SVG');
+  assert.equal(quietIconsIn(row76).length, 0, 'held row P3 badge has no ICONS.quiet minus-bar SVG');
+  assert.match(row76.textContent, /Split · 2 parts/, 'list row shows readable split part count');
+  assert.doesNotMatch(row76.textContent, /c20261221T131315/, 'list row hides raw slice card IDs');
+
+  row76.click();
+  const box = insp(w);
+  assert.equal(box.dataset.issue, '76');
+  assert.match(box.textContent, /c20261221T131315-conveyor-belt-0/, 'Inspector shows full slice card ID 0');
+  assert.match(box.textContent, /c20261221T131315-conveyor-belt-1/, 'Inspector shows full slice card ID 1');
+  assert.match(box.textContent, /Never built itself; closes when all parts land/, 'Inspector shows plain-English hold guidance');
+});
+
+// D11, D12, D22 (seats): Edit shows Builder/Reviewer/Judge selectors, Save changes sends POST control card,
+// and the control reply immediately updates the model seat override in the Issue Inspector.
+test('Issue Inspector: Edit, Save changes sends POST control card and reflects override immediately', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  const box = () => insp(w);
+  assert.equal(box().dataset.issue, '20');
+
+  const editBtn = box().querySelector('[data-act="seats"]');
+  assert.equal(editBtn.textContent, 'Edit');
+  editBtn.click();
+  for (const seat of ['builder', 'reviewer', 'judge']) {
+    assert.ok(box().querySelector(`[data-act="seat-model-${seat}"]`), `${seat} model selector shown`);
+    assert.ok(box().querySelector(`[data-act="seat-effort-${seat}"]`), `${seat} effort selector shown`);
+  }
+
+  const bm = box().querySelector('[data-act="seat-model-builder"]');
+  bm.value = 'gpt-6.1-sol';
+  bm.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const be = box().querySelector('[data-act="seat-effort-builder"]');
+  be.value = 'high';
+  be.dispatchEvent(new w.Event('change', { bubbles: true }));
+
+  w.reply = record({ cards: { 20: { builder: { model: 'gpt-6.1-sol', effort: 'high' } } } }, T0 + 2000);
+  const saveBtn = box().querySelector('[data-act="seats-save"]');
+  assert.equal(saveBtn.textContent, 'Save changes');
+  saveBtn.click();
+  await settle(); await settle();
+
+  const post = w.posts.find((p) => p.url === 'control' && p.body.action === 'card');
+  assert.ok(post, 'POST control card sent');
+  assert.deepEqual(post.body.args, ['20', 'builder', 'gpt-6.1-sol', 'high']);
+  assert.match(box().textContent, /gpt-6\.1-sol.*high/, 'updated model seat reflected immediately from control reply');
+  assert.match(box().textContent, /Custom models/, 'model heading reflects custom override');
+});
+
+// D13: Pick for me calls POST control card pick and displays recommendations with Apply and Discard.
+test('Issue Inspector: Pick for me displays judge recommendations with Apply and Discard', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  const seat = (model, effort, why) => ({ model, effort, why });
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({
+    builder: seat('gpt-6.1-sol', 'high', 'needs deep edit'),
+    reviewer: seat('claude-opus-4-6', 'high', 'careful check'),
+    judge: seat('claude-sonnet-4-5', 'medium', 'fast triage'),
+  })) };
+  insp(w).querySelector('[data-act="seats-pick"]').click();
+  await settle(); await settle();
+
+  assert.deepEqual(w.posts[0].body, { action: 'card', args: ['20', 'pick'], repo: 'sample' });
+  assert.match(insp(w).textContent, /needs deep edit/);
+  assert.ok(insp(w).querySelector('[data-act="seats-apply"]'), 'Apply button shown');
+  assert.ok(insp(w).querySelector('[data-act="seats-discard"]'), 'Discard button shown');
+
+  insp(w).querySelector('[data-act="seats-discard"]').click();
+  assert.equal(insp(w).querySelector('.board-seats-picked'), null, 'Discard clears recommendations');
+});
+
+// D14 & D22 (depends): Depends on… submits POST control depends and immediately reflects added/removed dependency.
+test('Issue Inspector: Depends on… submits POST control depends and reflects immediately', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  insp(w).querySelector('[data-act="depends"]').click();
+  const f = insp(w).querySelector('[data-act="dep-input"]');
+  f.value = '21';
+  f.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  w.reply = { ok: true, status: 200, headers: new w.Headers({ 'X-Answered-At': String((T0 + 2000) / 1000) }), text: () => Promise.resolve('ok') };
+  insp(w).querySelector('[data-act="dep-add"]').click();
+  await settle(); await settle();
+
+  assert.deepEqual(w.posts[0].body, { action: 'depends', args: ['20', 'add', '21'], repo: 'sample' });
+  assert.ok(insp(w).querySelector('.board-dep[data-dep="21"]'), 'added dependency #21 reflected immediately in Inspector');
+  assert.match(insp(w).textContent, /Now waits on #21\./);
+
+  w.reply = { ok: true, status: 200, headers: new w.Headers({ 'X-Answered-At': String((T0 + 3000) / 1000) }), text: () => Promise.resolve('ok') };
+  insp(w).querySelector('.board-dep[data-dep="21"] [data-act="dep-remove"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts[1].body, { action: 'depends', args: ['20', 'remove', '21'], repo: 'sample' });
+  assert.equal(insp(w).querySelector('.board-dep[data-dep="21"]'), null, 'removed dependency #21 cleared immediately in Inspector');
+});
+
+// D15 & D16: Hold moves queued issue to Held Back; Release hold moves owner-held issue to Up Next.
+test('Issue Inspector: Hold and Release hold send control actions and move issues between sections', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  w.reply = record({ held: [77, 20] }, T0 + 1000);
+  insp(w).querySelector('[data-act="hold"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts[0].body, { action: 'hold', args: ['20'], repo: 'sample' });
+  assert.ok(inCol(w, 'held').includes(20), '#20 moved into Held Back');
+
+  bcard(w, 77).click();
+  w.reply = record({ held: [20] }, T0 + 2000);
+  insp(w).querySelector('[data-act="release"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts[1].body, { action: 'release', args: ['77'], repo: 'sample' });
+  assert.ok(inCol(w, 'queue').includes(77), '#77 moved into Up Next');
+});
+
+// D17: Start now arms on first click and sends POST control now on second click.
+test('Issue Inspector: Start now arms on first click and sends POST control now on second click', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  const btn = () => insp(w).querySelector('[data-act="now"]');
+  btn().click();
+  assert.equal(w.posts.length, 0, 'first click only arms guard');
+  assert.equal(btn().dataset.armed, '', 'Start now button armed');
+  w.reply = record({ ...CONTROL, held: [77] }, T0 + 1000);
+  btn().click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
+});
+
+// D23: Narrow viewport opens Issue Inspector in CT_OVERLAYS.dialog slide-over drawer,
+// CT_OVERLAYS.focusQueuedCard() selects and opens the issue, and DnD, arrows, unlabel, Show the change, Umbrellas still work.
+test('Queue Studio: narrow drawer, focusQueuedCard, DnD, arrow moves, unlabel, Show the change, and Umbrellas', async () => {
+  const d = studioData();
+  d.panels.board.data.held[0].changed = { by: 'octocat', before: 'old text', now: 'new text' };
+  d.panels.board.data.open.umbrellas = [{ issue: 40, title: 'Parent', url: `${P}/40`, parts: ['#21', '#22'], closed: [], all: 2, done: 0 }];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 800 });
+  next(w, d);
+  assert.equal(w.document.querySelector('#overlay-bg > .board-inspector-drawer'), null, 'drawer does not auto-open on initial narrow load');
+
+  w.CT_OVERLAYS.focusQueuedCard({ issue: 78, col: 'held' });
+  const drawer = w.document.querySelector('#overlay-bg > .board-inspector-drawer');
+  assert.ok(drawer && !drawer.hidden && !w.document.getElementById('overlay-bg').hidden, 'narrow focusQueuedCard opens CT_OVERLAYS.dialog slide-over drawer');
+  assert.equal(drawer.dataset.issue, '78');
+  assert.ok(drawer.querySelector('[data-act="unlabel"]'), 'Remove the label and queue it shown inside drawer');
+  w.CT_OVERLAYS.close(false);
+
+  // Drag-and-drop and arrow-key move still work on list rows.
+  w.reply = record({ held: [77, 78], order: [20, 22] }, T0 + 1000);
+  dragTo(w, bcard(w, 22), bcard(w, 21));
+  await settle(); await settle();
+  assert.deepEqual(w.posts[0].body, { action: 'order', args: ['--was', '[]', '20', '22'], repo: 'sample' });
+  w.posts.length = 0;
+  w.reply = record({ held: [77, 78], order: [21, 20, 22] }, T0 + 2000);
+  bcard(w, 21).dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  await settle(); await settle();
+  assert.equal(w.posts[0].body.action, 'order', 'ArrowUp triggers queue move');
+
+  // Show the change in Inspector (drawer on narrow) and Umbrellas view still work.
+  bcard(w, 76).click();
+  const d2 = w.document.querySelector('#overlay-bg > .board-inspector-drawer');
+  d2.querySelector('[data-act="show-change"]').click();
+  assert.ok(d2.querySelector('.rules-change'), 'Show the change diff renders inside Inspector drawer');
+  w.CT_OVERLAYS.close(false);
+
+  $(w, '#subribbon [data-sub="umbrellas"]').click();
+  await settle();
+  assert.equal(shown(w, 'board').querySelector('.board-parents').hidden, false, 'Queue > Umbrellas stays visible');
+});
+
+// E3: Clicking a Built or issue-less Held card row (no data-issue) must not reset the Inspector to raw.queue[0]
+// or open the slide-over drawer on a narrow screen.
+test('Queue Studio: clicking Built or issue-less card row does not open Inspector for another issue', () => {
+  const d = studioData();
+  d.panels.board.data.awaitingDeploy = [{ issue: 90, title: 'Deployed fix', url: `${P}/90` }];
+  d.panels.board.data.cards = [{ card: 'c20261221T131315-conveyor-belt-9', kind: 'follow-up', title: 'Orphan card', held: true }];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 800 });
+  next(w, d);
+  const built = shown(w, 'board').querySelector('.bcard[data-built="90"]');
+  assert.ok(built, 'Built row rendered');
+  built.querySelector('.board-title').click();
+  assert.equal(w.document.querySelector('#overlay-bg > .board-inspector-drawer'), null, 'Built row click does not open drawer');
+
+  const orphan = shown(w, 'board').querySelector('.bcard[data-card="c20261221T131315-conveyor-belt-9"]');
+  assert.ok(orphan, 'Held issue-less card row rendered');
+  orphan.querySelector('.board-title').click();
+  assert.equal(w.document.querySelector('#overlay-bg > .board-inspector-drawer'), null, 'issue-less card click does not open drawer');
+});
+
+// E4: Pressing Enter or Space on a focused row opens it in the Issue Inspector for keyboard users.
+test('Queue Studio: Enter and Space on a focused row open that issue in the Issue Inspector', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  assert.equal(insp(w).dataset.issue, '20');
+
+  const row21 = bcard(w, 21);
+  row21.focus();
+  row21.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.equal(insp(w).dataset.issue, '21', 'Enter opens #21 in the Issue Inspector');
+
+  const row77 = bcard(w, 77);
+  row77.focus();
+  row77.dispatchEvent(new w.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+  assert.equal(insp(w).dataset.issue, '77', 'Space opens #77 in the Issue Inspector');
+});
+
+// E5: isNarrow checks .main-col (the panel-col container) instead of .board-studio so a container > 960px with
+// padded studio < 960px does not open the drawer while the side pane is still visible.
+test('Queue Studio: container > 960px with padded studio < 960px keeps side pane without opening drawer', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 1400 });
+  next(w, studioData());
+  const mainCol = w.document.querySelector('.main-col');
+  const studio = shown(w, 'board').querySelector('.board-studio');
+  assert.ok(mainCol && studio, '.main-col and .board-studio exist');
+  mainCol.getBoundingClientRect = () => ({ width: 965, height: 800, top: 0, left: 0, right: 965, bottom: 800 });
+  studio.getBoundingClientRect = () => ({ width: 930, height: 600, top: 0, left: 0, right: 930, bottom: 600 });
+
+  bcard(w, 21).click();
+  assert.equal(insp(w).dataset.issue, '21', 'side pane updates to #21');
+  assert.equal(w.document.querySelector('#overlay-bg > .board-inspector-drawer'), null, 'drawer stays closed when .main-col > 960px');
+
+  // Border-box 980px with 18px horizontal padding gives 944px content-box inline-size (<= 960px), matching @container panel-col.
+  mainCol.style.paddingLeft = '18px';
+  mainCol.style.paddingRight = '18px';
+  mainCol.getBoundingClientRect = () => ({ width: 980, height: 800, top: 0, left: 0, right: 980, bottom: 800 });
+  bcard(w, 22).click();
+  const drawer = w.document.querySelector('#overlay-bg > .board-inspector-drawer');
+  assert.ok(drawer && !drawer.hidden, 'drawer opens when .main-col content-box width (944px) is <= 960px');
+  assert.equal(drawer.dataset.issue, '22', 'drawer opens for #22');
+});
+
+// E6: Adding a dependency hides Start now, and removing that same dependency before the next snapshot restores Start now.
+test('Issue Inspector: removing a pending added dependency restores Start now before the next snapshot', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  assert.ok(insp(w).querySelector('[data-act="now"]'), 'Start now initially visible');
+
+  insp(w).querySelector('[data-act="depends"]').click();
+  const f = insp(w).querySelector('[data-act="dep-input"]');
+  f.value = '21';
+  f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.reply = { ok: true, status: 200, headers: new w.Headers({ 'X-Answered-At': String((T0 + 2000) / 1000) }), text: () => Promise.resolve('ok') };
+  insp(w).querySelector('[data-act="dep-add"]').click();
+  await settle(); await settle();
+  assert.equal(insp(w).querySelector('[data-act="now"]'), null, 'Start now hidden while added dependency #21 is pending');
+
+  w.reply = { ok: true, status: 200, headers: new w.Headers({ 'X-Answered-At': String((T0 + 3000) / 1000) }), text: () => Promise.resolve('ok') };
+  insp(w).querySelector('.board-dep[data-dep="21"] [data-act="dep-remove"]').click();
+  await settle(); await settle();
+  assert.ok(insp(w).querySelector('[data-act="now"]'), 'Start now restored after removing pending #21');
+});
+
+// E1 (path 1): When the inspected issue leaves Up Next and Held Back (e.g. picked onto the belt), ensureSelected()
+// must close the narrow drawer and clear the selection instead of switching to the next queued issue (#21).
+test('Issue Inspector: closes narrow drawer and clears selection when inspected issue leaves queue', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 800 });
+  next(w, studioData());
+
+  bcard(w, 20).click();
+  const drawer = w.document.querySelector('#overlay-bg > .board-inspector-drawer');
+  assert.ok(drawer && !drawer.hidden, 'drawer opens for #20');
+  assert.equal(drawer.dataset.issue, '20');
+  drawer.querySelector('[data-act="depends"]').click();
+  assert.ok(drawer.querySelector('[data-act="dep-input"]'), 'dependency composer open on #20');
+
+  const d2 = studioData();
+  d2.panels.board.data.queue = d2.panels.board.data.queue.filter((x) => x.issue !== 20);
+  d2.panels.board.data.open.issues = d2.panels.board.data.open.issues.filter((x) => x.issue !== 20);
+  next(w, d2);
+
+  assert.equal(drawer.hidden, true, 'drawer closes when #20 leaves queue');
+  assert.equal(w.document.getElementById('overlay-bg').hidden, true, 'overlay backdrop hides when drawer closes');
+  assert.equal(insp(w).dataset.issue, undefined, 'side pane does not switch to #21');
+
+  // A follow-up poll with #21 still queued must not reopen or silently pick #21.
+  const d3 = clone(d2);
+  d3.panels.board.data.readAt = '2026-12-21T12:05:00Z';
+  next(w, d3);
+  assert.equal(drawer.hidden, true, 'drawer stays closed on subsequent poll');
+  assert.equal(insp(w).dataset.issue, undefined, 'selection stays cleared on subsequent poll');
+
+  // Re-opening #21 explicitly shows #21 with the old #20 dependency composer closed.
+  bcard(w, 21).click();
+  assert.equal(drawer.hidden, false, 'drawer opens when #21 is clicked explicitly');
+  assert.equal(drawer.dataset.issue, '21');
+  assert.equal(drawer.querySelector('[data-act="dep-input"]'), null, 'old #20 dependency composer was cleared');
+});
+
+// E1 (wide): On wide layouts, removing the inspected issue clears the pane instead of silently switching to #21.
+test('Issue Inspector: wide side pane clears instead of switching to next issue when inspected issue leaves queue', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 1400 });
+  next(w, studioData());
+  assert.equal(insp(w).dataset.issue, '20');
+
+  const d2 = studioData();
+  d2.panels.board.data.queue = d2.panels.board.data.queue.filter((x) => x.issue !== 20);
+  d2.panels.board.data.open.issues = d2.panels.board.data.open.issues.filter((x) => x.issue !== 20);
+  next(w, d2);
+  assert.equal(insp(w).dataset.issue, undefined, 'wide pane clears instead of showing #21');
+  assert.match(insp(w).textContent, /Select an issue from Up Next or Held Back/);
+});
+
+// E1 (path 2): Command Palette jumps to another project's issue or a missing issue must not open the drawer
+// on the shown project's first queued issue (or on a same-numbered issue in the shown project).
+test('Issue Inspector: palette jump to another project or missing issue never opens another issue in drawer', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 800 });
+  next(w, studioData());
+  const search = () => shown(w, 'board').querySelector('input[data-filter="text"]');
+  const drawer = () => w.document.querySelector('#overlay-bg > .board-inspector-drawer');
+
+  w.CT_OVERLAYS.focusQueuedCard({ repo: 'other-repo', col: 'queue', issue: 99 });
+  assert.equal(drawer(), null, 'other-repo #99 does not open drawer on sample #20');
+  assert.equal(search().value, '', 'other-repo #99 does not overwrite shown project search box');
+
+  w.CT_OVERLAYS.focusQueuedCard({ repo: 'other-repo', col: 'queue', issue: 20 });
+  assert.equal(drawer(), null, 'other-repo #20 does not open drawer on sample #20');
+  assert.equal(search().value, '', 'other-repo #20 does not overwrite shown project search box');
+
+  bcard(w, 20).click();
+  assert.ok(drawer() && !drawer().hidden && drawer().dataset.issue === '20', 'sample #20 opens drawer');
+  w.CT_OVERLAYS.focusQueuedCard({ repo: 'other-repo', col: 'queue', issue: 99 });
+  assert.equal(drawer().hidden, true, 'other-repo jump closes drawer instead of showing sample #20');
+
+  w.CT_OVERLAYS.focusQueuedCard({ repo: 'sample', col: 'queue', issue: 999 });
+  assert.equal(drawer().hidden, true, 'missing sample #999 does not open drawer on first queued issue');
+  assert.equal(insp(w).dataset.issue, undefined, 'missing sample #999 clears selection instead of showing #20');
+});

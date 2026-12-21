@@ -172,12 +172,19 @@ _su_target_projects() {
   done <<<"$recs"
 }
 
-# Atomically refreshes regular-file ~/.local/bin/conveyor when it differs from $VERSIONS/<sha>/bin/conveyor.
+# Checks that a target has bin/conveyor when the user has a regular-file ~/.local/bin/conveyor.
 # Symlinks (Homebrew) and absent launchers are left untouched.
+_su_launcher_ok() { # <sha>
+  local src_bin=$VERSIONS/$1/bin/conveyor lp=${HOME:-}/.local/bin/conveyor
+  [ -f "$lp" ] && [ ! -L "$lp" ] || return 0
+  [ -f "$src_bin" ] || { echo "conveyor: target $1 lacks bin/conveyor; launcher left untouched" >&2; return 1; }
+}
+
+# Atomically refreshes regular-file ~/.local/bin/conveyor when it differs from $VERSIONS/<sha>/bin/conveyor.
+# Symlinks (Homebrew) and absent launchers are left untouched; callers verify _su_launcher_ok first.
 _su_refresh_launcher() { # <sha>
   local src_bin=$VERSIONS/$1/bin/conveyor lp=${HOME:-}/.local/bin/conveyor tmp=''
   [ -f "$lp" ] && [ ! -L "$lp" ] || return 0
-  [ -f "$src_bin" ] || { echo "conveyor: target $1 lacks bin/conveyor; launcher left untouched" >&2; return 1; }
   ! cmp -s "$src_bin" "$lp" || return 0
   tmp=$(mktemp "$lp.XXXXXX") || return 1
   if cat "$src_bin" > "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$lp"; then
@@ -391,6 +398,10 @@ _su_phase_apply() {
   local me=$BASHPID list='' r m rel='' svc_main='' err='' mc_before='' mc_after='' go='' busy='' rc=0 used_now_put=0 restarted=0
   _su_write_phase applying 4 || return 1
   list=$(_su_target_projects) || { _su_write_phase failed 4 '[]' "could not read host project records" 1; return 1; }
+  if ! err=$(_su_launcher_ok "$SU_J_SHA" 2>&1); then
+    _su_write_phase failed 4 '[]' "launcher refresh failed: ${err//$'\n'/; }" 1
+    return 1
+  fi
   [[ $SU_J_VER =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && rel=$SU_J_VER
   while IFS=$'\t' read -r r m; do
     [ -n "$r" ] || continue

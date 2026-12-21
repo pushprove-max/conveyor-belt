@@ -58,7 +58,8 @@ test('PLAN_MD.el: a declaration keeps Markdown literal through its closing line'
 
 test('PLAN_MD.el: a short dash row leaves two empty Owner cells instead of splitting the table', () => {
   const t = saved('| Task | Owner |\n| --- | --- |\n| Back up |\n| - |');
-  assert.deepEqual(mdTags(t), ['div', 'table', 'thead', 'tr', 'th', 'th', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td']);
+  assert.equal(t.kids[0].cls, 'plan-md-table-wrap');
+  assert.deepEqual(mdTags(t), ['div', 'div', 'table', 'thead', 'tr', 'th', 'th', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td']);
   assert.equal(mdText(t), 'TaskOwnerBack up-');
 });
 
@@ -74,7 +75,8 @@ test('PLAN_MD.el: an HTML declaration line shows as text, its asterisks kept', (
 // two with no body rows.
 test('PLAN_MD.el: a table body row of dashes only stays a body row of the same table', () => {
   const t = saved('| Task | Owner |\n| --- | --- |\n| Back up | Ops |\n| - | - |');
-  assert.deepEqual(mdTags(t), ['div', 'table', 'thead', 'tr', 'th', 'th', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td']);
+  assert.equal(t.kids[0].cls, 'plan-md-table-wrap');
+  assert.deepEqual(mdTags(t), ['div', 'div', 'table', 'thead', 'tr', 'th', 'th', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td']);
   assert.equal(mdText(t), 'TaskOwnerBack upOps--');
 });
 
@@ -210,4 +212,140 @@ test('PLAN_MD.el: double-underscore paths and Python dunders stay literal while 
   assert.equal(mdText(mixed), 'Check __init__.py and bold and italic text.');
   const punct = saved('See __bold__. And (__paren__) and __snake_case__.');
   assert.deepEqual(mdAll(punct, 'strong'), ['bold', 'paren', 'snake_case']);
+});
+
+// Bug it catches (#3909): HEAD only matched h1-h4, so ##### and ###### headings rendered as raw paragraph text with hashes.
+test('PLAN_MD.el: h1 through h6 headings render as heading elements and seven hashes stay a paragraph', () => {
+  const src = ['# H1', '## H2', '### H3', '#### H4', '##### H5', '###### H6', '####### Not a heading'].join('\n\n');
+  const d = saved(src);
+  assert.deepEqual(mdTags(d), ['div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p']);
+  assert.deepEqual(d.kids.slice(0, 6).map((k) => k.cls), Array(6).fill('plan-md-h'));
+  assert.equal(mdText(d.kids[5]), 'H6');
+  assert.equal(mdText(d.kids[6]), '####### Not a heading');
+});
+
+// Bug it catches (#3909): plan-md.js had no blockquote parser, so "> ..." lines rendered as literal paragraph text;
+// quoted fences must also never produce saved-block buttons and must still cut following decision blocks via odd().
+test('PLAN_MD.el: blockquotes render multi-line, nested, and inline content while preserving fence parity', () => {
+  const multi = saved('> First line\n> second line\n>\n> > Nested **bold** ~~old~~');
+  assert.deepEqual(mdTags(multi), ['div', 'blockquote', 'p', 'blockquote', 'p', 'strong', 'del']);
+  assert.equal(mdText(multi.kids[0].kids[0]), 'First line\nsecond line');
+  assert.equal(mdText(multi.kids[0].kids[1]), 'Nested bold old');
+
+  const safeQuote = saved('> ## Note\n> - [x] Checked\n> <b>literal</b>');
+  assert.deepEqual(mdTags(safeQuote), ['div', 'blockquote', 'h2', 'ul', 'li', 'input', 'p']);
+  assert.equal(mdText(safeQuote.kids[0].kids[2]), '<b>literal</b>');
+
+  // Quoted decision fence must show no button and cut a following top-level decision block.
+  const quotedFence = `> ${fenced('decision', decJson('D-01')).replace(/\n/g, '\n> ')}\n\n${fenced('decision', decJson('D-02'))}`;
+  assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, quotedFence, talkTo), 'button'), [], 'quoted fence cuts later block');
+  // A plain blockquote with no fence leaves the following saved decision button intact.
+  const plainQuote = `> Just a note\n\n${fenced('decision', decJson('D-01'))}`;
+  assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, plainQuote, talkTo), 'button'), ['Decision D-01: Store']);
+
+  // Live streaming unclosed fence inside a blockquote renders the placeholder only when the quote runs to the end.
+  const liveQuote = live('> ```sh\n> pwd');
+  assert.deepEqual(mdTags(liveQuote), ['div', 'blockquote', 'p.board-from']);
+  assert.equal(mdText(liveQuote), 'writing a block');
+  const endedQuote = live('> ```sh\n> pwd\n\nDone.');
+  assert.deepEqual(mdTags(endedQuote), ['div', 'blockquote', 'pre', 'code', 'p']);
+  assert.doesNotMatch(mdText(endedQuote), /writing a block/);
+  const endedNestedQuote = live('> > ```sh\n> > pwd\n>\n> Done.');
+  assert.deepEqual(mdTags(endedNestedQuote), ['div', 'blockquote', 'blockquote', 'pre', 'code', 'p']);
+  assert.doesNotMatch(mdText(endedNestedQuote), /writing a block/);
+});
+
+// Bug it catches (#3909 E1): .plan-md sets overflow-wrap: anywhere, so .plan-md-table-wrap must reset it to normal
+// or wide table cells collapse and break mid-word instead of scrolling horizontally. Stylesheet text is checked
+// directly because no layout engine runs in unit tests.
+test('ct-base.css: .plan-md-table-wrap resets overflow-wrap to normal for horizontal scrolling', () => {
+  const css = readFileSync(new URL('../../dashboard/ct-base.css', import.meta.url), 'utf8');
+  const rule = /^\.plan-md-table-wrap\s*\{([^}]*)\}/m.exec(css);
+  assert.ok(rule, '.plan-md-table-wrap rule exists in ct-base.css');
+  assert.match(rule[1], /\boverflow-wrap\s*:\s*normal\b/);
+  assert.match(rule[1], /\boverflow-x\s*:\s*auto\b/);
+});
+
+// Bug it catches (#3909): plan-md.js did not export inline() or parse ~~strikethrough~~ as <del>.
+test('PLAN_MD.inline: formats strikethrough, emphasis, links, and code spans with real CODE boundaries', () => {
+  const app = { h: mdH, bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number' && Number.isFinite(v), tagged: (s, lead, text) => text(s) };
+  const realCtx = { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) }, sessionStorage: { getItem: () => null, setItem() {} } } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'), realCtx);
+  realCtx.window.DASH_APP.text = app.findingText;
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', import.meta.url), 'utf8'), realCtx);
+
+  const inline = realCtx.window.PLAN_MD.inline;
+  assert.equal(typeof inline, 'function');
+  const node = inline(mdH, mdH('span'), 'Keep **bold**, *em*, ~~gone~~, **~~both~~**, ~~**also**~~, `~~code~~`, and [doc](https://example.com).');
+  assert.deepEqual(mdAll(node, 'strong'), ['bold', 'both', 'also']);
+  assert.deepEqual(mdAll(node, 'em'), ['em']);
+  assert.deepEqual(mdAll(node, 'del'), ['gone', 'both', 'also']);
+  assert.deepEqual(mdAll(node, 'code'), ['~~code~~']);
+  assert.equal(mdText(node), 'Keep bold, em, gone, both, also, ~~code~~, and doc (https://example.com).');
+
+  // Non-matching boundaries stay literal without creating <del>.
+  for (const s of ['~~ spaced ~~', '~~~triple~~~', '~~a~~~~b~~']) {
+    const out = inline(mdH, mdH('span'), s);
+    assert.deepEqual(mdAll(out, 'del'), [], `must not strike ${s}`);
+    assert.equal(mdText(out), s);
+  }
+  const two = inline(mdH, mdH('span'), '~~one~~ and ~~two~~');
+  assert.deepEqual(mdAll(two, 'del'), ['one', 'two']);
+});
+
+// Bug it catches (#3909): task-list items (- [ ] / - [x] / - [X]) rendered raw bracket text instead of disabled checkboxes.
+test('PLAN_MD.el: unordered task-list items render disabled checkboxes without breaking non-tasks or ordered lists', () => {
+  const src = [
+    '- [ ] Todo',
+    '- [x] Done with **bold** and ~~old~~',
+    '- [X] Uppercase done',
+    '- [ ]',
+    '- Regular bullet',
+    '- [ ]no space',
+    '- [a] invalid',
+    '- [x] Parent',
+    '  - [ ] Child',
+    '- [ ] Before rule',
+    '  ---',
+    '  [x] After rule',
+  ].join('\n');
+  const d = saved(src);
+  const items = d.kids[0].kids;
+  assert.equal(items[0].cls, 'plan-md-task');
+  assert.deepEqual({ type: items[0].kids[0].type, checked: items[0].kids[0].checked, disabled: items[0].kids[0].disabled, cls: items[0].kids[0].cls },
+    { type: 'checkbox', checked: false, disabled: true, cls: 'plan-md-check' });
+  assert.equal(mdText(items[0]), 'Todo');
+
+  assert.equal(items[1].cls, 'plan-md-task');
+  assert.equal(items[1].kids[0].checked, true);
+  assert.deepEqual(mdAll(items[1], 'strong'), ['bold']);
+  assert.deepEqual(mdAll(items[1], 'del'), ['old']);
+
+  assert.equal(items[2].cls, 'plan-md-task');
+  assert.equal(items[2].kids[0].checked, true);
+
+  assert.equal(items[3].cls, 'plan-md-task');
+  assert.equal(items[3].kids.length, 1);
+
+  for (const idx of [4, 5, 6]) {
+    assert.equal(items[idx].cls, null);
+    assert.deepEqual(mdAll(items[idx], 'input'), []);
+  }
+  // Nested task item keeps its own checkbox under parent task item.
+  const child = items[7].kids.find((k) => k.tag === 'ul').kids[0];
+  assert.equal(child.cls, 'plan-md-task');
+  assert.equal(child.kids[0].checked, false);
+  assert.equal(mdText(child), 'Child');
+
+  // Text after an <hr> inside a task item must not become a second checkbox.
+  assert.equal(items[8].kids.filter((k) => typeof k === 'object' && k.tag === 'input').length, 1);
+  assert.match(mdText(items[8]), /\[x\] After rule/);
+
+  // Ordered lists and first-line fenced bullet items do not render checkboxes.
+  const ord = saved('1. [x] First');
+  assert.equal(ord.kids[0].tag, 'ol');
+  assert.equal(ord.kids[0].kids[0].cls, null);
+  assert.deepEqual(mdAll(ord, 'input'), []);
+  const mf = saved('- ```sh\n  pwd\n  ```');
+  assert.deepEqual(mdAll(mf, 'input'), []);
 });

@@ -444,6 +444,54 @@ class GitLabTrackerContractTests(unittest.TestCase):
             finally:
                 os.chdir(orig_cwd)
 
+    def test_hierarchy_cache_reused_and_invalidated(self):
+        # Bug caught (self-heals hfe6993a8940c): get_issue() called _fetch_work_item_hierarchy() uncached on every
+        # call, so list_issues() + N get_issue() calls ran N+1 full GraphQL project scans per snapshot.
+        hierarchy_calls = 0
+        child_state = "OPEN"
+
+        def handler(method, url, _headers, body, _timeout):
+            nonlocal hierarchy_calls, child_state
+            path, _qs = _parse_url(url)
+            if path == f"/api/v4/projects/{self.encoded}/members/all":
+                return FakeResponse([{"username": "owner_gl", "access_level": 50}])
+            if path == f"/api/v4/projects/{self.encoded}/issues" and method == "GET":
+                return FakeResponse([
+                    {"iid": 1, "title": "Parent", "description": "", "labels": [], "state": "opened", "author": {"username": "owner_gl"}},
+                    {"iid": 2, "title": "Child", "description": "", "labels": [], "state": "opened", "author": {"username": "owner_gl"}},
+                ], headers={"X-Next-Page": ""})
+            if path == f"/api/v4/projects/{self.encoded}/issues/1" and method == "GET":
+                return FakeResponse({"iid": 1, "title": "Parent", "description": "", "labels": [], "state": "opened", "author": {"username": "owner_gl"}})
+            if path == f"/api/v4/projects/{self.encoded}/issues/2" and method == "GET":
+                return FakeResponse({"iid": 2, "title": "Child", "description": "", "labels": [], "state": "opened", "author": {"username": "owner_gl"}})
+            if path == f"/api/v4/projects/{self.encoded}/issues/2" and method == "PUT":
+                if body.get("state_event") == "close":
+                    child_state = "CLOSED"
+                return FakeResponse({"iid": 2, "state": "closed"})
+            if path.endswith("/notes"):
+                return FakeResponse([])
+            if path == "/api/graphql":
+                hierarchy_calls += 1
+                return FakeResponse({"data": {"project": {"workItems": {"nodes": [
+                    {"iid": "1", "state": "OPEN", "widgets": [{"parent": None, "children": {"nodes": [{"iid": "2", "state": child_state}]}}]},
+                    {"iid": "2", "state": child_state, "widgets": [{"parent": {"iid": "1"}, "children": {"nodes": []}}]},
+                ], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}})
+            raise AssertionError(f"unexpected {method} {url} {body}")
+
+        rec = OpenerRecorder(handler)
+        tr = self._tracker(env={"GITLAB_TOKEN": self.token})
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            tr.list_issues(state="open")
+            p1 = tr.get_issue(1)
+            tr.get_issue(2)
+            self.assertEqual(hierarchy_calls, 1, "list_issues + 2 get_issue calls should scan hierarchy once")
+            self.assertEqual(p1["parts"], [{"ref": "#2", "number": 2, "open": True}])
+            # Closing child invalidates the hierarchy cache so parent's parts reflect the closed child.
+            tr.close_issue(2)
+            p2 = tr.get_issue(1)
+            self.assertEqual(hierarchy_calls, 2, "close_issue should invalidate cached hierarchy")
+            self.assertEqual(p2["parts"], [{"ref": "#2", "number": 2, "open": False}])
+
 
 if __name__ == "__main__":
     unittest.main()

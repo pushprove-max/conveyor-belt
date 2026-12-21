@@ -480,7 +480,7 @@
     els.btnSplit.classList.toggle('on', splitOn);
     els.btnSplit.setAttribute('aria-pressed', String(splitOn));
     syncTouchBar(ctx);
-    if (window.DASH_TERM_FIND) window.DASH_TERM_FIND.syncFindUi(ctx);
+    window.DASH_TERM_FIND.syncFindUi(ctx);
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
     els.btnSbarDisconnect.hidden = !connected;
@@ -736,7 +736,7 @@
       closeHistory(ctx, true);
       return true;
     }
-    if (window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleEscape(ctx)) return true;
+    if (window.DASH_TERM_FIND.handleEscape(ctx)) return true;
     return false;
   }
 
@@ -873,7 +873,7 @@
         keyboardOpen: false,
       },
     };
-    if (window.DASH_TERM_FIND) window.DASH_TERM_FIND.wireFindEvents(ctx);
+    window.DASH_TERM_FIND.wireFindEvents(ctx);
     wireHistoryEvents(ctx);
     wireControlEvents(ctx);
     wireLifecycleEvents(ctx);
@@ -884,7 +884,7 @@
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
-      handleFindShortcut: (ev) => Boolean(window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleShortcut(ctx, ev)),
+      handleFindShortcut: (ev) => window.DASH_TERM_FIND.handleShortcut(ctx, ev),
       handlePasteShortcut: (ev) => window.DASH_TERM_PASTE.handlePasteShortcut(ctx, ev),
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,

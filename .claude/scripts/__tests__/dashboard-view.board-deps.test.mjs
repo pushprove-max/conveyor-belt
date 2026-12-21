@@ -16,7 +16,7 @@ test('an open Depends on… keeps its field, text and caret when another open is
     issues: [iss(20, 'Next up'), iss(21, 'Later'), iss(22, 'Last')] };
   expand(w, 'board');
   deliver(w, data);
-  const card = () => panel(w, 'board').querySelector('.bcard[data-issue="20"]');
+  const card = () => panel(w, 'board').querySelector('.board-inspector[data-issue="20"]');
   card().querySelector('[data-act="depends"]').click();
   const f = card().querySelector('[data-act="dep-input"]');
   f.focus(); f.value = '21, 22'; f.dispatchEvent(new w.Event('input', { bubbles: true })); f.setSelectionRange(3, 3);

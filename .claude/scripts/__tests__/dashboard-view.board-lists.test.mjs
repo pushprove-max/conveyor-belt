@@ -3,7 +3,7 @@
 // drag onto the Queue under a sort, the parents' rows on Umbrellas after a count was pressed, and the lanes of a check
 // run. Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { cases, boot, html, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
+import { cases, boot, html, read, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -32,9 +32,15 @@ test('Board: a split stays out of Held by you and has no release action', () => 
   d.panels.board.data.open = open;
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   const card = bcard(w, row.issue);
-  assert.match(card.textContent, /Split into parts: waits for 2 parts/);
+  assert.match(card.textContent, /Split · 2 parts/);
+  assert.doesNotMatch(card.textContent, /\bca\b|\bcb\b/, 'list row hides raw slice card IDs');
   assert.doesNotMatch(card.textContent, /by you/i);
   assert.equal(card.querySelector('[data-act="release"]'), null);
+  card.click();
+  const insp = shown(w, 'board').querySelector('.board-inspector');
+  assert.match(insp.textContent, /Split into parts: waits for 2 parts/);
+  assert.match(insp.textContent, /ca/);
+  assert.match(insp.textContent, /cb/);
   const board = shown(w, 'board');
   board.querySelector('[data-filter="count:belt"]').click();
   assert.match(board.querySelector('.board-count-belt').textContent, /Split into parts: waits for 2 parts/);
@@ -77,19 +83,18 @@ test('Push & Checks: Show all shows every lane of a check run at once', () => {
   assert.equal(run().querySelector('[data-act="lanes-all"]'), null, 'Show all stays when every lane shows');
 });
 
-// Bug it catches: Select draws each card bare (board-cards.js waitingCard), and the bare card returned before
-// changeView, so a held issue's open comparison (its text at your yes and its text now) left the row until Done.
-test('Board: Select keeps a held issue\'s open comparison, with no button', () => {
+// Bug it catches: Show the change in the Issue Inspector must keep a held issue's open comparison across Select mode toggle.
+test('Board: Select keeps a held issue\'s open comparison in the Issue Inspector', () => {
   const d = full();
   d.panels.board.data.held[0].changed = { by: 'octocat', before: 'Split the stack', now: 'Split the PROD stack' };
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
-  bcard(w, 76).querySelector('[data-act="show-change"]').click();
-  assert.ok(bcard(w, 76).querySelector('.rules-change button'), 'Show the change opens the comparison, with Copy');
+  bcard(w, 76).click();
+  const insp = () => shown(w, 'board').querySelector('.board-inspector');
+  insp().querySelector('[data-act="show-change"]').click();
+  assert.ok(insp().querySelector('.rules-change'), 'Show the change opens the comparison in the Issue Inspector');
   column(w, 'held').querySelector('.board-sel').click();
-  assert.ok(bcard(w, 76).querySelector('.rules-change'), 'Select keeps it open');
-  assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'and draws no button on the bare card');
-  // Bug it catches: the comparison's Copy buttons came into Select, where a press on the row checks the issue.
-  assert.equal(bcard(w, 76).querySelector('.rules-change button'), null, 'the bare comparison has no Copy button');
+  assert.ok(insp().querySelector('.rules-change'), 'Select keeps the Issue Inspector comparison open');
+  assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'list row draws no Show the change button');
 });
 
 // Bug it catches: cards() recomputed lanes()/unshaped() across followups(), split(), countLine(), parents(), raw,
@@ -108,7 +113,8 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   ];
   open.split.belt = 1;
   data.open = open;
-  // Non-enumerable getters skip bareOf()'s JSON serialization so only lanes() reads skipped and only ownCols() reads waiting.
+  // Non-enumerable getters skip bareOf()'s JSON serialization so only lanes() (and FIGURES.queue.board() in drawSub())
+  // reads skipped and only ownCols() reads waiting.
   let lanesRuns = 0, ownColsRuns = 0;
   const skipped = data.skipped, waiting = data.waiting;
   delete data.skipped;
@@ -119,9 +125,10 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
   next(w, d);
   const board = shown(w, 'board');
-  assert.ok(board.querySelector('.board-slices'), 'sliceList() ran on the held umbrella card');
+  bcard(w, 76).click();
+  assert.ok(board.querySelector('.board-inspector .board-slices'), 'sliceList() ran in the Issue Inspector for the held umbrella card');
   assert.ok(board.querySelector('.board-parent[data-issue="40"]'), 'parents() ran on the open umbrella');
-  assert.equal(lanesRuns, 1, 'initial cards() draw computes lanes() once across all helpers');
+  assert.equal(lanesRuns, 2, 'initial cards() draw computes lanes() once across all helpers (plus one read by FIGURES.queue.board())');
   assert.equal(ownColsRuns, 2, 'unshaped() runs once during cards() (plus once in footChanged())');
 
   // count:belt exercises countLine()'s belt list and Queue filter typing redraws PART; both reuse cached lanes()/unshaped().
@@ -134,7 +141,7 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   assert.deepEqual(inCol(w, 'queue'), [20]);
   input.value = '';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.equal(lanesRuns, 1, 'count:belt and Queue filter typing reuse memoized lanes()');
+  assert.equal(lanesRuns, 2, 'count:belt and Queue filter typing reuse memoized lanes()');
   assert.equal(ownColsRuns, 2, 'count:belt and Queue filter typing reuse memoized unshaped()');
 
   // Control moves (hold -> hold -> release -> release) must invalidate lanes() on both S.ctl and S.moved mutations so
@@ -169,7 +176,8 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
 test('Board: Queue filter input redraws only PART and preserves lock() on text and busy controls', async () => {
   const d = full(), data = d.panels.board.data;
   data.queue[1].title = '[P1] src/cache.js:12 Fix stale lane cache';
-  const w = boot({ doc: html, list: ['board'], open: ['board-loop', 'board-push', 'board'], reducedMotion: true });
+  // doc: html skips V2_FILES (keeping all three panels visible without ct-shell.js); load ct-notify-rules.js for app-layout.js.
+  const w = boot({ doc: html, list: ['board'], open: ['board-loop', 'board-push', 'board'], reducedMotion: true, extra: read('parts/ct-notify-rules.js') });
   deliver(w, d);
   const loopBody = panel(w, 'board-loop').querySelector('.panel-body');
   const pushBody = panel(w, 'board-push').querySelector('.panel-body');
@@ -223,4 +231,42 @@ test('Board: Queue filter input redraws only PART and preserves lock() on text a
   finish({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'pause', held: [76], order: [] })) });
   await settle();
   assert.equal(bcard(w, 21).querySelector('[data-act="hold"]').disabled, false, 'card button re-enables after in-flight control finishes');
+});
+
+// Bug it catches (#3908, E1): FIGURES.queue.board summed only b.queue.length + b.held.length and then omitted pinned
+// card ids counted by pinCount(), so Held & Queued showed 0 or undercounted when split/waiting/skipped issues appeared
+// only in b.open.held, b.waits, or b.skipped, when issues overlapped across lists, when held issue-less cards were in
+// b.cards, or when live unheld issue-less card ids were pinned in b.control.order.
+test('Queue: Held & Queued sub-tab badge matches deduplicated lanesOf(), held cards, and pinned card ids', () => {
+  const d = queueCards(full(), ['held-a', 'pinned-c', 'free-b']), data = d.panels.board.data, open = clone(OPEN);
+  data.held = [];
+  data.control.held = [];
+  data.control.order = ['pinned-c', 'pinned-c', 'alias-c', 'held-a', 'stale-pin', 20];
+  open.held = [
+    { issue: 81, title: 'Split umbrella', url: `${P}/81`, reasons: [{ kind: 'split', cards: ['ca', 'cb'], waiting: 2 }], sliceCards: [{ card: 'ca', state: 'waiting' }, { card: 'cb', state: 'waiting' }] },
+    { issue: 82, title: 'Waiting issue', url: `${P}/82`, reasons: [{ kind: 'waits', waitsFor: [81] }] },
+  ];
+  data.open = open;
+  data.queue = [{ issue: 20, title: 'Ready', url: `${P}/20` }];
+  data.waits = [
+    { issue: 82, title: 'Waiting issue', url: `${P}/82`, waitsFor: [81] },
+    { issue: 83, title: 'Also waiting', url: `${P}/83`, waitsFor: [81] },
+  ];
+  data.skipped = [
+    { issue: 81, title: 'Split umbrella', url: `${P}/81`, rule: 'skip' },
+    { issue: 84, title: 'Skipped', url: `${P}/84`, rule: 'never' },
+  ];
+  data.cards[0].held = true;
+  data.cards[1].pins = ['alias-c'];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const heldCount = Number(column(w, 'held').querySelector('.board-head .panel-count').textContent);
+  const queueCount = Number(column(w, 'queue').querySelector('.board-head .panel-count').textContent);
+  assert.deepEqual([heldCount, queueCount], [4, 4], 'lanesOf() + heldCardsOf() renders 3 held issues + 1 held card; Queue renders 2 queued/waiting issues + 2 live pinned card ids');
+  assert.equal($(w, '#sub-board .sub-count')?.textContent, String(heldCount + queueCount), 'sub-tab badge matches deduplicated lanesOf() + held issue-less cards + live pinned card ids');
+  const unread = clone(d);
+  unread.panels.board.data.queue = null;
+  unread.panels.board.data.held = null;
+  next(w, unread);
+  assert.equal($(w, '#sub-board .sub-count'), null, 'sub-tab badge stays hidden when queue or held is not listed');
 });

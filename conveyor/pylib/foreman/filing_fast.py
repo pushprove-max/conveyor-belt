@@ -16,6 +16,7 @@ import subprocess
 from ..snapshot.jqv import opt
 from . import common, filing_heredoc, run
 from .filing_cause import (
+    GLOB,
     REPO,
     SEARCH_TOOLS,
     Refused,
@@ -380,10 +381,129 @@ def _fast_words_unsafe(pr, envs, *, single, piped):
     return _fast_has_target(joined) or _FAST_HEREDOC in joined
 
 
+_FAST_VAR_SENTINEL = "\x00FAST_VAR\x00"
+_FAST_SAFE_VAR_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})")
+_FAST_PLAIN_PATH_RE = re.compile(r"[A-Za-z0-9_./+:-]+")
+_FAST_VAR_CMDS = _FAST_DATA_CMDS | frozenset({"echo", "printf"}) | frozenset(SEARCH_TOOLS)
+
+
+def _fast_skip_redir(s, i):
+    """If s[i:] starts a plain stream redirection (e.g. `2>&1`, `>/tmp/out`, `<in`), return its end index, else None.
+    Never accepts `<<`, `<<<`, `<(`, `>(`, `>|`, or redirection targets containing shell metacharacters."""
+    n, j = len(s), i
+    if s[j].isdigit() and j + 1 < n and s[j + 1] in "<>":
+        j += 1
+    if j >= n or s[j] not in "<>":
+        return None
+    op = s[j]
+    j += 1
+    if op == ">" and j < n and s[j] == ">":
+        j += 1
+    if j < n and s[j] in "<>(|":
+        return None
+    if op == ">" and j < n and s[j] == "&":
+        if j + 1 < n and s[j + 1].isdigit() and (j + 2 == n or s[j + 2] in " \t"):
+            return j + 2
+        return None
+    while j < n and s[j] in " \t":
+        j += 1
+    m = _FAST_PLAIN_PATH_RE.match(s, j)
+    if not m:
+        return None
+    end = m.end()
+    if end < n and s[end] not in " \t":
+        return None
+    return end
+
+
+def _fast_strip_redirs(part):
+    """Strip plain stream redirections outside quotes from part; None on any unsupported redirection or unclosed quote."""
+    out, i, n = [], 0, len(part)
+    while i < n:
+        c = part[i]
+        if c in "'\"":
+            end = part.find(c, i + 1)
+            if end < 0 or (c == '"' and any(x in part[i + 1:end] for x in "`\\")):
+                return None
+            out.append(part[i:end + 1])
+            i = end + 1
+            continue
+        if c in "<>" or (c.isdigit() and (i == 0 or part[i - 1] in " \t") and i + 1 < n and part[i + 1] in "<>"):
+            end = _fast_skip_redir(part, i)
+            if end is None:
+                return None
+            out.append(" ")
+            i = end
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _fast_replace_safe_vars(part):
+    """Replace plain $VAR / ${VAR} outside single quotes with _FAST_VAR_SENTINEL; None on any other $, `, or \\."""
+    out, i, n = [], 0, len(part)
+    while i < n:
+        c = part[i]
+        if c == "'":
+            end = part.find("'", i + 1)
+            if end < 0:
+                return None
+            out.append(part[i:end + 1])
+            i = end + 1
+        elif c == '"':
+            end = part.find('"', i + 1)
+            if end < 0:
+                return None
+            body = part[i + 1:end]
+            if "`" in body or "\\" in body:
+                return None
+            scrubbed = _FAST_SAFE_VAR_RE.sub(_FAST_VAR_SENTINEL, body)
+            if "$" in scrubbed:
+                return None
+            out.append(f'"{scrubbed}"')
+            i = end + 1
+        elif c == "$":
+            m = _FAST_SAFE_VAR_RE.match(part, i)
+            if not m:
+                return None
+            out.append(_FAST_VAR_SENTINEL)
+            i = m.end()
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _fast_part_words(part):
+    """Parse one Fast lane shell part with an allowlist: plain words, else plain redirections, else non-head globs
+    and plain $VAR/${VAR} expansions inside _FAST_VAR_CMDS. Raises Refused otherwise."""
+    try:
+        return _part_words(part)
+    except Refused:
+        pass
+    no_redir = _fast_strip_redirs(part)
+    if no_redir is None:
+        raise Refused("an unsupported redirection")
+    try:
+        return strict_words(no_redir)
+    except Refused:
+        pass
+    safe = _fast_replace_safe_vars(no_redir)
+    if safe is None:
+        raise Refused("an unsupported expansion")
+    ws = strict_words(safe, glob=True)
+    envs, pr = _split_env(ws)
+    if (envs or not pr or _FAST_VAR_SENTINEL in pr[0] or any(c in GLOB for c in pr[0])
+            or pr[0] not in _FAST_VAR_CMDS):
+        raise Refused("a glob or expansion in a command outside the allowlist")
+    return ws
+
+
 def _fast_part_unsafe(part, *, single, piped=False):
     """True when a single shell part cannot be parsed cleanly or may invoke or wrap gh, gh-write, or control release."""
     try:
-        pw = _part_words(part)
+        pw = _fast_part_words(part)
     except Refused:
         return True
     envs, pr = _split_env(pw)

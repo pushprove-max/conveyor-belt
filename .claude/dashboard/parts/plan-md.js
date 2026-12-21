@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Plan document as Markdown: headings of level 1 to 4, paragraphs,
-// bold, italic, code spans, fenced code blocks, bullet and numbered lists with 1 level inside them, tables with a
-// header row, and rules. A link shows as its text and its address in brackets, and is not a link. Every node is made
+// The Plan document as Markdown: headings of level 1 to 6, paragraphs, blockquotes,
+// bold, italic, strikethrough, code spans, fenced code blocks, bullet, task and numbered lists with 1 level inside
+// them, tables with a header row in a scroll wrapper, and rules. A link shows as its text and its address in brackets,
+// and is not a link. Every node is made
 // by h() (createElement and textContent) or is a text node: no text of the answer is set as HTML, so a line of HTML
 // shows as text. The blocks the engine saves from an answer (a decision, the plan, the issues, and its line of a mockup
 // saved) show as one line each, with a button when a destination is supplied (blockEl()). It loads before plan-file.js
@@ -43,20 +44,22 @@
     for (let k = n; k < lines.length && lines[k].trim() && (k === n || ind(lines[k]) >= at); k++) if (/`{3}|~{3}/.test(lines[k])) return true;
     return false;
   }
-  const HEAD = /^ {0,3}(#{1,4})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+  const HEAD = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
   const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+  const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
   const ITEM = /^( *)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+  const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
   const SEP = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
   // A line that opens or closes an HTML tag, or a comment, a declaration (<!DOCTYPE ...>), a CDATA section or a
   // processing instruction (<?xml ...?>): a block of its own, drawn as written.
   const HTML = /^ {0,3}(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|<!--|<![A-Za-z]|<!\[CDATA\[|<\?)/;
   // Code span (the shared text parts' CODE, DASH_APP.text in parts/app-text.js, as its groups 1 and 2); bold (** or
   // __, a __ not inside a word, path or dunder filename); italic (* or _, an _ not inside a word, path, dunder or __);
-  // link [text](address). Made at the first draw, when app-text.js is in.
+  // link [text](address); strikethrough (~~text~~, not 3+ tildes). Made at the first draw, when app-text.js is in.
   let INLINE = null;
-  const inlineRe = () => INLINE || (INLINE = new RegExp(`${window.DASH_APP.text.CODE.source}|\\*\\*(\\S(?:[\\s\\S]*?\\S)?)\\*\\*|(?<![\\w/\\\\.])__(\\S(?:(?:(?!__)[\\s\\S])*?\\S)?)__(?![\\w/\\\\]|\\.\\w)|\\*(\\S(?:[^*]*?\\S)?)\\*|(?<![\\w/\\\\.])_([^\\s_](?:[^_]*?[^\\s_])?)_(?![\\w/\\\\]|\\.\\w)|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)`, 'g'));
+  const inlineRe = () => INLINE || (INLINE = new RegExp(`${window.DASH_APP.text.CODE.source}|\\*\\*(\\S(?:[\\s\\S]*?\\S)?)\\*\\*|(?<![\\w/\\\\.])__(\\S(?:(?:(?!__)[\\s\\S])*?\\S)?)__(?![\\w/\\\\]|\\.\\w)|\\*(\\S(?:[^*]*?\\S)?)\\*|(?<![\\w/\\\\.])_([^\\s_](?:[^_]*?[^\\s_])?)_(?![\\w/\\\\]|\\.\\w)|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)|(?<!~)~~(?!~)(\\S(?:(?:(?!~~)[\\s\\S])*?\\S)?)(?<!~)~~(?!~)`, 'g'));
 
-  // Text s into node: its code spans, bold, italic and links as elements, the rest as text nodes.
+  // Text s into node: its code spans, bold, italic, strikethrough and links as elements, the rest as text nodes.
   function inline(h, node, s) {
     let at = 0;
     for (const m of s.matchAll(inlineRe())) {
@@ -64,7 +67,8 @@
       if (m[2] !== undefined) node.append(h('code', 'why-code', window.DASH_APP.text.unpad(m[2])));
       else if (m[3] !== undefined || m[4] !== undefined) node.append(inline(h, h('strong'), m[3] ?? m[4]));
       else if (m[5] !== undefined || m[6] !== undefined) node.append(inline(h, h('em'), m[5] ?? m[6]));
-      else { inline(h, node, m[7]); node.append(` (${m[8]})`); }
+      else if (m[7] !== undefined) { inline(h, node, m[7]); node.append(` (${m[8]})`); }
+      else node.append(inline(h, h('del'), m[9]));
       at = m.index + m[0].length;
     }
     if (at < s.length) node.append(s.slice(at));
@@ -75,7 +79,7 @@
   const isTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && SEP.test(lines[i + 1])
     && lines[i + 1].includes('|') && cells(lines[i + 1]).length === cells(lines[i]).length;
   // Whether lines[i] starts a block other than a table; starts() also counts a table's header row.
-  const opens = (lines, i) => FENCE.test(lines[i]) || HEAD.test(lines[i]) || RULE.test(lines[i]) || ITEM.test(lines[i]) || HTML.test(lines[i]);
+  const opens = (lines, i) => FENCE.test(lines[i]) || HEAD.test(lines[i]) || RULE.test(lines[i]) || QUOTE.test(lines[i]) || ITEM.test(lines[i]) || HTML.test(lines[i]);
   const starts = (lines, i) => opens(lines, i) || isTable(lines, i);
 
   // The end of the fenced block at lines[i] (FENCE matched): [index of the closing fence or lines.length, whether a
@@ -108,7 +112,9 @@
       tbody.append(tr);
     }
     t.append(thead, tbody);
-    return [t, j];
+    const wrap = h('div', 'plan-md-table-wrap');
+    wrap.append(t);
+    return [wrap, j];
   }
   const listEl = (h, ordered, first) => {
     const l = h(ordered ? 'ol' : 'ul');
@@ -116,11 +122,27 @@
     return l;
   };
   // An item of parts: its lines of text (strings, joined with line breaks) and its blocks (elements), in order.
-  function itemEl(h, parts) {
-    const li = h('li');
-    let t = [];
-    const flush = () => { if (t.length) inline(h, li, t.join('\n')); t = []; };
-    parts.forEach((x) => { if (typeof x === 'string') t.push(x); else { flush(); li.append(x); } });
+  // An unordered item starting with "[ ]", "[x]" or "[X]" renders a disabled visual checkbox indicator.
+  function itemEl(h, parts, ordered) {
+    const task = !ordered && typeof parts[0] === 'string' ? TASK.exec(parts[0]) : null;
+    const li = h('li', task ? 'plan-md-task' : null);
+    if (task) {
+      const box = h('input', 'plan-md-check');
+      box.type = 'checkbox';
+      box.checked = task[1] !== ' ';
+      box.disabled = true;
+      li.append(box);
+    }
+    let t = [], first = true;
+    const flush = () => {
+      if (!t.length) return;
+      const rest = first && task ? t[0].slice(task[0].length) : null;
+      const s = (rest === null ? t : rest ? [rest, ...t.slice(1)] : t.slice(1)).join('\n');
+      if (s) inline(h, li, s);
+      t = [];
+      first = false;
+    };
+    parts.forEach((x) => { if (typeof x === 'string') t.push(x); else { flush(); li.append(x); first = false; } });
     flush();
     return li;
   }
@@ -253,10 +275,10 @@
     const el = listEl(h, ordered, items[0].n);
     const subEl = (s) => {
       const sub = listEl(h, s.ordered, s.items[0].n);
-      s.items.forEach((x) => sub.append(itemEl(h, x.text)));
+      s.items.forEach((x) => sub.append(itemEl(h, x.text, s.ordered)));
       return sub;
     };
-    items.forEach((it) => el.append(itemEl(h, it.text.map((x) => (x && x.nested === true ? subEl(x) : x)))));
+    items.forEach((it) => el.append(itemEl(h, it.text.map((x) => (x && x.nested === true ? subEl(x) : x)), ordered)));
     return [el, j];
   }
   const json = (s) => { try { return JSON.parse(s); } catch { return undefined; } };
@@ -341,10 +363,17 @@
     while (j < lines.length && lines[j].trim() && ((open && late(ITEM.exec(lines[j]))) || !starts(lines, j))) open = goesOn(open, lines[j++]);
     return [paraEl(h, lines.slice(i, j).map((x) => x.trim()).join('\n'), to), j];
   }
+  // Consecutive ">" lines drawn recursively into a blockquote. Engine fence readers ignore fences in quotes
+  // (pylib/fences.py), so pass no saved-block target and isolated seen state so outer odd() still sees raw quote lines.
+  function blockquote(h, lines, i, seen) {
+    const inner = [];
+    let j = i;
+    while (j < lines.length && QUOTE.test(lines[j])) inner.push(QUOTE.exec(lines[j++])[1]);
+    return [draw(h, inner, null, { decisions: 0, fenced: new Set(), live: seen.live && j === lines.length }, h('blockquote')), j];
+  }
   // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s, and live: replace an unclosed fence at
-  // the end of lines in place with "writing a block").
-  function draw(h, lines, to, seen) {
-    const box = h('div', 'plan-md');
+  // the end of lines in place with "writing a block"; box: optional target element, defaulting to div.plan-md).
+  function draw(h, lines, to, seen, box = h('div', 'plan-md')) {
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
@@ -357,6 +386,7 @@
       }
       else if (HEAD.test(line)) { const m = HEAD.exec(line); got = [inline(h, h(`h${m[1].length}`, 'plan-md-h'), m[2]), i + 1]; }
       else if (RULE.test(line)) got = [h('hr'), i + 1];
+      else if (QUOTE.test(line)) got = blockquote(h, lines, i, seen);
       else if (HTML.test(line)) {
         let j = i + 1;
         if (/^ {0,3}<![A-Za-z]/.test(line)) {
@@ -388,5 +418,5 @@
     }
     return out;
   }
-  window.PLAN_MD = { el, mockupTurn, unfencedLines };
+  window.PLAN_MD = { el, inline, mockupTurn, unfencedLines };
 })();

@@ -12,6 +12,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
 # A slice that needs live approval cannot meet its Done-when items in Build.
 t_splitpostbuild() {
@@ -96,6 +97,46 @@ t_splitdepsfiling() {
   [ -z "$p" ] || fail "the pick after card $(cat "$STUB/card") of #7 was given back took issue(s) $p, a slice of #7 while #6, #7's new dependency, is open: $(cat "$T/$CASE/run.out")"
   recorded "$(cat "$STUB/card")" '{"filed": [100101, 100102]}'; p=$(repick)
   [ "$p" = '100101 ' ] || fail "the pick after #7's plan was recorded did not take its first slice #100101: picked '$p' $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs caught (self-heals from #1724, h671e9b63eaad): after a restart moved c6's unrecorded plan to the retried records
+# with #100101 and #100102 filed, holding parent #7 and closing #100101 as not planned left only the closed dependency on
+# #100102, so the pick ($filing alone) could start #100102 before recovery filed #100103 and edited #100102; after
+# recovery recorded split.resumed, a stale read from before the edit could still start #100102; the Board's HEALTHLINE
+# summaries must enforce the same hold; an issue that only quotes the slice note in a fence or blockquote stays free.
+t_splitresumeheld() {
+  local open stale quote held='"the split of #7 that card c6 stopped filing, until a card of #7 records it or withdraws this slice"'
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopline
+  loop control hold 7 >/dev/null || fail "control hold 7 failed"
+  echo 100101 >> "$STUB/closed"
+  # Each opened by the owner (the stub's have no author, and the pick holds those): only the split's hold keeps one back.
+  quote=$(jq -c '{number: 100200, title: "Quotes a slice", body: ("```\n" + .body + "\n```\n> " + .body), labels: []}' <<<"$(sed -n 2p "$STUB/filed")")
+  stale=$(jq -sc --argjson q "$quote" 'map(select(.number == 100102) | .body = "Owner note.\n" + .body) + [$q] | map(. + {authorAssociation: "OWNER"})' "$STUB/filed")
+  # The pick's records (recs, olds) and the Board's (their HEALTHLINE summaries, as snapshot() gives them: UPREC, UPOLD).
+  local rows="upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'; recs | jq -cR \"\$HEALTHLINE\" > '$T/$CASE/hrec'; olds | jq -cR \"\$HEALTHLINE\" > '$T/$CASE/hold'
+    UPREC='$T/$CASE/hrec' UPOLD='$T/$CASE/hold' upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'"
+  fx_in "$rows"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[[100102,$held],[100200,null]]"$'\n'"[[100102,$held],[100200,null]]" ] \
+    || fail "upnext of $stale (pick, then Board), with #7 held and #100101 closed as not planned, does not hold #100102 and leave #100200 free (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in "ONLY='[100102]' locked pick '' '' '$stale'"
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
+    || fail "pick of #100102 while #7 is held and #100101 is closed as not planned started it before recovery (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.step == "picked") | .issue')"
+  loop control release 7 >/dev/null || fail "control release 7 failed"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(splitline)" = '[[100103,100102],null,"c6"]' ] || fail "splitcheck c7-7 7 did not finish c6's plan (exit $RC): $(cat "$T/$CASE/run.out")"
+  # The pick itself, with the open issues read before c7-7's edit: #100102 there names only the closed #100101.
+  fx_in "ONLY='[100102]' locked pick '' '' '$stale'"
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
+    || fail "pick of #100102 with $stale, read before c7-7 made it wait on #100103, started it (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.step == "picked") | .issue')"
+  held='"the split that a later card finished, until this issue'"'"'s Depends on: lines name #100103"'
+  fx_in "$rows"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[[100102,$held],[100200,null]]"$'\n'"[[100102,$held],[100200,null]]" ] \
+    || fail "upnext of $stale (pick, then Board), read before c7-7's edit, does not hold #100102 until it names #100103 (exit $RC): $(cat "$T/$CASE/run.out")"
+  open=$(jq -sc 'map(select(.number != 100101))' "$STUB/filed")
+  fx_in "upnext '$open' '' all | jq -c 'map([.number, .waits, .rule])'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[100103,[],null],[100102,[100103],null]]' ] \
+    || fail "upnext of $open, after c7-7 recorded the split, does not offer #100103 and #100102 waiting on it (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug caught (self-heals): the same with Split parts' Cards with no GitHub issue (rules.splitissues false): the parts are

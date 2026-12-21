@@ -11,7 +11,7 @@ import time
 from html.parser import HTMLParser
 from pathlib import Path
 
-from .planreads import Reads
+from .planreads import Reads, _Activity
 from .snapshot.facts import writeatomic
 from .watch import iso
 
@@ -48,6 +48,9 @@ class Preview:
     def __init__(self, base, limit, checkout):
         self.base = base
         self.reader = Reads(checkout)
+        self.activity = _Activity(checkout)
+        # Keep Reads in self.reader as the sole read counter so events are not parsed twice.
+        self.activity.reader = None
         self.reads = 0
         self.files = []
         self.meta: dict = {"run": int(Path(base).name)}
@@ -60,7 +63,12 @@ class Preview:
         self.pending = False
 
     def describe(self):
-        self.meta["activity"] = {"reads": self.reads, "files": self.files}
+        self.meta["activity"] = {
+            "reads": self.reads,
+            "files": self.files,
+            "phase": self.activity.phase,
+            "recent": self.activity.recent,
+        }
         if not writeatomic(self.base + ".preview.json", json.dumps(self.meta)):
             raise OSError("cannot publish preview descriptor")
 
@@ -93,11 +101,23 @@ class Preview:
             self.started = True
         self.pending = len(self.text) <= self.limit
 
-    def event(self, e):
+    def record(self, e, markup=False):
+        dirty = False
         for files in self.reader.files(e):
             self.reads += 1
             self.files = (self.files + files)[-5:]
+            dirty = True
+        prev_phase = self.activity.phase
+        prev_recent = list(self.activity.recent)
+        if markup:
+            # Once the mockup HTML has started, later text deltas are page markup, not status prose.
+            self.activity.phase = "writing"
+        else:
+            self.activity.feed(e)
+        if dirty or self.activity.phase != prev_phase or self.activity.recent != prev_recent:
             self.describe()
+
+    def event(self, e):
         step = e.get("step_update") or {}
         stream = e.get("event") if e.get("type") == "stream_event" else {}
         if (step.get("step_type") == "tool" or e.get("type") == "tool_use"
@@ -105,6 +125,7 @@ class Preview:
                 or stream.get("content_block", {}).get("type") == "tool_use"
                 or (e.get("type") == "assistant" and any(
                     c.get("type") == "tool_use" for c in e["message"]["content"]))):
+            self.record(e)
             if self.text:
                 self.text.clear()
                 self.started = False
@@ -118,6 +139,7 @@ class Preview:
             delta = step.get("text_delta")
         else:
             delta = stream.get("delta", {}).get("text")
+        self.record(e, markup=isinstance(delta, str) and self.started)
         if not isinstance(delta, str):
             return False
         self.append(delta)

@@ -887,6 +887,14 @@ printf '%s\ngit@%s:o/w.git\n%s\n@@end\n' "$(snap)" "$GHE" 0 > "$T/ssh-out"
 chk=$(GH_HOST=$GHE XDG_CONFIG_HOME="$T/xdg" PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'RUN=$(mktemp -d "$OUT/.run.XXXXXX"); conveyor') \
   && [ "$(jq -r '.records[0].repoUrl' <<<"$chk")" = "https://$GHE/o/w" ] \
   || fail "conveyor() built the wrong repoUrl for GH_HOST=$GHE: $chk"
+# Bug caught (self-heals h5d649c3231a9): local conveyor() built GHURLRE from GH_HOST alone, ignoring pack tracker.host.
+mkdir -p "$T/loc/.conveyor" "$T/loc-xdg/conveyor"
+jq --arg h "$GHE" '.tracker = {type: "github", host: $h}' "$SOURCE/.conveyor/project.json" > "$T/loc/.conveyor/project.json"
+jq -cn --arg m "$T/loc" '{host: "localbox", main: $m, records: [{repo: "sample", main: $m}]}' > "$T/loc-xdg/conveyor/host.json"
+chk=$(XDG_CONFIG_HOME="$T/loc-xdg" PATH="$BIN:$PATH" CONVEYOR_MAIN="$T/loc" CONVEYOR_DASHBOARD_DIR="$OUT" _S="$(snap)" _U="git@$GHE:o/w.git" \
+  dcall "$DASH" 'unset GH_HOST; onhost() { printf "%s\n%s\n0\n@@end\n" "$_S" "$_U"; }; RUN=$(mktemp -d "$OUT/.run.XXXXXX"); conveyor') \
+  && [ "$(jq -r '.records[0].repoUrl' <<<"$chk")" = "https://$GHE/o/w" ] \
+  || fail "local conveyor() ignored tracker.host without GH_HOST: $chk"
 
 # Deferred limit() discovery: discovers Fast-lane parent when unset, honors CONVEYOR_WORKSPACES/CONVEYOR_SCRATCH overrides when set.
 g worktree add -q --detach "$T/wt-base/Fast-lane"

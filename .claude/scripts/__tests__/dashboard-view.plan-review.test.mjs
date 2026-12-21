@@ -331,3 +331,21 @@ test('Run Optional Review renders .cost-hint from seatUsd, ignores planner runUs
     assert.equal(hint(sel), null, `free drawer button ${sel} has no .cost-hint`);
   }
 });
+
+// Bug it catches (#3909): findingCardEl() rendered review finding details as plain text instead of formatted Markdown.
+test('review finding detail renders formatted Markdown safely through PLAN_MD.el()', async () => {
+  const detail = '### Cause\n> Check **bold**, ~~old~~, and `code`.\n\n- [ ] Fix it\n\n<img src=x onerror=alert(1)>';
+  const w = await page({ ...PLAN, round: { ...ROUND, findings: [{ ...ROUND.findings[0], detail }] } });
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const body = $(w, '#drawer-findings .finding .plan-md');
+  assert.ok(body.classList.contains('board-from'));
+  assert.equal(body.querySelector('h3.plan-md-h').textContent, 'Cause');
+  assert.equal(body.querySelector('blockquote strong').textContent, 'bold');
+  assert.equal(body.querySelector('blockquote del').textContent, 'old');
+  assert.equal(body.querySelector('code.why-code').textContent, 'code');
+  assert.equal(body.querySelector('input.plan-md-check').checked, false);
+  assert.equal(body.querySelector('img'), null);
+  assert.match(body.textContent, /<img src=x onerror=alert\(1\)>/);
+});

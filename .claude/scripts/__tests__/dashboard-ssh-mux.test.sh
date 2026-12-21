@@ -159,4 +159,34 @@ rc=0; XDG_CACHE_HOME="$CACHE" dcall 'target=user@devbox; onhost "echo ok"' >/dev
 loc=$(dcall 'target=""; onhost "printf local-ok"')
 [ "$loc" = local-ok ] && [ ! -s "$T_LOG/argv" ] || fail "local onhost invoked ssh or gave wrong output: $loc"
 
+# 5. Bug caught (E2/E4): remote conveyor() and older() ignored tracker.host appended by the remote host when GH_HOST
+# was unset because _ghurlre_for and _conveyor_record_urls only read local packs when target was empty.
+GHE=ghe.example.com
+SNAP='{"snapshotAt":"2026-01-01T00:00:00Z","needsYou":{"waiting":[],"blocked":[]},"belt":[],"landed":[],"queue":{},"health":{},"cost":{}}'
+mkdir -p "$T/rem-xdg/conveyor"
+jq -cn '{host:"devbox",ssh:"user@devbox",main:"/srv/a",records:[{repo:"alpha",main:"/srv/a"},{repo:"beta",main:"/srv/b"}]}' > "$T/rem-xdg/conveyor/host.json"
+rem_out=$(GH_HOST='' _S="$SNAP" _G="$GHE" _X="$T/rem-xdg" dcall '
+  XDG_CONFIG_HOME=$_X
+  onhost() {
+    printf "%s\n" "$1" > "$RUN/cmd"
+    printf "100\n%s\ngit@%s:o/a.git\n0\n%s\ngit@%s:o/b.git\n0\n@@end\n%s\n\n" "$_S" "$_G" "$_S" "$_G" "$_G"
+  }
+  RUN=$(mktemp -d "$OUT/.run.XXXXXX")
+  conveyor
+  grep -qF "ghpackhost" "$RUN/cmd" || { echo "missing ghpackhost in conveyor cmd" >&2; exit 1; }') \
+  || fail "remote conveyor() with tracker.host failed: $rem_out"
+[ "$(jq -r '[.records[0].repoUrl, .records[1].repoUrl] | map(. // "null") | join(",")' <<<"$rem_out")" = "https://$GHE/o/a,null" ] \
+  || fail "remote conveyor() did not apply per-record tracker.host without GH_HOST: $rem_out"
+old_out=$(GH_HOST='' _G="$GHE" _X="$T/rem-xdg" dcall '
+  XDG_CONFIG_HOME=$_X
+  onhost() {
+    printf "%s\n" "$1" > "$RUN/cmd"
+    printf "{\"file\":\"a.test.sh\",\"olderRuns\":[{\"cpu\":1,\"card\":\"c1-11\"}],\"olderEdits\":[]}\ngit@%s:o/a.git\n%s\n" "$_G" "$_G"
+  }
+  older alpha a.test.sh
+  grep -qF "ghpackhost" "$RUN/cmd" || { echo "missing ghpackhost in older cmd" >&2; exit 1; }') \
+  || fail "remote older() with tracker.host failed: $old_out"
+[ "$(jq -r '.olderRuns[0].url' <<<"$old_out")" = "https://$GHE/o/a/issues/11" ] \
+  || fail "remote older() ignored tracker.host without GH_HOST: $old_out"
+
 echo "ok: dashboard-ssh-mux"

@@ -84,6 +84,8 @@ _su_apply_setup() {
   _su_venv_stub; _su_serviced "$host" "$SU_OLD"; _su_svc_stub "$d" "$host"
 }
 
+# Polls self-update.json for a CLI-started detached worker: a direct selfupdate_worker call via fx_in cannot test
+# _su_start_switch()'s detached p_execsid spawn, lock handoff, or early CLI exit before completion.
 _su_wait_done() { # <self-update.json>
   local sf=$1
   wait_until "s=\$(jq -r '.state // \"\"' '$sf' 2>/dev/null); [ \"\$s\" = 'done' ] || [ \"\$s\" = blocked ] || [ \"\$s\" = failed ] || [ \"\$s\" = idle ]" \

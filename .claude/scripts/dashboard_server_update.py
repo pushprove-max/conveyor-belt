@@ -277,6 +277,7 @@ def _local_board_script(local_main, local_root, sha):
         f'CONVEYOR_MAIN={q(local_main)} bash {q(conv)} install {q(sha)} || exit $?; '
         'bash -c \'set -uo pipefail; dir=$1 main=$2 sha=$3; '
         '. "$dir/lib/portable.sh" && . "$dir/lib/selfupdate.sh" && . "$dir/lib/selfupdateapply.sh" || exit 1; '
+        '_su_launcher_ok "$sha" || exit 1; '
         'if [ -f "$main/.conveyor/project.json" ] && [ -f "$dir/lib/pack.sh" ]; then '
         '  follow=$("$dir/lib/pack.sh" get plugin.follow "$main/.conveyor/project.json" 2>/dev/null || :); '
         '  if [ -n "$follow" ]; then enginerecord "$main/.git/conveyor-engine.json" "$sha" "" || exit 1; fi; '

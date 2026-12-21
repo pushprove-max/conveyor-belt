@@ -140,7 +140,7 @@ t_controlpick() {
   [ "$RC" = 0 ] && grep -qx 'paused: \[\] paused' "$T/$CASE/run.out" || fail "a paused loop picked, or health did not say paused (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[(.queue.order | map(.issue)), (.queue.holding | map(del(.since))), .queue.skipped, .control.held, (.queue.next | map(.issue))]' <<<"$out")" \
-    = '[[5,9],[{"issue":8,"title":"title 8","priority":"P2","followup":false,"retried":false,"created":"2026-03-01","cardKind":"issue","waitsFor":[],"by":{"login":"o","role":"you","pastContributor":false}}],[{"issue":6,"title":"title 6","rule":"P1","by":{"login":"o","role":"you","pastContributor":false}}],[8],[5,9]]' ] || fail "snapshot queue and record: $(jq -c '[.queue, .control]' <<<"$out")"
+    = '[[5,9],[{"issue":8,"title":"title 8","priority":"P2","followup":false,"retried":false,"created":"2026-03-01","cardKind":"issue","waitsFor":[],"by":{"login":"o","role":"you","pastContributor":false},"issueKey":"#8"}],[{"issue":6,"title":"title 6","rule":"P1","by":{"login":"o","role":"you","pastContributor":false},"issueKey":"#6"}],[8],[5,9]]' ] || fail "snapshot queue and record: $(jq -c '[.queue, .control]' <<<"$out")"
   # Held by you and skipped by a rule are both in Held, each with its reason; the four counts add up.
   [ "$(jq -c '.open | [.split, (.held | map([.issue, (.reasons | map(.rule // .kind) | join(","))]))]' <<<"$out")" = '[{"queued":2,"you":1,"labelOrRule":1,"landed":0,"landedOpen":0,"belt":0},[[6,"P1"],[8,"you"]]]' ] \
     || fail "the held issues and their reasons: $(jq -c .open <<<"$out")"
@@ -580,4 +580,20 @@ t_controlreleaseshut() {
     && [ "$(jq -rs '[.[] | select(.issue == 10)] | length' "$ST/cards.jsonl")" = 0 ] \
     || fail "CONVEYOR_UNLABELED=1 did not give back #10 shut card"
   unset -f ln_
+}
+# Bug it catches: control refuses claude-opus-5-6 or claude-sonnet-5-6 when MODELS0 or project.json omits them.
+t_controlclaude56() {
+  setup "[$(issue 5 2026-01-01 P2)]"
+  local c=$ST/control.json
+  tune 'del(.models.allowed)'
+  loop control model claude claude-opus-5-6 high >/dev/null && loop control reviewer claude claude-sonnet-5-6 medium >/dev/null \
+    && loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
+    && loop control card 5 judge claude-sonnet-5-6 >/dev/null || fail "default MODELS0 refused Claude 5.6 seat: $(cat "$c" 2>&1)"
+  [ "$(jq -c '[.model.model,.reviewer.model,.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6","claude-sonnet-5-6","claude-sonnet-5-6"]' ] \
+    || fail "default MODELS0 stored wrong seats: $(cat "$c")"
+  tune --slurpfile repo "$SRC/../.conveyor/project.json" '.models.allowed = $repo[0].models.allowed'
+  loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
+    && loop control card 5 judge claude-opus-5-6 medium >/dev/null || fail "repo project.json refused Claude 5.6 seat: $(cat "$c" 2>&1)"
+  [ "$(jq -c '[.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6"]' ] \
+    || fail "repo project.json stored wrong seats: $(cat "$c")"
 }

@@ -158,14 +158,13 @@ def _host_read():
                       "sys.exit(_kind(os.open('.', os.O_RDONLY | os.O_DIRECTORY), p, f, ls))", ""])
 
 
-def _on_host(t, main, b, path, func, mock=False, project=""):
+def _on_host(t, main, b, path, func, mock=False, proj=""):
     """_writer's refusal of the bullet b's writer <path>:<function>, read in main on the build host t (common.askrun,
     10 s), its forms those of a mockup issue when mock (_form); None when it is one. A host that does not answer, or
     has no such folder, refuses (HOST_UNREAD)."""
     c = (f"cd -- {shlex.quote(main)} 2>/dev/null || exit 3; "
          f"python3 -I -c {shlex.quote(_host_read())} {shlex.quote(path)} {shlex.quote(func)}")
     rc, _ = common.askrun(c, 10)
-    proj = project or os.path.basename(main.rstrip("/"))
     if rc == 1:
         return _why(_form(NO_FILE, mock), path=path, main=main, project=proj, bullet=b)
     if rc == 2:
@@ -195,9 +194,10 @@ def _writer(main, b, path, func, mock=False, project=""):
         return None
     if not main:
         return _why(NO_MAIN, bullet=b)
+    proj = project or os.path.basename(main.rstrip("/"))
     t = common.host_ssh()
     if t:
-        return _on_host(t, main, b, path, func, mock, project)
+        return _on_host(t, main, b, path, func, mock, proj)
     try:
         top = os.open(main, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -206,7 +206,6 @@ def _writer(main, b, path, func, mock=False, project=""):
         k = _kind(top, path, func, common._out(["git", "-C", main] + _LS[1:] + [":(literal)" + path]))
     finally:
         os.close(top)
-    proj = project or os.path.basename(main.rstrip("/"))
     if k == 1:
         return _why(_form(NO_FILE, mock), path=path, main=main, project=proj, bullet=b)
     if k == 2:

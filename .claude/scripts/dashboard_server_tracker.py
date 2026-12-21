@@ -663,7 +663,7 @@ class Trackers:
         body = json.dumps({**payload, 'engine': engine, 'root': repo_main}, separators=(',', ':')) + '\n'
         return self._tracker_parse_op_run(host, target, script, body, timeout)
 
-    def _local_get(self, raw_path, user):
+    def _local_get(self, raw_path):
         op, num = _local.parse_local_route(raw_path, 'GET')
         if op == 'error':
             return self.json_reply(num[0], {'error': num[1]})
@@ -687,7 +687,6 @@ class Trackers:
         if err:
             return self.json_reply(err[0], err[1] if isinstance(err[1], dict) else {'error': err[1]})
         data['repo'] = qs['repo']
-        data['isAdmin'] = _auth.is_admin(user)
         return self.json_reply(200, data)
 
     def _local_post_check(self, body):
@@ -765,7 +764,7 @@ class Trackers:
         if _local.is_local_route(path):
             if not _auth.is_admin(user):
                 return self.reply(403, _local.LOCAL_ADMIN_MSG)
-            return self._local_get(path, user)
+            return self._local_get(path)
         if urllib.parse.urlsplit(path).path != '/api/tracker/config':
             return self.send_error(404)
         qs, qerr = _parse_query(path, ('repo',), required=('repo',))

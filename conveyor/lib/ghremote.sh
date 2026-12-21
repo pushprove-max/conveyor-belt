@@ -4,7 +4,8 @@
 # feed, pylib/watch.py, asks ghparse() too, and .claude/scripts/dashboard.sh reads its hosts' answers with GHSLUGJQ).
 # It reads https://<host>/<owner>/<name> (with or without a user@), ssh://git@<host>/<owner>/<name> and
 # git@<host>:<owner>/<name>, each with or without one trailing / or .git, where <host> is github.com or a configured
-# GHES host (tracker.host when tracker.type is unset or github, else GH_HOST). Prints nothing and fails for any other
+# GHES host (for an unset or github tracker.type: tracker.host if set, else GH_HOST; when packget is absent: GH_HOST;
+# for a non-GitHub tracker.type or unreadable pack: only github.com). Prints nothing and fails for any other
 # URL or unconfigured host. GHURLRE holds one regex per allowed host (newline-separated), after the / and the .git
 # are cut; each regex's third group is <owner>/<name>.
 ghhostok() { # <host>: 0 when <host> is a plain DNS hostname (no scheme, path, port, space or regex metacharacters)

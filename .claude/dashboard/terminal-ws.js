@@ -5,6 +5,21 @@
 
   const ACK_FLUSH_BYTES = 16384;
   const ACK_FLUSH_DELAY_MS = 100;
+  const WS_PROTO = 'conveyor-term-v1';
+  const WS_TICKET_PREFIX = 'conveyor-ticket-';
+
+  function wsUrlForSession(sid, loc) {
+    const proto = loc.protocol === 'http:' ? 'ws:' : 'wss:';
+    return `${proto}//${loc.host}/ws/term/${encodeURIComponent(sid)}`;
+  }
+
+  function cancelPendingConnect(entry) {
+    if (!entry) return;
+    clearReconnectTimer(entry);
+    entry.connectSeq += 1;
+    entry.connectPromise = null;
+    if (!entry.ws && entry.status === 'connecting') entry.status = 'idle';
+  }
 
   function sendWsJson(entry, payload) {
     const ws = entry && entry.ws;
@@ -178,6 +193,10 @@
   window.DASH_TERM_WS = Object.freeze({
     ACK_FLUSH_BYTES,
     ACK_FLUSH_DELAY_MS,
+    WS_PROTO,
+    WS_TICKET_PREFIX,
+    wsUrlForSession,
+    cancelPendingConnect,
     sendWsJson,
     sendWsBinary,
     clearReconnectTimer,

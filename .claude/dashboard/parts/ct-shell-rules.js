@@ -233,7 +233,11 @@
       },
     },
     queue: {
-      board: (x) => { const b = obj(x.read('board')); return b && Array.isArray(b.queue) && Array.isArray(b.held) ? b.queue.length + b.held.length : null; },
+      board: (x) => {
+        const b = obj(x.read('board'));
+        if (!b || !Array.isArray(b.queue) || !Array.isArray(b.held)) return null;
+        return new Set([obj(b.open) && b.open.held, b.held, b.queue, b.waits, b.skipped].flatMap((l) => (Array.isArray(l) ? l : [])).filter((r) => obj(r) && (num(r.issue) || (typeof r.issue === 'string' && r.issue !== ''))).map((r) => r.issue)).size + (Array.isArray(b.cards) ? b.cards.filter((c) => obj(c) && c.held).length : 0) + (obj(b.control) && Array.isArray(b.control.order) && Array.isArray(b.cards) ? new Set(b.control.order.filter((id) => typeof id === 'string' && b.cards.some((c) => obj(c) && !c.held && (c.card === id || (Array.isArray(c.pins) && c.pins.includes(id)))))).size : 0);
+      },
       issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },
     },
     tests: {

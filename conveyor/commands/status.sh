@@ -105,19 +105,13 @@ status_loop_state() { # sets ST_CTL, ST_GRD, ST_STATE, ST_GHOLD, ST_CAP, ST_LOOP
   local CTL_V='' lj=''
   ST_CTL=null ST_GRD=null ST_STATE='' ST_GHOLD='' ST_CAP=null ST_LOOP_LIVE=false ST_LOOP_COMMIT='' ST_CTL_RC=0
   if ctlread; then
-    if [ -z "$CTL_V" ]; then
-      echo "conveyor: $CONTROL: control record read empty" >&2
-      ST_CTL_RC=1
-      ST_STATE=$(state '' '') || ST_STATE='control record unreadable'
-    else
-      ST_CTL=$CTL_V
-      { IFS= read -r ST_GRD || ST_GRD=''; } < <(guardread "$CTL_V" 2>/dev/null)
-      [ -n "$ST_GRD" ] || ST_GRD=null
-      ST_STATE=$(state "$CTL_V" "$ST_GRD") || { echo "conveyor: cannot determine loop state" >&2; return 1; }
-      ST_GHOLD=$(guardhold "$ST_STATE" "$ST_GRD" 2>/dev/null) || ST_GHOLD=''
-      ST_CAP=$(capnow "$CTL_V" 2>/dev/null) || ST_CAP=null
-      [[ $ST_CAP =~ ^[0-9]+$ ]] || ST_CAP=null
-    fi
+    ST_CTL=$CTL_V
+    { IFS= read -r ST_GRD || ST_GRD=''; } < <(guardread "$CTL_V" 2>/dev/null)
+    [ -n "$ST_GRD" ] || ST_GRD=null
+    ST_STATE=$(state "$CTL_V" "$ST_GRD") || { echo "conveyor: cannot determine loop state" >&2; return 1; }
+    ST_GHOLD=$(guardhold "$ST_STATE" "$ST_GRD" 2>/dev/null) || ST_GHOLD=''
+    ST_CAP=$(capnow "$CTL_V" 2>/dev/null) || ST_CAP=null
+    [[ $ST_CAP =~ ^[0-9]+$ ]] || ST_CAP=null
   else
     ST_CTL_RC=1
     ST_STATE=$(state '' '') || ST_STATE='control record unreadable'
@@ -207,11 +201,6 @@ def need_items:
          end)[]
       | need_item($k; $title)
     ];
-
-
-
-
-
 EOF
 }
 

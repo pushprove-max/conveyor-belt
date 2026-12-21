@@ -993,7 +993,7 @@ export const SAYS = {
     'Foremen', 'Foreman of sample', 'A session holds the role', 'claimed 2 h 00 min ago', 'last woken 10 min ago', '1 waiting on it', 'Conveyor: sample: blocked: #13'],
   empty: 'No project on the build machine', failed: 'The Board could not read the projects' },
   board: { title: 'Held and queued issues', count: '', data: ['This project', 'Running', 'Pause sample after current', 'Stop now and requeue 2 cards', 'Weekly Claude limit used', '44%',
-    'Held (not built)', 'Split the PROD stack', 'Held by you', 'Queue (builds next)', 'Next up', 'Next in the queue', 'Follow-up', 'Later', '#2 in the queue', 'Retried', 'Infra thing', 'Skipped by a rule: area:infra'],
+    'Up Next (build order)', 'Held Back', 'Split the PROD stack', 'Held by you', 'Next up', 'Next in queue', 'Follow-up', 'Later', 'Retried', 'Infra thing', 'Skipped by a rule: area:infra'],
   empty: 'Nothing to steer here', failed: 'The Board could not read the Board panel' },
   rules: { title: 'Rules', count: '', data: ['The Board saves a rule when you change it.','Rules', 'Choose a group or search for a rule to edit it in place.',
     'Queue & intake', 'Models & AI', 'Belt & lanes', 'Testing & checks', 'Landing & push', 'Spend & limits', 'Automation & Foreman', 'Issue filtering', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',

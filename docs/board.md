@@ -569,7 +569,7 @@ the note under **Pause all projects** say what the button does, at each width.
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
     counts. A card that Conveyor has archived is not counted, also when its review is less than 30 days old. On a
     phone, each reviewer is a block with a label over each figure.
-  - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
+  - **Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. Open the **Done when** line to see each item in
@@ -641,7 +641,7 @@ the note under **Pause all projects** say what the button does, at each width.
     fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
   - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
     review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
-    for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "3 follow-ups".
+    for its issue to close is not counted. The head of **Up Next (build order)** shows a chip such as "3 follow-ups".
     It counts follow-up issues in Queue and follow-up cards that can start. Held cards stay in **Held**.
     Under Queue, one group lists the queued cards with no GitHub issue
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, two rows of count tiles
@@ -1246,7 +1246,7 @@ The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Re
 In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
-Pick an issue to read its text. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
+Pick an issue to read its formatted Markdown body in a scrollable box. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
 Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open **2. Decisions**.
 The plan brief or notes can have up to 20,000 characters including the source line.
 
@@ -1284,9 +1284,8 @@ the cost so far if known, and the latest planner activity with the read count.
 Open **Activity** in the running bar to inspect recent start events, file reads or tool calls, saved artifacts and warnings while the planner works.
 Check **Notify when done** to opt into browser notifications when the browser grants permission. If browser notifications are unavailable or denied, the Board falls back to its own toast.
 You can switch views while you wait. When a run finishes, the Board shows a completion toast with **Open** to jump straight to the plan, even from another tab or sub-view.
-During a `start`, `chat` or `draft` run, `plan list` reports the current phase, read count and up to 15 recent activity lines in `live.activity`.
-During a mockup run, `plan list` gives the number of successful project reads in `live.activity.reads`.
-`live.activity.files` lists the last five file paths from the root of the checkout.
+During a `start`, `chat`, `draft` or `mockup` run, `plan list` reports the current phase (`live.activity.phase`), read count (`live.activity.reads`) and up to 15 recent activity lines (`live.activity.recent`) in `live.activity`.
+During a mockup run, `live.activity.files` lists the last five file paths from the root of the checkout.
 `live.streams` tells you whether the planner can show a live preview.
 With Claude Code, Antigravity or the Codex app-server, `plan list` gives the live preview in `live.preview` once the planner has
 written the styles and started the page body. Conveyor discards the preview when the run ends.
@@ -1371,7 +1370,7 @@ The draft shows your attached screenshots, settled decisions and numbered tasks.
 Click any row under **Settled Decisions** to open that decision directly in **Decisions**.
 Each task shows its title, any labels from `Labels:` as pills, and a summary.
 The summary uses `Benefit:`, then the first prose line under `## Cause` or `## What to build`, then any other prose line or `Guards:`.
-In Plan Markdown, `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code renders in upright monospace.
+In Plan Markdown, headings, blockquotes, strikethrough, task-list checkboxes and scrollable tables render as formatted text. `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code and fenced blocks render in upright monospace. Task summaries format bold, italic, strikethrough and inline code too.
 The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
@@ -1389,7 +1388,7 @@ Below the document title, you can see who is reviewing the plan, check the elaps
 When the review ends, the document and the review button show how many findings are still open out of the total.
 **Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale. If the review failed or stopped, the document shows the reason.
 Click **Open review** to see the findings or try again.
-P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
+P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as formatted Markdown. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
 marks the finding **Accepted**.
@@ -1402,8 +1401,9 @@ For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
 Click **File Held Issues** for that batch.
 Point to the filing button, the revision chip or an issue badge (**Held once created**, **No visible change**, **Mockup attached**) to read what each means.
-Each issue card has one **Issue body (as filed)** disclosure.
+Each issue card has one **Issue body (as filed)** disclosure that shows formatted Markdown.
 A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
+When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
 **Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
 **Run preflight** sits beside the filing button at the top of the Plan document and stays in sync with the Issues section below.
@@ -2760,7 +2760,7 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of these reasons: **Held by you**, **Split into parts**, **Held by a label**,
+**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space). An issue that is not being built is in **Held Back** for one of these reasons: **Held by you**, **Split into parts**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
 repository's issue. Each issue that the snapshot
@@ -2771,12 +2771,12 @@ cannot read, such as "tools #0", shows as plain text. A wait that names no issue
 fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
-skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
+skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held Back heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
-wait for you. Held (not built) shows it after the other issue groups (before **Held cards with no GitHub issue**,
+wait for you. Held Back shows it after the other issue groups (before **Held cards with no GitHub issue**,
 when there are any), in the group **Landed, open for unmet items**, with the chip
 **Landed, open for <n> item(s)**. The count of open issues names it apart, and "Holds keep N issues back" does not
 count it. The issue stays there when GitHub refuses the comment that names its items. When something else also holds
@@ -2798,12 +2798,12 @@ next pick can take it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 When Conveyor reads the open issues and a held issue is closed, it leaves the held list (a number above every open
-issue stays, as it can be newer than the list). When a closed issue is reopened, it comes back in **Held (not built)**
+issue stays, as it can be newer than the list). When a closed issue is reopened, it comes back in **Held Back**
 if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time, an issue you already
 released stays released. Use **Queue** or `conveyor.sh control release <issue>` to release a reopened issue again.
 
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
-to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
+to build it** in Held Back and a **Show the change** button in its **Issue Inspector**. The button shows the text at your release (**At
 your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
 yes** is above **Now**. In the Control Tower, the two texts show side by side as a diff: each line is
 beside its line, a changed line is marked, and the right side is **Now (edited by @login)**. Click it again (**Hide
@@ -2826,7 +2826,7 @@ in Held until each slice lands, and then Conveyor closes it. Its card says "Spli
 and lists each slice with its state as a chip: landed, building with its step (for example "building: testing"),
 blocked, waiting or held. A part of a parent that the parent's row shows as landed is landed here too. Each slice number is a link to its issue. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
-#20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the umbrella shows **Split into parts** and "waits
+#20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the compact row shows **Split · N parts** (or **Split · done**), and the **Issue Inspector** shows **Split into parts** and "waits
 for <n> parts" with their card ids, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
 waits for: a slice whose current card you shut with a plain `conveyor.sh shut <card id>` is not in the list. A slice
 that a grown slice was cut into stays in the list until it lands, and so does a slice whose card Conveyor shut. While the split holds the umbrella,
@@ -2847,11 +2847,11 @@ Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conve
 each waiting GitHub issue that nothing else holds or skips has **Queue anyway**, which asks once and then sends `control force`.
 Waiting cards with no GitHub issue have no **Queue anyway**.
 
-Each card in the Held and Queue columns has **Depends on…**: type or pick open issues, or remove one (×). The host
+Select a card in **Up Next (build order)** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
-Each card in the Held and Queue columns also has **Start now**, at every screen width. Use it to build one issue next.
+The **Issue Inspector** also has **Start now**, at every screen width. Use it to build one issue next.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
 issue. Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
@@ -2873,8 +2873,8 @@ beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now"
 
 ### Select several issues
 
-Use **Select** to do one action for many issues with one press. The head of **Held (not built)** and the head of
-**Queue (builds next)** each have a **Select** button.
+Use **Select** to do one action for many issues with one press. The head of **Held Back** and the head of
+**Up Next (build order)** each have a **Select** button.
 
 - Press **Select**. Select is then on for both lists. Each row gets a box, and the row's own buttons do not show.
   The row's other lines stay. The button then reads **Done**.
@@ -2913,8 +2913,8 @@ issue are acted on as usual.
 
 ## Settings for one card
 
-Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
-the project shown in On the belt and in Needs you, under its row. You can change a blocked card's settings before you
+Each row in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models**, **Judge's pick**, or **Closes when parts land** for a split umbrella). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
+the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
@@ -2929,10 +2929,10 @@ When the rule picked the card, a box under each row, labelled **Why the Judge ch
 for the seat. When a limit of the pack changed the seat, the box says what changed. When the card does not run on
 the Judge's seat, the box names the seat that the Judge chose.
 
-- **Settings** opens a group for each seat: the seat name, its model list, and an effort list labelled **Effort**.
+- **Edit** (**Settings** on cards in On the belt and Needs you) opens a group for each seat: the seat name, its model list, and an effort list labelled **Effort**.
   Pick **Project's** to use the project's seat. The effort list shows only once you pick another model. Until then
   the line says "the project's effort".
-  The lists show only the models that the pack allows the seat. **Save** sends each changed seat
+  The lists show only the models that the pack allows the seat. **Save changes** (**Save** on cards in On the belt and Needs you) sends each changed seat
   (`conveyor.sh control card`).
 - **Pick for me** asks the project's judge to choose the three seats for the issue. The card shows the judge's model,
   effort and reason for each seat. Nothing changes until you press **Apply**. **Discard** drops the choice.
