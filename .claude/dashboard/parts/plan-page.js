@@ -214,8 +214,10 @@
     const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
     if (window.PLAN_ACTIONS.barOffScreen(box.getBoundingClientRect(), vh)) box.scrollIntoView?.({ block: 'nearest' });
   }
+  const budgetHost = () => ({ ctx: view.ctx, repo: view.repo, dr: draftOf(view.repo), r: readOf(view.repo), planOf, roleOf, reread, send, say, paint, redraw });
   function bar(h, ctx, dr) {
-    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight });
+    const locked = Boolean(dr.busy || readOf(view.repo).failed || readOf(view.repo).readOnly || view?.missingHost);
+    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight, locked, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from) });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
@@ -649,7 +651,7 @@
   function screen(name, id = null, stage) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
@@ -786,7 +788,7 @@
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
     const locked = Boolean(dr.busy || r.failed || r.readOnly || view?.missingHost);
-    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -808,6 +810,7 @@
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
+      if (dr.budgetDialog && plan && dr.budgetDialog.id === plan.id) canvas.append(window.PLAN_ACTIONS.budgetDialog(h, ctx, repo, plan, dr, api));
       if (r.failed || r.readOnly || view?.missingHost) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
@@ -870,6 +873,7 @@
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
     seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),
+    budget: dr.budgetDialog ? [dr.budgetDialog.id, dr.budgetDialog.mode, Boolean(dr.budgetDialog.saving), dr.budgetDialog.error || ''] : null,
     refusedRetry: active ? (dr.refusedRetry?.[active.id] ?? null) : null,
   });
   // Structural render signature: identical idle polls and live-tick/spend-only polls share the same key so paint()
@@ -899,7 +903,7 @@
       dr.missing = dr.open;
       dr.screen = 'list';
       dr.open = null;
-      dr.armed = null;
+      dr.armed = null; dr.budgetDialog = null;
     }
     view.drawnRepos = JSON.stringify([view.repos, view.hostRepos]);
     view.drawnLocalPicker = view.localPicker;
@@ -945,7 +949,7 @@
     const same = sameView(el, next.repo, global, machine, next.d);
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
     if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
-    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false });
+    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false, budgetDialog: null });
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
     view = { el, ctx, ...next, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };

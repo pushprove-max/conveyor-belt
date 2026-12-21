@@ -12,7 +12,7 @@
   }
   function lockRun(root) {
     root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-move-"], [id^="plan-copy-"], [id^="plan-archive-"], [id^="plan-unarchive-"], [id^="plan-delete-"],
-      #plan-start, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled:not(#plan-md-copy):not(#plan-md-download)`).forEach((b) => {
+      #plan-start, #plan-budget-edit, #plan-budget-continue, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled:not(#plan-md-copy):not(#plan-md-download)`).forEach((b) => {
       b.disabled = true;
       b.title = 'A run of this plan is in flight';
     });
@@ -20,8 +20,8 @@
   function lock(studio, h, r, api) {
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
-    studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-review-close, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
+    studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
+      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
     });
     if (box.childNodes.length) studio.prepend(box);
   }
@@ -485,5 +485,5 @@
     else dialog.open = true;
     ctx.focusQuiet(field);
   }
-  window.PLAN_LIST = { actions, changePlan, confirm, moveDialog, emptyTrash, renderList, lock, lockRun, picker };
+  window.PLAN_LIST = { actions, changePlan, confirm, moveDialog, emptyTrash, renderList, lock, lockRun, picker, isLostReply };
 })();

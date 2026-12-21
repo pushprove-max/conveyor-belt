@@ -17,11 +17,36 @@
   function spendTip(ctx, plan) {
     if (!plan) return '';
     const hasCap = Number.isFinite(plan.planusd) && plan.planusd > 0;
-    if (CT().planAtCap(plan)) return `Plan budget cap (${ctx.money(plan.planusd)}) reached. New paid runs stop until you start a new plan.`;
+    if (CT().planAtCap(plan)) return `Plan budget cap (${ctx.money(plan.planusd)}) reached. Raise the cost limit to continue, or start a new plan.`;
     if (!hasCap) return 'Total spend on this plan. No budget cap is set.';
     const cap = ctx.money(plan.planusd);
     if (!Number.isFinite(plan.spent)) return `Plan spend is not priced yet. New paid runs stop when spend reaches the ${cap} cap.`;
-    return `Plan budget cap (${cap}). New paid runs stop when spend reaches the cap. Late costs from a running turn can exceed it.`;
+    return `Plan budget cap (${cap}). New paid runs stop when spend reaches the cap. You can raise the limit to continue. Late costs from a running turn can exceed it.`;
+  }
+  const BUDGET_USD_RE = /^(0|[1-9][0-9]{0,5})(\.[0-9]{1,6})?$/;
+  const BUDGET_ADDS = [5, 10, 25];
+  const roundUsd = (n) => Math.round(n * 1e6) / 1e6;
+  const budgetBusy = (plan) => Boolean(plan && (CT().planBusy([plan]) || (plan.filing && plan.filing.state !== 'done')));
+  function budgetDefault(plan, isContinue) {
+    const spent = spendAmount(plan);
+    const base = Number.isFinite(spent) ? spent : 0;
+    if (isContinue) return String(Math.ceil(base) + 5);
+    if (Number.isFinite(plan?.planusd) && plan.planusd > 0) return String(roundUsd(plan.planusd));
+    return String(Math.ceil(base) + 5);
+  }
+  function parseBudgetUsd(raw, spent, requireAboveSpent, money = (n) => `$${n.toFixed(2)}`) {
+    const text = String(raw ?? '').trim();
+    if (!BUDGET_USD_RE.test(text)) {
+      return { error: 'Enter a dollar amount between $0.01 and $999,999.99 (up to 6 decimal places).' };
+    }
+    const usd = Number(text);
+    if (!Number.isFinite(usd) || usd < 0.01 || usd > 999999.999999) {
+      return { error: 'Enter a dollar amount between $0.01 and $999,999.99 (up to 6 decimal places).' };
+    }
+    if (requireAboveSpent && Number.isFinite(spent) && usd <= spent) {
+      return { error: `Enter a limit above the current spend (${money(spent)}).` };
+    }
+    return { usd };
   }
   const BRIEF_PREVIEW_MAX = 140;
   function briefPreview(text, max = BRIEF_PREVIEW_MAX, textApi = window.DASH_APP?.text) {
@@ -116,7 +141,13 @@
     const spend = ctx.text.measure('Plan spend', spendOf(ctx, plan));
     const tip = spendTip(ctx, plan);
     if (tip) spend.title = tip;
-    sec.append(spend);
+    const busyRun = Boolean(api.inFlight(plan) || budgetBusy(plan));
+    const editOff = Boolean(api.locked || busyRun);
+    const editBtn = api.button(h, 'Edit limit', 'btn btn-xs btn-quiet plan-budget-edit', 'plan-budget-edit', editOff,
+      () => api.openBudget(plan, 'edit', 'plan-budget-edit'));
+    editBtn.title = editOff ? (busyRun ? 'A run of this plan is in flight' : 'Cannot edit the cost limit right now.')
+      : 'Edit this plan’s cost limit';
+    sec.append(spend, editBtn);
     return sec;
   }
   const nameOf = (plan) => [plan.name, plan.title].find((v) => typeof v === 'string' && v.trim());
@@ -279,20 +310,33 @@
   function noteShowsReason(dr, plan) {
     return Boolean(plan?.reason && typeof dr?.note?.text === 'string' && dr.note.text.includes(plan.reason));
   }
+  function atCapBar(h, ctx, dr, plan, api) {
+    const busyRun = Boolean(api.inFlight(plan) || budgetBusy(plan));
+    const contOff = Boolean(dr.busy || api.locked || busyRun);
+    const spent = spendOf(ctx, plan, ' spent of ');
+    const row = h('div', 'plan-bar-row');
+    row.append(
+      api.button(h, 'Raise limit & continue', 'btn btn-primary', 'plan-budget-continue', contOff,
+        () => api.openBudget(plan, 'continue', 'plan-budget-continue')),
+      api.button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
+    return [
+      h('strong', null, 'Cost limit reached'),
+      h('span', null, `${spent}. Raise the cost limit to continue this plan, or start a new plan.`),
+      row,
+    ];
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
     const tone = barTone(dr);
     if (tone) box.dataset.tone = tone;
-    const { button } = api;
     const reason = noteShowsReason(dr, plan) ? null : barReason(h, ctx, plan);
     if (reason) box.append(reason);
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
     const preflightRunning = Boolean(plan && dr.file?.[plan.id]?.running);
     if (dr.busy && !(dr.wait && !plan) && !preflightRunning) box.append(ctx.chip('Working…', 'info'));
     if (plan && CT().planAtCap(plan)) {
-      box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),
-        button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
+      box.append(...atCapBar(h, ctx, dr, plan, api));
     } else if (CT().planResumable(plan)) {
       box.append(retryButton(h, ctx, plan, dr.busy, api, dr));
     }
@@ -436,5 +480,148 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, started, dropLive, discardDialog, resumeArm, draftArm };
+  function openBudget(host, plan, mode, from) {
+    const { dr, r, paint } = host;
+    if (!plan || dr.busy || r.failed || r.readOnly || budgetBusy(plan) || plan.live) return;
+    const isContinue = mode === 'continue' || CT().planAtCap(plan);
+    dr.budgetDialog = {
+      id: plan.id,
+      mode: isContinue ? 'continue' : 'edit',
+      from: from || 'plan-budget-edit',
+      value: budgetDefault(plan, isContinue),
+      saving: false,
+      error: '',
+    };
+    paint();
+    host.ctx.focusQuiet(document.getElementById('plan-budget-input'));
+  }
+  function closeBudget(host) {
+    const { dr, paint, ctx } = host;
+    const from = dr.budgetDialog?.from;
+    dr.budgetDialog = null;
+    paint();
+    ctx.focusQuiet(document.getElementById(from) || document.getElementById('plan-budget-edit'));
+  }
+  function finishBudget(host, plan, state, usd, isContinue) {
+    const { ctx, repo, dr, r, planOf, roleOf, send } = host;
+    const updated = planOf(repo), limitText = ctx.money(usd);
+    if (isContinue && r.failed) {
+      dr.budgetDialog = null;
+      dr.note = { word: 'updated', tone: 'warn', text: `Cost limit updated to ${limitText}, but could not refresh the plan list to resume. Reload and check the plan.` };
+      return false;
+    }
+    if (!isContinue || !updated || !CT().planResumable(updated)) {
+      dr.budgetDialog = null;
+      dr.note = { word: 'updated', tone: 'ok', text: `Plan cost limit updated to ${limitText}.` };
+      return false;
+    }
+    if (CT().planAtCap(updated)) {
+      dr.budgetDialog = null;
+      dr.note = { word: 'updated', tone: 'warn', text: `Cost limit updated to ${limitText}, but spend is still at or above the limit. Raise it further to continue.` };
+      return false;
+    }
+    const got = resumeArm(updated, dr, roleOf(), 'Raise limit & continue', {}, {});
+    dr.budgetDialog = null;
+    if (got.error) {
+      dr.note = { word: 'error', tone: 'bad', text: `Cost limit updated to ${limitText}, but could not resume: ${got.error}` };
+      return false;
+    }
+    dr.busy = false;
+    send(repo, { act: 'resume', id: updated.id, body: got.body, ...got.more });
+    return true;
+  }
+  const isBudgetContinue = (state, plan) => state.mode === 'continue' || CT().planAtCap(plan);
+  const budgetCanSubmit = (host, plan, state) => Boolean(state && state.id === plan.id && !state.saving && !host.dr.busy && !host.r.failed && !host.r.readOnly);
+  async function postBudget(ctx, repo, plan, usd) {
+    const res = await ctx.post(`api/plans/${encodeURIComponent(plan.id)}/budget`, { repo, rev: plan.planRev, usd });
+    if (res.ok) return;
+    const text = String(await res.text() || '').trim() || `The server answered ${res.status}.`;
+    throw Object.assign(new Error(text), { status: res.status });
+  }
+  async function submitBudget(host, plan, raw) {
+    const { ctx, repo, dr, reread, paint, redraw } = host, state = dr.budgetDialog;
+    if (!budgetCanSubmit(host, plan, state)) return;
+    const isContinue = isBudgetContinue(state, plan);
+    state.value = String(raw ?? '');
+    const parsed = parseBudgetUsd(raw, spendAmount(plan), isContinue, ctx.money);
+    if (parsed.error) {
+      state.error = parsed.error; paint();
+      return ctx.focusQuiet(document.getElementById('plan-budget-input'));
+    }
+    state.saving = true; state.error = ''; dr.busy = true;
+    paint();
+    let handedOff = false;
+    try {
+      await postBudget(ctx, repo, plan, parsed.usd);
+      await reread(repo);
+      if (dr.budgetDialog !== state) return;
+      handedOff = finishBudget(host, plan, state, parsed.usd, isContinue);
+    } catch (err) {
+      if (window.PLAN_LIST.isLostReply(err)) await reread(repo);
+      if (dr.budgetDialog === state) { state.saving = false; state.error = err?.message || 'The Board lost the reply.'; }
+    } finally {
+      if (!handedOff) {
+        dr.busy = false; redraw(repo);
+        if (dr.budgetDialog === state && state.error) ctx.focusQuiet(document.getElementById('plan-budget-input'));
+      }
+    }
+  }
+  function budgetInfoBox(h, ctx, api, plan, dr, spent, hasCap, isContinue) {
+    const info = h('div', 'plan-bar plan-name-info');
+    info.append(h('span', null, `Current spend: ${spent === null ? 'not priced' : ctx.money(spent)} · Current limit: ${hasCap ? ctx.money(plan.planusd) : 'none'}`));
+    if (isContinue && CT().planResumable(plan)) {
+      const seat = api.seatWords(dr.reseat[plan.id] || plan);
+      info.append(h('span', null, `Confirming saves the new limit and resumes the unanswered turn${seat ? ` on ${seat}` : ''}. This costs money.`));
+    }
+    return info;
+  }
+  function budgetAddsRow(h, ctx, api, dialog, input, state, plan, spent, hasCap, off) {
+    const adds = h('div', 'plan-bar-row plan-budget-adds');
+    for (const delta of BUDGET_ADDS) {
+      adds.append(api.button(h, `+$${delta}`, 'btn btn-xs', `plan-budget-add-${delta}`, off, () => {
+        const rawCur = input.value.trim(), cur = Number(rawCur);
+        const fallback = Number.isFinite(spent) ? spent : (hasCap ? plan.planusd : 0);
+        const base = rawCur !== '' && Number.isFinite(cur) && cur >= 0 ? cur : fallback;
+        const next = String(roundUsd(base + delta));
+        input.value = next; state.value = next; state.error = '';
+        dialog.querySelector('[role="alert"]')?.replaceChildren();
+        ctx.focusQuiet(input);
+      }));
+    }
+    return adds;
+  }
+  function budgetDialog(h, ctx, repo, plan, dr, api) {
+    const state = dr.budgetDialog, isContinue = state.mode === 'continue' || CT().planAtCap(plan);
+    const saving = Boolean(state.saving), off = Boolean(saving || api.locked);
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', null, isContinue ? "Raise this plan's cost limit and continue?" : 'Edit cost limit');
+    dialog.id = 'plan-budget-dialog'; heading.id = 'plan-budget-heading';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const close = () => { if (!saving) api.closeBudget(); };
+    dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog || saving) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+    });
+    const spent = spendAmount(plan), hasCap = Number.isFinite(plan.planusd) && plan.planusd > 0;
+    const label = h('label', 'plan-name', 'New cost limit (USD)'), input = h('input', 'field');
+    input.id = 'plan-budget-input'; input.type = 'number'; input.step = '0.5'; input.min = '0.01';
+    input.value = state.value ?? budgetDefault(plan, isContinue); input.disabled = off;
+    input.addEventListener('input', () => { state.value = input.value; });
+    label.append(input);
+    const error = h('div'); error.setAttribute('role', 'alert');
+    if (state.error) ctx.text.fill(error, state.error, '', new Set(), 'reason');
+    const submit = () => api.submitBudget(plan, input.value);
+    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); if (!off) submit(); } });
+    const actions = h('div', 'plan-name-actions');
+    actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', saving, close),
+      api.button(h, isContinue ? 'Raise limit & continue' : 'Save limit', 'btn btn-primary', 'plan-budget-save', off, submit));
+    head.append(heading, api.button(h, 'Close', 'btn btn-quiet', 'plan-close', saving, close));
+    dialog.append(head, ctx.text.fill(h('small', null), `${repo} · ${titleOf(plan)}`, '', new Set(), 'title'),
+      budgetInfoBox(h, ctx, api, plan, dr, spent, hasCap, isContinue), label,
+      budgetAddsRow(h, ctx, api, dialog, input, state, plan, spent, hasCap, off), actions, error);
+    return dialog;
+  }
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, discardDialog, resumeArm, draftArm };
 })();

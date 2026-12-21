@@ -2224,3 +2224,136 @@ test('Plan paint() structural redraws preserve window.scrollX/Y on Brief, Draft,
     w.Element.prototype.scrollIntoView = origIntoView;
   }
 });
+
+// Bug it catches (#3903): Edit limit beside Plan spend must save a new planusd via POST /budget without resuming.
+test('Edit limit opens budget modal, supports quick-add buttons, and posts /budget without resuming', async () => {
+  const plan = { ...PLAN, planRev: 2, spent: 0.12, planusd: 5, state: 'done' };
+  const w = await onPlan([plan]);
+  const posts = [], fetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    posts.push({ url, body: JSON.parse(opt.body) });
+    w.listNow = [{ ...plan, planRev: 3, planusd: 20 }];
+    return Promise.resolve({ ok: true, status: 200, text: async () => 'conveyor: plan: budget updated' });
+  };
+  const edit = $(w, '#plan-budget-edit');
+  assert.ok(edit && edit.textContent === 'Edit limit', 'Edit limit button sits beside Plan spend');
+  assert.equal(edit.disabled, false);
+  edit.click();
+  const dialog = $(w, '#plan-budget-dialog');
+  assert.ok(dialog?.open, 'budget dialog opens');
+  assert.equal($(w, '#plan-budget-heading').textContent, 'Edit cost limit');
+  assert.equal($(w, '#plan-budget-input').value, '5');
+  assert.equal($(w, '#plan-budget-save').textContent, 'Save limit');
+  $(w, '#plan-budget-add-5').click();
+  $(w, '#plan-budget-add-10').click();
+  assert.equal($(w, '#plan-budget-input').value, '20');
+  $(w, '#plan-budget-save').click();
+  await settle(); await settle();
+  assert.deepEqual(posts, [{ url: `api/plans/${plan.id}/budget`, body: { repo: 'sample', rev: 2, usd: 20 } }]);
+  assert.equal($(w, '#plan-budget-dialog'), null, 'dialog closes after saving');
+  assert.match($(w, '.plan-tools .fact-measure .fact-value').textContent, /\$20\.00/);
+  assert.match($(w, '#plan-bar').textContent, /updated to \$20\.00/i);
+});
+
+// Bug it catches (#3903): a capped plan hit a dead-end bar instead of prompting to raise the limit, saving /budget,
+// refreshing planRev, and auto-resuming an unanswered turn with any changed Planner seat.
+test('Raise limit & continue validates above spend, posts /budget, refreshes, and resumes on changed Planner seat', async () => {
+  const capped = { ...PLAN, planRev: 3, spent: 5.12, planusd: 5, state: 'refused', reason: 'budget reached' };
+  const w = await onPlan([capped]);
+  const posts = [], fetch = w.fetch;
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: 1 };
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    posts.push({ url, body });
+    if (url.endsWith('/budget')) {
+      w.listNow = [{ ...capped, planRev: 4, planusd: body.usd, state: 'refused' }];
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'conveyor: plan: budget updated' });
+    }
+    w.listNow = [{ ...capped, planRev: 5, planusd: 16, state: 'running', run: 2 }];
+    return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${capped.id}","run":2,"runId":"${capped.id}.2"}` });
+  };
+  assert.match($(w, '#plan-bar').textContent, /Cost limit reached/);
+  assert.match($(w, '#plan-bar').textContent, /\$5\.12 spent of \$5\.00/);
+  assert.equal($(w, '#plan-at-cap').textContent, 'New plan');
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  $(w, '#plan-budget-continue').click();
+  const dialog = $(w, '#plan-budget-dialog');
+  assert.ok(dialog?.open);
+  assert.equal($(w, '#plan-budget-heading').textContent, "Raise this plan's cost limit and continue?");
+  assert.equal($(w, '#plan-budget-input').value, '11');
+  assert.match(dialog.textContent, /claude · claude-opus-5-5 · medium/);
+
+  // Entering a limit at or below current spend shows an alert and posts nothing.
+  const input = $(w, '#plan-budget-input');
+  input.value = '5.12';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-budget-save').click();
+  await settle();
+  assert.match($(w, '#plan-budget-dialog [role="alert"]').textContent, /above.*\$5\.12/);
+  assert.deepEqual(posts, []);
+
+  // Raising above spend posts /budget, refreshes planRev to 4, then resumes with the changed Planner seat.
+  const retryInput = $(w, '#plan-budget-input');
+  retryInput.value = '11';
+  retryInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-budget-add-5').click();
+  assert.equal($(w, '#plan-budget-input').value, '16');
+  $(w, '#plan-budget-save').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(posts, [
+    { url: `api/plans/${capped.id}/budget`, body: { repo: 'sample', rev: 3, usd: 16 } },
+    { url: `api/plans/${capped.id}/resume`, body: { repo: 'sample', rev: 4, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } },
+  ]);
+  assert.equal($(w, '#plan-budget-dialog'), null);
+});
+
+// Bug it catches (#3903): a failed /budget POST must keep the dialog open with an error and never resume;
+// a capped non-resumable (done) plan must save the new limit without posting /resume.
+test('Raise limit & continue keeps dialog open on /budget error and skips /resume when plan is done', async () => {
+  const capped = { ...PLAN, planRev: 1, spent: 5, planusd: 5, state: 'done' };
+  const w = await onPlan([capped]);
+  const posts = [], fetch = w.fetch;
+  let failBudget = true;
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    posts.push({ url, body });
+    if (failBudget) return Promise.resolve({ ok: false, status: 409, text: async () => 'stale planRev' });
+    w.listNow = [{ ...capped, planRev: 2, planusd: body.usd, state: 'done' }];
+    return Promise.resolve({ ok: true, status: 200, text: async () => 'conveyor: plan: budget updated' });
+  };
+  $(w, '#plan-budget-continue').click();
+  $(w, '#plan-budget-save').click();
+  await settle(); await settle();
+  assert.ok($(w, '#plan-budget-dialog')?.open, 'dialog stays open when /budget fails');
+  assert.match($(w, '#plan-budget-dialog [role="alert"]').textContent, /stale planRev/);
+  assert.equal(posts.length, 1);
+
+  failBudget = false;
+  $(w, '#plan-budget-save').click();
+  await settle(); await settle();
+  assert.deepEqual(posts.map((p) => p.url), [`api/plans/${capped.id}/budget`, `api/plans/${capped.id}/budget`]);
+  assert.equal($(w, '#plan-budget-dialog'), null);
+  assert.match($(w, '#plan-bar').textContent, /updated to \$10\.00/i);
+});
+
+// Bug it catches (#3903): Edit limit and Raise limit & continue must stay disabled while running or read-only.
+test('Edit limit and Raise limit & continue are disabled while running or read-only', async () => {
+  const w = await onPlan([{ ...RUNNING, spent: 5, planusd: 5 }]);
+  assert.equal($(w, '#plan-budget-edit').disabled, true, 'Edit limit disabled while running');
+  assert.equal($(w, '#plan-budget-continue').disabled, true, 'Raise limit & continue disabled while running');
+
+  const ro = v2({ query: '?tab=plan' });
+  ro.plansReply = () => ({ ok: true, status: 200, headers: { get: (k) => (k === 'X-Plan-Access' ? 'read' : null) },
+    json: () => Promise.resolve([{ ...PLAN, spent: 5, planusd: 5, state: 'refused' }]) });
+  deliver(ro, full());
+  await settle(); await settle();
+  $(ro, '.saved-card .btn-primary').click();
+  await settle(); await settle();
+  assert.equal($(ro, '#plan-budget-edit').disabled, true, 'Edit limit disabled in read-only mode');
+  assert.equal($(ro, '#plan-budget-continue').disabled, true, 'Raise limit & continue disabled in read-only mode');
+});

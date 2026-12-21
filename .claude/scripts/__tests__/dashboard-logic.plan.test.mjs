@@ -905,14 +905,33 @@ test('plan file currentPreflight and preflightSummary: summarizes passed checks 
   assert.equal(PF.preflightSummary({ ...single, filing: { state: 'done', issues: [] } }, singleBatch, curOk, {}).state, 'filed');
 });
 
-// Bug it catches (#3607): Plan spend ($X.XX / $5.00) had no tooltip explaining budget cap behavior matching planAtCap.
+// Bug it catches (#3607, #3903): Plan spend ($X.XX / $5.00) tooltip must explain budget cap behavior and raising the limit to continue.
 test('plan actions spendTip: explains budget cap behavior under cap, at cap, unpriced, and uncapped', () => {
   const { spendTip } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendTip({ money }, null), '');
-  assert.match(spendTip({ money }, { spent: 0.12, planusd: 5 }), /\$5\.00.*stop/i);
-  assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*new plan/i);
+  assert.match(spendTip({ money }, { spent: 0.12, planusd: 5 }), /\$5\.00.*stop.*raise.*continue/i);
+  assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*raise.*continue.*new plan/i);
   assert.match(spendTip({ money }, { spent: null, planusd: 5 }), /not priced.*\$5\.00/i);
   assert.match(spendTip({ money }, { spent: 1, planusd: 0 }), /No budget cap/i);
+});
+
+// Bug it catches (#3903): budget dialog default/validation must reject invalid amounts, >6 decimals, and <= spent when continuing.
+test('plan actions budgetDefault and parseBudgetUsd: enforce decimal contract and spent floor', () => {
+  const { budgetDefault, parseBudgetUsd } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
+  assert.equal(budgetDefault({ spent: 5.12, planusd: 5 }, true), '11');
+  assert.equal(budgetDefault({ spent: 5, planusd: 5 }, true), '10');
+  assert.equal(budgetDefault({ spent: 0.12, planusd: 7.5 }, false), '7.5');
+  assert.equal(budgetDefault({ spent: 0.12, planusd: 0 }, false), '6');
+  assert.deepEqual(plain(parseBudgetUsd('12.50', 5, true, money)), { usd: 12.5 });
+  assert.deepEqual(plain(parseBudgetUsd('10.123456', 5, false, money)), { usd: 10.123456 });
+  assert.match(parseBudgetUsd('0', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('0.0001', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('5.1234567', 0, false, money).error, /6 decimal/);
+  assert.match(parseBudgetUsd('abc', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('05', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('5', 5, true, money).error, /above.*\$5\.00/);
+  assert.match(parseBudgetUsd('4.99', 5, true, money).error, /above.*\$5\.00/);
+  assert.deepEqual(plain(parseBudgetUsd('5', 5, false, money)), { usd: 5 });
 });
 
 // Bug it catches (#3611): Copy Markdown enabled without loaded rev-matched Markdown, dropped its 2-second confirmation
