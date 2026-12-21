@@ -581,3 +581,19 @@ t_controlreleaseshut() {
     || fail "CONVEYOR_UNLABELED=1 did not give back #10 shut card"
   unset -f ln_
 }
+# Bug it catches: control refuses claude-opus-5-6 or claude-sonnet-5-6 when MODELS0 or project.json omits them.
+t_controlclaude56() {
+  setup "[$(issue 5 2026-01-01 P2)]"
+  local c=$ST/control.json
+  tune 'del(.models.allowed)'
+  loop control model claude claude-opus-5-6 high >/dev/null && loop control reviewer claude claude-sonnet-5-6 medium >/dev/null \
+    && loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
+    && loop control card 5 judge claude-sonnet-5-6 >/dev/null || fail "default MODELS0 refused Claude 5.6 seat: $(cat "$c" 2>&1)"
+  [ "$(jq -c '[.model.model,.reviewer.model,.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6","claude-sonnet-5-6","claude-sonnet-5-6"]' ] \
+    || fail "default MODELS0 stored wrong seats: $(cat "$c")"
+  tune --slurpfile repo "$SRC/../.conveyor/project.json" '.models.allowed = $repo[0].models.allowed'
+  loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
+    && loop control card 5 judge claude-opus-5-6 medium >/dev/null || fail "repo project.json refused Claude 5.6 seat: $(cat "$c" 2>&1)"
+  [ "$(jq -c '[.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6"]' ] \
+    || fail "repo project.json stored wrong seats: $(cat "$c")"
+}

@@ -50,6 +50,29 @@ class UsagePricing(unittest.TestCase):
         self.assertEqual(limit.unpriced({"models": ["gemini-4-helium-high"]}), [])
         self.assertEqual(limit.unpriced({"models": slugs}), [])
 
+    def test_claude_5_6_prices_and_effort_suffix_without_pack_override(self):
+        # Bug: claude-opus-5-6, claude-sonnet-5-6, claude-opus-5-6:fast, and effort-suffixed slugs were unpriced.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        usage = {"input": 1_000_000, "output": 100_000, "read": 500_000, "write": 0, "write1h": 0}
+        cases = [
+            ("claude-opus-5-6", "claude-opus-5-6", 6.1),
+            ("claude-opus-5-6-high", "claude-opus-5-6", 6.1),
+            ("claude-sonnet-5-6", "claude-sonnet-5-6", 3.05),
+            ("claude-sonnet-5-6-high", "claude-sonnet-5-6", 3.05),
+            ("claude-opus-5-6:fast", "claude-opus-5-6:fast", 12.2),
+        ]
+        self.assertEqual(board.unpriced({"models": [m for m, _, _ in cases], "prices": {}}), [])
+        steps = [{"step": "build", "time": "2026-12-21T12:00:00Z", "model": m, "usage": dict(usage)}
+                 for m, _, _ in cases]
+        out = board.card_costs({"since": "2026-12-01T00:00:00Z", "prices": {}, "cards": [{"steps": steps}]})
+        for step, (model, priced_as, want_usd) in zip(out["cards"][0]["steps"], cases):
+            with self.subTest(model=model):
+                self.assertEqual(board.known(model), priced_as)
+                self.assertEqual(step["pricedAs"], priced_as)
+                self.assertAlmostEqual(step["usd"], want_usd)
+                self.assertNotIn("unpriced", step)
+
 
 class UsageHistory(unittest.TestCase):
     def test_poll_keeps_five_hour_samples_once_without_changing_weekly_rows(self):
