@@ -64,10 +64,9 @@ PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it
 
 
-def cli_efforts(path):
-    """The efforts of each CLI, from conveyor/lib/efforts.json at path (paths.sh reads the same), as
-    {cli: frozenset of efforts}. Any missing, unreadable, malformed, or invalid JSON raises ValueError naming path,
-    so the server does not start with a list it cannot read."""
+def cli_efforts_list(path):
+    """The ordered efforts of each CLI, from conveyor/lib/efforts.json at path (paths.sh reads the same), as
+    {cli: [effort, ...]}. Any missing, unreadable, malformed, or invalid JSON raises ValueError naming path."""
     try:
         with open(path, encoding='utf-8') as f:
             got = json.load(f)
@@ -76,7 +75,19 @@ def cli_efforts(path):
     if not (isinstance(got, dict) and got and all(isinstance(c, str) and c and isinstance(e, list) and e and all(isinstance(x, str) and x for x in e)
                                                    for c, e in got.items())):
         raise ValueError(f'{path}: EFFORTS must be a non-empty JSON object of each CLI to a non-empty list of effort strings')
-    return {c: frozenset(e) for c, e in got.items()}
+    return {c: list(e) for c, e in got.items()}
+
+
+def cli_efforts(path):
+    """The efforts of each CLI, from conveyor/lib/efforts.json at path (paths.sh reads the same), as
+    {cli: frozenset of efforts}. Any missing, unreadable, malformed, or invalid JSON raises ValueError naming path,
+    so the server does not start with a list it cannot read."""
+    return {c: frozenset(e) for c, e in cli_efforts_list(path).items()}
+
+
+def plugin_efforts_list(root):
+    """cli_efforts_list() of root's conveyor/lib/efforts.json, preserving each CLI's effort order."""
+    return cli_efforts_list(os.path.join(root, 'conveyor', 'lib', 'efforts.json'))
 
 
 def plugin_efforts(root):
@@ -86,6 +97,7 @@ def plugin_efforts(root):
 
 
 PS_EFFORTS = plugin_efforts(_control.PLUGIN_ROOT)
+PS_EFFORTS_LIST = plugin_efforts_list(_control.PLUGIN_ROOT)
 
 
 def relscan_max(root):

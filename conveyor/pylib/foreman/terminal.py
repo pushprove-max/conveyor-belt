@@ -275,7 +275,7 @@ def _turns(driver, reader, record, checks, parts, resume, ready, modes):
     return 1
 
 
-def _reload(cli, sid, move, model=None):
+def _reload(cli, sid, move, model=None, effort=None):
     folder = Path(common_claim.launcher_path()).parent / "versions" / str(move) / "conveyor/foreman"
     fd = common_claim._terminal_fd
     if fd is None or not common.holds(sid):
@@ -287,14 +287,21 @@ def _reload(cli, sid, move, model=None):
     argv = ["bash", str(folder / "foreman.sh"), "launch", "--cli", cli]
     if model:
         argv.extend(["--model", model])
+    if effort:
+        argv.extend(["--effort", effort])
     os.execvpe("bash", argv,
                dict(os.environ, CONVEYOR_FOREMAN_RELOAD_FD=str(fd),
                     CONVEYOR_FOREMAN_RELOAD_AWAY="1" if move.away else ""))
 
 
-def _connect(cli, path, model=None):
+def _connect(cli, path, model=None, effort=None):
     def _open():
-        return DRIVERS[cli](path, model=model) if model else DRIVERS[cli](path)
+        kw = {}
+        if model:
+            kw["model"] = model
+        if effort:
+            kw["effort"] = effort
+        return DRIVERS[cli](path, **kw)
 
     try:
         return _open()
@@ -317,10 +324,10 @@ def _connect(cli, path, model=None):
         return _open()
 
 
-def launch(cli, path, new, model=None):
+def launch(cli, path, new, model=None, effort=None):
     root = common._real(run.MAIN)
     try:
-        driver, reader = _connect(cli, path, model=model)
+        driver, reader = _connect(cli, path, model=model, effort=effort)
         if driver.cli != cli:
             raise step.Pause("The driver does not match the selected CLI.")
         takeover = os.environ.pop("CONVEYOR_FOREMAN_TAKEOVER", "") == "1"
@@ -338,7 +345,7 @@ def launch(cli, path, new, model=None):
             try:
                 return _session(driver, reader, {"mark": sid, "cli": cli, "root": root, "nativeId": native})
             except _Reload as move:
-                _reload(cli, sid, move, model=model)
+                _reload(cli, sid, move, model=model, effort=effort)
     except EOFError:
         return 0
     except (OSError, RuntimeError, ValueError, step.Pause) as exc:

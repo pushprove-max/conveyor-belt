@@ -122,13 +122,15 @@ terminal** to open the **New terminal** dialog. Use **Session** to pick **Forema
 (default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
 non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
 lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
-selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick a
-model from that CLI's allowed models in the project pack (`models.allowed`, or the defaults). **Foreman** and **Fast
-lane** start on **CLI default** (no model flag). **Research lane** omits **CLI default** and selects
-`lanes.research.model` first when it is in the selected CLI's list, or the first model in that list. When the selected
-CLI has no allowed models in **Research lane**, **Model** and **Start terminal** are disabled; pick another CLI or allow
-a model for it in the project pack. **Model** stays hidden and disabled for **Login shell**, **Build-host shell (SSH)**
-and unconfigured **Research lane** projects. For
+selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
+from every model the selected CLI offers on this host (`clis.json`, or the built-in defaults). OpenCode models keep
+their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
+**Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
+**Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**
+omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
+the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
+terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
+disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
 guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
 (SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`

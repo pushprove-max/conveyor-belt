@@ -215,6 +215,9 @@ t_researchexecrefuse() {
     "lane research exec --cli claude --model m --cli codex" \
     "lane research exec --cli claude --model m --mode auto extra" \
     "lane research exec --model m" \
+    "lane research exec --cli claude --effort" \
+    "lane research exec --cli claude --effort ultra" \
+    "lane research exec --cli claude --effort high --effort low" \
     "lane research exec --cli claude --mode" \
     "lane research exec --cli claude --mode manual" \
     "lane research exec --cli claude --mode auto --mode yolo" \
@@ -240,7 +243,7 @@ t_researchexecrefuse() {
 # refused for want_cli != lane_cli, validated lanes.research.model instead of --model, and claudesettings() wrote
 # $lane.model instead of $model.
 t_researchexecoverride() {
-  local pin=7234567890123456789012345678901234567890 engine ver w ld cfg out rec rev_cx
+  local pin=7234567890123456789012345678901234567890 engine ver w ld cfg out rec
   setup '[]'
   local -x XDG_DATA_HOME="$STUB/data home" CODEX_HOME=$STUB/codex-home
   ver=$XDG_DATA_HOME/conveyor/versions/$pin
@@ -284,12 +287,11 @@ t_researchexecoverride() {
   jq -e '.lanes.research == {cli:"claude", model:"m", effort:"high"}' "$R/.conveyor/project.json" >/dev/null \
     || fail "exec mutated lanes.research in pack"
 
-  # 2. Refuses a Claude model, omitted model (defaults to "m"), and a reviewer-only Codex model for --cli codex.
-  rev_cx=$(jq -r '.models.allowed.codex[0]' "$R/.conveyor/project.json")
-  for bad_args in "--cli codex --model m" "--cli codex" "--cli codex --model $rev_cx"; do
+  # 2. Refuses a Claude model, omitted model (defaults to "m"), and an unknown Codex model for --cli codex.
+  for bad_args in "--cli codex --model m" "--cli codex" "--cli codex --model cx-not-offered"; do
     # shellcheck disable=SC2086
     out=$(loop lane research exec $bad_args 2>&1) && fail "codex exec accepted invalid model ($bad_args): $out"
-    [[ $out == *"not one of the models in force (x)"* ]] || fail "wrong builder refusal for ($bad_args): $out"
+    [[ $out == *"not one of the models in force"* ]] || fail "wrong builder refusal for ($bad_args): $out"
   done
 
   # 3. Claude --model override writes the overridden model into .claude/settings.local.json (not $lane.model).
@@ -312,6 +314,28 @@ t_researchexecoverride() {
     || fail "antigravity override exec failed: $(cat "$STUB/exec-agy-ov.out")"
   jq -e '.args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
     || fail "antigravity override wrong argv: $(cat "$STUB/exec-agy.json")"
+
+  # 5. Bug caught (#3861): suffixed Antigravity slug from clis.json passes no conflicting --effort, folded base name
+  # with no --effort is accepted when its effort slugs are listed (unlisted suffix is still refused), and --effort
+  # overrides lanes.research.effort for unsuffixed models.
+  jq -n '{clis:{antigravity:["gemini-4-neon-low", "gemini-4-neon-high"]}}' > "$ST/clis.json"
+  loop lane research exec --cli antigravity --model gemini-4-neon-high --mode auto > "$STUB/exec-agy-slug.out" 2>&1 \
+    || fail "antigravity slug exec failed: $(cat "$STUB/exec-agy-slug.out")"
+  jq -e '.args == ["--model", "gemini-4-neon-high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity slug exec wrong argv: $(cat "$STUB/exec-agy.json")"
+  loop lane research exec --cli antigravity --model gemini-4-neon --mode auto > "$STUB/exec-agy-folded.out" 2>&1 \
+    || fail "antigravity folded model exec failed: $(cat "$STUB/exec-agy-folded.out")"
+  jq -e '.args == ["--model", "gemini-4-neon", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity folded model exec wrong argv: $(cat "$STUB/exec-agy.json")"
+  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-max --mode auto 2>&1) \
+    && fail "antigravity accepted unlisted suffix gemini-4-neon-max: $out"
+  [[ $out == *"not one of the models in force"* ]] || fail "unexpected refusal for unlisted suffix: $out"
+  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-high --effort low --mode auto 2>&1) \
+    && fail "antigravity accepted conflicting --effort with suffixed slug: $out"
+  loop lane research exec --cli codex --model x --effort low --mode auto > "$STUB/exec-cx-eff.out" 2>&1 \
+    || fail "codex effort override failed: $(cat "$STUB/exec-cx-eff.out")"
+  jq -e '.args | any(. == "model_reasoning_effort=low")' "$STUB/exec-codex.json" >/dev/null \
+    || fail "codex effort override wrong argv: $(cat "$STUB/exec-codex.json")"
 }
 
 # Bug caught: lane research create created a worktree, .claude/settings.local.json, and host lanenote even when

@@ -2,6 +2,7 @@
 """One agy stream per Foreman step, with no inherited tools."""
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from .. import nofollow
 from . import client, step
 
 MIN_VERSION = (1, 5, 25)
+_EFFORT_SUFFIX = re.compile(r".+-(minimal|low|medium|high|xhigh|max)$")
 _STEPS = {
     "user_input": ("RUNNING", "DONE"),
     "thinking": ("RUNNING", "DONE"),
@@ -78,9 +80,10 @@ def _event(line, sid):
 class Antigravity:
     cli = "antigravity"
 
-    def __init__(self, path, model=None):
+    def __init__(self, path, model=None, effort=None):
         self.path = path
         self.model = model
+        self.effort = effort
         self.command = client.command(path)
 
     def _probe(self, cwd, env, *args, auth=False):
@@ -103,7 +106,12 @@ class Antigravity:
         if native is not None and not step.valid_id(native):
             raise step.Pause("Invalid agy conversation ID")
         model = ["--model", self.model] if self.model else []
-        return [*self.command, *_ARGS, *model] + (["--conversation", native] if native else [])
+        effort = []
+        if self.effort:
+            match = _EFFORT_SUFFIX.match(self.model or "")
+            if not (match and match.group(1) != self.effort):
+                effort = ["--effort", self.effort]
+        return [*self.command, *_ARGS, *model, *effort] + (["--conversation", native] if native else [])
 
     def inspect(self, argv, cwd, env):
         native = argv[-1] if argv[-2] == "--conversation" else None
@@ -152,8 +160,8 @@ class Antigravity:
         yield {"id": sid, "finished": True, "text": final, "error": False}
 
 
-def connect(path, model=None):
-    driver = Antigravity(path, model=model)
+def connect(path, model=None, effort=None):
+    driver = Antigravity(path, model=model, effort=effort)
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
         driver._check(cwd, client.profile(driver.cli))
     return driver, lambda request: None

@@ -786,6 +786,9 @@
       delete els.newModel.dataset.repo;
       delete els.newModel.dataset.cli;
       delete els.newModel.dataset.kind;
+      els.newEffort.value = '';
+      delete els.newEffort.dataset.cli;
+      delete els.newEffort.dataset.model;
       actions.syncCliOptions();
       actions.setErr(els.newError, '');
     } else if (modalEl === els.modalPolicy) {
@@ -845,6 +848,8 @@
       newCliHost: byId('new-cli-host'),
       newModelRow: byId('new-model-row'),
       newModel: byId('new-model'),
+      newEffortRow: byId('new-effort-row'),
+      newEffort: byId('new-effort'),
       newModeRow: byId('new-mode-row'),
       newMode: byId('new-mode'),
       newChoiceTitle: byId('new-choice-title'),
@@ -957,6 +962,7 @@
     const rawClis = data.researchClis;
     const rawResearchModels = data.researchModels;
     const rawModels = data.models;
+    const rawEfforts = data.efforts;
     return {
       mode: data.mode || 'off',
       enrolled: Boolean(data.enrolled),
@@ -971,6 +977,7 @@
         ? rawResearchModels
         : {},
       models: (rawModels && typeof rawModels === 'object' && !Array.isArray(rawModels)) ? rawModels : {},
+      efforts: (rawEfforts && typeof rawEfforts === 'object' && !Array.isArray(rawEfforts)) ? rawEfforts : {},
     };
   }
 

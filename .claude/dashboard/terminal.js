@@ -60,6 +60,7 @@
       researchClis: {},
       researchModels: {},
       models: {},
+      efforts: {},
       activeId: null,
       splitIds: null,
       tabs: new Map(),
@@ -700,6 +701,7 @@
     state.researchClis = {};
     state.researchModels = {};
     state.models = {};
+    state.efforts = {};
     closeAllTabs();
   }
 
@@ -730,12 +732,12 @@
     const cli = els.newCli.value;
     const model = els.newModel.value;
     if (state.newKind === 'lane-research' && !model) {
-      setErr(els.newError, 'No allowed models are configured for the selected CLI. Pick another CLI or allow a model in the project pack.');
+      setErr(els.newError, 'No models are listed for the selected CLI on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.');
       termModals.syncNewSubmit();
       return;
     }
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
-      state.newKind, repo, cli, els.newMode.value, model,
+      state.newKind, repo, cli, els.newMode.value, model, els.newEffort.value,
     );
     els.newSubmit.disabled = true;
     let session;

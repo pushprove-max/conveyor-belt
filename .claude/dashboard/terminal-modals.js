@@ -148,12 +148,25 @@
     return NEW_LANE_KINDS.has(newKind) || cli === 'claude';
   }
 
-  function buildNewPayload(newKind, repo, cli, mode, model) {
+  function effortsForCliModel(state, cli, model) {
+    if (!cli || !model || isShellCli(cli)) return [];
+    const byCli = state && state.efforts;
+    if (!byCli || typeof byCli !== 'object' || !Object.prototype.hasOwnProperty.call(byCli, cli)) return [];
+    const byModel = byCli[cli];
+    if (!byModel || typeof byModel !== 'object' || !Object.prototype.hasOwnProperty.call(byModel, model)) return [];
+    const list = byModel[model];
+    return Array.isArray(list) ? list.filter((e) => typeof e === 'string' && e) : [];
+  }
+
+  function buildNewPayload(newKind, repo, cli, mode, model, effort) {
     const payload = NEW_LANE_KINDS.has(newKind)
       ? { kind: newKind, repo, cli }
       : (isShellCli(cli) ? { kind: cli, repo } : { kind: 'foreman', repo, cli });
     if (supportsYoloMode(newKind, cli) && mode === 'yolo') payload.mode = 'yolo';
-    if (!isShellCli(cli) && typeof model === 'string' && model) payload.model = model;
+    if (!isShellCli(cli) && typeof model === 'string' && model) {
+      payload.model = model;
+      if (typeof effort === 'string' && effort) payload.effort = effort;
+    }
     return payload;
   }
 
@@ -208,6 +221,38 @@
     els.newSubmit.disabled = !repo || !cli || (isResearch && (!configured || !els.newModel.value));
   }
 
+  function syncEffortField(ctx) {
+    const { els, state } = ctx;
+    const cli = els.newCli.value;
+    const model = els.newModel.value;
+    const list = (els.newModelRow.hidden || !model) ? [] : effortsForCliModel(state, cli, model);
+    const hide = els.newModelRow.hidden || !model || isShellCli(cli) || list.length === 0;
+    const prev = els.newEffort.value;
+    const sameContext = els.newEffort.dataset.cli === cli && els.newEffort.dataset.model === model;
+    els.newEffort.textContent = '';
+    els.newEffort.dataset.cli = cli;
+    els.newEffort.dataset.model = model;
+    if (hide) {
+      els.newEffortRow.hidden = true;
+      els.newEffort.disabled = true;
+      els.newEffort.value = '';
+      return;
+    }
+    const defOpt = document.createElement('option');
+    defOpt.value = '';
+    defOpt.textContent = 'CLI default';
+    els.newEffort.appendChild(defOpt);
+    for (const effort of list) {
+      const opt = document.createElement('option');
+      opt.value = effort;
+      opt.textContent = effort;
+      els.newEffort.appendChild(opt);
+    }
+    els.newEffortRow.hidden = false;
+    els.newEffort.disabled = false;
+    els.newEffort.value = (sameContext && (!prev || list.includes(prev))) ? prev : '';
+  }
+
   function syncModelField(ctx) {
     const { els, state } = ctx;
     const repo = els.newProject.value;
@@ -253,6 +298,7 @@
         els.newModel.value = '';
       }
     }
+    syncEffortField(ctx);
     syncNewSubmit(ctx);
   }
 
@@ -332,7 +378,7 @@
         !configured
           ? 'Research lane is not configured in .conveyor/project.json for this project. Set lanes.research and run conveyor.sh lane research create.'
           : noModels
-            ? `No allowed models are configured for ${activeCli} in this project. Pick another CLI or allow a model for ${activeCli} in the project pack.`
+            ? `No models are listed for ${activeCli} on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.`
             : `Starting here launches the guarded Research lane (${activeCli}) in the verified Research lane worktree.`,
       );
       els.newCliNote.hidden = false;
@@ -774,7 +820,10 @@
       syncModelField(ctx);
       updateCliNote(ctx);
     });
-    els.newModel.addEventListener('change', () => syncNewSubmit(ctx));
+    els.newModel.addEventListener('change', () => {
+      syncEffortField(ctx);
+      syncNewSubmit(ctx);
+    });
   }
 
   function createTermModals(deps) {

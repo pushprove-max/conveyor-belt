@@ -4509,8 +4509,9 @@ test('Research lane disables Start terminal and blocks submit when the selected 
     assert.equal(modelSel.value, '');
     assert.equal(modelSel.disabled, true);
     assert.equal(submitBtn.disabled, true);
-    assert.match(noteEl.textContent, /No allowed models are configured for codex/i);
+    assert.match(noteEl.textContent, /No models are listed for codex/i);
     assert.match(noteEl.textContent, /Pick another CLI/i);
+    assert.match(noteEl.textContent, /conveyor\.sh clis/);
     assert.doesNotMatch(noteEl.textContent, /\.conveyor\/project\.json/);
 
     // Direct form submission still refuses to POST without a model.
@@ -4518,7 +4519,8 @@ test('Research lane disables Start terminal and blocks submit when the selected 
     await settle();
     assert.deepEqual(posted, []);
     assert.equal(errEl.hidden, false);
-    assert.match(errEl.textContent, /No allowed models/i);
+    assert.match(errEl.textContent, /No models are listed/i);
+    assert.match(errEl.textContent, /conveyor\.sh clis/);
     assert.equal(submitBtn.disabled, true);
 
     // Switching back to Claude restores the configured model and re-enables Start terminal.
@@ -4623,6 +4625,94 @@ test('New terminal Model offers CLI default for Foreman and Fast lane, posts sel
       { kind: 'foreman', repo: 'api', cli: 'claude' },
       { kind: 'foreman', repo: 'api', cli: 'claude', model: 'cl-1' },
       { kind: 'lane-fast', repo: 'api', cli: 'codex', model: 'cx-1' },
+    ]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3861): picking a model in New terminal did not populate the Effort field with that model's efforts,
+// did not hide/disable Effort when "CLI default" was picked, or failed to include/omit effort in the POST body.
+test('New terminal Effort fills from the selected model and hides on CLI default', async () => {
+  const targets = [{ kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const models = {
+    api: { claude: ['cl-1'], codex: ['cx-1'], opencode: [], antigravity: ['gemini-4-neon', 'gemini-plain'] },
+  };
+  const efforts = {
+    claude: { 'cl-1': ['low', 'medium', 'high'] },
+    codex: { 'cx-1': ['low', 'high'] },
+    antigravity: {
+      'gemini-4-neon': ['low', 'high'],
+      'gemini-plain': ['low', 'medium', 'high', 'xhigh', 'max'],
+    },
+  };
+  const posted = [];
+  let seq = 0;
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local', enrolled: true, unlocked: true, sessions: [], targets, foremen: [], models, efforts,
+      });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      seq += 1;
+      return jsonResp({ id: `s-eff-${seq}`, ...body, label: `eff ${seq}` }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: `tok-eff-${seq}` });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const cliSel = doc.getElementById('new-cli');
+    const modelSel = doc.getElementById('new-model');
+    const effortRow = doc.getElementById('new-effort-row');
+    const effortSel = doc.getElementById('new-effort');
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+    const submit = () => findButton(doc, 'Start terminal').click();
+
+    doc.getElementById('btn-new').click();
+    change(cliSel, 'antigravity');
+    // Model starts on CLI default -> Effort stays hidden and disabled.
+    assert.equal(modelSel.value, '');
+    assert.equal(effortRow.hidden, true);
+    assert.equal(effortSel.disabled, true);
+
+    // Picking gemini-4-neon fills Effort with its slug efforts (low, high).
+    change(modelSel, 'gemini-4-neon');
+    assert.equal(effortRow.hidden, false);
+    assert.equal(effortSel.disabled, false);
+    assert.deepEqual([...effortSel.options].map((o) => [o.value, o.textContent]), [
+      ['', 'CLI default'], ['low', 'low'], ['high', 'high'],
+    ]);
+    change(effortSel, 'high');
+    submit();
+    await settle();
+    await settle();
+
+    // Switching back to CLI default hides and clears Effort; picking gemini-plain shows its own efforts.
+    doc.getElementById('btn-new').click();
+    change(cliSel, 'antigravity');
+    change(modelSel, 'gemini-4-neon');
+    change(effortSel, 'high');
+    change(modelSel, '');
+    assert.equal(effortRow.hidden, true);
+    assert.equal(effortSel.disabled, true);
+    assert.equal(effortSel.value, '');
+    change(modelSel, 'gemini-plain');
+    assert.equal(effortRow.hidden, false);
+    assert.deepEqual([...effortSel.options].map((o) => o.value), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+    submit();
+    await settle();
+    await settle();
+
+    assert.deepEqual(posted, [
+      { kind: 'foreman', repo: 'api', cli: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+      { kind: 'foreman', repo: 'api', cli: 'antigravity', model: 'gemini-plain' },
     ]);
   } finally {
     page.close();
