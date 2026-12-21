@@ -3951,6 +3951,13 @@ earlier review of the card gets the findings of that earlier review's judge. Whe
 findings are the review's `[P<n>]` lines, with no sort. It reads a card that the archive run moved to the archive too.
 The page server gives the same to a logged-in
 page at `GET /reviews`.
+`conveyor.sh history diff <card>` prints one card's unified diff as compact JSON: `card`, `source`, `files`
+(`path`, `added`, `removed`), `diff`, `truncated` and `totalBytes`. It checks the card ID against `CARDIDRE` and
+runs read-only. It resolves the patch in this order: the live worktree under `$CARDS/<card>` (`git diff HEAD` plus
+an untracked file summary when dirty, else `git diff <base>..HEAD` when ahead of its base), a regular non-symlink
+kept patch at `$ST/kept/<card>/<card>.patch`, then the card's last `landed` commit `.sha` in `$MAIN` with
+`git show --format= --patch <sha>`. It refuses a symlink kept patch. When no source exists, `source` is `none`.
+It cuts a diff over 256 KiB (UTF-8) at a line boundary, sets `truncated` to `true`, and keeps the full raw byte size in `totalBytes`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
 the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the
 card used at that start to reload new Conveyor code, also when the new code did not load and the card kept its old
