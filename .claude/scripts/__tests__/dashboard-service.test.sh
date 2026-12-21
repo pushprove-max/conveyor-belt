@@ -320,10 +320,12 @@ for pkg in wsproto h11; do
 done
 rm -f "$IH/auth/dashboard-term.json" "$IH/auth/off-target.json"
 
-# Linux systemd unit: MemoryMax=512M and CONVEYOR_TERM_* omitted when unset.
+# Bug it catches (#3927): dashboard_service.sh install() capped Linux dashboard.service at MemoryMax=512M, causing
+# conveyor.sh snapshot (~3 GB on large projects) to swap heavily; unit must set MemoryMax=8G.
+# Linux systemd unit: MemoryMax=8G and CONVEYOR_TERM_* omitted when unset.
 ih_install CONVEYOR_HOST_OS=Linux || fail "Linux install() failed with all assets and packages: $(cat "$IH/install.err")"
-grep -qxF 'MemoryMax=512M' "$IH_SVC" || fail "systemd unit did not set MemoryMax=512M: $(cat "$IH_SVC")"
-! grep -qF 'MemoryMax=256M' "$IH_SVC" || fail "systemd unit still contains MemoryMax=256M"
+grep -qxF 'MemoryMax=8G' "$IH_SVC" || fail "systemd unit did not set MemoryMax=8G: $(cat "$IH_SVC")"
+! grep -qE '^MemoryMax=(256|512)M$' "$IH_SVC" || fail "systemd unit still contains MemoryMax=256M or 512M"
 ! grep -qE '^Environment="CONVEYOR_TERM_(SOCKET_DIR|SOCKET|TMUX_BIN)=' "$IH_SVC" \
   || fail "systemd unit included unset CONVEYOR_TERM_* env var: $(cat "$IH_SVC")"
 

@@ -187,7 +187,7 @@ Environment="PATH=$(term_sd_quote "$PATH")"
 Environment="HOME=$(term_sd_quote "$HOME")"
 ${sysd}Restart=always
 RestartSec=10
-MemoryMax=512M
+MemoryMax=8G
 
 [Install]
 WantedBy=default.target
