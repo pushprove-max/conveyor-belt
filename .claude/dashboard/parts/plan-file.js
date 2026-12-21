@@ -314,11 +314,16 @@
     }
     return { summary: benefit || section || first || guards, labels };
   }
+  const mdBody = (h, body) => {
+    const box = h('div', 'plan-file-body');
+    box.append(window.PLAN_MD.el(h, body));
+    return box;
+  };
   function disclosure(h, label, body, key, tip) {
     const d = h('details', 'plan-file-md'), summary = h('summary', null, label);
     d.dataset.markdown = key;
     if (tip) summary.title = tip;
-    d.append(summary, h('pre', 'plan-file-body', body));
+    d.append(summary, mdBody(h, body));
     return d;
   }
   async function saveDraft(ctx, api, edit, box, error, close) {
@@ -579,7 +584,7 @@
     if (filing.state === 'stopped' && a && filing.repo && filing.digest) {
       const x = list[a.at - 1];
       r.append(fill(ctx, h('strong'), `Check the title and body in ${filing.repo} before you continue.`),
-        fill(ctx, h('span'), x.title), h('pre', 'plan-file-body', x.body), resolveEl(h, ctx, api, filing, x, multiDeps));
+        fill(ctx, h('span'), x.title), mdBody(h, x.body), resolveEl(h, ctx, api, filing, x, multiDeps));
     }
     filing.issues.forEach((j) => { const [at, said] = record(j, multiDeps), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
     return r;
@@ -795,7 +800,7 @@
       labels.forEach((l) => tags.append(fill(ctx, h('span', 'gh-label'), l)));
       row.append(tags);
     }
-    if (summary) row.append(fill(ctx, h('div'), summary));
+    if (summary) row.append(window.PLAN_MD.inline(h, h('div'), summary));
     return row;
   }
   function preflightBtn(h, api, ps, id, disabled) {

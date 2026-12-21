@@ -1246,7 +1246,7 @@ The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Re
 In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
-Pick an issue to read its text. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
+Pick an issue to read its formatted Markdown body in a scrollable box. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
 Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open **2. Decisions**.
 The plan brief or notes can have up to 20,000 characters including the source line.
 
@@ -1370,7 +1370,7 @@ The draft shows your attached screenshots, settled decisions and numbered tasks.
 Click any row under **Settled Decisions** to open that decision directly in **Decisions**.
 Each task shows its title, any labels from `Labels:` as pills, and a summary.
 The summary uses `Benefit:`, then the first prose line under `## Cause` or `## What to build`, then any other prose line or `Guards:`.
-In Plan Markdown, `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code renders in upright monospace.
+In Plan Markdown, headings, blockquotes, strikethrough, task-list checkboxes and scrollable tables render as formatted text. `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code and fenced blocks render in upright monospace. Task summaries format bold, italic, strikethrough and inline code too.
 The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
@@ -1388,7 +1388,7 @@ Below the document title, you can see who is reviewing the plan, check the elaps
 When the review ends, the document and the review button show how many findings are still open out of the total.
 **Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale. If the review failed or stopped, the document shows the reason.
 Click **Open review** to see the findings or try again.
-P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
+P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as formatted Markdown. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
 marks the finding **Accepted**.
@@ -1401,8 +1401,9 @@ For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
 Click **File Held Issues** for that batch.
 Point to the filing button, the revision chip or an issue badge (**Held once created**, **No visible change**, **Mockup attached**) to read what each means.
-Each issue card has one **Issue body (as filed)** disclosure.
+Each issue card has one **Issue body (as filed)** disclosure that shows formatted Markdown.
 A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
+When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
 **Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
 **Run preflight** sits beside the filing button at the top of the Plan document and stays in sync with the Issues section below.

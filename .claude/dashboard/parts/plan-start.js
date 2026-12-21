@@ -52,7 +52,7 @@
   function loadedIssueBox(h, api, selected, brief, count, fill) {
     const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
     const num = h('span', 'issue-pill', api.dr.record), title = fill(h('strong'), selected.title);
-    const body = fill(h('p'), typeof selected.body === 'string' ? selected.body : '');
+    const body = window.PLAN_MD.el(h, typeof selected.body === 'string' ? selected.body : '');
     box.id = 'gh-loaded-box';
     num.id = 'gh-sel-num';
     title.id = 'gh-sel-title';

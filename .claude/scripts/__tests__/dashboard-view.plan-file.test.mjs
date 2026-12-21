@@ -1091,3 +1091,80 @@ test('Draft Plan & Issues is disabled with a clear message when a non-draft turn
   assert.equal($(w, '.plan-confirm'), null);
   assert.deepEqual(w.planPosts, []);
 });
+
+// Bug it catches (#3909): issue disclosures and ambiguous filing receipts rendered raw <pre class="plan-file-body">,
+// .plan-file-body forced monospace pre-wrap, and taskRowEl() left inline Markdown markers literal with italic code.
+test('issue disclosures, ambiguous receipts, and task summaries render formatted Markdown and preserve open state', async () => {
+  const sha = 'a'.repeat(64);
+  const filedBody = [
+    'Benefit: Render **bold**, *italic*, `code`, and ~~old~~.',
+    '',
+    '## Cause',
+    '> Quoted note',
+    '- [x] Checked',
+    '',
+    '| Col | Val |',
+    '| --- | --- |',
+    '| A | B |',
+    '',
+    '<script>alert(1)</script>',
+  ].join('\n');
+  const draftBody = '## Draft\n**Different** source ~~text~~.';
+  const batch = [item(1, 'Markdown task', filedBody + '\n\nPlan: plan 0123456789ab', { batchMockup: null })];
+  const issues = batch.map((x) => ({ ...issue(x.at, x.title), state: 'ambiguous' }));
+  const plan = { ...PLAN, batchFresh: true, batch, filing: { state: 'stopped', reason: 'timeout', running: false, repo: 'https://github.com/o/r', digest: sha, issues } };
+  const w = v2({ query: '?tab=plan' });
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css') + '\n' + read('ct-panels.css');
+  w.document.head.append(st);
+  let batchFresh = true;
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...plan, batchFresh }] });
+  w.draftReply = () => ({ rev: plan.planRev, markdown: '# Plan', mockup: null, issues: [{ title: batch[0].title, body: draftBody }] });
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+
+  // Task summary renders inline Markdown with upright monospace inline code.
+  const taskSummary = $(w, '#task-1 > div');
+  assert.equal(taskSummary.querySelector('strong').textContent, 'bold');
+  assert.equal(taskSummary.querySelector('em').textContent, 'italic');
+  assert.equal(taskSummary.querySelector('del').textContent, 'old');
+  const taskCode = taskSummary.querySelector('code.why-code');
+  assert.equal(taskCode.textContent, 'code');
+  assert.equal(w.getComputedStyle(taskCode).fontStyle, 'normal');
+
+  // Both issue disclosures render formatted Markdown inside div.plan-file-body, not raw <pre>.
+  const disclosures = w.document.querySelectorAll('.plan-file-issue details.plan-file-md');
+  assert.equal(disclosures.length, 2);
+  assert.equal(w.document.querySelector('pre.plan-file-body'), null);
+  const filedBox = disclosures[0].querySelector('div.plan-file-body');
+  assert.ok(filedBox.querySelector('.plan-md h2.plan-md-h'));
+  assert.ok(filedBox.querySelector('.plan-md blockquote'));
+  assert.equal(filedBox.querySelector('.plan-md input.plan-md-check').checked, true);
+  assert.ok(filedBox.querySelector('.plan-md .plan-md-table-wrap table.cmp-table'));
+  assert.equal(filedBox.querySelector('script'), null);
+  assert.match(filedBox.textContent, /<script>alert\(1\)<\/script>/);
+  assert.notEqual(w.getComputedStyle(filedBox).whiteSpace, 'pre-wrap');
+
+  const sourceBox = disclosures[1].querySelector('div.plan-file-body');
+  assert.equal(sourceBox.querySelector('.plan-md strong').textContent, 'Different');
+  assert.equal(sourceBox.querySelector('.plan-md del').textContent, 'text');
+
+  // Ambiguous filing receipt renders formatted Markdown inside div.plan-file-body.
+  const receiptBox = $(w, '.plan-file-receipt div.plan-file-body');
+  assert.ok(receiptBox.querySelector('.plan-md h2.plan-md-h'));
+  assert.equal(receiptBox.querySelector('.plan-md strong').textContent, 'bold');
+
+  // Disclosure open state survives a polling redraw through hold().
+  disclosures[0].open = true;
+  disclosures[1].open = true;
+  batchFresh = false;
+  advance(w, 30000);
+  await settle(); await settle();
+  const nextDisclosures = w.document.querySelectorAll('.plan-file-issue details.plan-file-md');
+  assert.notEqual(nextDisclosures[0], disclosures[0], 'redraw replaced the disclosure DOM nodes');
+  assert.equal(nextDisclosures[0].open, true);
+  assert.equal(nextDisclosures[1].open, true);
+});
