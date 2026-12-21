@@ -30,7 +30,11 @@ All four CLIs keep tracked files in the worktree read-only on disk. Shell comman
 no-network sandbox. Only `reports/`, the lane's folder and the temp folder are writable, so sessions can write reports
 under `reports/`. Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
 `reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
-sessions use `research-file` through the filer outside the sandbox.
+sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
+read-only review outside the sandbox, sessions run
+`research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
+`conveyor.sh lane ask` with the same flags. `research-ask` checks the model and effort against the project's allowed
+lists, refuses extra flags, and runs in read-only mode.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`. If Claude Code is not installed, `create` skips without making the worktree and

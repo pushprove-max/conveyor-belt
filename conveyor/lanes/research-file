@@ -16,7 +16,9 @@
 # and nor does the lane's own filed hook, which waits for its turn too (foreman/foreman.sh, queue_again).
 # A request {tell} is a message to the project's Foreman (research-file --tell): the filer puts it in the Foreman's
 # pending wakes (foreman/tell.sh), which the sandbox cannot write either.
-# It answers with a JSON line, {ok, out}.
+# A request {ask} asks another installed CLI/model for a read-only review outside the sandbox (lanes/research-ask
+# --serve-one), without holding filing.lock; it answers with a JSON line, {ok, rc, stdout, stderr}.
+# Other requests answer with a JSON line, {ok, out}.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -24,7 +26,8 @@ serve() {
   local req
   exec 5>>"${CONVEYOR_FOREMAN_DIR:?}/filing.lock" || exit 1
   while IFS= read -r req; do
-    if jq -e 'has("tell")' <<<"$req" >/dev/null 2>&1; then tell1 "$req" 5>&-
+    if jq -e 'type == "object" and has("tell")' <<<"$req" >/dev/null 2>&1; then tell1 "$req" 5>&-
+    elif jq -e 'type == "object" and has("ask")' <<<"$req" >/dev/null 2>&1; then ask1 "$req" 5>&-
     elif flock 5; then file1 "$req" 5>&-; flock -u 5; else reply false "the filer could not wait its turn to file"; fi
   done
 }
@@ -55,6 +58,15 @@ tell1() {
   local m out
   m=$(jq -r '.tell | strings' <<<"$1" 2>/dev/null)
   if out=$(bash "$HERE/../foreman/tell.sh" research "$m" 2>&1); then reply true "$out"; else reply false "$out"; fi
+}
+ask1() {
+  local out
+  if out=$(bash "$HERE/research-ask" --serve-one <<<"$1") \
+    && jq -e 'type == "object" and has("ok") and (.rc | type == "number" and . == floor) and (.stdout | type == "string") and (.stderr | type == "string")' <<<"$out" >/dev/null 2>&1; then
+    printf '%s\n' "$out"
+  else
+    jq -cn '{ok: false, rc: 1, stdout: "", stderr: "research-ask: the ask broker gave no valid answer\n"}'
+  fi
 }
 reply() { jq -cn --argjson ok "$1" --arg o "$2" '{ok: $ok, out: $o}'; }
 

@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt>
+# Ask another installed CLI/model for a read-only review from the research lane (or via `conveyor.sh lane ask`).
+# Inside research-bash (fd 7/6 open), sends a JSON request {ask: {cli, model, effort, prompt}} to the broker outside
+# the no-network sandbox and relays stdout, stderr, and exit code. Outside research-bash, refuses when
+# CONVEYOR_RESEARCH_CLI=claude; otherwise runs the same validated read-only call directly in the current git worktree.
+# research-ask --serve-one: broker entry point invoked by research-file --serve (reads one JSON line on stdin, prints
+# one JSON line {ok, rc, stdout, stderr}).
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+U="usage: research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt>"
+MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._:/-]*$'
+
+reply() { # <ok: true|false> <rc: int> <stdout> <stderr>
+  jq -cn --argjson ok "$1" --argjson rc "$2" --arg o "$3" --arg e "$4" '{ok: $ok, rc: $rc, stdout: $o, stderr: $e}'
+}
+
+reply_files() { # <ok: true|false> <rc: int> <stdout file> <stderr file>
+  jq -cn --argjson ok "$1" --argjson rc "$2" --rawfile o "$3" --rawfile e "$4" '{ok: $ok, rc: $rc, stdout: $o, stderr: $e}'
+}
+
+resolve_main() {
+  local top common main
+  if [ -n "${CONVEYOR_MAIN:-}" ] && [ -f "$CONVEYOR_MAIN/.conveyor/project.json" ]; then
+    main=$(cd "$CONVEYOR_MAIN" && pwd -P) || return 1
+    printf '%s\n' "$main"
+    return 0
+  fi
+  top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) \
+    && common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+    && main=${common%/.git} && [ -d "$main" ] && main=$(cd "$main" && pwd -P) \
+    && [ -f "$main/.conveyor/project.json" ] \
+    || return 1
+  printf '%s\n' "$main"
+}
+
+load_engine() { # <main>
+  local rc=0
+  CONVEYOR_MAIN=$1
+  export CONVEYOR_MAIN
+  HERE=${HERE%/lanes}
+  . "$HERE/lib/portable.sh" && p_path && p_tools \
+    && . "$HERE/lib/paths.sh" \
+    && eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$HERE/lib/records.sh")" && [ -n "${PYMOD:-}" ] \
+    && . "$HERE/lib/packread.sh" && . "$HERE/lib/slots.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" \
+    && . "$HERE/lib/review.sh" && . "$HERE/lanes/research-model.sh" || rc=$?
+  HERE=$HERE/lanes
+  return "$rc"
+}
+
+validate_cli() { # <cli>
+  case $1 in
+    claude | codex | opencode | antigravity) return 0 ;;
+    *) echo "research-ask: invalid CLI '${1}'; expected claude, codex, opencode, or antigravity" >&2; return 2 ;;
+  esac
+}
+
+validate_model_shape() { # <model>
+  if [[ ! $1 =~ $MODEL_RE ]]; then
+    echo "research-ask: invalid model '${1}'" >&2
+    return 2
+  fi
+}
+
+parse_args() { # sets ASK_CLI ASK_MODEL ASK_EFFORT
+  local seen_cli='' seen_model='' seen_effort=''
+  ASK_CLI='' ASK_MODEL='' ASK_EFFORT=''
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --cli)
+        [ -z "$seen_cli" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$U" >&2; return 2; }
+        seen_cli=1; ASK_CLI=$2; shift 2 ;;
+      --model)
+        [ -z "$seen_model" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$U" >&2; return 2; }
+        seen_model=1; ASK_MODEL=$2; shift 2 ;;
+      --effort)
+        [ -z "$seen_effort" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$U" >&2; return 2; }
+        seen_effort=1; ASK_EFFORT=$2; shift 2 ;;
+      -*)
+        echo "research-ask: refused flag '$1' (only --cli, --model, and --effort are allowed)" >&2; return 2 ;;
+      *)
+        echo "research-ask: unexpected argument '$1' ($U)" >&2; return 2 ;;
+    esac
+  done
+  [ -n "$seen_cli" ] || { echo "$U" >&2; return 2; }
+  validate_cli "$ASK_CLI" || return 2
+  [ -z "$seen_model" ] || validate_model_shape "$ASK_MODEL" || return 2
+}
+
+pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets RUN_MODEL RUN_EFFORT
+  local cli=$1 want_model=$2 want_effort=$3 pack=$4 models lane lane_cli='' lane_model='' lane_effort='' host_models
+  models=''
+  modelsallowed models || { echo "research-ask: could not read the models in force" >&2; return 1; }
+  lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack" 2>/dev/null || :)
+  if [ -n "$lane" ]; then
+    lane_cli=$(jq -r '.cli // "claude" | strings' <<<"$lane" 2>/dev/null || :)
+    lane_model=$(jq -r '.model // "" | strings' <<<"$lane" 2>/dev/null || :)
+    lane_effort=$(jq -r '.effort // "" | strings' <<<"$lane" 2>/dev/null || :)
+  fi
+  if [ -n "$want_model" ]; then
+    RUN_MODEL=$want_model
+  elif [ "$lane_cli" = "$cli" ] && [ -n "$lane_model" ]; then
+    RUN_MODEL=$lane_model
+  else
+    host_models=$(research_host_models "$cli") || host_models='[]'
+    RUN_MODEL=$(jq -r --arg cli "$cli" --argjson host "$host_models" "$OKMODELS"'
+      ((okmodels("reviewer")[$cli] | arrays) + (okmodels("builder")[$cli] | arrays) + $host) | first // ""' <<<"$models") || RUN_MODEL=''
+    [ -n "$RUN_MODEL" ] || { echo "research-ask: no allowed model is configured for $cli" >&2; return 1; }
+  fi
+  if [ -n "$want_effort" ]; then
+    research_check_effort "$cli" "$want_effort" || return 2
+    RUN_EFFORT=$want_effort
+  else
+    RUN_EFFORT=''
+    if [ "$cli" != antigravity ] || ! agyeffortsuffix "$RUN_MODEL" >/dev/null; then
+      if [ "$lane_cli" = "$cli" ] && [ -n "$lane_effort" ] && research_check_effort "$cli" "$lane_effort" 2>/dev/null; then
+        RUN_EFFORT=$lane_effort
+      else
+        RUN_EFFORT=$(jq -rn --arg cli "$cli" "$EFFORTS"'
+          | (.[$cli] // []) | if index("medium") != null then "medium" else first // "" end') \
+          || { echo "research-ask: could not read default effort for $cli" >&2; return 1; }
+      fi
+    fi
+  fi
+  RUN_EFFORT=$(research_agy_effort "$cli" "$RUN_MODEL" "$want_effort" "$RUN_EFFORT") || return $?
+  research_check_model ask "$models" "$cli" "$RUN_MODEL" "$want_model" || return 1
+}
+
+run_claude() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
+  local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 args=()
+  claudedyn
+  args=(-p --model "$model" --permission-mode plan --tools Read,Grep,Glob
+    --strict-mcp-config --setting-sources "" --no-session-persistence
+    "${CLAUDE_PP[@]}" "${CLAUDE_RESTRICT[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}")
+  [ -z "$effort" ] || args+=(--effort "$effort")
+  (cd "$wt" && exec timeout --kill-after=30 "$lim" claude "${args[@]}" <"$pf" >"$outf" 2>"$errf" 8>&- 9>&-)
+}
+
+run_codex() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
+  local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 args=()
+  model=$(codexmodel "$model") || { printf '%s\n' "$model" >"$errf"; return 1; }
+  (cd "$wt" && codexargs && codexsb read-only sandbox \
+    && args=(exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c 'web_search="disabled"') \
+    && { [ -z "$effort" ] || args+=(-c "model_reasoning_effort=\"$effort\""); } \
+    && exec timeout --kill-after=30 "$lim" codex "${args[@]}" - <"$pf" >"$outf" 2>"$errf" 8>&- 9>&-)
+}
+
+run_opencode() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
+  local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 evf rc=0
+  evf=$(mktemp) || { echo "research-ask: could not create scratch file for opencode" >"$errf"; return 1; }
+  (unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION OPENCODE_CONFIG \
+    && REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" <"$pf" >"$evf" 2>"$errf" 8>&- 9>&-)
+  rc=$?
+  if [ "$rc" = 0 ]; then
+    if ! jq -Rrn "$OPENCODEANSWER" "$evf" >"$outf" 2>/dev/null; then
+      echo "research-ask: could not read opencode output" >>"$errf"
+      rc=1
+    fi
+  fi
+  rm -f "$evf"
+  return "$rc"
+}
+
+run_agy() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
+  local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 tmpd evf s rc=0
+  tmpd=$(mktemp -d) || { echo "research-ask: could not create scratch folder for antigravity" >"$errf"; return 1; }
+  evf=$tmpd/events
+  if ! ln -s "$wt" "$tmpd.rv"; then
+    rm -rf "$tmpd"
+    echo "research-ask: could not link worktree for antigravity" >"$errf"
+    return 1
+  fi
+  if ! s=$(agyready "$tmpd" readonly); then
+    rm -rf "$tmpd" "$tmpd.rv"
+    printf '%s\n' "$s" >"$errf"
+    return 1
+  fi
+  (REVIEW_TIMEOUT=$lim agyro "$tmpd" "$model" "$effort" --add-dir "$wt" <"$pf" >"$evf" 2>"$errf" 8>&- 9>&-)
+  rc=$?
+  if [ "$rc" = 0 ]; then
+    if ! jq -Rrn "$AGYANSWER" "$evf" >"$outf" 2>/dev/null; then
+      echo "research-ask: could not read antigravity output" >>"$errf"
+      rc=1
+    fi
+  else
+    s=$(jq -rRn "$NOSTARTSAID" "$evf" 2>/dev/null || :)
+    [ -z "$s" ] || printf '%s\n' "$s" >>"$errf"
+  fi
+  rm -rf "$tmpd" "$tmpd.rv"
+  return "$rc"
+}
+
+execute_ask() { # <cli> <want_model> <want_effort> <prompt file> <out file> <err file>
+  local cli=$1 want_model=$2 want_effort=$3 pf=$4 outf=$5 errf=$6 wt main pack lim before after rc=0 RUN_MODEL='' RUN_EFFORT=''
+  wt=$(git rev-parse --show-toplevel 2>/dev/null) && wt=$(cd "$wt" && pwd -P) \
+    || { echo "research-ask: must run inside a git worktree of a Conveyor project" >"$errf"; return 1; }
+  main=$(resolve_main) \
+    || { echo "research-ask: could not find .conveyor/project.json for $wt" >"$errf"; return 1; }
+  pack=$main/.conveyor/project.json
+  load_engine "$main" 2>>"$errf" || return 1
+  pick_defaults_and_validate "$cli" "$want_model" "$want_effort" "$pack" 2>>"$errf" || return $?
+  lim=$("$HERE/../lib/pack.sh" get timeouts.reviewTimeout "$pack" 2>/dev/null || :)
+  [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=900
+  before=$(git --no-optional-locks -C "$wt" status --porcelain --untracked-files=no 2>/dev/null) \
+    || { echo "research-ask: could not inspect tracked file status in $wt" >"$errf"; return 1; }
+  case $cli in
+    claude) run_claude "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
+    codex) run_codex "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
+    opencode) run_opencode "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
+    antigravity) run_agy "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
+  esac
+  after=$(git --no-optional-locks -C "$wt" status --porcelain --untracked-files=no 2>/dev/null) \
+    || { echo "research-ask: could not verify tracked file status in $wt after running $cli" >>"$errf"; return 1; }
+  if [ "$after" != "$before" ]; then
+    echo "research-ask: refused: target CLI ($cli) modified tracked files in $wt" >>"$errf"
+    return 1
+  fi
+  return "$rc"
+}
+
+serve_one() {
+  local req bad cli model effort td pf outf errf rc=0 ok=false
+  IFS= read -r req || { reply false 2 "" "research-ask: empty broker request"$'\n'; return 0; }
+  bad=$(jq -er '
+    if type != "object" then "request must be a JSON object"
+    elif (keys - ["ask"]) | length > 0 then "unexpected top-level field: " + ((keys - ["ask"]) | join(", "))
+    elif (has("ask") | not) or (.ask | type) != "object" then "request must contain an ask object"
+    elif (.ask | keys - ["cli", "model", "effort", "prompt"]) | length > 0 then "unexpected ask field: " + ((.ask | keys - ["cli", "model", "effort", "prompt"]) | join(", "))
+    elif (.ask.cli | type) != "string" then "ask.cli must be a string"
+    elif ((.ask | has("model")) and .ask.model != null and (.ask.model | type) != "string") then "ask.model must be a string"
+    elif ((.ask | has("effort")) and .ask.effort != null and (.ask.effort | type) != "string") then "ask.effort must be a string"
+    elif (.ask.prompt | type) != "string" or (.ask.prompt | test("\\S") | not) then "ask.prompt must be a non-empty string"
+    else "" end' <<<"$req" 2>/dev/null) || { reply false 2 "" "research-ask: invalid broker request JSON"$'\n'; return 0; }
+  [ -z "$bad" ] || { reply false 2 "" "research-ask: $bad"$'\n'; return 0; }
+  cli=$(jq -r '.ask.cli' <<<"$req")
+  model=$(jq -r '.ask.model // ""' <<<"$req")
+  effort=$(jq -r '.ask.effort // ""' <<<"$req")
+  bad=$(validate_cli "$cli" 2>&1) || { reply false 2 "" "$bad"$'\n'; return 0; }
+  [ -z "$model" ] || bad=$(validate_model_shape "$model" 2>&1) || { reply false 2 "" "$bad"$'\n'; return 0; }
+  td=$(mktemp -d) || { reply false 1 "" "research-ask: could not create temp folder"$'\n'; return 0; }
+  pf=$td/prompt outf=$td/out errf=$td/err
+  : >"$outf"; : >"$errf"
+  jq -j '.ask.prompt' <<<"$req" >"$pf" || { rm -rf "$td"; reply false 1 "" "research-ask: could not write prompt"$'\n'; return 0; }
+  execute_ask "$cli" "$model" "$effort" "$pf" "$outf" "$errf" || rc=$?
+  [ "$rc" != 0 ] || ok=true
+  reply_files "$ok" "$rc" "$outf" "$errf"
+  rm -rf "$td"
+}
+
+main() {
+  local ASK_CLI='' ASK_MODEL='' ASK_EFFORT='' td pf outf errf req r rc=0
+  parse_args "$@" || exit $?
+  td=$(mktemp -d) || { echo "research-ask: could not create temp folder" >&2; exit 1; }
+  pf=$td/prompt outf=$td/out errf=$td/err
+  : >"$outf"; : >"$errf"
+  cat >"$pf" || { rm -rf "$td"; echo "research-ask: could not read prompt from stdin" >&2; exit 1; }
+  if ! grep -q '[^[:space:]]' "$pf"; then
+    rm -rf "$td"
+    echo "research-ask: prompt on stdin is empty" >&2
+    exit 2
+  fi
+  if { : >&7 && : <&6; } 2>/dev/null; then
+    req=$(jq -cn --arg c "$ASK_CLI" --arg m "$ASK_MODEL" --arg e "$ASK_EFFORT" --rawfile p "$pf" \
+      '{ask: ({cli: $c, prompt: $p} + (if $m == "" then {} else {model: $m} end) + (if $e == "" then {} else {effort: $e} end))}') \
+      || { rm -rf "$td"; exit 1; }
+    printf '%s\n' "$req" >&7 || { rm -rf "$td"; echo "research-ask: could not send request to broker" >&2; exit 1; }
+    IFS= read -r r <&6 || { rm -rf "$td"; echo "research-ask: the broker gave no answer" >&2; exit 1; }
+    rm -rf "$td"
+    if jq -e 'type == "object" and (.rc | type == "number" and . == floor) and (.stdout | type == "string") and (.stderr | type == "string")' <<<"$r" >/dev/null 2>&1; then
+      jq -j '.stdout' <<<"$r"
+      jq -j '.stderr' <<<"$r" >&2
+      exit "$(jq -r '.rc' <<<"$r")"
+    fi
+    echo "research-ask: $(jq -r '.out // "the broker gave an invalid answer"' <<<"$r" 2>/dev/null)" >&2
+    exit 1
+  fi
+  if [ "${CONVEYOR_RESEARCH_CLI:-}" = claude ]; then
+    rm -rf "$td"
+    echo "research-ask: no broker here: run it in the research lane's shell" >&2
+    exit 1
+  fi
+  execute_ask "$ASK_CLI" "$ASK_MODEL" "$ASK_EFFORT" "$pf" "$outf" "$errf" || rc=$?
+  cat "$outf"
+  cat "$errf" >&2
+  rm -rf "$td"
+  exit "$rc"
+}
+
+case ${1:-}:$# in
+  --serve-one:1) serve_one ;;
+  *) main "$@" ;;
+esac
