@@ -718,7 +718,7 @@
       if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
     } else {
       readTalk(view.repo, plan);
-      body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, talk: dr.talk[plan.id]?.messages,
+      body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
         document: (draft) => {
           screen('work', plan.id, 'document');
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {

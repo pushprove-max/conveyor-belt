@@ -163,14 +163,14 @@
       const cOpt = c.querySelector('[data-opt]')?.dataset.opt, nOpt = n.querySelector('[data-opt]')?.dataset.opt;
       const cPre = c.querySelector(':scope > .opt-preview'), nPre = n.querySelector(':scope > .opt-preview');
       const cFrame = cPre?.querySelector(':scope > iframe'), nFrame = nPre?.querySelector(':scope > iframe');
-      return cOpt && cOpt === nOpt && samePreview(cFrame, nFrame) ? [c, cPre, n, nPre] : null;
+      return cOpt && cOpt === nOpt && samePreview(cFrame, nFrame) ? [c, cPre, cFrame, n, nPre, nFrame] : null;
     });
     if (!keep.some(Boolean)) return false;
     syncAttrs(cur, next);
     for (let i = 0; i < curCards.length; i++) {
       if (keep[i]) {
-        const [c, cPre, n, nPre] = keep[i];
-        syncAttrs(cPre, nPre);
+        const [c, cPre, cFrame, n, nPre, nFrame] = keep[i];
+        patchAround(cPre, cFrame, nPre, nFrame);
         patchAround(c, cPre, n, nPre);
       } else if (i < nextCards.length) curCards[i].replaceWith(nextCards[i]);
       else curCards[i].remove();

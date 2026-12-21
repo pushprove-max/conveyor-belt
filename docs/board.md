@@ -1319,6 +1319,9 @@ Click it to save each recommended option without changing decisions you already 
 Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
 In a narrow window, the cards and each card's tradeoffs form one column. A card can show a visual preview, when the option works well and what to watch for.
 The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
+Cards with a supplied visual preview show a **Full size** button in the corner of the preview.
+Click **Full size** to open the preview in a large modal without changing your pick. It stays available in read-only mode and while a run is active.
+Choose **Close**, press `Esc`, or click outside the modal to close it and return focus to that card's **Full size** button.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.

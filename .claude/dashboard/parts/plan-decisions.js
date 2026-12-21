@@ -238,29 +238,97 @@
     const mm = matchMedia ?? window.matchMedia;
     return el?.dataset?.theme || (mm?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light');
   }
-  function preview(h, { visual, visualHtml }) {
-    const box = h('span', 'opt-preview');
-    box.setAttribute('aria-hidden', 'true');
-    if (visualHtml.trim()) {
-      const frame = h('iframe');
-      frame.setAttribute('sandbox', '');
-      frame.setAttribute('inert', '');
-      const root = document.documentElement;
-      const theme = previewTheme();
-      const ink = window.getComputedStyle(root).color;
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+  function previewDoc(visualHtml, full = false) {
+    const root = document.documentElement;
+    const theme = previewTheme();
+    const ink = window.getComputedStyle(root).color;
+    const bodyCss = full
+      ? `body { padding:16px; min-height:100%; color:${ink}; font:13px system-ui,sans-serif; overflow:auto }
+body > svg { width:100%; height:auto }
+a, button, input, select, textarea { pointer-events:none }`
+      : `body { min-height:100vh; color:${ink}; font:13px system-ui,sans-serif;
+  display:flex; align-items:center; justify-content:center }
+body>* { max-width:100% }`;
+    return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
 <meta name="color-scheme" content="${theme}">
 <style>
 * { box-sizing:border-box }
 html,body { margin:0; background:transparent; color-scheme:${theme} }
-body { min-height:100vh; color:${ink}; font:13px system-ui,sans-serif;
-  display:flex; align-items:center; justify-content:center }
-body>* { max-width:100% }
+${bodyCss}
 </style>${visualHtml}`;
-      box.append(frame);
+  }
+  function watchPreview(doc, root, modal, OV) {
+    const bg = doc.getElementById('overlay-bg');
+    const onBackdrop = (event) => {
+      if (event.target === bg && OV.shows(modal)) OV.close(true);
+    };
+    bg.addEventListener('click', onBackdrop);
+    const watch = new window.MutationObserver(() => {
+      if (!root.isConnected) {
+        watch.disconnect();
+        bg.removeEventListener('click', onBackdrop);
+        if (OV.shows(modal)) OV.close(false);
+        modal.remove();
+      } else if (!modal.isConnected || modal.hidden) {
+        watch.disconnect();
+        bg.removeEventListener('click', onBackdrop);
+        modal.remove();
+      }
+    });
+    watch.observe(doc.body, { childList: true, subtree: true });
+    watch.observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+  }
+  function openPreview(h, ctx, o, api, zoomBtn) {
+    const OV = window.CT_OVERLAYS;
+    const doc = zoomBtn.ownerDocument;
+    const prev = doc.getElementById('plan-opt-preview-modal');
+    if (prev) prev.remove();
+    const modal = h('div', 'modal-card opt-preview-modal');
+    const head = h('header', 'sheet-head');
+    const heading = ctx.text.fill(h('h2'), `Option ${o.id}: ${o.name}`, '', new Set(), 'title');
+    const close = h('button', 'btn btn-quiet', 'Close');
+    const body = h('div', 'sheet-body');
+    const frame = h('iframe');
+    modal.id = 'plan-opt-preview-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    heading.id = 'plan-opt-preview-heading';
+    modal.setAttribute('aria-labelledby', heading.id);
+    close.type = 'button';
+    close.addEventListener('click', () => OV.close(true));
+    head.append(heading, close);
+    frame.setAttribute('sandbox', '');
+    frame.title = `Option ${o.id}: ${o.name} preview`;
+    frame.srcdoc = previewDoc(o.visualHtml, true);
+    body.append(frame);
+    modal.append(head, body);
+    const root = api.workspace;
+    const opener = () => root.querySelector('#' + zoomBtn.id);
+    OV.dialog(modal, 'modal', close, opener);
+    watchPreview(doc, root, modal, OV);
+  }
+  function preview(h, ctx, o, api) {
+    const box = h('span', 'opt-preview');
+    if (o.visualHtml.trim()) {
+      const frame = h('iframe');
+      frame.setAttribute('sandbox', '');
+      frame.setAttribute('inert', '');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.srcdoc = previewDoc(o.visualHtml, false);
+      const zoomBtn = h('button', 'btn btn-xs opt-zoom', 'Full size');
+      zoomBtn.type = 'button';
+      zoomBtn.id = 'plan-opt-zoom-' + o.id;
+      zoomBtn.setAttribute('aria-label', `View Option ${o.id} preview full size`);
+      zoomBtn.setAttribute('aria-haspopup', 'dialog');
+      zoomBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openPreview(h, ctx, o, api, zoomBtn);
+      });
+      box.append(frame, zoomBtn);
       return box;
     }
-    const kind = Object.hasOwn(MINI, visual) ? visual : 'grid', in1 = h('span', `mini mini-${kind}`);
+    box.setAttribute('aria-hidden', 'true');
+    const kind = Object.hasOwn(MINI, o.visual) ? o.visual : 'grid', in1 = h('span', `mini mini-${kind}`);
     box.dataset.visual = kind;
     MINI[kind].forEach(([cls, kids]) => { const x = h('span', cls); (kids || []).forEach((k) => x.append(h('span', k))); in1.append(x); });
     box.append(in1);
@@ -279,7 +347,7 @@ body>* { max-width:100% }
     if (d.recommended === o.id) badges.append(' ', h('span', 'badge-rec', 'Recommended'));
     if (on) badges.append(' ', h('span', 'badge-chosen', 'Chosen'));
     top.append(name, badges, b);
-    article.append(top, preview(h, o));
+    article.append(top, preview(h, ctx, o, api));
     if (o.summary) article.append(' ', ctx.text.fill(h('span', 'opt-what'), o.summary, '', new Set(), 'title'));
     const trade = h('div', 'tradeoffs');
     for (const [cls, label, items] of [['opt-pro', 'Works well when', o.pros], ['opt-con', 'Watch out for', o.cons]]) {
