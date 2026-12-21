@@ -823,7 +823,7 @@ reason gives the cause first, then the option. For a card that was blocked alrea
 the cause and the option, and exits with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. The build and fix sessions run in a sandbox.
-In the cards folder, a session can write only to its worktree, its briefs folder, its guard logs and its commit trailer file.
+In the cards folder, a session can write only to its worktree, its briefs folder, its screenshots folder, its screenshot run count, its guard logs and its commit trailer file.
 The session can write Git objects and update its own worktree index. The rest of the main checkout and the decision
 ledger are read-only.
 The session needs Bubblewrap (`bwrap`) on Linux or `sandbox-exec` on macOS.

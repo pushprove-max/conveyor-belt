@@ -404,3 +404,43 @@ t_shotscmdmockupwalk() {
   done
   [ "$(grep -c '\.png$' <<<"$out")" = 15 ] || fail "expected four mockup views and the page at three widths: $out"
 }
+
+# Bug it catches: inside buildersandbox(), conveyor.sh shots exited 1 because records.sh:24 called keepcards() on a
+# read-only <state>/cards-folder, and shots.sh wrote temp files and renamed onto .shots.d/shots inside the read-only
+# cards folder. With CONVEYOR_CARDS unset, <state>, cards and .shots.d read-only, and only .shots.d/shots and
+# .shots.d/count writable (matching buildersandbox()), shots must succeed, clear stale files in place, and bump count.
+t_shotscmdsandbox() {
+  command -v node >/dev/null || fail "node is needed for the browser step"
+  local d=$T/$CASE cards=$T/$CASE/cards wt=$T/$CASE/cards/c7 out rc
+  setup '[]'
+  git -C "$R" worktree add -q --detach "$wt" || fail "card worktree"
+  mkdir -p "$wt.briefs" "$wt.shots.d/shots" && : > "$wt.shots.d/shots/stale.png" && : > "$wt.shots.d/count" || fail "shots paths"
+  shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "stub browser"
+  if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
+  rm -f "$ST/cards-folder" && chmod a-w "$ST" "$cards" "$wt.shots.d" || fail "read-only mounts"
+  rc=0; out=$(cd "$wt" && env -u CONVEYOR_CARDS CONVEYOR_MAIN="$R" SHOTS_BROWSERS="$d/browsers" STUB_LOG="$d/cdp.log" bash "$SRC/conveyor.sh" shots "$d/mock.html" "$d/other.html" 2>&1) || rc=$?
+  chmod u+w "$ST" "$cards" "$wt.shots.d" || fail "restore perms"
+  [ "$rc" = 0 ] || fail "shots failed with read-only state and cards folders (exit $rc): $out"
+  [ ! -e "$ST/cards-folder" ] || fail "shots created $ST/cards-folder"
+  [ ! -e "$wt.shots.d/shots/stale.png" ] || fail "shots did not clear stale file in $wt.shots.d/shots"
+  [ -s "$wt.shots.d/shots/page-1280.png" ] && [ "$(cat "$wt.shots.d/count")" = 1 ] || fail "shots did not write page-1280.png and bump .shots.d/count: $out"
+  [ ! -e "$wt.shots" ] && [ ! -e "$wt.shots.count" ] && [ ! -e "$wt.shots.d/new" ] && [ ! -e "$wt.shots.d/profile" ] && [ ! -e "$wt.shots.d/new.late" ] && [ ! -e "$wt.shots.d/new.views" ] || fail "shots left legacy or scratch files in $cards"
+  # Verify buildersandbox() mounts .shots.d/shots and .shots.d/count writable on Linux and macOS, creates no legacy
+  # .shots/.shots.count paths, and rejects symlinks at .shots.d, .shots.d/shots or .shots.d/count.
+  FXWT=$wt fx_in 'wt=$FXWT
+    . "$HERE/lib/buildersandbox.sh"
+    cd "$wt" || exit 1
+    KEEP=(); p_darwin() { return 1; }; buildersandbox "$wt" || exit 2
+    k=$(printf "%s\n" "${KEEP[@]}")
+    grep -qxF "$wt.shots.d/shots" <<<"$k" || { echo "missing linux .shots.d/shots bind"; exit 3; }
+    grep -qxF "$wt.shots.d/count" <<<"$k" || { echo "missing linux .shots.d/count bind"; exit 4; }
+    [ ! -e "$wt.shots" ] && [ ! -e "$wt.shots.count" ] || { echo "created legacy .shots* path"; exit 5; }
+    KEEP=(); p_darwin() { return 0; }; buildersandbox "$wt" || exit 6
+    [[ " ${KEEP[*]} " == *"SHOTS=$wt.shots.d/shots"* && " ${KEEP[*]} " == *"SHOTSCOUNT=$wt.shots.d/count"* ]] || { echo "missing darwin params"; exit 7; }
+    [[ " ${KEEP[*]} " == *"(require-not (subpath (param \"SHOTS\")))"* && " ${KEEP[*]} " == *"(require-not (literal (param \"SHOTSCOUNT\")))"* ]] || { echo "missing darwin rules"; exit 8; }
+    rm -rf "$wt.shots.d" && ln -s "$T/$CASE" "$wt.shots.d" && buildersandbox "$wt" 2>"$T/$CASE/sb.err" && { echo "accepted .shots.d symlink"; exit 9; }
+    rm -f "$wt.shots.d" && mkdir -p "$wt.shots.d" && ln -s "$T/$CASE" "$wt.shots.d/shots" && buildersandbox "$wt" 2>"$T/$CASE/sb2.err" && { echo "accepted .shots.d/shots symlink"; exit 10; }
+    rm -f "$wt.shots.d/shots" && mkdir -p "$wt.shots.d/shots" && ln -s "$T/$CASE/sb.err" "$wt.shots.d/count" && buildersandbox "$wt" 2>"$T/$CASE/sb3.err" && { echo "accepted .shots.d/count symlink"; exit 11; }
+    grep -qF "cannot isolate builder writes" "$T/$CASE/sb.err" && grep -qF "cannot isolate builder writes" "$T/$CASE/sb2.err" && grep -qF "unsafe builder file" "$T/$CASE/sb3.err"'
+  [ "$RC" = 0 ] || fail "buildersandbox shot mount/symlink checks failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

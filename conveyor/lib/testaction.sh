@@ -715,7 +715,7 @@ tarun() { # <the record> <worktree> <prompt>
   : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
   tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
-    rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.opencode.json" "$wt.ochome"
+    rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.shots.d" "$wt.opencode.json" "$wt.ochome"
   fi
   if [ -n "$stopped" ]; then state=stopped
   elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"

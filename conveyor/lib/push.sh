@@ -2,6 +2,7 @@
 . "${BASH_SOURCE[0]%/*}/repeats.sh" || return 1 # repeatfile(), which block() calls
 . "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge(), agypurge() and cardacctdir(), which tidy() calls
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # dwopen(), which landone() calls (lib/claim.sh), and dwkept(), which pushone() calls
+. "${BASH_SOURCE[0]%/*}/shotfind.sh" || return 1 # shotfind(), which keepshots(), beforeshots(), mockup.sh and review.sh call
 # The main checkout's dependencies: a link for each path of the pack's linkFromMain that main has as a folder,
 # its parent folders made first when the worktree has none.
 # A link is not a folder, so an ignore rule with a trailing slash lets `git add -A` stage it: the exclude file (git
@@ -1314,8 +1315,8 @@ pushended() {
 # too where it keeps the worktree. And the reply a session gave before its mutation resume (<worktree>.mutreply, mutsession()),
 # which only a review fix round reads and removes (cardfix(), lib/card.sh): a build's or test fix's resume leaves it.
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark,
-# and the pictures of `conveyor.sh shots` with its run count, start/capture marks and the files of a run that was
-# killed (<worktree>.shots.d/: commands/shots.sh, lib/mockup.sh).
+# and the pictures of `conveyor.sh shots` with its run count and start/capture marks (<worktree>.shots.d/:
+# commands/shots.sh, lib/mockup.sh; a killed run's scratch folder is removed by shots()'s trap).
 mutclear() { tadrop "$1.mut"; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1".mut.* "$1.mutreply" "$1.shotbase" "$1.shotbase.by" "$1.shots.d"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The temporary checkouts of the Before screenshots (beforeshots()) whose capture no longer runs, at the loop's start
 # and at each look (revive(), lib/run.sh): a block killed during the capture (the service stopped) leaves one, and no
@@ -1409,8 +1410,6 @@ keepshots() { # <worktree> <kept folder> <card>
   [ "$n" -gt 0 ] && p=$(git hash-object -- "$2/$3.patch") || return 0
   jq -cn --arg p "$p" '{patch: $p, shots: [$ARGS.positional | range(0; length; 2) as $i | {file: .[$i], caption: .[$i + 1][0:200]}]}' --args "${list[@]}" > "$2/shots/shots.json"
 }
-# The images in a folder, by path, each ended by a NUL: no link, and no folder under a link, is followed.
-shotfind() { find "$1" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \) -print0 | LC_ALL=C sort -z; } # <folder>
 # The Before screenshots of a blocked card (keepshots() kept its After ones), when the pack's
 # review.screenshots is {dir, command, before: true}: block() calls it after it releases the card's lock, as the
 # command can run for a long time. The command is main's pack's (shotsetting()), never the card's. It runs with bash,

@@ -15,6 +15,7 @@
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which judgemarks() and excerpts() read a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # excerpts() and proofline(), which judgefindings() and judgemarks() read
 . "${BASH_SOURCE[0]%/*}/judgerun.sh" || return 1 # judgerun() and the judge's input and CLI it runs, which judgetry() calls
+. "${BASH_SOURCE[0]%/*}/shotfind.sh" || return 1 # shotfind(), which noshell() reads to skip empty screenshot folders
 # A review that ends with no verdict (a non-zero exit, a timeout included, or an answer without one clear verdict) is
 # most often a passing fault of the reviewer's network: the same review runs once more, after REVIEW_PAUSE, before the
 # card blocks. The failed attempt is no review line of its own (the Board counts review lines as review rounds): it is
@@ -284,7 +285,7 @@ rulesfirst() { # <worktree> <instructions> <brief>
 # Keep instructions and AGENTS.md before the paths to the staged change and other review files in <worktree>.rv.
 # AGENTS.md is opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode, read from the open file itself with `stat -` as macOS's /dev/fd/N gives another device, found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
-  local p agents='' a='' fd='' k d
+  local p agents='' a='' fd='' k d shot=''
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
   p=$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
@@ -293,8 +294,10 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
     || { echo "the approved mockup could not be written for the review"; return 1; }
   [ ! -f "$1.mockup.frames.txt" ] || { cp "$1.mockup.frames.txt" "$1.rv/mockup.frames.txt" && p+=" The mockup frames ($1.mockup.frames.txt) are at $1.rv/mockup.frames.txt: read them there."; } \
     || { echo "the mockup frames could not be written for the review"; return 1; }
-  [ ! -d "$1.shots.d/shots" ] || { cp -R "$1.shots.d/shots" "$1.rv/shots" && p+=" The screenshots in $1.shots.d/shots are in $1.rv/shots: read them there."; } \
-    || { echo "the screenshots could not be written for the review"; return 1; }
+  if [ -d "$1.shots.d/shots" ] && IFS= read -r -d '' shot < <(shotfind "$1.shots.d/shots") && [ -n "$shot" ]; then
+    cp -R "$1.shots.d/shots" "$1.rv/shots" && p+=" The screenshots in $1.shots.d/shots are in $1.rv/shots: read them there." \
+      || { echo "the screenshots could not be written for the review"; return 1; }
+  fi
   [ ! -f "$1.plan.md" ] || { cp "$1.plan.md" "$1.rv/plan.md" && p+=" The approved plan ($1.plan.md) is at $1.rv/plan.md: read it there."; } \
     || { echo "the approved plan could not be written for the review"; return 1; }
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).

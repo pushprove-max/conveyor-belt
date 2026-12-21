@@ -277,10 +277,62 @@ shotsboards() {
 
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
 shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
+shotsend() { # <pg> <w> <tmp>
+  local n
+  if [ -n "$1" ]; then
+    kill -KILL -- -"$1" 2>/dev/null
+    for ((n = 0; n < 50; n++)); do kill -0 -- -"$1" 2>/dev/null || break; sleep 0.1; done
+  fi
+  [ -z "$2" ] || kill -KILL -- -"$2" 2>/dev/null
+  [ -z "$3" ] || rm -rf "$3"
+}
+# Run the browser step inside a scratch folder that shots()'s trap removes if killed.
+shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
+  local lfd=$1 bin=$2 tmp=$3 m=$4 p=$5 data=$6 run=$7 dir=$8 out=$3/new prof=$3/profile sm='' rc f n wd names=()
+  if ! mkdir -p "$out" "$prof"; then
+    exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
+  fi
+  # A slot waited for SHOTS_WAIT seconds at most, as the lock is: a full pool never holds the lock with no end.
+  SHOTS_DUE=$((SECONDS + SHOTS_WAIT))
+  if ! { slot_pool && { [ -n "$SLOT_HOME" ] || { SLOT_STOP=shotsdue slot_take && sm=1; }; }; }; then
+    exec {lfd}>&-; echo "shots: no test slot came free in $SHOTS_WAIT s; no pictures taken" >&2; return 1
+  fi
+  # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
+  # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
+  set -m
+  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$prof" "$m" "$p" "$data" "$run" ) & pg=$!
+  ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
+    sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
+  set +m
+  wait "$pg"; rc=$?
+  # The lock goes only once nothing of the step is left: a process of its group outlives it otherwise.
+  kill -KILL -- -"$pg" 2>/dev/null; for ((n = 0; n < 50; n++)); do kill -0 -- -"$pg" 2>/dev/null || break; sleep 0.1; done
+  kill -KILL -- -"$w" 2>/dev/null; wait "$w" 2>/dev/null
+  pg='' w=''
+  rm -rf "$prof"; exec {lfd}>&-
+  [ -z "$sm" ] || slot_free
+  if [ -e "$out.late" ]; then echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
+  # The mockup's views, as the browser step named them in <out>.views: mockup first, then mockup-<n>, one a line. Any
+  # other line, or no file, is a failed step.
+  [ "$rc" != 0 ] || { mapfile -t names < "$out.views"; } 2>/dev/null || rc=1
+  [ "$rc" != 0 ] || [ "${names[0]-}" = mockup ] || rc=1
+  for f in "${names[@]}"; do [[ $f =~ ^mockup(-[0-9]{1,3})?$ ]] || rc=1; done
+  rm -f "$out.views"; names+=(page)
+  for wd in $SHOTS_WIDTHS; do for f in "${names[@]}"; do [ -s "$out/$f-$wd.png" ] || [ "$rc" != 0 ] || rc=1; done; done
+  if [ "$rc" != 0 ]; then echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
+  if ! mkdir -p "$dir/shots"; then
+    echo "shots: $dir/shots cannot be written; no pictures taken" >&2; return 1
+  fi
+  for f in "${names[@]}"; do for wd in $SHOTS_WIDTHS; do
+    mv -f "$out/$f-$wd.png" "$dir/shots/$f-$wd.png" \
+      || { find "$dir/shots" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; echo "shots: $dir/shots cannot be written; no pictures taken" >&2; return 1; }
+  done; done
+  for f in "${names[@]}"; do for wd in $SHOTS_WIDTHS; do echo "$dir/shots/$f-$wd.png"; done; done
+}
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
 # order, then the page's), else 1 to 6, each with a line that says no pictures were taken.
 shots() { # <mockup> <page[?address]> [--data <snapshot>]
-  local m p data wt dir bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run='' names=()
+  local m p data wt dir bin n f lk lfd='' cfd='' rc pg='' w='' tmp='' nb why run=''
   [[ $# == 2 || ( $# == 4 && $3 == --data ) ]] || { shotsusage; return 2; }
   m=$1 p=$2 data=${4-}
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
@@ -323,38 +375,17 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
     exec {lfd}>&-; echo "shots: another card holds the browser; no pictures taken" >&2; return 3
   fi
   # The last run's pictures go once the lock is held, so a run that waits changes nothing of a run that holds it.
-  out=$dir/new; rm -rf "$dir/shots" "$out" "$out.late" "$out.views" "$dir/profile"
-  if ! mkdir -p "$out" "$dir/profile"; then
-    exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
+  # Clear contents in place rather than removing $dir/shots itself, which may be a bind mount inside buildersandbox().
+  if [ -d "$dir/shots" ]; then
+    find "$dir/shots" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null \
+      || { exec {lfd}>&-; echo "shots: $dir/shots cannot be cleared; no pictures taken" >&2; return 1; }
   fi
-  # A slot waited for SHOTS_WAIT seconds at most, as the lock is: a full pool never holds the lock with no end.
-  SHOTS_DUE=$((SECONDS + SHOTS_WAIT))
-  if ! { slot_pool && { [ -n "$SLOT_HOME" ] || { SLOT_STOP=shotsdue slot_take && sm=1; }; }; }; then
-    exec {lfd}>&-; rm -rf "$out" "$dir/profile"; echo "shots: no test slot came free in $SHOTS_WAIT s; no pictures taken" >&2; return 1
-  fi
-  # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
-  # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
-  set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$dir/profile" "$m" "$p" "$data" "$run" ) & pg=$!
-  ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
-    sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
-  set +m
-  wait "$pg"; rc=$?
-  # The lock goes only once nothing of the step is left: a process of its group outlives it otherwise.
-  kill -KILL -- -"$pg" 2>/dev/null; for ((n = 0; n < 50; n++)); do kill -0 -- -"$pg" 2>/dev/null || break; sleep 0.1; done
-  kill -KILL -- -"$w" 2>/dev/null; wait "$w" 2>/dev/null
-  rm -rf "$dir/profile"; exec {lfd}>&-
-  [ -z "$sm" ] || slot_free
-  if [ -e "$out.late" ]; then rm -rf "$out" "$out.late" "$out.views"; echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
-  # The mockup's views, as the browser step named them in <out>.views: mockup first, then mockup-<n>, one a line. Any
-  # other line, or no file, is a failed step.
-  [ "$rc" != 0 ] || { mapfile -t names < "$out.views"; } 2>/dev/null || rc=1
-  [ "$rc" != 0 ] || [ "${names[0]-}" = mockup ] || rc=1
-  for f in "${names[@]}"; do [[ $f =~ ^mockup(-[0-9]{1,3})?$ ]] || rc=1; done
-  rm -f "$out.views"; names+=(page)
-  for w in $SHOTS_WIDTHS; do for f in "${names[@]}"; do [ -s "$out/$f-$w.png" ] || [ "$rc" != 0 ] || rc=1; done; done
-  if [ "$rc" != 0 ]; then rm -rf "$out"; echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
-  mv "$out" "$dir/shots" || { rm -rf "$out"; echo "shots: $dir/shots cannot be written; no pictures taken" >&2; return 1; }
-  for f in "${names[@]}"; do for w in $SHOTS_WIDTHS; do echo "$dir/shots/$f-$w.png"; done; done
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-shots.XXXXXX") \
+    || { exec {lfd}>&-; echo "shots: a temporary folder cannot be made; no pictures taken" >&2; return 1; }
+  # Remove the scratch folder and stop the browser group if killed (e.g. a card command timeout).
+  trap 'shotsend "$pg" "$w" "$tmp"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+  rc=0; shotsrun "$lfd" "$bin" "$tmp" "$m" "$p" "$data" "$run" "$dir" || rc=$?
+  shotsend "$pg" "$w" "$tmp"; trap - EXIT TERM INT HUP
+  return "$rc"
 }
 [ "${1-}" != shots ] || { . "$HERE/lib/slots.sh" || exit 1; shots "${@:2}"; exit; }

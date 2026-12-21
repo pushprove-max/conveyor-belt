@@ -218,6 +218,8 @@ t_tadebugwritable() {
     [ "$(cat "$STUB/td-limit.$id")" = 2700 ] && [ "$(tarec "$id" .limit)" = 2700 ] || fail "wrong limit for $args"
     [ "$(cat "$STUB/td-where.$id")" = "$wt"$'\n'"$(git -C "$R" rev-parse HEAD)"$'\ndetached\nwrite 0' ] &&
       [ "$(cat "$STUB/td-ran.$id")" = one ] && grep -qxF '+fixed' "$ST/testactions/$id.diff" || fail "no detached case run and fix for $args"
+    # E2: Antigravity and OpenCode debuggers use buildersandbox(), which creates .shots.d.
+    [ ! -e "$wt.shots.d" ] && [ ! -e "$wt.shots" ] && [ ! -e "$wt.shots.count" ] || fail "debugger $id left .shots.d, .shots or .shots.count behind"
   done
 }
 

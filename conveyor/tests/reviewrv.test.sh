@@ -15,6 +15,15 @@ t_reviewrv() {
   p=${p//"$w"/}
   [[ $p != *mockup* && $p != *shots* && $p != *plan.md* ]] || fail "review named absent files: $p"
 
+  # An empty .shots.d/shots folder (made by buildersandbox() on Linux) or one with no image must not be copied or named.
+  mkdir -p "$w.shots.d/shots" || fail "cannot make the empty screenshot folder"
+  p=$(noshell "$w" brief instructions) || fail "review with empty screenshot folder failed: $p"
+  [[ $p != *shots* && ! -e $w.rv/shots ]] || fail "review named or copied an empty screenshot folder: $p"
+  echo note > "$w.shots.d/shots/note.txt" || fail "cannot write non-image file"
+  p=$(noshell "$w" brief instructions) || fail "review with non-image screenshot folder failed: $p"
+  [[ $p != *shots* && ! -e $w.rv/shots ]] || fail "review named or copied a screenshot folder with no image: $p"
+  rm -f "$w.shots.d/shots/note.txt"
+
   mkdir -p "$w.shots.d/shots/page" || fail "cannot make the screenshot folder"
   for file in mockup.html mockup.frames.txt shots.d/shots/page/view.png plan.md; do
     echo "$file" > "$w.$file"
