@@ -430,7 +430,7 @@ turnended() {
     [ "$(stdb ask ended "$c" 2>/dev/null)" = true ] && { rm -f "$CARDS/$c.exit"; continue; }
     gs=$(cardstep "$c"); gone=$(cardgone "$c" "$gs"); rm -f "$CARDS/$c.exit"
     # No line left: `retry` ended it (unstick()) and moved its lines out; a blocked line now would stand alone.
-    [ -n "$gs" ] || { stdb ask card "$c" 2>/dev/null | grep -q . || continue; }
+    [ -n "$gs" ] || [ -n "$(stdb ask card "$c" 2>/dev/null)" ] || continue
     # With them, what the card started since that list that still works in its folders with its mark (leftin()), as
     # endcard() ends them: bug, a session it started after the last turn ran on beside the card's next one.
     k=$( { while read -r p t; do [ -n "$p" ] && p_alive "$p" "$t" && echo "$p $t"; done <<<"$k"

@@ -530,8 +530,9 @@ healssweepopen() { # <area> [<list> [self]]
     if [[ $b =~ ^[0-9]+$ ]]; then
       # An issue whose every card has ended (HEALSENDEDJQ: landed, closed or completed whole-feature review) in the card records or the ended list (endedrecs()) has ended,
       # though GitHub has it open: with Push on landing off until a push, or reopened after the archive run moved it.
-      if ! { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" "$HEALSENDEDJQ"'map(objects | select(.issue == $n))
-        | healscardsended' >/dev/null 2>&1; then
+      # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+      if ! ( { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" "$HEALSENDEDJQ"'map(objects | select(.issue == $n))
+        | healscardsended' ) >/dev/null 2>&1; then
         st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
         [ "$st" = true ] || return 0
         continue # closed on GitHub alone: not kept in HEALSENDED, as a person can reopen it, so the next check asks again
@@ -539,7 +540,7 @@ healssweepopen() { # <area> [<list> [self]]
     elif [ -e "$TACARDS" ]; then
       c=$(jq -r --arg b "$b" 'first(.cards[]? | select(.id == $b)) | .card // "queued"' "$TACARDS" 2>/dev/null) || return 0
       [ "$c" != queued ] || return 0
-      [ -z "$c" ] || { cardall "$c" | jq -e "$HEALSENDSTEPJQ"'select(healsendstep)' >/dev/null 2>&1; } || return 0
+      [ -z "$c" ] || ( cardall "$c" | jq -e "$HEALSENDSTEPJQ"'select(healsendstep)' >/dev/null 2>&1 ) || return 0
     fi
     # An issue is read again each time: it can get a new card after all its cards ended (reopened, or a `land-branch`
     # card named for it). Bug: kept as ended, that open card did not hold the area, and a second card was filed.

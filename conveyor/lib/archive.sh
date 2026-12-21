@@ -73,7 +73,8 @@ ARCHTAG='. as $l | ((fromjson? | objects | .card | strings) as $c | $m[0][$c]) /
 # The tagged lines of <file> into <folder>/<tag>: one file a month moved, and `-` for those kept. <tag filter>: the
 # jq filter that tags a line, $m its map (ARCHTAG when not given).
 archsplit() { # <file> <map> <folder> [<tag filter>]
-  mkdir -p "$3" && : > "$3/-" && jq -rR --slurpfile m "$2" "${4:-$ARCHTAG}" "$1" | LC_ALL=C awk -F'\t' -v d="$3" '{ t = $1; sub(/^[^\t]*\t/, ""); print > (d "/" t) }'
+  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+  ( mkdir -p "$3" && : > "$3/-" && jq -rR --slurpfile m "$2" "${4:-$ARCHTAG}" "$1" | LC_ALL=C awk -F'\t' -v d="$3" '{ t = $1; sub(/^[^\t]*\t/, ""); print > (d "/" t) }' )
 }
 # Appends the output of <command> to <file>. When it fails (a full disk), <file> is cut back to its size before (dd
 # with no input cuts it at its seek, and needs no free space), or removed when it was new, so no part of a gzip member
@@ -136,13 +137,13 @@ archiverun() {
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
   # The records' whole lines as they are now, read outside the lock: what the run moves is chosen from them. The landed
   # commits origin's default branch does not hold, as the last fetch of it (prfetch(), lib/push.sh) has it; every
-  # landed commit when no fetch is kept.
+  # landed commit when no fetch is kept. Subshells reset the loop's caught URG trap before these pipelines run (see checkheld(), lib/push.sh).
   k=$(p_filekey "$STATE") && read -r size _ _ ino _ <<<"$k" && head -c "$size" "$STATE" > "$d/part" \
     && head -n "$(wc -l < "$d/part")" "$d/part" > "$d/read" && off=$(($(wc -c < "$d/read"))) \
     && sum=$(tail -c 4096 "$d/read" | cksum) \
     && { b=$(git rev-parse -q --verify "refs/remotes/${REMOTE-}/${BRANCH-}^{commit}") || b=''; } \
-    && jq -rR 'fromjson? | objects | select(.step == "landed") | .sha | strings' "$d/read" | if [ -n "$b" ]; then offmain "$b"; else cat; fi > "$d/off" \
-    && { landedall | cut -f2 && endedrecs | jq -r 'select(.step | IN("landed", "pushed")) | .issue | numbers'; } > "$d/gone" \
+    && ( jq -rR 'fromjson? | objects | select(.step == "landed") | .sha | strings' "$d/read" | if [ -n "$b" ]; then offmain "$b"; else cat; fi ) > "$d/off" \
+    && ( landedall | cut -f2 && endedrecs | jq -r 'select(.step | IN("landed", "pushed")) | .issue | numbers' ) > "$d/gone" \
     && archpick "$d" \
     && { # The follow-ups the pick waits on that GitHub says are closed have ended: the pick runs again with them in gone.
       # A question that fails gives none, so they still hold (closedissues(), lib/partwait.sh).

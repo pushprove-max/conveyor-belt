@@ -12,6 +12,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh"
 
 # A failed history read used to leave pushlast without a reason for holding the push.
 t_pushreadreason() {
@@ -121,4 +122,31 @@ t_pushtestsexcerpt() {
   [ "$(jq -r 'select(.step == "push" and .result == "fail" and .kind == "check") | .excerpt' "$ST/cards.jsonl" 2>/dev/null)" \
     = "$(printf '%s\n' '== lib/cart.test.js' 'cart.js does not hold good')" ] \
     || fail "the push record of the failed run before the push has no excerpt of lib/cart.test.js's output: $(grep '"step":"push"' "$ST/cards.jsonl") $(cat "$T/$CASE/push.out")"
+}
+
+# Bug it catches (#3912): in bash 5.3, a caught signal (the loop's URG trap) arriving during setup of a bare pipeline
+# leaves the loop waiting on cmd1 (turncards 2>/dev/null in checkheld()) with the read end still open, so cmd1 blocks
+# on a full 64 KiB pipe and cmd2 never starts. Wrapping the pipeline in a subshell resets caught traps before bash sets
+# up the pipe, so pushturn() finishes with > 64 KiB of card records and still counts wakes.
+t_pushcheckheldsigurg() {
+  local pad i rc n
+  pushfix false
+  printf -v pad '%0300d' 0
+  # Add valid picked lines so turncards exceeds the 64 KiB Linux pipe buffer.
+  for i in $(seq 1 650); do
+    printf '{"card":"pad-%d","issue":%d,"step":"picked","time":"2026-11-18T09:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","repo":"r","title":"%s"}\n' "$i" "$((1000 + i))" "$pad"
+  done >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded inside pushnow's loop shell
+  pushnow "$STUBPUSH$(sigurg_wrap 'nopack=""; new=""; pusher=""; tried=""; triedat=0; PUSH_RETRY=600
+stdbkeeps
+for _ in $(seq 1 40); do
+  pusher=""; tried=""; triedat=0
+  pushturn
+  while [ -n "$pusher" ] && kill -0 "$pusher" 2>/dev/null; do wait "$pusher" 2>/dev/null || :; done
+done')"
+  rc=$?
+  [ "$rc" = 0 ] || fail "pushturn deadlocked or failed under SIGURG with > 64 KiB cards (exit $rc): $(tail -n 20 "$T/$CASE/push.out")"
+  n=$(sed -n 's/^nudged=//p' "$T/$CASE/push.out")
+  [[ $n =~ ^[1-9][0-9]*$ ]] || fail "the loop's URG trap did not record any wakes during pushturn: $(cat "$T/$CASE/push.out")"
+  [ -s "$STUB/pushcalls" ] || fail "pushturn did not start the owed push: $(cat "$T/$CASE/push.out")"
 }

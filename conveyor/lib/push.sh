@@ -986,9 +986,12 @@ checkheld() {
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
-  turncards 2>/dev/null | jq -Rne --arg s "$tip" --arg ran "$PUSHRAN " --arg pa "$PUSHALL: " --argjson on "$on" --argjson all "$all" '
+  # Run the pipeline in a subshell so caught traps (the loop's URG trap) reset before bash 5.3 sets up its pipes: a
+  # signal arriving during pipeline setup leaves the parent waiting on cmd1 while holding the read end, so cmd1 blocks
+  # on a full pipe (64 KiB on Linux) and cmd2 never starts.
+  ( turncards 2>/dev/null | jq -Rne --arg s "$tip" --arg ran "$PUSHRAN " --arg pa "$PUSHALL: " --argjson on "$on" --argjson all "$all" '
     last(inputs | fromjson? | objects | select(.step == "push")) | (.reason | tostring) as $r
-    | .result == "fail" and .kind == "check" and .sha == $s and (($r | startswith($ran) | not) or ($on and ($all or ($r | contains($pa) | not))))' >/dev/null 2>&1
+    | .result == "fail" and .kind == "check" and .sha == $s and (($r | startswith($ran) | not) or ($on and ($all or ($r | contains($pa) | not))))' ) >/dev/null 2>&1
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -1153,13 +1156,14 @@ batchdue() {
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
     [ -z "$a" ] || ! a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) || at+=("$a")
   done
-  stdb ask lines cards 2>/dev/null | jq -se --rawfile in <(git rev-list "refs/heads/$BRANCH" --not "${at[@]}" 2>/dev/null) \
+  # Subshell resets the loop's caught URG trap before the pipeline runs (see checkheld()).
+  ( stdb ask lines cards 2>/dev/null | jq -se --rawfile in <(git rev-list "refs/heads/$BRANCH" --not "${at[@]}" 2>/dev/null) \
     --arg w "$w" --arg now "$t" '
     ($in | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $c
     | [.[] | select(.step == "landed" and (.sha | type) == "string" and $c[.sha])] as $l
     | if $w | test("^[0-9]+$") then ($l | length) >= ($w | tonumber)
       else ($now[0:11] + $w + ":00Z") as $t | (if $t <= $now then $t else $t | fromdate - 86400 | todate end) as $last
-        | any($l[]; .time < $last) end' > /dev/null 2>&1
+        | any($l[]; .time < $last) end' ) > /dev/null 2>&1
 }
 # The push a turn of the loop starts (run(), lib/run.sh), in run()'s own variables: with the pack read (nopack), no
 # push running (pusher) and no restart due (new), the owed push (owed) is started beside the cards as a job, its pid
@@ -1179,8 +1183,9 @@ batchdue() {
 # Whether any landed card with a commit in the live card records lacks a pushed line (fast local check so pushturn()
 # never fetches origin when every landed card already has its pushed line).
 pushunpushed() {
-  stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step == "pushed") | .card) as $have
-    | any(.[]; .step == "landed" and (.sha | type) == "string" and .sha != "" and (.card | IN($have[]) | not))' > /dev/null 2>&1
+  # Subshell resets the loop's caught URG trap before the pipeline runs (see checkheld()).
+  ( stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step == "pushed") | .card) as $have
+    | any(.[]; .step == "landed" and (.sha | type) == "string" and .sha != "" and (.card | IN($have[]) | not))' ) > /dev/null 2>&1
 }
 # Fetches origin's default branch and fills missing pushed lines (pushfillnow()) when a landed card has none, at most
 # once per IDLE seconds (fillat, cleared whenever a push starts so the turn right after a failed push always checks).

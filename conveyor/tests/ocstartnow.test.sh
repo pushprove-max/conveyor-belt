@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh" # sigurg_wrap()
 
 # An OpenCode review stopped on a login error even with a reviewer fallback. The retry must record its route.
 t_ocreviewfallback() {
@@ -218,4 +219,33 @@ t_agyroutes() {
     && grep -qF 'could not read antigravityProxy in ' "$d/badobj.out" \
     && grep -qF 'could not read antigravityProxy in ' "$d/badjson.out" \
     || fail "unexpected antigravity route output: $(head -n 20 "$d"/*.out)"
+}
+
+# Bug it catches (#3912): in bash 5.3, a caught signal (the loop's URG trap) arriving during setup of the bare pipeline
+# in startonce() (lib/session.sh) leaves the loop waiting on stdb ask issue retried 0 while holding the read end, so
+# stdb blocks on a full 64 KiB pipe and jq never starts. Wrapping the pipeline in a subshell resets caught traps
+# before bash sets up the pipe, so startagain() finishes with > 64 KiB of issue-0 retried records and still counts wakes.
+t_startoncesigurg() {
+  local pad i n
+  setup '[]'
+  printf -v pad '%0300d' 0
+  # Add valid issue-0 picked lines so stdb ask issue retried 0 exceeds the 64 KiB Linux pipe buffer.
+  for i in $(seq 1 300); do
+    printf '{"card":"pad-%d","issue":0,"step":"picked","time":"2026-11-18T09:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","repo":"r","title":"%s"}\n' "$i" "$pad"
+  done >> "$ST/retried.jsonl"
+  jq -cn '{start: {seat: "fix", cli: "claude", model: "m"}} as $s | (now - 3600 | todate) as $t
+    | {card: "c20261209T010321-p-0", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "x"},
+      {card: "c20261209T010321-p-0", issue: 0, step: "blocked", time: $t, tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "api", spent: $s}' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded inside fx_in's shell
+  fx_in "$(sigurg_wrap 'startcheck() { :; }
+retry() { echo "retried $1"; }
+for _ in $(seq 1 40); do
+  rm -f "$ST/startcheck"
+  startagain "[{\"number\": 7}]"
+done')"
+  [ "$RC" = 0 ] || fail "startagain deadlocked or failed under SIGURG with > 64 KiB issue-0 retried records (exit $RC): $(tail -n 20 "$T/$CASE/run.out")"
+  n=$(sed -n 's/^nudged=//p' "$T/$CASE/run.out")
+  [[ $n =~ ^[1-9][0-9]*$ ]] || fail "the loop's URG trap did not record any wakes during startagain: $(cat "$T/$CASE/run.out")"
+  [ "$(grep -c '^retried c20261209T010321-p-0$' "$T/$CASE/run.out")" = 40 ] \
+    || fail "startagain did not put back main-red fix card c20261209T010321-p-0 on every iteration: $(tail -n 20 "$T/$CASE/run.out")"
 }

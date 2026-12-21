@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh" # sigurg_wrap()
 
 swdocs() { jq -rc "$1" "$ST/docsdrift.jsonl" 2>/dev/null; } # <jq filter>: of each line of the docs list
 swcards() { jq -c '[.cards[]? | .title]' "$ST/testactions/cards.json" 2>/dev/null || echo '[]'; } # the titles of the cards with no GitHub issue
@@ -270,4 +271,35 @@ t_sweeprunupkeep() {
     run 1' > "$STUB/run.out" 2>&1
   [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] \
     || fail "foreground run whose upkeep judge ended during the last turn's issue read exited without filing the ready docs sweep: $(swcards) $(cat "$STUB/run.out")"
+}
+
+# Bug it catches (#3912): in bash 5.3, a caught signal (the loop's URG trap) arriving during setup of the bare pipeline
+# in healssweepopen() (lib/heals.sh) leaves the loop waiting on endedrecs while holding the read end, so endedrecs
+# blocks on a full 64 KiB pipe and jq never starts. Wrapping the pipeline in a subshell resets caught traps before bash
+# sets up the pipe, so healssweep() finishes with > 64 KiB of ended records, still holds the area open, and still
+# counts wakes.
+t_sweepsigurg() {
+  local pad i n
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  { swentry d00000000000c area:board '{batched: 41}'; swentry d00000000000d area:board; } > "$ST/docsdrift.jsonl"
+  landed 41 | jq -c '.card = "c41-2" | .step = "picked"' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/archive"
+  printf -v pad '%0300d' 0
+  # Add valid ended lines so endedrecs exceeds the 64 KiB Linux pipe buffer, plus #41's landed line.
+  {
+    for i in $(seq 1 300); do
+      printf '{"card":"pad-%d","issue":%d,"step":"picked","time":"2026-11-18T09:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","repo":"r","title":"%s"}\n' "$i" "$((1000 + i))" "$pad"
+    done
+    landed 41
+  } > "$ST/archive/ended.jsonl"
+  # shellcheck disable=SC2016 # expanded inside fx_in's shell
+  fx_in "$(sigurg_wrap 'for _ in $(seq 1 40); do
+  HEALSSWEPT=-1000000
+  healssweep
+done')"
+  [ "$RC" = 0 ] || fail "healssweep deadlocked or failed under SIGURG with > 64 KiB ended records (exit $RC): $(tail -n 20 "$T/$CASE/run.out")"
+  n=$(sed -n 's/^nudged=//p' "$T/$CASE/run.out")
+  [[ $n =~ ^[1-9][0-9]*$ ]] || fail "the loop's URG trap did not record any wakes during healssweep: $(cat "$T/$CASE/run.out")"
+  [ "$(swcards)" = '[]' ] || fail "healssweep filed a second docs sweep while #41 still had open card c41-2: $(swcards)"
 }

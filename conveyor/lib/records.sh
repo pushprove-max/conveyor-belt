@@ -165,13 +165,14 @@ stdbkeeps() {
 # loop keeps them again after each line it writes in the turn, so those readers see the loop's own lines. Asked anew
 # when none are kept. A reader that stops early gets no "Broken pipe" line in the log (stdb, above). The lines the last
 # check refused only for a name it does not know are left out, as recs() leaves them out.
-turncards() { { if [ -n "${ASKED_K[lines cards ]:-}" ]; then printf '%s' "${ASKED_V[lines cards ]}" 2>/dev/null; else stdb ask lines cards; fi; } | skipunknown; }
+# Subshell resets the loop's caught URG trap before the pipeline runs (see checkheld(), lib/push.sh).
+turncards() { ( { if [ -n "${ASKED_K[lines cards ]:-}" ]; then printf '%s' "${ASKED_V[lines cards ]}" 2>/dev/null; else stdb ask lines cards; fi; } | skipunknown ); }
 # What the readers read (READ, READ_OLD): the state database's whole lines of the card records and of the retried
 # lines, or the copy a snapshot or another folder gave in their place. A dry pick (DRYPICK, drypick()) reads the
 # files themselves even when its folder is the state folder: the helper would write the database there.
 # Read from the records themselves, the lines the last check refused only for a name it does not know are left out
 # (skipunknown(), lib/views.sh), as a copy drops them.
-recs() { if [ "$READ" = "$STATE" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines cards | skipunknown; else cat -- "$READ"; fi; }
+recs() { if [ "$READ" = "$STATE" ] && [ -z "${DRYPICK:-}" ]; then ( stdb ask lines cards | skipunknown ); else cat -- "$READ"; fi; }
 # The record check (check(), lib/views.sh): each card line on stdin that schema.check() (pylib/schema.py, run as
 # `pylib.state <folder> check -`) refuses, as `<line number> TAB <field> TAB <kind>`, kind unknown or bad. Fails only
 # when the check could not run.
@@ -264,7 +265,8 @@ endedrecs() { local f=${READ_ENDED:-$ENDED}; [ ! -e "$f" ] || cat -- "$f"; }
 # (a line the archive run read after it chose the card stays live). A line of the list begins with its card, as jq -c
 # writes it.
 cardall() { # <card>
-  { endedrecs | grep -F "{\"card\":\"$1\"," || [ $? = 1 ]; } && stdb ask card "$1"
+  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+  ( endedrecs | grep -F "{\"card\":\"$1\"," || [ $? = 1 ] ) && stdb ask card "$1"
 }
 # Of the cards on the input (one a line), those with a line in the ended list or the card records (as cardall()), as a
 # JSON array: one read of each for all of them, not one cardall() each (95 cards took 5 s of each main-red pick, #2562).
@@ -274,7 +276,8 @@ cardsseen() {
   for c in "${ids[@]}"; do [ -z "$c" ] || o+=(card "$c" --); done
   [ ${#o[@]} != 0 ] || { echo '[]'; return 0; }
   unset 'o[-1]'
-  { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${ids[@]}"
+  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+  ( { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${ids[@]}" )
 }
 # The archive run, which moves finished cards' lines there (archiverun(), at the start of a loop turn).
 . "$HERE/lib/archive.sh" || exit 1
