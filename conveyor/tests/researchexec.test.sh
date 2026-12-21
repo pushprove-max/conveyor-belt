@@ -92,6 +92,40 @@ researchexec_check_yolo() {
   researchexec_yolo antigravity '.args == ["--model", "gem-1", "--effort", "high", "--dangerously-skip-permissions"]'
 }
 
+# Verify Antigravity suffixed slugs, folded base names, and pack effort handling in research lane exec.
+researchexec_check_agy_effort() {
+  local out
+  # Bug caught (#3861): suffixed Antigravity slug from clis.json passes no conflicting --effort, folded base name
+  # with no --effort is accepted when its effort slugs are listed (unlisted suffix is still refused), and --effort
+  # overrides lanes.research.effort for unsuffixed models.
+  jq -n '{clis:{antigravity:["gemini-4-neon-low", "gemini-4-neon-high"]}}' > "$ST/clis.json"
+  loop lane research exec --cli antigravity --model gemini-4-neon-high --mode auto > "$STUB/exec-agy-slug.out" 2>&1 \
+    || fail "antigravity slug exec failed: $(cat "$STUB/exec-agy-slug.out")"
+  jq -e '.args == ["--model", "gemini-4-neon-high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity slug exec wrong argv: $(cat "$STUB/exec-agy.json")"
+  loop lane research exec --cli antigravity --model gemini-4-neon --mode auto > "$STUB/exec-agy-folded.out" 2>&1 \
+    || fail "antigravity folded model exec failed: $(cat "$STUB/exec-agy-folded.out")"
+  jq -e '.args == ["--model", "gemini-4-neon", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity folded model exec wrong argv: $(cat "$STUB/exec-agy.json")"
+  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-max --mode auto 2>&1) \
+    && fail "antigravity accepted unlisted suffix gemini-4-neon-max: $out"
+  [[ $out == *"not one of the models in force"* ]] || fail "unexpected refusal for unlisted suffix: $out"
+  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-high --effort low --mode auto 2>&1) \
+    && fail "antigravity accepted conflicting --effort with suffixed slug: $out"
+
+  # Bug caught (#3864): with a pack effort (medium) that conflicts with the model's suffix (-high), passing
+  # --effort medium caused agy to switch models; suffixed slugs omit --effort, while unsuffixed models keep it.
+  tune '.lanes.research.effort = "medium"'
+  loop lane research exec --cli antigravity --model gemini-4-neon-high > "$STUB/exec-agy-med-slug.out" 2>&1 \
+    || fail "antigravity suffixed slug with pack effort medium failed: $(cat "$STUB/exec-agy-med-slug.out")"
+  jq -e '.args == ["--model", "gemini-4-neon-high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity suffixed slug passed --effort with pack effort medium: $(cat "$STUB/exec-agy.json")"
+  loop lane research exec --cli antigravity --model gemini-4-neon > "$STUB/exec-agy-med-base.out" 2>&1 \
+    || fail "antigravity unsuffixed model with pack effort medium failed: $(cat "$STUB/exec-agy-med-base.out")"
+  jq -e '.args == ["--model", "gemini-4-neon", "--effort", "medium", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
+    || fail "antigravity unsuffixed model dropped --effort medium: $(cat "$STUB/exec-agy.json")"
+}
+
 # Bug caught (#3712): `conveyor/lanes/research.sh` only printed a launch command after cliwire(), so there was no
 # exec subcommand that prepares per-CLI settings/hooks/env and execs Claude, Codex, OpenCode, or Antigravity directly
 # without parsing printed shell strings.
@@ -315,23 +349,8 @@ t_researchexecoverride() {
   jq -e '.args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
     || fail "antigravity override wrong argv: $(cat "$STUB/exec-agy.json")"
 
-  # 5. Bug caught (#3861): suffixed Antigravity slug from clis.json passes no conflicting --effort, folded base name
-  # with no --effort is accepted when its effort slugs are listed (unlisted suffix is still refused), and --effort
-  # overrides lanes.research.effort for unsuffixed models.
-  jq -n '{clis:{antigravity:["gemini-4-neon-low", "gemini-4-neon-high"]}}' > "$ST/clis.json"
-  loop lane research exec --cli antigravity --model gemini-4-neon-high --mode auto > "$STUB/exec-agy-slug.out" 2>&1 \
-    || fail "antigravity slug exec failed: $(cat "$STUB/exec-agy-slug.out")"
-  jq -e '.args == ["--model", "gemini-4-neon-high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
-    || fail "antigravity slug exec wrong argv: $(cat "$STUB/exec-agy.json")"
-  loop lane research exec --cli antigravity --model gemini-4-neon --mode auto > "$STUB/exec-agy-folded.out" 2>&1 \
-    || fail "antigravity folded model exec failed: $(cat "$STUB/exec-agy-folded.out")"
-  jq -e '.args == ["--model", "gemini-4-neon", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
-    || fail "antigravity folded model exec wrong argv: $(cat "$STUB/exec-agy.json")"
-  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-max --mode auto 2>&1) \
-    && fail "antigravity accepted unlisted suffix gemini-4-neon-max: $out"
-  [[ $out == *"not one of the models in force"* ]] || fail "unexpected refusal for unlisted suffix: $out"
-  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-high --effort low --mode auto 2>&1) \
-    && fail "antigravity accepted conflicting --effort with suffixed slug: $out"
+  # 5. Antigravity effort/slug checks (#3861, #3864) and Codex --effort override.
+  researchexec_check_agy_effort
   loop lane research exec --cli codex --model x --effort low --mode auto > "$STUB/exec-cx-eff.out" 2>&1 \
     || fail "codex effort override failed: $(cat "$STUB/exec-cx-eff.out")"
   jq -e '.args | any(. == "model_reasoning_effort=low")' "$STUB/exec-codex.json" >/dev/null \

@@ -40,6 +40,11 @@ AGYRESP='reduce (inputs | fromjson? | objects) as $e ({text: ""};
     | if .answer.result == "" then .answer.result = (.text | sub("\\s+$"; "")) else . end | .text = ""
   else . end) | .answer | objects'
 AGYANSWER=$AGYRESP' | .result | select(. != "")'
+# The effort suffix of an Antigravity model name (minimal, low, medium, high, xhigh or max), or fails when it has none.
+# Single source of the effort-suffix rule for agyexec() and lanes/research.sh.
+agyeffortsuffix() { # <model>
+  [[ ${1:-} =~ .+-(minimal|low|medium|high|xhigh|max)$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+}
 # One agy run, headless (agy -p), in the folder it is called in: the prompt on stdin, given to agy as one user message
 # of stream-JSON input (stdin then ends, so agy ends after that turn), with an empty -p prompt, as agy refuses a prompt
 # of words with stream-JSON input and takes the next flag for the prompt when -p has no value, its events as stream-JSON lines on stdout, on
@@ -50,9 +55,9 @@ AGYANSWER=$AGYRESP' | .result | select(. != "")'
 # tool calls: the hooks file agyready() wrote in that folder.
 AGYSETTINGS='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
 agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin())> [effort] [flag ...]
-  local m e=() mo=() t=$1; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
+  local m e=() mo=() t=$1 s; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
   [ -z "$2" ] || mo=(--model "$2")
-  if [ -n "${3:-}" ] && ! { [[ $2 =~ .+-(minimal|low|medium|high|xhigh|max)$ ]] && [ "${BASH_REMATCH[1]}" != "$3" ]; }; then
+  if [ -n "${3:-}" ] && ! { s=$(agyeffortsuffix "$2") && [ "$s" != "$3" ]; }; then
     e=(--effort "$3")
   fi
   shift $(($# < 3 ? $# : 3))

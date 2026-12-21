@@ -65,7 +65,7 @@ research_check_model() { # <mode> <models> <cli> <model> <want_model>
 }
 
 prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effort]
-  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} pack lane_cli pin shim jail pd err b cfg branch st
+  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} pack lane_cli pin shim jail pd err b cfg branch st s
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
@@ -88,8 +88,8 @@ prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effo
     effort=$(jq -er '.effort' <<<"$lane") || return 1
   fi
   agy_effort=$effort
-  if [ "$cli" = antigravity ] && [[ $model =~ .+-(minimal|low|medium|high|xhigh|max)$ ]]; then
-    if [ -n "$want_effort" ] && [ "${BASH_REMATCH[1]}" != "$want_effort" ]; then
+  if [ "$cli" = antigravity ] && s=$(agyeffortsuffix "$model"); then
+    if [ -n "$want_effort" ] && [ "$s" != "$want_effort" ]; then
       echo "conveyor: antigravity model $model conflicts with --effort $want_effort" >&2
       return 2
     fi
