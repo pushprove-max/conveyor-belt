@@ -165,6 +165,7 @@ cmd preset preset.sh 'preset list | show <id> | diff <id> | apply <id> [--versio
 cmd check check.sh 'check'
 cmd cards cards.sh 'cards'
 cmd health health.sh 'health'
+cmd status status.sh 'status [--json]'
 cmd snapshot snapshot.sh 'snapshot [--fresh|--times]'
 cmd history history.sh 'history [<card id> | test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | diff <card id> | records <card id> | debug <round> | misses [<card id>] | turns [--last <n>]]'
 cmd diag diag.sh 'diag <card id | issue> [--full]'

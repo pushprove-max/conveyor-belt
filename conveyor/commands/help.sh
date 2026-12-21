@@ -85,6 +85,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [check]='Run a quick check of the project state'
     [cards]='List active and recent cards'
     [health]='Print project health summary'
+    [status]='Show loop state, belt cards, queue counts, unpushed commits, and Needs you items'
     [snapshot]='Print the live JSON snapshot used by the Board'
     [history]='Print full card, test, review, and turn histories'
     [diag]='Print diagnostic details for a card or issue'
@@ -142,7 +143,7 @@ help_summary() {
   help_print_group 'Lanes & Foreman' \
     lane foreman gh-write
   help_print_group 'Board & diagnostics' \
-    board check cards health snapshot history diag clis state-dir product pushable why work perf bench shots
+    board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots
   help_print_group 'Setup & login' \
     help version login setup doctor install take self-update install-service
   local -a extra=()

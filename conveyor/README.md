@@ -3877,6 +3877,13 @@ of this list would hide, the reviewer still reports it, as a finding of its leve
 finding: accepted, it is a finding of the card's change; declined, it goes to the declined list with the kind
 `claim wrong`. A project with neither is told nothing. The check of an ALREADY-DONE claim is not a review of a change and is not told.
 
+## Status
+
+`conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. When `snapshot.json` exists in the state folder, `status` reads it through `snapprint` without starting a background writer; otherwise it builds the snapshot locally with `pylib.snapshot` against cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
+
+- Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
+- `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
+
 ## The snapshot
 
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
