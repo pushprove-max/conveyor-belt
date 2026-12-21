@@ -99,6 +99,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [bench]='Run drift and SWE benchmarks'
     [shots]='Capture comparison screenshots of a mockup and page'
     [help]='Show grouped command summary or help for one command'
+    [completion]='Print bash or zsh shell completion script'
     [version]='Print Conveyor'\''s version and commit'
     [login]='Sign in to claude, codex, opencode, agy, or gh'
     [setup]='Configure a project pack, desktop app, or pack commits'
@@ -145,7 +146,7 @@ help_summary() {
   help_print_group 'Board & diagnostics' \
     board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots
   help_print_group 'Setup & login' \
-    help version login setup doctor install take self-update install-service
+    help version completion login setup doctor install take self-update install-service
   local -a extra=()
   for name in "${HELP_ORDER[@]}"; do
     [ -n "${HELP_SEEN[$name]+x}" ] || extra+=("$name")
@@ -213,4 +214,6 @@ help_main() {
   esac
 }
 
-help_main "$@"
+if [ -z "${HELP_LIB_ONLY:-}" ]; then
+  help_main "$@"
+fi

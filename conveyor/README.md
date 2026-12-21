@@ -4268,3 +4268,21 @@ handoff check, and `lib/records.sh`. They work outside a git checkout and create
 command, a short description, and a pointer to `docs/commands.md`. They exit 2 for unknown or internal commands and for
 extra arguments. `bin/conveyor` and `conveyor.sh` skip early `--help` dispatch for `release`, `gh-write`, and
 `foreman` because those commands handle or forward `--help` themselves. Use `help <command>` for them.
+
+## Completion
+
+`conveyor.sh completion <bash|zsh>` sources `commands/completion.sh` before `lib/paths.sh`, the older-copy handoff
+check, and `lib/records.sh`. It works outside any git checkout and creates no state files. It exits 2 for unsupported,
+empty, missing, or extra shell arguments.
+
+`completion.sh` loads `commands/help.sh` with `HELP_LIB_ONLY=1` and reuses `help_load_cmds` to read public top-level
+commands from `conveyor.sh`'s `cmd` table. Internal commands with usage `-` stay out. The emitted scripts also cover
+`control` actions, `preset` subcommands, `lane` subcommands, `login` CLIs, `completion` shells, `help` commands, and
+`status --json`.
+
+Both emitted scripts include a dynamic helper that runs only when `CONVEYOR_MAIN` is set or the git root holds
+`.conveyor/project.json`. It invokes `status --json` under a 2-second timeout (`timeout`, `gtimeout`, or `perl`) and
+stays silent when the command fails or times out. It returns unique active and blocked issue numbers and card IDs from
+`.belt` and `.needsYou.items` for `retry`, `shut`, `unblock`, `decide`, `control hold`, `control release`, and
+`control now`. The bash script avoids bash 4+ features and registers `conveyor` and `conveyor.sh`. The zsh script
+starts with `#compdef conveyor conveyor.sh` and supports both `eval` loading and `$fpath` autoloading.

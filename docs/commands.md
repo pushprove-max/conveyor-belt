@@ -358,11 +358,12 @@
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
 the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
-it cannot find the project's main checkout. `version`, `login`, and `help` run before checkout lookup, handoff checks,
+it cannot find the project's main checkout. `version`, `login`, `help`, and `completion` run before checkout lookup, handoff checks,
 and state folder creation, so they work outside any git checkout and create no state files.
 
 - `help` (also `-h`, `--help`, or no arguments) prints a grouped summary of commands from `conveyor.sh`'s command table and exits 0.
 - `help <command>` (also `<command> --help`) prints the exact usage lines for that command, a short description, and a pointer to `docs/commands.md`. It exits 2 for an unknown command. `release`, `gh-write`, and `foreman` keep their own `--help` handling, so use `help <command>` for them.
+- `completion <bash|zsh>` prints a bash or zsh completion script to standard output and exits 0. Run `eval "$(conveyor completion bash)"` or `eval "$(conveyor completion zsh)"` to enable it in your shell, or save the zsh output as `_conveyor` in a directory on `$fpath`. The script completes public top-level commands, `control` actions, `preset` subcommands, `lane` subcommands, and `login` CLIs. Inside a Conveyor checkout, it also completes active and blocked issue numbers and card IDs for `retry`, `shut`, `unblock`, `decide`, `control hold`, `control release`, and `control now` using `conveyor status --json` with a short timeout. It exits 2 for any other shell name.
 - `version` prints this copy's version and commit.
 - `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`.
 
