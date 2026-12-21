@@ -302,6 +302,12 @@
     focusRow(row);
   }
   function focusQueuedCard(e) {
+    const bd = env?.app && !env.app.lacks?.('board') ? env.app.partData('board') : null;
+    const shownRepo = bd ? env.app.project(bd)?.repo : null;
+    if (e.repo && shownRepo && e.repo !== shownRepo) {
+      window.DASH_APP.selectQueuedIssue?.(e.issue, e.col, null, e.repo);
+      return;
+    }
     const cards = () => Array.from(document.querySelectorAll('#grid .bcard'));
     const findCard = () => cards().find((x) => x.dataset.col === e.col && x.dataset.issue === String(e.issue))
       || cards().find((x) => x.dataset.issue === String(e.issue));
@@ -311,7 +317,8 @@
       if (box) { box.value = `#${e.issue}`; box.dispatchEvent(new window.Event('input', { bubbles: true })); row = findCard(); }
     }
     if (row) { const grp = row.closest('details.board-group'); if (grp && !grp.open) grp.open = true; }
-    focusRow(row);
+    const openedDrawer = Boolean(window.DASH_APP.selectQueuedIssue?.(e.issue, e.col, row, e.repo));
+    if (!openedDrawer) focusRow(row);
   }
   function inspectLanded(e) {
     const findLanded = () => Array.from(document.querySelectorAll('#panel-landed [data-key]')).find((x) => x.dataset.key === e.landed);
@@ -354,5 +361,5 @@
     list.addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) run(hits[Number(b.dataset.cmd)]); });
     list.addEventListener('mouseover', (e) => { const b = e.target.closest('[data-cmd]'); if (b && Number(b.dataset.cmd) !== at) mark(Number(b.dataset.cmd)); });
   }
-  window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, kind: () => { const s = current(); return s ? s.kind : null; } };
+  window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, focusQueuedCard, kind: () => { const s = current(); return s ? s.kind : null; } };
 })();

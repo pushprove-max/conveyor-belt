@@ -182,14 +182,24 @@
     if (why.length) row.append(seatCallout('judge', 'Why the Judge chose it', why));
     return row;
   }
+  // Compact label for a card's model seats on Queue Studio rows: Custom models, Judge's pick, or Project models.
+  function seatSummary(item, P) {
+    const own = P ? ownSeats(item.issue, P) : {}, s = item.seats && typeof item.seats === 'object' ? item.seats : null;
+    const run = s && s.run && typeof s.run === 'object' ? s.run : {};
+    const bys = SEATS.map(([k]) => seatRun(k, P, own, run).by);
+    if (bys.includes('card')) return 'Custom models';
+    if (bys.includes('judge')) return "Judge's pick";
+    return 'Project models';
+  }
   // bare: the line alone, with no button or form (Select is on, parts/board-select.js).
-  function seats(el, item, P, bare) {
+  // opts: optional { editLabel, saveLabel } so the Issue Inspector can show Edit / Save changes.
+  function seats(el, item, P, bare, opts = {}) {
     const h = S.ctx.h, n = item.issue, own = ownSeats(n, P), t = `#${n}`, key = seatKey(P, n);
     const box = h('div', 'board-seats');
     const line = seatList(item, P);
     if (bare) { box.append(line); el.append(box); return; }
     const open = S.seats && S.seats.issue === n && S.seats.repo === P.repo;
-    const b = button('Settings', 'btn-quiet', 'seats', `The builder, reviewer and judge of ${t}`, () => {
+    const b = button(opts.editLabel || 'Settings', 'btn-quiet', 'seats', `The builder, reviewer and judge of ${t}`, () => {
       // base: the seats as the form opened, so Save sends only a seat changed in the form, not one that changed since
       // (an Apply while the form is open).
       const at = () => Object.fromEntries(SEATS.map(([k]) => [k, { model: own[k] ? own[k].model : '', effort: own[k] && own[k].effort ? own[k].effort : '' }]));
@@ -203,11 +213,11 @@
     const acts = h('div', 'board-acts');
     acts.append(b, ask);
     box.append(line, acts);
-    if (open) box.append(seatsForm(item, P));
+    if (open) box.append(seatsForm(item, P, opts));
     if (pk) box.append(picked(item, pk, key));
     el.append(box);
   }
-  function seatsForm(item, P) {
+  function seatsForm(item, P, opts = {}) {
     const h = S.ctx.h, n = item.issue, d = S.seats.draft, f = h('div', 'board-seats-form');
     const s = item.seats && typeof item.seats === 'object' ? item.seats : null, run = s && s.run && typeof s.run === 'object' ? s.run : {};
     SEATS.forEach(([k, name]) => {
@@ -221,7 +231,7 @@
         choices: issues(p && p.choices), modelName: S.ctx.modelName, efforts: (m) => effortsOf(k, m, P), effortFirst: 'Project\'s effort',
         same: by ? 'the effort it names' : 'the project\'s effort', d: d[k] }));
     });
-    f.append(button('Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
+    f.append(button(opts.saveLabel || 'Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
       const was = S.seats.base;
       const changes = SEATS.map(([k]) => k).filter((k) => !d[k].stale && (d[k].model !== was[k].model ||(d[k].model && d[k].effort !== was[k].effort)))
         .map((k) => (d[k].model ? [String(n), k, d[k].model].concat(d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
@@ -289,6 +299,6 @@
   window.DASH_APP.part('board-seats', function (shared) {
     ({ S, num, issues, ctl, say, send, button } = shared);
     later = shared;
-    return { partOf, projectOf, seats, seatsNote };
+    return { partOf, projectOf, seats, seatsNote, seatSummary };
   });
 })();

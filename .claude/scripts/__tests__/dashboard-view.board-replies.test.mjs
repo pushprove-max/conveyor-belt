@@ -76,10 +76,11 @@ test('Board: each seat that Apply sends answers in the Board, also after a click
   const w = v2({ query: '?tab=overview&view=board' }); next(w, full());
   const seat = (model) => ({ model, why: 'it fits' });
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ builder: seat('m1'), reviewer: seat('m2'), judge: seat('m3') })) };
-  act(bcard(w, 20), 'seats-pick').click(); await settle(); await settle();
+  const insp = () => shown(w, 'board').querySelector('.board-inspector[data-issue="20"]');
+  act(insp(), 'seats-pick').click(); await settle(); await settle();
   let answer;
   w.reply = new Promise((r) => { answer = r; });
-  act(bcard(w, 20), 'seats-apply').click();
+  act(insp(), 'seats-apply').click();
   const done = { ok: true, status: 200, text: () => Promise.resolve('done') };
   w.reply = done;
   const other = shown(w, 'board-loop').querySelector('.board-note');

@@ -15,7 +15,7 @@ test('the picked list under an open Depends on… follows the field kept through
     issues: [iss(20, 'Next up'), iss(21, 'Later'), iss(22, 'Last')] };
   expand(w, 'board');
   deliver(w, data);
-  const card = () => panel(w, 'board').querySelector('.bcard[data-issue="20"]');
+  const card = () => panel(w, 'board').querySelector('.board-inspector[data-issue="20"]');
   const picked = () => Array.from(card().querySelectorAll('.dep-picked li'), (li) => li.textContent);
   card().querySelector('[data-act="depends"]').click();
   const f = card().querySelector('[data-act="dep-input"]');
@@ -37,7 +37,7 @@ test('the empty picked list under an open Depends on… paints the titles of the
     issues: [iss(20, 'Next up'), iss(21, 'Later')] };
   expand(w, 'board');
   deliver(w, data);
-  const card = () => panel(w, 'board').querySelector('.bcard[data-issue="20"]');
+  const card = () => panel(w, 'board').querySelector('.board-inspector[data-issue="20"]');
   card().querySelector('[data-act="depends"]').click();
   const renamed = clone(data);
   renamed.panels.board.data.open.issues[1].title = 'Later, renamed';

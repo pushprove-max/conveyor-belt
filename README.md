@@ -583,8 +583,8 @@ That session keeps the Foreman role across continues, resumes and `/clear` until
 
 Setup holds every open issue and starts new issues held by default, so Conveyor builds nothing until you release one.
 
-1. Open the Board's **Queue** and its **Held & Queued** view. Find an issue in the **Held (not built)** column.
-2. Press **Queue** on that issue, or drag it to **Queue (builds next)**, to release it ([Held issues and dependencies](docs/board.md#held-issues-and-dependencies)).
+1. Open the Board's **Queue** and its **Held & Queued** view. Find an issue in **Held Back**.
+2. Select it and press **Release hold** in the **Issue Inspector**, or drag it to **Up Next (build order)**, to release it ([Held issues and dependencies](docs/board.md#held-issues-and-dependencies)).
 3. On **Live Floor**, watch the card in **On the Belt** as it moves through Build, Review, Fix and Test until it lands one commit on your default branch. With **Auto-push landed cards** off (the default), the landed card leaves the belt and shows in **Landed Today** and **Push & Checks** ([How a card goes](docs/cards.md)).
 4. In **Push & Checks**, press **Push landed** and press again to confirm. Conveyor runs the full test suite and pushes the commit. The push closes the GitHub issue ([Push landed and Run full test suite](docs/board.md#push-landed-and-run-full-test-suite)).
 

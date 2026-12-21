@@ -65,14 +65,14 @@
     running: ['Running', 'ok'], paused: ['Paused', 'warn'], 'paused by guard': ['Paused by guard', 'warn'], 'paused by daily limit': ['Paused by daily limit', 'warn'],
     stopped: ['Stopped', 'bad'], 'control record unreadable': ['Settings not read', 'bad'], resuming: ['Resuming', 'quiet'],
   };
-  const COLS = [['held', 'Held (not built)'], ['queue', 'Queue (builds next)']];
+  const COLS = [['queue', 'Up Next (build order)'], ['held', 'Held Back']];
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
   const KINDS = ['split', 'you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
   const S = { d: null, ctl: null, kept: new Map(), at: new Map(), shown: new Set(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
-    dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
+    dep: null, depText: '', depSaid: new Map(), selected: null, idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(), casesOpen: new Set(),  // the parents whose row of parts is open; the full test runs (project:run) whose failed cases fold is open
@@ -336,7 +336,7 @@
     const t = `#${item.issue}`, um = slicesOf(item);
     if (um.length) { say(`${t} is not built itself: it closes when ${um.map((n) => `#${n}`).join(', ')} land. Queue those instead.`); return; }
     if (onlyMine(item)) { release(item, before); return; }
-    if (unlabelable(item)) say(`A label holds ${t} (${labelsOf(item).join(', ')}): use "Remove the label and queue it" on the card.`);
+    if (unlabelable(item)) say(`A label holds ${t} (${labelsOf(item).join(', ')}): use "Remove the label and queue it" in the Issue Inspector.`);
     else if (kinds(item).includes('standing')) say(`A rule of Conveyor's own skips ${t}: you cannot queue it from the Board.`);
     else if (kinds(item).includes('rule')) say(`A rule skips ${t}. To queue it, change the rule in Rules.`);
     else say(`Other holds also keep ${t} held: ${chipsOf(item).join(', ')}.`);
@@ -603,8 +603,8 @@
     const h = S.ctx.h, det = h('details', 'board-meanings'), dl = h('dl', null);
     det.append(h('summary', null, 'Why an issue is held, and how to free it'));
     const item = (term, ...said) => { const dd = h('dd', null); dd.append(...said); dl.append(h('dt', null, term), dd); };
-    item('Held by you', 'You held it. Release it here: Queue on the card, or drag it to Queue.');
-    item('Held by a label', 'A label on the issue holds it. Remove the label here: "Remove the label and queue it" on the card.');
+    item('Held by you', 'You held it. Release it here: Release hold in the Issue Inspector, or drag it to Up Next (build order).');
+    item('Held by a label', 'A label on the issue holds it. Remove the label here: "Remove the label and queue it" in the Issue Inspector.');
     item('Skipped by a rule', 'A rule skips it. Change the rule in ', rulesLink(), '.');
     item('Waiting on #N', 'It waits for that card. Conveyor picks it when that card closes. Follow the link to see that card.');
     det.append(dl, h('p', 'board-from help-line', 'Rules that skip issues: Build issues and Never build, on the Rules page.'));
@@ -674,7 +674,7 @@
   // to the board comes in with `enter`.
   // Ends each draw of the Board's rows (a filter, a page, a timer): their long texts as parts (ctx.textParts), and while
   // a change is out the card controls off.
-  const lock = (root) => { S.ctx.textParts(root); busyOff(root, '.bcard button, .board-pin button'); };
+  const lock = (root) => { S.ctx.textParts(root); busyOff(root, '.bcard button, .board-pin button, .board-inspector button, .board-inspector select'); };
   // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
   const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
   // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),
@@ -744,17 +744,37 @@
     const kept = keep.node && keep.node.isConnected && to.contains(keep.node) ? keep.node : null;
     return kept || (keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null));
   }
-  // The Board panel: the row that filters, the splits (open issues, follow-ups()), the tab's line and the columns.
-  function cards(el, motion) {
+  function mountBoard(el) {
     const h = S.ctx.h;
-    if (!el.querySelector('.board')) {
-      const board = h('div', 'board');
-      COLS.forEach(([k, t]) => board.append(column(k, t)));
-      const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'));
-      el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(PART), board,
-        h('p', 'foot', 'Drag a card between Held and Queue, or, in Column order, onto a queued card to put it before that card. On a card, the arrow keys do the same.'));
-    }
+    const board = h('div', 'board board-studio'), listPane = h('div', 'board-studio-list'), inspPane = h('aside', 'board-inspector-pane');
+    inspPane.setAttribute('aria-label', 'Issue Inspector');
+    COLS.forEach(([k, t]) => listPane.append(column(k, t)));
+    const inspIssue = (row) => Number(row.dataset.issue) || row.dataset.issue;
+    listPane.addEventListener('click', (e) => {
+      if (!e.target || !e.target.closest) return;
+      const row = e.target.closest('.bcard');
+      if (!row || !row.dataset.issue || row.hasAttribute('data-sel')) return;
+      if (e.target.closest('a, button, input, select, summary, [data-sel]')) return;
+      openInspector(inspIssue(row), row.dataset.col, row);
+    });
+    listPane.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const row = e.target && e.target.closest ? e.target.closest('.bcard') : null;
+      if (!row || e.target !== row || !row.dataset.issue || row.hasAttribute('data-sel')) return;
+      e.preventDefault();
+      openInspector(inspIssue(row), row.dataset.col, row);
+    });
+    board.append(listPane, inspPane);
+    const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'));
+    el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(PART), board,
+      h('p', 'foot', 'Click an issue to inspect it. Drag a card between Held Back and Up Next, or, in Column order, onto a queued card to put it before that card. On a card, the arrow keys do the same.'));
+  }
+  // The Board panel: the row that filters, the splits (open issues, follow-ups()), the tab's line and Queue Studio
+  // (stacked Up Next / Held Back list on the left, live Issue Inspector on the right).
+  function cards(el, motion) {
+    if (!el.querySelector('.board')) mountBoard(el);
     const before = boxes(el, motion), fu = followups();
+    ensureSelected(el);
     rows(el.querySelector('.board-viewbar'), viewParts());
     rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean).concat(countLine()));
     const pa = el.querySelector('.board-parents'), pf = parents(), count = countPressed();  // a count pressed (parts/board-push.js): no parent's row, no group built
@@ -791,8 +811,11 @@
       const pins = k === 'queue' ? pinCount() : { shown: 0, all: 0 }, n = (got || []).length + cards.shown.length + pins.shown, of = (raw[k] || []).length + cards.all.length + pins.all;
       S.ctx.setText(col.querySelector('.board-head .panel-count'), n === of ? String(n) : `${n} of ${of}`);
     });
+    drawInspector(el);
     el.querySelector('.board').dataset.filled = '1'; selDrawn(el);  // the selection and its bar (parts/board-select.js)
     lock(el);
+    const drawer = document.querySelector('#overlay-bg > .board-inspector-drawer');
+    if (drawer && !drawer.hidden) busyOff(drawer, '.board-inspector button, .board-inspector select');
     glide(el, before, filled && motion);
   }
 
@@ -832,7 +855,8 @@
       said: S.said && S.said.repo === S.d.repo ? S.said : null });
     S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor;
     S.moved = k.moved || new Map(); S.said = (S.said && S.said.repo === repo ? S.said : k.said) || null;
-    S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear();
+    S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.selected = null; S.seats = null; S.picks.clear();
+    closeDrawer();
     drawNotes();
   };
   // The first draw (no S.d yet) takes the record heard for its project before it (hear), which then stands as the
@@ -903,10 +927,11 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG, readOf };
-  ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTests, drawnWhenShown, mergeFree, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn,
+    ensureSelected, drawInspector, openInspector, closeDrawer } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;

@@ -32,9 +32,15 @@ test('Board: a split stays out of Held by you and has no release action', () => 
   d.panels.board.data.open = open;
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   const card = bcard(w, row.issue);
-  assert.match(card.textContent, /Split into parts: waits for 2 parts/);
+  assert.match(card.textContent, /Split · 2 parts/);
+  assert.doesNotMatch(card.textContent, /\bca\b|\bcb\b/, 'list row hides raw slice card IDs');
   assert.doesNotMatch(card.textContent, /by you/i);
   assert.equal(card.querySelector('[data-act="release"]'), null);
+  card.click();
+  const insp = shown(w, 'board').querySelector('.board-inspector');
+  assert.match(insp.textContent, /Split into parts: waits for 2 parts/);
+  assert.match(insp.textContent, /ca/);
+  assert.match(insp.textContent, /cb/);
   const board = shown(w, 'board');
   board.querySelector('[data-filter="count:belt"]').click();
   assert.match(board.querySelector('.board-count-belt').textContent, /Split into parts: waits for 2 parts/);
@@ -77,19 +83,18 @@ test('Push & Checks: Show all shows every lane of a check run at once', () => {
   assert.equal(run().querySelector('[data-act="lanes-all"]'), null, 'Show all stays when every lane shows');
 });
 
-// Bug it catches: Select draws each card bare (board-cards.js waitingCard), and the bare card returned before
-// changeView, so a held issue's open comparison (its text at your yes and its text now) left the row until Done.
-test('Board: Select keeps a held issue\'s open comparison, with no button', () => {
+// Bug it catches: Show the change in the Issue Inspector must keep a held issue's open comparison across Select mode toggle.
+test('Board: Select keeps a held issue\'s open comparison in the Issue Inspector', () => {
   const d = full();
   d.panels.board.data.held[0].changed = { by: 'octocat', before: 'Split the stack', now: 'Split the PROD stack' };
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
-  bcard(w, 76).querySelector('[data-act="show-change"]').click();
-  assert.ok(bcard(w, 76).querySelector('.rules-change button'), 'Show the change opens the comparison, with Copy');
+  bcard(w, 76).click();
+  const insp = () => shown(w, 'board').querySelector('.board-inspector');
+  insp().querySelector('[data-act="show-change"]').click();
+  assert.ok(insp().querySelector('.rules-change'), 'Show the change opens the comparison in the Issue Inspector');
   column(w, 'held').querySelector('.board-sel').click();
-  assert.ok(bcard(w, 76).querySelector('.rules-change'), 'Select keeps it open');
-  assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'and draws no button on the bare card');
-  // Bug it catches: the comparison's Copy buttons came into Select, where a press on the row checks the issue.
-  assert.equal(bcard(w, 76).querySelector('.rules-change button'), null, 'the bare comparison has no Copy button');
+  assert.ok(insp().querySelector('.rules-change'), 'Select keeps the Issue Inspector comparison open');
+  assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'list row draws no Show the change button');
 });
 
 // Bug it catches: cards() recomputed lanes()/unshaped() across followups(), split(), countLine(), parents(), raw,
@@ -120,7 +125,8 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
   next(w, d);
   const board = shown(w, 'board');
-  assert.ok(board.querySelector('.board-slices'), 'sliceList() ran on the held umbrella card');
+  bcard(w, 76).click();
+  assert.ok(board.querySelector('.board-inspector .board-slices'), 'sliceList() ran in the Issue Inspector for the held umbrella card');
   assert.ok(board.querySelector('.board-parent[data-issue="40"]'), 'parents() ran on the open umbrella');
   assert.equal(lanesRuns, 2, 'initial cards() draw computes lanes() once across all helpers (plus one read by FIGURES.queue.board())');
   assert.equal(ownColsRuns, 2, 'unshaped() runs once during cards() (plus once in footChanged())');

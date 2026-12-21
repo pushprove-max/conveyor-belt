@@ -6,7 +6,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
-    ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox;
+    ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox;
 
   // ---- the cards ----
   // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
@@ -29,6 +29,18 @@
   function splitHold(x) {
     const s = splitWaits(x);
     return s && (s.w.length ? `${s.lead} (${s.w.map((c) => (c.shut ? `${c.card} (shut)` : c.card)).join(', ')})` : `${SPLIT_HELD}: ${s.done}`);
+  }
+  // Neutral metadata badge with no ICONS.quiet minus-bar glyph; status tones (ok, warn, bad, info) keep S.ctx.chip().
+  function metaChip(word, tone) {
+    if (['ok', 'warn', 'bad', 'info'].includes(tone)) return S.ctx.chip(word, tone);
+    const el = S.ctx.h('span', 'chip chip-quiet');
+    el.append(S.ctx.h('span', null, word));
+    return el;
+  }
+  // Compact split chip for Queue Studio list rows: readable part count without raw slice card IDs.
+  function splitCompactChip(x, tone = 'info') {
+    const s = splitWaits(x);
+    return metaChip(s.w.length ? `Split · ${s.w.length} part${s.w.length === 1 ? '' : 's'}` : 'Split · done', tone);
   }
   // splitHold drawn as a chip (tone): each slice card it waits for a card chip, 3 and an "N more" button for the others.
   function splitChip(x, tone) {
@@ -140,8 +152,9 @@
       + ' raise Cards at once or enough cards end), or a slot beyond the cap after one of those Start now cards ends.'
       + ' The Board shows its card when it starts.';
   }
-  // The card's keys, its drag and Queue act on the card as the last draw gave it (card.item): the Board keeps a card's
-  // node through a refresh (rows(), parts/board-rows.js).
+  // The card's keys, its drag and phone move buttons act on the card as the last draw gave it (card.item): the Board
+  // keeps a card's node through a refresh (rows(), parts/board-rows.js). Inspector-only controls (Depends on…, Start now,
+  // Edit/Pick for me, Show the change, Remove the label) live in parts/board-inspector.js.
   function moves(card, item, col) {
     const h = S.ctx.h, acts = h('div', 'board-moves');
     const t = `#${item.issue}`, now = () => (acts.closest('.bcard') || card).item || item;
@@ -153,19 +166,10 @@
       acts.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
         button('Move down', 'btn-quiet', 'down', `Move ${t} down`, () => shift(item, 1)));
     }
-    const open = S.dep === item.issue;
-    const dep = button('Depends on…', 'btn-quiet', 'depends', `Set the issues ${t} depends on`, () => { S.dep = open ? null : item.issue; S.depText = ''; draw(); });
-    dep.setAttribute('aria-expanded', String(open));
-    // Start now and Depends on… have no drag in their place, so they are on the card at every width, not in the moves
-    // (ct-floor.css shows .board-moves at phone width only).
-    if (startable(item)) card.append(startNow(item));
-    const own = h('div', 'board-acts');
-    own.append(dep);
-    card.append(own, acts);
-    if (open) card.append(depForm(item));
+    card.append(acts);
     card.tabIndex = 0;
-    card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : waiting(item) ? 'waits for another issue; the left arrow holds it' : 'queued; the left arrow holds it'}`);
-    // Only a key on the card itself moves it: an arrow in a control on the card (a seat's select, a field) is that control's.
+    card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : waiting(item) ? 'waits for another issue; the left arrow holds it' : 'queued; the left arrow holds it'}; Enter opens the inspector`);
+    // Only a key on the card itself moves it: an arrow in a control on the card (a select, a field) is that control's.
     card.addEventListener('keydown', (e) => {
       if (e.target !== card) return;
       const it = card.item || item, m = movesOf(it, col);
@@ -182,28 +186,47 @@
     });
     card.addEventListener('dragend', () => { S.dragging = null; card.classList.remove('dragging'); elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
   }
-  // "Depends on…": the issue's Depends on: line on GitHub, written by the host (POST control depends). The owner types
-  // or picks open issues of the project to add, or removes one its Depends on: lines name (×; another repository's
-  // owner/repo#N is listed, with no ×). The card says at once what it
-  // now waits on, until a snapshot begun at or after the answer shows it (render).
-  function depForm(item) {
-    const h = S.ctx.h, t = `#${item.issue}`, box = h('div', 'board-deps');
-    // The numbers its own Depends on: lines name (open.issues dependsOn), not what it waits on: waitsFor adds the open
-    // follow-ups of a dependency and leaves out a closed one, and the host removes only a number the lines name.
+  // Effective dependsOn list for item: snapshot's open.issues dependsOn with any pending S.depSaid ops applied until
+  // retire(read) clears them when a snapshot read at or after X-Answered-At arrives.
+  function dependsOnOf(item) {
     const open = issues(S.d.open && S.d.open.issues), own = open.find((x) => x && x.issue === item.issue);
+    let out = issues(own && own.dependsOn).slice();
+    const said = S.depSaid.get(item.issue);
+    if (!said || !Array.isArray(said.ops)) return out;
+    for (const op of said.ops) {
+      if (op.how === 'add') op.ns.forEach((n) => { if (!out.includes(n)) out.push(n); });
+      else if (op.how === 'remove') out = out.filter((x) => !op.ns.includes(x));
+    }
+    return out;
+  }
+  // Renders an issue's current dependencies (open.issues dependsOn with pending S.depSaid ops) into box. Returns the count.
+  function depList(box, item) {
+    const h = S.ctx.h, t = `#${item.issue}`;
+    const open = issues(S.d.open && S.d.open.issues);
     const titles = new Map(open.filter((x) => x && x.title).map((x) => [x.issue, x.title]));
-    issues(own && own.dependsOn).filter((n) => num(n) !== null).forEach((n) => {
+    const deps = dependsOnOf(item);
+    deps.filter((n) => num(n) !== null).forEach((n) => {
       const one = h('span', 'board-dep');
+      one.dataset.dep = String(n);
       one.append(button(`× #${n}`, 'btn-quiet', 'dep-remove', `Remove #${n} from the issues ${t} depends on`, () => depend(item, 'remove', [n])),
         h('span', 'board-dep-title', titles.get(n) || 'not open'));
       box.append(one);
     });
     // Another repository's ("owner/repo#N"): named, with no ×: the host removes only a number of this project.
-    issues(own && own.dependsOn).filter((n) => typeof n === 'string').forEach((n) => {
+    deps.filter((n) => typeof n === 'string').forEach((n) => {
       const one = h('span', 'board-dep');
+      one.dataset.dep = n;
       one.append(h('span', 'board-dep-ref', n), h('span', 'board-dep-title', 'in another repository'));
       box.append(one);
     });
+    return deps.length;
+  }
+  // "Depends on…": the issue's Depends on: line on GitHub, written by the host (POST control depends). The owner types
+  // or picks open issues of the project to add. The card says at once what it now waits on, until a snapshot begun at
+  // or after the answer shows it (render).
+  function depForm(item) {
+    const h = S.ctx.h, t = `#${item.issue}`, box = h('div', 'board-deps');
+    const open = issues(S.d.open && S.d.open.issues);
     const f = h('input', 'field');
     f.type = 'text'; f.dataset.act = 'dep-input'; f.placeholder = 'Issue numbers: 7, 9';
     f.setAttribute('aria-label', `Open issues ${t} depends on`);
@@ -236,7 +259,15 @@
   function depend(item, how, ns, repo) {
     const t = ns.map((n) => `#${n}`).join(', ');
     return send('depends', [String(item.issue), how].concat(ns.map(String)), (at) => {
-      S.depSaid.set(item.issue, { text: how === 'add' ? `Now waits on ${t}.` : `No longer depends on ${t}.`, at, adds: how === 'add' });
+      const prev = S.depSaid.get(item.issue);
+      const ops = (prev && Array.isArray(prev.ops) ? prev.ops : []).concat([{ how, ns }]);
+      const pendingAdds = new Set();
+      for (const op of ops) {
+        if (op.how === 'add') op.ns.forEach((n) => pendingAdds.add(n));
+        else if (op.how === 'remove') op.ns.forEach((n) => pendingAdds.delete(n));
+      }
+      const adds = pendingAdds.size > 0;
+      S.depSaid.set(item.issue, { text: how === 'add' ? `Now waits on ${t}.` : `No longer depends on ${t}.`, at, adds, ops });
       S.dep = null; S.depText = '';
     }, repo);
   }
@@ -266,9 +297,14 @@
   // a "#"), drawn as its text; else 'card' when it is one word, as a card id is; else null: no name. A state with a name
   // that is no name ("waiting for a fresh issue list") is words, a chip of its own, never a card.
   const waitName = (r, ref) => (ref ? 'issue' : /#[0-9]+$/.test(String(r)) ? 'text' : /^\S+$/.test(String(r)) ? 'card' : null);
-  function waitingChip(ns, url, on) {
+  function waitingChip(ns, url, on, compact = false) {
     const ctx = S.ctx, c = ctx.h('span', 'fact-row board-wait');
     const link = refOf(url);
+    if (compact) {
+      c.append(ctx.chip('Waiting', 'warn'), ' on ', ctx.text.names(issues(ns), null, (n) => link(n), `${url} waits`));
+      c.dataset.reason = 'waits';
+      return c;
+    }
     const state = (n) => {
       const um = slicesOf(issues(S.d.open && S.d.open.held).find((x) => x && x.issue === n));
       if (um.length) return [' (its slices ', ctx.text.names(um, null, link, `${url} waits: slices of ${n}`), ')'];
@@ -294,11 +330,30 @@
     c.dataset.reason = 'waits';
     return c;
   }
+  function unlabeledNotice(el) {
+    el.classList.add('is-pending');
+    el.append(S.ctx.h('p', 'board-from board-sent', 'Label removed: the issue goes into the queue in about a minute.'));
+  }
+  // Pending release/dependency status notices for an issue (shared by list rows and the Issue Inspector).
+  function statusNotices(el, item, scope) {
+    const h = S.ctx.h;
+    if (S.released.has(item.issue) && waitsOf(item).length && !(ctl() && issues(ctl().held).includes(item.issue))) {
+      const n = h('p', 'board-from');
+      n.append('Released from hold. Still waits on ', S.ctx.text.names(waitsOf(item), null, refOf(item.url), `${item.url} ${scope}`), '.');
+      n.setAttribute('role', 'status');
+      el.append(n);
+    }
+    if (S.depSaid.has(item.issue)) {
+      const n = h('p', 'board-from board-deps-said', S.depSaid.get(item.issue).text);
+      n.setAttribute('role', 'status');
+      el.append(n);
+    }
+  }
   // What a card held by more than the owner offers: removing the label that holds it (confirmed once), or why it is not
   // queued from here. bare: no button (Select is on).
   function heldWhy(card, item, bare) {
     const h = S.ctx.h, t = `#${item.issue}`, labels = labelsOf(item);
-    if (S.unlabeled.has(item.issue)) { card.classList.add('is-pending'); card.append(h('p', 'board-from board-sent', 'Label removed: the issue goes into the queue in about a minute.')); return; }
+    if (S.unlabeled.has(item.issue)) { unlabeledNotice(card); return; }
     if (unlabelable(item)) {
       if (bare) return;
       const what = `${labels.length === 1 ? 'the label' : 'the labels'} ${labels.join(', ')}`;
@@ -324,16 +379,19 @@
   }
   // ---- a card's own builder, reviewer and judge: parts/board-seats.js (projectOf, seats, seatsNote) ----
 
-  // While Select is on (parts/board-select.js), the card has its box and keeps its own lines, with none of its own
-  // buttons, drag or keys (bare).
+  // Compact Queue Studio list row: checkbox (when Select is on), #N, clean priority badge, title, concise status/hold
+  // tags (Split · N parts, no ICONS.quiet minus-bar glyph), and model summary. Full details live in parts/board-inspector.js.
   function card(col, item) {
     const h = S.ctx.h, ctx = S.ctx, el = h('li', 'bcard'), sel = selKey(item);
     el.dataset.col = col; el.dataset.issue = String(item.issue);
-    const head = h('div', 'row-main');
+    const selected = S.selected === item.issue;
+    if (selected) { el.classList.add('is-selected'); el.setAttribute('aria-current', 'true'); }
+    const head = h('div', 'row-main bcard-top');
     head.append(...selBox(el, sel, `#${item.issue}`), ctx.issueLink(item));
-    el.append(head, h('p', 'board-title', item.title || 'untitled'));
+    if (item.priority) head.append(metaChip(item.priority, item.priority === 'P0' || item.priority === 'P1' ? 'warn' : 'quiet'));
+    head.append(h('span', 'board-title', item.title || 'untitled'));
+    el.append(head);
     waitingCard(el, col, item, !!sel);
-    cardFoot(el, item, !!sel);
     return el;
   }
   // The tag of a queued row of a kind whose lanes all hold a card while lending is off (the snapshot's queue.laneBusy,
@@ -351,47 +409,54 @@
     const l = laneNames(kind);
     return l && `Waits for ${l.names.join(l.run ? ' to ' : ', ')}`;
   }
-  function laneChip(kind) {
+  function laneChip(kind, compact = false) {
     const l = laneNames(kind), named = S.ctx.text.named;
     if (!l) return null;
-    const c = S.ctx.chip('Waits for ', 'quiet');
+    const c = compact ? metaChip('Waits for ', 'quiet') : S.ctx.chip('Waits for ', 'quiet');
     l.names.forEach((n, i) => c.lastChild.append(i ? (l.run ? ' to ' : ', ') : '', named('lane', n)));
     return c;
   }
-  // The chip of a Held card's reason r (its words t, chipsOf): a split's hold names its slice cards as card chips
-  // (splitChip), a rule's skip its rule as code; any other is its words. Your hold warns; the others are quiet.
-  function heldChip(item, r, t) {
+  // The chip of a Held card's reason r (its words t, chipsOf): a split's hold names its slice cards as card chips in the
+  // Inspector (splitChip) or as a compact part count on list rows (splitCompactChip); a rule's skip names its rule as code.
+  function heldChip(item, r, t, compact = false) {
     const tone = r.kind === 'you' ? 'warn' : 'quiet';
-    if ((r.kind === 'split' || r.kind === 'you' || r.kind === 'card') && t === splitHold(item)) return splitChip(item, tone);
-    if ((r.kind !== 'rule' && r.kind !== 'standing') || typeof r.rule !== 'string' || !r.rule) return S.ctx.chip(t, tone);
-    const c = S.ctx.chip('Skipped by a rule: ', tone);
+    if ((r.kind === 'split' || r.kind === 'you' || r.kind === 'card') && t === splitHold(item)) {
+      return compact ? splitCompactChip(item, 'info') : splitChip(item, tone);
+    }
+    const mk = compact ? metaChip : S.ctx.chip;
+    if ((r.kind !== 'rule' && r.kind !== 'standing') || typeof r.rule !== 'string' || !r.rule) return mk(t, tone);
+    const c = mk('Skipped by a rule: ', tone);
     c.lastChild.append(S.ctx.text.named('rule', r.rule));
     return c;
   }
-  // The tags of a card in Held or Queue: its priority, a follow-up, a retry, and why it is held or what it waits on.
-  function cardTags(col, item) {
-    const ctx = S.ctx, tags = ctx.h('div', 'board-tags');
-    if (item.priority) tags.append(ctx.chip(item.priority, item.priority === 'P0' || item.priority === 'P1' ? 'warn' : 'quiet'));
-    if (item.followup) tags.append(ctx.chip('Follow-up', 'info'));
-    if (item.retried) tags.append(ctx.chip('Retried', 'quiet'));
-    if (col === 'held') chipsOf(item).forEach((t, i) => {
-      const r = issues(item.reasons)[i];
-      const c = r.kind === 'waits' ? waitingChip(issues(r.waitsFor), item.url, item.waitsOn) : heldChip(item, r, t);
-      c.dataset.reason = r.kind; tags.append(c);
-    });
-    else if (waiting(item)) tags.append(waitingChip(item.waitsFor, item.url, item.waitsOn));
+  // Queue status tags shared by compact list rows and the Issue Inspector: wait/forced/pinned chips plus queueTags().
+  function queueStatusTags(tags, item, compact) {
+    const ctx = S.ctx;
+    if (waiting(item)) tags.append(waitingChip(item.waitsFor, item.url, item.waitsOn, compact));
     else if (forced(item)) tags.append(ctx.chip(`Forced past ${item.waitsFor.map(ctx.depRef).join(', ')}`, 'warn'));
     // Pinned in the order and still in the record's held list (Order first keeps a hold it cannot release): the engine skips it until it is queued.
     const c = ctl() || {}, is = (n) => String(n) === String(item.issue);
     if (Array.isArray(c.order) && Array.isArray(c.held) && c.order.some(is) && c.held.some(is)) tags.append(ctx.chip('Pinned, still held', 'warn'));
-    if (col === 'queue') queueTags(tags, item);
+    queueTags(tags, item, compact);
+  }
+  // Compact tags of a list row in Held or Queue: follow-up, retry, and why it is held or what it waits on.
+  function cardTags(col, item) {
+    const ctx = S.ctx, tags = ctx.h('div', 'board-tags');
+    if (item.followup) tags.append(ctx.chip('Follow-up', 'info'));
+    if (item.retried) tags.append(metaChip('Retried', 'quiet'));
+    if (col === 'held') chipsOf(item).forEach((t, i) => {
+      const r = issues(item.reasons)[i];
+      const c = r.kind === 'waits' ? waitingChip(issues(r.waitsFor), item.url, item.waitsOn, true) : heldChip(item, r, t, true);
+      c.dataset.reason = r.kind; tags.append(c);
+    });
+    else queueStatusTags(tags, item, true);
     return tags;
   }
   // The tags only a Queue row gets: why the belt does not take it yet.
-  function queueTags(tags, item) {
+  function queueTags(tags, item, compact = false) {
     const ctx = S.ctx;
     // Every lane that takes its kind holds a card: it waits for one of them to end.
-    const lw = waiting(item) ? null : laneChip(item.cardKind);
+    const lw = waiting(item) ? null : laneChip(item.cardKind, compact);
     if (lw) tags.append(lw);
     // The machine holds this card back (its cap, its load or its free memory): why, with the reading.
     if (typeof item.room === 'string' && item.room) tags.append(ctx.chip(item.room, 'warn'));
@@ -420,27 +485,20 @@
   // forms). issueLink opens the inline drawer for a local project's #N issue, else links to its issue address or renders
   // plain text; any other r is its text.
   const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x.url || x.name ? x : { ...x, repo: S.d.repo }) : String(r); };
-  // A card in Held or Queue (card). bare: its lines only, with no button, drag or keys (Select is on).
+  // Compact row body in Held or Queue (card). bare: Select is on (no drag/keys/move buttons).
   function waitingCard(el, col, item, bare) {
     const h = S.ctx.h, tags = cardTags(col, item);
+    tags.classList.add('bcard-meta');
+    const isSplit = Boolean(splitHold(item) || slicesOf(item).length);
+    const mine = typeof item.repo !== 'string' || !item.repo || item.repo === S.d.repo;
+    if (isSplit) tags.append(h('span', 'board-seat-summary', 'Closes when parts land'));
+    else if (mine && num(item.issue) !== null && item.issue > 0) {
+      tags.append(h('span', 'board-seat-summary', seatSummary(item, projectOf(S.d.repo))));
+    }
     if (tags.firstChild) el.append(tags);
-    if (num(item.next) !== null) el.append(h('p', 'board-from', item.next === 1 ? 'Next in the queue' : `#${item.next} in the queue`));
-    sliceList(el, item);
-    if (S.released.has(item.issue) && waitsOf(item).length && !(ctl() && issues(ctl().held).includes(item.issue))) {
-      // Each issue it still waits on a link to it, 3 and an "N more" button for the others.
-      const n = h('p', 'board-from');
-      n.append('Released from hold. Still waits on ', S.ctx.text.names(waitsOf(item), null, refOf(item.url), `${item.url} released`), '.');
-      n.setAttribute('role', 'status');
-      el.append(n);
-    }
-    if (S.depSaid.has(item.issue)) {
-      const n = h('p', 'board-from board-deps-said', S.depSaid.get(item.issue).text);
-      n.setAttribute('role', 'status');
-      el.append(n);
-    }
-    if (col === 'held') heldWhy(el, item, bare);
+    if (col === 'held' && S.unlabeled.has(item.issue)) unlabeledNotice(el);
+    statusNotices(el, item, 'released');
     if (!bare) moves(el, item, col);
-    if (col === 'held') changeView(el, item, bare);
   }
   // A card the pick held again after someone changed its text since your release (the snapshot's open.held changed:
   // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to and the text now, side by side,
@@ -476,14 +534,6 @@
     if (bare) box.querySelectorAll('.output-acts').forEach((x) => x.remove());
     el.append(box);
   }
-  // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
-  // card of another project is not set from here: its seats are in that project's record. bare: the seats' line with
-  // no button (Select is on).
-  function cardFoot(el, item, bare) {
-    const mine = typeof item.repo !== 'string' || !item.repo || item.repo === S.d.repo;
-    if (mine && num(item.issue) !== null && item.issue > 0) seats(el, item, projectOf(S.d.repo), bare);
-  }
-
   // ---- a card's own lines on the rows of On the belt, Needs you and Landed today ----
   // The cards being built, in review, that need the owner or that landed today have no column here: their rows are in
   // Overview's On the belt, Needs you and Landed today, and each such row shows the card's own lines under it (foot):
@@ -820,7 +870,9 @@
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
-      ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
-    return { chipsOf, splitChip, rulesLink, card, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+      ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox } = shared);
+    return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, startNow, changeView,
+      queueStatusTags, statusNotices, metaChip, heldChip, refOf, rulesLink, card, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid,
+      startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();

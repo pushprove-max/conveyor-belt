@@ -662,7 +662,7 @@ its reply ends with one of two lines (or puts the line just before a trailing `#
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
   limit leaves out is counted in the evidence, not shown. For each issue that the line names, the reviewer also sees
   whether Conveyor holds it at the time of the review, read from the snapshot's held list, the one that the Board's
-  **Held (not built)** column shows, with its reasons worded as `foreman status` words them: for example
+  **Held Back** section shows, with its reasons worded as `foreman status` words them: for example
   `Conveyor: held (your hold: control release)`, `Conveyor: held (label <built label>: remove the label)` or
   `Conveyor: held (waits for #14)`. An issue that is not in the held list (queued, on the belt, or closed) shows
   `Conveyor: not held`. The snapshot is at most 60 seconds old: an older one is built again first. When no snapshot
