@@ -26,6 +26,7 @@
 #   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
 #                                                        [--decided <decided>]`, the reason on stdin
 #   POST /api/plans/<id>/pick {repo, decision, option, rev}   `plan pick <id> <decision> <option> --rev <rev>`
+#   POST /api/plans/<id>/budget {repo, rev, usd}                 `plan budget <id> <usd> --rev <rev>`
 #   POST /api/plans/<id>/{archive,unarchive,purge,update-issue} {repo, rev}
 #   POST /api/plans/<id>/shots {repo, name, data}        one screenshot, data in base64. A start takes a list of these without repo.
 #   GET /api/plans/<id>/shots/<shotId>?repo=<repo>       DELETE takes {repo}
@@ -53,11 +54,11 @@ import dashboard_server_ssh as _ssh
 
 PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.sh) takes it
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
-PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
+PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() and planbudget() take it
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick|budget)')
 PLAN_SHOT = re.compile(r'/api/plans/([^/]*)/shots/([^/]*)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -93,14 +94,15 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'copy': ({'repo', 'rev', 'name'}, set()),
              'move': ({'repo', 'to', 'rev'}, set()),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()),
+             'budget': ({'repo', 'rev', 'usd'}, set()),
              **{act: ({'repo', 'rev'}, set()) for act in PLAN_CHANGES},
              'shots': ({'repo', 'name', 'data'}, set()), 'remove': ({'repo'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan <act> --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'move': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
-               'pick': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
-PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'move', 'delete', 'restore', 'pick', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
+               'pick': PLAN_READ_LIMIT, 'budget': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
+PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'move', 'delete', 'restore', 'pick', 'budget', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, rev, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -189,7 +191,8 @@ def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
     if (not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body))
-            or (act == 'file' and not plan_file_ok(body))):
+            or (act == 'file' and not plan_file_ok(body))
+            or (act == 'budget' and not plan_usd_ok(body['usd']))):
         return False
     if act == 'shots':
         return plan_shot_ok({'name': body['name'], 'data': body['data']})
@@ -220,6 +223,10 @@ def plan_body_ok(act, body):
     return act != 'start' or plan_start_ok(body)
 
 
+def plan_usd_ok(usd):
+    return type(usd) in (int, float) and not isinstance(usd, bool) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None
+
+
 def plan_start_ok(body):
     shots = body.get('shots', [])
     if not isinstance(shots, list) or len(shots) > PLAN_SHOT_COUNT or not all(map(plan_shot_ok, shots)):
@@ -228,7 +235,7 @@ def plan_start_ok(body):
         return False
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']
     return (all(isinstance(x, str) for x in (cli, model, effort)) and cli in _base.SEAT_CLIS and _base.MODEL.fullmatch(model) is not None
-            and effort in _base.EFFORTS and type(usd) in (int, float) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None)
+            and effort in _base.EFFORTS and plan_usd_ok(usd))
 
 
 def plan_rev_args(act, body):
@@ -285,6 +292,8 @@ def plan_script(act, conv, plan, body, main):
         return f'{conv} plan shots remove {plan} {body["shotId"]}'
     if act == 'pick':
         return f'{conv} plan pick {q(plan)} {q(body["decision"])} {q(body["option"])} --rev {int(body["rev"])}'
+    if act == 'budget':
+        return f'{conv} plan budget {q(plan)} {q(str(body["usd"]))} --rev {int(body["rev"])}'
     if act == 'review':
         return plan_review_script(conv, plan, body, main)
     return plan_launch_script(act, conv, plan, body, main)
