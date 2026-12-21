@@ -6,7 +6,7 @@ Submodules are imported lazily so `runpy.run_module('pylib.tracker.auth')` and
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -43,6 +43,50 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _resolve_host_repo_config(
+    out: dict[str, Any],
+    env: Mapping[str, str] | None,
+    resolve_host: Callable[[str | None, Mapping[str, str] | None], str],
+    validate_repo: Callable[[str | None], str],
+) -> None:
+    from .base import TrackerError
+
+    raw_host = out.get("host")
+    if raw_host is not None and not isinstance(raw_host, str):
+        raise TrackerError(f"invalid tracker.host {raw_host!r}: expected a hostname string")
+    try:
+        out["host"] = resolve_host(raw_host, env)
+    except ValueError as err:
+        raise TrackerError(str(err)) from None
+    raw_repo = out.get("repo")
+    if raw_repo is not None and raw_repo != "":
+        try:
+            out["repo"] = validate_repo(raw_repo)
+        except ValueError as err:
+            raise TrackerError(str(err)) from None
+
+
+def _resolve_azdo_config(out: dict[str, Any]) -> None:
+    from .azdo import parse_base_url, resolve_state_map, validate_markdown_fields
+    from .base import TrackerError
+
+    raw_host = out.get("host")
+    if raw_host is not None and not isinstance(raw_host, str):
+        raise TrackerError(f"invalid tracker.host {raw_host!r}: expected a hostname or URL string")
+    try:
+        display_host, base_url = parse_base_url(raw_host)
+        out["host"] = base_url if base_url.startswith("http://") else display_host
+        if "stateMap" in out:
+            out["stateMap"] = resolve_state_map(out.get("stateMap")).to_dict()
+        if "markdownFields" in out:
+            out["markdownFields"] = list(validate_markdown_fields(out.get("markdownFields")))
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+    raw_auth_ref = out.get("authRef")
+    if raw_auth_ref is not None and (not isinstance(raw_auth_ref, str) or not raw_auth_ref.strip()):
+        raise TrackerError("invalid tracker.authRef: expected a non-empty string")
+
+
 def resolve_tracker_config(
     config: Mapping[str, Any] | None = None,
     *,
@@ -65,25 +109,16 @@ def resolve_tracker_config(
     out["type"] = tracker_type
     if "remote" not in out:
         out["remote"] = cli._default_remote(pack)
-    if tracker_type in ("github", "gitlab"):
-        if tracker_type == "github":
-            from ..forge.github import resolve_host, validate_repo
-        else:
-            from ..forge.gitlab import resolve_host, validate_repo
+    if tracker_type == "github":
+        from ..forge.github import resolve_host, validate_repo
 
-        raw_host = out.get("host")
-        if raw_host is not None and not isinstance(raw_host, str):
-            raise TrackerError(f"invalid tracker.host {raw_host!r}: expected a hostname string")
-        try:
-            out["host"] = resolve_host(raw_host, env)
-        except ValueError as err:
-            raise TrackerError(str(err)) from None
-        raw_repo = out.get("repo")
-        if raw_repo is not None and raw_repo != "":
-            try:
-                out["repo"] = validate_repo(raw_repo)
-            except ValueError as err:
-                raise TrackerError(str(err)) from None
+        _resolve_host_repo_config(out, env, resolve_host, validate_repo)
+    elif tracker_type == "gitlab":
+        from ..forge.gitlab import resolve_host, validate_repo
+
+        _resolve_host_repo_config(out, env, resolve_host, validate_repo)
+    elif tracker_type == "azure-devops":
+        _resolve_azdo_config(out)
     elif tracker_type == "local":
         from .local import (
             DEFAULT_REPO_PATH,
@@ -106,6 +141,7 @@ def get_tracker(
     env: Mapping[str, str] | None = None,
 ) -> TrackerBase:
     """Instantiate the active tracker driver for the project or explicit config."""
+    from . import cli
     from .base import TrackerError
 
     cfg = resolve_tracker_config(config, repo_root=repo_root, env=env)
@@ -120,6 +156,32 @@ def get_tracker(
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
+    if tracker_type == "azure-devops":
+        from .azdo import AzdoTracker
+
+        owners = None
+        if config is None:
+            raw_owners = cli._read_pack(cfg.get("repoRoot")).get("owners")
+            if isinstance(raw_owners, list):
+                owners = [x for x in raw_owners if isinstance(x, str)]
+        try:
+            return AzdoTracker(
+                host=cfg.get("host"),
+                org=cfg.get("org"),
+                project=cfg.get("project"),
+                repo=cfg.get("repo"),
+                remote=cfg.get("remote", "origin"),
+                repo_root=cfg.get("repoRoot"),
+                work_item_type=cfg.get("workItemType"),
+                area_path=cfg.get("areaPath"),
+                state_map=cfg.get("stateMap"),
+                markdown_fields=cfg.get("markdownFields"),
+                auth_ref=cfg.get("authRef"),
+                owners=owners,
+                env=env,
+            )
+        except (ValueError, TypeError) as err:
+            raise TrackerError(str(err)) from None
     if tracker_type == "local":
         from .local import LocalTracker
 

@@ -322,7 +322,7 @@ def _github_env_with_token(cfg, token):
 
 def _github_draft_reach(cfg, root, remote, token):
     try:
-        return tcli._github_reach(
+        return tcli._driver_reach(
             cfg, root, include_auth=True, remote=remote, env=_github_env_with_token(cfg, token)
         )
     except (tbase.TrackerError, tauth.AuthError) as e:

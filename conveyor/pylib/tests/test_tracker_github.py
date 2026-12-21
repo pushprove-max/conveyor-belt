@@ -399,7 +399,7 @@ class GitHubForgeAndBridgeTests(unittest.TestCase):
                 os.chdir(orig)
 
     def test_cli_test_honors_pack_remote_over_origin(self):
-        # Bug caught: cli._github_reach dropping pack.remote so `tracker test` probed origin fork instead of upstream.
+        # Bug caught: cli._driver_reach dropping pack.remote so `tracker test` probed origin fork instead of upstream.
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".conveyor"), exist_ok=True)
             with open(os.path.join(tmp, ".conveyor", "project.json"), "w", encoding="utf-8") as f:

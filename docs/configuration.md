@@ -73,8 +73,17 @@ Some pack settings that this site names:
     organization name or slug. `team` is the team key or ID.
   - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as Azure DevOps.
     `useWorkItems` is `true` or `false`.
-  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names.
-    `markdownFields` lists provider field names that hold Markdown text.
+  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names using
+    keys `open` (comma-separated list), `closed`, and `notPlanned`. For `azure-devops`, Conveyor defaults to the
+    `Agile` preset (`open`: `New, Active`, `closed`: `Closed`, `notPlanned`: `Removed`) and recognizes `Basic`
+    (`open`: `To Do, Doing`, `closed`: `Done`, `notPlanned`: `Done`) and `Scrum` (`open`: `New, Approved, Committed`,
+    `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. `markdownFields` lists provider field names
+    that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
+    `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
+  - Azure DevOps credentials: `AZDO_PAT` (Basic auth) and the `az account get-access-token` fallback (Entra bearer
+    token) apply only to `https://dev.azure.com`. For an on-prem Azure DevOps Server URL or any other non-default
+    host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type azure-devops --method <cli|env|token>
+    --host <base_url>` and set `tracker.authRef`.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
     fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
   - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (default, Conveyor's state folder)

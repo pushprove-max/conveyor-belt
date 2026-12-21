@@ -172,7 +172,7 @@ def _cmd_capabilities(args: list[str]) -> int:
         pack = _read_pack(_git_toplevel())
         tracker = _tracker_block(pack)
         tracker_type = tracker["type"]
-        if tracker_type == "github":
+        if tracker_type in ("github", "azure-devops"):
             from . import get_tracker
 
             caps = get_tracker(tracker).capabilities()
@@ -263,7 +263,7 @@ def _local_reach(tracker: dict[str, Any], root: str | None) -> list[dict[str, An
     return reach.get("checks", [])
 
 
-def _github_reach(
+def _driver_reach(
     tracker: dict[str, Any],
     root: str | None,
     *,
@@ -277,7 +277,7 @@ def _github_reach(
     reach = get_tracker(cfg, repo_root=root, env=env).reach_check()
     items = reach.get("checks", [])
     if not include_auth:
-        items = [item for item in items if item.get("name") != "auth"]
+        items = [item for item in items if item.get("name") != "auth" or not item.get("ok")]
     return (
         reach.get("host") or tracker.get("host"),
         reach.get("repo") or tracker.get("repo"),
@@ -302,13 +302,16 @@ def _run_test_checks(
             raise TrackerError("invalid tracker.authRef: expected a non-empty string")
         auth_check = _check_auth_ref(tracker_type, auth_ref)
         checks.append(auth_check)
-        if tracker_type == "github" and auth_check["ok"] and auth_check.get("method") == "cli":
-            resolved_host, resolved_repo, visibility, extra = _github_reach(
+        if auth_check["ok"] and (
+            (tracker_type == "github" and auth_check.get("method") == "cli")
+            or tracker_type == "azure-devops"
+        ):
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
                 tracker, root, include_auth=False, remote=remote
             )
             checks.extend(extra)
-    elif tracker_type == "github":
-        resolved_host, resolved_repo, visibility, extra = _github_reach(
+    elif tracker_type in ("github", "azure-devops"):
+        resolved_host, resolved_repo, visibility, extra = _driver_reach(
             tracker, root, include_auth=True, remote=remote
         )
         checks.extend(extra)
