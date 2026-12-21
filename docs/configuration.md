@@ -1108,6 +1108,20 @@ picks again, find and fix the cause of the blocks, and then run `conveyor.sh con
 `conveyor.sh control release` of an issue or of a card that you run also sets the count back to zero. When Conveyor
 cannot read the count, the picks also stop, and `conveyor.sh control resume` starts the count again.
 
+## Timed pause and quiet hours
+
+A timed pause sets `mode` to `"pause"` and stores a UTC ISO-8601 end time in `pauseUntil` (in the project's control
+record for `conveyor.sh control pause`, or in the host file for `conveyor.sh machine pause`). When that time passes,
+Conveyor clears `pauseUntil`, sets `mode` back to running, and logs `conveyor: timed pause ended at <time>; resuming`.
+A project timed pause does not clear a sign-in pause (`signin` is not `null`). Plain `pause`, `resume`, and `stop`
+clear `pauseUntil` ([Commands](commands.md)).
+
+`rules.quiet` in the control record sets recurring UTC quiet hours as `HH:MM-HH:MM`, or `null` when off
+(`conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`, or **Quiet hours (UTC)** under **Rules › Belt & lanes** on the
+Board). Start and end must differ, and overnight windows such as `22:00-06:00` work. From the start time up to the end
+time in UTC, Conveyor starts no new cards and reports `paused by quiet hours (until <HH:MM> UTC)`. Running cards
+finish, and picks resume when the window ends.
+
 ## Split large issues
 
 The rule **Split large issues** on the Rules tab sets what Conveyor does with a large issue before it builds it. It

@@ -221,7 +221,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   rebase session gets the smaller of the dollars left under the active limits as its `--max-budget-usd`. With less
   than $1 left under any active limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `quiet`, which is `null`, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it

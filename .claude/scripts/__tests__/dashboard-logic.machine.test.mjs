@@ -7,10 +7,18 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/panels/machine.js', import.meta.url), 'utf8');
+const appSrc = readFileSync(new URL('../../dashboard/app.js', import.meta.url), 'utf8');
+const headSrc = readFileSync(new URL('../../dashboard/head.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_APP: { panel() {} } } };
 vm.runInNewContext(src, ctx);
 const R = () => ctx.window.DASH_MACHINE_RULES;
 const LIMIT = 'paused by all-projects daily limit';
+
+const headWin = { document: {} };
+headWin.window = headWin;
+vm.runInNewContext(appSrc, headWin);
+vm.runInNewContext(headSrc, { window: headWin });
+const TP = () => headWin.DASH_APP.timedPause;
 
 // Bug it catches: with the machine state at the all-projects pause and one project's snapshot still saying running,
 // that project's Foreman had no limit chip until its own snapshot caught up.
@@ -48,4 +56,35 @@ test('foremanLinks: gates links on terminalsOn and preserves all projects only f
   assert.deepEqual([...R().foremanLinks(['api'], true, true)], ['api'], 'group of one returns its project');
   assert.deepEqual([...R().foremanLinks(['api', 'web'], false, true)], ['api'], 'non-group keeps only the first project');
   assert.deepEqual([...R().foremanLinks(['api'], false, true)], ['api'], 'single project returns itself');
+});
+
+// Bug it catches (#3877 E1/E2/E3): timedPause rejected real .000000+00:00 reset timestamps, formatted durations
+// with its own helper instead of app.js ago(), and prefixed "Resumes in " before "resuming…".
+test('timedPause.resumeText: uses app.js ago(), handles +00:00 fractional UTC, and says Resuming… once past', () => {
+  const nowMs = Date.parse('2026-12-21T02:00:00Z');
+  assert.equal(TP().resumeText('2026-12-21T04:15:00Z', nowMs), 'Resumes in 2 h 15 min');
+  assert.equal(TP().resumeText('2026-12-21T04:15:00.000000+00:00', nowMs), 'Resumes in 2 h 15 min');
+  assert.equal(TP().resumeText('2026-12-21T02:14:08Z', nowMs), 'Resumes in 14 min');
+  assert.equal(TP().resumeText('2026-12-21T02:00:42Z', nowMs), 'Resumes in under a minute');
+  assert.equal(TP().resumeText('2026-12-22T03:00:00Z', nowMs), 'Resumes in 1 d 1 h');
+  assert.equal(TP().resumeText('2026-12-21T02:00:00Z', nowMs), 'Resuming…');
+  assert.equal(TP().resumeText('2026-12-21T01:59:59Z', nowMs), 'Resuming…');
+  assert.equal(TP().resumeText('2026-02-30T00:00:00Z', nowMs), null);
+  assert.equal(TP().resumeText('2026-12-21T05:00:00+02:00', nowMs), null);
+  assert.equal(TP().resumeText('bad', nowMs), null);
+});
+
+// Bug it catches (#3877 E1): "Until next 5h reset" disappeared for real .000000+00:00 reset strings or sent a
+// non-canonical --until timestamp that the server and control writer refuse.
+test('timedPause.options: accepts real +00:00 fractional UTC resets and normalizes --until to Z', () => {
+  const nowMs = Date.parse('2026-12-21T02:00:00Z');
+  const labels = (r) => Array.from(TP().options(r, nowMs), (o) => o.label);
+  assert.deepEqual(labels(null), ['1 hour', '2 hours', '4 hours']);
+  assert.deepEqual(labels('2026-12-21T01:00:00.000000+00:00'), ['1 hour', '2 hours', '4 hours']);
+  assert.deepEqual(labels('2026-12-21T05:00:00+02:00'), ['1 hour', '2 hours', '4 hours']);
+  assert.deepEqual(labels('2026-12-21T05:00:00Z'), ['1 hour', '2 hours', '4 hours', 'Until next 5h reset']);
+
+  const pick = (r) => { const o = TP().options(r, nowMs)[3]; return { label: o.label, args: [...o.args] }; };
+  assert.deepEqual(pick('2026-12-21T05:00:00.000000+00:00'), { label: 'Until next 5h reset', args: ['--until', '2026-12-21T05:00:00Z'] });
+  assert.deepEqual(pick('2026-12-21T05:00:00.000001+00:00'), { label: 'Until next 5h reset', args: ['--until', '2026-12-21T05:00:01Z'] });
 });

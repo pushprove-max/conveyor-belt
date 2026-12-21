@@ -49,35 +49,122 @@
     const running = k === null ? 'The cards running finish.' : k === 0 ? 'No card is running.' : k === 1 ? 'The 1 card running finishes.' : `The ${k} cards running finish.`;
     return `Paused: today's spend of every project${spent} reached 90% of the${n(d.dayUsd) > 0 ? ` ${ctx.money(d.dayUsd)}` : ''} all-projects daily limit. ${running} No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.`;
   }
-  let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null}
+  // Matches snapshot/hostcli.py reset_time(): UTC with optional fractional seconds and Z or +00:00.
+  const PAUSE_UTC = /^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?(?:Z|\+00:00)$/;
+  const parseUtcParts = (iso) => {
+    if (typeof iso !== 'string') return null;
+    const m = PAUSE_UTC.exec(iso);
+    if (!m) return null;
+    const ms = Date.parse(`${m[1]}Z`);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString() !== `${m[1]}.000Z`) return null;
+    const frac = m[2] || '';
+    return { ms, frac, value: ms + (frac ? Number(frac) * 1000 : 0) };
+  };
+  const parseUtc = (iso) => {
+    const p = parseUtcParts(iso);
+    return p ? p.value : NaN;
+  };
+  // Canonical YYYY-MM-DDTHH:MM:SSZ for control/machine pause --until (rounds any nonzero fraction up a second).
+  const toPauseUtc = (p) => new Date(p.ms + (p.frac && /[1-9]/.test(p.frac) ? 1000 : 0)).toISOString().replace(/\.000Z$/, 'Z');
+  const resumeText = (iso, nowMs = Date.now()) => {
+    const target = parseUtc(iso);
+    if (!Number.isFinite(target)) return null;
+    const left = target - nowMs;
+    if (left <= 0) return 'Resuming…';
+    return `Resumes in ${window.DASH_APP.ago(left)}`;
+  };
+  const timedPauseOptions = (resetIso, nowMs = Date.now()) => {
+    const opts = [
+      { label: '1 hour', args: ['--for', '1h'] },
+      { label: '2 hours', args: ['--for', '2h'] },
+      { label: '4 hours', args: ['--for', '4h'] },
+    ];
+    const rp = parseUtcParts(resetIso);
+    if (rp && Number.isFinite(rp.value) && rp.value > nowMs) opts.push({ label: 'Until next 5h reset', args: ['--until', toPauseUtc(rp)] });
+    return opts;
+  };
+  const timedPauseSelect = (h, act, label, resetIso, onPick) => {
+    const sel = h('select', 'field board-select pause-timed');
+    sel.dataset.act = act;
+    sel.setAttribute('aria-label', label);
+    const blank = h('option', null, 'For…');
+    blank.value = '';
+    sel.append(blank);
+    const opts = timedPauseOptions(resetIso);
+    opts.forEach((o, i) => {
+      const el = h('option', null, o.label);
+      el.value = String(i);
+      sel.append(el);
+    });
+    sel.addEventListener('change', () => {
+      const idx = sel.value === '' ? -1 : Number(sel.value);
+      sel.value = '';
+      if (idx >= 0 && opts[idx]) onPick(opts[idx].args.slice());
+    });
+    return sel;
+  };
+  const timedPauseChip = (h, ctx, iso, nowMs = Date.now()) => {
+    const target = parseUtc(iso);
+    const text = resumeText(iso, nowMs);
+    if (!text) return null;
+    const c = ctx.chip(text, 'warn');
+    c.classList.add('pause-resume-chip');
+    c.dataset.pauseUntil = iso;
+    c.title = `Paused until ${window.DASH_APP.stamp(target, { date: true })}`;
+    return c;
+  };
+  const timedPauseTick = (root, nowMs = Date.now()) => {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    root.querySelectorAll('[data-pause-until]').forEach((el) => {
+      const text = resumeText(el.dataset.pauseUntil, nowMs);
+      if (text && el.textContent !== text) el.textContent = text;
+    });
+  };
+  window.DASH_APP.timedPause = { resumeText, options: timedPauseOptions, select: timedPauseSelect, chip: timedPauseChip, tick: timedPauseTick };
+
+  let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null, pauseUntil?}
   let lastMachine = null;
   // Pause and resume undo each other: one click, and the line that says it was done has Undo. While the change waits
   // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
   // through takes back a change the loop never showed: the state read is right again, so the button comes back.
-  function sendMachine(act, back, onDone) {
+  function sendMachine(act, back, onDone, args) {
     if (!lastMachine) return false;
     const { el, d, ctx } = lastMachine;
+    const margs = act === 'pause' && Array.isArray(args) && args.length ? args : null;
     // A refused or unanswered change leaves the machine as the host last took it: that state stays (to).
     const was = (sent && sent.state === d.state && sent.to) || null;
-    const say = (text, undo, to, ok) => {
-      sent = { text, state: d.state, undo, to: to || was };
+    const say = (text, undo, to, ok, pauseUntil) => {
+      sent = { text, state: d.state, undo, to: to || was, pauseUntil };
       el.dataset.key = '';
       machine(el, d, ctx);
       if (typeof onDone === 'function') onDone(text, undo, ok);
     };
-    ctx.post('machine', { action: act }).then((r) => r.text().then((t) => (r.ok
-      ? [`${act === 'pause' ? 'Paused' : 'Resumed'} every project. The head shows it in about a minute.`, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running', true]
-      : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null, false])),
-    () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false]).then(([text, undo, to, ok]) => say(text, undo, to, ok));
+    const body = margs ? { action: act, args: margs } : { action: act };
+    ctx.post('machine', body).then((r) => r.text().then((t) => {
+      if (!r.ok) return [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null, false, undefined];
+      const match = act === 'pause' ? /paused until ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)/.exec(t) : null;
+      const pu = match ? match[1] : null;
+      const puMs = pu ? parseUtc(pu) : NaN;
+      const msg = act === 'pause'
+        ? `${Number.isFinite(puMs) ? `Paused every project until ${window.DASH_APP.stamp(puMs, { date: true })}` : 'Paused every project'}. The head shows it in about a minute.`
+        : 'Resumed every project. The head shows it in about a minute.';
+      return [msg, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running', true, pu];
+    }),
+    () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false, undefined]).then(([text, undo, to, ok, pu]) => say(text, undo, to, ok, pu));
     return true;
   }
   function machine(el, d, ctx) {
     lastMachine = { el, d, ctx };
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
     if (sent && sent.state !== d.state) sent = null;
+    const bp = window.DASH_APP.partData && window.DASH_APP.partData('board');
+    const reset = (bp && bp.guard && typeof bp.guard.fiveHourResetsAt === 'string' && bp.guard.fiveHourResetsAt) || null;
+    const pauseUntil = sent && sent.state === d.state && sent.pauseUntil !== undefined
+      ? sent.pauseUntil
+      : (d.state === 'paused' && typeof d.pauseUntil === 'string' && d.pauseUntil ? d.pauseUntil : null);
     // "Build machine" only when one is set up; on one machine Conveyor runs on this one (#112).
     const where = ctx.answerer === 'the build machine' ? 'Build machine' : 'This machine';
-    const key = JSON.stringify([d.host, where, d.state, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.dayUsd, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
+    const key = JSON.stringify([d.host, where, d.state, pauseUntil, reset, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.dayUsd, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
     if (el.dataset.key === key) return;
     const held = el.contains(el.ownerDocument.activeElement) ? el.ownerDocument.activeElement.dataset.act : null;
     el.dataset.key = key;
@@ -103,7 +190,7 @@
     cost.classList.add('machine-cost');
     cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}`;
     const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, 'step has', 'steps have')} no price`, 'warn')] : []);
-    const parts = [name, state(), slots, cost, ...gap()];
+    const parts = [name, state(), ...(pauseUntil ? [timedPauseChip(h, ctx, pauseUntil)].filter(Boolean) : []), slots, cost, ...gap()];
     if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped' || d.state === LIMIT) && !(sent && sent.undo)) {
       const act = d.state === 'paused' ? 'resume' : 'pause';
       // Named by its scope, so it is not taken for one project's pause or the Board's.
@@ -112,7 +199,9 @@
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
       b.addEventListener('click', () => { b.disabled = true; sendMachine(act); });
       // What it does, printed at phone width (ct-base.css, .phone-note), where no hover text shows.
-      parts.push(b, h('span', 'phone-note', b.title));
+      parts.push(b);
+      if (act === 'pause') parts.push(timedPauseSelect(h, 'machine-pause-timed', 'Pause all projects for a set time', reset, (args) => sendMachine('pause', false, null, args)));
+      parts.push(h('span', 'phone-note', b.title));
     }
     // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is
     // set first: on the Board it opens that panel (a click with a key held opens it as a link, as a tile does).
@@ -162,7 +251,7 @@
       part: 'machine',
       draw: machine,
       set: (read) => (sent && sent.to && sent.state === read ? sent.to : null),
-      send: (act, back, onDone) => sendMachine(act, back, onDone),
+      send: (act, back, onDone, args) => sendMachine(act, back, onDone, args),
     },
     tiles: [
       // With the all-projects daily limit on (the machine part's dayUsd), "of $<limit>" after the figure, in the warning

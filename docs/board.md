@@ -426,8 +426,11 @@ the note under **Pause all projects** say what the button does, at each width.
   is zero, the title is "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
   `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
-  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
-    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The pause is saved within seconds of your click, also while
+  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, a **For…** timed-pause
+    menu (**1 hour**, **2 hours**, **4 hours**, and **Until next 5h reset** when a future reset time is known), **Stop now and requeue N cards** and
+    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
+    is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
+    time). This is the one pause of a project. The pause is saved within seconds of your click, also while
     a turn picks cards. When the pause is not saved and you picked another project before the answer came, the line
     names the project of the pause: "Not done for <project>: ...". After it is saved, the loop picks no more cards, also in a turn that started before it. Cards
     that started before the pause go on to their end. A release that waits on its fix cards or its notes card still
@@ -982,7 +985,9 @@ On the right of the strip:
 - **Show** (only with two or more projects) filters the whole page to one project, and sorts every list of more than
   one project by project.
 - **Machine Pulse** shows the machine's state, the machine slots in use and today's cost of every project. Click it for
-  **Pause all projects**, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
+  **Pause all projects**, a **For…** timed-pause menu beside it (**1 hour**, **2 hours**, **4 hours**, and **Until next
+  5h reset** when a future reset time is known), a **Resumes in <remaining>** countdown chip while a timed machine pause
+  is active, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
   Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
 - **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
   **Show** filters to, or of every project when **Show** is at all projects.
@@ -1834,7 +1839,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
-3. **Belt & lanes**: Cards at once and Lanes.
+3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
 4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Card Spine, Run tests in the Test
    step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once,
    Release suite runs on and Nightly whole-suite test.
@@ -2129,6 +2134,10 @@ one control, and the value in force is the selected part.
      on the belt. A card in its land step does not count while it is actively landing, though it keeps its lane. A landing
      card that is waiting on main or another card still counts. When you lower Cards at once below the
      cards on the belt, a free lane that would start a queued card says that the belt is full.
+
+     **Quiet hours (UTC)** sets a recurring daily UTC window (`HH:MM-HH:MM`, including overnight windows such as
+     `22:00-06:00`) when Conveyor starts no new cards while running cards finish. Leave the field empty or press **Off**
+     to clear it.
    - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
      test limits.

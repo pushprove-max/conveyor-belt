@@ -719,10 +719,11 @@ _PANELS_JQ='
         ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
       {error: null, data: {host: $conv.host, dayUsd: $dl,
         state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and today and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
+        pauseUntil: (([$R[].snap.health.machine | objects][0] // null) | if .paused == true and (.pauseUntil | type) == "string" and .pauseUntil != "" then .pauseUntil else null end),
         cap: ($R | slots), used: ([$R[] | used] | add), todayUsd: ([$R[].snap.cost.today] | total),
         todayExact: ([$R[] | select(today) | .snap.cost.todayExact] | total), todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,
-          mode: ($s.control.mode // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
+          mode: ($s.control.mode // null), pauseUntil: ($s.control.pauseUntil // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
           used: (first($behind[] | select(.repo == $r.repo) | .building | numbers) // ([$s.belt[] | select(counted)] | length)),
           needs: (([$s.needsYou.waiting[], $s.needsYou.blocked[], ($s.needsYou.before | arrays | .[]), ($s.needsYou.pipeline | arrays | .[]), ($s.needsYou.farDeps | arrays | .[]), ($s.needsYou.shutDeps | arrays | .[]), ($s.needsYou.asks | arrays | .[]) | {card, issue, name: (.name // null), title}] | few($r))
             + [$dec.decisions | arrays | .[] | select(.repo == $r.repo) | {repo, decision: .id, title: .question}]),

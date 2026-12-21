@@ -128,6 +128,7 @@ import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_handler as _handler
 import dashboard_server_history as _history
+import dashboard_server_notes as _notes
 import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
 import dashboard_server_plans as _plans
@@ -148,7 +149,7 @@ import dashboard_server_term_ws_proto as _term_ws_proto
 import dashboard_server_testsreset as _testsreset
 
 _PARTS = (
-    _base, _feed, _control, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
+    _base, _feed, _control, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
     _pages, _plans, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
     _term_file, _term_ws_attach, _term_ws_proto, _term_ws, _handler,
 )

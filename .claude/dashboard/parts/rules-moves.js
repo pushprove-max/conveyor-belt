@@ -73,7 +73,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'card account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps',nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps',nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours (UTC)' };
   // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -214,11 +214,12 @@
       if (key === 'pushbatchtests' || key === 'teststep' || key === 'mutwhen') { r.rules[key] = o; return; } // linked or all; on or solo; off, test, build or both
       if (key === 'mutmin') { r.rules[key] = Number(o); return; } // the minimum score of Mutation checks, 1 to 100
       if (key === 'serena') { r.rules[key] = o === 'off' ? [] : o.split(',').sort(); return; } // the roles, sorted as the record keeps them
+      if (key === 'quiet') { r.rules[key] = o === 'off' ? null : o; return; }
       if (!isArea(key)) { r.rules[key] = o === 'on'; return; }
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop', 'quiet'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -361,7 +362,7 @@
   // checks.
   const R = (...ks) => ks.map((k) => `rules.${k}`);
   const ROWKEYS = {
-    build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'], guard5h: ['guard5h'],
+    build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], quiet: R('quiet'), guard: ['guard'], guard5h: ['guard5h'],
     atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
     teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
@@ -383,7 +384,7 @@
     cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude', guard5h: 'guard usage claude five hour',
     'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', pushbatch: 'github tests',
     builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
-    cap: 'parallel concurrency', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',
+    cap: 'parallel concurrency', quiet: 'schedule hours utc window pause overnight', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',
   };
   // One rule: its name and what it does, then its control.
   function row(key, name, what, ...kids) {

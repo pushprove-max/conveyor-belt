@@ -14,7 +14,7 @@ import sys
 import time
 
 from .. import views
-from ..control.checks import quietok
+from ..control.checks import quietok, utc
 from . import procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
 from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
@@ -306,14 +306,18 @@ def nohost(f):
 
 
 def mhost(f):
-    """mhost(): the host's cap and pause, {unread: true} when the host file does not read; None with neither."""
+    """mhost(): the host's cap, pause, and timed pause end, {unread: true} when the host file does not read; None with neither."""
     if nohost(f):
         return None
     h = procs.hostjson(f)
     if not isinstance(h, dict):
         return {"unread": True}
     cap = h.get("cap")
-    o = {"cap": int(cap // 1) if isnum(cap) and cap >= 1 else None, "paused": h.get("mode") == "pause"}
+    paused = h.get("mode") == "pause"
+    pu = h.get("pauseUntil") if paused else None
+    o = {"cap": int(cap // 1) if isnum(cap) and cap >= 1 else None, "paused": paused}
+    if isinstance(pu, str) and utc(pu):
+        o["pauseUntil"] = pu
     return o if o["cap"] is not None or o["paused"] else None
 
 

@@ -236,5 +236,42 @@ process.stdout.write(JSON.stringify(out));
                                  f'suite_file_rest_ok unexpectedly accepted {name} rejected by heals-ssot.js')
 
 
+class TimedPauseAndQuietControlContract(unittest.TestCase):
+    # Bug it catches: control_ok/machine_ok rejected valid timed-pause args or quiet=... rules, or accepted
+    # out-of-range durations, bad UTC dates, equal quiet-hours bounds, quiet=on, or extra args.
+    def test_control_ok_pause_and_quiet(self):
+        for args in ([], ['--for', '1m'], ['--for', '1440m'], ['--for', '1h'], ['--for', '168h'],
+                     ['--until', '2026-12-21T05:00:00Z'], ['--until', '00:00'], ['--until', '23:59']):
+            with self.subTest(ok_pause=args):
+                self.assertTrue(dh.ds.control_ok({'action': 'pause', 'args': args, 'repo': 'sample'}))
+        for args in (['--for'], ['--for', '0m'], ['--for', '1441m'], ['--for', '0h'], ['--for', '169h'],
+                     ['--for', '2d'], ['--until', '2026-13-01T00:00:00Z'], ['--until', '24:00'],
+                     ['--until', '22:00', 'extra'], ['--bad', '1h']):
+            with self.subTest(bad_pause=args):
+                self.assertFalse(dh.ds.control_ok({'action': 'pause', 'args': args, 'repo': 'sample'}))
+        for args in (['quiet=off'], ['quiet=13:00-21:00'], ['quiet=22:00-06:00'], ['quiet=22:00-06:00', 'P3=off']):
+            with self.subTest(ok_quiet=args):
+                self.assertTrue(dh.ds.control_ok({'action': 'rules', 'args': args, 'repo': 'sample'}))
+        for args in (['quiet=on'], ['quiet=22:00-22:00'], ['quiet=25:00-06:00'], ['quiet='], ['quiet=22:00']):
+            with self.subTest(bad_quiet=args):
+                self.assertFalse(dh.ds.control_ok({'action': 'rules', 'args': args, 'repo': 'sample'}))
+        self.assertFalse(dh.ds.RULE.fullmatch('quiet=on'))
+
+    # Bug it catches: machine_ok rejected timed-pause args or accepted non-pause actions with args, and
+    # machine_script dropped or failed to quote timed-pause arguments.
+    def test_machine_ok_and_script_timed_pause(self):
+        for body in ({'action': 'pause'}, {'action': 'resume'}, {'action': 'pause', 'args': []},
+                     {'action': 'pause', 'args': ['--for', '2h']},
+                     {'action': 'pause', 'args': ['--until', '2026-12-21T05:00:00Z']}):
+            with self.subTest(ok_machine=body):
+                self.assertTrue(dh.ds.machine_ok(body))
+        for body in ({'action': 'resume', 'args': ['--for', '1h']}, {'action': 'pause', 'args': ['--for', '200h']},
+                     {'action': 'pause', 'args': '--for 1h'}, {'action': 'pause', 'args': ['--for', '1h'], 'repo': 'x'}):
+            with self.subTest(bad_machine=body):
+                self.assertFalse(dh.ds.machine_ok(body))
+        self.assertIn("machine pause --for 2h", dh.ds.machine_script('pause', '/srv/main', 'host', args=['--for', '2h']))
+        self.assertNotIn('--for', dh.ds.machine_script('resume', '/srv/main', 'host', args=['--for', '2h']))
+
+
 if __name__ == '__main__':
     unittest.main()

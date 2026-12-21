@@ -186,9 +186,10 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPReq
         except ValueError as e:
             return self.reply(503, str(e))
         if machine:
-            action, args = 'machine', [body['action']] + ([str(body['usd'])] if 'usd' in body else [])
+            margs = body.get('args') if body['action'] == 'pause' else None
+            action, args = 'machine', [body['action']] + ([str(body['usd'])] if 'usd' in body else list(margs or ()))
             try:
-                script = _control.machine_script(body['action'], main, target, body.get('usd'))
+                script = _control.machine_script(body['action'], main, target, body.get('usd'), margs)
             except ValueError as e:
                 return self.reply(503, str(e))
         else:

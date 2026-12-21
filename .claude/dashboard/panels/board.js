@@ -402,6 +402,11 @@
     state.dataset.state = st || '';
     const chip = S.ctx.chip(word, tone);
     state.append(h('span', 'board-label', 'This project'), chip);
+    const c = ctl();
+    if (c && c.mode === 'pause' && typeof c.pauseUntil === 'string' && c.pauseUntil && window.DASH_APP.timedPause) {
+      const rc = window.DASH_APP.timedPause.chip(h, S.ctx, c.pauseUntil);
+      if (rc) state.append(rc);
+    }
     if (d.loop === false) state.append(S.ctx.chip('Not running on the build machine', 'quiet'));
     // The commit the running loop started on, so a loop left on old code is seen: on the state's hover and tap, never
     // as a code on the bar.
@@ -423,7 +428,11 @@
     const live = issues(d.building).filter(ends).length + issues(d.review).filter(ends).length;
     const cost = `${live} ${live === 1 ? 'card' : 'cards'}`;
     // Pause and Resume undo each other; Stop now cannot be undone (the work in progress is lost): its second click says so.
-    if (mode === 'run') acts.append(button(`Pause ${repo} after current`, null, 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r))));
+    if (mode === 'run') {
+      acts.append(button(`Pause ${repo} after current`, null, 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r))));
+      const reset = d.guard && typeof d.guard.fiveHourResetsAt === 'string' ? d.guard.fiveHourResetsAt : null;
+      if (window.DASH_APP.timedPause) acts.append(window.DASH_APP.timedPause.select(h, 'pause-timed', `Pause ${repo} for a set time`, reset, (args) => send('pause', args, null, null, (r) => send('resume', [], null, r))));
+    }
     // Its Undo is read when clicked: a kept Resume (rows()) is the same button when paused and when stopped.
     else acts.append(button(`Resume ${repo}`, 'btn-primary', 'resume', `Resume ${repo}: Conveyor picks again`, () => send('resume', [], null, null, (ctl() || {}).mode === 'pause' ? (r) => send('pause', [], null, r) : null)));
     const armed = S.armed === 'stop';

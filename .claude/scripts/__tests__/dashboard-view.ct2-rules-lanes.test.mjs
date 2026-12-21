@@ -534,3 +534,27 @@ test('Rules lanes: live snapshot refresh at cap 1 keeps queue and link nodes in 
   assert.equal(row(w1).querySelector('.lanes-one .lanes-queue'), q1, 'cap-1 .lanes-queue keeps its node');
   assert.equal(q1.querySelector('li.lanes-q[data-issue="22"] a[href]'), a1, 'cap-1 queued link keeps its node');
 });
+
+// Bug it catches: Quiet hours (UTC) missing from Rules > Belt & lanes, sent invalid or equal-bound windows, or failed
+// to send quiet=HH:MM-HH:MM and quiet=off.
+test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns off', async () => {
+  const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = null; });
+  const qrow = () => rulesP(w).querySelector('.rules-row[data-rule="quiet"]');
+  assert.ok(qrow(), 'quiet row is rendered');
+  assert.equal(qrow().closest('[data-set]').dataset.set, 'belt', 'quiet row is under Belt & lanes');
+  assert.equal(qrow().dataset.keys, 'rules.quiet', 'quiet row declares control-defaults key');
+
+  const input = qrow().querySelector('[data-act="quiet-window"]');
+  input.value = '22:00-22:00';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [], 'equal start/end is refused client-side');
+
+  input.value = '22:00-06:00';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: '22:00-06:00' } })) };
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [{ action: 'rules', args: ['quiet=22:00-06:00'], repo: 'sample' }]);
+  assert.ok(act(qrow(), 'quiet-off'), 'Off button appears when quiet hours are active');
+
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: null } })) };
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-off').click()), [{ action: 'rules', args: ['quiet=off'], repo: 'sample' }]);
+});

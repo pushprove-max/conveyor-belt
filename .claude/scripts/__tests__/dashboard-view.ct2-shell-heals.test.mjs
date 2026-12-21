@@ -684,3 +684,70 @@ test('command palette runs Pause/Resume with Undo toast, switches scope, and foc
     w.fetch = origFetch;
   }
 });
+
+// Bug it catches (#3877 E1/E2/E3): timed-pause menu missing beside Pause or in Machine Pulse header, omitted
+// "Until next 5h reset" with real .000000+00:00 reset timestamps, sent non-canonical --until args, skipped stamp()
+// on the chip title or machine reply line, or showed "Resumes in resuming…" after the end time passed.
+test('timed-pause menu offers durations, gates 5h reset, and ticks countdown chip', async () => {
+  const nowMs = Date.parse('2026-12-21T02:00:00Z');
+  const futureReset = '2026-12-21T05:00:00.000000+00:00';
+  const w = v2({ width: 1381, query: '?tab=overview', now: nowMs });
+  const tp = w.DASH_APP.timedPause;
+
+  const data = full();
+  data.panels.board.data.state = 'running';
+  data.panels.board.data.control.mode = 'run';
+  data.panels.board.data.guard = { fiveHourResetsAt: futureReset };
+  data.panels.machine.data.state = 'running';
+  const posts = [];
+  const origFetch = w.fetch;
+  w.fetch = async (url, init = {}) => {
+    if (String(init.method || 'GET').toUpperCase() === 'POST') {
+      const body = JSON.parse(init.body);
+      posts.push({ url: String(url), body });
+      const text = url === 'machine'
+        ? 'conveyor: the machine\'s Conveyor is paused until 2026-12-21T04:00:00Z: no project starts a new card'
+        : JSON.stringify({ mode: 'pause', pauseUntil: '2026-12-21T03:00:00Z' });
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => text };
+    }
+    return origFetch.call(w, url, init);
+  };
+  try {
+    deliver(w, data);
+    await settle();
+
+    const projSel = $(w, '[data-act="pause-timed"]');
+    assert.ok(projSel, 'project timed-pause menu renders beside Pause');
+    assert.deepEqual(Array.from(projSel.options, (o) => o.textContent), ['For…', '1 hour', '2 hours', '4 hours', 'Until next 5h reset']);
+    const machSel = $(w, '#machine-head [data-act="machine-pause-timed"]');
+    assert.ok(machSel, 'Machine Pulse timed-pause menu renders beside Pause all projects');
+    assert.deepEqual(Array.from(machSel.options, (o) => o.textContent), ['For…', '1 hour', '2 hours', '4 hours', 'Until next 5h reset']);
+
+    projSel.value = '3';
+    projSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await settle();
+    assert.deepEqual(posts[0], { url: 'control', body: { action: 'pause', args: ['--until', '2026-12-21T05:00:00Z'], repo: 'sample' } });
+    const projChip = $(w, '.board-state [data-pause-until="2026-12-21T03:00:00Z"]');
+    assert.ok(projChip, 'project countdown chip shows after timed pause');
+    assert.match(projChip.textContent, /^Resumes in /);
+    assert.equal(projChip.title, `Paused until ${w.DASH_APP.stamp(Date.parse('2026-12-21T03:00:00Z'), { date: true })}`);
+
+    machSel.value = '1';
+    machSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await settle();
+    assert.deepEqual(posts[1], { url: 'machine', body: { action: 'pause', args: ['--for', '2h'] } });
+    const machChip = $(w, '#machine-head [data-pause-until="2026-12-21T04:00:00Z"]');
+    assert.ok(machChip, 'Machine Pulse countdown chip shows after timed machine pause');
+    assert.equal(machChip.title, `Paused until ${w.DASH_APP.stamp(Date.parse('2026-12-21T04:00:00Z'), { date: true })}`);
+    assert.ok($(w, '#machine-head .machine-note').textContent.includes(w.DASH_APP.stamp(Date.parse('2026-12-21T04:00:00Z'), { date: true })), 'machine reply line formats time with stamp()');
+
+    tp.tick(w.document, Date.parse('2026-12-21T02:59:18Z'));
+    assert.equal(projChip.textContent, 'Resumes in under a minute', 'tick updates project countdown chip with ago()');
+    assert.equal(machChip.textContent, 'Resumes in 1 h 00 min', 'tick updates Machine Pulse countdown chip with ago()');
+
+    tp.tick(w.document, Date.parse('2026-12-21T03:00:01Z'));
+    assert.equal(projChip.textContent, 'Resuming…', 'expired pause shows Resuming… without duplicate prefix');
+  } finally {
+    w.fetch = origFetch;
+  }
+});

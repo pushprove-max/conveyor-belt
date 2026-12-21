@@ -91,6 +91,25 @@ class MachineDay(unittest.TestCase):
         self.assertEqual(healthin.statenow(f, {**q, "guard": 80}, 85, None, lambda: None), "paused by guard")
         self.assertEqual(healthin.statenow(f, q, None, 1048576, lambda: None), "paused: free disk 1 GB under the 2 GB floor")
 
+    def test_mhost_pause_until(self):
+        # Bug caught: healthin.mhost() dropped host.json pauseUntil during timed machine pause, leaked it when not
+        # paused, or forwarded a malformed timestamp.
+        with tempfile.TemporaryDirectory() as d:
+            host = os.path.join(d, "host.json")
+            f = mock.Mock(host=host)
+            with mock.patch.object(healthin, "nohost", return_value=False):
+                cases = (
+                    ({"mode": "pause", "pauseUntil": "2026-12-21T05:00:00Z"},
+                     {"cap": None, "paused": True, "pauseUntil": "2026-12-21T05:00:00Z"}),
+                    ({"mode": "pause", "pauseUntil": "not-a-date"}, {"cap": None, "paused": True}),
+                    ({"mode": "pause"}, {"cap": None, "paused": True}),
+                    ({"cap": 2, "pauseUntil": "2026-12-21T05:00:00Z"}, {"cap": 2, "paused": False}),
+                )
+                for data, want in cases:
+                    with open(host, "w", encoding="utf-8") as fh:
+                        json.dump(data, fh)
+                    self.assertEqual(healthin.mhost(f), want, data)
+
 
 if __name__ == "__main__":
     unittest.main()

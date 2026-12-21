@@ -544,6 +544,7 @@
       const text = ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');
       if (el.textContent !== text) el.textContent = text;
     });
+    if (app.timedPause && typeof app.timedPause.tick === 'function') app.timedPause.tick(doc, t);
     // A panel with a clock of its own moves with it (an equal part draws nothing). Health with no reading, or a failed
     // one, too: its tick starts Performance's live reads again (a collapse stops them; its expand draws nothing new).
     // A collapsed or data-ct-off panel whose folded() was fed by defer() without fault ticks too, even while p.state stays loading/empty.

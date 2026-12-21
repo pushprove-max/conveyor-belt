@@ -59,6 +59,7 @@ from .panels_views import (
     _mstate,
     _now_of,
     _opt_field,
+    _pause_until,
     _push_failed,
     _queue3,
     _rounds3,
@@ -438,7 +439,7 @@ def _machine_project(r, behind_map, dec_list):
     tlo, te = g(s, "cost", "todayLeftOut"), g(s, "cost", "todayEstimate")
     return {
         "repo": p, "state": g(s, "health", "state"), "reason": g(s, "health", "reason"),
-        "loop": g(s, "health", "loop"), "mode": g(s, "control", "mode"),
+        "loop": g(s, "health", "loop"), "mode": g(s, "control", "mode"), "pauseUntil": g(s, "control", "pauseUntil"),
         "cap": g(s, "health", "builderCap"), "guard": g(s, "control", "guard"),
         "used": behind_map[p] if p in behind_map else sum(1 for c in g(s, "belt") if _counted(c)),
         "needs": p_needs,
@@ -506,7 +507,7 @@ def _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day):
     return {
         "error": None,
         "data": {
-            "host": g(conv, "host"), "dayUsd": dl, "state": m_state, "cap": _slots(records), "used": used_sum,
+            "host": g(conv, "host"), "dayUsd": dl, "state": m_state, "pauseUntil": _pause_until(records), "cap": _slots(records), "used": used_sum,
             "todayUsd": _total([g(r, "snap", "cost", "today") for r in records]),
             "todayExact": _total([g(r, "snap", "cost", "todayExact") for r in records if is_today(r)]),
             "todayLeftOut": 0 if not tlo_sum else add(tlo_sum),

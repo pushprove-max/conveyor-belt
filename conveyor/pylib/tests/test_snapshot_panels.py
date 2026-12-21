@@ -493,6 +493,21 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertIn("panel assembly failed", stderr)
 
+    def test_machine_pause_until_and_quiet_parity(self):
+        """Bug caught: machine.pauseUntil, machine.projects[].pauseUntil, or rules.quiet missing or diverging
+        between Python panels.py and jq fallback dashboard_panels.sh."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        conv["records"][0]["snap"]["health"]["machine"].update({"paused": True, "pauseUntil": "2026-12-09T14:00:00Z"})
+        conv["records"][0]["snap"]["control"].update({"mode": "pause", "pauseUntil": "2026-12-09T13:30:00Z"})
+        conv["records"][0]["snap"]["control"]["rules"]["quiet"] = "22:00-06:00"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        self._assert_parity("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600")
+        out = json.loads(self._run_py_panels("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600").splitlines()[1])
+        machine = out["panels"]["machine"]["data"]
+        self.assertEqual(machine["pauseUntil"], "2026-12-09T14:00:00Z")
+        self.assertEqual(machine["projects"][0]["pauseUntil"], "2026-12-09T13:30:00Z")
+        self.assertEqual(machine["projects"][0]["rules"]["quiet"], "22:00-06:00")
+
 
 if __name__ == "__main__":
     unittest.main()

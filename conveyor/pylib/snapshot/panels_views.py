@@ -51,6 +51,12 @@ def _mstate(records):
     return "stopped"
 
 
+def _pause_until(records):
+    m = next((g(r, "snap", "health", "machine") for r in records if isinstance(g(r, "snap", "health", "machine"), dict)), None)
+    pu = g(m, "pauseUntil") if g(m, "paused") is True else None
+    return pu if isinstance(pu, str) and pu else None
+
+
 def _cardcap(records):
     caps = [c for r in records for c in [g(r, "snap", "health", "builderCap")] if isnum(c)]
     return None if not caps else add(caps)
