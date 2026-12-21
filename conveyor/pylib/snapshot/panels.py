@@ -3,8 +3,8 @@
 
 Mirrors the standalone jq fallback _PANELS_JQ in .claude/scripts/dashboard_panels.sh:
   python3 -S -m pylib.snapshot.panels --mode full --conv <p> --lim <p> --dec <p> --lanes <p> --fm <p>
-      --kinds <p> --ctl0 <p> --at <iso> [--upd-file <p>] [--fnt <json>] [--inst <s>] [--idle <n|null>]
-      [--local-day <YYYY-MM-DD>] [--limit]
+      --kinds <p> --ctl0 <p> --at <iso> [--upd-file <p>] [--conveyor-upd-file <p>] [--dismissed-file <p>]
+      [--board-root <p>] [--fnt <json>] [--inst <s>] [--idle <n|null>] [--local-day <YYYY-MM-DD>] [--limit]
   python3 -S -m pylib.snapshot.panels --mode history --conv <p> --lim <p> --at <iso>
 
 In --limit mode, prints two lines matching `dashboard_panels.sh panels limit`:
@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 
+from .healthin import HEX_COMMIT, plugin_version
 from .jqv import (
     JqError,
     add,
@@ -69,6 +71,9 @@ from .panels_views import (
     _tests_of,
     _track3,
 )
+
+INST_HEX_RX = re.compile(r"[0-9a-f]{12}")
+FULL_HEX_RX = re.compile(r"[0-9a-f]{40}")
 
 
 def _collect_live_needs(records):
@@ -375,7 +380,7 @@ def _health_record(r):
     }
 
 
-def _panel_health(conv, records, cerr, lim, fm, upd):
+def _panel_health(conv, records, cerr, lim, fm, upd, conv_upd):
     lim_obj = g(lim, "limit")
     lim_no_hist = {k: v for k, v in lim_obj.items() if k != "history"} if isinstance(lim_obj, dict) else lim_obj
     plugin_bugs = [
@@ -398,6 +403,7 @@ def _panel_health(conv, records, cerr, lim, fm, upd):
             "limits": _limits_of(records),
             "accounts": _accounts_of(records, lim),
             "update": upd,
+            "conveyorUpdate": conv_upd,
             "pluginBugs": plugin_bugs,
         },
     }
@@ -476,7 +482,7 @@ def _fmlive(f, records, fnt):
             "lastNoteAt": max(note_times) if note_times else None, "waiting": w_list}
 
 
-def _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day):
+def _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day, conv_upd):
     if records is None:
         return {"error": cerr, "data": None}
     newest = max_by(records, lambda r: _opt_field(g(r, "snap", "health"), "time", "")) if records else None
@@ -515,6 +521,7 @@ def _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day):
             "repos": [g(r, "repo") for r in records],
             "projects": [_machine_project(r, behind_map, dec_list) for r in records],
             "foremen": fm_out, "foremenError": g(fm, "error"),
+            "conveyorUpdate": conv_upd,
         },
     }
 
@@ -541,7 +548,7 @@ def _bench_of(r):
             "drift": d if isinstance(d, dict) else None, "guard": ctl.get("guard") if isinstance(ctl, dict) else None}
 
 
-def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, fnt, at_iso, local_day):
+def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, fnt, at_iso, local_day):
     records, cerr, host_name = g(conv, "records"), g(conv, "error"), g(conv, "host")
     at_ts = fromdate(at_iso)
     belt = [_skips(_tag(c, r), r) for r in (records or []) for c in g(r, "snap", "belt")]
@@ -569,7 +576,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, fnt, at_iso, 
         },
         "declined": _panel_declined(records, cerr),
         "belt3d": _panel_belt3d(records, cerr, host_name, belt, waiting, blocked, landed),
-        "health": _panel_health(conv, records, cerr, lim, fm, upd),
+        "health": _panel_health(conv, records, cerr, lim, fm, upd, conv_upd),
         "lanes": _panel_lanes(lanes, cerr, records, belt, waiting, blocked, landed),
         "cost": _panel_cost(records, cerr, lim),
         "board": _repo_panel(records, cerr, lambda r: _board_of(r, host_name), extra=runs, others_extra=runs),
@@ -577,7 +584,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, fnt, at_iso, 
         "tests": _repo_panel(records, cerr, _tests_of),
         "bench": _repo_panel(records, cerr, _bench_of),
         "metrics": _panel_metrics(records, cerr, lim, at_iso),
-        "machine": _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day),
+        "machine": _panel_machine(conv, records, cerr, dec, fm, fnt, behind, at_ts, local_day, conv_upd),
     }
 
 
@@ -588,19 +595,67 @@ def _read_slurp(path):
     return None if not data.strip() else loads(data)
 
 
-def _read_update(path, inst):
-    if not path or not os.path.isfile(path):
+def _read_regular_json(path, reject_symlink=True):
+    if not path or not os.path.isfile(path) or (reject_symlink and os.path.islink(path)):
         return None
     try:
         with open(path, encoding="utf-8") as f:
-            obj = loads(f.read())
+            raw = f.read()
+        return loads(raw) if raw.strip() else None
     except (OSError, ValueError):
         return None
+
+
+def _read_update(path, inst, reject_symlink=False):
+    obj = _read_regular_json(path, reject_symlink=reject_symlink)
     if isinstance(obj, dict):
         oi = obj.get("install")
         if ("" if oi is None or oi is False else oi) == inst:
             return obj
     return None
+
+
+def _read_dismissed(path):
+    """Match read_update_dismissed() allowlist in dashboard_service.sh: only {"skipped": str|null}."""
+    obj = _read_regular_json(path, reject_symlink=True)
+    if not isinstance(obj, dict) or list(obj.keys()) != ["skipped"]:
+        return None
+    sk = obj["skipped"]
+    return sk if isinstance(sk, str) and sk else None
+
+
+def _hex_commit(val):
+    return val if isinstance(val, str) and HEX_COMMIT.fullmatch(val) else None
+
+
+def _conveyor_update(conv, records, inst, cupd, skipped, board_ver, board_root):
+    host_name = g(conv, "host")
+    host_commit = next((c for r in (records or []) for c in [g(r, "snap", "health", "machineCommit")] if isinstance(c, str) and c), None)
+    host_ver = next((v for r in (records or []) for v in [g(r, "snap", "health", "machineVersion")] if isinstance(v, str) and v), None)
+    cur_commit = _hex_commit(g(cupd, "current", "commit")) if isinstance(cupd, dict) else None
+    board_commit = None
+    if inst:
+        base = os.path.basename(board_root.rstrip("/")) if board_root else ""
+        if INST_HEX_RX.fullmatch(inst):
+            if FULL_HEX_RX.fullmatch(base) and base.startswith(inst):
+                board_commit = base
+            elif cur_commit is not None and cur_commit.startswith(inst):
+                board_commit = cur_commit
+            else:
+                board_commit = inst
+        elif cur_commit is not None:
+            board_commit = cur_commit
+    ver_drift = isinstance(host_ver, str) and isinstance(board_ver, str) and host_ver != board_ver
+    hc = _hex_commit(host_commit)
+    bc = _hex_commit(board_commit)
+    commit_drift = hc is not None and bc is not None and not (hc.startswith(bc) or bc.startswith(hc))
+    return {
+        **(cupd if isinstance(cupd, dict) else {}),
+        "skipped": skipped,
+        "drift": bool(ver_drift or commit_drift),
+        "host": {"name": host_name, "version": host_ver, "commit": host_commit},
+        "board": {"version": board_ver, "commit": board_commit},
+    }
 
 
 def limit_summary(doc):
@@ -623,6 +678,9 @@ def main(argv=None):
     ap.add_argument("--kinds")
     ap.add_argument("--ctl0")
     ap.add_argument("--upd-file", default="")
+    ap.add_argument("--conveyor-upd-file", default="")
+    ap.add_argument("--dismissed-file", default="")
+    ap.add_argument("--board-root", default="")
     ap.add_argument("--fnt", default="{}")
     ap.add_argument("--inst", default="")
     ap.add_argument("--idle", default="null")
@@ -645,10 +703,14 @@ def main(argv=None):
         fnt = loads(args.fnt)
         if not isinstance(fnt, dict):
             raise JqError("fnt must be a JSON object")
+        cupd = _read_update(args.conveyor_upd_file, args.inst, reject_symlink=True)
+        skipped = _read_dismissed(args.dismissed_file)
+        board_ver = plugin_version(args.board_root, reject_symlink=True)
+        conv_upd = _conveyor_update(conv, g(conv, "records"), args.inst, cupd, skipped, board_ver, args.board_root)
         panels = _build_full_panels(
             conv, lim, _read_slurp(args.dec), _read_slurp(args.lanes), _read_slurp(args.fm),
             _read_slurp(args.kinds), sd0 if isinstance(sd0, dict) else None,
-            _read_update(args.upd_file, args.inst), fnt, args.at, args.local_day,
+            _read_update(args.upd_file, args.inst), conv_upd, fnt, args.at, args.local_day,
         )
         doc = {"updatedAt": args.at, "idleCycleSec": loads(args.idle), "panels": panels}
         if args.limit:

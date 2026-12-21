@@ -341,13 +341,21 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         os.makedirs(os.path.join(self.standalone, ".claude", "scripts"))
         os.makedirs(os.path.join(self.standalone, "conveyor", "lib"))
         shutil.copy2(os.path.join(SCRIPTS, "dashboard_panels.sh"), os.path.join(self.standalone, ".claude", "scripts"))
+        shutil.copy2(os.path.join(SCRIPTS, "dashboard_panels_history.sh"), os.path.join(self.standalone, ".claude", "scripts"))
         shutil.copy2(os.path.join(SCRIPTS, "dashboard_needs.json"), os.path.join(self.standalone, ".claude", "scripts"))
         shutil.copy2(os.path.join(CONVEYOR, "lib", "heals.sh"), os.path.join(self.standalone, "conveyor", "lib"))
         shutil.copy2(os.path.join(CONVEYOR, "lib", "control-defaults.json"), os.path.join(self.standalone, "conveyor", "lib"))
         self.run_dir = os.path.join(self.tmp, "run")
         os.makedirs(self.run_dir)
 
-    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None):
+    def _write_json_or_rm(self, path, obj):
+        if os.path.islink(path) or os.path.exists(path):
+            os.unlink(path)
+        if obj is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(obj, f)
+
+    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None, cupd=None, dism=None, plugin_ver=None):
         def dump(name, obj):
             p = os.path.join(self.run_dir, name)
             with open(p, "w", encoding="utf-8") as f:
@@ -365,19 +373,30 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         if fm is not None:
             paths["fm"] = dump("foremen.json", fm)
         upd_path = os.path.join(self.tmp, "update.json")
-        if upd is not None:
-            with open(upd_path, "w", encoding="utf-8") as f:
-                json.dump(upd, f)
-        elif os.path.exists(upd_path):
-            os.unlink(upd_path)
+        cupd_path = os.path.join(self.tmp, "conveyor-update.json")
+        dism_path = os.path.join(self.tmp, "update-dismissed.json")
+        self._write_json_or_rm(upd_path, upd)
+        self._write_json_or_rm(cupd_path, cupd)
+        self._write_json_or_rm(dism_path, dism)
+        pdir = os.path.join(self.standalone, ".claude-plugin")
+        pfile = os.path.join(pdir, "plugin.json")
+        if plugin_ver is not None:
+            os.makedirs(pdir, exist_ok=True)
+            self._write_json_or_rm(pfile, {"version": plugin_ver})
+        elif os.path.exists(pfile) or os.path.islink(pfile):
+            os.unlink(pfile)
         paths["upd"] = upd_path
+        paths["cupd"] = cupd_path
+        paths["dism"] = dism_path
+        paths["board_root"] = self.standalone
         return paths
 
-    def _run_jq_panels(self, mode, fnt="{}", inst="", idle="null"):
+    def _run_jq_panels(self, mode, fnt="{}", inst="", idle="null", here=None):
+        here = here or os.path.join(self.standalone, ".claude", "scripts")
         env = dict(os.environ)
         env.update(
             TZ="UTC",
-            HERE=os.path.join(self.standalone, ".claude", "scripts"),
+            HERE=here,
             RUN=self.run_dir,
             OUT=self.tmp,
             NOW=str(NOW),
@@ -426,7 +445,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
                 "--dec", paths["dec"], "--lanes", paths["lanes"], "--fm", paths["fm"],
                 "--kinds", os.path.join(SCRIPTS, "dashboard_needs.json"),
                 "--ctl0", os.path.join(CONVEYOR, "lib", "control-defaults.json"),
-                "--upd-file", paths["upd"], "--fnt", fnt, "--inst", inst,
+                "--upd-file", paths["upd"],
+                "--conveyor-upd-file", paths["cupd"],
+                "--dismissed-file", paths["dism"],
+                "--board-root", paths["board_root"],
+                "--fnt", fnt, "--inst", inst,
                 "--at", AT, "--idle", str(idle), "--local-day", LOCAL_DAY,
             ]
             if mode == "limit":
@@ -435,8 +458,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(rc, 0, f"py panels {mode} failed: {stderr}")
         return stdout
 
-    def _assert_parity(self, mode, paths, fnt="{}", inst="", idle="null"):
-        jq_out = self._run_jq_panels(mode, fnt=fnt, inst=inst, idle=idle)
+    def _assert_parity(self, mode, paths, fnt="{}", inst="", idle="null", here=None):
+        jq_out = self._run_jq_panels(mode, fnt=fnt, inst=inst, idle=idle, here=here)
         py_out = self._run_py_panels(mode, paths, fnt=fnt, inst=inst, idle=idle)
         jq_lines = jq_out.splitlines()
         py_lines = py_out.splitlines()
@@ -507,6 +530,118 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(machine["pauseUntil"], "2026-12-09T14:00:00Z")
         self.assertEqual(machine["projects"][0]["pauseUntil"], "2026-12-09T13:30:00Z")
         self.assertEqual(machine["projects"][0]["rules"]["quiet"], "22:00-06:00")
+
+    def test_conveyor_update_and_skipped_parity(self):
+        """Bug caught: health and machine panels omitting conveyorUpdate, reading mismatched installs, or diverging
+        between Python panels.py and jq fallback on skipped tags or 12-char board_install prefix matching."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        host_sha = "b" * 12 + "1" * 28
+        conv["records"][0]["snap"]["health"].update({"machineCommit": host_sha, "machineVersion": "1.61.0"})
+        cupd = {
+            "checkedAt": AT,
+            "install": "bbbbbbbbbbbb",
+            "channel": "releases",
+            "current": {"version": "1.61.0", "commit": host_sha, "source": "install", "machineCommit": host_sha, "defaultVersion": host_sha},
+            "latest": {"version": "1.62.0", "commit": "c" * 40, "tag": "v1.62.0"},
+            "policy": {"mode": "auto", "when": "window", "windowUtc": "23:00-02:00", "channel": "releases", "pin": None},
+            "pin": None,
+            "launcher": {"path": "$HOME/.local/bin/conveyor", "state": "user-managed", "target": None},
+            "worker": None,
+            "error": None,
+            "autoApplied": False,
+            "autoSkipReason": "outside-window",
+            "backoffUntil": None,
+        }
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cupd=cupd, dism={"skipped": "v1.62.0"}, plugin_ver="1.61.0")
+        self._assert_parity("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600")
+        doc = json.loads(self._run_py_panels("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600").splitlines()[1])
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual(cu, doc["panels"]["machine"]["data"]["conveyorUpdate"])
+        self.assertEqual(cu["skipped"], "v1.62.0")
+        self.assertFalse(cu["drift"])
+        self.assertEqual(cu["host"], {"name": "devbox", "version": "1.61.0", "commit": host_sha})
+        self.assertEqual(cu["board"], {"version": "1.61.0", "commit": host_sha})
+        self.assertEqual(cu["autoSkipReason"], "outside-window")
+
+    def test_conveyor_update_drift_and_odd_inputs_parity(self):
+        """Bug caught: SSH host-vs-Board version/commit drift misreported, checkout mode losing drift, or invalid/symlink
+        update-dismissed.json and wrong-install conveyor-update.json leaking stale state."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        host_sha = "a" * 40
+        conv["records"][0]["snap"]["health"].update({"machineCommit": host_sha, "machineVersion": "1.60.0"})
+        fnt_s = json.dumps(fnt)
+        # 1. Version + commit mismatch on installed Board.
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cupd={"install": "aaaaaaaaaaaa", "latest": None}, dism={"skipped": None}, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual(cu, doc["panels"]["machine"]["data"]["conveyorUpdate"])
+        self.assertNotIn("latest", cu)
+        self.assertTrue(cu["drift"])
+        self.assertIsNone(cu["skipped"])
+        self.assertEqual(cu["host"], {"name": "devbox", "version": "1.60.0", "commit": host_sha})
+        self.assertEqual(cu["board"], {"version": "1.61.0", "commit": "bbbbbbbbbbbb"})
+        # 2. Matching version, differing commit -> drift True.
+        conv["records"][0]["snap"]["health"]["machineVersion"] = "1.61.0"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
+        self.assertTrue(doc["panels"]["health"]["data"]["conveyorUpdate"]["drift"])
+        # 3. Full 40-char install folder matching host commit -> board.commit is full SHA and drift is False.
+        inst_root = os.path.join(self.tmp, host_sha)
+        os.makedirs(os.path.join(inst_root, ".claude", "scripts"))
+        os.makedirs(os.path.join(inst_root, ".claude-plugin"))
+        os.makedirs(os.path.join(inst_root, "conveyor", "lib"))
+        for name in ("dashboard_panels.sh", "dashboard_panels_history.sh", "dashboard_needs.json"):
+            shutil.copy2(os.path.join(SCRIPTS, name), os.path.join(inst_root, ".claude", "scripts"))
+        shutil.copy2(os.path.join(CONVEYOR, "lib", "heals.sh"), os.path.join(inst_root, "conveyor", "lib"))
+        shutil.copy2(os.path.join(CONVEYOR, "lib", "control-defaults.json"), os.path.join(inst_root, "conveyor", "lib"))
+        with open(os.path.join(inst_root, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": "1.61.0"}, f)
+        paths["board_root"] = inst_root
+        self._assert_parity("full", paths, fnt=fnt_s, inst=host_sha[:12], here=os.path.join(inst_root, ".claude", "scripts"))
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=host_sha[:12]))
+        cu = doc["panels"]["machine"]["data"]["conveyorUpdate"]
+        self.assertFalse(cu["drift"])
+        self.assertEqual(cu["board"]["commit"], host_sha)
+        # 4. Checkout mode (inst="") over SSH with differing host version -> drift True and board.commit None.
+        conv["records"][0]["snap"]["health"]["machineVersion"] = "1.60.0"
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertTrue(cu["drift"])
+        self.assertIsNone(cu["board"]["commit"])
+
+    def test_conveyor_update_invalid_dismissed_and_unreachable_parity(self):
+        """Bug caught: extra-key or symlink update-dismissed.json leaking a skipped tag, or unreachable host
+        (records: None) crashing or emitting bogus drift in health.conveyorUpdate."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        board_sha = "b" * 40
+        conv["records"][0]["snap"]["health"].update({"machineCommit": "a" * 40, "machineVersion": "1.60.0"})
+        fnt_s = json.dumps(fnt)
+        # Extra key and symlink update-dismissed.json are ignored as skipped: None.
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, dism={"skipped": "v9.9.9", "extra": 1}, plugin_ver="1.60.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        self.assertIsNone(doc["panels"]["health"]["data"]["conveyorUpdate"]["skipped"])
+        real_dism = os.path.join(self.tmp, "real-dism.json")
+        with open(real_dism, "w", encoding="utf-8") as f:
+            json.dump({"skipped": "v9.9.9"}, f)
+        os.unlink(paths["dism"])
+        os.symlink(real_dism, paths["dism"])
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        self.assertIsNone(doc["panels"]["health"]["data"]["conveyorUpdate"]["skipped"])
+        # Unreachable host (records: None) emits health.conveyorUpdate with drift False and machine.data None.
+        conv_down = {"host": "devbox", "local": False, "reachable": False, "error": "host down", "records": None}
+        paths = self._write_inputs(conv_down, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
+        self._assert_parity("full", paths, fnt=fnt_s, inst=board_sha[:12])
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=board_sha[:12]))
+        cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertFalse(cu["drift"])
+        self.assertEqual(cu["host"], {"name": "devbox", "version": None, "commit": None})
+        self.assertIsNone(doc["panels"]["machine"]["data"])
 
 
 if __name__ == "__main__":

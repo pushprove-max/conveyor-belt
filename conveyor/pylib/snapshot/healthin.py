@@ -402,15 +402,48 @@ def projects(f):
     return [(r.get("repo"), r.get("main")) for r in rs if isinstance(r, dict)] if isinstance(rs, list) else [(f.repo, f.main)]
 
 
+HEX_COMMIT = re.compile(r"[0-9a-f]{7,64}")
+
+
+def plugin_version(root, *, reject_symlink=False):
+    """The non-empty version string from <root>/.claude-plugin/plugin.json, or None."""
+    if not root:
+        return None
+    p = os.path.join(root, ".claude-plugin", "plugin.json")
+    if reject_symlink and (not os.path.isfile(p) or os.path.islink(p)):
+        return None
+    v = readjson(p)
+    ver = v.get("version") if isinstance(v, dict) else None
+    return ver if isinstance(ver, str) and ver else None
+
+
+def machinecommit(f):
+    """machinecommit() (lib/install.sh): the hex commit the machine's Conveyor loop runs, or None."""
+    m = readjson(os.path.join(os.path.dirname(f.host), "machine", "loop.json"))
+    c = m.get("commit") if isinstance(m, dict) else None
+    if isinstance(c, str) and HEX_COMMIT.fullmatch(c) and procs.alive(m.get("pid"), m.get("started")):
+        return c
+    return None
+
+
+def machineinfo(f):
+    """Build host's running machine commit (machinecommit()) and plugin version."""
+    mc = machinecommit(f)
+    vs = f.o.get("versions") or ""
+    ver = plugin_version(os.path.join(vs, mc)) if mc and vs else None
+    if ver is None:
+        ver = plugin_version(os.path.dirname(f.code))
+    return mc, ver
+
+
 def machinerefuses(f):
     """machinerefuses(): {commit, refused, project} of the machine's engine on another commit whose own check refuses
     this pack; None when it does not."""
     vs = f.o.get("versions") or ""
     if not vs or not any(isinstance(m, str) and os.path.exists(m) and os.path.samefile(m, f.main) for _, m in projects(f)):
         return None
-    m = readjson(os.path.join(os.path.dirname(f.host), "machine", "loop.json"))
-    c = m.get("commit") if isinstance(m, dict) else None
-    if not isinstance(c, str) or not c or c == f.o.get("own", "") or not procs.alive(m.get("pid"), m.get("started")):
+    c = machinecommit(f)
+    if not c or c == f.o.get("own", ""):
         return None
     pk = os.path.join(vs, c, "conveyor", "lib", "pack.sh")
     if not os.path.isfile(pk):

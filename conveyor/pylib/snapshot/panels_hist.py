@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Historical panel builders for the Board (landed, declined, cost, metrics) and shared helpers.
 
-Mirrors the standalone jq fallback _PANELS_HISTORY_DEFS_JQ / _PANELS_HISTORY_JQ in .claude/scripts/dashboard_panels.sh
+Mirrors the standalone jq fallback _PANELS_HISTORY_DEFS_JQ / _PANELS_HISTORY_JQ in .claude/scripts/dashboard_panels_history.sh
 while reusing heals.healof(), jqv helpers, and views.enc() (via jqv.enc) so outputs match jq -c byte for byte.
 """
 from __future__ import annotations

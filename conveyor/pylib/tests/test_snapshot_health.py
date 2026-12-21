@@ -5,11 +5,19 @@ conveyor/unit/unit.sh when a module named below changes, or from the repository'
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_health.py."""
 # unit: conveyor/pylib/snapshot/health.py
 # unit: conveyor/pylib/snapshot/stuck.py
+# unit: conveyor/pylib/snapshot/healthin.py
+# unit: conveyor/pylib/snapshot/healthrun.py
 import calendar
+import contextlib
 import importlib
+import io
+import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -17,6 +25,7 @@ CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 health = importlib.import_module("pylib.snapshot.health")
+healthin = importlib.import_module("pylib.snapshot.healthin")
 stuck = importlib.import_module("pylib.snapshot.stuck")
 views = importlib.import_module("pylib.views")
 enc = views.enc
@@ -172,6 +181,88 @@ class Health(unittest.TestCase):
                      lambda: health.cores(["2"], 6, ""), lambda: health.testslots(1, 4)]
             got = [f() for f in calls]
         self.assertTrue(all(x is not None for x in got), got)
+
+
+class MachineInfoTest(unittest.TestCase):
+    def test_machineinfo_reads_live_loop_and_falls_back_to_engine_manifest(self):
+        """Bug caught: healthin.machineinfo() accepting non-hex commits (path traversal into versions/<mc>),
+        reporting a dead loop's commit, or following symlinked plugin.json when reject_symlink=True."""
+        tmp = tempfile.mkdtemp(prefix="snap-minfo.")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "cfg")
+        mach = os.path.join(cfg, "machine")
+        versions = os.path.join(tmp, "versions")
+        code_root = os.path.join(tmp, "engine")
+        mc = "a" * 40
+        os.makedirs(mach)
+        os.makedirs(os.path.join(versions, mc, ".claude-plugin"))
+        os.makedirs(os.path.join(code_root, ".claude-plugin"))
+        with open(os.path.join(versions, mc, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": "1.60.0"}, fh)
+        with open(os.path.join(code_root, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": "1.61.0"}, fh)
+        f = types.SimpleNamespace(host=os.path.join(cfg, "host.json"), code=os.path.join(code_root, "conveyor"), o={"versions": versions})
+        with open(os.path.join(mach, "loop.json"), "w", encoding="utf-8") as fh:
+            json.dump({"pid": 42, "started": "now", "commit": mc}, fh)
+        with mock.patch.object(healthin.procs, "alive", return_value=True):
+            self.assertEqual(healthin.machineinfo(f), (mc, "1.60.0"))
+        with mock.patch.object(healthin.procs, "alive", return_value=False):
+            self.assertEqual(healthin.machineinfo(f), (None, "1.61.0"))
+        with open(os.path.join(mach, "loop.json"), "w", encoding="utf-8") as fh:
+            json.dump({"pid": 42, "started": "now", "commit": "../evil"}, fh)
+        with mock.patch.object(healthin.procs, "alive", return_value=True):
+            self.assertEqual(healthin.machineinfo(f), (None, "1.61.0"))
+        sym_root = os.path.join(tmp, "sym")
+        os.makedirs(os.path.join(sym_root, ".claude-plugin"))
+        os.symlink(os.path.join(code_root, ".claude-plugin", "plugin.json"), os.path.join(sym_root, ".claude-plugin", "plugin.json"))
+        self.assertIsNone(healthin.plugin_version(sym_root, reject_symlink=True))
+
+    def test_snapshot_health_and_panels_handoff_machine_drift(self):
+        """Bug caught: healthrun.body() omitting machineCommit/machineVersion from snap.health or panels.py
+        failing to read the producer's fields into health/machine conveyorUpdate drift."""
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        tmp = tempfile.mkdtemp(prefix="snap-drift.")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        asmfix.putback(self)
+        st, args = asmfix.fixture(tmp)
+        mc = "a" * 40
+        versions = os.path.join(tmp, "versions")
+        asmfix.write(os.path.join(versions, mc, ".claude-plugin", "plugin.json"), json.dumps({"version": "1.60.0"}))
+        asmfix.write(os.path.join(tmp, "machine", "loop.json"), json.dumps({"pid": 42, "started": "now", "commit": mc}))
+        with mock.patch.object(healthin.procs, "alive", return_value=True):
+            rc, out, err = asmfix.run_in(st, args + [f"versions={versions}"])
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        self.assertEqual(snap["health"]["machineCommit"], mc)
+        self.assertEqual(snap["health"]["machineVersion"], "1.60.0")
+        board_root = os.path.join(tmp, "board")
+        asmfix.write(os.path.join(board_root, ".claude-plugin", "plugin.json"), json.dumps({"version": "1.61.0"}))
+        pdir = os.path.join(tmp, "panels")
+        conv = {"host": "exhost", "local": False, "reachable": True, "error": None, "records": [{"repo": "example/ex", "snap": snap}]}
+        for name, val in (("conv.json", conv), ("lim.json", {"limit": None}),
+                          ("dec.json", {"decisions": [], "error": None}), ("lanes.json", {"records": [], "error": None}),
+                          ("fm.json", {"foremen": [], "error": None}), ("kinds.json", {}), ("ctl0.json", {})):
+            asmfix.write(os.path.join(pdir, name), json.dumps(val))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = panels.main([
+                "--mode", "full", "--conv", os.path.join(pdir, "conv.json"), "--lim", os.path.join(pdir, "lim.json"),
+                "--dec", os.path.join(pdir, "dec.json"), "--lanes", os.path.join(pdir, "lanes.json"),
+                "--fm", os.path.join(pdir, "fm.json"), "--kinds", os.path.join(pdir, "kinds.json"),
+                "--ctl0", os.path.join(pdir, "ctl0.json"), "--at", "2026-11-10T12:00:00Z",
+                "--board-root", board_root, "--inst", "bbbbbbbbbbbb",
+            ])
+        self.assertEqual(rc, 0)
+        doc = json.loads(buf.getvalue())
+        expected = {
+            "skipped": None,
+            "drift": True,
+            "host": {"name": "exhost", "version": "1.60.0", "commit": mc},
+            "board": {"version": "1.61.0", "commit": "bbbbbbbbbbbb"},
+        }
+        self.assertEqual(doc["panels"]["health"]["data"]["conveyorUpdate"], expected)
+        self.assertEqual(doc["panels"]["machine"]["data"]["conveyorUpdate"], expected)
 
 
 if __name__ == "__main__":

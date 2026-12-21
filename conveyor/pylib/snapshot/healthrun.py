@@ -394,9 +394,11 @@ def body(f, k, c, r, old, v):
            "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,
            "diskFreeKb": m.free, "builderCap": healthin.capnow(f, c), "building": m.bw["building"], "waitingCount": m.bw["waiting"]}
     force = hostcli.inforce(v["host"])
+    mc, mv = healthin.machineinfo(f)
     out.update({"models": force["models"], "efforts": force["efforts"], "cycles": v["cyc"], "before": v["bf"],
                 "homes": hostcli.homes(v["host"]), "refused": lp_["refused"], "untimed": lp_["untimed"], "split": lp_["split"],
                 "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
-                "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineHold": mh,
-                "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st), "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"])})
+                "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineCommit": mc, "machineVersion": mv,
+                "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
+                "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"])})
     return timesadd(f, health.withnames(out, health.names(r, old)))
