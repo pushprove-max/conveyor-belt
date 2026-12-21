@@ -2125,6 +2125,10 @@ block in `.conveyor/project.json` show as **GitHub**.
   summary with no token inputs, save buttons, or remove buttons.
 - Switching `tracker.type` asks for a second click, refuses to switch while cards run on that project, and holds open
   issues on the new tracker so nothing starts until you release them.
+- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to write an issue directly in the
+  Board. The composer checks the `## Done when` section as you type and lets admins pick **Create in Held** or
+  **Create & Queue**. Clicking any `#N` issue opens the inline Local Issue Drawer to view, edit title, body, labels, or
+  milestone, post comments, close, or reopen the issue. Local issue reads and edits require admin access.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at

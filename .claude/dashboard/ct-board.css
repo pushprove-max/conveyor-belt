@@ -682,3 +682,35 @@
 /* A contained panel (.panel) would hold the bar in place of the screen: the panel that has the bar is not contained. */
 .panel:has(.plan-studio), .panel:has(.tests-selbar) { contain: none; }
 .tests-has-selbar { padding-bottom: 10rem; }
+
+/* Inline Local Markdown issue link, composer, and viewer drawer (parts/local-issues.js) */
+.local-issue-link {
+  border: 0; background: none; padding: 0; margin: 0; cursor: pointer;
+  color: var(--accent); font: inherit; font-weight: 700; text-decoration: none;
+}
+.local-issue-link:hover { text-decoration: underline; }
+.local-issue-new { margin-left: auto; white-space: nowrap; }
+.local-issue-kicker { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.04em; color: var(--muted); }
+.local-issue-head-left { min-width: 0; }
+.local-issue-body { display: flex; flex-direction: column; gap: var(--sp-3); }
+.local-issue-textarea { min-height: 180px; font-family: var(--mono); font-size: var(--fs-sm); resize: vertical; }
+.local-issue-check { margin: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.local-issue-check.is-ok { color: var(--ok); }
+.local-issue-check.is-bad { color: var(--bad); }
+.local-issue-banner { margin-bottom: 0; }
+.local-issue-meta, .local-issue-labels, .local-issue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.local-issue-md {
+  padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-2);
+  border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm);
+}
+.local-issue-comments { display: flex; flex-direction: column; gap: var(--sp-2); }
+.local-issue-subhead { margin: 0; font-size: var(--fs-sm); font-weight: 700; }
+.local-issue-comment-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.local-issue-comment {
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.local-issue-comment-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-1); font-size: var(--fs-xs); }
+.local-issue-comment-body { font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.local-issue-editor, .local-issue-add-comment { display: flex; flex-direction: column; gap: var(--sp-2); }
+.local-issue-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); }

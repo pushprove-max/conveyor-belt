@@ -897,6 +897,12 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, _update.Updates, _tracker
             feed.unfollow()
             self.close_connection = True
 
+    def do_PATCH(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith('/api/tracker/'):
+            return self.tracker_patch(path)
+        return self.send_error(404)
+
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         if path == '/login':

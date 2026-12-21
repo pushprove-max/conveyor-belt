@@ -7,6 +7,12 @@
 #   POST   /api/tracker/config                       admin, own_page: validate & atomically save tracker config (+ optional 0600 auth profile);
 #                                                    refuses switching tracker.type while cards run (409) and holds open issues on switch
 #   DELETE /api/tracker/auth?ref=<ref>[&repo=<repo>] admin, own_page: remove an unused machine-local authRef profile (409 if referenced)
+#   GET    /api/tracker/local/issues[?repo=&state=]  admin: list local Markdown issues and labels
+#   GET    /api/tracker/local/issues/<n>?repo=<repo> admin: read one local Markdown issue and comments
+#   POST   /api/tracker/local/issues/check           admin, own_page: live issueform() check
+#   POST   /api/tracker/local/issues                 admin, own_page: issueform() check and create in held or queue
+#   PATCH  /api/tracker/local/issues/<n>             admin, own_page: edit title/body/labels/milestone, close, reopen
+#   POST   /api/tracker/local/issues/<n>/comments    admin, own_page: append a comment
 # Raw tokens are passed over stdin only, never written to .conveyor/project.json, never logged, and never echoed back.
 import json
 import os
@@ -19,6 +25,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_ssh as _ssh
+import dashboard_server_tracker_local as _local
 
 MAX_TRACKER_BODY = 32 * 1024
 TRACKER_READ_LIMIT = 30
@@ -234,24 +241,22 @@ def _normalize_checks(raw_checks, fallback_ok=False, fallback_detail='not checke
     ]
 
 
-def _host_py_script(engine, repo_main, op, extra_env=None):
+def _host_py_script(engine, repo_main, op, extra_env=None, driver=None, op_env='CONVEYOR_TRACKER_OP'):
     """Build a shell command that runs a small stdin-fed Python helper with engine on PYTHONPATH."""
     q = shlex.quote
-    exports = [f'PYTHONPATH={q(engine + "/conveyor")}', f'CONVEYOR_MAIN={q(repo_main)}', f'CONVEYOR_TRACKER_OP={q(op)}']
+    exports = [f'PYTHONPATH={q(engine + "/conveyor")}', f'CONVEYOR_MAIN={q(repo_main)}', f'{op_env}={q(op)}']
     for k, v in (extra_env or {}).items():
         exports.append(f'{k}={q(v)}')
     path = _base.portable_path(engine)
-    return f'{path}{" ".join(exports)} python3 -S -c {q(_HOST_DRIVER)}'
+    return f'{path}{" ".join(exports)} python3 -S -c {q(_HOST_DRIVER if driver is None else driver)}'
 
 
-# Executed on the Conveyor host (local or over SSH) with payload on stdin (JSON).
-# Reuses conveyor/pylib/tracker/{auth,base,cli}, conveyor/lib/testfiles.sh (packset), and conveyor.sh cards/control.
-_HOST_DRIVER = r'''
+# Shared Conveyor-host driver preamble (JSON reply, safe pack read, conveyor.sh runner) reused by _HOST_DRIVER and _LOCAL_HOST_DRIVER.
+_HOST_COMMON = r'''
 import json, os, subprocess, sys, time
 if sys.path[:1] == [""]:
     del sys.path[0]
 from pylib import nofollow
-from pylib.tracker import auth as tauth, base as tbase, cli as tcli
 
 def out(obj, rc=0):
     sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
@@ -279,6 +284,14 @@ def run_conv(engine, root, args, timeout=30, stdin_text=None):
         ["bash", os.path.join(engine, "conveyor", "conveyor.sh"), *args],
         cwd=root, env=env, input=stdin_text, capture_output=True, text=True, timeout=timeout, check=False,
     )
+'''
+
+_LOCAL_HOST_DRIVER = _HOST_COMMON + _local.LOCAL_HOST_BODY
+
+# Executed on the Conveyor host (local or over SSH) with payload on stdin (JSON).
+# Reuses conveyor/pylib/tracker/{auth,base,cli}, conveyor/lib/testfiles.sh (packset), and conveyor.sh cards/control.
+_HOST_DRIVER = _HOST_COMMON + r'''
+from pylib.tracker import auth as tauth, base as tbase, cli as tcli
 
 def active_cards(engine, root):
     r = run_conv(engine, root, ["cards"], timeout=25)
@@ -592,10 +605,10 @@ class Trackers:
             return None
         return user
 
-    def _tracker_body(self):
-        """Read and parse a bounded JSON POST body; return dict or None after replying."""
+    def _tracker_body(self, limit=MAX_TRACKER_BODY):
+        """Read and parse a bounded JSON POST/PATCH body; return dict or None after replying."""
         length = self.headers.get('Content-Length', '')
-        if not length.isdigit() or int(length) > MAX_TRACKER_BODY:
+        if not length.isdigit() or int(length) > limit:
             self.send_error(413)
             return None
         try:
@@ -621,10 +634,8 @@ class Trackers:
             return (502, f'{host} did not answer'), None
         return None, run
 
-    def _tracker_op(self, host, target, engine, repo_main, op, payload, timeout):
-        """Run one _HOST_DRIVER operation and parse JSON output; return (data, None) or (None, (code, obj_or_str))."""
-        script = _host_py_script(engine, repo_main, op)
-        body = json.dumps({**payload, 'engine': engine, 'root': repo_main}, separators=(',', ':')) + '\n'
+    def _tracker_parse_op_run(self, host, target, script, body, timeout):
+        """Execute a JSON-stdin host driver script and decode its JSON reply and exit code."""
         err, run = self._tracker_exec(host, target, script, body, timeout)
         if err:
             return None, err
@@ -640,11 +651,121 @@ class Trackers:
             return None, (code, {'error': msg})
         return data, None
 
+    def _tracker_op(self, host, target, engine, repo_main, op, payload, timeout):
+        """Run one _HOST_DRIVER operation and parse JSON output; return (data, None) or (None, (code, obj_or_str))."""
+        script = _host_py_script(engine, repo_main, op)
+        body = json.dumps({**payload, 'engine': engine, 'root': repo_main}, separators=(',', ':')) + '\n'
+        return self._tracker_parse_op_run(host, target, script, body, timeout)
+
+    def _local_op(self, host, target, engine, repo_main, op, payload, timeout=TRACKER_READ_LIMIT):
+        """Run one _LOCAL_HOST_DRIVER operation and parse JSON output."""
+        script = _host_py_script(engine, repo_main, op, driver=_LOCAL_HOST_DRIVER, op_env='CONVEYOR_LOCAL_OP')
+        body = json.dumps({**payload, 'engine': engine, 'root': repo_main}, separators=(',', ':')) + '\n'
+        return self._tracker_parse_op_run(host, target, script, body, timeout)
+
+    def _local_get(self, raw_path, user):
+        op, num = _local.parse_local_route(raw_path, 'GET')
+        if op == 'error':
+            return self.json_reply(num[0], {'error': num[1]})
+        allowed = ('repo', 'state') if op == 'list' else ('repo',)
+        qs, qerr = _parse_query(raw_path, allowed, required=('repo',))
+        if qerr:
+            return self.json_reply(400, {'error': qerr})
+        payload = {}
+        if op == 'list':
+            state = qs.get('state', 'open')
+            if state not in _local.LOCAL_STATES:
+                return self.json_reply(400, {'error': 'state must be open, closed, or all'})
+            payload['state'] = state
+        else:
+            payload['number'] = num
+        info = self._tracker_host(qs['repo'])
+        if not info:
+            return None
+        host, target, engine, records = info
+        data, err = self._local_op(host, target, engine, records[qs['repo']], op, payload)
+        if err:
+            return self.json_reply(err[0], err[1] if isinstance(err[1], dict) else {'error': err[1]})
+        data['repo'] = qs['repo']
+        data['isAdmin'] = _auth.is_admin(user)
+        return self.json_reply(200, data)
+
+    def _local_post_check(self, body):
+        clean, verr = _local.validate_check_body(body, _check_extra)
+        if verr:
+            return self.json_reply(400, {'error': verr})
+        return self.json_reply(200, _local.check_issue_body(clean['body']))
+
+    def _local_post(self, raw_path, user):
+        op, num = _local.parse_local_route(raw_path, 'POST')
+        if op == 'error':
+            return self.json_reply(num[0], {'error': num[1]})
+        body = self._tracker_body(_local.MAX_LOCAL_ISSUE_BODY)
+        if body is None:
+            return None
+        if op == 'check':
+            return self._local_post_check(body)
+        validate = _local.validate_create_body if op == 'create' else (lambda b, _hc, ce: _local.validate_comment_body(b, ce))
+        clean, verr = validate(body, _has_ctrl, _check_extra)
+        if verr:
+            return self.json_reply(400, {'error': verr})
+        repo = clean['repo']
+        info = self._tracker_host(repo)
+        if not info:
+            return None
+        host, target, engine, records = info
+        payload = {**{k: v for k, v in clean.items() if k != 'repo'}, 'author': user}
+        if op == 'comment':
+            payload['number'] = num
+        data, err = self._local_op(host, target, engine, records[repo], op, payload, TRACKER_TEST_LIMIT)
+        if err:
+            return self.json_reply(err[0], err[1] if isinstance(err[1], dict) else {'error': err[1]})
+        try:
+            label = f'local issue create {repo}' if op == 'create' else f'local issue comment {repo} #{num}'
+            detail = f'#{data["issue"]["number"]} {clean["destination"]}' if op == 'create' else 'commented'
+            _control.log_ruling(label, detail, user)
+        except OSError:
+            pass
+        _base.drop_history_key(self.directory)
+        data['repo'] = repo
+        return self.json_reply(201, data)
+
+    def _local_patch(self, raw_path, user):
+        op, num = _local.parse_local_route(raw_path, 'PATCH')
+        if op == 'error':
+            return self.json_reply(num[0], {'error': num[1]})
+        body = self._tracker_body(_local.MAX_LOCAL_ISSUE_BODY)
+        if body is None:
+            return None
+        clean, verr = _local.validate_patch_body(body, _has_ctrl, _check_extra)
+        if verr:
+            return self.json_reply(400, {'error': verr})
+        repo = clean['repo']
+        info = self._tracker_host(repo)
+        if not info:
+            return None
+        host, target, engine, records = info
+        payload = {**{k: v for k, v in clean.items() if k != 'repo'}, 'number': num, 'author': user}
+        data, err = self._local_op(host, target, engine, records[repo], 'patch', payload, TRACKER_TEST_LIMIT)
+        if err:
+            return self.json_reply(err[0], err[1] if isinstance(err[1], dict) else {'error': err[1]})
+        try:
+            _control.log_ruling(f'local issue update {repo} #{num}', clean.get('state') or 'edited', user)
+        except OSError:
+            pass
+        _base.drop_history_key(self.directory)
+        data['repo'] = repo
+        return self.json_reply(200, data)
+
     def tracker_get(self, path):
-        """Handle GET /api/tracker/config?repo=<repo>."""
+        """Handle GET /api/tracker/config?repo=<repo> and GET /api/tracker/local/issues*."""
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to view issue tracker settings')
+        if _local.is_local_route(path):
+            if not _auth.is_admin(user):
+                return self.reply(403, _local.LOCAL_ADMIN_MSG)
+            return self._local_get(path, user)
         if urllib.parse.urlsplit(path).path != '/api/tracker/config':
             return self.send_error(404)
         qs, qerr = _parse_query(path, ('repo',), required=('repo',))
@@ -663,10 +784,12 @@ class Trackers:
         return self.json_reply(200, data)
 
     def tracker_post(self, path):
-        """Handle POST /api/tracker/detect|test|config."""
+        """Handle POST /api/tracker/detect|test|config and POST /api/tracker/local/issues*."""
         user = self._tracker_admin()
         if not user:
             return None
+        if _local.is_local_route(path):
+            return self._local_post(path, user)
         body = self._tracker_body()
         if body is None:
             return None
@@ -676,6 +799,15 @@ class Trackers:
             return self._tracker_post_test(body)
         if path == '/api/tracker/config':
             return self._tracker_post_config(body, user)
+        return self.send_error(404)
+
+    def tracker_patch(self, path):
+        """Handle PATCH /api/tracker/local/issues/<n>."""
+        user = self._tracker_admin()
+        if not user:
+            return None
+        if _local.is_local_route(path):
+            return self._local_patch(path, user)
         return self.send_error(404)
 
     def _tracker_post_detect(self, body):

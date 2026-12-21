@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom view tests for the inline Local Markdown Issue Composer & Viewer Drawer (parts/local-issues.js),
+// Board + New issue button (parts/board-filters.js), and clickable local #N links (parts/app-text.js).
+import assert from 'node:assert/strict';
+import { cases, full, deliver, settle, act, bcard } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+function jsonRes(status, data) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(JSON.stringify(data)),
+    json: () => Promise.resolve(data),
+  });
+}
+
+function localData() {
+  const d = full();
+  d.panels.health.data.records = [{
+    ...d.panels.health.data.records[0],
+    repo: 'sample',
+    trackerType: 'local',
+    trackerHealth: { type: 'local', ok: true, reached: true, why: null, readAt: '1' },
+  }];
+  return d;
+}
+
+function mockLocalFetch(w, handlers) {
+  const calls = [];
+  const orig = w.fetch;
+  w.fetch = (url, opts = {}) => {
+    const u = String(url);
+    if (u.startsWith('/api/tracker/local/')) {
+      const method = (opts.method || 'GET').toUpperCase();
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      const path = u.split('?')[0];
+      calls.push({ method, url: u, path, body });
+      const key = `${method} ${path}`;
+      if (handlers[key]) return handlers[key](u, body, opts);
+      return jsonRes(404, { error: `unmocked ${key}` });
+    }
+    return orig ? orig(url, opts) : jsonRes(404, {});
+  };
+  return calls;
+}
+
+const VALID_BODY = '## Context\nDetails.\n\n## Done when\n- Verify offline.\n';
+
+// Bug caught: non-local projects showing + New issue or replacing external issue links with the local drawer button.
+test('non-local project hides + New issue and keeps external issue links', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  deliver(w, full());
+  assert.equal(w.document.querySelector('[data-act="local-issue-new"]'), null);
+  assert.equal(w.document.querySelector('[data-act="local-issue-open"]'), null);
+  assert.ok(bcard(w, 20).querySelector('a.issue'));
+});
+
+// Bug caught: held card reference with url: null before health loads turning S.d.repo into a broken sample/issues/7 link (E5).
+test('waiting card ref with url null before health loads renders plain text, not repo/issues/N', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d = full();
+  d.panels.health.data.records = [];
+  d.panels.board.data.held = [{ repo: 'sample', card: null, issue: 76, title: 'Umbrella', url: null, umbrella: [7] }];
+  deliver(w, d);
+  const card = bcard(w, 76);
+  assert.ok(card, 'expected held umbrella card #76');
+  assert.equal(card.querySelector('a[href="sample/issues/7"]'), null, 'must not build broken relative sample/issues/7 link');
+  const sliceSpan = card.querySelector('.board-slice span.issue');
+  assert.ok(sliceSpan && sliceSpan.textContent === '#7', 'expected plain #7 span before health loads');
+});
+
+// Bug caught: umbrella slice #7 on a known Local Markdown project failing to open the inline drawer via refOf.
+test('waiting card ref on known local project renders inline drawer button', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const dl = localData();
+  dl.panels.board.data.held = [{ repo: 'sample', card: null, issue: 76, title: 'Umbrella', url: null, umbrella: [7] }];
+  deliver(w, dl);
+  const sliceBtn = bcard(w, 76).querySelector('.board-slice button.local-issue-link');
+  assert.ok(sliceBtn && sliceBtn.textContent === '#7', 'expected inline drawer button once local trackerType is known');
+});
+
+// Bug caught: Local Markdown project missing + New issue, allowing submit before server issueform() check passes, or posting wrong destination.
+test('local project opens composer, validates via server check, and creates issues in Held and Queue', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  let createdNum = 10;
+  const calls = mockLocalFetch(w, {
+    'POST /api/tracker/local/issues/check': (_u, body) => (
+      body.body && body.body.includes('## Done when')
+        ? jsonRes(200, { ok: true, error: '', items: 1 })
+        : jsonRes(200, { ok: false, error: 'Add one "## Done when" section.', items: 0 })
+    ),
+    'POST /api/tracker/local/issues': (_u, body) => {
+      createdNum += 1;
+      return jsonRes(201, {
+        ok: true,
+        destination: body.destination,
+        issue: {
+          number: createdNum, title: body.title, body: body.body, state: 'OPEN',
+          labels: body.labels.map((name) => ({ name })), comments: [], author: { login: 'owner' },
+        },
+      });
+    },
+    'GET /api/tracker/local/issues/11': () => jsonRes(200, {
+      ok: true, isAdmin: true,
+      issue: {
+        number: 11, title: 'Offline task', body: VALID_BODY, state: 'OPEN',
+        labels: [{ name: 'bug' }, { name: 'P1' }], comments: [], author: { login: 'owner' },
+      },
+    }),
+  });
+  deliver(w, localData());
+
+  const newBtn = w.document.querySelector('[data-act="local-issue-new"]');
+  assert.ok(newBtn, 'expected + New issue button on local project');
+  newBtn.click();
+  await settle();
+  const drawer = w.document.querySelector('.local-issue-drawer');
+  assert.ok(drawer && !drawer.hidden, 'composer drawer should open');
+
+  const titleIn = act(drawer, 'local-title');
+  const bodyIn = act(drawer, 'local-body');
+  const heldBtn = act(drawer, 'local-create-held');
+  const queueBtn = act(drawer, 'local-create-queue');
+  assert.equal(heldBtn.disabled, true, 'empty title must disable create');
+  assert.equal(queueBtn.disabled, true);
+
+  titleIn.value = 'Offline task';
+  titleIn.dispatchEvent(new w.Event('input'));
+  bodyIn.value = 'missing done when';
+  bodyIn.dispatchEvent(new w.Event('input'));
+  await settle();
+  assert.equal(heldBtn.disabled, true, 'invalid Done when must disable create');
+  assert.match(drawer.querySelector('.local-issue-check').textContent, /Done when/);
+
+  bodyIn.value = VALID_BODY;
+  bodyIn.dispatchEvent(new w.Event('input'));
+  await settle();
+  act(drawer, 'local-labels').value = 'bug, P1, bug';
+  assert.equal(heldBtn.disabled, false);
+  assert.equal(queueBtn.disabled, false);
+
+  queueBtn.click();
+  await settle(); await settle();
+  const post = calls.find((c) => c.method === 'POST' && c.path === '/api/tracker/local/issues');
+  assert.ok(post, 'expected POST /api/tracker/local/issues');
+  assert.equal(post.body.destination, 'queue');
+  assert.deepEqual(post.body.labels, ['bug', 'P1']);
+  assert.equal(w.document.querySelector('.local-issue-drawer').dataset.mode, 'viewer');
+});
+
+// Bug caught: clicking #N on a local project failing to open the drawer or failing edit/comment/close/reopen calls.
+test('clicking #N on local project opens drawer to edit, comment, close, and reopen', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const issueState = {
+    number: 20, title: 'Local bug', body: VALID_BODY, state: 'OPEN',
+    stateReason: null, labels: [{ name: 'bug' }], milestone: null,
+    author: { login: 'owner' }, comments: [],
+  };
+  const calls = mockLocalFetch(w, {
+    'GET /api/tracker/local/issues/20': () => jsonRes(200, { ok: true, isAdmin: true, issue: structuredClone(issueState) }),
+    'PATCH /api/tracker/local/issues/20': (_u, body) => {
+      if (body.title) issueState.title = body.title;
+      if (body.body !== undefined) issueState.body = body.body;
+      if (body.labels) issueState.labels = body.labels.map((name) => ({ name }));
+      if (body.state === 'closed') { issueState.state = 'CLOSED'; issueState.stateReason = 'COMPLETED'; }
+      if (body.state === 'open') { issueState.state = 'OPEN'; issueState.stateReason = 'REOPENED'; }
+      return jsonRes(200, { ok: true, issue: structuredClone(issueState) });
+    },
+    'POST /api/tracker/local/issues/20/comments': (_u, body) => {
+      issueState.comments.push({ author: { login: 'owner' }, body: body.body, createdAt: '2026-12-21T12:00:00Z' });
+      return jsonRes(201, { ok: true, issue: structuredClone(issueState) });
+    },
+  });
+  deliver(w, localData());
+
+  const linkBtn = bcard(w, 20).querySelector('button.local-issue-link');
+  assert.ok(linkBtn, 'local issue #20 should render as inline drawer button');
+  linkBtn.click();
+  await settle(); await settle();
+
+  const drawer = () => w.document.querySelector('.local-issue-drawer');
+  assert.match(drawer().querySelector('header h2').textContent, /#20 Local bug/);
+
+  act(drawer(), 'local-edit').click();
+  act(drawer(), 'local-edit-title').value = 'Local bug fixed';
+  act(drawer(), 'local-edit-labels').value = 'bug, P0';
+  act(drawer(), 'local-save').click();
+  await settle(); await settle();
+  assert.match(drawer().querySelector('header h2').textContent, /Local bug fixed/);
+
+  act(drawer(), 'local-comment-body').value = 'Looks good';
+  act(drawer(), 'local-comment-submit').click();
+  await settle(); await settle();
+  assert.match(drawer().textContent, /Looks good/);
+
+  act(drawer(), 'local-close').click();
+  await settle(); await settle();
+  assert.ok(act(drawer(), 'local-reopen'), 'closed issue should offer Reopen');
+
+  act(drawer(), 'local-reopen').click();
+  await settle(); await settle();
+  assert.ok(act(drawer(), 'local-close'), 'reopened issue should offer Close');
+  assert.equal(calls.filter((c) => c.method === 'PATCH').length, 3);
+});
+
+// Bug caught: non-admin viewer seeing edit, close, or comment controls inside the Local Issue Drawer.
+test('non-admin viewer gets read-only Local Issue Drawer', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  mockLocalFetch(w, {
+    'GET /api/tracker/local/issues/20': () => jsonRes(200, {
+      ok: true, isAdmin: false,
+      issue: { number: 20, title: 'RO item', body: VALID_BODY, state: 'OPEN', labels: [], comments: [], author: { login: 'owner' } },
+    }),
+  });
+  deliver(w, localData());
+  bcard(w, 20).querySelector('button.local-issue-link').click();
+  await settle(); await settle();
+
+  const drawer = w.document.querySelector('.local-issue-drawer');
+  assert.match(drawer.textContent, /Read-only view/);
+  assert.equal(drawer.querySelector('[data-act="local-edit"]'), null);
+  assert.equal(drawer.querySelector('[data-act="local-close"]'), null);
+  assert.equal(drawer.querySelector('[data-act="local-comment-submit"]'), null);
+});
