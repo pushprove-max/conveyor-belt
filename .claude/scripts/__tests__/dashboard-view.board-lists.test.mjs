@@ -3,7 +3,7 @@
 // drag onto the Queue under a sort, the parents' rows on Umbrellas after a count was pressed, and the lanes of a check
 // run. Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { cases, boot, html, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
+import { cases, boot, html, read, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -169,7 +169,8 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
 test('Board: Queue filter input redraws only PART and preserves lock() on text and busy controls', async () => {
   const d = full(), data = d.panels.board.data;
   data.queue[1].title = '[P1] src/cache.js:12 Fix stale lane cache';
-  const w = boot({ doc: html, list: ['board'], open: ['board-loop', 'board-push', 'board'], reducedMotion: true });
+  // doc: html skips V2_FILES (keeping all three panels visible without ct-shell.js); load ct-notify-rules.js for app-layout.js.
+  const w = boot({ doc: html, list: ['board'], open: ['board-loop', 'board-push', 'board'], reducedMotion: true, extra: read('parts/ct-notify-rules.js') });
   deliver(w, d);
   const loopBody = panel(w, 'board-loop').querySelector('.panel-body');
   const pushBody = panel(w, 'board-push').querySelector('.panel-body');
