@@ -781,7 +781,7 @@ Tests:
   under `kept/<card>/`. With `--false-positive`, it first marks each authored file still in the store in that record's
   `falsePositives` count.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
-  to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots/`,
+  to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots.d/shots/`,
   beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
   high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its tabs or
   `data-stage` buttons opens, as `mockup-<n>-<width>.png` for the nth view. When a view control is disabled until another

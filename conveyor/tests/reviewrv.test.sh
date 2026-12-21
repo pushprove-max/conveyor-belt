@@ -15,15 +15,17 @@ t_reviewrv() {
   p=${p//"$w"/}
   [[ $p != *mockup* && $p != *shots* && $p != *plan.md* ]] || fail "review named absent files: $p"
 
-  mkdir -p "$w.shots/page" || fail "cannot make the screenshot folder"
-  for file in mockup.html mockup.frames.txt shots/page/view.png plan.md; do
+  mkdir -p "$w.shots.d/shots/page" || fail "cannot make the screenshot folder"
+  for file in mockup.html mockup.frames.txt shots.d/shots/page/view.png plan.md; do
     echo "$file" > "$w.$file"
   done
   p=$(noshell "$w" brief instructions) || fail "review with attachments failed: $p"
-  for file in mockup.html mockup.frames.txt shots plan.md; do
+  for file in mockup.html mockup.frames.txt plan.md; do
     diff -r "$w.$file" "$w.rv/$file" || fail "review lacks a copy of $file"
     [[ $p == *"$w.rv/$file"* ]] || fail "review did not direct the reader to $file: $p"
   done
+  diff -r "$w.shots.d/shots" "$w.rv/shots" || fail "review lacks a copy of shots"
+  [[ $p == *"$w.rv/shots"* ]] || fail "review did not direct the reader to shots: $p"
 
   # A failed copy must stop the reviewer before it runs with incomplete evidence.
   p=$(opencode() { return 1; }; cp() { return 1; }; opencodereview "$w" brief instructions p/m high) \

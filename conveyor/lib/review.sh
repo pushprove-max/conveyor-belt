@@ -293,7 +293,7 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
     || { echo "the approved mockup could not be written for the review"; return 1; }
   [ ! -f "$1.mockup.frames.txt" ] || { cp "$1.mockup.frames.txt" "$1.rv/mockup.frames.txt" && p+=" The mockup frames ($1.mockup.frames.txt) are at $1.rv/mockup.frames.txt: read them there."; } \
     || { echo "the mockup frames could not be written for the review"; return 1; }
-  [ ! -d "$1.shots" ] || { cp -R "$1.shots" "$1.rv/shots" && p+=" The screenshots in $1.shots are in $1.rv/shots: read them there."; } \
+  [ ! -d "$1.shots.d/shots" ] || { cp -R "$1.shots.d/shots" "$1.rv/shots" && p+=" The screenshots in $1.shots.d/shots are in $1.rv/shots: read them there."; } \
     || { echo "the screenshots could not be written for the review"; return 1; }
   [ ! -f "$1.plan.md" ] || { cp "$1.plan.md" "$1.rv/plan.md" && p+=" The approved plan ($1.plan.md) is at $1.rv/plan.md: read it there."; } \
     || { echo "the approved plan could not be written for the review"; return 1; }

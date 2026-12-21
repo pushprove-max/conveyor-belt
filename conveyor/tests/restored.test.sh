@@ -234,14 +234,14 @@ h-b open: the second model gave no verdict: its lines `h-b STALE: gone.` and `h-
 }
 
 # Bug it catches (fix c2e5e4c001, the follow-up of issue 2956): the count of a card's picture runs (SHOTS_MAX a round,
-# <worktree>.shots.count) was not reset for a fix round, so a card that used its runs in the build could not take the
-# pictures its review asked for. began() (lib/card.sh) of a fix removes the count.
+# <worktree>.shots.d/count) was not reset for a fix round, so a card that used its runs in the build could not take the
+# pictures its review asked for. began() (lib/card.sh) of a fix removes the count and keeps the rest of .shots.d.
 t_shotsfixround() {
   ckpt after_build
-  echo 3 > "$FXWT.shots.count" || fail "the card's run count"
+  mkdir -p "$FXWT.shots.d" && echo 3 > "$FXWT.shots.d/count" && : > "$FXWT.shots.d/keep" || fail "the card's run count"
   fx_in 'cd "$R" && began c7 7 fix || exit 1'
-  [ "$RC" = 0 ] && [ ! -e "$FXWT.shots.count" ] \
-    || fail "began fix (exit $RC) kept the run count of the build: $(cat "$FXWT.shots.count" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.shots.d/count" ] && [ -e "$FXWT.shots.d/keep" ] \
+    || fail "began fix (exit $RC) kept the run count of the build or removed .shots.d: $(cat "$FXWT.shots.d/count" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Bug it catches (the follow-up of a mockup card): the check fix after a build (checked() -> checkedrest(),
@@ -390,11 +390,12 @@ t_cardrulestailfile() {
 
 # Bugs it catches (stall.test.sh's t_warmfixtidy, and the fix that made tidy() remove .times and the report files
 # again): tidy() (lib/push.sh) left a card's .claudelast or .ready files behind (two of its paths were joined into
-# one), or its .times, .reported, .report and numbered .report files, so a later card of the same id read them.
+# one), its .times, .reported, .report and numbered .report files, or its .shots.d folder (mutclear()), so a later card of the same id read them.
 t_tidyreports() {
   setup '[]'; mkdir -p "$T/$CASE/cards"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'w=$CONVEYOR_CARDS/c7; for e in claudelast claudelast.new ready ready.new ready.new.1 ready.lock times reported report report.1 report.12; do : > "$w.$e"; done
+    mkdir -p "$w.shots.d/shots"; : > "$w.shots.d/count"; : > "$w.shots.d/start"; : > "$w.shots.d/shots/p.png"
     tidy "$w"; ls "$CONVEYOR_CARDS"'
   [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "tidy() of c7 left files (exit $RC): $(cat "$T/$CASE/run.out")"
 }

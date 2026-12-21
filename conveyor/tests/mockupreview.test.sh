@@ -22,10 +22,10 @@ mockupreviewpass() {
 t_mockupreviewcapture() {
   mockupreviewpass '
     echo "<main>Page</main>" > "$wt.mockup.html"
-    mkdir "$wt.shots" "$wt/renders"
-    touch -t 202001010000 "$wt.shots/00.png" "$wt/renders/old.png"
+    mkdir -p "$wt.shots.d/shots" "$wt/renders"
+    touch -t 202001010000 "$wt.shots.d/shots/00.png" "$wt/renders/old.png"
     mockupshots "$wt" > "$STUB/builder"
-    touch "$wt.shots"/{01.jpg,02.webp,{03..12}.png} "$wt/renders/build.png" "$wt/source.txt"
+    touch "$wt.shots.d/shots"/{01.jpg,02.webp,{03..12}.png} "$wt/renders/build.png" "$wt/source.txt"
     git -C "$wt" add -A && git -C "$wt" ls-files --error-unmatch source.txt || exit 1'
   local p=$STUB/instructions
   grep -qF 'mkdir -p renders && touch renders/view.png' "$STUB/builder" && grep -qF 'Look:' "$STUB/builder" \
@@ -34,7 +34,7 @@ t_mockupreviewcapture() {
     || fail "capture failed or a build or fix staged a screenshot"
   ! grep -E '/(00|old|build)\.png$' "$p" || fail "the reviewer got stale pictures from a prior route or the build"
   grep -qxF '# Visual mockup check' "$p" && grep -qF "$FXWT.mockup.html" "$p" && grep -qxF "$FXWT/renders/view.png" "$p" \
-    && grep -qxF "$FXWT.shots/01.jpg" "$p" && grep -qxF "$FXWT.shots/02.webp" "$p" && [ "$(grep -cF "$FXWT.shots/" "$p")" = 11 ] \
+    && grep -qxF "$FXWT.shots.d/shots/01.jpg" "$p" && grep -qxF "$FXWT.shots.d/shots/02.webp" "$p" && [ "$(grep -cF "$FXWT.shots.d/shots/" "$p")" = 11 ] \
     || fail "the reviewer did not get the mockup and twelve images across both folders"
 }
 
@@ -43,8 +43,8 @@ t_mockupreviewparity() {
   ckpt after_nogo
   tune '.review.screenshots = {dir:"renders", command:"true"}' || fail "shots pack"
   # The checkpoint has c7.review beside the worktree, where capture also keeps its scratch files.
-  mkdir -p "$FXWT/renders/sub" "$FXWT.shots" &&
-    touch "$FXWT.mockup.html" "$FXWT.shots"/view.png "$FXWT.shots.start" "$FXWT.shots.capture" \
+  mkdir -p "$FXWT/renders/sub" "$FXWT.shots.d/shots" &&
+    touch "$FXWT.mockup.html" "$FXWT.shots.d/shots"/view.png "$FXWT.shots.d/start" "$FXWT.shots.d/capture" \
       "$FXWT/renders/sub/view one."{png,jpg,jpeg,gif,webp} || fail "card artifacts"
   fx_in '
     wt=$FXWT

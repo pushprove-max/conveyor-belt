@@ -111,7 +111,7 @@ mockupframes() { # <html file>
 MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
 mockupshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
-  touch "$1.shots.start" || return 1
+  mkdir -p "$1.shots.d" && touch "$1.shots.d/start" || return 1
   if shotsetting mockup && [ -n "$SHOTCMD" ]; then
     printf 'Run `%s` from the worktree. Compare the screenshots in %s with %s.mockup.html. Report each difference under "Look:". Fix each one the issue does not explain. Do not stage screenshots.\n' "$SHOTCMD" "$SHOTDIR" "$1"
     return
@@ -132,19 +132,19 @@ mockupexcludes() { # <worktree> <pathspec array>
 
 mockupreviewshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
-  local root dir f n=0 dirs=() start=$1.shots.start
+  local root dir f n=0 dirs=() start=$1.shots.d/start
   printf '# Visual mockup check\nCompare the rendered screenshots with %s.mockup.html. Flag layout or formatting regressions (raw JSON dumps, missing cards or sections, broken controls) as [P1] or [P2].\n' "$1"
   if shotsetting mockup; then
-    if [ -n "$SHOTCMD" ] && ! { touch "$1.shots.capture" && runshotcmd "$1"; }; then
+    if [ -n "$SHOTCMD" ] && ! { mkdir -p "$1.shots.d" && touch "$1.shots.d/capture" && runshotcmd "$1"; }; then
       echo 'The screenshot command failed. Report that you could not verify the current rendering.'
     elif root=$(cd "$1" && pwd -P) && dir=$(cd "$1/$SHOTDIR" 2>/dev/null && pwd -P) && [[ $dir == "$root"/* ]]; then
       dirs+=("$dir")
-      [ -z "$SHOTCMD" ] || start=$1.shots.capture
+      [ -z "$SHOTCMD" ] || start=$1.shots.d/capture
     fi
   fi
-  [ ! -d "$1.shots" ] || dirs+=("$1.shots")
+  [ ! -d "$1.shots.d/shots" ] || dirs+=("$1.shots.d/shots")
   for dir in "${dirs[@]}"; do
-    [ "$dir" != "$1.shots" ] || start=$1.shots.start
+    [ "$dir" != "$1.shots.d/shots" ] || start=$1.shots.d/start
     while IFS= read -r -d '' f; do
       [[ -f $start && $f -nt $start ]] || continue
       case ${f,,} in *.png|*.jpg|*.webp) ;; *) continue ;; esac

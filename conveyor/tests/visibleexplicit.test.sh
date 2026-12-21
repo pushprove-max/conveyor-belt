@@ -63,8 +63,8 @@ artifactsvisible() {
     cardbuild() {
       echo "$sprompt" > "$wt.prompt"
       [ "$c" = c7 ] || return 0
-      mkdir -p "$wt/src" "$wt.shots" && echo Pay > "$wt/src/view.js" &&
-        git -C "$wt" add src && echo preview > "$wt.shots/preview.png" || exit 1
+      mkdir -p "$wt/src" "$wt.shots.d/shots" && echo Pay > "$wt/src/view.js" &&
+        git -C "$wt" add src && echo preview > "$wt.shots.d/shots/preview.png" || exit 1
       grown=1 go=""
     }
     lintgate() { return 0; }
@@ -91,9 +91,10 @@ artifactsvisible() {
     grep -Fq 'USER-VISIBLE: matches' "$w.readonly" || fail "review lost explicit section: $(tail "$T/$CASE/run.out")"
   cmp "$w/src/view.js" "$w/renders/view.png" && grep -Fq "$w/renders/view.png" "$w.readonly" ||
     fail "active review lost configured screenshot"
-  for file in plan.md mockup.html mockup.frames.txt shots; do
+  for file in plan.md mockup.html mockup.frames.txt; do
     diff -r "$w.$file" "$w.rv/$file" && grep -Fq "$w.rv/$file" "$w.readonly" || fail "read-only review lost $file"
   done
+  diff -r "$w.shots.d/shots" "$w.rv/shots" && grep -Fq "$w.rv/shots" "$w.readonly" || fail "read-only review lost shots"
   # Force block to capture again rather than reuse the active review's picture.
   echo Updated > "$w/src/view.js" && git -C "$w" add src && mv "$w/renders" "$STUB/active" || fail "stage update"
   fx_in 'block c7 7 "$CARDS/c7" "review 1: Pay is missing"'

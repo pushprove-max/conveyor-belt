@@ -1309,9 +1309,9 @@ pushended() {
 # too where it keeps the worktree. And the reply a session gave before its mutation resume (<worktree>.mutreply, mutsession()),
 # which only a review fix round reads and removes (cardfix(), lib/card.sh): a build's or test fix's resume leaves it.
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark,
-# and the pictures of `conveyor.sh shots` with its run count and the files of a run that was killed (<worktree>.shots,
-# .shots.count, .shots.new, .shots.profile: commands/shots.sh).
-mutclear() { tadrop "$1.mut"; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1".mut.* "$1.mutreply" "$1.shotbase" "$1.shotbase.by" "$1.shots" "$1".shots.*; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+# and the pictures of `conveyor.sh shots` with its run count, start/capture marks and the files of a run that was
+# killed (<worktree>.shots.d/: commands/shots.sh, lib/mockup.sh).
+mutclear() { tadrop "$1.mut"; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1".mut.* "$1.mutreply" "$1.shotbase" "$1.shotbase.by" "$1.shots.d"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The temporary checkouts of the Before screenshots (beforeshots()) whose capture no longer runs, at the loop's start
 # and at each look (revive(), lib/run.sh): a block killed during the capture (the service stopped) leaves one, and no
 # step of its card, already blocked, takes it away. Each names its capture's process (pid, start) in <checkout>.by,

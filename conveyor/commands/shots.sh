@@ -4,7 +4,7 @@
 # compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes PNG files, the mockup (once loaded, and again
 # in each view a click opens: each stage and tab) and the page, each at
 # SHOTS_WIDTHS CSS pixels wide (660 is the Board's narrow layout, between the wide page and the phone), each the full
-# page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
+# page up to SHOTS_HIGH pixels high, to <worktree>.shots.d/shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
 # mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused). Only the Board gets a default dock=closed. The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Read once, its scripts
@@ -27,7 +27,7 @@
 #   run ends 1.
 # - A time limit: at SHOTS_LIMIT seconds the browser's process group is ended (TERM, then KILL 5 s later); the run ends
 #   4 and leaves no picture.
-# - At most SHOTS_MAX runs for one card in one round (<worktree>.shots.count, read and raised under its own flock): the
+# - At most SHOTS_MAX runs for one card in one round (<worktree>.shots.d/count, read and raised under its own flock): the
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
@@ -280,7 +280,7 @@ shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<addres
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
 # order, then the page's), else 1 to 6, each with a line that says no pictures were taken.
 shots() { # <mockup> <page[?address]> [--data <snapshot>]
-  local m p data wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run='' names=()
+  local m p data wt dir bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run='' names=()
   [[ $# == 2 || ( $# == 4 && $3 == --data ) ]] || { shotsusage; return 2; }
   m=$1 p=$2 data=${4-}
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
@@ -310,11 +310,12 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # The card's run count, read and raised under an flock on the count file itself, so two runs of one card at once
   # never both read the same count and both run. An empty file (none, or made by this open) is none; any other line
   # than a whole number is refused, so a count never resets.
-  { exec {cfd}>>"$wt.shots.count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $wt.shots.count cannot be written; no pictures taken" >&2; return 1; }
-  n=0; [ ! -s "$wt.shots.count" ] || { n=$(head -n 1 "$wt.shots.count" 2>/dev/null); [[ $n =~ ^[0-9]{1,6}$ ]]; } \
-    || { exec {cfd}>&-; echo "shots: $wt.shots.count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
+  dir=$wt.shots.d
+  { mkdir -p "$dir" && exec {cfd}>>"$dir/count" && flock "$cfd"; } 2>/dev/null || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
+  n=0; [ ! -s "$dir/count" ] || { n=$(head -n 1 "$dir/count" 2>/dev/null); [[ $n =~ ^[0-9]{1,6}$ ]]; } \
+    || { exec {cfd}>&-; echo "shots: $dir/count, line 1, is '${n:0:40}', not a count of runs; no pictures taken" >&2; return 5; }
   [ "$n" -lt "$SHOTS_MAX" ] || { exec {cfd}>&-; echo "shots: this card has run shots $n times, the most a card may; no pictures taken" >&2; return 5; }
-  echo $((n + 1)) > "$wt.shots.count" || { exec {cfd}>&-; echo "shots: $wt.shots.count cannot be written; no pictures taken" >&2; return 1; }
+  echo $((n + 1)) > "$dir/count" || { exec {cfd}>&-; echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
   exec {cfd}>&-
   lk=${HOST%/*}/machine/shots.lock
   { mkdir -p "${lk%/*}" && exec {lfd}>>"$lk"; } 2>/dev/null || { echo "shots: the lock $lk cannot be opened; no pictures taken" >&2; return 1; }
@@ -322,19 +323,19 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
     exec {lfd}>&-; echo "shots: another card holds the browser; no pictures taken" >&2; return 3
   fi
   # The last run's pictures go once the lock is held, so a run that waits changes nothing of a run that holds it.
-  out=$wt.shots.new; rm -rf "$wt.shots" "$out" "$out.late" "$out.views" "$wt.shots.profile"
-  if ! mkdir -p "$out" "$wt.shots.profile"; then
+  out=$dir/new; rm -rf "$dir/shots" "$out" "$out.late" "$out.views" "$dir/profile"
+  if ! mkdir -p "$out" "$dir/profile"; then
     exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
   fi
   # A slot waited for SHOTS_WAIT seconds at most, as the lock is: a full pool never holds the lock with no end.
   SHOTS_DUE=$((SECONDS + SHOTS_WAIT))
   if ! { slot_pool && { [ -n "$SLOT_HOME" ] || { SLOT_STOP=shotsdue slot_take && sm=1; }; }; }; then
-    exec {lfd}>&-; rm -rf "$out" "$wt.shots.profile"; echo "shots: no test slot came free in $SHOTS_WAIT s; no pictures taken" >&2; return 1
+    exec {lfd}>&-; rm -rf "$out" "$dir/profile"; echo "shots: no test slot came free in $SHOTS_WAIT s; no pictures taken" >&2; return 1
   fi
   # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" "$run" ) & pg=$!
+  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$dir/profile" "$m" "$p" "$data" "$run" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
   set +m
@@ -342,7 +343,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # The lock goes only once nothing of the step is left: a process of its group outlives it otherwise.
   kill -KILL -- -"$pg" 2>/dev/null; for ((n = 0; n < 50; n++)); do kill -0 -- -"$pg" 2>/dev/null || break; sleep 0.1; done
   kill -KILL -- -"$w" 2>/dev/null; wait "$w" 2>/dev/null
-  rm -rf "$wt.shots.profile"; exec {lfd}>&-
+  rm -rf "$dir/profile"; exec {lfd}>&-
   [ -z "$sm" ] || slot_free
   if [ -e "$out.late" ]; then rm -rf "$out" "$out.late" "$out.views"; echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
   # The mockup's views, as the browser step named them in <out>.views: mockup first, then mockup-<n>, one a line. Any
@@ -353,7 +354,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   rm -f "$out.views"; names+=(page)
   for w in $SHOTS_WIDTHS; do for f in "${names[@]}"; do [ -s "$out/$f-$w.png" ] || [ "$rc" != 0 ] || rc=1; done; done
   if [ "$rc" != 0 ]; then rm -rf "$out"; echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
-  mv "$out" "$wt.shots" || { rm -rf "$out"; echo "shots: $wt.shots cannot be written; no pictures taken" >&2; return 1; }
-  for f in "${names[@]}"; do for w in $SHOTS_WIDTHS; do echo "$wt.shots/$f-$w.png"; done; done
+  mv "$out" "$dir/shots" || { rm -rf "$out"; echo "shots: $dir/shots cannot be written; no pictures taken" >&2; return 1; }
+  for f in "${names[@]}"; do for w in $SHOTS_WIDTHS; do echo "$dir/shots/$f-$w.png"; done; done
 }
 [ "${1-}" != shots ] || { . "$HERE/lib/slots.sh" || exit 1; shots "${@:2}"; exit; }

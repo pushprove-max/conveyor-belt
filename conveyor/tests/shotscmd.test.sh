@@ -202,8 +202,9 @@ t_shotscmdpageinert() {
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
   if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/mock.html" 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [ "$(cat "$R.shots/page-1280.png" 2>/dev/null)" = "png:1280" ] && [ "$(cat "$R.shots/page-660.png" 2>/dev/null)" = "png:660" ] && [ "$(cat "$R.shots/page-390.png" 2>/dev/null)" = "png:390" ] \
-    || fail "shots on a generated page given twice took no page pictures at 1280, 660 and 390 px (exit $rc): $out"
+  [ "$rc" = 0 ] && [ "$(cat "$R.shots.d/shots/page-1280.png" 2>/dev/null)" = "png:1280" ] && [ "$(cat "$R.shots.d/shots/page-660.png" 2>/dev/null)" = "png:660" ] && [ "$(cat "$R.shots.d/shots/page-390.png" 2>/dev/null)" = "png:390" ] \
+    && [ "$(cat "$R.shots.d/count" 2>/dev/null)" = 1 ] && [ ! -e "$R.shots" ] && [ ! -e "$R.shots.count" ] && [ ! -e "$R.shots.new" ] && [ ! -e "$R.shots.profile" ] \
+    || fail "shots on a generated page given twice took no page pictures under .shots.d/shots at 1280, 660 and 390 px, or wrote legacy .shots* paths (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 6 and (.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/page\\.html$")))
     and (.[0:3] | map(.widths) == [[1280,1280],[660,660],[390,390]])
@@ -394,7 +395,7 @@ t_shotscmdmockupwalk() {
       -3) control='Save mockup' ;;
     esac
     for w in 1280 660 390; do
-      grep -qxF "$R.shots/mockup$n-$w.png" <<<"$out" && [ -s "$R.shots/mockup$n-$w.png" ] \
+      grep -qxF "$R.shots.d/shots/mockup$n-$w.png" <<<"$out" && [ -s "$R.shots.d/shots/mockup$n-$w.png" ] \
         || fail "missing $w px picture of $control (mockup$n): $out"
     done
     jq -se --arg f "/mockup$n.html" --arg c "<button>$control</button>" '[.[] | select(.fetched // "" | endswith($f))]
