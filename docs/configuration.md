@@ -74,19 +74,28 @@ Some pack settings that this site names:
   - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as GitLab and Azure
     DevOps. `useWorkItems` is `true` or `false`. On GitLab, it defaults to `true` and controls whether Conveyor uses
     GraphQL Work Item hierarchy links before falling back to `Follow-up of #N` descriptions.
-  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names using
-    keys `open` (comma-separated list), `closed`, and `notPlanned`. For `azure-devops`, Conveyor defaults to the
-    `Agile` preset (`open`: `New, Active`, `closed`: `Closed`, `notPlanned`: `Removed`) and recognizes `Basic`
+  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names. For
+    `azure-devops`, it uses keys `open` (comma-separated list), `closed`, and `notPlanned`, defaulting to the
+    `Agile` preset (`open`: `New, Active`, `closed`: `Closed`, `notPlanned`: `Removed`) and recognizing `Basic`
     (`open`: `To Do, Doing`, `closed`: `Done`, `notPlanned`: `Done`) and `Scrum` (`open`: `New, Approved, Committed`,
-    `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. `markdownFields` lists provider field names
-    that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
+    `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. For `linear`, `stateMap` accepts only `done`
+    and `canceled` (defaulting to the team's first `completed` and `canceled` issue states). `markdownFields` lists
+    provider field names that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
     `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
   - Azure DevOps credentials: `AZDO_PAT` (Basic auth) and the `az account get-access-token` fallback (Entra bearer
     token) apply only to `https://dev.azure.com`. For an on-prem Azure DevOps Server URL or any other non-default
     host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type azure-devops --method <cli|env|token>
     --host <base_url>` and set `tracker.authRef`.
+  - Linear credentials: `LINEAR_API_KEY` (raw API key, or `lin_oauth_...` OAuth bearer token) applies only to
+    `https://api.linear.app`. An `authRef` saved without `--host` also applies only to `https://api.linear.app`. For
+    another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
+    --host <base_url>` and set `tracker.authRef`.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
-    fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
+    fields with the tracker. For `linear`, `syncPriority` (default `true`) syncs Linear `priority` values (`1` Urgent
+    to `P0`, `2` High to `P1`, `3` Medium to `P2`, `4` Low to `P3`, `0` No priority) with `P0`-`P3` labels in both
+    directions. `closeOnPush` controls whether pushing landed commits closes matching issues. For `linear`,
+    `closeOnPush` is always `false`, so Conveyor moves Linear issues to `done` and posts a landed-commit comment after
+    `git push` succeeds.
   - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (default, Conveyor's state folder)
     or `repo` (the repository). `path` is a relative directory path for issue files. It defaults to `local-issues` for
     `state` storage and `.conveyor/issues` for `repo` storage. Paths that escape the base folder, use `.git`, or point

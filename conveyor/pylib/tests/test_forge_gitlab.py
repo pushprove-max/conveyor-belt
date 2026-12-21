@@ -477,7 +477,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
         tracker = get_tracker({"type": "gitlab", "host": "gitlab.corp.example.com", "repo": "platform/core/infra-api"}, repo_root="/tmp/none")
         self.assertIsInstance(tracker, GitLabTracker)
         with self.assertRaises(TrackerError):
-            get_tracker({"type": "linear"}, repo_root="/tmp/none")
+            get_tracker({"type": "unknown"}, repo_root="/tmp/none")
 
     def test_bridge_call_passes_auth_ref_through_get_forge(self):
         # Bug caught: get_forge dropping tracker.authRef so calls silently fall back to GITLAB_TOKEN.

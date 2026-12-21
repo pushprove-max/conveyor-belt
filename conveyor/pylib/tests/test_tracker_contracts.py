@@ -165,23 +165,28 @@ class TrackerCliTests(unittest.TestCase):
         auth.set_ref("lin-tok", tracker_type="linear", method="token", host="api.linear.app", token=secret)
         auth.set_ref("lin-env", tracker_type="linear", method="env", host="api.linear.app", env_var="TEST_LIN_TOK")
 
-        _init_git_repo(repo, pack={"tracker": {"type": "linear", "host": "api.linear.app", "authRef": "lin-tok"}})
+        _init_git_repo(repo, pack={"tracker": {"type": "linear", "host": "api.linear.app", "team": "ENG", "forge": "none", "authRef": "lin-tok"}})
         os.chdir(repo)
-        rc, out, err = _capture_cli(["test", "--json"])
+        ok_reach = {"ok": True, "type": "linear", "host": "api.linear.app", "team": "ENG", "checks": [{"name": "auth", "ok": True, "detail": "ok"}]}
+        with mock.patch("pylib.tracker.linear.LinearTracker.reach_check", return_value=ok_reach):
+            rc, out, err = _capture_cli(["test", "--json"])
         self.assertEqual(rc, 0, err)
         self.assertNotIn(secret, out)
         self.assertIn("****5678", out)
 
         # Missing env var fails, present env var passes without printing its value.
         with open(os.path.join(repo, ".conveyor", "project.json"), "w", encoding="utf-8") as f:
-            json.dump({"tracker": {"type": "linear", "authRef": "lin-env"}}, f)
+            json.dump({"tracker": {"type": "linear", "team": "ENG", "forge": "none", "authRef": "lin-env"}}, f)
         env_secret = "env-val-never-print"
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TEST_LIN_TOK", None)
             rc, out, _err = _capture_cli(["test", "--json"])
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["ok"])
-        with mock.patch.dict(os.environ, {"TEST_LIN_TOK": env_secret}, clear=False):
+        with (
+            mock.patch.dict(os.environ, {"TEST_LIN_TOK": env_secret}, clear=False),
+            mock.patch("pylib.tracker.linear.LinearTracker.reach_check", return_value=ok_reach),
+        ):
             rc, out, err = _capture_cli(["test", "--json"])
             self.assertEqual(rc, 0, err)
             self.assertNotIn(env_secret, out)

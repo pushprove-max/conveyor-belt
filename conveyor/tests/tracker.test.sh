@@ -7,6 +7,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/linear.sh"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 tr_setup_iso() {
@@ -201,11 +202,16 @@ t_trackercapabilitiesandtest() {
   [ "$rc" = 0 ] && jq -e '.ok == true and .type == "local"' <<<"$out" >/dev/null \
     || fail "tracker test local failed: rc=$rc out=$out"
 
+  # shellcheck disable=SC2034 # set by lin_mock_start and read by lin_mock_stop
+  local LIN_PORT_FILE LIN_LOG LIN_PID='' LIN_PORT LIN_URL
+  lin_mock_start "$T/$CASE/linmock"
+  trap 'lin_mock_stop' RETURN
+
   out=$(cd "$TR_NOGIT" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
-    bash "$SRC/conveyor.sh" tracker auth set lin-ref --type linear --method token --host api.linear.app --token-stdin <<<"$secret" 2>&1); rc=$?
+    bash "$SRC/conveyor.sh" tracker auth set lin-ref --type linear --method token --host "$LIN_URL" --token-stdin <<<"$secret" 2>&1); rc=$?
   [ "$rc" = 0 ] || fail "setup auth set failed: rc=$rc out=$out"
 
-  printf '{"tracker":{"type":"linear","host":"api.linear.app","authRef":"lin-ref"}}\n' > "$repo/.conveyor/project.json"
+  printf '{"tracker":{"type":"linear","host":"%s","team":"ENG","forge":"none","authRef":"lin-ref"}}\n' "$LIN_URL" > "$repo/.conveyor/project.json"
   out=$(cd "$repo" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
     bash "$SRC/conveyor.sh" tracker test --json 2>&1); rc=$?
   [ "$rc" = 0 ] && [[ $out != *"$secret"* ]] && [[ $out == *'****2468'* ]] \
