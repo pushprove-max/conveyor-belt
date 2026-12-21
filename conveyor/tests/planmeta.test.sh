@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
-# Engine cases: non-runner planner metadata, purge and title cases (`conveyor.sh plan rename|archive|purge|list`).
+# Engine cases: non-runner planner metadata, budget, purge and title cases (`conveyor.sh plan rename|budget|archive|purge|list|move`).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -123,4 +123,46 @@ t_planmove() {
     | jq -e --arg p "$PFID" '.[0] | .id == $p and ((.spent - 3.44) | fabs < 0.0001)' >/dev/null \
     || fail "target plan list did not preserve moved spend"
   jq -se 'map(select(.plan == "existing1234") | .usd) == [3]' "$tplans/spend.jsonl" >/dev/null || fail "target existing spend changed"
+}
+# Issue 3903. Bug it catches: plan budget accepted non-positive, malformed or leading-zero amounts, stale/bad --rev,
+# or busy plans (running turn, review or filing), or failed to update planusd and increment planRev.
+t_planbudgetset() {
+  local d f rev bad out rc
+  pl_bare
+  d=$ST/plans/$PFID
+  f=$d/plan.json
+  rev=$(jq .planRev "$f")
+  loop plan budget "$PFID" 12.5 --rev "$rev" >/dev/null || fail "valid plan budget with --rev failed"
+  [ "$(pl_rec "$PFID" '[.planusd, .planRev] | @tsv')" = $'12.5\t'"$((rev + 1))" ] \
+    || fail "planusd or planRev wrong after --rev update: $(pl_rec "$PFID" .)"
+  rev=$((rev + 1))
+  loop plan budget "$PFID" 20 >/dev/null || fail "valid plan budget without --rev failed"
+  [ "$(pl_rec "$PFID" '[.planusd, .planRev] | @tsv')" = $'20\t'"$((rev + 1))" ] \
+    || fail "planusd or planRev wrong after update without --rev: $(pl_rec "$PFID" .)"
+  rev=$((rev + 1))
+  cp "$f" "$T/$CASE/before"
+  for bad in "0 --rev $rev" "0.00 --rev $rev" "-5 --rev $rev" "abc --rev $rev" "1000000 --rev $rev" \
+    "1.2345678 --rev $rev" "05 --rev $rev" "00.5 --rev $rev" "10 --rev $((rev - 1))" "10 --rev x" "10 --bad $rev"; do
+    # shellcheck disable=SC2086 # words are separate CLI args
+    out=$(loop plan budget "$PFID" $bad 2>&1); rc=$?
+    [ "$rc" = 2 ] && cmp -s "$f" "$T/$CASE/before" || fail "plan budget $bad not refused cleanly (rc=$rc): $out"
+  done
+  jq -c '.state = "running"' "$T/$CASE/before" > "$f"
+  out=$(loop plan budget "$PFID" 30 --rev "$rev" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ "$(pl_rec "$PFID" '[.planusd, .planRev] | @tsv')" = $'20\t'"$rev" ] \
+    || fail "running plan accepted (rc=$rc): $out"
+  cp "$T/$CASE/before" "$f"
+  mkdir -p "$d/reviews/1"
+  printf '{"round":1,"state":"running"}\n' > "$d/reviews/1/round.json"
+  out=$(loop plan budget "$PFID" 30 --rev "$rev" 2>&1); rc=$?
+  [ "$rc" = 2 ] && cmp -s "$f" "$T/$CASE/before" || fail "running review accepted (rc=$rc): $out"
+  rm -rf "$d/reviews"
+  mkdir -p "$d/filing"
+  printf '{"state":"stopped","issues":[]}\n' > "$d/filing/journal.json"
+  out=$(loop plan budget "$PFID" 30 --rev "$rev" 2>&1); rc=$?
+  [ "$rc" = 2 ] && cmp -s "$f" "$T/$CASE/before" || fail "unfinished filing accepted (rc=$rc): $out"
+  rm -rf "$d/filing"
+  out=$(loop plan budget "$PFID" 0.000001 --rev "$rev" 2>&1) || fail "smallest valid dollar amount refused: $out"
+  [ "$(pl_rec "$PFID" '[.planusd, .planRev] | @tsv')" = $'0.000001\t'"$((rev + 1))" ] \
+    || fail "smallest valid dollar amount wrong: $(pl_rec "$PFID" .)"
 }

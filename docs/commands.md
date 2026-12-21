@@ -1123,7 +1123,11 @@ Plans:
   `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
   to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
-- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resume`, `plan stop`, `plan pick`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
+- `plan budget <id> <dollars> [--rev <planRev>]` sets the plan's cost limit (`planusd`) in dollars and adds 1 to the
+  plan's `planRev`. `<dollars>` must be a positive number up to `999999.999999`, with up to 6 decimal places. The
+  command changes nothing and exits 2 for an invalid amount, a stale `--rev`, a live run or review, or an unfinished
+  filing.
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
