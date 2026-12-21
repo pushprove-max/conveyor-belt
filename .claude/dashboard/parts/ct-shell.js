@@ -835,6 +835,11 @@
     if (on) { TOP.dockTop(); p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
+  function openNeeds(filter) {
+    if (cur.dest === 'plan') go('live', 'active');
+    if (filter && CT.DOCK_FILTERS.some(([k]) => k === filter)) dock.filter = filter;
+    showDock(true);
+  }
   // ---- the page's clicks and keys ----
   const plain = (e) => !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
   const term = CT_TERM.create({
@@ -958,6 +963,7 @@
     openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
     OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine });
+    window.CT_NOTIFY?.start?.({ app, go, openNeeds });
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();

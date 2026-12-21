@@ -246,6 +246,8 @@ button, input { font: inherit; color: inherit; }
 .choice-item { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-sm); cursor: pointer; }
 .choice-item input { width: 16px; height: 16px; accent-color: var(--accent); }
 .choice-item input:disabled { cursor: default; }
+.notify-actions { width: 100%; margin-top: var(--sp-1); }
+.notify-hint { width: 100%; margin: var(--sp-1) 0 0; }
 .keys-list { padding-left: var(--sp-4); }
 
 /* ---- the setup of a repository not yet onboarded (rules.js): the line and the setup, in the page above the panels,

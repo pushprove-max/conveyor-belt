@@ -290,19 +290,22 @@
     openAtStart = v === 'on';
     post('open-at-start', { openAtStart }).catch(() => {});
   }
-  // Preferences: the Density, Theme, Time, Date and Open at start choices.
+  // Preferences: the Density, Theme, Time, Date, Open at start and Notifications choices.
   function drawCustomize() {
     const box = byId('customize-body'), open = byId('customize-open');
     if (!box) return;
     if (!openRead) readOpenAtStart();
     const held = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement.id || doc.activeElement.value : null;
     const l = lay();
-    box.replaceChildren(
+    const items = [
       choice('Density', DENSITIES, app.prefs.density, (v) => change(() => { app.prefs.density = v; })),
       choice('Theme', THEMES, app.prefs.theme, (v) => change(() => { app.prefs.theme = v; })),
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
-      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart));
+      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart),
+    ];
+    if (window.CT_NOTIFY && typeof window.CT_NOTIFY.renderPrefs === 'function') items.push(window.CT_NOTIFY.renderPrefs(app));
+    box.replaceChildren(...items);
     if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }
     const n = l.hidden.length;
     open.querySelector('.label').textContent = n ? `Customize (${n} hidden)` : 'Customize';
@@ -598,6 +601,7 @@
     dropHeld('panel:');
     app.updatedAt = parse(data.updatedAt);
     title();
+    window.CT_NOTIFY?.onSnapshot?.(app.last.panels);
     if (doc.hidden) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), from the newest data, in one arrange() with the rest.
     hold('apply', () => {
@@ -642,6 +646,7 @@
         else app.last.partRevs.delete(msg.id);
       }
       panelUpdated(msg.id, wasPart, wasRev, wasPartRevs);
+      window.CT_NOTIFY?.onSnapshot?.(app.last.panels);
     }
     title();
     if (doc.hidden) return;

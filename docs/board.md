@@ -804,6 +804,20 @@ open, a change in one tab does not undo a choice that you made in the other.
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
 
+Preferences also has **Notifications**. It is off by default and saved in this browser. Turn on **Browser notifications**
+to get alerts across all tabs, including when the Board tab is in the background:
+
+- **Needs you** (on by default): alerts for a new blocked card, question, approval, failed push, or main-branch test failure.
+- **Suite finished** (on by default): alerts when a full-test or release suite moves from running to passed, failed, or flaky.
+- **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
+- **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
+- **Test alert**: sends one sample alert so you can check your browser settings and sound.
+
+When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
+browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
+the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
+Release**, or **Live Floor › Push & Checks**.
+
 The status mark in the head tells you how new the data is:
 
 - **Live**: the Board's feed is open and sends changes as they come, each panel at most once a second. When a
@@ -987,7 +1001,7 @@ On the right of the strip:
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off.
-- **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
+- **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or

@@ -340,8 +340,13 @@
     try { s = JSON.parse(window.localStorage.getItem(STORE_KEY)); } catch { s = null; }
     return s && typeof s === 'object' ? s : {};
   }
-  const prefsOf = (s) => ({ density: DENSITIES.includes(s.density) ? s.density : PREFS0.density, theme: THEMES.includes(s.theme) ? s.theme : PREFS0.theme,
-    time: CLOCKS.includes(s.time) ? s.time : PREFS0.time, date: DATES.includes(s.date) ? s.date : PREFS0.date });
+  const prefsOf = (s) => {
+    const out = { density: DENSITIES.includes(s.density) ? s.density : PREFS0.density, theme: THEMES.includes(s.theme) ? s.theme : PREFS0.theme,
+      time: CLOCKS.includes(s.time) ? s.time : PREFS0.time, date: DATES.includes(s.date) ? s.date : PREFS0.date };
+    // pulse.html loads app.js without parts/ct-notify-rules.js and calls prefsOf() via stamp().
+    if (window.CT_NOTIFY_RULES) out.notify = window.CT_NOTIFY_RULES.normalizePrefs(s.notify);
+    return out;
+  };
   // By keyboard: up a row shorter, down a row longer (to all at the last), Page Up and Down five, Home one, End all.
   function lengthKey(p, e) {
     const n = Number(p.el.dataset.rows) || 0, want = wantOf(p), cur = want === 'all' ? n : Math.min(n, want);
