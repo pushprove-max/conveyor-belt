@@ -503,16 +503,53 @@ lanefind() {
   LBR=$(git -C "$LANE" symbolic-ref -q --short HEAD) && [ "$LBR" = "$LANEBR" ] \
     || { echo "conveyor: the lane $LANE is on ${LBR:-no branch}, not $LANEBR: switch it back to $LANEBR" >&2; return 2; }
 }
+# lanefastmain [<dir>]: prints the main checkout path of <dir> (default: $CALLED or $PWD) when it is a fast lane
+# linked worktree (protocol.allow never in its own config); returns 1 otherwise.
+lanefastmain() {
+  local d=${1:-${CALLED:-$PWD}} top gd gc
+  top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) || return 1
+  gd=$(git -C "$top" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
+  gc=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$gd" != "$gc" ] && [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ] || return 1
+  printf '%s\n' "${gc%/.git}"
+}
+# lanefastcheck <main> <var>: sets <var> to 1 when called from a fast lane worktree or with CONVEYOR_LANE=fast (else 0).
+# Returns 2 (leaving nothing changed) when a fast lane targets another project than <main>.
+lanefastcheck() {
+  local main=$1 out=$2 fm='' rf='' rm_=''
+  if fm=$(lanefastmain "${CALLED:-$PWD}"); then
+    printf -v "$out" 1
+  elif [ "${CONVEYOR_LANE:-}" = fast ]; then
+    printf -v "$out" 1
+    fm=$(git -C "${CALLED:-$PWD}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && fm=${fm%/.git} || fm=''
+  else
+    printf -v "$out" 0; return 0
+  fi
+  if [ -n "$fm" ]; then
+    rf=$(cd "$fm" 2>/dev/null && pwd -P) || rf=$fm
+    rm_=$(cd "$main" 2>/dev/null && pwd -P) || rm_=$main
+    [ "$rf" = "$rm_" ] || { echo "conveyor: in the fast lane, control release runs only for its own project ($fm), not $main; nothing changed" >&2; return 2; }
+  fi
+  return 0
+}
+# lanefastlog <issue>...: logs a fast lane release to the project Foreman's rulings.jsonl with source lane-fast.
+lanefastlog() {
+  local nums_json ans extra err
+  nums_json=$(jq -cn '$ARGS.positional | map(tonumber) | reduce .[] as $n ([]; if index($n) then . else . + [$n] end)' --args "$@") || return 1
+  ans="release $(jq -r 'map("#\(.)") | join(", ")' <<<"$nums_json")" || return 1
+  extra=$(jq -cn --argjson issues "$nums_json" '{action: "release", issues: $issues}') || return 1
+  err=$( (unset CONVEYOR_FOREMAN_DIR; . "$HERE/lib/standing.sh" && standinglog release "$ans" "" lane-fast lf "$extra") 2>&1 >/dev/null) \
+    || { echo "conveyor: released $(jq -r 'map(tostring) | join(" ")' <<<"$nums_json"), but not logged in rulings.jsonl: $err" >&2; return 1; }
+}
 # lanetell <message>: `lane fast tell`, a message to the project's Foreman named as the fast lane's (foreman/tell.sh),
 # sent only from the fast lane itself: from any other checkout it would name the wrong sender, so it is refused there.
 # The lane is the checkout the command was called in (CALLED: conveyor.sh has moved to MAIN by now), a linked worktree
 # of this repository with the lane's push refusal in its own config (laneseal), as the start hook finds it (foreman.sh
 # fastlane): on any branch, as a session may rename the lane's.
 lanetell() {
-  local top
-  top=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) && [ "$top" != "$(cd "$MAIN" && pwd -P)" ] \
-    && [ "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] \
-    && [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ] \
+  local fm rf='' rm_=''
+  fm=$(lanefastmain "$CALLED") \
+    && rf=$(cd "$fm" 2>/dev/null && pwd -P) && rm_=$(cd "$MAIN" 2>/dev/null && pwd -P) && [ "$rf" = "$rm_" ] \
     || { echo "conveyor: lane fast tell runs only in the fast lane (conveyor.sh lane fast create), and $CALLED is not in it: nothing sent" >&2; return 2; }
   CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/tell.sh" fast "$1"
 }

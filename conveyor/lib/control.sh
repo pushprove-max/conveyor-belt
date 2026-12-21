@@ -2047,7 +2047,7 @@ occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort
 # ctlsaid: that one line, also printed by commands/control.sh for a hold or release of card ids and issue numbers.
 ctlsaid() { local IFS=' '; printf 'conveyor: control %s: saved\n' "$*"; } # <action> [arguments]
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' um='' lw=() rl=() ul=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' um='' fl=0 lw=() rl=() ul=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   undokept "$@" || return
@@ -2265,7 +2265,9 @@ control() { # [action [arguments]]
       o=$(nowrefuse "$c" "$1") || return
       [[ $1 != c* ]] || ! jq -e --arg c "$1" 'any(.cards[]?; (.id == $c or .card == $c) and .held == true)' "$TACARDS" >/dev/null 2>&1 \
         || { testcardact release "$1" >&2 && { [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear; }; } || return ;&
-    release) if [ "$a" = now ] && [[ $1 == c* ]]; then
+    release)
+      [ "$a" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || ! declare -F lanefastcheck >/dev/null || lanefastcheck "$MAIN" fl || return
+      if [ "$a" = now ] && [[ $1 == c* ]]; then
         f='.now = ([.now[] | select(IN('"$o"'[]))] + $v | unique) | .nowAsked = ((.nowAsked // 0) + 1)
           | .now as $n | .nowAt = ((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[]))))'
       else
@@ -2513,6 +2515,7 @@ control() { # [action [arguments]]
       --args "$@" <<<"$c")
     [ ${#ul[@]} = 0 ] || shutback "${ul[@]}"
   fi
+  [ "$fl" != 1 ] || [ "$a" != release ] || lanefastlog "$@" || return 1
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
   # picked, wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.

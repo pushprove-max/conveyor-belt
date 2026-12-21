@@ -1290,7 +1290,9 @@ Plans:
 Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
-  ([Lanes](lanes.md)). For research, set `cli`, `model` and `effort` under `lanes.research` in
+  ([Lanes](lanes.md)). In a fast lane, `gh issue edit <n>` edits an issue in the project repository and refuses another
+  repository's issue. In a fast lane, `conveyor.sh control release <n>...` releases held issues in the project record
+  and refuses another project's record. For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
   that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
