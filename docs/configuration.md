@@ -64,6 +64,31 @@ Some pack settings that this site names:
   The temporary checkout is removed each time.
 - `owners`: the GitHub logins whose issues count as yours ([Who opened an issue](#who-opened-an-issue)). It is empty
   by default.
+- `tracker`: optional issue tracker configuration in `.conveyor/project.json`. When you omit `tracker` or
+  `tracker.type`, Conveyor defaults to `github`. Keep only non-secret provider fields in this block:
+  - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
+  - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
+    `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
+    subgroups for GitLab such as `group/sub/repo`. `project` is the provider project name or ID. `org` is the
+    organization name or slug. `team` is the team key or ID.
+  - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as Azure DevOps.
+    `useWorkItems` is `true` or `false`.
+  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names.
+    `markdownFields` lists provider field names that hold Markdown text.
+  - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
+    fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
+  - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (Conveyor's state folder) or
+    `repo` (the repository). `path` is the directory path for issue files. `autoCommit` is `true` or `false`, for
+    whether repository storage commits issue edits automatically.
+  - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
+  - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
+    merge requests, commit statuses and releases.
+  - `authRef`: key name in the machine-local tracker auth store for credentials kept outside the repository.
+
+  The pack check (`conveyor.sh check`) refuses `token`, `apiKey`, `pat` and `password` inside `tracker`. Each fails
+  with `.tracker.<key>: secret key '<key>' is not allowed in .conveyor/project.json: store credentials outside the
+  repository and reference them with tracker.authRef`. The pack check also refuses `null`, unknown fields and values
+  outside the allowed enum lists.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
   that changes one is filed held.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A

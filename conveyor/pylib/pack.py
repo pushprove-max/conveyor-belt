@@ -24,6 +24,13 @@ KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type"
          "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"}
 MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
          "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
+TRACKER_SECRETS = {
+    f".tracker.{k}": (
+        f"secret key {k!r} is not allowed in .conveyor/project.json: "
+        "store credentials outside the repository and reference them with tracker.authRef"
+    )
+    for k in ("token", "apiKey", "pat", "password")
+}
 
 
 class PackError(ValueError):
@@ -61,7 +68,7 @@ def _jq_text(name):
 
 def _check_expr(gone=None):
     names = sorted(packgone() if gone is None else gone)
-    return f"def GONE: {json.dumps(names)};\n{_jq_text('packcheck.jq')}"
+    return f"def GONE: {json.dumps(names)};\ndef SECRETS: {json.dumps(TRACKER_SECRETS)};\n{_jq_text('packcheck.jq')}"
 
 
 def _emit_errors(label, out):

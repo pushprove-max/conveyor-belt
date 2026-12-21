@@ -605,6 +605,16 @@ class Pack(unittest.TestCase):
         self.assertEqual(facts.packcheck({"review": {"minReviews": 50, "maxReviews": 50}}, s), [])
         self.assertEqual(facts.packcheck({}, s), [])
 
+    def test_packcheck_tracker_secrets(self):
+        # Bug it catches: Python facts.packcheck() drifting from packcheck.jq and reporting a generic unknown-field
+        # error (or passing) for secret keys under tracker instead of the tracker.authRef message.
+        schema = {"type": "object", "properties": {"tracker": {"type": "object", "additionalProperties": False,
+                                                               "properties": {"type": {"type": "string"}}}}}
+        for key in ("token", "apiKey", "pat", "password"):
+            with self.subTest(key=key):
+                errs = facts.packcheck({"tracker": {"type": "github", key: "redacted"}}, schema)
+                self.assertEqual(errs, [f".tracker.{key}: {facts.TRACKER_SECRETS[f'.tracker.{key}']}"])
+
     def test_packcheck_shots_before(self):
         # Bug it catches: review.screenshots {before: true} with no command passed the check, and the Before capture
         # then ran nothing and said nothing. With a command, or before false, it passes.

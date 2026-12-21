@@ -31,7 +31,7 @@ def errs($s; $p):
          (to_entries[] | .key as $k | .value
            | if $s.properties[$k] != null then errs($s.properties[$k]; "\($p).\($k)")
              elif $p == "" and ($k | IN(GONE[])) then empty
-             elif $s.additionalProperties == false then "\($p).\($k): \(MOVED["\($p).\($k)"] // "not a field of the schema")"
+             elif $s.additionalProperties == false then "\($p).\($k): \(MOVED["\($p).\($k)"] // SECRETS["\($p).\($k)"] // "not a field of the schema")"
              elif ($s.additionalProperties | type) == "object" then errs($s.additionalProperties; "\($p).\($k)")
              else empty end)
        else empty end)
