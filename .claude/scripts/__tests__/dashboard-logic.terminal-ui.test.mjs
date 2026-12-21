@@ -11,6 +11,7 @@ const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-u
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
+const PASTE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-paste.js'), 'utf8');
 
 function loadUi() {
   const window = {};
@@ -38,11 +39,17 @@ function loadWs() {
   return window.DASH_TERM_WS;
 }
 
-// Bug it catches (#3709): Send key mapped a chord to wrong control bytes or accepted prototype properties.
-test('controlBytesForKey maps the 8 Send key chords and rejects unknown or prototype keys', () => {
+function loadPaste() {
+  const window = {};
+  new Function('window', PASTE_SRC)(window);
+  return window.DASH_TERM_PASTE;
+}
+
+// Bug it catches (#3709, #3894): Send key mapped a chord to wrong control bytes, dropped literal Ctrl+V, or accepted prototype properties.
+test('controlBytesForKey maps the 9 Send key chords and rejects unknown or prototype keys', () => {
   const ui = loadUi();
   assert.deepEqual(ui.SEND_KEYS.map((k) => k.label), [
-    'Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+C', 'Ctrl+D', 'Ctrl+L', 'Ctrl+Z', 'Esc',
+    'Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+C', 'Ctrl+D', 'Ctrl+L', 'Ctrl+V', 'Ctrl+Z', 'Esc',
   ]);
   assert.equal(ui.controlBytesForKey('Ctrl+W'), '\x17');
   assert.equal(ui.controlBytesForKey('Ctrl+T'), '\x14');
@@ -50,6 +57,7 @@ test('controlBytesForKey maps the 8 Send key chords and rejects unknown or proto
   assert.equal(ui.controlBytesForKey('Ctrl+C'), '\x03');
   assert.equal(ui.controlBytesForKey('Ctrl+D'), '\x04');
   assert.equal(ui.controlBytesForKey('Ctrl+L'), '\x0c');
+  assert.equal(ui.controlBytesForKey('Ctrl+V'), '\x16');
   assert.equal(ui.controlBytesForKey('Ctrl+Z'), '\x1a');
   assert.equal(ui.controlBytesForKey('Esc'), '\x1b');
   assert.equal(ui.controlBytesForKey('Ctrl+Q'), null);
@@ -590,4 +598,24 @@ test('openExitedSession clears entry.programStatus and closes any active socket'
   assert.equal(rendered, true);
   assert.equal(entry.status, 'exited');
   assert.equal(entry.programStatus, null);
+});
+
+// Bug it catches (#3894): pasteShortcutAction misclassified non-Mac Ctrl+V, macOS Ctrl+V, Ctrl+Shift+V, Cmd+V, or composing/non-V keys.
+test('pasteShortcutAction classifies Ctrl+V, Ctrl+Shift+V, and Cmd+V per platform and ignores other keys', () => {
+  const paste = loadPaste();
+  const kd = (over) => ({
+    type: 'keydown', key: 'v', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, isComposing: false, ...over,
+  });
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true }), false), 'native');
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, key: 'V' }), false), 'native');
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true }), true), 'clipboard');
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, shiftKey: true, key: 'V' }), false), 'clipboard');
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, shiftKey: true, key: 'v' }), true), 'clipboard');
+  assert.equal(paste.pasteShortcutAction(kd({ metaKey: true }), true), null);
+  assert.equal(paste.pasteShortcutAction(kd({ metaKey: true }), false), null);
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, altKey: true }), false), null);
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, isComposing: true }), false), null);
+  assert.equal(paste.pasteShortcutAction(kd({ type: 'keyup', ctrlKey: true }), false), null);
+  assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, key: 'c' }), false), null);
+  assert.equal(paste.pasteShortcutAction(null, false), null);
 });

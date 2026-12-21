@@ -258,15 +258,25 @@ def statefirst(f, c, pct, free, spent):
     return "running"
 
 
-def ghwait(f):
-    """ghwait(): GitHub's limit is used up until a time to come; None when it is not (or GHLIMIT does not read)."""
+def _ghlimit_until(f):
+    """Active ISO reset time from GHLIMIT, or None when absent, expired, or unreadable."""
+    if not isinstance(getattr(f, "st", None), str) or not f.st:
+        return None
     p = path(f, "ghlimit")
-    if not os.path.exists(p):
+    if not isinstance(p, str) or not p or not os.path.exists(p):
         return None
     v = readjson(p)
     u = v.get("until") if isinstance(v, dict) and list(v) == ["until"] else None
     t = fromdate_or(u) if isinstance(u, str) else None
     if t is None or t <= time.time():
+        return None
+    return u
+
+
+def ghwait(f):
+    """ghwait(): GitHub's limit is used up until a time to come; None when it is not (or GHLIMIT does not read)."""
+    u = _ghlimit_until(f)
+    if u is None:
         return None
     return f"GitHub's limit for this account is used up; picking again at {u}"
 
@@ -365,6 +375,34 @@ def ghreach(f):
     return r is not None and r.returncode == 0
 
 
+def _trackerratelimit(f, tt, ok, reached, drv=None):
+    """Normalized rateLimit dict for trackerHealth, from GHLIMIT or drv.rate_limit(); None when unavailable."""
+    u = _ghlimit_until(f)
+    if u is not None:
+        return {"limited": True, "until": u}
+    if tt == "local" or not ok or reached is False:
+        return None
+    if tt == "github" and getattr(f, "github", ""):
+        return None
+    try:
+        if drv is None:
+            drv = get_tracker(repo_root=f.main)
+        rl = drv.rate_limit()
+    except (TrackerError, OSError, ValueError, TypeError):
+        return None
+    if not isinstance(rl, dict):
+        return None
+    out = {}
+    for k in ("remaining", "limit"):
+        val = rl.get(k)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            out[k] = int(val)
+    reset_at = rl.get("resetAt")
+    if isinstance(reset_at, str) and reset_at:
+        out["resetAt"] = reset_at
+    return out or None
+
+
 def trackerhealth(f, gh_tuple=None):
     """(trackerType, trackerHealth) for health.py/healthrun.py. Reuses gh_tuple=(ok, why, readAt, reached) for GitHub."""
     tt = trackertype(f)
@@ -374,8 +412,13 @@ def trackerhealth(f, gh_tuple=None):
         else:
             ok, why, rd = ghok(f)
             reached = ghreach(f) if ok else None
-        return tt, {"type": "github", "ok": ok, "reached": reached, "why": None if ok else (why or None), "readAt": rd}
+        out = {"type": "github", "ok": ok, "reached": reached, "why": None if ok else (why or None), "readAt": rd}
+        rl = _trackerratelimit(f, tt, ok, reached)
+        if rl is not None:
+            out["rateLimit"] = rl
+        return tt, out
     rd = str(int(time.time() * 1e6))
+    drv = None
     try:
         drv = get_tracker(repo_root=f.main)
         st = drv.auth_status()
@@ -390,7 +433,11 @@ def trackerhealth(f, gh_tuple=None):
             reached = None
     except (TrackerError, OSError, ValueError, TypeError) as e:
         ok, reached, why = False, None, str(e).replace("\n", " ")[:300]
-    return tt, {"type": tt, "ok": ok, "reached": reached, "why": None if (ok and reached is not False) else (str(why)[:300] if why else None), "readAt": rd}
+    out = {"type": tt, "ok": ok, "reached": reached, "why": None if (ok and reached is not False) else (str(why)[:300] if why else None), "readAt": rd}
+    rl = _trackerratelimit(f, tt, ok, reached, drv)
+    if rl is not None:
+        out["rateLimit"] = rl
+    return tt, out
 
 
 def says(f):

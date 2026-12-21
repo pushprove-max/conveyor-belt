@@ -417,8 +417,9 @@
     el.append(ul);
   }
   // An issue a card names, as a link to it from the card's own issue address url (parts/app-facts.js issueRef reads its
-  // forms). issueLink takes only a GitHub issue address, else the issue's plain text; any other r is its text.
-  const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x) : String(r); };
+  // forms). issueLink opens the inline drawer for a local project's #N issue, else links to its issue address or renders
+  // plain text; any other r is its text.
+  const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x.url || x.name ? x : { ...x, repo: S.d.repo }) : String(r); };
   // A card in Held or Queue (card). bare: its lines only, with no button, drag or keys (Select is on).
   function waitingCard(el, col, item, bare) {
     const h = S.ctx.h, tags = cardTags(col, item);

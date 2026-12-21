@@ -348,7 +348,7 @@
       return Promise.resolve(false);
     }
     const session = state.sessions.find((s) => s.id === entry.id);
-    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document, sessionId: entry.id, sessionHost: session && session.host });
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document, sessionId: entry.id, sessionHost: session && session.host, onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev) });
     const promise = (async () => {
       let dims;
       try {

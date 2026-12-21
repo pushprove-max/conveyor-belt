@@ -202,13 +202,13 @@ t_trackercapabilitiesandtest() {
     || fail "tracker test local failed: rc=$rc out=$out"
 
   out=$(cd "$TR_NOGIT" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
-    bash "$SRC/conveyor.sh" tracker auth set gl-ref --type gitlab --method token --host gitlab.example.com --token-stdin <<<"$secret" 2>&1); rc=$?
+    bash "$SRC/conveyor.sh" tracker auth set lin-ref --type linear --method token --host api.linear.app --token-stdin <<<"$secret" 2>&1); rc=$?
   [ "$rc" = 0 ] || fail "setup auth set failed: rc=$rc out=$out"
 
-  printf '{"tracker":{"type":"gitlab","host":"gitlab.example.com","authRef":"gl-ref"}}\n' > "$repo/.conveyor/project.json"
+  printf '{"tracker":{"type":"linear","host":"api.linear.app","authRef":"lin-ref"}}\n' > "$repo/.conveyor/project.json"
   out=$(cd "$repo" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
     bash "$SRC/conveyor.sh" tracker test --json 2>&1); rc=$?
   [ "$rc" = 0 ] && [[ $out != *"$secret"* ]] && [[ $out == *'****2468'* ]] \
-    && jq -e '.ok == true and .type == "gitlab" and .authRef == "gl-ref"' <<<"$out" >/dev/null \
-    || fail "tracker test gitlab token failed or leaked secret: rc=$rc out=$out"
+    && jq -e '.ok == true and .type == "linear" and .authRef == "lin-ref"' <<<"$out" >/dev/null \
+    || fail "tracker test linear token failed or leaked secret: rc=$rc out=$out"
 }

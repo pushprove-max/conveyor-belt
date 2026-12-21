@@ -331,6 +331,21 @@ def list_refs(*, path: str | None = None) -> list[dict]:
     return [{"ref": key, **mask_entry(doc["refs"][key])} for key in sorted(doc["refs"])]
 
 
+def get_ref(ref: str, *, path: str | None = None) -> dict:
+    """Return the unmasked auth entry for trusted in-process drivers; raises AuthError if absent."""
+    clean_ref = _validate_ref(ref)
+    target, folder, name = _resolve_target(path)
+    try:
+        with _open_dir(folder, create=False, label=target) as dir_fd:
+            doc = _read_store(dir_fd, name, target)
+    except FileNotFoundError:
+        raise AuthError(f"authRef {clean_ref!r} not found in tracker-auth.json") from None
+    entry = doc["refs"].get(clean_ref)
+    if entry is None:
+        raise AuthError(f"authRef {clean_ref!r} not found in tracker-auth.json")
+    return dict(entry)
+
+
 def remove_ref(ref: str, *, path: str | None = None) -> None:
     """Remove an auth ref under an exclusive flock; raises AuthError when the ref does not exist."""
     clean_ref = _validate_ref(ref)

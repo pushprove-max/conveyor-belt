@@ -83,7 +83,7 @@ class GitHubHostAndEnvTests(unittest.TestCase):
             get_forge({"type": "github", "host": "git.corp.example.com", "forge": "none"}, repo_root="/tmp/none")
         )
         with self.assertRaises(TrackerError):
-            get_tracker({"type": "gitlab"}, repo_root="/tmp/none")
+            get_tracker({"type": "linear"}, repo_root="/tmp/none")
         with self.assertRaises(TrackerError):
             get_tracker({"type": "github", "host": "https://bad.example.com"}, repo_root="/tmp/none")
 
@@ -399,7 +399,7 @@ class GitHubForgeAndBridgeTests(unittest.TestCase):
                 os.chdir(orig)
 
     def test_cli_test_honors_pack_remote_over_origin(self):
-        # Bug caught: cli._github_reach dropping pack.remote so `tracker test` probed origin fork instead of upstream.
+        # Bug caught: cli._driver_reach dropping pack.remote so `tracker test` probed origin fork instead of upstream.
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".conveyor"), exist_ok=True)
             with open(os.path.join(tmp, ".conveyor", "project.json"), "w", encoding="utf-8") as f:

@@ -188,6 +188,7 @@
   }
 
   window.DASH_TERM_FIND = Object.freeze({
+    isMacPlatform,
     syncFindUi,
     handleShortcut,
     handleEscape,

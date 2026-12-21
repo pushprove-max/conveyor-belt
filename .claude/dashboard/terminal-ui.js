@@ -22,6 +22,7 @@
     Object.freeze({ label: 'Ctrl+C', bytes: '\x03' }),
     Object.freeze({ label: 'Ctrl+D', bytes: '\x04' }),
     Object.freeze({ label: 'Ctrl+L', bytes: '\x0c' }),
+    Object.freeze({ label: 'Ctrl+V', bytes: '\x16' }),
     Object.freeze({ label: 'Ctrl+Z', bytes: '\x1a' }),
     Object.freeze({ label: 'Esc', bytes: '\x1b' }),
   ]);
@@ -884,6 +885,7 @@
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
       handleFindShortcut: (ev) => Boolean(window.DASH_TERM_FIND && window.DASH_TERM_FIND.handleShortcut(ctx, ev)),
+      handlePasteShortcut: (ev) => window.DASH_TERM_PASTE.handlePasteShortcut(ctx, ev),
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,
       desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
@@ -932,6 +934,7 @@
     activeEntryOf,
     isEntryConnected,
     isInputBlocked,
+    isEditableOutsidePanes,
     setCtrlArmed,
     setSendkeyOpen,
     splitPasteLines,

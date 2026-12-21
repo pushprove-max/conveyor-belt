@@ -116,21 +116,23 @@ def _parse_int_header(headers: dict[str, str], name: str) -> int | None:
     return int(raw) if raw.isascii() and raw.isdigit() else None
 
 
-def _parse_rate_limit_body(body: str) -> tuple[int | None, str | None, ForgeError | None]:
+def _parse_rate_limit_body(body: str) -> tuple[int | None, int | None, str | None, ForgeError | None]:
     if not body.strip():
-        return None, None, None
+        return None, None, None, None
     try:
         parsed = parse_json(body, "gh api rate_limit")
     except ForgeError as err:
-        return None, None, err
+        return None, None, None, err
     data = parsed.get("data") if isinstance(parsed, dict) else None
     rl = data.get("rateLimit") if isinstance(data, dict) else None
     if not isinstance(rl, dict):
-        return None, None, None
+        return None, None, None, None
     rem = rl.get("remaining")
     remaining = int(rem) if isinstance(rem, (int, float)) and not isinstance(rem, bool) else None
+    lim = rl.get("limit")
+    limit = int(lim) if isinstance(lim, (int, float)) and not isinstance(lim, bool) else None
     reset_at = rl.get("resetAt") if isinstance(rl.get("resetAt"), str) else None
-    return remaining, reset_at, None
+    return remaining, limit, reset_at, None
 
 
 class GitHubTracker(TrackerBase):
@@ -724,15 +726,17 @@ class GitHubTracker(TrackerBase):
 
     def rate_limit(self) -> dict[str, Any]:
         """Query GraphQL rateLimit and HTTP rate-limit headers via `gh api -i`."""
-        proc = self._exec(["api", "-i", "graphql", "-f", "query={rateLimit{remaining resetAt}}"])
+        proc = self._exec(["api", "-i", "graphql", "-f", "query={rateLimit{limit remaining resetAt}}"])
         headers, body = _split_headers_and_body(proc.stdout)
-        remaining, reset_at, parse_err = _parse_rate_limit_body(body)
-        body_ok = remaining is not None or reset_at is not None
+        remaining, limit, reset_at, parse_err = _parse_rate_limit_body(body)
+        body_ok = remaining is not None or limit is not None or reset_at is not None
         if remaining is None:
             remaining = _parse_int_header(headers, "x-ratelimit-remaining")
+        if limit is None:
+            limit = _parse_int_header(headers, "x-ratelimit-limit")
         reset_epoch = _parse_int_header(headers, "x-ratelimit-reset")
         retry_after = _parse_int_header(headers, "retry-after")
-        has_limit = body_ok or remaining is not None or reset_epoch is not None or retry_after is not None
+        has_limit = body_ok or remaining is not None or limit is not None or reset_epoch is not None or retry_after is not None
         if not has_limit:
             if proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout or f"gh api graphql exited {proc.returncode}").strip()
@@ -743,6 +747,7 @@ class GitHubTracker(TrackerBase):
             reset_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset_epoch))
         return {
             "remaining": remaining,
+            "limit": limit,
             "resetAt": reset_at,
             "resetEpoch": reset_epoch,
             "retryAfter": retry_after,

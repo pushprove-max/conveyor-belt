@@ -62,8 +62,8 @@ Some pack settings that this site names:
   `SHOTS_CMD_TIMEOUT` seconds in the environment of Conveyor, 120 when it is not set. When `command` fails or does
   not stop in time, the card keeps its screenshots of the change alone, and `beforeError` in `shots.json` says why.
   The temporary checkout is removed each time.
-- `owners`: the GitHub logins whose issues count as yours ([Who opened an issue](#who-opened-an-issue)). It is empty
-  by default.
+- `owners`: the GitHub logins or GitLab usernames whose issues count as yours ([Who opened an issue](#who-opened-an-issue)).
+  It is empty by default.
 - `tracker`: optional issue tracker configuration in `.conveyor/project.json`. When you omit `tracker` or
   `tracker.type`, Conveyor defaults to `github`. Keep only non-secret provider fields in this block:
   - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
@@ -71,15 +71,29 @@ Some pack settings that this site names:
     `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
     subgroups for GitLab such as `group/sub/repo`. `project` is the provider project name or ID. `org` is the
     organization name or slug. `team` is the team key or ID.
-  - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as Azure DevOps.
-    `useWorkItems` is `true` or `false`.
-  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names.
-    `markdownFields` lists provider field names that hold Markdown text.
+  - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as GitLab and Azure
+    DevOps. `useWorkItems` is `true` or `false`. On GitLab, it defaults to `true` and controls whether Conveyor uses
+    GraphQL Work Item hierarchy links before falling back to `Follow-up of #N` descriptions.
+  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names using
+    keys `open` (comma-separated list), `closed`, and `notPlanned`. For `azure-devops`, Conveyor defaults to the
+    `Agile` preset (`open`: `New, Active`, `closed`: `Closed`, `notPlanned`: `Removed`) and recognizes `Basic`
+    (`open`: `To Do, Doing`, `closed`: `Done`, `notPlanned`: `Done`) and `Scrum` (`open`: `New, Approved, Committed`,
+    `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. `markdownFields` lists provider field names
+    that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
+    `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
+  - Azure DevOps credentials: `AZDO_PAT` (Basic auth) and the `az account get-access-token` fallback (Entra bearer
+    token) apply only to `https://dev.azure.com`. For an on-prem Azure DevOps Server URL or any other non-default
+    host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type azure-devops --method <cli|env|token>
+    --host <base_url>` and set `tracker.authRef`.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
     fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
-  - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (Conveyor's state folder) or
-    `repo` (the repository). `path` is the directory path for issue files. `autoCommit` is `true` or `false`, for
-    whether repository storage commits issue edits automatically.
+  - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (default, Conveyor's state folder)
+    or `repo` (the repository). `path` is a relative directory path for issue files. It defaults to `local-issues` for
+    `state` storage and `.conveyor/issues` for `repo` storage. Paths that escape the base folder, use `.git`, or point
+    through a symlink fail. Each issue lives in `<NNNN>.md` with YAML frontmatter and an append-only
+    `<!-- conveyor:comments -->` section. Label and reopen events append to `events.jsonl`, and `next-id` tracks the
+    next issue number under `.lock`. `autoCommit` is `true` or `false`, for whether repository storage commits issue
+    edits automatically.
   - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
   - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
     merge requests, commit statuses and releases.
@@ -2293,8 +2307,8 @@ row of the Board's own project also gives that project's cost today on that mach
 
 Conveyor puts each open issue in one of three groups, by who opened it:
 
-- `you`: the repository's owner, or a GitHub login in the pack's `owners` list (empty by default). The issues that
-  the Foreman and Conveyor file are yours too, because they use your account.
+- `you`: the repository's owner, or a GitHub login or GitLab username in the pack's `owners` list (empty by default).
+  The issues that the Foreman and Conveyor file are yours too, because they use your account.
 - `collaborator`: a person you invited to the repository, or a member of its organization.
 - `outside`: anyone else, and each issue when Conveyor cannot tell who opened it. A person who had a pull request
   merged but has no access is `outside` too. The snapshot marks that person with `pastContributor`.

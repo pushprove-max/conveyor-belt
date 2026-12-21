@@ -11,6 +11,8 @@ const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-sear
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
 const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
+const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
+const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
@@ -2305,6 +2307,121 @@ test('unblocked writes settle multiple in-flight chunks on hide and ignore anoth
     assert.deepEqual(bp, [true, false]);
     while (term.writeCallbacks.length > 0) term.writeCallbacks.shift()();
     assert.equal(reentrantSettled, 1);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3894): installCustomKeys dropped onPasteShortcut forwarding, ran it before Shift+Enter,
+// or let real xterm.js emit raw 0x16 / suppress native paste / double-paste on Ctrl+V and Ctrl+Shift+V.
+test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ctrl+V, Ctrl+Shift+V, Cmd+V, and single-line native paste', async () => {
+  const env = makeRealXtermEnv({ scripts: [TERMINAL_UI_SRC, TERMINAL_FIND_SRC, TERMINAL_PASTE_SRC] });
+  const { window, doc, host } = env;
+  try {
+    let platform = 'Linux x86_64';
+    Object.defineProperty(window.navigator, 'platform', { configurable: true, get: () => platform });
+    const clipboardReads = [];
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      get: () => ({
+        read: async () => { clipboardReads.push('read'); return []; },
+        readText: async () => { clipboardReads.push('readText'); return 'clip-text'; },
+      }),
+    });
+
+    const panes = doc.createElement('main');
+    const findBar = doc.createElement('div');
+    panes.appendChild(host);
+    panes.appendChild(findBar);
+    doc.body.appendChild(panes);
+
+    let mountedTerm = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(options) { super(options); mountedTerm = this; }
+    }
+    const ws = { readyState: 1 };
+    const entry = { id: 's-paste', ws, adapter: null };
+    const ctx = {
+      els: { panes, findBar },
+      state: { activeId: 's-paste', openModal: null, sessions: [{ id: 's-paste' }], tabs: new Map([['s-paste', entry]]) },
+      ui: { historyOpen: false },
+      actions: { isPulseSheetOpen: () => false, showNotice: () => {} },
+    };
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window,
+      doc,
+      Terminal: SpyTerminal,
+      onPasteShortcut: (ev) => window.DASH_TERM_PASTE.handlePasteShortcut(ctx, ev),
+    });
+    entry.adapter = adapter;
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(host, { cols: 80, rows: 24 });
+
+    // Non-Mac Ctrl+V returns false without preventDefault and emits no 0x16.
+    const fireKey = (props) => {
+      const ev = new window.KeyboardEvent('keydown', { key: 'v', keyCode: 86, bubbles: true, cancelable: true, ...props });
+      mountedTerm.textarea.dispatchEvent(ev);
+      return ev;
+    };
+    const winCtrlV = fireKey({ ctrlKey: true });
+    assert.equal(winCtrlV.defaultPrevented, false);
+    assert.deepEqual(inputs, []);
+    assert.deepEqual(clipboardReads, []);
+
+    // Single-line native paste on textarea emits once (no double-paste from xterm's element listener).
+    const nativePaste = new window.Event('paste', { bubbles: true, cancelable: true });
+    nativePaste.clipboardData = { getData: (t) => (t === 'text/plain' ? 'once' : '') };
+    mountedTerm.textarea.dispatchEvent(nativePaste);
+    assert.deepEqual(inputs, ['once']);
+    inputs.length = 0;
+
+    // Ctrl+Shift+V prevents default, emits no 0x16, and pastes clipboard text via handleTouchPaste.
+    const ctrlShiftV = fireKey({ ctrlKey: true, shiftKey: true, key: 'V' });
+    assert.equal(ctrlShiftV.defaultPrevented, true);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(clipboardReads, ['read', 'readText']);
+    assert.deepEqual(inputs, ['clip-text']);
+    inputs.length = 0;
+    clipboardReads.length = 0;
+
+    // macOS Ctrl+V prevents default, emits no 0x16, and pastes via handleTouchPaste; Cmd+V passes through untouched.
+    platform = 'MacIntel';
+    const macCtrlV = fireKey({ ctrlKey: true });
+    assert.equal(macCtrlV.defaultPrevented, true);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(clipboardReads, ['read', 'readText']);
+    assert.deepEqual(inputs, ['clip-text']);
+    inputs.length = 0;
+    clipboardReads.length = 0;
+
+    const macCmdV = fireKey({ metaKey: true });
+    assert.equal(macCmdV.defaultPrevented, false);
+    assert.deepEqual(inputs, []);
+    assert.deepEqual(clipboardReads, []);
+
+    // Shift+Enter still runs before onPasteShortcut.
+    const shiftEnter = fireKey({ key: 'Enter', keyCode: 13, shiftKey: true });
+    assert.equal(shiftEnter.defaultPrevented, true);
+    assert.deepEqual(inputs, [`${ESC}\r`]);
+
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3894): omitting onPasteShortcut threw or blocked keydown handling.
+test('installCustomKeys passes Ctrl+V through when onPasteShortcut is omitted', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const ret = env.terms[0].customKeyHandler({ type: 'keydown', key: 'v', ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, isComposing: false });
+    assert.equal(ret, true);
     adapter.dispose();
   } finally {
     env.cleanup();

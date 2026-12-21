@@ -314,6 +314,7 @@
         notifySet(state.inputListeners, shiftEnterSequence(state));
         return false;
       }
+      if (state.onPasteShortcut) return state.onPasteShortcut(ev);
       return true;
     });
   }
@@ -920,6 +921,7 @@
       sessionHost: deps && typeof deps.sessionHost === 'string' ? deps.sessionHost : '',
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
+      onPasteShortcut: deps && typeof deps.onPasteShortcut === 'function' ? deps.onPasteShortcut : null,
       term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,

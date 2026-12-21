@@ -160,8 +160,12 @@ local and remote sessions, the rail header shows each label separated by a comma
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
-- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
-- Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
+- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
+  `Ctrl+V` there to send a literal `^V`.
+- Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.
+  Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables
+  it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
+  native paste. `Ctrl+Shift+V` also reads from the clipboard.
 - Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
   local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
@@ -1720,6 +1724,9 @@ The Board records each successful action in the ruling log.
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
+- **Issue tracker** in Health shows `Issue tracker (<provider>)` for each project. It reports whether the build machine
+  is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time reported by the
+  tracker. Click **Configure** to open **Rules → Issue tracker** for that project.
 - **Lint check** in Health counts the cards that landed with a lint command skipped because its tool is missing, as
   "2 unchecked". That command did not check their change. With no such card, the row does not show.
 - **Test times** in Health warns when the last card test runs recorded no test times. Its next step says what
@@ -2082,7 +2089,7 @@ What happens to that **Undo** shows in the view you are in. In **Projects** and 
 view's panel is collapsed, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
 
-Above the rules are a search box and a row of seven group buttons. A dot on a group button shows that a rule in that
+Above the rules are a search box and a row of group buttons: **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
 group differs from the preset in force. Click a group to show its rules under the buttons. Under the group name, a
 line shows how many rules and parts it shows, and the project, such as `9 rules · 3 sections · owner/repo`. In a
 group, each part of its rules is a card with a heading of its own and the number of its rules that show. You change
@@ -2103,6 +2110,25 @@ under **Run the Test step**, and when and which tests of **Batch pushes after co
 
 Each row shows the rule name, one short line on what it does, and its control. A choice of two or more values is
 one control, and the value in force is the selected part.
+
+**Issue tracker** (before **Queue & intake**) sets the tracker for the selected project. Projects with no `tracker`
+block in `.conveyor/project.json` show as **GitHub**.
+
+- Pick from **GitHub**, **GitLab**, **Azure DevOps**, **Linear**, or **Local Markdown**, or click **Auto-detect from
+  git remote** to pre-fill coordinates from `origin`.
+- Fill in the provider's connection fields, choose a sign-in method (CLI session, local token store, or environment
+  variable), and open **Advanced mapping & defaults** for state maps and optional settings. For standalone trackers
+  (**Linear** and **Local Markdown**), choose whether to pair a git forge or push plain git commits.
+- Click **Test connection** to check auth, access, labels, and visibility without saving.
+- The preview separates what saves to `.conveyor/project.json` (no secrets) from what saves locally in
+  `tracker-auth.json` (mode `0600`). Admins can remove unused credential profiles. Non-admin users see a read-only
+  summary with no token inputs, save buttons, or remove buttons.
+- Switching `tracker.type` asks for a second click, refuses to switch while cards run on that project, and holds open
+  issues on the new tracker so nothing starts until you release them.
+- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to write an issue directly in the
+  Board. The composer checks the `## Done when` section as you type and lets admins pick **Create in Held** or
+  **Create & Queue**. Clicking any `#N` issue opens the inline Local Issue Drawer to view, edit title, body, labels, or
+  milestone, post comments, close, or reopen the issue. Local issue reads and edits require admin access.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at

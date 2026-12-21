@@ -68,8 +68,8 @@
     S.ctx.params({ bprio: '', barea: '', blabel: '' });
     draw();
   }
-  // The row's parts, in order: the text box, then the choices. The row (.board-viewbar) is board.js's, which puts these
-  // in it in place: the text box is never taken out of the page.
+  // The row's parts, in order: the text box, the choices, and + New issue on a Local Markdown project. The row
+  // (.board-viewbar) is board.js's, which puts these in it in place: the text box is never taken out of the page.
   function viewParts() {
     const h = S.ctx.h, v = choice(), by = openBy(), p = pre();
     const labels = Array.from(new Set(Array.from(by.values()).flatMap((x) => issues(x.labels)))).sort();
@@ -82,11 +82,18 @@
       s.addEventListener('change', () => { S.ctx.params({ [act]: s.value }); draw(); });
       return s;
     };
-    return [textBox(), sel('bprio', 'Filter every column by priority', [['', 'Any priority']].concat(PRIS.map((x) => [x, x])), v.pri),
+    const out = [textBox(), sel('bprio', 'Filter every column by priority', [['', 'Any priority']].concat(PRIS.map((x) => [x, x])), v.pri),
       sel('barea', 'Filter every column by area', [['', 'Any area']].concat(areas.map((a) => [a, a.slice(p.length).replace(/^[:/]/, '')])), v.area),
       sel('blabel', 'Filter every column by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label),
       sel('bsort', 'Sort every column by', SORTS, v.sort),
       sel('bdir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir)];
+    if (S.d && S.d.repo && window.DASH_LOCAL_ISSUES && window.DASH_LOCAL_ISSUES.isLocal(S.d.repo)) {
+      const btn = h('button', 'btn btn-primary local-issue-new', '+ New issue');
+      btn.type = 'button'; btn.dataset.act = 'local-issue-new';
+      btn.addEventListener('click', () => window.DASH_LOCAL_ISSUES.openComposer(S.d.repo, btn));
+      out.push(btn);
+    }
+    return out;
   }
   const EMPTY = { held: 'Drag a card here to hold it.' };
   const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter' };

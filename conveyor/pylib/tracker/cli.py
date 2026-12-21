@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Mapping
 from typing import Any
 
 from .. import local_checkout, nofollow
@@ -171,7 +172,7 @@ def _cmd_capabilities(args: list[str]) -> int:
         pack = _read_pack(_git_toplevel())
         tracker = _tracker_block(pack)
         tracker_type = tracker["type"]
-        if tracker_type == "github":
+        if tracker_type in ("github", "gitlab", "azure-devops"):
             from . import get_tracker
 
             caps = get_tracker(tracker).capabilities()
@@ -255,25 +256,28 @@ def _check_auth_ref(tracker_type: str, auth_ref: str) -> dict[str, Any]:
     return {**_check_cli(tracker_type), "authRef": auth_ref}
 
 
-def _local_auth_check(tracker: dict[str, Any]) -> dict[str, Any]:
-    storage = tracker.get("storage", "state")
-    location = tracker.get("path")
-    detail = f"local tracker needs no credentials (storage={storage}"
-    if isinstance(location, str) and location:
-        detail += f", path={location}"
-    return {"name": "auth", "ok": True, "method": "none", "detail": f"{detail})"}
+def _local_reach(tracker: dict[str, Any], root: str | None) -> list[dict[str, Any]]:
+    from . import get_tracker
+
+    reach = get_tracker(tracker, repo_root=root).reach_check()
+    return reach.get("checks", [])
 
 
-def _github_reach(
-    tracker: dict[str, Any], root: str | None, *, include_auth: bool, remote: str | None = None
+def _driver_reach(
+    tracker: dict[str, Any],
+    root: str | None,
+    *,
+    include_auth: bool,
+    remote: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     from . import get_tracker
 
     cfg = tracker if remote is None or "remote" in tracker else {**tracker, "remote": remote}
-    reach = get_tracker(cfg, repo_root=root).reach_check()
+    reach = get_tracker(cfg, repo_root=root, env=env).reach_check()
     items = reach.get("checks", [])
     if not include_auth:
-        items = [item for item in items if item.get("name") != "auth"]
+        items = [item for item in items if item.get("name") != "auth" or not item.get("ok")]
     return (
         reach.get("host") or tracker.get("host"),
         reach.get("repo") or tracker.get("repo"),
@@ -292,19 +296,32 @@ def _run_test_checks(
     resolved_repo = tracker.get("repo")
     visibility: str | None = None
     if tracker_type == "local":
-        checks.append(_local_auth_check(tracker))
+        checks.extend(_local_reach(tracker, root))
     elif "authRef" in tracker:
         if not isinstance(auth_ref, str) or not auth_ref:
             raise TrackerError("invalid tracker.authRef: expected a non-empty string")
         auth_check = _check_auth_ref(tracker_type, auth_ref)
         checks.append(auth_check)
-        if tracker_type == "github" and auth_check["ok"] and auth_check.get("method") == "cli":
-            resolved_host, resolved_repo, visibility, extra = _github_reach(
+        if auth_check["ok"] and (
+            (tracker_type == "github" and auth_check.get("method") == "cli")
+            or tracker_type == "azure-devops"
+        ):
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
                 tracker, root, include_auth=False, remote=remote
             )
             checks.extend(extra)
-    elif tracker_type == "github":
-        resolved_host, resolved_repo, visibility, extra = _github_reach(
+        elif tracker_type == "gitlab" and auth_check["ok"]:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=True, remote=remote
+            )
+            for item in extra:
+                if item.get("name") == "auth":
+                    if not item["ok"]:
+                        checks[-1] = {**item, "authRef": auth_ref}
+                else:
+                    checks.append(item)
+    elif tracker_type in ("github", "gitlab", "azure-devops"):
+        resolved_host, resolved_repo, visibility, extra = _driver_reach(
             tracker, root, include_auth=True, remote=remote
         )
         checks.extend(extra)

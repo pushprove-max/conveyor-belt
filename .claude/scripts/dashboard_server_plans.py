@@ -701,6 +701,8 @@ class Plans:
         return self.send_error(404)
 
     def do_DELETE(self):
+        if urllib.parse.urlsplit(self.path).path.startswith('/api/tracker/'):
+            return self.tracker_delete(self.path)
         return self.plans_post(urllib.parse.urlsplit(self.path).path, delete=True)
 
     def plan_record(self, repo):

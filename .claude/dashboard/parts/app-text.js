@@ -758,7 +758,7 @@
   }
   // An issue a Depends on: line names: #N in this project, or "owner/repo#N" (a string) in another repository.
   function depRef(n) { return typeof n === 'string' ? n : `#${n}`; }
-  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLabel(): a card's label, by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n> of <of>)" when its row has part: {n, of}, 1 <= n <= of. issueLink(): that label, a link to the issue when it has one.
+  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLabel(): a card's label, by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n> of <of>)" when its row has part: {n, of}, 1 <= n <= of. issueLink(): that label, a drawer button for a local project's #N issue, else a link to the issue when it has one.
   function splitPart(name) { return typeof name === 'string' && /^Split part of #[1-9][0-9]*$/.test(name); }
   function issueLabel(item) {
     const n = item && item.issue, k = item && typeof item.issueKey === 'string' && item.issueKey ? item.issueKey : '';
@@ -775,6 +775,17 @@
     return repo && Number.isInteger(item.issue) && item.issue > 0 ? `${repo}/issues/${item.issue}` : undefined;
   }
   function issueLink(item, repo) {
+    const itemRepo = (item && typeof item.repo === 'string' && item.repo) || (typeof repo === 'string' && repo) || '';
+    const num = item && Number.isInteger(item.issue) && item.issue > 0 ? item.issue : null;
+    if (num !== null && itemRepo && window.DASH_LOCAL_ISSUES && window.DASH_LOCAL_ISSUES.isLocal(itemRepo)) {
+      const b = h('button', 'issue local-issue-link', issueLabel(item));
+      b.type = 'button';
+      b.dataset.act = 'local-issue-open';
+      b.dataset.repo = itemRepo;
+      b.dataset.issue = String(num);
+      b.addEventListener('click', () => window.DASH_LOCAL_ISSUES.openIssue(itemRepo, num, b));
+      return b;
+    }
     const href = issueHref(item, repo);
     if (!item || !href) return h('span', 'issue', issueLabel(item));
     const a = h('a', 'issue', issueLabel(item)); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
