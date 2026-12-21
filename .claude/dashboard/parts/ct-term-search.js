@@ -41,10 +41,8 @@
       decorations: isLightTheme(state) ? SEARCH_DECORATIONS_LIGHT : SEARCH_DECORATIONS_DARK,
     };
     if (method === 'findNext' && opts && opts.incremental) searchOpts.incremental = true;
-    const fn = state.searchAddon[method];
-    if (typeof fn !== 'function') return false;
     try {
-      return Boolean(fn.call(state.searchAddon, term, searchOpts));
+      return Boolean(state.searchAddon[method](term, searchOpts));
     } catch (err) {
       if (err && err.name === 'SyntaxError') {
         clearSearchAdapter(state);

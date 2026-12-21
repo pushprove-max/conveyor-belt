@@ -4,7 +4,6 @@
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const FAST_MS = 2000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
-  const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
   const { draftOf, readOf, discardDraft } = window.PLAN_STATE;
   let view = null;
   const CT = () => window.CT_SHELL;
@@ -49,7 +48,14 @@
     readNow(repo).finally(() => {
       r.busy = false;
       const missing = view?.repo === repo && view.missingHost;
-      if (r.again && !missing) { r.again = false; r.at = 0; load(repo); } else { if (missing) r.again = false; (r.waits || []).splice(0).forEach((fn) => fn()); }
+      if (r.again && !missing) {
+        r.again = false;
+        r.at = 0;
+        load(repo);
+      } else {
+        if (missing) r.again = false;
+        (r.waits || []).splice(0).forEach((fn) => fn());
+      }
       followLive(repo);
       redraw(repo);
       if (!r.busy) tick();
@@ -173,7 +179,7 @@
     return s;
   }
   // The line under the planner of a plan whose newest run's start event has sharedAccount: that run shares a Claude
-  // account with the cards because every account on the host can hold them back. Of a live run's start event read (readLog(), kept with its run) and the
+  // account with the cards because every account on the host can hold them back. Of a live run's start event read (PLAN_LIVE.readLog(), kept with its run) and the
   // plan list's sharedAccount (lib/planrun.sh planshared(), of the list's run), the newer run says it: the line stays
   // after a reload, and the event of a run that ended says nothing of a run started since.
   const sharedOnOf = (dr, plan) => {
@@ -410,90 +416,18 @@
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
     : dr.live ? 'The planner is still writing its answer: wait for it, or stop it.' : null);
-  // Follow the run for account warnings, live activity events and refresh the list as soon as the run ends.
-  function follow(repo, id, n) {
-    const dr = draftOf(repo);
-    if (!dr.cursor) dr.cursor = {};
-    if (dr.liveEvents?.[id]?.run !== n) (dr.liveEvents ||= {})[id] = { run: n, items: [] };
-    dr.live = { id, run: n, cursor: dr.cursor[id] || 0 };
-    readLog(repo, dr.live);
-  }
-  function followLive(repo) {
-    const dr = draftOf(repo), p = planOf(repo);
-    if (!p || (view?.repo === repo && view.missingHost) || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1
-      || (dr.live && dr.live.id === p.id && dr.live.run === p.run) || (dr.ran && dr.ran[p.id] === p.run)) return;
-    follow(repo, p.id, p.run);
-  }
-  function readLog(repo, live) {
-    const dr = draftOf(repo), missing = () => view?.repo === repo && view.missingHost;
-    const clear = () => { if (window.PLAN_ACTIONS.dropLive(dr, live)) redraw(repo); };
-    const reading = () => dr.live === live && !missing(), stop = (text) => {
-      if (dr.live === live) dr.live = null;
-      if (text) say(repo, 'error', text, live.id);
-      else if ((dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) || dr.note?.forLog === live) dr.note = null;
-      redraw(repo);
-      // The last answer can reach the log before the list shows a new revision.
-      if (dr.talk[live.id]) dr.talk[live.id].at = null;
-      reread(repo);
-    };
-    if (missing()) return clear();
-    if (!reading() || typeof window.fetch !== 'function') return;
-    window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
-      .then((j) => {
-        if (missing()) return clear();
-        if (!reading()) return;
-        if (!j || !Array.isArray(j.events) || !Number.isInteger(j.cursor) || j.cursor < live.cursor) throw new Error('the server gave no log of the shape the Board reads');
-        const mine = j.events.filter((e) => e && typeof e === 'object' && e.run === live.run);
-        live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
-        const cleared = dr.note?.forLog === live;
-        if (cleared) dr.note = null;
-        const was = window.PLAN_ACTIONS.started(dr, live, mine);
-        const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
-        const end = mine.find((e) => e.kind === 'end');
-        if (end) {
-          (dr.ran = dr.ran || {})[live.id] = live.run;
-          return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
-        }
-        window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
-        if (cleared || evChanged || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
-      })
-      .catch((e) => {
-        if (missing()) return clear();
-        if (!reading()) return;
-        const text = `The Board could not read the planner's answer: ${(e && e.message) || e}`;
-        const r = readOf(repo), inList = plansIn(r).find((x) => x.id === live.id);
-        if ((inList && Number.isInteger(inList.run) && inList.run >= live.run && inList.state !== 'running')
-          || (!inList && !dr.wait && Array.isArray(r.list) && !r.failed)) return stop(text);
-        if (!dr.note || dr.note.forLog === live) {
-          say(repo, 'error', text, live.id);
-          if (dr.note && dr.note.text === text) dr.note.forLog = live;
-          redraw(repo);
-        }
-        window.setTimeout(() => readLog(repo, live), LOG_MS);
-      });
-  }
-  // Saved turns supply the estimate for More options on older plans.
-  function readTalk(repo, plan) {
-    const dr = draftOf(repo), at = plan ? `${plan.planRev}|${plan.state}` : '';
-    if (!plan || (view?.repo === repo && view.missingHost) || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
-    const { id } = plan, was = dr.talk[id] || { messages: null, failed: false }, token = { at, messages: was.messages, failed: was.failed };
-    dr.talk[id] = token;
-    window.fetch(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
-      .then((j) => {
-        if (dr.talk[id] !== token) return;
-        if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
-        dr.talk[id] = { at, messages: j.messages, failed: false };
-        const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
-        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p, dr.reseat[p.id] || p);
-      })
-      .catch((e) => {
-        if (dr.talk[id] !== token) return;
-        dr.talk[id] = { at: null, messages: token.messages, failed: true };
-        if (!token.failed) say(repo, 'error', `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}`, id);
-      });
-  }
+  const liveApi = () => ({
+    planOf,
+    plansIn,
+    redraw,
+    say,
+    reread,
+    view: () => view,
+    missingHost: (repo) => Boolean(view?.repo === repo && view.missingHost),
+  });
+  const follow = (repo, id, n) => window.PLAN_LIVE.follow(liveApi(), repo, id, n);
+  const followLive = (repo) => window.PLAN_LIVE.followLive(liveApi(), repo);
+  const readTalk = (repo, plan) => window.PLAN_LIVE.readTalk(liveApi(), repo, plan);
   // ---- Decisions (parts/plan-decisions.js) ----
   // The decision id of the plan in view (of plan pid in the plan list, with pid), its state in the draft and the
   // decisions read: null with no plan.
@@ -942,10 +876,13 @@
   }
   const hasOpenWork = (sameEl, repo) => Boolean(sameEl && repo && draftOf(repo).screen === 'work' && planOf(repo));
   function setView(el, data, ctx, global, choice) {
-    const prevRepo = view ? view.repo : null, sameEl = Boolean(view && view.el === el), steering = Boolean(ctx.steering?.());
+    const prevRepo = view ? view.repo : null;
+    const sameEl = Boolean(view && view.el === el);
+    const steering = Boolean(ctx.steering?.());
     const next = window.PLAN_ACTIONS.resolveView(view, data, global, choice, { steering, sameEl, hasOpenPlan: hasOpenWork(sameEl, prevRepo) });
     if (!global && !next.keep) return false;
-    const host = window.DASH_APP.partData('health')?.host, machine = host?.local ? 'local' : host?.name;
+    const host = window.DASH_APP.partData('health')?.host;
+    const machine = host?.local ? 'local' : host?.name;
     const same = sameView(el, next.repo, global, machine, next.d);
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
     if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
@@ -972,8 +909,12 @@
       if (why) el.append(button(ctx.h, 'Retry list', 'btn', 'plan-retry', false, () => view.choose(repo)));
       return;
     }
-    if (view.missingHost) halt();
-    else { load(repo); if (!readOf(repo).busy) tick(); }  // a read started here sets the timer as it ends
+    if (view.missingHost) {
+      halt();
+    } else {
+      load(repo);
+      if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
+    }
     if (!shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();
   }
   window.PLAN_PAGE = { renderKey };

@@ -6,15 +6,9 @@
 (() => {
   'use strict';
 
-  const WS_PROTO = 'conveyor-term-v1';
-  const WS_TICKET_PREFIX = 'conveyor-ticket-';
+  const { WS_PROTO, WS_TICKET_PREFIX, wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
 
   function parseOpenParam(search) { return window.DASH_TERM_CHROME.parseOpenParam(search); }
-
-  function wsUrlForSession(sid, loc) {
-    const proto = loc.protocol === 'http:' ? 'ws:' : 'wss:';
-    return `${proto}//${loc.host}/ws/term/${encodeURIComponent(sid)}`;
-  }
 
   function byId(id) { return document.getElementById(id); }
 
@@ -296,7 +290,7 @@
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
-      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null,
+      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null,
       exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
       pendingAckBytes: 0, ackTimer: null,
     };
@@ -332,7 +326,7 @@
       window.DASH_TERM_WS.sendWsBinary(entry, new window.TextEncoder().encode(data))
     ));
     entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
-    termChrome.bindProgramStatus(entry, adapter);
+    entry.programStatusUnsub = termChrome.bindProgramStatus(entry, adapter);
     termChrome.syncAdapterTheme(entry);
   }
 
@@ -385,14 +379,6 @@
   function isEntryVisible(entry) {
     if (!entry || entry.disposed || state.tabs.get(entry.id) !== entry) return false;
     return state.splitIds ? state.splitIds.includes(entry.id) : entry.id === state.activeId;
-  }
-
-  function cancelPendingConnect(entry) {
-    if (!entry) return;
-    window.DASH_TERM_WS.clearReconnectTimer(entry);
-    entry.connectSeq += 1;
-    entry.connectPromise = null;
-    if (!entry.ws && entry.status === 'connecting') entry.status = 'idle';
   }
 
   function reconnectIfIdle(entry) {
@@ -655,6 +641,8 @@
     entry.replyUnsub = null;
     if (entry.progressUnsub) entry.progressUnsub();
     entry.progressUnsub = null;
+    if (entry.programStatusUnsub) entry.programStatusUnsub();
+    entry.programStatusUnsub = null;
     const adapter = entry.adapter;
     entry.adapter = null;
     safeDisposeAdapter(adapter);

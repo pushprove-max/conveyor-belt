@@ -117,7 +117,8 @@ class LocalIssueRoutes(unittest.TestCase):
         self._mock_run(lambda argv, _t, **_k: _cp(argv, 0, json.dumps({'ok': True, 'issues': [], 'labels': []})))
         ra = dh.get('/api/tracker/local/issues?repo=sample', self.adm)
         self.assertEqual(ra.status, 200, ra.text)
-        self.assertTrue(ra.json()['isAdmin'])
+        # Bug caught: dead isAdmin field left on admin-only local-issue GET replies.
+        self.assertNotIn('isAdmin', ra.json())
 
         self._mock_run(lambda argv, _t, **_k: self.fail(f'unexpected host call: {argv}'))
         check = {'body': VALID_BODY}

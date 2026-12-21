@@ -103,7 +103,7 @@ test('local project opens composer, validates via server check, and creates issu
       });
     },
     'GET /api/tracker/local/issues/11': () => jsonRes(200, {
-      ok: true, isAdmin: true,
+      ok: true,
       issue: {
         number: 11, title: 'Offline task', body: VALID_BODY, state: 'OPEN',
         labels: [{ name: 'bug' }, { name: 'P1' }], comments: [], author: { login: 'owner' },
@@ -159,7 +159,7 @@ test('clicking #N on local project opens drawer to edit, comment, close, and reo
     author: { login: 'owner' }, comments: [],
   };
   const calls = mockLocalFetch(w, {
-    'GET /api/tracker/local/issues/20': () => jsonRes(200, { ok: true, isAdmin: true, issue: structuredClone(issueState) }),
+    'GET /api/tracker/local/issues/20': () => jsonRes(200, { ok: true, issue: structuredClone(issueState) }),
     'PATCH /api/tracker/local/issues/20': (_u, body) => {
       if (body.title) issueState.title = body.title;
       if (body.body !== undefined) issueState.body = body.body;
@@ -203,24 +203,4 @@ test('clicking #N on local project opens drawer to edit, comment, close, and reo
   await settle(); await settle();
   assert.ok(act(drawer(), 'local-close'), 'reopened issue should offer Close');
   assert.equal(calls.filter((c) => c.method === 'PATCH').length, 3);
-});
-
-// Bug caught: non-admin viewer seeing edit, close, or comment controls inside the Local Issue Drawer.
-test('non-admin viewer gets read-only Local Issue Drawer', async () => {
-  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
-  mockLocalFetch(w, {
-    'GET /api/tracker/local/issues/20': () => jsonRes(200, {
-      ok: true, isAdmin: false,
-      issue: { number: 20, title: 'RO item', body: VALID_BODY, state: 'OPEN', labels: [], comments: [], author: { login: 'owner' } },
-    }),
-  });
-  deliver(w, localData());
-  bcard(w, 20).querySelector('button.local-issue-link').click();
-  await settle(); await settle();
-
-  const drawer = w.document.querySelector('.local-issue-drawer');
-  assert.match(drawer.textContent, /Read-only view/);
-  assert.equal(drawer.querySelector('[data-act="local-edit"]'), null);
-  assert.equal(drawer.querySelector('[data-act="local-close"]'), null);
-  assert.equal(drawer.querySelector('[data-act="local-comment-submit"]'), null);
 });
