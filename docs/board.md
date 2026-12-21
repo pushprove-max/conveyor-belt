@@ -1403,7 +1403,7 @@ After you change the draft, run the review again before you decide on another fi
 For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
 Click **File Held Issues** for that batch.
-Point to the filing button, the revision chip or an issue badge (**Held once created**, **No visible change**, **Mockup attached**) to read what each means.
+Point to the filing button, the revision chip or an issue badge (**Held once created**, **No visible change (as the issue says)**, **No approval needed**, **Visible change not stated**, **Mockup attached**) to read what each means.
 Each issue card has one **Issue body (as filed)** disclosure that shows formatted Markdown.
 A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
 When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.

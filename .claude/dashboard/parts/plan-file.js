@@ -70,13 +70,22 @@
     }
     return { filing: { ...f, reason: f.reason || '', ended: f.state === 'filing' && !f.running }, error: '' };
   }
-  // What the visible change of issue x needs, as the engine reads it (seen): none (no section, or one that says
-  // `Nothing visible changes.`), yes (your yes in the Board to this wording), changed (a yes to other wording:
-  // cancelled) or ask; text, the section's wording. A `Visible change approved:` line in the batch body is the
-  // planner's text, kept whatever the wording becomes, so it is no yes to this wording.
-  function visibleNeed(x, yes) {
+  // Whether Approve visible changes (rules.visible) is on or off in Rules part data d; null when unread or unknown.
+  const visibleRuleOf = (d) => (typeof obj(obj(d?.control)?.rules)?.visible === 'boolean' ? d.control.rules.visible : null);
+  // What the visible change of issue x needs, from the engine's reading (seen) and Approve visible changes
+  // (visibleRule: true, false, or null when unread): nothing (`Nothing visible changes.`), no-approval (no section,
+  // rule off), not-stated (no section, rule on), not-stated-unknown (no section, rule unread), yes (your yes in the
+  // Board to this wording), changed (a yes to other wording: cancelled) or ask; text, the section's wording. A
+  // `Visible change approved:` line in the batch body is the planner's text, kept whatever the wording becomes, so it
+  // is no yes to this wording.
+  function visibleNeed(x, yes, visibleRule) {
     const text = x.section;
-    if (x.seen !== 'change') return { need: 'none', text };
+    if (x.seen === 'nothing') return { need: 'nothing', text };
+    if (x.seen !== 'change') {
+      if (visibleRule === false) return { need: 'no-approval', text };
+      if (visibleRule === true) return { need: 'not-stated', text };
+      return { need: 'not-stated-unknown', text };
+    }
     if (typeof yes === 'string') return { need: yes === text ? 'yes' : 'changed', text };
     return { need: 'ask', text };
   }
@@ -96,8 +105,12 @@
     ambiguous: { text: 'Created? Look on GitHub', tone: 'bad', title: 'GitHub did not return an issue link. Check GitHub before continuing.' },
     unfiled: { text: 'Not created', tone: 'warn', title: 'Filing stopped before this GitHub issue was created.' },
   };
+  const VISIBLE_NOT_STATED_TIP = 'The issue has no section What customers or staff will see. Add the section, or write Nothing visible changes. in it.';
   const VISIBLE_BADGE = {
-    none: { text: 'No visible change', tone: null, title: 'Checks whether this issue needs owner approval for customer-facing visible-change wording. None is required here.' },
+    nothing: { text: 'No visible change (as the issue says)', tone: null, title: 'The issue states Nothing visible changes. in its What customers or staff will see section.' },
+    'no-approval': { text: 'No approval needed', tone: null, title: 'Approve visible changes is off for this project, so this issue waits for no approval. This badge does not say whether the page changes.' },
+    'not-stated': { text: 'Visible change not stated', tone: 'warn', title: VISIBLE_NOT_STATED_TIP },
+    'not-stated-unknown': { text: 'Visible change not stated', tone: null, title: VISIBLE_NOT_STATED_TIP },
     yes: { text: 'Visible wording approved', tone: 'ok', title: 'You approved the customer-facing visible-change wording for this issue.' },
     changed: { text: 'Wording changed: approve it again', tone: 'bad', title: 'The visible-change wording changed since your last approval. Review and approve it again.' },
     ask: { text: 'Visible change needs your yes', tone: 'warn', title: 'This issue includes customer-facing visible-change wording that needs your approval before filing.' },
@@ -108,10 +121,11 @@
     ok: { text: 'Benefit stated', tone: 'ok', title: 'The issue states its user or operator benefit.' },
   };
   // Each state of issue x apart, a {text, tone, title} each: Created, Held, Attachment, Visible change, Benefit and
-  // Mockup registration, from the journal's issue j (none before a filing) and yes, your yes to its wording. Only ready
+  // Mockup registration, from the journal's issue j (none before a filing), yes (your yes to its wording) and
+  // visibleRule (rules.visible, or null when unread). Only ready
   // (the filing held it, its built label off) says an issue is held: a filed one may not be held yet (one recorded by
   // --found, or whose hold failed), so while ready is false its hold is not confirmed.
-  function issueBadgeCopy(x, j, yes) {
+  function issueBadgeCopy(x, j, yes, visibleRule) {
     const filed = j?.state === 'filed';
     const created = !j || j.state === 'pending'
       ? { text: 'Not created yet', tone: null, title: 'No GitHub issue has been created for this task yet.' }
@@ -123,7 +137,7 @@
         ? { text: 'Held', tone: 'ok', title: 'Held on GitHub so Conveyor waits until you release it in Queue.' }
         : { text: 'Hold not confirmed yet', tone: 'warn', title: 'Issue was filed, but Conveyor has not confirmed its held state yet.' })
       : { text: 'Held once created', tone: null, title: HELD_TIP };
-    const v = visibleNeed(x, yes);
+    const v = visibleNeed(x, yes, visibleRule);
     const visible = VISIBLE_BADGE[v.need];
     const benefit = BENEFIT_BADGE[x.benefit];
     const ui = j ? j.ui : x.ui;
@@ -218,7 +232,7 @@
     if (!st.pre || st.pre.rev !== p.planRev) return check(`${list.length === 1 ? label : 'File Held Issues'} runs Preflight on rev ${p.planRev} first.`);
     if (st.pre.key !== preKey(p)) return check(CHANGED);
     if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
-    const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
+    const ask = list.find((x) => ['ask', 'changed'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${issueRef(ask.at, multiDeps)} first.`);
     return { ok: true, why: '', label, count: list.length === 1 ? '1 standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
   }
@@ -326,139 +340,6 @@
     d.append(summary, mdBody(h, body));
     return d;
   }
-  async function saveDraft(ctx, api, edit, box, error, close) {
-    const { dr, plan: p, repo } = api;
-    const controls = box.querySelectorAll('input, textarea, button');
-    controls.forEach((el) => { el.disabled = true; });
-    dr.busy = true;
-    error.replaceChildren();
-    try {
-      const { rev, markdown, issues } = edit;
-      const res = await ctx.post(`api/plans/${p.id}/edit`, { repo, rev, markdown, issues });
-      if (res.status === 400) throw new Error('Use nonblank text without NUL, up to 131071 UTF-8 bytes per field.');
-      if (res.status === 413) throw new Error('Reduce the draft to 16 MiB or less.');
-      const text = await res.text();
-      if (!res.ok) throw new Error(text || `The server answered ${res.status}.`);
-      dr.note = { word: 'Draft', tone: 'ok', text };
-      dr.armed = null;
-      await api.reread(repo);
-      close();
-    } catch (e) {
-      fill(ctx, error, e.message);
-      controls.forEach((el) => { el.disabled = false; });
-    } finally {
-      dr.busy = false;
-      api.paint();
-    }
-  }
-  function renderEditPreview(h, body, text) {
-    const md = window.PLAN_MD.el(h, text);
-    if (!md.childNodes.length) md.append(h('p', 'board-from', 'Nothing to preview yet.'));
-    body.replaceChildren(md);
-  }
-  function editField(h, parent, label, item, key, id, state) {
-    const row = h('label', 'plan-name', label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
-    input.id = `plan-edit-${id}`;
-    if (key !== 'title') input.rows = id === 'plan' ? 16 : 12;
-    input.value = item[key];
-    row.append(input);
-    if (key === 'title') {
-      input.addEventListener('input', () => { item[key] = input.value; });
-      parent.append(row);
-      return;
-    }
-    const wrap = h('div', `plan-edit-split${id === 'plan' ? ' plan-edit-split-plan' : ''}`);
-    const preview = h('div', 'plan-edit-preview'), previewBody = h('div', 'plan-edit-preview-body');
-    preview.id = id === 'plan' ? 'plan-edit-preview' : `plan-edit-preview-${id}`;
-    preview.hidden = true;
-    preview.append(h('span', 'plan-edit-preview-label', 'Preview'), previewBody);
-    wrap.append(row, preview);
-    parent.append(wrap);
-    state.previews.push({ wrap, preview, previewBody, getText: () => item[key] });
-    input.addEventListener('input', () => {
-      item[key] = input.value;
-      if (state.split) renderEditPreview(h, previewBody, input.value);
-    });
-  }
-  function editModeToggle(h, button, state) {
-    const modes = h('div', 'mode-seg');
-    modes.setAttribute('role', 'group');
-    modes.setAttribute('aria-label', 'Editor mode');
-    const writeBtn = button(h, 'Write', 'active', 'plan-edit-write', false, () => setSplit(false));
-    const splitBtn = button(h, 'Split Preview', '', 'plan-edit-split', false, () => setSplit(true));
-    writeBtn.setAttribute('aria-pressed', 'true');
-    splitBtn.setAttribute('aria-pressed', 'false');
-    function setSplit(next) {
-      state.split = next;
-      writeBtn.classList.toggle('active', !next);
-      splitBtn.classList.toggle('active', next);
-      writeBtn.setAttribute('aria-pressed', String(!next));
-      splitBtn.setAttribute('aria-pressed', String(next));
-      state.previews.forEach(({ wrap, preview, previewBody, getText }) => {
-        wrap.classList.toggle('is-split', next);
-        preview.hidden = !next;
-        if (next) renderEditPreview(h, previewBody, getText());
-      });
-    }
-    modes.append(writeBtn, splitBtn);
-    return modes;
-  }
-  function editActions(h, ctx, api, edit, box, error, close) {
-    const { dr, button } = api;
-    const saveBtn = button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close));
-    saveBtn.title = 'Save draft (Cmd+Enter or Ctrl+Enter)';
-    const hint = window.PLAN_STATE.submitHint(h, 'to save', 'board-from plan-edit-hint');
-    const actions = h('div', 'plan-name-actions');
-    actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close), saveBtn, hint);
-    box.addEventListener('keydown', (e) => {
-      if (!window.PLAN_STATE.isSubmitKey(e)) return;
-      e.preventDefault();
-      if (!dr.busy && !saveBtn.disabled) saveBtn.click();
-    });
-    return actions;
-  }
-  async function editor(h, ctx, api, n) {
-    const { dr, plan: p, button } = api;
-    const box = h('dialog', 'modal-card plan-confirm plan-edit-modal'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', 'grow', `Edit draft · rev ${p.planRev}`), error = h('div');
-    const tools = h('div', 'plan-edit-tools'), state = { split: false, previews: [] };
-    heading.id = 'plan-edit-heading';
-    box.setAttribute('aria-labelledby', heading.id);
-    error.setAttribute('role', 'alert');
-    function close() {
-      box.remove();
-      ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-query'));
-    }
-    const loading = h('p', 'board-from plan-edit-loading', 'Loading saved draft…');
-    loading.setAttribute('role', 'status');
-    const closeBtn = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
-    tools.append(closeBtn);
-    head.append(heading, tools);
-    box.append(head, loading, error);
-    box.addEventListener('cancel', (e) => { e.preventDefault(); if (!dr.busy) close(); });
-    document.body.append(box);
-    if (box.showModal) box.showModal();
-    else box.open = true;
-    try {
-      const edit = await fetchSource(api, n);
-      if (!box.isConnected) return;
-      loading.remove();
-      if (!canEdit(p, edit)) throw new Error('Reload the page to check this draft.');
-      tools.insertBefore(editModeToggle(h, button, state), closeBtn);
-      editField(h, box, 'Plan Markdown', edit, 'markdown', 'plan', state);
-      edit.issues.forEach((x, i) => {
-        const group = h('div', 'plan-stage');
-        editField(h, group, `${i + 1} · Issue title`, x, 'title', `title-${i}`, state);
-        editField(h, group, 'Issue body', x, 'body', `body-${i}`, state);
-        box.append(group);
-      });
-      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. Editing marks any prior review stale. Review remains optional. This does not run a model.'),
-        editActions(h, ctx, api, edit, box, error, close), error);
-    } catch (e) {
-      loading.remove();
-      fill(ctx, error, e.message);
-    }
-  }
   function reviseBox(h, ctx, api) {
     const { dr, plan: p } = api, box = h('div', 'plan-revise');
     const input = h('textarea', 'field'), busy = api.busy || dr.live?.id === p.id;
@@ -501,13 +382,13 @@
       card.append(window.PLAN_MD.el(h, source.markdown));
       if (!frozen) {
         top.append(api.button(h, 'Edit draft', 'btn', 'plan-edit', api.busy || !canEdit(p, source),
-          () => editor(h, ctx, api, source.issues.length)));
+          () => window.PLAN_FILE_EDIT.editor(h, ctx, api, source.issues.length, { fill, canEdit, fetchSource })));
       }
     }
     return card;
   }
-  function issueEl(h, ctx, x, j, st, api, raw, multi, multiDeps) {
-    const s = issueBadgeCopy(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
+  function issueEl(h, ctx, x, j, st, api, raw, multi, multiDeps, visibleRule) {
+    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
     const id = issueChipOf(x, multiDeps), idChip = ctx.chip(id.text, 'info');
     if (id.title) idChip.title = id.title;
@@ -975,11 +856,11 @@
     const line = preflightLine(g, ps);
     if (line) pre.append(fill(ctx, h('small', 'board-from'), line));
     box.append(pre);
-    const multiDeps = batchHasDepRefs(list);
+    const multiDeps = batchHasDepRefs(list), visibleRule = visibleRuleOf(api.d);
     if (filing) box.append(receiptEl(h, ctx, api, filing, list, multiDeps));
     if (list.length) {
       section.append(planSource(h, ctx, api, read));
-      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps)));
+      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps, visibleRule)));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
     if (showControls(versionsOf(p).list, b)) {
       const details = h('details');
@@ -990,5 +871,5 @@
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleRuleOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, el };
 })();

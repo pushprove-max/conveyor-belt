@@ -641,7 +641,11 @@ test('Plan clarifies badges with tooltips, removes MOCKUPCTL, and unifies green 
     }
     return origFetch(url, opt);
   };
-  deliver(w, full());
+  // Bug it catches (#3925): without passing d: view.d into PLAN_FILE.el(), visibleRuleOf(undefined) gives null
+  // and missing-section issues show "Visible change not stated" even when Approve visible changes is off.
+  const snap = full();
+  snap.panels.rules.data.control.rules.visible = false;
+  deliver(w, snap);
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
   $(w, '#plan-document').click();
@@ -670,7 +674,8 @@ test('Plan clarifies badges with tooltips, removes MOCKUPCTL, and unifies green 
   assert.match(cards[1].querySelector('[data-state="mockup"]').title, /decisions/);
   assert.doesNotMatch(cards[1].textContent, /Mockup decisions to register/);
   assert.match(cards[0].querySelector('[data-state="held"]').title, /held.*Queue/i);
-  assert.match(cards[0].querySelector('[data-state="visible"]').title, /visible-change wording/i);
+  assert.equal(cards[0].querySelector('[data-state="visible"]').textContent, 'No approval needed');
+  assert.match(cards[0].querySelector('[data-state="visible"]').title, /Approve visible changes is off/);
 
   // Clicking Preflight turns it green (.is-passed) with inline check breakdown in header and preview.
   const idleBg = w.getComputedStyle(headPre).backgroundColor;

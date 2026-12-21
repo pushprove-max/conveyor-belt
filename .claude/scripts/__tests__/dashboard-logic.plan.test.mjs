@@ -823,8 +823,9 @@ test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attac
   assert.match(unfiled.mockup.title, /mockup "decisions".*when filed/i);
   assert.equal(unfiled.held.text, 'Held once created');
   assert.match(unfiled.held.title, /held.*Queue/i);
-  assert.equal(unfiled.visible.text, 'No visible change');
-  assert.match(unfiled.visible.title, /visible-change wording/i);
+  assert.equal(unfiled.visible.text, 'Visible change not stated');
+  assert.equal(unfiled.visible.tone, null);
+  assert.match(unfiled.visible.title, /What customers or staff will see/);
   const filedPending = plain(PF.issueBadgeCopy(x(),
     { state: 'filed', number: 41, ready: false, attached: false, ui: true, mockup: false }, undefined));
   assert.equal(filedPending.mockup.text, 'Mockup not registered yet');
@@ -850,6 +851,92 @@ test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attac
     batch: [x({ at: 1 }), x({ at: 2, body: 'Depends on: @1', seen: 'change', section: 'A button.' })], filing: null };
   assert.equal(PF.gate(multiWithDeps, { pre: { rev: 1, key: PF.preKey(multiWithDeps), ok: true }, yes: {} }).why,
     'Approve the visible change of @2 first.');
+});
+
+// Bug it catches (#3925): issues with no `## What customers or staff will see` section showed "No visible change" as if
+// the issue itself stated nothing changes, instead of reporting what is known from `seen` and `rules.visible`.
+test('plan file visibleNeed and issueBadgeCopy: distinguishes missing section from Nothing visible changes.', () => {
+  const x = (more) => ({ at: 1, pos: '@1', role: 'Issue', title: 'T', body: 'B', ui: false, mockupLines: null,
+    mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const ruleOffTip = 'Approve visible changes is off for this project, so this issue waits for no approval. This badge does not say whether the page changes.';
+  const notStatedTip = 'The issue has no section What customers or staff will see. Add the section, or write Nothing visible changes. in it.';
+
+  // seen: 'none' with rule off -> "No approval needed", no tone, not "No visible change".
+  assert.equal(PF.visibleNeed(x(), undefined, false).need, 'no-approval');
+  const offBadge = plain(PF.issueBadgeCopy(x(), null, undefined, false).visible);
+  assert.deepEqual(offBadge, { text: 'No approval needed', tone: null, title: ruleOffTip });
+  assert.doesNotMatch(offBadge.text, /No visible change/);
+
+  // seen: 'none' with rule on -> "Visible change not stated", warn tone.
+  assert.equal(PF.visibleNeed(x(), undefined, true).need, 'not-stated');
+  assert.deepEqual(plain(PF.issueBadgeCopy(x(), null, undefined, true).visible),
+    { text: 'Visible change not stated', tone: 'warn', title: notStatedTip });
+
+  // seen: 'none' with unreadable control record or non-boolean visible -> "Visible change not stated", no tone.
+  for (const r of [null, undefined]) {
+    assert.equal(PF.visibleNeed(x(), undefined, r).need, 'not-stated-unknown');
+    assert.deepEqual(plain(PF.issueBadgeCopy(x(), null, undefined, r).visible),
+      { text: 'Visible change not stated', tone: null, title: notStatedTip });
+  }
+
+  // seen: 'nothing' -> "No visible change (as the issue says)" regardless of rule state.
+  for (const r of [false, true, null]) {
+    const nothing = x({ seen: 'nothing', section: 'Nothing visible changes.' });
+    assert.equal(PF.visibleNeed(nothing, undefined, r).need, 'nothing');
+    const b = plain(PF.issueBadgeCopy(nothing, null, undefined, r).visible);
+    assert.equal(b.text, 'No visible change (as the issue says)');
+    assert.equal(b.tone, null);
+  }
+
+  // seen: 'change' keeps the three approval badges and preflightSummary count unchanged.
+  const ch = x({ seen: 'change', section: 'Button label changes.' });
+  assert.equal(PF.issueBadgeCopy(ch, null, undefined, false).visible.text, 'Visible change needs your yes');
+  assert.equal(PF.issueBadgeCopy(ch, null, 'Old label.', true).visible.text, 'Wording changed: approve it again');
+  assert.equal(PF.issueBadgeCopy(ch, null, ch.section, null).visible.text, 'Visible wording approved');
+  const preOk = { rev: 1, key: PF.preKey({ planRev: 1, batch: [x(), ch] }), ok: true, text: '' };
+  const ps = PF.preflightSummary({ planRev: 1, batch: [x(), ch], filing: null }, { list: [x(), ch], refused: false }, preOk, {});
+  assert.match(ps.summary, /1 visible change awaiting approval/);
+
+  // Already-filed issue shows the badge of its body as filed.
+  const filed = { state: 'filed', number: 12, ready: true, attached: null, ui: false, mockup: false };
+  assert.equal(PF.issueBadgeCopy(x(), filed, undefined, false).visible.text, 'No approval needed');
+  assert.equal(PF.issueBadgeCopy(x(), filed, undefined, true).visible.text, 'Visible change not stated');
+  assert.equal(PF.issueBadgeCopy(x({ seen: 'nothing', section: 'Nothing visible changes.' }), filed, undefined, true).visible.text,
+    'No visible change (as the issue says)');
+
+  // Filing gate stays open for non-change issues regardless of rules.visible.
+  for (const item of [x(), x({ seen: 'nothing', section: 'Nothing visible changes.' })]) {
+    const p = { id: '0123456789ab', planRev: 1, batch: [item], filing: null };
+    assert.equal(PF.gate(p, { pre: { rev: 1, key: PF.preKey(p), ok: true }, yes: {} }).ok, true);
+  }
+
+  // visibleRuleOf reads boolean control.rules.visible safely.
+  assert.equal(PF.visibleRuleOf(null), null);
+  assert.equal(PF.visibleRuleOf({ control: null }), null);
+  assert.equal(PF.visibleRuleOf({ control: { rules: [] } }), null);
+  assert.equal(PF.visibleRuleOf({ control: { rules: {} } }), null);
+  assert.equal(PF.visibleRuleOf({ control: { rules: { visible: 'off' } } }), null);
+  assert.equal(PF.visibleRuleOf({ control: { rules: { visible: false } } }), false);
+  assert.equal(PF.visibleRuleOf({ control: { rules: { visible: true } } }), true);
+
+  // PLAN_PAGE.renderKey changes when control.rules.visible flips so the Plan page redraws the badge.
+  const pageCtx = {
+    window: { CT_SHELL: CT, PLAN_FILE: PF, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    document: { addEventListener() {} },
+  };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
+  const { renderKey } = pageCtx.window.PLAN_PAGE;
+  const base = { repo: 'sample', dr: { screen: 'work', open: '0123456789ab', sections: { '0123456789ab': 'document' } }, r: { list: [] }, plan: { id: '0123456789ab', planRev: 1 } };
+  assert.notEqual(
+    renderKey({ ...base, d: { control: { rules: { visible: false } } } }),
+    renderKey({ ...base, d: { control: { rules: { visible: true } } } }),
+    'changing control.rules.visible must change renderKey',
+  );
+  assert.notEqual(
+    renderKey({ ...base, d: { control: null } }),
+    renderKey({ ...base, d: { control: { rules: { visible: false } } } }),
+    'control record becoming unreadable must change renderKey',
+  );
 });
 
 // Bug it catches (#3607): single-issue plans and dependency-free batches exposed raw @1 / @k notation, or matched @1

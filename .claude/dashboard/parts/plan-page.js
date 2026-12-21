@@ -627,7 +627,7 @@
     if (isDocStage(dr.sections[plan.id])) {
       const { repo } = view;
       const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
-      const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
+      const file = window.PLAN_FILE.el(h, ctx, { ...api, d: view.d, revise, preflight, approve: approveVisible, stop,
         openDecision: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;
           screen('work', plan.id, 2);
@@ -802,7 +802,8 @@
     view.renderParts.body.listFilter = listFilterSnap(draftOf(repo).list);
     view.renderSig = JSON.stringify(view.renderParts);
   }
-  const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null] : null);
+  const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
+    window.PLAN_FILE?.visibleRuleOf ? window.PLAN_FILE.visibleRuleOf(d) : null] : null);
   const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.failed && r.busy)];
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
