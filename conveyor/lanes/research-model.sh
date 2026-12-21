@@ -38,7 +38,8 @@ research_check_model() { # <create|exec|ask> <models> <cli> <model> <want_model>
     host_models=$(research_host_models "$cli") || host_models='[]'
   fi
   err=$(jq -er --arg mode "$mode" --arg model "$model" --arg cli "$cli" --argjson host "$host_models" --argjson e "$EFFORTS" "$OKMODELS"'
-    (((okmodels("builder")[$cli] | arrays) + (if $mode == "ask" then (okmodels("reviewer")[$cli] | arrays) else [] end) + $host) | unique) as $all
+    (((okmodels("builder")[$cli] | arrays) + (if $mode == "ask" then (okmodels("reviewer")[$cli] | arrays) else [] end) + $host)
+      | reduce .[] as $x ([]; if index($x) then . else . + [$x] end)) as $all
     | $all | if any(.[]; . == $model)
         or ($cli == "antigravity" and ($model | agybase($e)) == $model and ($model | agyeffs($e; {antigravity: $all}) | length > 0))
       then ""

@@ -174,7 +174,7 @@ class TerminalForemanModels(unittest.TestCase):
             sess = r.json()
             self.assertEqual((sess['model'], sess['effort']), (model, effort))
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
-            self.assertIn(f'foreman --cli {cli} {want_tail} ; set-option', launch)
+            self.assertIn(f"foreman --cli {cli} {want_tail}' ; set-option", launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
             self._assert_foreman_handoff(fm_main, driver_cls, cli, flag_val, flag_eff, want_drv)
 
