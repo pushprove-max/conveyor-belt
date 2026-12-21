@@ -366,10 +366,19 @@ cardtree() {
 }
 # The issue a card is built and reviewed against, as gh prints it. A card of issue 0 (no GitHub issue): its local record stands in, a branch's (branchissue()), a main-red fix card's (redissue()) or a Tests page card's
 # (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() above); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries a first block once unless it waits on the owner, a shut sibling, or a dollar limit (tcfirst(), lib/partwait.sh).
-# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since, with the `Visible change approved:` lines the owner added since after it (relbody(), lib/pick.sh; relyes(), lib/relfix.sh), and the owner's answers `retry` kept after that (saidbody(), lib/lane.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh). Its stderr goes to the card's log; cardopen() blocks the card with the last line of it that names the issue (relbody(): held after the yes or its kept title gone, each saying to release it again; or changed since with its kept text gone), else with the brief's general reason.
+# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since, with the `Visible change approved:` lines the owner added since after it (relbody(), lib/pick.sh; relyes(), lib/relfix.sh), and the owner's answers `retry` kept after that (saidbody(), lib/lane.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh). Its stderr goes to the card's log; cardopen() blocks the card with the last line of it that names the issue (relbody(): held after the yes or its kept title gone, each saying to release it again; or changed since with its kept text gone), else with `could not read #<n>` (or `could not read the local issue record for card <c>`) and its last non-blank line, or with `(no error output)` when stderr is blank.
 # Retry reads the original branch area against the picked base (branchissue()).
 cardissueof() { # <card> <issue> <branch or ""> <tip> [base]
   if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4" "" "${5:-}"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(ghissue "$2") && v=$(relbody "$2" "$v") && saidbody "$2" "$v"; fi
+}
+# Formats stderr from a failed cardissueof() or brief() call as one line via recwhy() (at most 300 chars): prefers the
+# last line matching <ere> (leading `conveyor: ` stripped), else prefixes the last non-blank line with <what> (or
+# `<what> (no error output)` when stderr has no non-blank line).
+brieferrline() { # <ere> <what> <stderr>
+  local l s=${3//$'\r'/}
+  [ -n "${s//[[:space:]]/}" ] || { printf '%s (no error output)' "$2"; return 0; }
+  l=$(recwhy "$s" "$1")
+  if [[ $l =~ $1 ]]; then printf '%s' "${l#conveyor: }"; else printf '%s: %s' "$2" "${l#conveyor: }"; fi
 }
 # The worktree's dependencies and the brief (sprompt), with the resume of a retried card (resumeplan()). go: ''.
 cardopen() {
@@ -377,7 +386,7 @@ cardopen() {
   # shellcheck disable=SC2034 # GHRETRY is read by ghissue() and ghback() in lib/ghlimit.sh
   local GHRETRY=$wt.ghretry
   [ "$n" = 0 ] || stdb ask issue retried "$n" >/dev/null 2>&1 || :
-  local ierr irc; issue=$(cardissueof "$c" "$n" "$br" "$tip" 2>"$wt.issueerr"); irc=$?; ierr=$(cat -- "$wt.issueerr" 2>/dev/null); rm -f -- "$wt.issueerr"; [ -z "$ierr" ] || printf '%s\n' "$ierr" >&2; [ "$irc" = 0 ] && ierr='' || { [ "$irc" != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; ierr=$(grep -E "^conveyor: #$n([: ]|\$)" <<<"$ierr" | tail -n 1 | sed 's/^conveyor: //'); } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
+  local ierr irc; issue=$(cardissueof "$c" "$n" "$br" "$tip" 2>"$wt.issueerr"); irc=$?; ierr=$(cat -- "$wt.issueerr" 2>/dev/null); rm -f -- "$wt.issueerr"; [ -z "$ierr" ] || printf '%s\n' "$ierr" >&2; [ "$irc" = 0 ] && ierr='' || { [ "$irc" != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; ierr=$(brieferrline "^conveyor: #$n([: ]|\$)" "could not read $([ "$n" != 0 ] && printf '#%s' "$n" || printf 'the local issue record for card %s' "$c")" "$ierr"); } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
   # With approval off, the issue's own section and conditions still bind the review (visplan).
   yesrule "${CARDCTL:-}" || { vrule=off; rv=$REVIEWOFF; }
   # The test file of a speed-up or Optimize card (a bug card whose issue speedproof.sh speedfile() names): its build is told the
@@ -421,8 +430,9 @@ cardopen() {
   local berr brc=1
   [ -z "$issue" ] || { b=$(brief "$c" "$issue" "$hdr" 2>"$wt.brieferr"); brc=$?; berr=$(cat -- "$wt.brieferr" 2>/dev/null); rm -f -- "$wt.brieferr"; [ -z "$berr" ] || printf '%s\n' "$berr" >&2; }
   [ "$brc" = 0 ] \
-    || { [ "$brc" != 3 ] || ! ghback "$c" "$n" "$wt" "${b##*$'\n'}" || return 0; berr=$(grep -E '^conveyor: .*Chain' <<<"${berr:-}" | tail -n 1 | sed 's/^conveyor: //')
-      block "$c" "$n" "$wt" "brief: ${ierr:-${berr:-the engine could not make the brief. There are three possible causes. gh issue view failed. Or the engine could not read the project pack. Or the rulings log of the pack is missing or has a line that does not parse}}"; return; }
+    || { [ "$brc" != 3 ] || ! ghback "$c" "$n" "$wt" "${b##*$'\n'}" || return 0
+      [ -n "$ierr" ] || berr=$(brieferrline '^conveyor: .*Chain' "could not make the brief for $([ "$n" != 0 ] && printf '#%s' "$n" || printf 'card %s' "$c")" "${berr:-}")
+      block "$c" "$n" "$wt" "brief: ${ierr:-$berr}"; return; }
   rules=$(cardrules "$issue") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
   err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
