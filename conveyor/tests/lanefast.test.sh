@@ -175,14 +175,20 @@ t_lanefastedit() {
   ! jq -e '.hookSpecificOutput.permissionDecisionReason // "" | contains("single plain command")' <<<"$out" >/dev/null \
     || fail "gh issue create heredoc mentioning gh issue edit was falsely refused as fast lane command: $out"
 
-  # 2b. Benign Fast lane commands remain allowed quietly even when PreToolUse forwards them.
-  out=$(fl_pre "ls -la")
-  [ -z "$out" ] || fail "benign Fast lane command was refused: $out"
+  # 2b. Benign Fast lane commands and read-only gh commands remain allowed quietly even when PreToolUse forwards them.
+  for ok in "ls -la" "gh issue view 5" "git add -- conveyor/tests/stubs/gh"; do
+    out=$(fl_pre "$ok")
+    [ -z "$out" ] || fail "benign Fast lane command '$ok' was refused: $out"
+  done
 
   # 3. PreToolUse refuses gh issue edit targeting another repo, env overrides, foreign URLs, unknown flags, wrappers,
   #    path prefixes, quoted gh, shell pipes, heredoc substitutions, chains, flags before subcommand, intra-token quotes,
-  #    backslash escapes, or variable subcommands (E1, follow-up #0 / #3890).
+  #    backslash escapes, variable subcommands, gh api, or gh aliases (E1, follow-up #0 / #3890).
   for bad in \
+    "gh api -X PATCH repos/other/beta/issues/5 -f body=x" \
+    "gh alias set e 'issue edit'" \
+    "gh e 5 -R other/beta --body x" \
+    "env gh api -X PATCH repos/other/beta/issues/5 -f body=x" \
     "gh issue edit 5 -R other/beta --body-file b.md" \
     "gh issue edit 5 --repo=other/beta --title x" \
     "gh issue edit 5 -Rother/beta --body x" \

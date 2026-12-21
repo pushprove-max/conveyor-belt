@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Fast lane PreToolUse scoping and ruling logging for `gh issue edit` and `conveyor.sh control release`.
+"""Fast lane PreToolUse scoping and ruling logging for `gh`, `gh-write`, and `conveyor.sh control release`.
 
 Only single plain commands targeting the Fast lane's own project are allowed. Any other invocation shape
 (wrapper, path prefix, quoted command name, shell pipe, or heredoc command substitution) is refused. Commands
-that only pass text as data (search tools without --pre, git commit/log/show/diff/tag/notes, gh create/comment/pr
-edit, lane fast tell, and single echo/printf), including `"$(cat <<[-]<delim>\\n...\\n<delim>\\n)"` bodies whose
-unquoted heredocs contain no command substitutions, are allowed through untouched."""
+that only pass text as data (search tools without --pre, git add/commit/log/show/diff/tag/notes, lane fast tell,
+single echo/printf, plain file-read/metadata/check commands, sed address-range print scripts, and sh/bash/dash
+`-n` syntax checks with no env overrides), or allowlisted plain `gh` subcommands with no inline env overrides,
+including `"$(cat <<[-]<delim>\\n...\\n<delim>\\n)"` bodies whose unquoted heredocs contain no command substitutions,
+are allowed through untouched."""
 import json
 import os
 import re
@@ -27,7 +29,6 @@ _ENV_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 _FAST_ISSUE_NUM = re.compile(r"[1-9][0-9]{0,8}")
 _FAST_STRIP_QUOTES = re.compile(r"""\\\n|["'\\]+""")
 _FAST_GH_RE = re.compile(r"\bgh\b")
-_FAST_EDIT_RE = re.compile(r"\bedit\b")
 _FAST_CONTROL_RE = re.compile(r"\bcontrol\b")
 _FAST_RELEASE_RE = re.compile(r"\brelease\b")
 _FAST_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash", "fish", "eval"})
@@ -39,8 +40,24 @@ _FAST_EDIT_OPTS = {
 _FAST_EDIT_FLAGS = {"--remove-milestone"}
 _FAST_BLOCKED_ENV = {"CONVEYOR_STATE_DIR", "XDG_CONFIG_HOME", "CONVEYOR_HOST", "GH_REPO"}
 _FAST_PATH_ENV = {"CONVEYOR_MAIN", "CONVEYOR_PROJECT_DIR", "CLAUDE_PROJECT_DIR"}
-_FAST_DATA_GIT = {"commit", "log", "show", "diff", "tag", "notes"}
+_FAST_DATA_GIT = {"add", "commit", "log", "show", "diff", "tag", "notes"}
+_FAST_DATA_CMDS = frozenset({
+    "cat", "head", "tail", "nl", "wc", "ls", "stat", "file", "cmp", "diff", "chmod", "shellcheck",
+})
+_FAST_NOEXEC_SHELLS = frozenset({"sh", "bash", "dash"})
+_FAST_SED_SHORT = frozenset("nEruz")
+_FAST_SED_LONG = frozenset({"--quiet", "--silent", "--regexp-extended", "--unbuffered", "--null-data"})
+_FAST_SED_ADDR = r"(?:[0-9]+|\$)"
+_FAST_SED_PRINT = re.compile(
+    rf"{_FAST_SED_ADDR}(?:,{_FAST_SED_ADDR})?p(?:[ \t]*;[ \t]*{_FAST_SED_ADDR}(?:,{_FAST_SED_ADDR})?p)*"
+)
 _FAST_DATA_GH = {("issue", "create"), ("pr", "create"), ("issue", "comment"), ("pr", "comment"), ("pr", "edit")}
+_FAST_READ_GH = {
+    ("issue", "view"), ("issue", "list"), ("issue", "status"),
+    ("pr", "view"), ("pr", "list"), ("pr", "status"), ("pr", "diff"), ("pr", "checks"),
+    ("repo", "view"),
+}
+_FAST_ALLOW_GH = _FAST_DATA_GH | _FAST_READ_GH
 _FAST_PLAIN_EDIT_RE = re.compile(r"^\s*gh\s+issue\s+edit\s+")
 _FAST_HEREDOC = "\x00FAST_HEREDOC\x00"
 _FAST_CAT_HD = re.compile(
@@ -117,11 +134,11 @@ def _fast_edit_opt(words, i):
     return o, v, ni, None
 
 
-def _fast_mentions(text):
-    """True when quote/backslash/continuation-stripped text mentions both gh+edit or both control+release."""
+def _fast_has_target(text):
+    """True when quote/backslash/continuation-stripped text mentions gh, gh-write, or control+release."""
     norm = _FAST_STRIP_QUOTES.sub("", text)
     return bool(
-        (_FAST_GH_RE.search(norm) and _FAST_EDIT_RE.search(norm))
+        _FAST_GH_RE.search(norm)
         or (_FAST_CONTROL_RE.search(norm) and _FAST_RELEASE_RE.search(norm))
     )
 
@@ -262,8 +279,48 @@ def _fast_strip_cat_heredocs(cmd):
     return "".join(out)
 
 
-def _fast_is_data_cmd(rest, *, single):
-    """True when rest (env-stripped words of one plain command) only passes text as data, never running it."""
+def _fast_is_allowed_gh(pr):
+    """True when pr is a plain gh command on the allowlist of non-issue-edit subcommands."""
+    return len(pr) >= 3 and pr[0] == "gh" and (pr[1], pr[2]) in _FAST_ALLOW_GH
+
+
+def _fast_is_safe_sed(rest):
+    """True when sed only runs address-range print scripts (e.g. `sed -n 1,40p file`), never e/f/w/r commands."""
+    if len(rest) < 2 or rest[0] != "sed":
+        return False
+    i, after_dd = 1, False
+    while i < len(rest) and rest[i].startswith("-") and rest[i] != "-":
+        w = rest[i]
+        if w == "--":
+            after_dd = True
+            i += 1
+            break
+        if w in _FAST_SED_LONG or (len(w) > 1 and not w.startswith("--") and all(c in _FAST_SED_SHORT for c in w[1:])):
+            i += 1
+            continue
+        return False
+    if i >= len(rest) or not _FAST_SED_PRINT.fullmatch(rest[i]):
+        return False
+    tail = rest[i + 1:]
+    if not after_dd and tail:
+        if tail[0] == "--":
+            tail = tail[1:]
+        elif any(a.startswith("-") and a != "-" for a in tail):
+            return False
+    return True
+
+
+def _fast_is_safe_noexec(rest, envs):
+    """True when sh/bash/dash runs strictly in syntax-check mode (`-n`) with no env overrides or extra flags."""
+    if envs or len(rest) < 3 or rest[0] not in _FAST_NOEXEC_SHELLS or rest[1] != "-n":
+        return False
+    if rest[2] == "--":
+        return len(rest) >= 4
+    return not any(w.startswith(("-", "+")) for w in rest[2:])
+
+
+def _fast_is_data_cmd(rest, *, single, envs=None):
+    """True when rest (env-stripped words of one plain command) only reads/checks data, never running gh."""
     if not rest:
         return False
     head = rest[0]
@@ -271,9 +328,11 @@ def _fast_is_data_cmd(rest, *, single):
         return head != "rg" or not any(w == "--pre" or w.startswith("--pre=") for w in rest[1:])
     if head in ("echo", "printf"):
         return single
-    if head == "git" and len(rest) >= 2 and rest[1] in _FAST_DATA_GIT:
+    if head in _FAST_DATA_CMDS:
         return True
-    if head == "gh" and len(rest) >= 3 and (rest[1], rest[2]) in _FAST_DATA_GH:
+    if _fast_is_safe_sed(rest) or _fast_is_safe_noexec(rest, envs):
+        return True
+    if head == "git" and len(rest) >= 2 and rest[1] in _FAST_DATA_GIT:
         return True
     exe, args = _is_fast_release_cmd(rest)
     return exe is not None and args[:3] == ["lane", "fast", "tell"]
@@ -297,31 +356,32 @@ def _is_shell_exec(pr, *, piped):
 
 
 def _fast_words_unsafe(pr, envs, *, single, piped):
-    """True when parsed env/words of one shell part may invoke or wrap gh issue edit or control release."""
+    """True when parsed env/words of one shell part may invoke control release, gh-write, or an unallowed gh command,
+    or wrap one."""
+    env_text = " ".join(f"{k}={v}" for k, v in envs.items())
+    env_unsafe = bool(envs) and (_fast_has_target(env_text) or any(_FAST_HEREDOC in v for v in envs.values()))
     if not pr:
-        return bool(envs) and (_fast_mentions(" ".join(f"{k}={v}" for k, v in envs.items()))
-                               or any(_FAST_HEREDOC in v for v in envs.values()))
+        return env_unsafe
     if _is_shell_exec(pr, piped=piped):
         return True
     exe, args = _is_fast_release_cmd(pr)
     if exe is not None:
-        if args[:2] == ["control", "release"]:
+        if args[:2] == ["control", "release"] or args[:1] == ["gh-write"]:
             return True
         if args[:3] == ["lane", "fast", "tell"]:
-            return False
-        return "release" in args or any(_FAST_HEREDOC in w for w in pr)
-    if os.path.basename(pr[0]) in ("gh", "gh-write"):
-        if pr[0] == "gh" and _fast_is_data_cmd(pr, single=single):
-            return False
-        return parse_gh_edit(pr) is not None or pr[:3] == ["gh", "issue", "edit"] or "edit" in pr
-    if _fast_is_data_cmd(pr, single=single):
-        return False
-    joined = " ".join([*(f"{k}={v}" for k, v in envs.items()), *pr])
-    return _fast_mentions(joined) or _FAST_HEREDOC in joined
+            return env_unsafe
+        return "release" in args or any(_FAST_HEREDOC in w for w in pr) or env_unsafe
+    head = os.path.basename(pr[0])
+    if head in ("gh", "gh-write"):
+        return bool(envs) or not _fast_is_allowed_gh(pr)
+    if _fast_is_data_cmd(pr, single=single, envs=envs):
+        return env_unsafe
+    joined = f"{env_text} {' '.join(pr)}" if env_text else " ".join(pr)
+    return _fast_has_target(joined) or _FAST_HEREDOC in joined
 
 
 def _fast_part_unsafe(part, *, single, piped=False):
-    """True when a single shell part cannot be parsed cleanly or may invoke/wrap gh issue edit or control release."""
+    """True when a single shell part cannot be parsed cleanly or may invoke or wrap gh, gh-write, or control release."""
     try:
         pw = _part_words(part)
     except Refused:
@@ -338,12 +398,29 @@ def _fast_check_unparsed(cmd, err, deny):
     if parts and not any(_fast_part_unsafe(p, single=len(parts) == 1, piped=i > 0 and seps[i - 1] == "|")
                          for i, p in enumerate(parts)):
         return None
-    deny(f"Not run: in the fast lane, gh issue edit and control release must be a single plain command ({err}).")
+    deny(f"Not run: in the fast lane, gh commands and control release must be a single plain command ({err}).")
     return False
 
 
+def _fast_deny_reason(rest):
+    """Clear refusal message distinguishing direct gh/gh-write/conveyor.sh calls from other commands naming gh."""
+    exe, _ = _is_fast_release_cmd(rest)
+    if exe is not None or (rest and os.path.basename(rest[0]) in ("gh", "gh-write")):
+        return (
+            "Not run: in the fast lane, run only gh issue edit <n>, an allowed gh issue/pr/repo subcommand, "
+            "or conveyor.sh control release <n> directly, with no wrapper, env override, or flags before the subcommand."
+        )
+    target = rest[0][:40] if rest else "environment assignment"
+    return (
+        f"Not run: in the fast lane, {target} may invoke or wrap gh, gh-write, or control release. "
+        "To inspect or check files named gh, use a plain read or check command (such as cat, head, tail, "
+        "sed -n <range>p, chmod, bash -n, or shellcheck). To call gh or control release, run only gh issue edit <n>, "
+        "an allowed gh issue/pr/repo subcommand, or conveyor.sh control release <n> directly."
+    )
+
+
 def fast_check(deny):
-    """Scope gh issue edit and control release in a Fast lane session to its own project.
+    """Scope gh, gh-write, and control release in a Fast lane session to its own project.
     Returns None when not a Fast lane edit/release, True when allowed, False when denied."""
     got = hook_command(run.IN)
     if got is None:
@@ -367,8 +444,7 @@ def fast_check(deny):
         if not fast_main:
             deny("Not run: could not determine the fast lane's project checkout.")
             return False
-        deny("Not run: in the fast lane, run gh issue edit <n> or conveyor.sh control release <n> directly, "
-             "with no wrapper or flags before the subcommand.")
+        deny(_fast_deny_reason(rest))
         return False
     if not fast_main:
         deny("Not run: could not determine the fast lane's project checkout.")

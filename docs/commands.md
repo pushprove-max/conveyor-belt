@@ -1297,8 +1297,16 @@ Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
   ([Lanes](lanes.md)). In a fast lane, `gh issue edit <n>` edits an issue in the project repository and refuses another
-  repository's issue. In a fast lane, `conveyor.sh control release <n>...` releases held issues in the project record
-  and refuses another project's record. For research, set `cli`, `model` and `effort` under `lanes.research` in
+  repository's issue. The fast lane also allows these plain `gh` subcommands with no environment prefix or wrapper:
+  `issue create`, `issue comment`, `issue view`, `issue list`, `issue status`, `pr create`, `pr comment`, `pr edit`,
+  `pr view`, `pr list`, `pr status`, `pr diff`, `pr checks`, and `repo view`. It refuses any other `gh` command (for
+  example `gh issue close`, `gh run view`, or `gh api`), `gh-write` (including `conveyor.sh gh-write`), a `gh` call with
+  an environment prefix (such as `GH_PAGER=cat`), and any other non-data command that names `gh`. Plain read,
+  metadata, check, and syntax-check commands (`cat`, `head`, `tail`, `nl`, `wc`, `ls`, `stat`, `file`, `cmp`, `diff`,
+  `chmod`, `shellcheck`, `sed -n <range>p`, and `sh`, `bash`, or `dash` with `-n` and no environment prefix) may name
+  files whose paths include `gh`. In a fast lane,
+  `conveyor.sh control release <n>...` releases held issues in the project record and refuses another project's record.
+  For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
   that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
