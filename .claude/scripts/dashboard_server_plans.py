@@ -11,7 +11,7 @@
 #   POST /api/plans/<id>/step {repo, rev, message[, seat]}  `plan step [--cli --model --effort] --rev <rev> -`
 #   GET  /api/plans/issues?repo=<repo>                   open GitHub issues
 #   POST /api/plans/<id>/draft {repo, rev[, message, seat]}  `plan draft [--cli --model --effort] --rev <rev> [-]`
-#   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
+#   POST /api/plans/<id>/resume {repo, rev[, seat]}     `plan resume [--cli --model --effort] --rev <rev>`
 #   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
 #   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -` (rename also takes description)
 #   POST /api/plans/<id>/move {repo, to, rev}                    `plan move <id> --to <to> --rev <rev>`
@@ -83,7 +83,7 @@ PLAN_SHOT_COUNT = 8
 PLAN_SHOT_BODY = 4 * ((PLAN_SHOT_MAX + 2) // 3) + 4096
 PLAN_CHANGES = ('archive', 'unarchive', 'purge', 'update-issue')
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'rev', 'message'}, {'seat'}),
-             'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
+             'resume': ({'repo', 'rev'}, {'seat'}), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
              'draft': ({'repo', 'rev'}, {'message', 'seat'}), 'preflight': ({'repo', 'rev'}, set()),
              'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
              'review': ({'repo', 'rev', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
@@ -203,7 +203,7 @@ def plan_body_ok(act, body):
         return isinstance(body['to'], str) and _base.REPO.fullmatch(body['to']) is not None and body['to'] != body['repo']
     if act == 'stop':
         return plan_stop_ok(body)
-    if act in ('step', 'draft'):
+    if act in ('step', 'draft', 'resume'):
         return 'seat' not in body or plan_seat_ok(body['seat'], {'cli', 'model', 'effort'})
     if act == 'review':
         seats, judge = body['seats'], body.get('judge')

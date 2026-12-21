@@ -1105,8 +1105,10 @@ Plans:
   last draft failed a format or filing check, the next `plan draft` or `plan resume` gives the planner that reason
   before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
   that this check passes." The chat shows this message as the owner's message of the new turn.
-- `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
-  failed or it timed out. If the process that ran a turn was killed and the turn's CLI still runs, `plan resume` and
+- `plan resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
+  failed or it timed out. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
+  are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
+  the plan keeps its CLI, model and effort. If the process that ran a turn was killed and the turn's CLI still runs, `plan resume` and
   `plan step` start nothing and exit 2: stop the turn first with `plan stop <id>`. If that CLI ended too, they record
   the turn as failed, with its cost, before the next turn starts.
 - `plan stop <id> [--rev <planRev>] [<run> | --round <n>]` stops the turn that runs, with each process that it

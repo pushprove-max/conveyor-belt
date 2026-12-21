@@ -447,6 +447,18 @@ class PlanRoutes(unittest.TestCase):
         self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low --rev 3 -', calls(), 'step_seat_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Why B?', 'step_seat_message_on_stdin')
 
+    def test_resume_with_a_seat_runs_plan_resume_on_it(self):
+        # Issue 3902. Bug it catches: POST /api/plans/<id>/resume rejected a seat override or dropped it before
+        # calling `plan resume`, or let an invalid seat shape reach the host.
+        base = {'repo': 'sample', 'rev': 3}
+        for seat in (dict(SEAT, model='a b'), {'cli': 'codex', 'model': 'gpt-6.2-sol'}, dict(SEAT, lens='ux'), 'codex'):
+            r = dh.post(f'/api/plans/{ID}/resume', dict(base, seat=seat), self.adm)
+            self.assertEqual(r.status, 400, f'bad_resume_seat_refused: POST resume with seat {seat!r} answered {r!r}')
+        self.assert_nothing_ran('bad_resume_seats_run_nothing')
+        r = dh.post(f'/api/plans/{ID}/resume', dict(base, seat={'cli': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'low'}), self.adm)
+        self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'resume_seat_202: POST resume with a seat answered {r!r}')
+        self.assertIn(f'plan resume {ID} --cli codex --model gpt-6.2-sol --effort low --rev 3', calls(), 'resume_seat_command')
+
     def test_stop_names_only_the_requested_run(self):
         for run in ('2', True, 0, 2.0):
             r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': run}, self.adm)

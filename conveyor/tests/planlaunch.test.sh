@@ -200,3 +200,59 @@ EOF
     || fail "review worktree did not receive matching screenshot copy"
   [ ! -e "$wt.rv" ] || fail "review .rv folder was left behind"
 }
+
+# Issue 3902. Bug it catches: plan resume rejected --cli/--model/--effort or dropped them instead of passing them to
+# plango(), so users recovering from a failed or stopped turn could not switch seats.
+t_planresumeseat() {
+  local id=0123456789ab d out rc
+  pl_setup_nohost
+  d=$ST/plans/$id
+  mkdir -p "$d" && chmod 700 "$ST/plans" "$d" || fail "plan dir"
+  jq -cn --arg id "$id" '{id:$id, planRev:2, cli:"claude", model:"claude-sonnet-5-5", effort:"high", planusd:5, state:"stopped", run:1, pid:null, pstart:null, kind:"chat"}' > "$d/plan.json"
+  echo '{"run":1,"role":"user","text":"what next?"}' > "$d/messages.jsonl"
+  out=$(loop plan resume "$id" --cli codex --model m --effort "" --rev 2 2>&1); rc=$?
+  [[ $rc = 2 && $out = *"plan resume takes <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], not: $id --cli codex --model m --effort  --rev 2; nothing started" ]] \
+    || fail "resume with empty effort (exit $rc): $out"
+  out=$(loop plan resume "$id" --rev 2 --cli codex --model gpt-6.1-sol --effort low 2>&1); rc=$?
+  [[ $rc = 2 && $out = *"plan resume takes <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]"* ]] \
+    || fail "resume with --rev before --cli (exit $rc): $out"
+  out=$(loop plan resume "$id" --cli codex --model gpt-6.1-sol 2>&1); rc=$?
+  [[ $rc = 2 && $out = *"resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]"* ]] \
+    || fail "resume with partial seat flags (exit $rc): $out"
+  out=$(loop plan resume "$id" --cli codex --model gpt-0 --effort low --rev 2 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(pl_rec "$id" '[.cli, .model, .effort, .run] | join(" ")')" = 'claude claude-sonnet-5-5 high 1' ] \
+    || fail "resume on unknown model was not refused or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
+  out=$(loop plan resume "$id" --cli codex --model gpt-6.1-sol --effort low --rev 1 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"changed since it was read"* ]] && [ "$(pl_rec "$id" '[.cli, .run] | join(" ")')" = 'claude 1' ] \
+    || fail "resume with stale --rev was not refused or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
+  loop plan resume "$id" --cli codex --model gpt-6.1-sol --effort low --rev 2 || fail "plan resume with seat override failed"
+  pl_wait "$id" 'done'
+  [ "$(tail -n 1 "$STUB/pl-args" | cut -d ' ' -f 1)" = codex ] || fail "resumed turn did not run on codex: $(cat "$STUB/pl-args")"
+  [ "$(pl_rec "$id" '[.cli, .model, .effort, .run] | join(" ")')" = 'codex gpt-6.1-sol low 2' ] \
+    || fail "plan record did not keep resume seat override: $(pl_rec "$id" .)"
+  jq -se 'map(select(.run == 2 and .kind == "start")) | length == 1 and .[0].cli == "codex" and .[0].model == "gpt-6.1-sol" and .[0].effort == "low"' \
+    "$d/events.jsonl" > /dev/null || fail "start event of resumed run did not record new seat: $(cat "$d/events.jsonl")"
+  [ "$(jq -sc 'map(.role)' "$d/messages.jsonl")" = '["user","assistant"]' ] \
+    || fail "resumed run did not save its answer: $(cat "$d/messages.jsonl")"
+}
+
+# Issue 3902. Bug it catches: planrun() interpolated the raw IEEE-754 float remainder into the cap-stop reason
+# (e.g. $0.04720000000000013 instead of $0.05) instead of formatting to two decimals while keeping numeric cap checks raw.
+t_plancapformat() {
+  local id=0123456789ab d
+  pl_setup_nohost
+  d=$ST/plans/$id
+  mkdir -p "$d/runs" && : > "$d/runs/1.prompt" && : > "$d/events.jsonl" && : > "$d/messages.jsonl" || fail "plan dirs"
+  jq -cn --arg id "$id" '{id:$id, planRev:1, cli:"claude", model:"claude-sonnet-5-5", effort:"high", planusd:5, state:"running", run:1, pid:null, pstart:null}' > "$d/plan.json"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    planexec() { cat > /dev/null; return 143; }
+    planwatch() { printf "%s" "$6" > "$T/$CASE/watch-cap"; : > "$PLANS/$1/runs/$2.cap"; cat > /dev/null; }
+    planrun "'"$id"'" 1 0.04720000000000013 "" ""'
+  [ "$RC" = 0 ] || fail "planrun failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/watch-cap")" = '0.04720000000000013' ] \
+    || fail "planwatch did not receive raw numeric remainder: $(cat "$T/$CASE/watch-cap")"
+  [ "$(pl_rec "$id" .state)" = stopped ] \
+    && [ "$(pl_rec "$id" .reason)" = "the run reached the plan's cap: it had \$0.05 of it left" ] \
+    || fail "cap-stop message was not formatted cleanly: $(pl_rec "$id" .)"
+}
