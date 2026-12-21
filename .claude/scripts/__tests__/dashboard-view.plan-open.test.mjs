@@ -2115,3 +2115,112 @@ test('a running plan resumes log polling from its saved cursor when its project 
   assert.doesNotMatch($(w, '#plan-bar')?.textContent || '', /still writing/i);
   assert.ok($(w, '#plan-confirm'));
 });
+
+// Bug it catches (#3905 D1): paint() in plan-page.js replaced .plan-studio via el.replaceChildren(studio) without
+// saving/restoring window.scrollX/Y, so structural redraws on Brief, Draft, and File clamped scroll back to 0.
+test('Plan paint() structural redraws preserve window.scrollX/Y on Brief, Draft, and File while scrollBar still reveals off-screen errors', async () => {
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, batch, batchFresh: true };
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = reply([plan]);
+  let sx = 0, sy = 0, clampOnReplace = false, clamped = 0;
+  let barRect = { top: 40, bottom: 90 };
+  const calls = [], intoView = [];
+  Object.defineProperty(w, 'scrollX', { configurable: true, get: () => sx });
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => sy });
+  w.scrollTo = (x, y) => { calls.push([x, y]); sx = x; sy = y; };
+  const origReplace = w.Element.prototype.replaceChildren;
+  const origRect = w.Element.prototype.getBoundingClientRect;
+  const origIntoView = w.Element.prototype.scrollIntoView;
+  w.Element.prototype.replaceChildren = function (...args) {
+    if (clampOnReplace && this.closest?.('#panel-plan')) {
+      sx = 0; sy = 0; clamped += 1;
+    }
+    return origReplace.apply(this, args);
+  };
+  w.Element.prototype.getBoundingClientRect = function () {
+    if (this.id === 'plan-bar') return barRect;
+    return origRect.call(this);
+  };
+  w.Element.prototype.scrollIntoView = function (opt) {
+    if (this.id === 'plan-bar') intoView.push(opt);
+    return origIntoView ? origIntoView.call(this, opt) : undefined;
+  };
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && /^api\/plans\//.test(url)) {
+      return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('server exploded') });
+    }
+    return baseFetch(url, opt);
+  };
+  const assertRestored = (stage) => {
+    assert.ok(clamped > 0, `${stage}: replaceChildren clamped scroll`);
+    assert.equal(sx, 8, `${stage}: preserves window.scrollX`);
+    assert.equal(sy, 360, `${stage}: preserves window.scrollY`);
+    assert.deepEqual(calls.at(-1), [8, 360], `${stage}: calls window.scrollTo with saved coordinates`);
+  };
+
+  try {
+    deliver(w, full());
+    await settle(); await settle();
+    assert.deepEqual(calls, [], 'at scroll (0, 0), initial Plan render never calls window.scrollTo');
+
+    // Brief: structural redraw clamps and restores scroll.
+    sx = 8; sy = 360; calls.length = 0; clamped = 0; clampOnReplace = true;
+    $(w, '#plan-src-issue').click();
+    await settle();
+    assertRestored('Brief');
+
+    // No scrollTo when redraw does not move scroll.
+    clampOnReplace = false; calls.length = 0;
+    $(w, '#plan-src-prompt').click();
+    await settle();
+    assert.deepEqual(calls, [], 'Brief: does not call window.scrollTo when scroll did not move');
+
+    // Open plan and switch to Draft & Review; trigger a structural redraw via planRev bump.
+    $(w, `#plan-resume-${plan.id}`).click();
+    await settle(); await settle();
+    $(w, '#plan-document').click();
+    await settle();
+    sx = 8; sy = 360; calls.length = 0; clamped = 0; clampOnReplace = true;
+    w.plansReply = reply([{ ...plan, planRev: 2 }]);
+    advance(w, 30000);
+    await settle(); await settle();
+    assertRestored('Draft & Review');
+
+    // Switch to Preflight & File; trigger a structural redraw via planRev bump.
+    clampOnReplace = false;
+    $(w, '#plan-file-step').click();
+    await settle();
+    sx = 8; sy = 360; calls.length = 0; clamped = 0; clampOnReplace = true;
+    w.plansReply = reply([{ ...plan, planRev: 3 }]);
+    advance(w, 30000);
+    await settle(); await settle();
+    assertRestored('Preflight & File');
+
+    // On-screen fresh error banner keeps restored scroll and does not call scrollIntoView.
+    sx = 8; sy = 360; calls.length = 0; clamped = 0; intoView.length = 0;
+    barRect = { top: 40, bottom: 90 };
+    $(w, '#plan-preflight').click();
+    await settle(); await settle();
+    assert.match($(w, '#plan-bar')?.textContent || '', /server exploded/, 'fresh error banner rendered');
+    assert.equal(sy, 360, 'on-screen fresh error banner preserves restored scrollY');
+    assert.deepEqual(intoView, [], 'on-screen fresh error banner does not call scrollIntoView');
+
+    // Off-screen fresh error banner still calls scrollIntoView after restoring scroll.
+    barRect = { top: -120, bottom: -40 };
+    const dismiss = $(w, '#plan-note-dismiss');
+    if (dismiss) dismiss.click();
+    await settle();
+    intoView.length = 0;
+    sx = 8; sy = 360; calls.length = 0; clamped = 0;
+    $(w, '#plan-preflight').click();
+    await settle(); await settle();
+    assert.match($(w, '#plan-bar')?.textContent || '', /server exploded/, 'second fresh error banner rendered');
+    assert.deepEqual(intoView.map((o) => ({ block: o.block })), [{ block: 'nearest' }], 'off-screen fresh error banner calls scrollIntoView');
+  } finally {
+    w.Element.prototype.replaceChildren = origReplace;
+    w.Element.prototype.getBoundingClientRect = origRect;
+    w.Element.prototype.scrollIntoView = origIntoView;
+  }
+});

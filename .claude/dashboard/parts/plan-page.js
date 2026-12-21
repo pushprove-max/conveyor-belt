@@ -911,6 +911,7 @@
     }
     const savedFocus = patch.captureFocus(el);
     const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el);
+    const savedScroll = window.DASH_APP.holdScroll?.();
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
     const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
@@ -925,6 +926,7 @@
     restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
     patch.restoreFocus(ctx, el, savedFocus);
+    window.DASH_APP.putScroll?.(savedScroll);
     scrollBar(dr);
     const afterParts = partsOf(repo, dr, r, plan, selected, now);
     view.renderParts = afterParts;

@@ -710,3 +710,113 @@ test('allProjects() updates todayUsd, meter, estimate mark, and per-project spen
   assert.equal(p.querySelector('td[data-spend-repo="sample"]').textContent, '$360.00', 'clicking On keeps latest sample spend');
   assert.equal(p.querySelector('td[data-spend-repo="widgetshop"]').textContent, '~$100.00', 'clicking On keeps latest widgetshop spend');
 });
+
+// Bug it catches (#3905 D1): holdInner()/putInner() only saved panel body scrollTop, and redrawParts() did not preserve
+// scroll at all, so window.scrollY and .needs-deck-canvas.scrollTop were clamped to 0 across apply(), applyPanel(), and
+// GET /part redraws.
+test('apply(), applyPanel(), and redrawParts() preserve window.scrollX/Y and .needs-deck-canvas.scrollTop', async () => {
+  const first = scopedSnap('sample', 'run-a', { declined: 2 }, { partRevs: { declined: { heals: 2 } } });
+  const makeHeals = (text) => [healList('sample', [healEntry('sample', 's1', `[P2] src/a.js:10 ${text}`)])];
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
+  let releaseV4;
+  const gateV4 = new Promise((r) => { releaseV4 = r; });
+  let fetchCount = 0;
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === 'part?repo=sample&tab=heals') {
+      fetchCount += 1;
+      if (fetchCount === 2) {
+        return gateV4.then(() => ({ ok: true, status: 200, json: () => Promise.resolve({ panels: { declined: { error: null, data: { heals: makeHeals('detail v4') } } } }) }));
+      }
+    }
+    return baseFetch(url, opt);
+  };
+  w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: makeHeals('detail v2') } } } } : null);
+
+  let sx = 0, sy = 0, clampOnReplace = false, clamped = 0;
+  const calls = [];
+  Object.defineProperty(w, 'scrollX', { configurable: true, get: () => sx });
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => sy });
+  w.scrollTo = (x, y) => { calls.push([x, y]); sx = x; sy = y; };
+  let deck = w.document.querySelector('.needs-deck-canvas');
+  if (!deck) {
+    deck = w.document.createElement('div');
+    deck.className = 'needs-deck-canvas';
+    w.document.body.append(deck);
+  }
+  const origReplace = w.Element.prototype.replaceChildren;
+  const origReplaceWith = w.Element.prototype.replaceWith;
+  const maybeClamp = (el) => {
+    if (clampOnReplace && el.closest?.('#panel-selfheals')) {
+      sx = 0; sy = 0; deck.scrollTop = 0; clamped += 1;
+    }
+  };
+  w.Element.prototype.replaceChildren = function (...args) {
+    maybeClamp(this);
+    return origReplace.apply(this, args);
+  };
+  w.Element.prototype.replaceWith = function (...args) {
+    maybeClamp(this);
+    return origReplaceWith.apply(this, args);
+  };
+
+  try {
+    // At (0, 0), apply() never calls window.scrollTo.
+    w.sources[0].readyState = 1; w.sources[0].emit('open'); snap(w, first);
+    await settle(); await settle();
+    frames(w);
+    w.document.querySelector('.sh-entries .sh-row .sh-open').click();
+    assert.deepEqual(calls, [], 'at scroll (0, 0), initial apply() never calls window.scrollTo');
+
+    // apply(): when redraw clamps window and deck scroll, both are restored.
+    sx = 12; sy = 420; deck.scrollTop = 180; calls.length = 0; clamped = 0; clampOnReplace = true;
+    const snapV3 = scopedSnap('sample', 'run-a', { declined: 3 }, { partRevs: { declined: { heals: 2 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } });
+    snapV3.panels.declined.data.heals = makeHeals('detail v3a');
+    snap(w, snapV3);
+    frames(w);
+    assert.ok(clamped > 0, 'apply() triggered a DOM replacement that clamped scroll');
+    assert.equal(sx, 12, 'apply() restores window.scrollX');
+    assert.equal(sy, 420, 'apply() restores window.scrollY');
+    assert.equal(deck.scrollTop, 180, 'apply() restores .needs-deck-canvas.scrollTop');
+    assert.deepEqual(calls.at(-1), [12, 420], 'apply() calls window.scrollTo with saved coordinates');
+
+    // When redraw does not move scroll, window.scrollTo is not called.
+    clampOnReplace = false; calls.length = 0;
+    const snapNoClamp = scopedSnap('sample', 'run-a', { declined: 4 }, { partRevs: { declined: { heals: 2 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } });
+    snapNoClamp.panels.declined.data.heals = makeHeals('detail v3b');
+    snap(w, snapNoClamp);
+    frames(w);
+    assert.deepEqual(calls, [], 'apply() does not call window.scrollTo when scroll did not move');
+
+    // applyPanel(): clamps during panel update and restores both window and deck scroll.
+    sx = 12; sy = 420; deck.scrollTop = 180; calls.length = 0; clamped = 0; clampOnReplace = true;
+    const partV3c = scopedSnap('sample', 'run-a', { declined: 5 }, { partRevs: { declined: { heals: 2 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } }).panels.declined;
+    partV3c.data.heals = makeHeals('detail v3c');
+    w.sources[0].emit('panel', { id: 'declined', rev: 5, partRevs: { heals: 2 }, part: partV3c, updatedAt: first.updatedAt });
+    frames(w);
+    assert.ok(clamped > 0, 'applyPanel() triggered a DOM replacement that clamped scroll');
+    assert.equal(sx, 12, 'applyPanel() restores window.scrollX');
+    assert.equal(sy, 420, 'applyPanel() restores window.scrollY');
+    assert.equal(deck.scrollTop, 180, 'applyPanel() restores .needs-deck-canvas.scrollTop');
+    assert.deepEqual(calls.at(-1), [12, 420], 'applyPanel() calls window.scrollTo with saved coordinates');
+
+    // redrawParts(): trigger a gated GET /part, then enable clamping only when the part reply runs redrawParts().
+    clampOnReplace = false;
+    const partV4 = scopedSnap('sample', 'run-a', { declined: 6 }, { partRevs: { declined: { heals: 4 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } }).panels.declined;
+    w.sources[0].emit('panel', { id: 'declined', rev: 6, partRevs: { heals: 4 }, part: partV4, updatedAt: first.updatedAt });
+    await settle();
+    assert.equal(fetchCount, 2, 'second GET /part is in flight for redrawParts()');
+    sx = 12; sy = 420; deck.scrollTop = 180; calls.length = 0; clamped = 0; clampOnReplace = true;
+    releaseV4();
+    await settle(); await settle();
+    frames(w);
+    assert.ok(clamped > 0, 'redrawParts() triggered a DOM replacement that clamped scroll');
+    assert.equal(sx, 12, 'redrawParts() restores window.scrollX');
+    assert.equal(sy, 420, 'redrawParts() restores window.scrollY');
+    assert.equal(deck.scrollTop, 180, 'redrawParts() restores .needs-deck-canvas.scrollTop');
+    assert.deepEqual(calls.at(-1), [12, 420], 'redrawParts() calls window.scrollTo with saved coordinates');
+  } finally {
+    w.Element.prototype.replaceChildren = origReplace;
+    w.Element.prototype.replaceWith = origReplaceWith;
+  }
+});

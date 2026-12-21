@@ -558,20 +558,37 @@
   }
   // A refresh round changes each panel's data in place (the panels' own in-place updates): no panel is drawn anew, so
   // the page never moves and is never scrolled by the Board.
-  // The inner scroll of each panel body scrolled down, held for one round's draws and put back as they end, before the
-  // next frame, so no scroll of the reader's own comes in between: [{ p, y }, ...]. A body whose new content is
+  // The inner scroll of each panel body scrolled down (plus window scroll and .needs-deck-canvas.scrollTop via
+  // holdScroll()), held for one round's draws and put back as they end, before the next frame, so no scroll of the
+  // reader's own comes in between: { panels: [{ p, y }, ...], scroll }. A body whose new content is
   // shorter than the height it was cut to has less to scroll until arrange() cuts it again, so the browser cuts the
   // scroll short (got): cut keeps it, and putCut() puts it back after arrange(), unless the reader scrolled it since.
   const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && !el.hasAttribute('data-ct-off') && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
-  const holdInner = () => (app.grid ? shownPanels().filter((p) => p.body.scrollTop > 0).map((p) => ({ p, y: p.body.scrollTop })) : []);
+  const holdScroll = () => {
+    const x = window.scrollX || 0, y = window.scrollY || 0;
+    const win = (y > 0 || x > 0) && typeof window.scrollTo === 'function' ? { x, y } : null;
+    const deck = doc.querySelector('.needs-deck-canvas');
+    return { win, deck: deck && deck.scrollTop > 0 ? { el: deck, y: deck.scrollTop } : null };
+  };
+  function putScroll(s) {
+    if (s.deck && s.deck.el.isConnected && s.deck.el.scrollTop !== s.deck.y) s.deck.el.scrollTop = s.deck.y;
+    if (s.win && ((window.scrollX || 0) !== s.win.x || (window.scrollY || 0) !== s.win.y)) {
+      window.scrollTo(s.win.x, s.win.y);
+    }
+  }
+  const holdInner = () => ({
+    panels: app.grid ? shownPanels().filter((p) => p.body.scrollTop > 0).map((p) => ({ p, y: p.body.scrollTop })) : [],
+    scroll: holdScroll(),
+  });
   let cut = [];
   function putInner(inner) {
-    inner.forEach((e) => {
+    inner.panels.forEach((e) => {
       if (!e.p.el.isConnected) return;
       if (e.p.body.scrollTop !== e.y) e.p.body.scrollTop = e.y;
       e.got = e.p.body.scrollTop;
       if (e.got !== e.y) cut = cut.filter((c) => c.p !== e.p).concat([e]);
     });
+    putScroll(inner.scroll);
   }
   function putCut() {
     const was = cut;
@@ -875,7 +892,9 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
+    window.DASH_APP.holdScroll = holdScroll;
+    window.DASH_APP.putScroll = putScroll;
     return { goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
-      shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines, holdReload };
+      shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines, holdReload, holdInner, putInner, putCutSoon };
   });
 })();
