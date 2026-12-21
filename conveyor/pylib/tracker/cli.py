@@ -256,13 +256,11 @@ def _check_auth_ref(tracker_type: str, auth_ref: str) -> dict[str, Any]:
     return {**_check_cli(tracker_type), "authRef": auth_ref}
 
 
-def _local_auth_check(tracker: dict[str, Any]) -> dict[str, Any]:
-    storage = tracker.get("storage", "state")
-    location = tracker.get("path")
-    detail = f"local tracker needs no credentials (storage={storage}"
-    if isinstance(location, str) and location:
-        detail += f", path={location}"
-    return {"name": "auth", "ok": True, "method": "none", "detail": f"{detail})"}
+def _local_reach(tracker: dict[str, Any], root: str | None) -> list[dict[str, Any]]:
+    from . import get_tracker
+
+    reach = get_tracker(tracker, repo_root=root).reach_check()
+    return reach.get("checks", [])
 
 
 def _github_reach(
@@ -298,7 +296,7 @@ def _run_test_checks(
     resolved_repo = tracker.get("repo")
     visibility: str | None = None
     if tracker_type == "local":
-        checks.append(_local_auth_check(tracker))
+        checks.extend(_local_reach(tracker, root))
     elif "authRef" in tracker:
         if not isinstance(auth_ref, str) or not auth_ref:
             raise TrackerError("invalid tracker.authRef: expected a non-empty string")

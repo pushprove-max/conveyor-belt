@@ -77,9 +77,13 @@ Some pack settings that this site names:
     `markdownFields` lists provider field names that hold Markdown text.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
     fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
-  - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (Conveyor's state folder) or
-    `repo` (the repository). `path` is the directory path for issue files. `autoCommit` is `true` or `false`, for
-    whether repository storage commits issue edits automatically.
+  - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (default, Conveyor's state folder)
+    or `repo` (the repository). `path` is a relative directory path for issue files. It defaults to `local-issues` for
+    `state` storage and `.conveyor/issues` for `repo` storage. Paths that escape the base folder, use `.git`, or point
+    through a symlink fail. Each issue lives in `<NNNN>.md` with YAML frontmatter and an append-only
+    `<!-- conveyor:comments -->` section. Label and reopen events append to `events.jsonl`, and `next-id` tracks the
+    next issue number under `.lock`. `autoCommit` is `true` or `false`, for whether repository storage commits issue
+    edits automatically.
   - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
   - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
     merge requests, commit statuses and releases.

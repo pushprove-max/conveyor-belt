@@ -84,6 +84,17 @@ def resolve_tracker_config(
                 out["repo"] = validate_repo(raw_repo)
             except ValueError as err:
                 raise TrackerError(str(err)) from None
+    elif tracker_type == "local":
+        from .local import (
+            DEFAULT_REPO_PATH,
+            DEFAULT_STATE_SUBDIR,
+            validate_rel_dir,
+            validate_storage,
+        )
+
+        out["storage"] = validate_storage(out.get("storage"))
+        default_rel = DEFAULT_STATE_SUBDIR if out["storage"] == "state" else DEFAULT_REPO_PATH
+        out["path"] = validate_rel_dir(out.get("path"), default_rel)
     out["repoRoot"] = root
     return out
 
@@ -106,6 +117,16 @@ def get_tracker(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
+            repo_root=cfg.get("repoRoot"),
+            env=env,
+        )
+    if tracker_type == "local":
+        from .local import LocalTracker
+
+        return LocalTracker(
+            storage=cfg.get("storage"),
+            path=cfg.get("path"),
+            visibility=cfg.get("visibility"),
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
