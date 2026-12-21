@@ -862,6 +862,7 @@ test('desktop idle 1 s ticks skip dock innerHTML serialization and redundant nav
   scrollLeft = 120;
   nav.dispatchEvent(new w.Event('scroll'));
   assert.equal(nav.getAttribute('data-fade'), 'both', 'scroll updates fade to both');
+  advance(w, 400);  // let the capture-phase scroll hold expire before emitting the panel update
   navGeoReads = 0; asked.length = 0;
   const dFault = full(w.clock + 1000);
   dFault.panels.health.data.host.reachable = false;

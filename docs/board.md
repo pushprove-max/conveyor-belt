@@ -1417,8 +1417,8 @@ it in those panels. The rest of the page still shows every project. **Filter who
 project.
 
 The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
-the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
-feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled,
+the picks, after the page reads its data with no live feed (**Polling**) for about 4 seconds or when it has a feed
+fault, after a restart of the feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled,
 available (in **Notify only** mode), draining, applying, blocked, or pinned. Everyone sees the read-only view actions
 for that state: **What's new**, **Details**, **View progress**, **View details**, or **Versions & Rollback**. Admins
 also get the action buttons for that state: **Drain & update** (or **Update now**), **Cancel**, **Sync Board**,

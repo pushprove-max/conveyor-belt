@@ -429,12 +429,14 @@
   // that has the focus in place (redrawAll drew every panel whole). The part keeps its rev, so each panel of it on
   // another tab is marked to draw whole when its tab opens.
   function redrawParts(ids) {
-    const from = (id) => ids.some((x) => app.drawsFrom(id, x));  // drawn from one of the parts, or reads one
-    panels.forEach((p, id) => { if (from(id)) p.drawn = undefined; });
-    if (app.last) idsOf(app.tab).filter(from).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
-    drawHead();
-    drawTabs();
-    arrangeSoon();
+    app.hold(`parts:${ids.join(',')}`, () => {
+      const from = (id) => ids.some((x) => app.drawsFrom(id, x));  // drawn from one of the parts, or reads one
+      panels.forEach((p, id) => { if (from(id)) p.drawn = undefined; });
+      if (app.last) idsOf(app.tab).filter(from).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+      drawHead();
+      drawTabs();
+      arrangeSoon();
+    });
   }
   // Puts the answer to one ask into the parts the page holds; gives back what is wrong with it ('' when nothing).
   function keepPart(x, tab, repo) {
