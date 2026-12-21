@@ -479,6 +479,14 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       (w.reviewsAsks = w.reviewsAsks || []).push(url);
       return Promise.resolve(w.reviewsReply || { ok: false, status: 502, text: () => Promise.resolve('no review detail') });
     }
+    // A card's unified diff (GET diff?repo=…&card=…): w.diffReply is the server's answer (or a function of url); with
+    // none, a 502. w.diffAsks lists the addresses asked.
+    if (/^diff\?/.test(url)) {
+      assert.equal(opt, undefined, 'the card diff is read with a plain GET');
+      (w.diffAsks = w.diffAsks || []).push(url);
+      const reply = typeof w.diffReply === 'function' ? w.diffReply(url) : w.diffReply;
+      return Promise.resolve(reply || { ok: false, status: 502, text: () => Promise.resolve('no diff detail') });
+    }
     // A debug run of the Tests page (GET debug?repo=…&round=…): w.debugBody(url) is the server's JSON for that address
     // (null: it answers 502 with no debug run). w.debugAsks lists the addresses asked.
     if (/^debug\?/.test(url)) {

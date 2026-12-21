@@ -1405,7 +1405,7 @@ issue, lane, step and chips, and its title. For a card on the belt, the head als
 line in full. The step line shows what the card waits on, for example "Waiting on #12 (landing)", and "Review 3
 passed". For a card that went back to Build, it shows **Back to Build** and the reason. The live line shows the time
 in the step, **now:** and what the card does, its model replies, "Push failed" and the reason, and the time since
-its last output. The Card Inspector has four tabs. The arrow keys move between the tabs.
+its last output. The Card Inspector has five tabs. The arrow keys move between the tabs.
 
 - **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
@@ -1425,6 +1425,11 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
   none because the judge declined it. When a finding names a file and line, open **Reviewed lines** to see the lines
   that the review read. A finding that names a file alone has no **Reviewed lines**.
+- **Diff**: shows the card's patch when you open the tab. It shows a source badge (**Live worktree**, **Kept patch**,
+  **Landed commit**, or **No diff**), a file-change summary with total `+added / -removed` counts and each changed
+  file, and the patch with a **Copy diff** button. When the patch is larger than the size limit, a notice says that the
+  diff is truncated and gives the total size. Each time you open the tab, it reads the card's latest patch. Updates to
+  the belt do not redraw the open tab or read the patch again.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
@@ -1558,6 +1563,10 @@ The Board records each successful action in the ruling log.
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
   within five minutes, and a card that is still blocked shows as Blocked again.
+- **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
+  shows the same source badge, file-change summary, truncation notice, and patch pane with **Copy diff** as the Card
+  Inspector **Diff** tab. The Board reads the patch only when you open the fold, reads the latest patch each time you
+  open it, and keeps the fold open without reading again when the row updates.
 - **Retried.** After a retry, the card shows "Retried, waiting for its turn" in place of Blocked, with no buttons.
   The card leaves Needs you at the Board's next full read of Conveyor, and a new card builds the issue in its turn.
   This needs the live feed. Without it, the card shows as Blocked until that read. A card that you held is not shown

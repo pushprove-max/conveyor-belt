@@ -39,3 +39,30 @@ test('idleWords: a card getting ready to land runs no tests; one in its Test ste
   assert.equal(R.idleWords({ step: 'tests', track: track('tests after the rebuild') }), 'running tests', 'tests after a rebuild run on Land, not ready');
   assert.equal(R.idleWords({ step: 'tests', track: { steps: 'odd' } }), 'running tests', 'steps that are no list');
 });
+
+// Bug it catches: Card Inspector omitted the Diff tab or mis-mapped source badges, line totals, or malformed /diff payloads.
+test('tabs and diffMeta: includes Diff tab, maps source badges, sums line counts, and rejects malformed payloads', () => {
+  const ts = R.tabs({ reviews: [{ round: 1 }], doneWhen: { met: 2, items: 3 } });
+  assert.deepEqual(Array.from(ts.find(([k]) => k === 'diff')), ['diff', 'Diff']);
+  const meta = R.diffMeta({
+    card: 'c1',
+    source: 'kept',
+    files: [{ path: 'a.js', added: 5, removed: 2 }, { path: 'b.js', added: 1, removed: 4 }],
+    diff: '@@ -1 +1 @@\n-old\n+new',
+    truncated: true,
+    totalBytes: 300000,
+  });
+  assert.equal(meta.label, 'Kept patch');
+  assert.equal(meta.tone, 'warn');
+  assert.equal(meta.fileCount, 2);
+  assert.equal(meta.added, 6);
+  assert.equal(meta.removed, 6);
+  assert.equal(meta.truncated, true);
+  assert.equal(R.diffMeta({ source: 'worktree', files: [], diff: '', truncated: false, totalBytes: 0 }).label, 'Live worktree');
+  assert.equal(R.diffMeta({ source: 'landed', files: [], diff: '', truncated: false, totalBytes: 0 }).label, 'Landed commit');
+  assert.equal(R.diffMeta({ source: 'unknown', files: [], diff: '', truncated: false, totalBytes: 0 }), null);
+  assert.equal(R.diffMeta({ source: 'worktree', files: [{ path: 'a.js', added: -1, removed: 0 }], diff: '', truncated: false, totalBytes: 0 }), null);
+  assert.equal(R.diffMeta({ source: 'worktree', files: 'bad', diff: '', truncated: false, totalBytes: 0 }), null);
+  assert.equal(R.diffBytes(512), '512 B');
+  assert.equal(R.diffBytes(262144), '256 KiB');
+});

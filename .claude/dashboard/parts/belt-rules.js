@@ -2,7 +2,7 @@
 // On the belt's rules on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js), with no
 // page: the Stages column a card is in, the columns, the Push column's box of each project, the follow-ups queued
 // and held in scope, the words of a card's
-// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review and its chips' lists (JUDGE), what came of a finding's fix, the Card Inspector's tabs
+// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review and its chips' lists (JUDGE), what came of a finding's fix, the Card Inspector's tabs (and Diff summary helpers)
 // and the chip of the review that passed before a card gets ready to land, the words of a waiting row, whether a
 // card's skipped test still holds and what a row says in place of a model.
 // Each takes data and gives data: window.BELT_RULES holds them. dashboard-logic.ct2-belt.test.mjs tests them.
@@ -112,11 +112,39 @@
     if (end) return 'not-fixed';
     return running ? 'waiting' : 'not-fixed';
   }
-  // The Card Inspector's tabs, each [key, label]: Reviews with the card's count of reviews, Done when with its check's
-  // count ("Done when (2/3)"), none with no check.
+  // The Card Inspector's tabs, each [key, label]: Reviews with the card's count of reviews, Diff for the card's patch,
+  // Done when with its check's count ("Done when (2/3)"), none with no check.
   function tabs(c) {
     const n = list(c && c.reviews).length, d = doneCount(c && c.doneWhen);
-    return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
+    return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['diff', 'Diff'], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
+  }
+  // Source badges for GET /diff payloads (conveyor/lib/carddiff.sh): [label, chip tone].
+  const DIFF_SOURCES = {
+    worktree: ['Live worktree', 'info'],
+    kept: ['Kept patch', 'warn'],
+    landed: ['Landed commit', 'ok'],
+    none: ['No diff', 'quiet'],
+  };
+  // Human byte size for a diff's totalBytes field.
+  function diffBytes(n) {
+    if (!num(n) || n < 0) return '0 B';
+    return n >= 1024 ? `${Math.round(n / 1024)} KiB` : `${Math.round(n)} B`;
+  }
+  // Validate and summarize a GET /diff JSON payload as {source, label, tone, files, fileCount, added, removed,
+  // truncated, totalBytes, diff}, or null when the shape does not match carddiff.sh's contract.
+  function diffMeta(d) {
+    if (!d || typeof d !== 'object' || typeof d.source !== 'string' || !Object.hasOwn(DIFF_SOURCES, d.source)) return null;
+    if (typeof d.diff !== 'string' || !Array.isArray(d.files) || typeof d.truncated !== 'boolean' || !num(d.totalBytes) || d.totalBytes < 0) return null;
+    const files = [];
+    let added = 0, removed = 0;
+    for (const f of d.files) {
+      if (!f || typeof f !== 'object' || typeof f.path !== 'string' || !num(f.added) || f.added < 0 || !num(f.removed) || f.removed < 0) return null;
+      files.push({ path: f.path, added: f.added, removed: f.removed });
+      added += f.added;
+      removed += f.removed;
+    }
+    const [label, tone] = DIFF_SOURCES[d.source];
+    return { source: d.source, label, tone, files, fileCount: files.length, added, removed, truncated: d.truncated, totalBytes: d.totalBytes, diff: d.diff };
   }
   // The chip before the step's on a card row while the card gets ready to land or is between steps (the track's
   // lastReview, track.jq): ["Review 3 passed", "ok"] for a review that passed; null for another verdict, no review or
@@ -168,5 +196,5 @@
     return xs.find((x) => x.repo === s.repo && x.card === s.card)
       || xs.find((x) => x.repo === s.repo && list(x.earlier).some((e) => e && e.card === s.card)) || null;
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  window.BELT_RULES = { STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();
