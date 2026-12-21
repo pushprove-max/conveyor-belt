@@ -87,9 +87,9 @@
     const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));
     return groups.map(([name, ks]) => [name, ks.filter((k) => OB.keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
   }
-  // The repository as owner/repo, from its GitHub address (repoUrl); else the project's name.
+  // The repository as owner/repo, from its GitHub/GHES address (repoUrl); else the project's name.
   function onbSlug() {
-    const x = /^https:\/\/github\.com\/([^/]+\/[^/]+)$/.exec(typeof S.d.repoUrl === 'string' ? S.d.repoUrl : '');
+    const x = /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\/([^/?#\s]+\/[^/?#\s]+)$/.exec(typeof S.d.repoUrl === 'string' ? S.d.repoUrl : '');
     return x ? x[1] : S.d.repo;
   }
   // Each rule's default, in words; the changes that set it, sent as the Rules tab sends them, whatever the record holds

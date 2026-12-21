@@ -2686,10 +2686,12 @@ no visibility kept and GitHub does not answer, a hit posts nothing, and the stat
 text. In a private repository, Conveyor does not run the check, and it posts the text with no warning. Filing a note
 from the Board's Plugin problems pane is an exception: the Board always runs the privacy check first, even in a
 private repository, and files nothing on a hit. A write gets the check of a public repository when
-Conveyor cannot show that it goes to the project's own repository: `--repo`, `-R`, `GH_REPO` or an `api` path
-`repos/<owner>/<name>` names another repository, an argument is a URL of another repository, an `api` path names no
-repository (such as `graphql`), `GH_HOST` names a host other than `github.com`, or the write has an option that
-Conveyor does not know (such as `--hostname`). `conveyor.sh release` runs the
+Conveyor cannot show that it goes to the project's own repository on the pack's configured GitHub host
+(`tracker.host` in `.conveyor/project.json`, or `github.com` when unset): `--repo`, `-R`, `GH_REPO` or an `api` path
+`repos/<owner>/<name>` names another repository, an argument is a URL of another repository or host, an `api` path
+names no repository (such as `graphql`), `GH_HOST` names a host other than the pack's configured host, the pack
+remote's URL names a different host, `tracker.type` is set to something other than `github`, `tracker.host` is not a
+valid hostname, or the write has an option that Conveyor does not know (such as `--hostname`). `conveyor.sh release` runs the
 privacy check only when the repository is public on GitHub. In a private repository, it does not check the release
 notes, the tracked files, the commits or the coverage map. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`

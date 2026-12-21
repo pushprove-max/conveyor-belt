@@ -283,7 +283,7 @@ conveyor() {
          | $s | need(type == "object" and ([.needsYou.waiting, .needsYou.blocked, .belt, .landed] | all(type == "array"))
              and ([.queue, .health, .cost] | all(type == "object")))
          | {repo: $recs[$i].repo, snap: $s, steered: ($recs[$i].main == $m),
-            repoUrl: ($l[3 * $i + 1] | ghslug | if . == null then null else "https://github.com/\(.)" end),
+            repoUrl: ($l[3 * $i + 1] | ghurl),
             lastPushAt: ($l[3 * $i + 2] | tonumber? // 0 | if . > 0 then todate else null end),
             readAt: (if $ahead == null then ($s.snapshotAt | strings) // null
               else ($s.snapshotAt | strings | fromdate? | . - $ahead | if . <= $t1 then . else $t0 end | todate) // null end)}]}' <<<"$out" 2>/dev/null \
@@ -761,7 +761,7 @@ older() {
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/older" 2>"$RUN/err-older" \
     || { echo "dashboard: $host gave no older runs: $(hostwhy "$RUN/err-older" $?)" >&2; return 1; }
-  jq -ceRs --arg r "$1" --arg ghre "$GHURLRE" "$GHSLUGJQ"'split("\n") as $l | ($l[1] | ghslug | if . == null then null else "https://github.com/\(.)" end) as $u
+  jq -ceRs --arg r "$1" --arg ghre "$GHURLRE" "$GHSLUGJQ"'split("\n") as $l | ($l[1] | ghurl) as $u
     | $l[0] | fromjson | objects | select((.olderRuns | type) == "array" and (.olderEdits | type) == "array")
     | .olderRuns |= map(objects | (.issue = ([.card | strings | capture("-(?<n>[1-9][0-9]{0,8})$").n | tonumber][0] // null))
         | . + {repo: $r, url: (if $u != null and .issue != null then "\($u)/issues/\(.issue)" else null end)})' "$RUN/older" 2>"$RUN/err-older" \

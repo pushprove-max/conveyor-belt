@@ -684,6 +684,11 @@ o=$(orun widgetshop 'a b.test.sh') || fail "--older exited non-zero"
 { head -n 1 "$T/ssh-out" && echo 'https://github.com/o/w/'; } > "$T/ssh-out.new" && mv -f "$T/ssh-out.new" "$T/ssh-out" || fail "the host's answer could not be changed"
 o=$(orun widgetshop 'a b.test.sh') && [ "$(jq -r '.olderRuns[0].url' <<<"$o")" = https://github.com/o/w/issues/11 ] \
   || fail "--older gave no issue link for the origin https://github.com/o/w/: $o"
+# Bug caught (E2): --older built its issue link as https://github.com/<slug>, linking a GHES remote to github.com.
+GHE=ghe.example.com
+{ head -n 1 "$T/ssh-out" && printf 'git@%s:o/w.git\n' "$GHE"; } > "$T/ssh-out.new" && mv -f "$T/ssh-out.new" "$T/ssh-out" || fail "the host's answer could not be changed"
+o=$(GH_HOST=$GHE orun widgetshop 'a b.test.sh') && [ "$(jq -r '.olderRuns[0].url' <<<"$o")" = "https://$GHE/o/w/issues/11" ] \
+  || fail "--older built the wrong issue link for GH_HOST=$GHE: $o"
 o=''; ! o=$(orun nosuch a.test.sh 2>/dev/null) && [ -z "$o" ] || fail "a record the host file does not name gave older runs: $o"
 : > "$T/ssh-out"
 o=''; ! o=$(orun widgetshop a.test.sh 2>/dev/null) && [ -z "$o" ] || fail "a host that gave no older runs was passed off as a file with none: $o"
@@ -876,6 +881,12 @@ printf '%s\n%s\n%s\n@@end\n' "$(snap)" "$P_URL" 0 > "$T/ssh-out"
 chk=$(OUT='' XDG_CONFIG_HOME="$T/xdg" drun --check) || fail "--check with XDG hostfile failed"
 [[ $chk == *"xdgbox"*"user@xdgbox"* ]] || fail "--check did not preserve XDG hostfile precedence: $chk"
 ! grep -qF "worktree list" "$T/git-calls" || fail "non-limit commands ran git worktree list eagerly: $(cat "$T/git-calls")"
+# Bug caught (E2): conveyor() built repoUrl as https://github.com/<slug>, linking a GHES remote to github.com.
+GHE=ghe.example.com
+printf '%s\ngit@%s:o/w.git\n%s\n@@end\n' "$(snap)" "$GHE" 0 > "$T/ssh-out"
+chk=$(GH_HOST=$GHE XDG_CONFIG_HOME="$T/xdg" PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'RUN=$(mktemp -d "$OUT/.run.XXXXXX"); conveyor') \
+  && [ "$(jq -r '.records[0].repoUrl' <<<"$chk")" = "https://$GHE/o/w" ] \
+  || fail "conveyor() built the wrong repoUrl for GH_HOST=$GHE: $chk"
 
 # Deferred limit() discovery: discovers Fast-lane parent when unset, honors CONVEYOR_WORKSPACES/CONVEYOR_SCRATCH overrides when set.
 g worktree add -q --detach "$T/wt-base/Fast-lane"
