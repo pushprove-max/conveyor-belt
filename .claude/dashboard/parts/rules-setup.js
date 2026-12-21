@@ -21,6 +21,7 @@
   // answers stay with /conveyor-belt:setup.
   const NOT_ASKED = {
     mode: 'the loop\'s state: run, pause or stop',
+    pauseUntil: 'state: when a timed pause ends and the loop resumes',
     held: 'the queue\'s state: the issues held now',
     order: 'the queue\'s state: the issues pinned now',
     now: 'the queue\'s state: the issues control now puts on the belt at the next pick',
@@ -41,6 +42,7 @@
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
+    'rules.quiet': 'no row sets it yet: conveyor.sh control rules quiet=<HH:MM-HH:MM|off> sets recurring UTC quiet hours',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
     'heals-models': 'each Self-heals step starts on its default model',

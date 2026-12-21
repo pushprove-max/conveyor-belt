@@ -4,6 +4,7 @@ the rules it takes, then each set on the record in turn; and testrulesbad(), the
 cannot hold together. The texts of the refusals are lib/control.sh's (TESTSKIPBAD, SOLOBAD)."""
 import re
 
+from .checks import quietok
 from .core import Refused
 
 TESTSKIPBAD = ("testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. "
@@ -28,6 +29,9 @@ TESTRULES = ("teststep", "teststeponly", "testskip")
 def ruleok(x, prefix, serena):
     """Whether x is a <rule>=<value> control rules takes: prefix is the pack's area prefix, serena the roles that may
     start with Serena (SERENAROLES)."""
+    if x.startswith("quiet="):
+        v = x[6:]
+        return v == "off" or quietok(v)
     roles = "|".join(re.escape(s) for s in serena)
     if any(re.fullmatch(p, x) for p in (*FORMS, rf"serena=(off|({roles})(,({roles}))*)")):
         return True
@@ -46,6 +50,8 @@ def setrule(c, k, v, prefix):
         r[k] = v
     elif k == "serena":
         r[k] = [] if v == "off" else sorted(set(v.split(",")))
+    elif k == "quiet":
+        r[k] = None if v == "off" else v
     elif not k.startswith(prefix):
         r[k] = v == "on"
     elif v == "off":

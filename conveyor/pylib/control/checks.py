@@ -16,6 +16,12 @@ from ..jsontype import whole
 ISSUEKEY = r"^[1-9][0-9]{0,8}$"
 NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 UTC = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+QUIET = r"([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]"
+
+
+def quietok(v):
+    """A recurring UTC quiet-hours window HH:MM-HH:MM with distinct start and end."""
+    return isinstance(v, str) and re.fullmatch(QUIET, v) is not None and v[:5] != v[6:]
 
 
 def isnum(v):
@@ -68,7 +74,8 @@ def rulesok(r):
              ("mutmin", lambda: within(r.get("mutmin"), 1, 100, True)),
              ("reviewsmax or reviewsmin", lambda: all(nullor(r.get(k), lambda v: within(v, 1, 50, True)) for k in ("reviewsmax", "reviewsmin"))),
              ("minorstop", lambda: nullor(r.get("minorstop"), lambda v: isinstance(v, bool))),
-             ("hiddenauthor", lambda: nullor(r.get("hiddenauthor"), lambda v: isinstance(v, bool))))
+             ("hiddenauthor", lambda: nullor(r.get("hiddenauthor"), lambda v: isinstance(v, bool))),
+             ("quiet", lambda: nullor(r.get("quiet"), quietok)))
     return next((name for name, t in tests if not t()), None)
 
 

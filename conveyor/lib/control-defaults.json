@@ -57,6 +57,7 @@
     "p2followups": "queue",
     "mutwhen": "off",
     "mutmin": 70,
+    "quiet": null,
     "serena": [],
     "never": []
   },

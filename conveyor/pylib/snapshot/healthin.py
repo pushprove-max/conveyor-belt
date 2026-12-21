@@ -14,6 +14,7 @@ import sys
 import time
 
 from .. import views
+from ..control.checks import quietok
 from . import procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
 from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
@@ -213,6 +214,18 @@ def statenow(f, c, pct, free, spent, mday=None):
     return "paused by all-projects daily limit" if (mday() if mday else machinedaywhy(f, spent)) else s
 
 
+def quietuntil(f, c):
+    """The UTC end HH:MM when c.rules.quiet holds f's UTC clock, else None."""
+    r = c.get("rules") if isinstance(c, dict) else None
+    q = r.get("quiet") if isinstance(r, dict) else None
+    if not isinstance(q, str) or not quietok(q):
+        return None
+    start, end = q.split("-", 1)
+    hm = f.clockstr()[11:16]
+    active = (start <= hm < end) if start < end else (hm >= start or hm < end)
+    return end if active else None
+
+
 def statefirst(f, c, pct, free, spent):
     """statenow() before the all-projects daily limit."""
     try:
@@ -233,6 +246,9 @@ def statefirst(f, c, pct, free, spent):
         return "paused by guard"
     if free is not None and free < fl * 1048576:
         return f"paused: free disk {tostring(floor(free * 10 / 1048576) / 10)} GB under the {tostring(fl)} GB floor"
+    qu = quietuntil(f, c)
+    if qu:
+        return f"paused by quiet hours (until {qu} UTC)"
     du = (c.get("rules") or {}).get("dayusd") if isinstance(c.get("rules"), dict) else None
     if isnum(du) and du > 0:
         return "paused by daily limit" if daywhy(c, spent()) else "running"

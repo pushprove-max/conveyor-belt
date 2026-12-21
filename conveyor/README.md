@@ -207,6 +207,10 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
   100; `0` turns the pause off (`conveyor.sh control rules blockrun=<0-100>`; [Blocked cards in a row](../docs/configuration.md#blocked-cards-in-a-row)).
+- `quiet`: recurring UTC quiet hours as `HH:MM-HH:MM`, or `off` (`conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`).
+  Start and end must differ. Overnight wrap windows such as `22:00-06:00` are supported. While UTC time is inside the
+  window (from start up to end, excluding end), Conveyor starts no new cards and reports
+  `paused by quiet hours (until <HH:MM> UTC)`. Running cards finish, and picks resume when the window ends.
 - `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
   number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
   [Mutation checks](#mutation-checks)).

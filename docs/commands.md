@@ -343,6 +343,10 @@
   reviewing**, shows why the reviews ended for each of this project's last 50 cards that ended them, one count for
   each reason: a clean review (`go`), minor findings (`new-p2`), the `reviewsmax` limit (`max-reviews`), a repeat
   finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
+  `control rules quiet=<HH:MM-HH:MM|off>` sets or clears recurring UTC quiet hours (`rules.quiet`). Start and end must
+  differ, and overnight wrap windows such as `22:00-06:00` are supported. During the window, new picks wait and the
+  loop reports `paused by quiet hours (until <HH:MM> UTC)`, while running cards finish. Picks resume when UTC time
+  leaves the window.
 
   With the three defaults, a card gets 3 reviews at most. Extra reviews can still follow a fix of a privacy hit, of a
   P0 or P1 on a last review, or of lint findings at the landing gate. The first review whose findings are all new and

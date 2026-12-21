@@ -484,6 +484,27 @@ class RuleBoundaries(Base):
             with self.subTest(key=key, stored=val):
                 self.assert_stored_refused({"rules": {key: val}}, why)
 
+    def test_quiet_boundaries(self):
+        """Bug caught: rules.quiet lost its default null, refused same-day or overnight wrap windows, accepted
+        equal-endpoint, malformed, or out-of-range values (via `control rules` or a stored file), failed to clear to
+        null on off, or changed the record on refusal."""
+        bad = ("06:00-06:00", "24:00-06:00", "22:60-06:00", "6:00-9:00", "22:00", "22:00-06:00-07:00", "")
+        self.assertIsNone(self.read_current()["rules"]["quiet"])
+        self.assert_rule_bad_values("quiet", bad)
+        for v in ("13:00-21:00", "22:00-06:00", "13:00-13:30"):
+            with self.subTest(value=v):
+                self.assertEqual(self.rec("rules", f"quiet={v}", keys=["prefix=area:"])["rules"]["quiet"], v)
+        self.assert_rule_bad_values("quiet", bad)
+        self.assertIsNone(self.rec("rules", "quiet=off", keys=["prefix=area:"])["rules"]["quiet"])
+        for v in (None, "13:00-21:00", "22:00-06:00"):
+            with self.subTest(stored_ok=v):
+                self.put({"rules": {"quiet": v}})
+                self.assertEqual(self.read_current()["rules"]["quiet"], v)
+        self.assert_stored_bad_values("quiet", (("06:00-06:00", "its rules (quiet) is not"),
+                                                ("25:00-06:00", "its rules (quiet) is not"),
+                                                ("22:00-06:99", "its rules (quiet) is not"),
+                                                (123, "field rules"), (True, "field rules")))
+
     def test_blockrun_boundaries(self):
         """Bug caught: blockrun lost its default 3, refused its edges 0 or 100, accepted out-of-range, negative,
         leading-zero, fractional or non-numeric inputs (via `control rules` or a stored file), stored text instead of
@@ -835,18 +856,18 @@ class Parity(Base):
         each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
         holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "abbe9b24143d0dcf"), ("release 5 3", "142b3b542f70ac8a"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "4226700cc924c83a"), ("CONVEYOR_UNLABELED=1 release 9", "43957bd99a5ae6ea"),
-                   ("now 7", "9ef7c19854b93096"), ("order 9 c20260101T000000-p-9 9", "ad0c0a856b80194f"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "a55cf592f15e136d"), ("unpin 4 8", "1173784104399089"),
-                   ("cap 2 keep", "3339175c76a2dccf"), ("cap 2", "107b4edc18c30b9b"), ("cap off", "bbf3d9247d67280c"),
-                   ("guard 40", "27211160292f87b7"), ("guard off", "df5ea929d7401266"), ("pause", "68e47296045ee3bc"),
-                   ("stop", "6e9b21214f8e262e"), ("resume", "11433d74ef093a2f"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "e2a169b9abc89992"),
-                   ("rules pick=shadow teststeponly=on", "8b42c881951a994e"), ("rules teststeponly=on testskip=on", "322c0586130be2e2"),
-                   ("rules teststep=solo", "322c0586130be2e2"), ("rules teststeponly=off", "8f85dc6bb559cc31"),
-                   ("CTLSYNC=1 hold 6", "a8a13f9fcfc0ff85"), ("order --was '[\"1\"]' 4", "9d89d0f181b97d2a"), ("cap 0", "9d89d0f181b97d2a"),
-                   ("hold 0", "9d89d0f181b97d2a"), ("rules P4=on", "9d89d0f181b97d2a"), ("order x", "9d89d0f181b97d2a")]
+        actions = [("hold 8 4 5", "f6f118069ffad933"), ("release 5 3", "902d47306c35e8e3"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "f0efaba489e76f14"), ("CONVEYOR_UNLABELED=1 release 9", "0718e559baaac13c"),
+                   ("now 7", "776b8afcdf964794"), ("order 9 c20260101T000000-p-9 9", "83f1cc0945ac1476"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "d9688d64eb882274"), ("unpin 4 8", "e4a819f31540f25a"),
+                   ("cap 2 keep", "f2d0ae5dc85a2ffa"), ("cap 2", "dc2489e3d1b65f65"), ("cap off", "8539dd4ec5350183"),
+                   ("guard 40", "7110138ef22604d5"), ("guard off", "4da0cfe55c7f0c09"), ("pause", "50966903b0bea025"),
+                   ("stop", "c7356b20fca23c65"), ("resume", "5ae06fd0b05dd7b3"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "fbafab14288737c9"),
+                   ("rules pick=shadow teststeponly=on", "044f9c59511d0fc3"), ("rules teststeponly=on testskip=on", "3b5159dd119dbd66"),
+                   ("rules teststep=solo", "3b5159dd119dbd66"), ("rules teststeponly=off", "4af3a06a37ab1b0d"),
+                   ("CTLSYNC=1 hold 6", "4aea96d0d7d0cbee"), ("order --was '[\"1\"]' 4", "c4dea1c134232e6b"), ("cap 0", "c4dea1c134232e6b"),
+                   ("hold 0", "c4dea1c134232e6b"), ("rules P4=on", "c4dea1c134232e6b"), ("order x", "c4dea1c134232e6b")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -864,8 +885,8 @@ class Parity(Base):
         and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "1090a115de046b79"), ("hold 5 4", "9f42d4833fb77914"), ("order --was '[\"5.0\"]' 5 9", "5e2f38bdc3f844a6"),
-                   ("release 5", "8b30f351afffedad"), ("now 7", "f2cd5631641f7a93")]
+        actions = [("pause", "532b60eb6b8ee688"), ("hold 5 4", "d378dc0d784c5957"), ("order --was '[\"5.0\"]' 5 9", "5f3fe560ec1ff74b"),
+                   ("release 5", "c1b9d12f9ca4535e"), ("now 7", "5a7ad97a9a347ca4")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

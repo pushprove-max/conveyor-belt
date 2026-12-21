@@ -64,6 +64,7 @@ class Rules(Shape):
     reviewsmin: float | None = ABSENT
     minorstop: bool | None = ABSENT
     hiddenauthor: bool | None = ABSENT
+    quiet: str | None = ABSENT
     serena: list[Literal["build", "fix", "testfix", "review", "judge"]] = ABSENT
 
 

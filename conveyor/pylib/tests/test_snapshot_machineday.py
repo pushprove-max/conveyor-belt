@@ -70,6 +70,27 @@ class MachineDay(unittest.TestCase):
                 got = healthin.machinedaywhy(f, lambda: None)
             self.assertEqual(got, "today's spend of every project, $0.95, is 90% or more of the $1 all-projects daily limit")
 
+    def test_statenow_quiet_hours(self):
+        # Bug caught: healthin.statenow() disagreed with state() during recurring UTC quiet hours (same-day or
+        # overnight wrap), failed to resume at exact end time, or let quiet hours override pause/stop/guard/disk.
+        f = mock.Mock(host=os.path.join(tempfile.gettempdir(), "conveyor-no-host", "host.json"))
+        f.get.return_value = 2
+        for hm, want in (("12:59", "running"), ("13:00", "paused by quiet hours (until 21:00 UTC)"),
+                         ("20:59", "paused by quiet hours (until 21:00 UTC)"), ("21:00", "running")):
+            f.clockstr.return_value = f"2026-01-01T{hm}:00Z"
+            self.assertEqual(healthin.statenow(f, {"rules": {"quiet": "13:00-21:00"}}, None, None, lambda: None), want, hm)
+        for hm, want in (("21:59", "running"), ("22:00", "paused by quiet hours (until 06:00 UTC)"),
+                         ("00:00", "paused by quiet hours (until 06:00 UTC)"),
+                         ("05:59", "paused by quiet hours (until 06:00 UTC)"), ("06:00", "running")):
+            f.clockstr.return_value = f"2026-01-01T{hm}:00Z"
+            self.assertEqual(healthin.statenow(f, {"rules": {"quiet": "22:00-06:00"}}, None, None, lambda: None), want, hm)
+        f.clockstr.return_value = "2026-01-01T00:00:00Z"
+        q = {"rules": {"quiet": "22:00-06:00"}}
+        self.assertEqual(healthin.statenow(f, {**q, "mode": "pause"}, None, None, lambda: None), "paused")
+        self.assertEqual(healthin.statenow(f, {**q, "mode": "stop"}, None, None, lambda: None), "stopped")
+        self.assertEqual(healthin.statenow(f, {**q, "guard": 80}, 85, None, lambda: None), "paused by guard")
+        self.assertEqual(healthin.statenow(f, q, None, 1048576, lambda: None), "paused: free disk 1 GB under the 2 GB floor")
+
 
 if __name__ == "__main__":
     unittest.main()

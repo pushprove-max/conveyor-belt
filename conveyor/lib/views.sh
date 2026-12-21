@@ -361,7 +361,8 @@ cards() {
 # A bad line is set aside first (check()); records that still do not check give no record: the reason and exit 1.
 # It also says what the control record makes of the loop: state (running, paused, stopped, "paused by guard":
 # a usage reading is at or over the guard, "paused: free disk <n> GB under the <floor> GB floor": the card
-# folder's free space is under tunables.minFreeDiskGb (state(), lib/control.sh), "paused by daily limit": today's spend
+# folder's free space is under tunables.minFreeDiskGb (state(), lib/control.sh), "paused by quiet hours (until <HH:MM> UTC)":
+# the UTC clock is inside rules.quiet, "paused by daily limit": today's spend
 # is 90% or more of the rule dayusd (daywhy(), lib/records.sh), "paused by all-projects daily limit": the spend of every record of the host file is 90%
 # or more of its dayUsd (machinedaywhy()), or "control record unreadable"; a loop that is not running picks nothing, whatever `loop` says of there being one; the running loop's own "control record unreadable" stands over
 # this code's reading) and reason (why the record is unreadable, or, paused by a sign-in failure, that failure and what
