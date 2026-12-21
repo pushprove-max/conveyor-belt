@@ -307,6 +307,9 @@ class UpdateRoutes(unittest.TestCase):
             if not is_ssh and 'install' in script and 'board' in script and '_su_refresh_launcher' in script:
                 steps.append('local-renew')
                 self.assertIn(SHA_B, script)
+                self.assertIn('_su_launcher_ok', script)
+                self.assertLess(script.index('_su_launcher_ok'), script.index('enginerecord'))
+                self.assertLess(script.index('_su_launcher_ok'), script.index('_su_refresh_launcher'))
                 self.assertLess(script.index('_su_refresh_launcher'), script.index(' board'))
                 return _cp(argv, 0, 'ok\n')
             return _cp(argv, 1, '', f'unexpected: {argv}')
@@ -440,6 +443,42 @@ class UpdateRoutes(unittest.TestCase):
         self.assertIn(f'REMOTE_TARGET={SHA_B}', res.stdout)
         self.assertIn('SLEEPS=15 15', res.stdout)
         self.assertIn(f'CONVEYOR_RESTART_LIMIT:-{dsu.UPDATE_REMOTE_DRAIN_MIN}', wrapped)
+
+    def test_local_board_script_refuses_missing_launcher_before_enginerecord(self):
+        # Bug caught (E5): _local_board_script called _su_refresh_launcher without _su_launcher_ok, so a target
+        # lacking bin/conveyor with a regular-file launcher failed with raw cat output instead of the guard message.
+        import importlib
+        dsu = importlib.import_module('dashboard_server_update')
+        fake_home = os.path.join(dh.F, 'lb-home')
+        launcher_dir = os.path.join(fake_home, '.local', 'bin')
+        launcher = os.path.join(launcher_dir, 'conveyor')
+        ver_dir = os.path.join(fake_home, '.local', 'share', 'conveyor', 'versions', SHA_B)
+        local_root = os.path.join(dh.F, 'lb-root')
+        local_conv = os.path.join(local_root, 'conveyor')
+        local_main = os.path.join(dh.F, 'lb-main')
+        board_log = os.path.join(dh.F, 'lb-board.log')
+        os.makedirs(launcher_dir, exist_ok=True)
+        os.makedirs(ver_dir, exist_ok=True)
+        os.makedirs(local_conv, exist_ok=True)
+        os.makedirs(os.path.join(local_main, '.git'), exist_ok=True)
+        os.makedirs(os.path.join(local_main, '.conveyor'), exist_ok=True)
+        dh.write(launcher, '#!/bin/sh\n# keep user launcher\n')
+        os.chmod(launcher, 0o755)
+        dh.write(os.path.join(local_main, '.conveyor', 'project.json'), json.dumps({'plugin': {'follow': 'releases'}}))
+        os.symlink(os.path.join(dh.ROOT, 'conveyor', 'lib'), os.path.join(local_conv, 'lib'))
+        dh.write(os.path.join(local_conv, 'conveyor.sh'),
+                 f'#!/bin/sh\n[ "$1" = board ] && printf "%s\\n" "$*" >> {board_log!r}\nexit 0\n')
+        script = dsu._local_board_script(local_main, local_root, SHA_B)
+        env = dict(os.environ, HOME=fake_home,
+                   XDG_DATA_HOME=os.path.join(fake_home, '.local', 'share'),
+                   XDG_CONFIG_HOME=os.path.join(fake_home, '.config'))
+        res = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, timeout=15, check=False)
+        self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+        self.assertIn(f'target {SHA_B} lacks bin/conveyor; launcher left untouched', res.stderr)
+        with open(launcher, encoding='utf-8') as f:
+            self.assertEqual(f.read(), '#!/bin/sh\n# keep user launcher\n')
+        self.assertFalse(os.path.exists(os.path.join(local_main, '.git', 'conveyor-engine.json')))
+        self.assertFalse(os.path.exists(board_log))
 
 
 if __name__ == '__main__':

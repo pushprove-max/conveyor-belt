@@ -390,6 +390,22 @@ t_selfupdateapply() {
     && jq -e 'has("head") and .head == null' "$R/.git/conveyor-engine.json" >/dev/null \
     && [ "$(cat "$dv")" = "versions/$SU_OLD/" ] && [ "$(wc -l < "$hist" | tr -d ' ')" -eq 2 ] \
     || fail "symlinked launcher or .head mismatch: sf=$(cat "$sf") eng=$(cat "$R/.git/conveyor-engine.json") lp=$(readlink "$lp" 2>/dev/null)"
+  # 3. Bug caught: target lacking bin/conveyor with a regular-file launcher must fail in step 4 without modifying
+  # ENGINE, default-version, updates.pin, or the launcher.
+  local no_bin no_bin_eng no_bin_dv no_bin_lp
+  git -C "$D" rm -qf bin/conveyor && git -C "$D" commit -qm "no launcher" && no_bin=$(git -C "$D" rev-parse HEAD) \
+    && git -C "$D" push -q origin main || fail "could not commit no-bin target"
+  rm -f "$lp" && printf '#!/bin/sh\n# keep user launcher\n' > "$lp" && chmod 755 "$lp"
+  no_bin_eng=$(cat "$R/.git/conveyor-engine.json"); no_bin_dv=$(cat "$dv"); no_bin_lp=$(cat "$lp")
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$no_bin" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "no-bin apply failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "no-bin apply worker did not finish"
+  [ "$(jq -r '[.state, .step] | join("|")' "$sf")" = "failed|4" ] \
+    && [[ $(jq -r '.error' "$sf") == *'lacks bin/conveyor'* ]] \
+    && [ "$(cat "$R/.git/conveyor-engine.json")" = "$no_bin_eng" ] \
+    && [ "$(cat "$dv")" = "$no_bin_dv" ] \
+    && [ "$(cat "$lp")" = "$no_bin_lp" ] \
+    || fail "no-bin target left a half switch: sf=$(cat "$sf") eng=$(cat "$R/.git/conveyor-engine.json") dv=$(cat "$dv")"
   chmod -R u+w "$V" 2>/dev/null || :
 }
 
@@ -472,13 +488,23 @@ t_selfupdatecancel() {
   # Seed a live busy card in loop.json so apply enters draining and waits on RESTARTF.
   started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
   jq -cn --argjson p "$$" --arg s "$started" --arg c "$SU_OLD" '{pid:$p,started:$s,commit:$c,running:1}' > "$R/conveyor/state/loop.json"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" 2>&1); rc=$?
-  [ "$rc" = 0 ] || fail "apply drain failed to start (rc=$rc): $out"
+  # Run the drain-cancel worker directly via fx_load with MACHINE_RESTART_POLL=0.1 to avoid the 15s default drain sleep.
+  local job=$mach/self-update.job.cancel wpid=''
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,by:"cli",reason:"",fromSha:$fs,fromVer:$fv,startedAt:"2026-12-20T00:00:00Z"}' > "$job"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  ( XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data SU_TEST_JOB=$job fx_load '
+    . "$HERE/lib/prompts.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/run.sh"
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    MACHINE_RESTART_POLL=0.1
+    selfupdate_worker "$SU_TEST_JOB"
+  ' ) > "$mach/self-update.log" 2>&1 &
+  wpid=$!
   wait_until "[ \"\$(jq -r '.state // \"\"' '$sf' 2>/dev/null)\" = draining ] && [ -f '$rf' ]" "cat '$sf' '$mach/self-update.log' 2>/dev/null" \
-    || fail "worker did not enter draining with RESTARTF"
+    || { kill "$wpid" 2>/dev/null || :; wait "$wpid" 2>/dev/null || :; fail "worker did not enter draining with RESTARTF"; }
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update cancel 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ ! -e "$rf" ] || fail "cancel did not clear RESTARTF (rc=$rc): $out"
-  _su_wait_done "$sf" || fail "cancelled worker did not exit"
+  [ "$rc" = 0 ] && [ ! -e "$rf" ] || { kill "$wpid" 2>/dev/null || :; wait "$wpid" 2>/dev/null || :; fail "cancel did not clear RESTARTF (rc=$rc): $out"; }
+  wait "$wpid" 2>/dev/null || :
   [ "$(jq -r '.state' "$sf")" = idle ] && [ "$(jq -r '.error' "$sf")" = cancelled ] && [ ! -e "$d/svc.log" ] \
     || fail "cancelled state wrong or service restarted: sf=$(cat "$sf") svc=$(cat "$d/svc.log" 2>/dev/null)"
   # Once restartgoing() is true, cancel must exit 1 and leave RESTARTF intact.

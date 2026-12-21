@@ -256,6 +256,7 @@ class GitLabTracker(TrackerBase):
         )
         self._members_cache: dict[str, int] | None = None
         self._work_items_supported: bool | None = None
+        self._hierarchy_cache: dict[int, tuple[int | None, list[dict[str, Any]]]] | None = None
 
     def _auth_token(self) -> str:
         return self.forge._auth_token()
@@ -399,6 +400,8 @@ class GitLabTracker(TrackerBase):
     def _fetch_work_item_hierarchy(self) -> dict[int, tuple[int | None, list[dict[str, Any]]]] | None:
         if not self._use_work_items or self._work_items_supported is False:
             return None
+        if self._hierarchy_cache is not None:
+            return self._hierarchy_cache
         repo = self._repo_slug()
         after: str | None = None
         hierarchy: dict[int, tuple[int | None, list[dict[str, Any]]]] = {}
@@ -418,6 +421,7 @@ class GitLabTracker(TrackerBase):
                 return None
             raise TrackerError(str(err)) from None
         self._work_items_supported = True
+        self._hierarchy_cache = hierarchy
         return hierarchy
 
     def _normalize_issue(
@@ -739,6 +743,7 @@ class GitLabTracker(TrackerBase):
             raise TrackerError(str(err)) from None
         if not isinstance(data, dict):
             raise TrackerError("GitLab close issue API did not return a JSON object")
+        self._hierarchy_cache = None
         return {"key": f"#{num}", "number": num, "state": "CLOSED", "stateReason": norm_reason}
 
     def reopen_issue(self, number: int | str, *, comment: str | None = None) -> dict[str, Any]:
@@ -752,6 +757,7 @@ class GitLabTracker(TrackerBase):
             raise TrackerError(str(err)) from None
         if not isinstance(data, dict):
             raise TrackerError("GitLab reopen issue API did not return a JSON object")
+        self._hierarchy_cache = None
         return {"key": f"#{num}", "number": num, "state": "OPEN", "stateReason": "REOPENED"}
 
     def list_labels(self) -> list[dict[str, Any]]:
@@ -887,10 +893,12 @@ class GitLabTracker(TrackerBase):
                 else None
             )
         except ForgeError as err:
+            self._hierarchy_cache = None
             if self._is_work_item_fallback(err):
                 self._work_items_supported = False
                 return self._attach_via_followup_note(parent_num, child_nums)
             raise TrackerError(str(err)) from None
+        self._hierarchy_cache = None
         if attached is None:
             self._work_items_supported = False
             return self._attach_via_followup_note(parent_num, child_nums)

@@ -327,3 +327,19 @@ test('Tests on a phone: a file cell with a case match wraps, and its name may sh
   assert.equal(style(cellOf.querySelector('.tests-name')).minWidth, '0px', `the name of ${MERGE} at 320px, search "${q}"`);
   assert.deepEqual([style(hit).whiteSpace, style(hit).overflowWrap], ['normal', 'anywhere'], `the matched case of ${MERGE} at 320px, search "${q}"`);
 });
+
+// Bug it catches (self-heals h1a9b39cf6043): tests-rows.js kept a github.com-only ISSUE_URL regex, so a Tests
+// snapshot with no repoUrl and a GHES run URL drew the file's issue as plain text instead of a GHES link.
+test('Tests: a GHES run URL links the file issue when repoUrl is absent', () => {
+  const d = snap();
+  d.panels.tests.data.repoUrl = null;
+  for (const x of d.panels.tests.data.tests.files) {
+    x.runs = (x.runs || []).map((r) => ({ ...r, url: null }));
+  }
+  const f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
+  f.issue = 7;
+  f.runs = [{ ...(f.runs[0] || {}), url: 'https://ghe.example.com/o/r/issues/7' }];
+  const w = show(d), a = rowOf(w, MERGE).querySelector('.tests-status a.issue');
+  assert.ok(a, 'file issue renders as a link for a GHES run URL');
+  assert.equal(a.getAttribute('href'), 'https://ghe.example.com/o/r/issues/7');
+});

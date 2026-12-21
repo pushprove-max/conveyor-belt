@@ -76,3 +76,43 @@ hostwhy() {
   case $w:$2 in :124|:137) w="no answer in $SSH_LIMIT s" ;; esac
   printf '%s' "$w"
 }
+
+# Remote bash snippet printing tracker.host when non-default (github.com), else empty.
+# shellcheck disable=SC2016 # $1/$2 expand on the remote host inside bash -c
+_REMOTE_GHHOST_SNIP='HERE=$1 MAIN=$2; . "$HERE/lib/packread.sh" >/dev/null 2>&1 && . "$HERE/lib/ghremote.sh" >/dev/null 2>&1 && h=$(ghpackhost) && [ "$h" != github.com ] && printf "%s\n" "$h"'
+
+# _ghurlre_for <main> [host] -- per-checkout GHURLRE so tracker.host in .conveyor/project.json wins over GH_HOST.
+# Local records read the pack directly; remote records pass the host read on the remote machine.
+_ghurlre_for() {
+  local m=${1:-} h=${2:-} cdir=${HERE%/*/*}/conveyor
+  if [ -n "$h" ] && ghhostok "$h"; then
+    ghurlre "$h"
+    return 0
+  fi
+  if [ -z "${target:-}" ] && [ -n "$m" ] && [ -f "$m/.conveyor/project.json" ] && [ -f "$cdir/lib/packread.sh" ]; then
+    # shellcheck disable=SC2034 # MAIN is read by sourced packread.sh and ghremote.sh
+    (HERE=$cdir MAIN=$m; . "$cdir/lib/packread.sh" 2>/dev/null && . "$cdir/lib/ghremote.sh" && ghurlre) 2>/dev/null && return 0
+  fi
+  printf '%s\n' "$GHURLRE"
+}
+
+# _conveyor_record_urls <snap_json> <recs_json> <raw_out> -- rewrites repoUrl for any record whose pack GHURLRE
+# differs from GHURLRE (local packs directly, or tracker.host lines appended after @@end for remote records).
+_conveyor_record_urls() {
+  local snap_json=$1 recs_json=$2 raw_out=$3 i=0 rmain rhost gre origin u base=0
+  [ -z "${target:-}" ] || base=1
+  while IFS= read -r rmain; do
+    rhost=''
+    if [ -n "${target:-}" ]; then
+      rhost=$(jq -Rrs --argjson i "$i" 'split("\n") as $a | ($a | index("@@end")) as $e | if $e == null then "" else ($a[$e + 1 + $i] // "") end' <<<"$raw_out")
+    fi
+    gre=$(_ghurlre_for "$rmain" "$rhost")
+    if [ "$gre" != "$GHURLRE" ]; then
+      origin=$(jq -Rrs --argjson i "$i" --argjson b "$base" 'split("\n")[$b + 3 * $i + 1] // ""' <<<"$raw_out")
+      u=$(jq -cn --arg u "$origin" --arg ghre "$gre" "$GHSLUGJQ"'$u | ghurl')
+      snap_json=$(jq -c --argjson i "$i" --argjson u "$u" '.records[$i].repoUrl = $u' <<<"$snap_json")
+    fi
+    i=$((i + 1))
+  done < <(jq -r '.[].main // ""' <<<"$recs_json")
+  printf '%s\n' "$snap_json"
+}

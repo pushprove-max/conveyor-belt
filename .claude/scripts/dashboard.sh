@@ -265,14 +265,15 @@ conveyor() {
   [ "$read" = 0 ] || { fail null "$why"; return 0; }
   cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" 'map((.main | @sh) as $m | "CONVEYOR_MAIN=\($m) bash \($e | @sh) snapshot && { git -C \($m) remote get-url origin 2>/dev/null || echo; } && { stat -c %Y \"$(CONVEYOR_MAIN=\($m) bash \($e | @sh) state-dir)\"/pushed 2>/dev/null || echo 0; }") | join(" && ")
     + " && echo @@end"' <<<"$recs")
-  [ -z "$target" ] || cmd="date +%s && $cmd"
+  [ -z "$target" ] || cmd="date +%s && $cmd && $(jq -r --arg c "$engine/conveyor" --arg s "$_REMOTE_GHHOST_SNIP" 'map("{ bash -c \($s | @sh) _ \($c | @sh) \(.main | @sh) 2>/dev/null || echo; }") | join(" && ")' <<<"$recs")"
   t0=$EPOCHSECONDS; out=$(onhost "$cmd" 2>"$RUN/err-conveyor") || rc=$?; t1=$EPOCHSECONDS
   case $rc in
     0) ;;
     255|124|137) fail false "$host did not answer: $(tail -n 1 "$RUN/err-conveyor" | tr -d '\r' | cut -c1-160 | grep . || echo "no answer in $SSH_LIMIT s")"; return 0 ;;
     *) fail true "$host answered, but its Conveyor gave no snapshot: $(tail -n 1 "$RUN/err-conveyor" | tr -d '\r' | cut -c1-200 | grep . || echo "exit $rc")"; return 0 ;;
   esac
-  jq -ecRs --arg h "$host" --arg m "$main" --argjson recs "$recs" --argjson one "$one" --argjson ssh "$([ -n "$target" ] && echo true || echo false)" \
+  local snap_json
+  snap_json=$(jq -ecRs --arg h "$host" --arg m "$main" --argjson recs "$recs" --argjson one "$one" --argjson ssh "$([ -n "$target" ] && echo true || echo false)" \
     --argjson t0 "$t0" --argjson t1 "$t1" --arg ghre "$GHURLRE" "$GHSLUGJQ"'
     def need(f): if f then . else error("shape") end;
     split("\n") as $a | (if $ssh then $a[1:] else $a end) as $l | ($recs | length) as $n
@@ -286,8 +287,9 @@ conveyor() {
             repoUrl: ($l[3 * $i + 1] | ghurl),
             lastPushAt: ($l[3 * $i + 2] | tonumber? // 0 | if . > 0 then todate else null end),
             readAt: (if $ahead == null then ($s.snapshotAt | strings) // null
-              else ($s.snapshotAt | strings | fromdate? | . - $ahead | if . <= $t1 then . else $t0 end | todate) // null end)}]}' <<<"$out" 2>/dev/null \
-    || fail true "$host answered, but not with the snapshot of every record"
+              else ($s.snapshotAt | strings | fromdate? | . - $ahead | if . <= $t1 then . else $t0 end | todate) // null end)}]}' <<<"$out" 2>/dev/null) \
+    || { fail true "$host answered, but not with the snapshot of every record"; return 0; }
+  _conveyor_record_urls "$snap_json" "$recs" "$out"
 }
 
 # What waits on the owner outside the cards: the open decisions of each project's ledger, the file the host file's
@@ -759,9 +761,14 @@ older() {
       | "CONVEYOR_MAIN=\(.) bash \($e | @sh) history test \($f | @sh) && { git -C \(.) remote get-url origin 2>/dev/null || echo; }"' <<<"$recs") \
     || { echo "dashboard: no older runs: the host file names no record $1" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
+  local rmain ghre rh=''
+  rmain=$(jq -er --arg r "$1" 'first(.[] | select(.repo == $r) | .main)' <<<"$recs") || rmain=''
+  [ -z "$target" ] || cmd="$cmd && $(jq -rn --arg c "$engine/conveyor" --arg m "$rmain" --arg s "$_REMOTE_GHHOST_SNIP" '"{ bash -c \($s | @sh) _ \($c | @sh) \($m | @sh) 2>/dev/null || echo; }"')"
   onhost "$cmd" > "$RUN/older" 2>"$RUN/err-older" \
     || { echo "dashboard: $host gave no older runs: $(hostwhy "$RUN/err-older" $?)" >&2; return 1; }
-  jq -ceRs --arg r "$1" --arg ghre "$GHURLRE" "$GHSLUGJQ"'split("\n") as $l | ($l[1] | ghurl) as $u
+  [ -z "$target" ] || rh=$(jq -Rrs 'split("\n")[2] // ""' "$RUN/older")
+  ghre=$(_ghurlre_for "$rmain" "$rh")
+  jq -ceRs --arg r "$1" --arg ghre "$ghre" "$GHSLUGJQ"'split("\n") as $l | ($l[1] | ghurl) as $u
     | $l[0] | fromjson | objects | select((.olderRuns | type) == "array" and (.olderEdits | type) == "array")
     | .olderRuns |= map(objects | (.issue = ([.card | strings | capture("-(?<n>[1-9][0-9]{0,8})$").n | tonumber][0] // null))
         | . + {repo: $r, url: (if $u != null and .issue != null then "\($u)/issues/\(.issue)" else null end)})' "$RUN/older" 2>"$RUN/err-older" \

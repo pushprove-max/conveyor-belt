@@ -2,7 +2,7 @@
 // jsdom tests for the 2-tab Conveyor Update modal (parts/update-modal.js) and machine-wide
 // Conveyor updates / version pin rows in Rules -> All projects (panels/machine.js).
 import assert from 'node:assert/strict';
-import { full, clone, cases, deliver, next, panel, settle, iso, T0 } from './dashboard-view.helpers.mjs';
+import { full, clone, cases, deliver, next, panel, settle, iso, advance, T0 } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -392,4 +392,23 @@ test('Overview & Status loads versions on first open for up-to-date admins and s
   await settle();
   assert.equal(modal.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Versions, Pin & Rollback');
   assert.ok(modal.querySelector('.upd-confirm'), 'quick Rollback opens confirmation box on Versions tab');
+});
+
+// Bug it catches (self-heals h4e79c9aac794): modalKey() omitted relative time labels (pinAgo, agoOf(publishedAt),
+// checkedAgo), so an open modal kept stale "ago" text when identical live snapshots arrived after the clock advanced.
+test('Update modal redraws relative ages when clock advances on unchanged snapshots', async () => {
+  const pinnedCu = baseCu({
+    pin: { version: 'v1.61.0', commit: SHA_OLD, at: iso(T0 - 120000), by: 'tester', reason: 'hold' },
+  });
+  const { w, d } = mountPage('?tab=overview&view=active', pinnedCu, 'admin');
+  await settle();
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  assert.match(modal.querySelector('.upd-pin-banner').textContent, /2 min ago/);
+  advance(w, 3600000);
+  next(w, clone(d));
+  await settle();
+  assert.match(modal.querySelector('.upd-pin-banner').textContent, /1 h 02 min ago/, 'pin banner relative time refreshes');
+  assert.match(modal.querySelector('.upd-ver-arrow').parentElement.textContent, /Published 2 h 00 min ago/, 'hero published age refreshes');
 });

@@ -582,8 +582,15 @@
     const cu = ctx.getCu();
     const admin = ctx.R.isAdmin(ctx.getMe());
     const parts = [ctx.tab, admin, ctx.isChecking(), ctx.query, ctx.customSha, ctx.shaErr, ctx.pending, cu];
-    if (ctx.tab === 'versions') parts.push(ctx.loading, ctx.error, ctx.data);
-    else parts.push(ctx.R.previousVersionOf(cu, ctx.data));
+    if (ctx.R.pinOf(cu)) parts.push(ctx.pinAgo());
+    if (ctx.tab === 'versions') {
+      parts.push(ctx.loading, ctx.error, ctx.data);
+    } else {
+      const lat = ctx.R.latestOf(cu);
+      parts.push(ctx.R.previousVersionOf(cu, ctx.data),
+        ctx.R.hasUpdate(cu) && lat && lat.publishedAt ? ctx.agoOf(lat.publishedAt) : '',
+        ctx.R.stateOf(cu) === 'blocked' ? ctx.checkedAgo() : '');
+    }
     return JSON.stringify(parts);
   }
 

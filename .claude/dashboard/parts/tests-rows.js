@@ -392,7 +392,6 @@
   // A file's issue as a link, "#NN": the snapshot gives its number, and the project's repository is its repoUrl, else
   // that of a run's card issue (each run is this project's): any, one such address, read once a draw. With neither,
   // "#NN" as text. Bug: a part whose runs were all whole-suite runs (no url) drew text, though it has the repoUrl.
-  const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/;
   function issueOf(f, any) {
     const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl, url: any });
     const a = S.ctx.issueLink({ issue: f.issue, url: repo ? `${repo}/issues/${f.issue}` : null });
@@ -875,6 +874,6 @@
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
       COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
-    return { ISSUE_URL, drawSet, drawTests };
+    return { drawSet, drawTests };
   });
 })();

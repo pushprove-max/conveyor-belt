@@ -686,7 +686,7 @@
     if (p) el.append(p);
     return el.childNodes.length ? el : null;
   }
-  const anyIssueUrl = (files) => files.flatMap((x) => list(x.runs)).map((r) => obj(r) && r.url).find((u) => typeof u === 'string' && ISSUE_URL.test(u)) || null;
+  const anyIssueUrl = (files) => files.flatMap((x) => list(x.runs)).map((r) => obj(r) && r.url).find((u) => typeof u === 'string' && S.ctx.text.repoOf({ url: u }) !== null) || null;
   // A control's key: the keys of it and each node above it (a chip, row or rule), or ''; the focused control's action, file, key and node.
   const near = (n) => { const ks = []; for (let x = n; x && x.dataset; x = x.parentElement) ['item', 'rule', 'id', 'filter', 'limit', 'issue', 'figure', 'pane'].forEach((k) => { if (x.dataset[k] !== undefined) ks.push(`${k}=${x.dataset[k]}`); }); return ks.join(' '); };
   function focusedAction(els) {
@@ -820,7 +820,7 @@
   ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
-    noIssue, askIssue, redraft, optsOf, fromAddress, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;
+    noIssue, askIssue, redraft, optsOf, fromAddress, drawSet, drawTests, debugBtn, debugBox } = shared;
   window.DASH_APP.panel({
     id: PART,
     title: 'Tests',

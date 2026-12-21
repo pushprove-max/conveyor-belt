@@ -480,8 +480,12 @@ class Stream:
         """The GitHub/GHES link of the main checkout's origin, read by the engine's one parser of it (ghparse(),
         lib/ghremote.sh); None for another URL. Bug: a parser of its own here gave None for a URL that ends in /."""
         try:
-            r = subprocess.run(['bash', '-c', '. "$1" && ghparse "$(git -C "$2" remote get-url origin 2>/dev/null)"', 'origin',
-                                os.path.join(HERE, 'lib', 'ghremote.sh'), self.main], capture_output=True, text=True, timeout=10, check=False)
+            script = (
+                'HERE=$1; MAIN=$2; [ -f "$MAIN/.conveyor/project.json" ] && . "$HERE/lib/packread.sh" 2>/dev/null || :; '
+                '. "$HERE/lib/ghremote.sh" && ghparse "$(git -C "$MAIN" remote get-url origin 2>/dev/null)"'
+            )
+            r = subprocess.run(['bash', '-c', script, 'origin', HERE, self.main],
+                               capture_output=True, text=True, timeout=10, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return None
         host, sep, slug = r.stdout.strip().partition('\t')

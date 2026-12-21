@@ -627,6 +627,27 @@ class OriginUrl(unittest.TestCase):
             self.assertEqual(got, ['https://ghe.example.com/o/r', 'https://github.com/o/r', None],
                              'the links of a GHES origin, a github.com origin, and an unconfigured host')
 
+    def test_tracker_host_in_pack_gives_its_own_link(self):
+        """Bug caught (self-heals h5d649c3231a9): Stream.origin() sourced ghremote.sh without packget, so a pack
+        configured with tracker.host alone returned repoUrl None when GH_HOST was unset (and leaked GH_HOST for gitlab)."""
+        from pylib.tests import snapfix
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(['git', 'init', '-q', d], check=True)
+            subprocess.run(['git', '-C', d, 'remote', 'add', 'origin', 'git@ghe.example.com:o/r.git'], check=True)
+            os.makedirs(os.path.join(d, '.conveyor'))
+            pack = os.path.join(d, '.conveyor', 'project.json')
+            with open(pack, 'w', encoding='utf-8') as f:
+                json.dump({**snapfix.PACK, 'tracker': {'type': 'github', 'host': 'ghe.example.com'}}, f)
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('GH_HOST', None)
+                self.assertEqual(watch.Stream.origin(mock.Mock(main=d)), 'https://ghe.example.com/o/r')
+            with mock.patch.dict(os.environ, {'GH_HOST': 'other.example.com'}):
+                self.assertEqual(watch.Stream.origin(mock.Mock(main=d)), 'https://ghe.example.com/o/r')
+            with open(pack, 'w', encoding='utf-8') as f:
+                json.dump({**snapfix.PACK, 'tracker': {'type': 'gitlab', 'host': 'gitlab.example.com', 'repo': 'o/r'}}, f)
+            with mock.patch.dict(os.environ, {'GH_HOST': 'ghe.example.com'}):
+                self.assertIsNone(watch.Stream.origin(mock.Mock(main=d)))
+
 
 class LivePrice(Base):
     def test_running_steps_follow_each_snapshots_prices(self):
