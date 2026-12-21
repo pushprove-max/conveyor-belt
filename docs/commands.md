@@ -1293,7 +1293,10 @@ Lanes and the Foreman:
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
   that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
-  branch.
+  branch. In a research lane, `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
+  repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
+  `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or
+  foreign issues.
 - `foreman [--new] [<claude argument>...]` starts Claude Code by default. Run it at the root of the main checkout,
   outside a card or lane. The project must have a pack and a record in the host file.
   Use `foreman --cli <name> [--model <name>] [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)

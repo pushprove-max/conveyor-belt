@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# research-file <title> < <body> | --tell <message> -- the research lane's filing command, its way to GitHub (and,
-# with --tell, to the Foreman: below). Inside research-bash (which has no network), it sends the title and the
-# body (its input) to the filer outside the sandbox on file descriptors 7 and 6. When invoked directly in a non-Claude
-# research worktree with no fd 7/6 pipe open, it runs serve() in the research worktree with
+# research-file <title> < <body> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> --
+# the research lane's filing command, its way to GitHub (and, with --tell, to the Foreman: below). Inside research-bash
+# (which has no network), it sends requests to the filer outside the sandbox on file descriptors 7 and 6. When invoked
+# directly in a non-Claude research worktree with no fd 7/6 pipe open, it runs serve() in the research worktree with
 # CONVEYOR_LANE=research and the shared research-filer folder under filing.lock so filed issues still start held. It
-# prints the new issue's link, and below it a note when the check whether the issue is about Conveyor itself did not
-# run. Exit 1 when the issue was not filed, or was filed and not held, saying why.
+# prints the new issue's link (or edit/release output), and below it a note when the check whether the issue is about
+# Conveyor itself did not run. Exit 1 when the request fails, saying why.
 # research-file --serve: the filer (research-bash runs it, outside the sandbox, in the lane's worktree, with
 # CONVEYOR_LANE=research and CONVEYOR_FOREMAN_DIR the filer's folder, which the sandbox cannot write): for each request
-# it reads (a JSON line, {title, body}), it files the issue in the worktree's repository (gh issue create) as the
+# it reads (a JSON line): {title, body} files the issue in the worktree's repository (gh issue create) as the
 # Foreman's filing and filed hooks file one (foreman/foreman.sh): the worktree's record (and no other project's) starts
-# new issues held first, the issue is held, then it starts them in the queue again; a record it cannot set held files nothing. One filer of the lane
-# files at a time (filing.lock in its folder), so none starts new issues in the queue again while another is filing,
-# and nor does the lane's own filed hook, which waits for its turn too (foreman/foreman.sh, queue_again).
-# A request {tell} is a message to the project's Foreman (research-file --tell): the filer puts it in the Foreman's
-# pending wakes (foreman/tell.sh), which the sandbox cannot write either.
+# new issues held first, the issue is held, then it starts them in the queue again; a record it cannot set held files nothing.
+# {edit, title?, body} edits an existing issue in the worktree's repository only (gh issue edit) through the filing
+# hooks, refusing empty bodies, bodies over 65,536 characters or missing/foreign issues, and logs to rulings.jsonl (source
+# lane-research). {release: [<n>...]} releases up to 20 issues in the worktree's record only (conveyor.sh control
+# release), refusing missing/foreign issues, and logs to rulings.jsonl (source lane-research). One filer of the lane
+# files, edits or releases at a time (filing.lock in its folder), so none starts new issues in the queue again while
+# another is filing, and nor does the lane's own filed hook, which waits for its turn too (foreman/foreman.sh,
+# queue_again). A request {tell} is a message to the project's Foreman (research-file --tell): the filer puts it in the
+# Foreman's pending wakes (foreman/tell.sh), which the sandbox cannot write either.
 # A request {ask} asks another installed CLI/model for a read-only review outside the sandbox (lanes/research-ask
 # --serve-one), without holding filing.lock; it answers with a JSON line, {ok, rc, stdout, stderr}.
-# Other requests answer with a JSON line, {ok, out}.
+# Other requests answer with a JSON line, {ok, out} (plus done: true when an edit or release ran before a later error).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -28,8 +32,126 @@ serve() {
   while IFS= read -r req; do
     if jq -e 'type == "object" and has("tell")' <<<"$req" >/dev/null 2>&1; then tell1 "$req" 5>&-
     elif jq -e 'type == "object" and has("ask")' <<<"$req" >/dev/null 2>&1; then ask1 "$req" 5>&-
-    elif flock 5; then file1 "$req" 5>&-; flock -u 5; else reply false "the filer could not wait its turn to file"; fi
+    elif flock 5; then
+      if jq -e 'type == "object" and has("edit")' <<<"$req" >/dev/null 2>&1; then edit1 "$req" 5>&-
+      elif jq -e 'type == "object" and has("release")' <<<"$req" >/dev/null 2>&1; then release1 "$req" 5>&-
+      else file1 "$req" 5>&-; fi
+      flock -u 5
+    else reply false "the filer could not wait its turn to file"; fi
   done
+}
+main_dir() {
+  local m=${CONVEYOR_MAIN:-} c
+  if [ -z "$m" ]; then
+    c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+    m=${c%/.git}
+  fi
+  [ -d "$m" ] && printf '%s\n' "$m"
+}
+worktree_slug() {
+  local m s
+  m=$(main_dir) || return 1
+  s=$(python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman.common import repo_slug
+print(repo_slug(sys.argv[2]) or "")
+' "${HERE%/lanes}" "$m" 2>/dev/null) || return 1
+  [ -n "$s" ] && printf '%s\n' "$s"
+}
+issue_url_ok() { # <url> <slug> <num>
+  jq -en --arg u "$1" --arg s "$2" --arg n "$3" '
+    ($u | gsub("^\\s+|\\s+$"; "")) as $t
+    | ($t | capture("^https://github\\.com/(?<repo>[^/]+/[^/]+)/issues/(?<num>[1-9][0-9]*)$")?) as $m
+    | $m != null and ($m.repo | ascii_downcase) == ($s | ascii_downcase) and $m.num == $n' >/dev/null 2>&1
+}
+check_issue_in_repo() { # <slug> <num>
+  local slug=$1 num=$2 out rnum url
+  out=$(env -u GH_REPO gh issue view "$num" -R "$slug" --json number,url 2>&1) \
+    || { echo "issue #$num could not be read in $slug: ${out##*$'\n'}"; return 1; }
+  rnum=$(jq -r '.number // empty' <<<"$out" 2>/dev/null)
+  url=$(jq -r '.url // empty | strings' <<<"$out" 2>/dev/null)
+  [ "$rnum" = "$num" ] && issue_url_ok "$url" "$slug" "$num" \
+    || { echo "refused: ${url:-issue #$num} is not issue #$num of $slug"; return 1; }
+}
+log_ruling() { # <action> <answer> <issues_json>
+  local main extra
+  main=$(main_dir) || { echo "could not find main checkout for ruling log" >&2; return 1; }
+  extra=$(jq -cn --arg act "$1" --argjson issues "$3" '{action: $act, issues: $issues}') \
+    || { echo "could not encode ruling log fields" >&2; return 1; }
+  (unset CONVEYOR_FOREMAN_DIR; export MAIN=$main; HERE=${HERE%/lanes}; . "$HERE/lib/standing.sh" && standinglog "$1" "$2" "" lane-research lr "$extra")
+}
+edit1() {
+  local n t='' has_title=0 blen slug err f cmd args=() out why note r rc ans a="'\"'\"'" q_t
+  n=$(jq -er '.edit | select(type == "number" and . == floor and . >= 1 and . <= 999999999)' <<<"$1" 2>/dev/null) \
+    || { reply false "invalid issue number for edit"; return; }
+  if jq -e 'has("title") and .title != null' <<<"$1" >/dev/null 2>&1; then
+    t=$(jq -er '.title | select(type == "string" and length > 0)' <<<"$1" 2>/dev/null) \
+      || { reply false "invalid title for edit"; return; }
+    has_title=1
+  fi
+  jq -e 'has("body") and (.body | type == "string" and test("\\S"))' <<<"$1" >/dev/null 2>&1 \
+    || { reply false "a request with an empty or missing body edits nothing"; return; }
+  blen=$(jq -r '.body | length' <<<"$1" 2>/dev/null) || { reply false "could not measure the issue body"; return; }
+  [ "$blen" -le 65536 ] || { reply false "the issue body is $blen characters, over the 65536 character limit"; return; }
+  slug=$(worktree_slug) || { reply false "could not determine the worktree's GitHub repository"; return; }
+  err=$(check_issue_in_repo "$slug" "$n") || { reply false "$err"; return; }
+  f=$(mktemp "$CONVEYOR_FOREMAN_DIR/body.XXXXXX") || { reply false "no file for the issue's body"; return; }
+  jq -j '.body' <<<"$1" > "$f" || { rm -f "$f"; reply false "the issue's body could not be written to $f"; return; }
+  if [ "$has_title" = 1 ]; then
+    q_t=${t//\'/$a}
+    cmd="gh issue edit $n --title '$q_t' --body-file '${f//\'/$a}' -R '$slug'"
+    args=("$n" --title "$t" --body-file "$f" -R "$slug")
+  else
+    cmd="gh issue edit $n --body-file '${f//\'/$a}' -R '$slug'"
+    args=("$n" --body-file "$f" -R "$slug")
+  fi
+  out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c}}' \
+    | TMPDIR=$CONVEYOR_FOREMAN_DIR bash "$HERE/../foreman/foreman.sh" filing 2>&1) || { rm -f "$f"; reply false "the edit was refused by the filing hook: ${out##*$'\n'}"; return; }
+  why=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)
+  note=$(jq -r '.systemMessage // empty' <<<"$out" 2>/dev/null)
+  [ -z "$why" ] || { rm -f "$f"; reply false "$why"; return; }
+  r=$(env -u GH_REPO gh issue edit "${args[@]}" 2>&1); rc=$?; rm -f "$f"
+  if [ "$rc" = 0 ] && [[ $r =~ ^https://github\.com/ ]]; then
+    issue_url_ok "$r" "$slug" "$n" || { reply false "refused: $r is not issue #$n of $slug"; return; }
+  fi
+  out=$(jq -cn --arg c "$cmd" --arg r "$r" --argjson rc "$rc" '{hook_event_name: "PostToolUse", tool_name: "Bash",
+    tool_input: {command: $c}, tool_response: {stdout: $r, stderr: "", exitCode: $rc}}' \
+    | bash "$HERE/../foreman/foreman.sh" filed 2>&1)
+  why=$(jq -r '.reason // empty' <<<"$out" 2>/dev/null)
+  if [ "$rc" = 0 ] && [ -z "$why" ]; then
+    ans="edit #$n"; [ "$has_title" = 1 ] && ans+=" (title updated)"
+    err=$(log_ruling edit "$ans" "[$n]" 2>&1 >/dev/null) || { reply false "edited #$n, but not logged in rulings.jsonl: $err" true; return; }
+    reply true "$r${note:+$'\n'$note}"
+  else
+    reply false "$r${why:+ $why}${note:+ $note}" "$([ "$rc" = 0 ] && echo true || echo false)"
+  fi
+}
+release1() {
+  local len nums_json nums=() n main slug err r rc ans
+  jq -e '.release | type == "array"' <<<"$1" >/dev/null 2>&1 \
+    || { reply false "a release request needs a list of issue numbers"; return; }
+  len=$(jq -r '.release | length' <<<"$1" 2>/dev/null) || { reply false "could not read release list"; return; }
+  [ "$len" -ge 1 ] || { reply false "a release request needs at least one issue number"; return; }
+  [ "$len" -le 20 ] || { reply false "refused: cannot release $len issues at once (at most 20)"; return; }
+  jq -e '.release | all(type == "number" and . == floor and . >= 1 and . <= 999999999)' <<<"$1" >/dev/null 2>&1 \
+    || { reply false "invalid issue number in release request"; return; }
+  nums_json=$(jq -c '.release | reduce .[] as $n ([]; if index($n) then . else . + [$n] end)' <<<"$1" 2>/dev/null) \
+    || { reply false "could not read release list"; return; }
+  mapfile -t nums < <(jq -r '.[]' <<<"$nums_json")
+  main=$(main_dir) || { reply false "could not find the worktree's main checkout"; return; }
+  slug=$(worktree_slug) || { reply false "could not determine the worktree's GitHub repository"; return; }
+  for n in "${nums[@]}"; do
+    err=$(check_issue_in_repo "$slug" "$n") || { reply false "$err"; return; }
+  done
+  r=$(CONVEYOR_MAIN=$main bash "$HERE/../conveyor.sh" control release "${nums[@]}" 2>&1); rc=$?
+  if [ "$rc" = 0 ]; then
+    ans="release $(printf '#%s, ' "${nums[@]}" | sed 's/, $//')"
+    err=$(log_ruling release "$ans" "$nums_json" 2>&1 >/dev/null) || { reply false "released ${nums[*]}, but not logged in rulings.jsonl: $err" true; return; }
+    reply true "$r"
+  else
+    reply false "$r"
+  fi
 }
 # The filing hook is given the command as gh runs it, its title and body file in it, so it reads what the issue is about
 # (pylib/foreman/plugin_issue.py: one about Conveyor itself is not filed in a project that runs Conveyor). The title is
@@ -68,7 +190,7 @@ ask1() {
     jq -cn '{ok: false, rc: 1, stdout: "", stderr: "research-ask: the ask broker gave no valid answer\n"}'
   fi
 }
-reply() { jq -cn --argjson ok "$1" --arg o "$2" '{ok: $ok, out: $o}'; }
+reply() { jq -cn --argjson ok "$1" --arg o "$2" --argjson d "${3:-false}" '{ok: $ok, out: $o} + (if $d then {done: true} else {} end)'; }
 
 # Direct filing/messaging for non-Claude Research lane sessions with no research-bash fd 7/6 pipe: verify we are inside
 # a detached Research lane worktree of a Conveyor project and run serve() with the shared research-filer directory
@@ -96,10 +218,23 @@ direct() { # <request json>
   (cd "$top" && CONVEYOR_LANE=research CONVEYOR_MAIN=$main CONVEYOR_FOREMAN_DIR=$fd serve <<<"$1")
 }
 
-U="usage: research-file <title> < <body> | --tell <message>"
+U="usage: research-file <title> < <body> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message>"
 case ${1:-}:$# in
   --serve:1) serve; exit ;;
   --tell:2) what='not sent to the Foreman'; req=$(jq -cn --arg m "$2" '{tell: $m}') || exit 1 ;;
+  --edit:2)
+    [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "$U" >&2; exit 2; }
+    what='not edited'
+    req=$(jq -cn --argjson n "$2" --rawfile b /dev/stdin '{edit: $n, body: $b}') || exit 1 ;;
+  --edit:4)
+    [[ $2 =~ ^[1-9][0-9]{0,8}$ && $3 == --title && -n $4 ]] || { echo "$U" >&2; exit 2; }
+    what='not edited'
+    req=$(jq -cn --argjson n "$2" --arg t "$4" --rawfile b /dev/stdin '{edit: $n, title: $t, body: $b}') || exit 1 ;;
+  --release:*)
+    [ $# -ge 2 ] || { echo "$U" >&2; exit 2; }
+    for x in "${@:2}"; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || { echo "$U" >&2; exit 2; }; done
+    what='not released'
+    req=$(jq -cn '$ARGS.positional | map(tonumber) | {release: .}' --args "${@:2}") || exit 1 ;;
   '':* | -*) echo "$U" >&2; exit 2 ;;
   *:1) what='not filed held'; req=$(jq -cn --arg t "$1" --rawfile b /dev/stdin '{title: $t, body: $b}') || exit 1 ;;
   *) echo "$U" >&2; exit 2 ;;
@@ -115,4 +250,7 @@ else
     *) exit 1 ;;
   esac
 fi
-if jq -e .ok <<<"$r" >/dev/null 2>&1; then jq -r .out <<<"$r"; else echo "research-file: $what: $(jq -r .out <<<"$r")" >&2; exit 1; fi
+if jq -e .ok <<<"$r" >/dev/null 2>&1; then jq -r .out <<<"$r"
+elif jq -e .done <<<"$r" >/dev/null 2>&1; then echo "research-file: $(jq -r .out <<<"$r")" >&2; exit 1
+else echo "research-file: $what: $(jq -r .out <<<"$r")" >&2; exit 1
+fi

@@ -354,6 +354,8 @@ start() {
       echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes." ;;
   esac
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
+  echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."
+  echo "# Release held issues in this project: $f --release <issue>... (at most 20 issues at a time)."
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."
   a=$(printf %q "$HERE/research-ask")
   echo "# To ask another CLI or model for a read-only review (outside the sandbox): $a --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file> (or conveyor.sh lane ask)."

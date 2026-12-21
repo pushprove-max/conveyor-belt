@@ -536,7 +536,8 @@ def _edited():
     """Use gh's success URL to route a single edit. The record checks the current body and editor under lock."""
     event, cmd = hook_command(run.IN) or ({}, "")
     response = event.get("tool_response")
-    if (event.get("hook_event_name") != "PostToolUse" or event.get("error") or not common.holds(run.SID)
+    if (event.get("hook_event_name") != "PostToolUse" or event.get("error")
+            or not (common.holds(run.SID) or os.environ.get("CONVEYOR_LANE") == "research")
             or not isinstance(response, dict) or response.get("interrupted") or response.get("exitCode", 0) != 0):
         return 0
     try:
