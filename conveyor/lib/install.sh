@@ -112,6 +112,7 @@ default_version_set() { # <commit>
 }
 # enginecommit() lives in lib/pluginpin.sh so conveyor.sh, packread.sh and install.sh share one engine-record reader.
 declare -F enginecommit >/dev/null || . "${BASH_SOURCE[0]%/*}/pluginpin.sh" || return 1
+declare -F selfupdate_policy >/dev/null || . "${BASH_SOURCE[0]%/*}/selfupdate.sh" || return 1
 # The commit the project runs on this machine: the pack's pin, or, for a pack that follows the plugin's main, the
 # newest commit taken here (ENGINE; empty while none is). The second variable, when named, is set to the branch the
 # pack follows (empty for a pin). Fails when the pack does not read.
@@ -293,20 +294,30 @@ hooksmissing() { # <folder>
 # queue behind it; a commit pushed after the running take read main is taken at the next look). `take wait`, for a
 # caller that needs a commit taken before it goes on (setup, install-service, board, shim.sh's first take and its
 # repair of a missing install), waits for the running take instead, then takes.
-take() { # [wait]
-  ( if [ "${1:-}" = wait ]; then flock -w 600 9 || { echo "conveyor: another take of the plugin's main did not end" >&2; exit 1; }
+take() { # [wait] [--force]
+  local a wait='' force=''
+  for a in "$@"; do
+    case $a in wait) wait=1 ;; --force) force=1 ;; *) echo "usage: take [wait] [--force]" >&2; return 2 ;; esac
+  done
+  ( if [ -n "$wait" ]; then flock -w 600 9 || { echo "conveyor: another take of the plugin's main did not end" >&2; exit 1; }
     else flock -n 9 || { echo "conveyor: another take of the plugin's Conveyor runs now: this one ends"; exit 0; }; fi
     # The lock holds the commit this take read and its name, for stalenote(): empty until taken() reads the remote,
     # as a take before (one that failed) left its own there.
     : > "$ENGINE.lock" || exit 1
-    taken ) 9>>"$ENGINE.lock"
+    taken "$force" "$wait" ) 9>>"$ENGINE.lock"
 }
 # Whether a take of this project runs now (holds ENGINE's lock). The probe holds the lock for an instant: a take that
 # starts in that instant ends at once, and the next look takes the commit.
 taking() { [ -f "$ENGINE.lock" ] && ! ( flock -n 9 ) 9<"$ENGINE.lock" 2>/dev/null; }
-taken() {
-  local f h u n why t c
+taken() { # [force: 1] [wait: 1]
+  local f h u n why t c pol mode pin_c chan force=${1:-} wait=${2:-} cur held='' tc tn rel
   packget plugin.follow f || return 1; [ -n "$f" ] || return 0
+  pol=$(selfupdate_policy) || return $?
+  IFS=$'\t' read -r mode pin_c < <(jq -r '[.mode, (.pin.commit // "")] | @tsv' <<<"$pol") || return 1
+  if [ -z "$pin_c" ] && ! p_absent "$HOST"; then
+    chan=$(jq -r '(.updates | objects | .channel | strings) // empty' "$HOST" 2>/dev/null) || chan=''
+    [ -z "$chan" ] || f=$chan
+  fi
   # Listed for the prune of every other project of this machine, whose host file may not name this one.
   grep -qxF "$MAIN" "$FOLLOWERS" 2>/dev/null || { mkdir -p "${FOLLOWERS%/*}" && echo "$MAIN" >> "$FOLLOWERS"; } || return 1
   # ENGINE's lock (emptied by take()) gets the commit this take read and its name, for stalenote().
@@ -319,26 +330,38 @@ taken() {
     { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$h" --arg n "$n" '((input? | objects) // {}) + {head: {commit: $c, name: $n}}' > "$t" \
       && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
   fi
-  if [ "$h" != "$(enginecommit "$ENGINE" || :)" ] && [ "$h" != "$(jq -r '.refused.commit // ""' "$ENGINE" 2>/dev/null)" ]; then
-    why=$(install "$h" "$u" 2>&1 >/dev/null) || { echo "conveyor: Conveyor commit $h of the plugin's $n could not be installed: $why" >&2; return 1; }
+  # Under a held machine policy (pinned or mode != auto), background take() only records .head.
+  # `take wait` still installs a project's first commit (the pinned commit when updates.pin is set) and repairs a
+  # missing install without switching an existing commit.
+  cur=$(enginecommit "$ENGINE" || :)
+  if [ "$force" != 1 ] && { [ -n "$pin_c" ] || [ "$mode" != auto ]; }; then
+    [ "$wait" = 1 ] || return 0
+    [ -z "$cur" ] || [ ! -e "$VERSIONS/$cur" ] || return 0
+    held=1
+  fi
+  tc=$h tn="the plugin's $n" rel=''
+  if [ -n "$held" ] && [ -n "$pin_c" ]; then tc=$pin_c; tn="the machine's pin"
+  elif [ "$f" = releases ]; then rel=${n#release }; fi
+  if { [ -z "$held" ] || [ -z "$cur" ]; } && [ "$tc" != "$cur" ] && [ "$tc" != "$(jq -r '.refused.commit // ""' "$ENGINE" 2>/dev/null)" ]; then
+    why=$(install "$tc" "$u" 2>&1 >/dev/null) || { echo "conveyor: Conveyor commit $tc of $tn could not be installed: $why" >&2; return 1; }
     # An install that worked writes stderr only for the lean settings (leansettings(), lib/lean.sh) and auto-update
     # for Conveyor's marketplace (autoupdate(), lib/lean.sh): shown.
     [ -z "$why" ] || printf '%s\n' "$why"
-    if ! why=$("$VERSIONS/$h/conveyor/lib/pack.sh" check "$PACK" 2>&1); then why="its check of the pack failed: ${why//$'\n'/; }"
-    elif why=$(hooksmissing "$VERSIONS/$h") && [ -n "$why" ]; then why="it lacks hooks .claude/settings.json runs through shim.sh: ${why//$'\n'/, }"
+    if ! why=$("$VERSIONS/$tc/conveyor/lib/pack.sh" check "$PACK" 2>&1); then why="its check of the pack failed: ${why//$'\n'/; }"
+    elif why=$(hooksmissing "$VERSIONS/$tc") && [ -n "$why" ]; then why="it lacks hooks .claude/settings.json runs through shim.sh: ${why//$'\n'/, }"
     else why=''; fi
-    [ -n "$why" ] || default_version_set "$h" || return 1
+    [ -n "$why" ] || [ -n "$pin_c" ] || default_version_set "$tc" || return 1
     t=$(mktemp "$ENGINE.XXXXXX") || return 1
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
-    { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$h" --arg r "$why" --arg v "${n#release }" --arg f "$f" '(input? | objects) // {}
-      | if $r == "" then {commit: $c, taken: ((.taken // []) - [$c] + [$c]), head} + (if $f == "releases" then {release: $v} else {} end)
-      else . + {refused: ({commit: $c, reason: $r[0:1500], since: (now | todate)} + (if $f == "releases" then {release: $v} else {} end))} end' > "$t" \
+    { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$tc" --arg r "$why" --arg v "$rel" '(input? | objects) // {}
+      | if $r == "" then {commit: $c, taken: ((.taken // []) - [$c] + [$c]), head} + (if $v != "" then {release: $v} else {} end)
+      else . + {refused: ({commit: $c, reason: $r[0:1500], since: (now | todate)} + (if $v != "" then {release: $v} else {} end))} end' > "$t" \
       && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
-    if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $h of the plugin's $n: the loop restarts on it at its next pick unless it changes no engine code"
+    if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop restarts on it at its next pick unless it changes no engine code"
       # The Board does not restart on it by itself: one on the commit before is started again on this one.
-      boardrenew
-    else echo "conveyor: did not take Conveyor commit $h of the plugin's $n, as $why; the project stays on $(jq -r '.commit // "no commit"' "$ENGINE")" >&2; fi
+      [ -n "$held" ] || boardrenew
+    else echo "conveyor: did not take Conveyor commit $tc of $tn, as $why; the project stays on $(jq -r '.commit // "no commit"' "$ENGINE")" >&2; fi
   fi
   # The project's commit whose install is gone (main has not moved since, or its newest commit was refused) is
   # installed again, so the project's hooks and loop have their engine back.
@@ -351,12 +374,13 @@ taken() {
   # The engine update that put this engine in place may have been an older engine's install(), with no auto-update
   # step: this engine writes it, while no write is recorded (aucatchup(), lib/lean.sh). A failure does not stop the take.
   { declare -F aucatchup >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && aucatchup >&2 || :
-  prune ${why:+"$h"} || return
+  prune ${why:+"$tc"} || return
   # The time of this take, which worked, for stalenote(): the takes of setup, the loop and `conveyor.sh take` write no
   # line in ENGINELOG.
   t=$(mktemp "$ENGINE.XXXXXX") && jq '. + {worked: (now | todate)}' "$ENGINE" > "$t" && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
 }
-# Old installs: of the commits this project took (ENGINE's taken), the newest two stay, and so does each one a card
+# Old installs: of the commits this project took (ENGINE's taken), the newest updates.keepVersions stay (default 3),
+# plus updates.pin.commit, and so does each one a card
 # of it in flight runs on (its worktree line's engine) or this loop runs, and each one a file of USES (a research
 # lane's settings, the machine's service), a Conveyor service of this machine (services: a per-project one of before
 # too, whose restart or reboot runs the file it names) or a process running (a loop, a Board) still names by its
@@ -369,20 +393,24 @@ taken() {
 # neither would). A <refused> commit (installed to be checked, never
 # taken) not in the list goes the same way: no card runs on it, and it is never tried again.
 prune() { # [<refused>]
-  local old
-  old=$(jq -r '(.taken // []) as $t | $t[:-2] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
+  local old pol keep_n
+  pol=$(selfupdate_policy) || return $?
+  keep_n=$(jq -r '.keepVersions' <<<"$pol") || return 1
+  old=$(jq -r --argjson n "$keep_n" '(.taken // []) as $t | $t[:-$n] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
   mkdir -p "${DEFAULT_VERSION%/*}" || return 1
   ( flock -w 600 9 || { echo "conveyor: could not lock $DEFAULT_VERSION.lock for prune" >&2; exit 1; }
     _prune_locked "$@"
   ) 9>>"$DEFAULT_VERSION.lock"
 }
 _prune_locked() { # [<refused>]: body of prune(), called with DEFAULT_VERSION.lock held
-  local old keep held others c f t m s gone=()
-  old=$(jq -r '(.taken // []) as $t | $t[:-2] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
+  local old keep held others c f t m s pol keep_n pin_c gone=()
+  pol=$(selfupdate_policy) || return $?
+  IFS=$'\t' read -r keep_n pin_c < <(jq -r '[(.keepVersions | tostring), (.pin.commit // "")] | @tsv' <<<"$pol") || return 1
+  old=$(jq -r --argjson n "$keep_n" '(.taken // []) as $t | $t[:-$n] + ($ARGS.positional - $t) | .[]' "$ENGINE" --args "$@" 2>/dev/null) && [ -n "$old" ] || return 0
   keep=$(inflight <(stdb ask lines cards 2>/dev/null)
     while IFS= read -r f; do grep -oE 'versions/[0-9a-f]{40}/' "$f" 2>/dev/null | cut -c10-49; done 2>/dev/null < <(cat "$USES" 2>/dev/null; services | cut -f1)
     p_procs | awk -v v="$VERSIONS/" '{ s = $0; while ((i = index(s, v))) { s = substr(s, i + length(v)); if (s ~ /^[0-9a-f]{40}\//) print substr(s, 1, 40) } }'
-    foremanon "$ST/foreman"; while IFS= read -r f; do foremanon "$f"; done 2>/dev/null < "$FOREMEN")$'\n'$OWN$'\n'$RAN
+    foremanon "$ST/foreman"; while IFS= read -r f; do foremanon "$f"; done 2>/dev/null < "$FOREMEN")$'\n'$OWN$'\n'$RAN${pin_c:+$'\n'$pin_c}
   # The other projects, those of the host file and those that listed themselves (FOLLOWERS): what they run (held), each
   # line "h <commit>", and what their own ENGINE names (its commit and its taken list), "t <commit>".
   others=$(jq -r '.commit // empty | "h \(.)"' "$MACH/loop.json" 2>/dev/null

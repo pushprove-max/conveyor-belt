@@ -8,18 +8,21 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
 
-# Adds commits C and D2 to the coderepo fixture and installs all four read-only into $V.
+# Adds commits C, C2, and D2 to the coderepo fixture and installs all five read-only into $V so A and B sit outside
+# the default keepVersions=3 retention window.
 _dv_four() {
   setup '[]'; coderepo
+  local C2
   git -C "$D" commit -q --allow-empty -m C && C=$(git -C "$D" rev-parse HEAD) \
+    && git -C "$D" commit -q --allow-empty -m C2 && C2=$(git -C "$D" rev-parse HEAD) \
     && git -C "$D" commit -q --allow-empty -m D2 && D2=$(git -C "$D" rev-parse HEAD) \
-    && git -C "$D" push -q origin main || fail "could not push extra commits C and D2"
+    && git -C "$D" push -q origin main || fail "could not push extra commits C, C2, and D2"
   local s
-  for s in "$A" "$B" "$C" "$D2"; do
+  for s in "$A" "$B" "$C" "$C2" "$D2"; do
     bash "$D/conveyor/conveyor.sh" install "$s" >/dev/null 2>&1 || fail "install of $s failed"
   done
-  jq -n --arg a "$A" --arg b "$B" --arg c "$C" --arg d "$D2" \
-    '{commit: $d, taken: [$a, $b, $c, $d]}' > "$R/.git/conveyor-engine.json" || fail "could not write ENGINE"
+  jq -n --arg a "$A" --arg b "$B" --arg c "$C" --arg c2 "$C2" --arg d "$D2" \
+    '{commit: $d, taken: [$a, $b, $c, $c2, $d]}' > "$R/.git/conveyor-engine.json" || fail "could not write ENGINE"
   jq 'del(.plugin.commit) | .plugin.follow = "main"' "$R/.conveyor/project.json" > "$T/$CASE/p" \
     && mv "$T/$CASE/p" "$R/.conveyor/project.json" || fail "could not update pack"
 }

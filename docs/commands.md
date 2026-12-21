@@ -368,7 +368,7 @@ with no commit of its own names only the project's commit and tells you to run `
 no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
 command runs on the copy it was started from. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
 `machine-restart` and `state-dir` choose or start their engine themselves, so they always run on the copy they were
-started from. An older copy without this check runs its own code on the project's state, so start each command from
+started from. `self-update` only reads and writes the host file, so it also runs on the copy it was started from. An older copy without this check runs its own code on the project's state, so start each command from
 the copy the project runs.
 
 The loop:
@@ -1337,7 +1337,8 @@ Setup and the engine:
   so the command does not wait for the hook. The command names the push's log, in `pushlogs/` in the state folder.
   If the push fails, the commit stays, and main's next push takes it.
 - `install <commit>` installs that commit read-only.
-- `take`: a project that follows main takes main's newest commit when it passes its check.
+- `take [wait] [--force] | stale`: a project that follows `main` or releases takes the newest commit when it passes its check. When `updates.pin` is set or `updates.mode` is `notify` or `off` in the host file, `take` only records `.head` and does not switch commits or restart services unless you pass `--force`; `take wait` still installs a project's first commit (the pinned commit when `updates.pin` is set) and repairs a missing install without switching an existing commit.
+- `self-update policy [<key>=<value>...] | pin <commit> [--version <v>] [--by <actor>] [--reason <text>] | unpin`: reads or writes the machine-wide `updates` policy and version pin in the host file (`$XDG_CONFIG_HOME/conveyor/host.json`). Policy keys are `mode` (`auto`, `notify`, or `off`), `channel` (`releases` or `main`), `when` (`idle` or `window`), `window` (`HH:MM-HH:MM` UTC), `every` (15 to 1440 minutes), and `keep` (2 to 10 installs). `pin` writes `updates.pin` immediately when `<commit>` is the running commit or is already installed read-only, without restarting services. `unpin` clears `updates.pin` to `null`.
 - `wording adversarial|review` prints the review wording.
 - `clis` reads each CLI's models again and prints them. The CLIs are claude, codex, opencode and antigravity (the
   `agy` command), each one that is installed.
