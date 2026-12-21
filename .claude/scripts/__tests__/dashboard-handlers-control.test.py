@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -665,6 +666,173 @@ class WholeDismissControl(unittest.TestCase):
             self.assertFalse(h.ds.control_ok({'action': 'whole-dismiss', 'args': bad, 'repo': 'sample'}), bad)
         script = h.ds.control_script('whole-dismiss', ['3801'], '/srv/main', '2026-12-20', record='/srv/rec', user='owner')
         self.assertIn("whole dismiss --by 'Board user owner' 3801", script)
+
+
+class DiffEndpoint(unittest.TestCase):
+    CARD = 'c20261220T120000-sample-42'
+
+    def test_diff_requires_auth(self):
+        # Bug it catches: GET /diff bypassed authed() and exposed patches or spawned dashboard.sh without login.
+        h.fresh()
+        with patch.object(h.ds, 'run_script', side_effect=AssertionError('run_script called without auth')):
+            reply = h.call('GET', f'/diff?repo=sample&card={self.CARD}', client='192.0.2.10')
+        self.assertEqual(reply.status, 401, reply)
+
+    def test_diff_rejects_invalid_repo_or_card(self):
+        # Bug it catches: GET /diff accepted missing, malformed, or path-traversal repo/card values instead of 400.
+        h.fresh()
+        _, jar = h.login()
+        bad_queries = [
+            '/diff',
+            f'/diff?card={self.CARD}',
+            '/diff?repo=sample',
+            f'/diff?repo=&card={self.CARD}',
+            '/diff?repo=sample&card=',
+            f'/diff?repo=bad%2Frepo&card={self.CARD}',
+            f'/diff?repo=..%2Fsample&card={self.CARD}',
+            f'/diff?repo=sample%0A&card={self.CARD}',
+            '/diff?repo=sample&card=c1',
+            '/diff?repo=sample&card=..%2Fx',
+            f'/diff?repo=sample&card={self.CARD}%2Fx',
+            f'/diff?repo=sample&card={self.CARD}%0A',
+        ]
+        with patch.object(h.ds, 'run_script', side_effect=AssertionError('run_script called for invalid query')):
+            for url in bad_queries:
+                reply = h.get(url, jar)
+                self.assertEqual(reply.status, 400, f'{url}: {reply}')
+
+    def test_diff_forwards_timeout_headers_and_errors(self):
+        # Bug it catches: GET /diff dropped DONEWHEN_LIMIT, omitted Cache-Control: no-store, or masked subprocess errors.
+        h.fresh()
+        _, jar = h.login()
+        seen = []
+        payload = {'card': self.CARD, 'source': 'kept', 'files': [{'path': 'a.txt', 'added': 1, 'removed': 0}],
+                   'diff': '--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+hi\n', 'truncated': False, 'totalBytes': 40}
+
+        def fake_run(args, timeout, env=None, stdin=None):
+            seen.append((args, timeout, env))
+            return subprocess.CompletedProcess(args, 0, json.dumps(payload), '')
+
+        with patch.object(h.ds, 'run_script', side_effect=fake_run):
+            reply = h.get(f'/diff?repo=sample&card={self.CARD}', jar)
+        self.assertEqual(reply.status, 200, reply)
+        self.assertEqual(reply.headers.get('Cache-Control'), 'no-store')
+        self.assertEqual(reply.json(), payload)
+        self.assertEqual(len(seen), 1)
+        args, timeout, env = seen[0]
+        self.assertEqual(args, ['bash', os.path.join(h.SCRIPTS, 'dashboard.sh'), '--diff', 'sample', self.CARD])
+        self.assertEqual(timeout, h.ds.DONEWHEN_LIMIT)
+        self.assertEqual(env.get('CONVEYOR_DASHBOARD_DIR'), h.OUT)
+
+        with patch.object(h.ds, 'run_script', side_effect=subprocess.TimeoutExpired('dashboard.sh', h.ds.DONEWHEN_LIMIT)):
+            late = h.get(f'/diff?repo=sample&card={self.CARD}', jar)
+        self.assertEqual(late.status, 502, late)
+        self.assertIn(f'{h.ds.DONEWHEN_LIMIT} s', late.text)
+
+        fail_run = subprocess.CompletedProcess(['bash'], 1, '', 'dashboard: devbox gave no diff: boom\n')
+        with patch.object(h.ds, 'run_script', return_value=fail_run):
+            bad = h.get(f'/diff?repo=sample&card={self.CARD}', jar)
+        self.assertEqual(bad.status, 502, bad)
+        self.assertIn('boom', bad.text)
+
+    def _diff_fixture(self):
+        tmp = os.path.realpath(tempfile.mkdtemp(prefix='dash-diff-'))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        dash = os.path.join(h.SCRIPTS, 'dashboard.sh')
+        repo = os.path.join(tmp, 'repo')
+        out_dir = os.path.join(tmp, 'out')
+        bin_dir = os.path.join(tmp, 'bin')
+        cfg_dir = os.path.join(tmp, 'xdg', 'conveyor')
+        home_dir = os.path.join(tmp, 'home')
+        for d in (os.path.join(repo, '.conveyor'), out_dir, bin_dir, cfg_dir, home_dir):
+            os.makedirs(d)
+        env = dict(os.environ, HOME=home_dir, XDG_CONFIG_HOME=os.path.join(tmp, 'xdg'),
+                   XDG_CACHE_HOME=os.path.join(tmp, 'cache'), XDG_DATA_HOME=os.path.join(tmp, 'data'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'), CONVEYOR_WORKSPACES=os.path.join(tmp, 'ws'),
+                   CONVEYOR_SCRATCH=os.path.join(tmp, 'scratch'), CONVEYOR_MAIN=repo,
+                   CONVEYOR_DASHBOARD_DIR=out_dir, CONVEYOR_HOST_OS='Linux')
+
+        def run_diff(*args, path_prefix=None):
+            call_env = dict(env)
+            if path_prefix:
+                call_env['PATH'] = path_prefix + os.pathsep + call_env.get('PATH', '')
+            return subprocess.run(['bash', dash, '--diff', *args], env=call_env, capture_output=True, text=True, check=False)
+
+        return tmp, repo, bin_dir, cfg_dir, env, run_diff
+
+    def test_dashboard_sh_diff_forwards_locally(self):
+        # Bug it catches: dashboard.sh --diff failed to forward locally to `conveyor.sh history diff`, or allowed
+        # bad usage / unknown repo to succeed.
+        _tmp, repo, _bin_dir, cfg_dir, env, run_diff = self._diff_fixture()
+
+        def git(*args):
+            subprocess.run(['git', '-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', *args],
+                           check=True, capture_output=True, text=True)
+
+        git('init', '-q', '-b', 'main')
+        Path(repo, 'a.txt').write_text('one\n', encoding='utf-8')
+        git('add', 'a.txt')
+        git('commit', '-q', '-m', 'base')
+        conveyor_dir = os.path.join(h.ROOT, 'conveyor')
+        if conveyor_dir not in sys.path:
+            sys.path.insert(0, conveyor_dir)
+            self.addCleanup(sys.path.remove, conveyor_dir)
+        from pylib.tests import snapfix
+        Path(repo, '.conveyor', 'project.json').write_text(json.dumps(snapfix.PACK), encoding='utf-8')
+        st_dir = subprocess.run(['bash', os.path.join(h.ROOT, 'conveyor', 'conveyor.sh'), 'state-dir'],
+                                env=env, check=True, capture_output=True, text=True).stdout.strip()
+        kept_dir = os.path.join(st_dir, 'kept', self.CARD)
+        os.makedirs(kept_dir)
+        patch_text = 'diff --git a/a.txt b/a.txt\nindex 5626abf..f719efd 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n'
+        Path(kept_dir, f'{self.CARD}.patch').write_text(patch_text, encoding='utf-8')
+        Path(cfg_dir, 'host.json').write_text(json.dumps({'host': 'localbox', 'records': [{'repo': 'sample', 'main': repo}]}),
+                                              encoding='utf-8')
+        local_res = run_diff('sample', self.CARD)
+        self.assertEqual(local_res.returncode, 0, local_res.stderr)
+        local_data = json.loads(local_res.stdout)
+        self.assertEqual(local_data['card'], self.CARD)
+        self.assertEqual(local_data['source'], 'kept')
+        self.assertEqual(local_data['files'], [{'path': 'a.txt', 'added': 1, 'removed': 1}])
+        self.assertIn('+two', local_data['diff'])
+        self.assertFalse(local_data['truncated'])
+        self.assertEqual(run_diff('sample').returncode, 2)
+        unknown = run_diff('nosuch', self.CARD)
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertEqual(unknown.stdout, '')
+
+    def test_dashboard_sh_diff_forwards_over_ssh(self):
+        # Bug it catches: dashboard.sh --diff left the card id unquoted over SSH, called ssh more than once, or
+        # passed off empty/invalid host output as a diff.
+        tmp, _repo, bin_dir, cfg_dir, env, run_diff = self._diff_fixture()
+        ssh_log = os.path.join(tmp, 'ssh.log')
+        ssh_out = os.path.join(tmp, 'ssh.out')
+        ssh_stub = Path(bin_dir, 'ssh')
+        ssh_stub.write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$SSH_LOG"\ncat "$SSH_OUT"\n', encoding='utf-8')
+        ssh_stub.chmod(0o755)
+        env['SSH_LOG'] = ssh_log
+        env['SSH_OUT'] = ssh_out
+        Path(cfg_dir, 'host.json').write_text(
+            json.dumps({'host': 'devbox', 'ssh': 'user@devbox', 'main': '/srv/cd',
+                        'records': [{'repo': 'widgetshop', 'main': '/srv/cd'}]}),
+            encoding='utf-8',
+        )
+        remote_payload = {'card': 'c1 x', 'source': 'landed', 'files': [{'path': 'b.sh', 'added': 2, 'removed': 0}],
+                          'diff': '+a\n+b\n', 'truncated': False, 'totalBytes': 6}
+        Path(ssh_out).write_text(json.dumps(remote_payload) + '\n', encoding='utf-8')
+        ssh_res = run_diff('widgetshop', 'c1 x', path_prefix=bin_dir)
+        self.assertEqual(ssh_res.returncode, 0, ssh_res.stderr)
+        self.assertEqual(json.loads(ssh_res.stdout), remote_payload)
+        calls = Path(ssh_log).read_text(encoding='utf-8').splitlines()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("CONVEYOR_MAIN='/srv/cd' bash '/srv/cd/conveyor/conveyor.sh' history diff 'c1 x'", calls[0])
+        Path(ssh_out).write_text('', encoding='utf-8')
+        empty_res = run_diff('widgetshop', self.CARD, path_prefix=bin_dir)
+        self.assertNotEqual(empty_res.returncode, 0)
+        self.assertEqual(empty_res.stdout, '')
+        Path(ssh_out).write_text(json.dumps({'card': self.CARD, 'source': 'none'}) + '\n', encoding='utf-8')
+        bad_res = run_diff('widgetshop', self.CARD, path_prefix=bin_dir)
+        self.assertNotEqual(bad_res.returncode, 0)
+        self.assertEqual(bad_res.stdout, '')
 
 
 if __name__ == '__main__':

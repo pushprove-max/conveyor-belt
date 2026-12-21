@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older|--donewhen|--shot|--excerpts|--reviews|--debug|--bench] --the collector of the Conveyor dashboard (the
+# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older|--donewhen|--shot|--excerpts|--reviews|--diff|--debug|--bench] --the collector of the Conveyor dashboard (the
 # strip-down to Conveyor). It writes one file, data.js in dashboard/ of the state folder (`conveyor.sh state-dir`)
 # (`window.DASH = {...};`), which the static page in .claude/dashboard/ reads, through the page server's /events as it
 # changes, or every 15 s when that stream is not open, and beside it limit.json, the usage limit alone, which the
@@ -777,6 +777,9 @@ older() {
 # Board asks for when a finding's place is opened; never kept.
 # --reviews <repo> <card id>: a card's reviews, with their findings and answers, as --excerpts gives its lines: its
 # `conveyor.sh history reviews <card id>`, as {card, reviews: [...]}. The page server gives it at GET /reviews.
+# --diff <repo> <card id>: a card's unified diff, as --reviews gives its reviews: its `conveyor.sh history diff
+# <card id>`, as {card, source, files: [{path, added, removed}], diff, truncated, totalBytes}. The page server gives
+# it at GET /diff; never kept.
 # --debug <repo> <round>: one debug run of the Tests page, which the snapshot leaves out: its `conveyor.sh history debug
 # <round>`, in one command to the host, as {round, commit, main, moved, debuggers: [{id, text, diff, evidence}]}, each
 # Evidence line compared on the host at the run's commit and on main now. The page server gives it at GET /debug,
@@ -959,10 +962,10 @@ case "${1:-}" in
            ensure_main; ensure_out
            mkdir -p "$OUT" || exit 1
            older "$2" "$3" || exit 1 ;;
-  --donewhen|--excerpts|--reviews) [ $# = 3 ] || { echo "usage: dashboard.sh $1 <repo> <card id>" >&2; exit 2; }
+  --donewhen|--excerpts|--reviews|--diff) [ $# = 3 ] || { echo "usage: dashboard.sh $1 <repo> <card id>" >&2; exit 2; }
               ensure_main; ensure_out
               mkdir -p "$OUT" || exit 1
-              case $1 in --donewhen) set -- donewhen 'Done-when detail' items "$2" "$3" ;; --excerpts) set -- excerpts 'reviewed lines' excerpts "$2" "$3" ;; *) set -- reviews reviews reviews "$2" "$3" ;; esac
+              case $1 in --donewhen) set -- donewhen 'Done-when detail' items "$2" "$3" ;; --excerpts) set -- excerpts 'reviewed lines' excerpts "$2" "$3" ;; --reviews) set -- reviews reviews reviews "$2" "$3" ;; *) set -- diff diff files "$2" "$3" ;; esac
               detail "$@" || exit 1 ;;
   --shot) [ $# = 4 ] || { echo "usage: dashboard.sh --shot <repo> <card> <file>" >&2; exit 2; }
           ensure_main; ensure_out
@@ -976,5 +979,5 @@ case "${1:-}" in
   "") ensure_board; ensure_out
       mkdir -p "$OUT" || exit 1
       render || { echo "dashboard: collection FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
-  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
+  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--diff <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
 esac

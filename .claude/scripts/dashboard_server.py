@@ -52,6 +52,8 @@ owner's yes kept (dashboard.sh --shot): Needs you shows it beside the card's App
 review kept them from the tree it read (dashboard.sh --excerpts): the Board asks for it when a finding's place is opened.
 `GET /reviews?repo=<repo>&card=<card id>`, behind the login too, gives a card's reviews with each one's findings, as the
 judge sorted them, and its answers on earlier findings (dashboard.sh --reviews).
+`GET /diff?repo=<repo>&card=<card id>`, behind the login too, gives a card's unified diff, which data.js does not carry
+(dashboard.sh --diff).
 `GET /debug?repo=<repo>&round=<round>`, behind the login too, gives one debug run of the Tests page: each debugger's
 whole report and diff, and each Evidence line compared at the run's commit and on main now (dashboard.sh --debug).
 `GET /bench?repo=<repo>[&run=<run id>]`, behind the login too, gives the Benchmarks tab's history of the SWE-bench

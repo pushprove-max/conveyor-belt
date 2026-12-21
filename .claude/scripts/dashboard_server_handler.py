@@ -335,6 +335,8 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPReq
             return self.excerpts()
         if path == '/reviews':
             return self.reviews()
+        if path == '/diff':
+            return self.diff()
         if path == '/debug':
             return self.debug()
         if path == '/bench':
@@ -718,6 +720,11 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPReq
         not carry: dashboard.sh --reviews's JSON, read afresh on each ask."""
         return Handler.card_read(self, '--reviews', 'the reviews')
 
+    def diff(self):
+        """GET /diff?repo=<repo>&card=<card id>: a card's unified diff, which data.js does not carry:
+        dashboard.sh --diff's JSON, read afresh on each ask."""
+        return Handler.card_read(self, '--diff', 'the diff')
+
     def debug(self):
         """GET /debug?repo=<repo>&round=<round>: one debug run of the Tests page, which data.js does not carry: each
         debugger's whole report and diff, and each Evidence line of its report compared at the run's commit and on main
@@ -726,9 +733,9 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPReq
         return Handler.card_read(self, '--debug', 'the debug run', 'round', _base.RUN_ID)
 
     def card_read(self, flag, what, key='card', shape=None):
-        """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen, GET /excerpts and GET /reviews, or one debug
-        run's by its round (key round, of the shape RUN_ID), for GET /debug. 400 for a repo or id of another shape, 502
-        with the reason when it gives none."""
+        """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen, GET /excerpts, GET /reviews and
+        GET /diff, or one debug run's by its round (key round, of the shape RUN_ID), for GET /debug. 400 for a repo or id
+        of another shape, 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see %s' % what)
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)

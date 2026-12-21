@@ -33,7 +33,7 @@ WORK_LIMIT = 90        # GET /work: dashboard.sh --work's one ssh command (its S
 TUNING_LIMIT = 90      # GET /tuning: dashboard.sh --tuning's one command (its SSH_LIMIT, 60 s) and the cut
 PERF_LIMIT = 90        # GET /perf: dashboard.sh --perf's one command (its SSH_LIMIT, 60 s) and the check
 OLDER_LIMIT = 90       # GET /older: dashboard.sh --older's one ssh command (its SSH_LIMIT, 60 s) and the tagging
-DONEWHEN_LIMIT = 90    # GET /donewhen, /excerpts and /reviews: dashboard.sh --donewhen's, --excerpts's or --reviews's one ssh command (its SSH_LIMIT, 60 s) and its check
+DONEWHEN_LIMIT = 90    # GET /donewhen, /excerpts, /reviews and /diff: dashboard.sh's one ssh command (its SSH_LIMIT, 60 s) and its check
 SHOT_LIMIT = 90        # GET /shot: dashboard.sh --shot's one ssh command (its SSH_LIMIT, 60 s)
 # GET /shot: a screenshot a card kept, named by its content (keepshots(), lib/push.sh); the card is a CARD id.
 SHOT = re.compile(r'([0-9a-f]{40,64})\.(png|jpg|gif|webp)')
