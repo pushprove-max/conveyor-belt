@@ -94,7 +94,7 @@ wrparts() { # <parent json> <records> <stored mockup, or "">
 # next turn asks again. The review runs in a worktree of main in <dir> (WHOLE's folder, then the parent's number), whose
 # judged review files (<dir>/whole.review and those beside it) stay there until their findings are filed.
 wrrun() { # <parent> <parent json> <records>
-  local p=$1 ps t x fs='' mk='' d=${WHOLE%.jsonl}/$1 wt rc card f out
+  local p=$1 ps t x fs='' mk='' d=${WHOLE%.jsonl}/$1 wt rc card f out ran=true
   ps=$(wrparts "$2" "$3" "$([ ! -f "$MOCKUPS/$p.html" ] || echo 1)") \
     || { echo "conveyor: #$p stays open: the bodies of its parts could not be read for its whole-feature review; the next turn tries again" >&2; return 1; }
   # The files the parts' landed commits changed, each once.
@@ -110,11 +110,12 @@ wrrun() { # <parent> <parent json> <records>
   t=$(wrbrief "$p" "$(jq -r '.body // ""' <<<"$2")" "$ps" "$mk" "$fs") || { rm -rf "$d"; echo "conveyor: #$p stays open: the brief of its whole-feature review could not be built" >&2; return 1; }
   # The main tree as it is, in a worktree of its own, as the fast lane's preview reads it (lanereview(), lib/lane.sh).
   if ! out=$(git worktree add -f -q --detach "$wt" "refs/heads/$BRANCH" 2>&1); then
-    rc=1; out="the main tree could not be checked out for it: ${out:0:300}"
-  elif [ -n "$mk" ] && ! { excludeadd "$wt" "/$WRMOCK" && git -C "$wt" check-ignore -q -- "$WRMOCK" && cp "$MOCKUPS/$p.html" "$mk"; } > /dev/null 2>&1; then rc=1; out="the stored mockup could not be copied to $mk"
+    rc=1; ran=false; out="the main tree could not be checked out for it: ${out:0:300}"
+  elif [ -n "$mk" ] && ! { excludeadd "$wt" "/$WRMOCK" && git -C "$wt" check-ignore -q -- "$WRMOCK" && cp "$MOCKUPS/$p.html" "$mk"; } > /dev/null 2>&1; then
+    rc=1; ran=false; out="the stored mockup could not be copied to $mk"
   else out=$(reviewed "$wt" "$t" "$WRSAY" < /dev/null); rc=$?; fi
   if [ "$rc" != 0 ]; then
-    out=$(jq -cn --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg r "${out%%$'\n'*}" '{issue: $n, time: $t, result: "failed", card: $c, reason: $r}')
+    out=$(jq -cn --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg r "${out%%$'\n'*}" --argjson ran "$ran" '{issue: $n, time: $t, result: "failed", card: $c, reason: $r} + (if $ran then {} else {spent: {ran: false}} end)')
   else
     f=$(judged "$card" "$p" "$wt" "$t" "$out" "$2" < /dev/null)
     # What it spent, the judge's call with it (priced as a review line's judge: SPENTSTEPS, lib/records.sh).

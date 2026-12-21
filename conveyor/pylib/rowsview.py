@@ -461,13 +461,17 @@ def _resumed(x):
 
 
 def stepline(x, pt):
+    """A step of a line that is no mark and not the card's first such line (rows.jq stepline): a line's own sec goes in
+    ran, which Metrics reads first; a whole line with ran: false keeps False in ran so pricing treats it as no model
+    run. A warm line moves no clock (see fold()) and may carry no sec, so its sec stays its own call's sec, not the
+    time since pt."""
     x = firstused(x)
     sec = x.get("sec") if _step(x) == "warm" else fromdate(x.get("time")) - fromdate(pt)
     out = {"step": _step(x), "time": x.get("time"), "sec": sec, "tokens": x.get("tokens"), "usage": x.get("usage")}
     if truth(x.get("model")):
         out["model"] = x["model"]
     more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
-    more.update(ran=x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
+    more.update(ran=False if _step(x) == "whole" and x.get("ran") is False else x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
                 waitAt=x.get("slotWaitAt") if _step(x) == "test" else None, runEnd=x.get("runEnd") if _step(x) == "test" else None,
                 judgeWrites=_writes(x.get("judge")), **_resumed(x))
     return {**out, **nonull(more)}

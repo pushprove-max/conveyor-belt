@@ -507,6 +507,18 @@ def card_costs(part, lines=None, kept=None, dest=None):
                 return False
         return True
 
+    def zero_tokens(tk):
+        return (isinstance(tk, dict) and bool(tk)
+                and all(not isinstance(v, bool) and isinstance(v, (int, float)) and v == 0 for v in tk.values()))
+
+    def no_model(step, r):
+        st = step.get("stats")
+        by = st.get("byModel") if isinstance(st, dict) else None
+        ms = st.get("models") if isinstance(st, dict) else None
+        return (not step.get("model") and r is None
+                and (by is None or (isinstance(by, dict) and all(m == "<synthetic>" for m in by)))
+                and (ms is None or (isinstance(ms, list) and all(m == "<synthetic>" for m in ms))))
+
     def none_counted(step):
         """True when the step counted no token, of its own or in alsoUsed: only such a step takes a median
         (estimate_rest). One that counted some and still has no price (its model has none, OpenCode reported no cost)
@@ -549,6 +561,8 @@ def card_costs(part, lines=None, kept=None, dest=None):
         # waits for estimate_rest.
         if unread(step) and not counted(u):
             return None, None, f"its token usage could not be read: {step['unread'][:200]}", None
+        if step.get("ran") is False or (u is None and models is None and no_model(step, r) and zero_tokens(step.get("tokens"))):
+            return 0, None, None, None
         if u is None:
             return None, None, "no token split recorded (a step recorded before the split was)", None
         n = nums(u, ("input", "write", "write1h", "read", "output"))
