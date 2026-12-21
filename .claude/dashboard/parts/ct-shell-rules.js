@@ -598,14 +598,15 @@
     return { hasBrief, hasIdea, hasIssue, shotCount, hasDraft: hasBrief || hasIdea || hasIssue || shotCount > 0, needsConfirm: hasBrief || hasIdea || shotCount > 0 };
   }
   function planStartGate(dr, opts) {
-    const { selected, blocked, running } = obj(opts) || {};
+    const { selected, blocked, running, needProject, project } = obj(opts) || {};
     const d = obj(dr) || {}, issue = d.source === 'issue';
     const reading = Array.isArray(d.shots) && d.shots.some((shot) => !shot?.src);
-    if (running) return { disabled: true, title: 'A run of this plan is in flight' };
-    if (blocked || d.busy || reading) return { disabled: true, title: '' };
-    if (!issue && !planDraftState(d).hasBrief) return { disabled: true, title: 'Write a plan brief before starting.' };
-    if (issue && !selected) return { disabled: true, title: 'Pick a GitHub issue before starting.' };
-    return { disabled: false, title: '' };
+    if (running) return { disabled: true, reason: 'running', title: 'A run of this plan is in flight' };
+    if (blocked || d.busy || reading) return { disabled: true, reason: 'blocked', title: '' };
+    if (needProject && !project) return { disabled: true, reason: 'project', title: 'Choose a project before starting.' };
+    if (!issue && !planDraftState(d).hasBrief) return { disabled: true, reason: 'brief', title: 'Write a plan brief before starting.' };
+    if (issue && !selected) return { disabled: true, reason: 'issue', title: 'Pick a GitHub issue before starting.' };
+    return { disabled: false, reason: '', title: '' };
   }
   function planShortTitle(title, max = 32) {
     const text = typeof title === 'string' ? title.trim() : '';

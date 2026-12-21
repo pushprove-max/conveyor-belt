@@ -407,6 +407,8 @@ button, input { font: inherit; color: inherit; }
   margin-bottom: 8px;
 }
 .composer-expect { margin: 0 0 12px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+.composer-project { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.composer-project-label { font-size: var(--fs-xs); font-weight: 700; color: var(--text); }
 .gh-count { margin: 0; }
 .composer-title { font-size: 1.1rem; font-weight: 800; display: flex; align-items: center; gap: 8px; }
 .mode-seg {

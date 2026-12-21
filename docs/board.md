@@ -1198,7 +1198,7 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 
 The open plan header stays left-aligned across **2. Decisions** and **3. Draft & Review** and shows the plan title, id, actions and **Plan spend**. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
 
-In **New Idea**, write a plan brief. **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
+In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
 Pick an issue to read its text. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.

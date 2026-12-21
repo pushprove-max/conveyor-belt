@@ -489,6 +489,7 @@
       picking: () => app.needsPick(mod),
       // steering(): true while the shell's single-project steering bar is shown for this view (parts/ct-shell.js).
       steering: () => Boolean(app.steering && app.steering()),
+      steer: (repo) => { if (app.steer) app.steer(repo); },
       // terminalsOn(): true when /api/terms reports terminals are enabled (parts/ct-shell.js).
       terminalsOn: () => Boolean(app.terminalsOn && app.terminalsOn()),
       // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what

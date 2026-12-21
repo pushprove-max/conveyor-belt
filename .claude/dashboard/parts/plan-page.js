@@ -250,11 +250,12 @@
   // only while the plan it was armed on keeps its rev there (paint drops it, and says why, when it does not). An action
   // disarmed or armed anew while the list is read is not sent.
   function confirm() {
-    const { repo } = view, dr = draftOf(repo), r = readOf(repo), a = dr.armed;
+    const { repo } = view, dr = draftOf(repo), a = dr.armed;
     if (!a || dr.busy) return;
+    const r = readOf((a.act === 'start' && a.repo) || repo);
     dr.busy = true; dr.note = null;
     paint();
-    reread(repo).then(() => {
+    reread((a.act === 'start' && a.repo) || repo).then(() => {
       dr.busy = false;
       if (dr.armed !== a) return redraw(repo);
       if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
@@ -275,14 +276,14 @@
     if (Number.isSafeInteger(round)) note.forRound = { id: a.id, round };
   }
   function send(repo, a) {
-    const { ctx } = view, dr = draftOf(repo);
+    const { ctx } = view, dr = draftOf(repo), postRepo = (a.act === 'start' && a.repo) || repo;
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
     const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
     dr.busy = true; dr.note = null;
     if (a.act === 'file') { dr.filingPending = true; tick(); }
     redraw(repo);
-    ctx.post(path, Object.assign({ repo }, a.body))
+    ctx.post(path, Object.assign({ repo: postRepo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
       .then(({ ok, status, t }) => {
         if (!ok) {
@@ -296,23 +297,35 @@
           tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
           return;
         }
-        openTaken(dr, a, j, sent, status);
-        if (a.act === 'start') redraw(repo);
-        if (run) {
-          followTaken(repo, dr, a, j);
-          dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
-            forRun: { id: j.plan, run: j.run } };
-        } else {
-          tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
-          tagReview(dr.note, a);
-        }
+        applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell });
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
         dr.filingPending = false;
-        await reread(repo);
+        await reread(postRepo);
         dr.busy = false;
-        redraw(repo);
+        redraw(view.repo);
       });
+  }
+  function applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell }) {
+    const sameRepo = postRepo === repo;
+    const targetDr = sameRepo ? dr : draftOf(postRepo);
+    if (a.act === 'start' && !sameRepo) {
+      Object.assign(dr, CT().planStartLeft(dr, sent));
+      dr.shots = []; dr.shotError = ''; dr.startRepo = '';
+    }
+    openTaken(targetDr, a, j, sameRepo ? sent : null, status);
+    if (a.act === 'start') {
+      if (sameRepo) redraw(repo);
+      else view.ctx.steer?.(postRepo);
+    }
+    if (run) {
+      followTaken(postRepo, targetDr, a, j);
+      targetDr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
+        forRun: { id: j.plan, run: j.run } };
+    } else {
+      tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
+      tagReview(dr.note, a);
+    }
   }
   function followTaken(repo, dr, a, j) {
     if (a.reseat && dr.reseat[a.id] === a.reseat) delete dr.reseat[a.id];  // the plan keeps the seat now
@@ -345,8 +358,7 @@
     // Until a list read holds it (dr.wait), the workspace shows a starting state instead of the list's newest, an
     // older plan. The page then opens Decisions.
     if (a.act === 'start' && id) {
-      Object.assign(dr, CT().planStartLeft(dr, sent));
-      dr.shots = []; dr.shotError = '';
+      if (sent) { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.shots = []; dr.shotError = ''; dr.startRepo = ''; }
       dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
       dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
       dr.sections[id] = 2;
@@ -638,20 +650,8 @@
   }
   // Start Planning runs the same revision check as confirmed actions.
   function start() {
-    const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf()), list = readOf(repo).list;
-    if (got.error) {
-      dr.armed = null;
-      dr.startError = got.error;
-      if (dr.source !== 'issue') dr.briefTouched = true;
-      dr.note = { word: 'not started', tone: 'bad', text: got.error };
-      paint();
-      return;
-    }
-    dr.startError = '';
-    const b = got.body;
-    if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
-    dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
-    confirm();
+    const { repo, steering, repos } = view;
+    window.PLAN_START.armStart({ repo, projectRepos: steering ? repos : null, dr: draftOf(repo), role: roleOf(), readOf, reread, paint, redraw, confirm });
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
@@ -748,8 +748,9 @@
     // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
     // nowhere else on the page.
     const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
-    if (r.readOnly || (r.failed && !dr.busy)) dr.armed = null;
-    if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.`);
+    const ar = dr.armed?.act === 'start' && dr.armed.repo ? readOf(dr.armed.repo) : r;
+    if (ar.readOnly || (ar.failed && !dr.busy)) dr.armed = null;
+    if (dr.armed && !CT().planArmedLive(dr.armed, ar.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(ar.list, dr.armed.id)}). Arm it again.`);
     if (dr.armed?.act === 'file') {
       const plan = planOf(view.repo);
       const gate = plan && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), dr.armed.body);
@@ -776,6 +777,7 @@
     });
     const running = plansIn(r).some(inFlight);
     form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
+      select, projectRepos: view.steering ? view.repos : null, onProject: (name) => name && load(name),
       blocked: !r.list || r.failed || r.readOnly, running, button, paint, edited, start, refresh: () => redraw(repo) }));
     if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
@@ -860,7 +862,7 @@
     const shots = Array.isArray(dr.shots) ? dr.shots.map((s) => [s?.name || '', Boolean(s?.src)]) : [];
     const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
     return { last: dr.last || null, missing: dr.missing || null, listNotice: dr.listNotice || null, source: dr.source || 'prompt',
-      record: dr.record || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
+      record: dr.record || '', startRepo: dr.startRepo || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
       listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
   }
   function syncListFilter(repo) {
@@ -949,7 +951,7 @@
     const prevRepo = view ? view.repo : null;
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
-    view = { el, ctx, repo, d, global, repos, localPicker, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
+    view = { el, ctx, repo, d, global, repos, localPicker, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened

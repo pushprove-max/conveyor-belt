@@ -228,6 +228,7 @@
       },
       // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
+      steer: (repo) => { if (typeof repo === 'string' && app.repoNames().includes(repo)) steer(repo); },
       terminalsOn: () => term.isOn(),
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A

@@ -1225,3 +1225,22 @@ test('PLAN_DEC.previewTheme: resolves explicit data-theme and system prefers-col
   assert.equal(previewTheme({ dataset: { theme: 'dark' } }, mm(false)), 'dark', 'explicit dark overrides light OS');
   assert.equal(previewTheme({ dataset: {} }, null), 'light', 'missing matchMedia defaults to light');
 });
+
+// Bug it catches (#3891 D1): planStartGate allowed Start under All projects without a chosen project, or
+// briefValidation falsely marked a brief invalid with the missing-project message or stopped flagging a
+// blank brief when the gate's message wording changed.
+test('planStartGate and briefValidation require a chosen project and key off gate reason', () => {
+  const { briefValidation } = ctx.window.PLAN_START;
+  const dr = { source: 'prompt', brief: 'Build filters', briefTouched: true, startError: '', shots: [] };
+  const gated = CT.planStartGate(dr, { needProject: true, project: '' });
+  assert.deepEqual(plain(gated), { disabled: true, reason: 'project', title: 'Choose a project before starting.' });
+  assert.deepEqual(plain(briefValidation(dr, { needProject: true, project: '' }, gated)),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ ...dr, brief: '' }, { needProject: true, project: '' }, gated)),
+    { invalid: false, error: '' });
+  const reworded = { disabled: true, reason: 'brief', title: 'Custom brief prompt.' };
+  assert.deepEqual(plain(briefValidation({ ...dr, brief: '' }, {}, reworded)),
+    { invalid: true, error: 'Custom brief prompt.' });
+  assert.deepEqual(plain(CT.planStartGate(dr, { needProject: true, project: 'widgetshop' })),
+    { disabled: false, reason: '', title: '' });
+});

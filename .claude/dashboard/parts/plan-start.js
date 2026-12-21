@@ -232,13 +232,32 @@
     head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
     return head;
   }
+  const startProjectOf = (dr, repos) => (Array.isArray(repos) && repos.includes(dr?.startRepo) ? dr.startRepo : '');
+  function projectField(h, dr, api, update) {
+    const repos = api.projectRepos;
+    if (!Array.isArray(repos) || !repos.length) return null;
+    const wrap = h('div', 'composer-project'), label = h('label', 'composer-project-label', 'Project');
+    label.htmlFor = 'plan-start-project';
+    const field = api.select(h, 'plan-start-project', 'Project',
+      [['', 'Choose a project'], ...repos.map((v) => [v, v])], startProjectOf(dr, repos));
+    field.required = true;
+    field.addEventListener('change', () => {
+      dr.startRepo = repos.includes(field.value) ? field.value : '';
+      dr.startError = '';
+      if (dr.startRepo) api.onProject?.(dr.startRepo);
+      update();
+      api.edited();
+    });
+    wrap.append(label, field);
+    return wrap;
+  }
   // Validation state for the New Idea brief and inline Start Planning error, using CT().planStartGate's rule and text.
   function briefValidation(dr, opts, gate) {
     const d = dr && typeof dr === 'object' ? dr : {};
     const startError = typeof d.startError === 'string' ? d.startError : '';
     if (d.source === 'issue' || opts?.running) return { invalid: false, error: startError };
     const g = gate || CT().planStartGate(d, opts);
-    const blank = Boolean(g?.disabled && g.title);
+    const blank = Boolean(g?.disabled && g.reason === 'brief');
     const touched = Boolean(d.briefTouched || (typeof d.brief === 'string' && d.brief.length > 0 && blank));
     if (blank && touched) return { invalid: true, error: g.title };
     return { invalid: false, error: startError };
@@ -293,6 +312,9 @@
     if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
     const n = dr.shots.length;
     if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
+    const keyHint = window.PLAN_STATE.submitHint(h, 'to start', 'plan-key-hint');
+    if (summary.childNodes.length) summary.append('·');
+    summary.append(keyHint);
     actions.append(api.discard, startErr, startBtn);
     foot.append(summary, actions);
     return foot;
@@ -320,13 +342,17 @@
       const used = CT().planStartText(dr).length;
       count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
-      const gateOpts = { selected: Boolean(selected), blocked: api.blocked, running: api.running };
+      const needProject = Boolean(api.projectRepos?.length);
+      const project = needProject ? startProjectOf(dr, api.projectRepos) : '';
+      const gateOpts = { selected: Boolean(selected), blocked: api.blocked, running: api.running, needProject, project };
       const gate = CT().planStartGate(dr, gateOpts);
       startBtn.disabled = gate.disabled;
       startBtn.title = gate.title || `${action} (Cmd+Enter or Ctrl+Enter)`;
       applyBriefValidation(ctx, brief, startErr, issue, briefValidation(dr, gateOpts, gate));
       api.discard.disabled = Boolean(dr.busy || !CT().planDraftState(dr).hasDraft);
     };
+    const projectEl = projectField(h, dr, api, update);
+    if (projectEl) card.append(projectEl);
     if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
     else card.append(brief, count);
     card.append(screenshots(h, card, api));
@@ -337,12 +363,7 @@
       e.preventDefault();
       if (!dr.busy && !startBtn.disabled) startBtn.click();
     });
-    const foot = composerFoot(h, api, seat, dr, startErr, startBtn);
-    const summary = foot.firstChild;
-    const keyHint = window.PLAN_STATE.submitHint(h, 'to start', 'plan-key-hint');
-    if (summary.childNodes.length) summary.append('·');
-    summary.append(keyHint);
-    card.append(foot);
+    card.append(composerFoot(h, api, seat, dr, startErr, startBtn));
     return card;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,
@@ -367,5 +388,46 @@
   function costHintEl(h, ctx, plan, seat, kind) {
     return h('span', 'chip chip-warn cost-hint', paidActionHint(ctx, plan, seat, kind));
   }
-  window.PLAN_START = { el, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation };
+  // Validate project, brief/issue, and seat, load the target project's plan list when needed, and arm start.
+  function armStart({ repo, projectRepos, dr, role, readOf, reread, paint, redraw, confirm }) {
+    const targetRepo = Array.isArray(projectRepos) && projectRepos.length ? startProjectOf(dr, projectRepos) : repo;
+    if (!targetRepo) {
+      dr.armed = null;
+      dr.startError = CT().planStartGate({}, { needProject: true, project: '' }).title;
+      dr.note = { word: 'not started', tone: 'bad', text: dr.startError };
+      paint();
+      return;
+    }
+    const got = CT().planStartBody(dr, role);
+    if (got.error) {
+      dr.armed = null;
+      dr.startError = got.error;
+      if (dr.source !== 'issue') dr.briefTouched = true;
+      dr.note = { word: 'not started', tone: 'bad', text: got.error };
+      paint();
+      return;
+    }
+    dr.startError = '';
+    const b = got.body;
+    if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
+    const go = (list) => {
+      dr.armed = { act: 'start', id: null, repo: targetRepo, rev: CT().planRevOf(list, null),
+        label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
+      confirm();
+    };
+    const tr = readOf(targetRepo);
+    if (targetRepo !== repo && !tr.list) {
+      dr.busy = true; dr.note = null; paint();
+      reread(targetRepo).then(() => {
+        dr.busy = false;
+        const latest = readOf(targetRepo);
+        if (latest.failed) { dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans of ${targetRepo}, so it sent nothing: ${latest.failed}` }; return redraw(repo); }
+        if (latest.readOnly) { dr.note = { word: 'not sent', tone: 'bad', text: `Read only. An admin can start a plan in ${targetRepo}.` }; return redraw(repo); }
+        go(latest.list);
+      });
+      return;
+    }
+    go(tr.list);
+  }
+  window.PLAN_START = { el, armStart, startProjectOf, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation };
 })();
