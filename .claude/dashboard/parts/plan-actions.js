@@ -40,6 +40,28 @@
     }
     return `${clean.slice(0, cutIdx).trimEnd()}…`;
   }
+  // True when hostRepos is a loaded host list that no longer contains repo.
+  const hostMissing = (repo, hostRepos) => Boolean(repo && Array.isArray(hostRepos) && !hostRepos.includes(repo));
+  // The plan header's project chip: its folder's project name, marked when absent from the host file's repo list.
+  function projectChip(repo, hostRepos) {
+    const name = typeof repo === 'string' ? repo.trim() : '';
+    if (!name) return null;
+    const missing = hostMissing(name, hostRepos);
+    return { text: missing ? `${name} (not on this Board)` : name, missing };
+  }
+  // Pick the project, rules and host list for Plan; keep an open plan visible read-only if its project leaves the host file.
+  function resolveView(prev, data, global, choice, opts = {}) {
+    const steering = Boolean(opts.steering);
+    const hostRepos = Array.isArray(data?.repos) ? data.repos : null;
+    const keep = !choice && Boolean(prev && opts.sameEl && prev.repo && prev.d && opts.hasOpenPlan && hostMissing(prev.repo, hostRepos));
+    const local = steering ? null : (choice || (prev?.global === global && prev.repo));
+    const picked = global ? CT().planProject(data, global, local) : { repos: [], repo: '', d: null };
+    const repo = keep ? prev.repo : picked.repo;
+    const d = keep ? prev.d : picked.d;
+    const repos = picked.repos;
+    const localPicker = CT().planShowLocalPicker(repos, steering);
+    return { repo, d, repos, hostRepos, localPicker, missingHost: hostMissing(repo, hostRepos), keep };
+  }
   function el(h, ctx, plan, api, dr, seat) {
     const sec = h('section', 'plan-tools'), row = h('div', 'plan-head');
     sec.append(row);
@@ -57,7 +79,14 @@
       row.append(h('strong', 'plan-title', 'No plan open yet'));
       return sec;
     }
-    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'), h('span', 'chip chip-quiet plan-id-chip', plan.id));
+    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'));
+    const proj = projectChip(api?.repo, api?.hostRepos);
+    if (proj) {
+      const chip = h('span', `chip ${proj.missing ? 'chip-warn' : 'chip-quiet'} plan-project-chip`, proj.text);
+      chip.title = proj.missing ? 'This project is no longer in the host file.' : 'Project this plan belongs to';
+      row.append(chip);
+    }
+    row.append(h('span', 'chip chip-quiet plan-id-chip', plan.id));
     if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
     const recorded = api.seatWords(plan);
     if (recorded && !CT().planSameSeat(plan, seat)) {
@@ -334,5 +363,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
 })();

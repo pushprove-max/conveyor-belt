@@ -23,7 +23,7 @@
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
       if (!b.matches('#plan-cancel, #plan-review-close, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download')) b.disabled = true;
     });
-    studio.prepend(box);
+    if (box.childNodes.length) studio.prepend(box);
   }
   function picker(h, view, select) {
     const project = select(h, 'plan-scope', 'Plan project', view.repos.map((v) => [v, v]), view.repo);

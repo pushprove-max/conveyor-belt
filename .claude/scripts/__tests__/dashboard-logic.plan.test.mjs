@@ -1244,3 +1244,84 @@ test('planStartGate and briefValidation require a chosen project and key off gat
   assert.deepEqual(plain(CT.planStartGate(dr, { needProject: true, project: 'widgetshop' })),
     { disabled: false, reason: '', title: '' });
 });
+
+// Bug it catches (#3891): a plan header hid which project record owned the plan, or failed to keep an open plan visible
+// and marked when its project disappeared from the host file's repo list in a real server snapshot.
+test('PLAN_ACTIONS.projectChip and resolveView: flag projects removed from the host file and keep open plans visible', () => {
+  const { projectChip, hostMissing, resolveView } = ctx.window.PLAN_ACTIONS;
+  assert.deepEqual(plain(projectChip('Workshop', ['Workshop', 'Studio'])), { text: 'Workshop', missing: false });
+  assert.deepEqual(plain(projectChip('Studio', ['Workshop'])), { text: 'Studio (not on this Board)', missing: true });
+  assert.deepEqual(plain(projectChip('Workshop', [])), { text: 'Workshop (not on this Board)', missing: true });
+  assert.deepEqual(plain(projectChip('sample', null)), { text: 'sample', missing: false });
+  assert.deepEqual(plain(projectChip('sample', undefined)), { text: 'sample', missing: false });
+  assert.equal(projectChip('', ['Workshop']), null);
+  assert.equal(projectChip(null, ['Workshop']), null);
+  assert.equal(hostMissing('Studio', ['Workshop']), true);
+  assert.equal(hostMissing('Workshop', ['Workshop']), false);
+  assert.equal(hostMissing('Workshop', null), false);
+
+  const studioRules = { repo: 'Studio' }, workshopRules = { repo: 'Workshop' };
+  const prev = { repo: 'Studio', global: 'Workshop', d: studioRules };
+  // Real server shape after removing Studio: repo ('Workshop') is in repos (['Workshop']).
+  const removed = { repo: 'Workshop', repos: ['Workshop'], others: {} };
+  const kept = resolveView(prev, removed, 'Workshop', null, { sameEl: true, hasOpenPlan: true, steering: false });
+  assert.equal(kept.keep, true);
+  assert.equal(kept.repo, 'Studio');
+  assert.equal(kept.d, studioRules, 'keeps the removed project own rules instead of borrowing Workshop');
+  assert.deepEqual(plain(kept.hostRepos), ['Workshop']);
+  assert.equal(kept.missingHost, true);
+
+  // Without an open plan, Plan falls back to the Board project as before.
+  const fellBack = resolveView(prev, removed, 'Workshop', null, { sameEl: true, hasOpenPlan: false, steering: false });
+  assert.equal(fellBack.keep, false);
+  assert.equal(fellBack.repo, 'Workshop');
+  assert.equal(fellBack.missingHost, false);
+
+  // Explicit choice switches away from the removed project.
+  const switched = resolveView(prev, removed, 'Workshop', 'Workshop', { sameEl: true, hasOpenPlan: true, steering: false });
+  assert.equal(switched.keep, false);
+  assert.equal(switched.repo, 'Workshop');
+  assert.equal(switched.missingHost, false);
+
+  // Global/steered project replaced by another project still keeps its open plan visible (even while steering).
+  const prevGlobal = { repo: 'Workshop', global: 'Workshop', d: workshopRules };
+  const replaced = { repo: 'Studio', repos: ['Studio'], others: {} };
+  const keptGlobal = resolveView(prevGlobal, replaced, 'Studio', null, { sameEl: true, hasOpenPlan: true, steering: true });
+  assert.equal(keptGlobal.keep, true);
+  assert.equal(keptGlobal.repo, 'Workshop');
+  assert.equal(keptGlobal.d, workshopRules);
+  assert.equal(keptGlobal.missingHost, true);
+
+  // Last project removed from host file (global null, repos []).
+  const empty = resolveView(prevGlobal, { repo: null, repos: [], others: {} }, null, null, { sameEl: true, hasOpenPlan: true, steering: true });
+  assert.equal(empty.keep, true);
+  assert.equal(empty.repo, 'Workshop');
+  assert.deepEqual(plain(empty.hostRepos), []);
+  assert.equal(empty.missingHost, true);
+
+  // Project re-added to host file resumes live rules and clears missingHost.
+  const newStudio = { repo: 'Studio', updated: true };
+  const restored = resolveView(
+    { ...prev, missingHost: true },
+    { repo: 'Workshop', repos: ['Workshop', 'Studio'], others: { Studio: newStudio } },
+    'Workshop', null, { sameEl: true, hasOpenPlan: true, steering: false },
+  );
+  assert.equal(restored.keep, false);
+  assert.equal(restored.repo, 'Studio');
+  assert.equal(restored.d, newStudio);
+  assert.equal(restored.missingHost, false);
+
+  const pageCtx = {
+    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    document: { addEventListener() {} },
+  };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
+  const { renderKey } = pageCtx.window.PLAN_PAGE;
+  const plan = { id: '0123456789ab', planRev: 1, state: 'done', run: 1, spent: 0, planusd: 5, live: null, decisions: [], round: null, filing: null };
+  const base = {
+    repo: 'Studio', repos: ['Workshop', 'Studio'], hostRepos: ['Workshop', 'Studio'],
+    dr: { screen: 'work', open: plan.id, sections: { [plan.id]: 2 }, busy: false, armed: null, note: null, dec: {} },
+    r: { list: [plan], failed: null, readOnly: false }, plan, selected: plan,
+  };
+  assert.notEqual(renderKey({ ...base, hostRepos: ['Workshop'] }), renderKey(base), 'hostRepos change updates renderKey');
+});

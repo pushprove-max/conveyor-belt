@@ -1884,3 +1884,89 @@ test('Plan narrow and coarse CSS clamps GitHub inputs, stacks tradeoffs, wraps c
     .find((r) => r.selectorText?.split(',').some((s) => s.trim() === '.saved-card .btn-xs'));
   assert.ok(coarseBtn && parseFloat(coarseBtn.style.minHeight) >= 44, 'ct-base.css enlarges .saved-card .btn-xs under pointer: coarse');
 });
+
+// Bug it catches (#3891): the open plan header omitted the project name before the plan id, so a plan made in another
+// project's record looked identical to one in the intended project across Decisions, Draft & Review and Preflight & File.
+test('plan header shows the plan project chip before the plan id on every stage', async () => {
+  const d = full();
+  const rules = d.panels.rules.data;
+  rules.repo = 'Workshop';
+  rules.repos = ['Workshop', 'Studio'];
+  rules.others = { Studio: { repo: 'Studio' } };
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, batch, batchFresh: true };
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = reply([plan]);
+  deliver(w, d);
+  await settle(); await settle();
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
+    $(w, sel).click();
+    await settle();
+    const head = $(w, '.plan-head');
+    const proj = head.querySelector('.plan-project-chip');
+    const idChip = head.querySelector('.plan-id-chip');
+    assert.ok(proj, `${stage}: project chip renders`);
+    assert.ok(idChip, `${stage}: plan id chip renders`);
+    assert.equal(proj.textContent, 'Workshop', `${stage}: shows project name`);
+    assert.ok(proj.classList.contains('chip-quiet') && !proj.classList.contains('chip-warn') && !proj.classList.contains('chip-info'), `${stage}: uses quiet chip tone`);
+    assert.equal(proj.querySelector('svg'), null, `${stage}: no leading icon`);
+    assert.equal(proj.nextElementSibling, idChip, `${stage}: project chip sits directly before plan id chip`);
+  }
+});
+
+// Bug it catches (#3891 E1): when Studio was selected on Plan, a plan was opened, and a later real server snapshot
+// dropped Studio from repos (keeping Workshop in both repo and repos), Plan silently switched to Workshop's list
+// instead of keeping the open plan read-only with "Studio (not on this Board)".
+test('plan header marks a plan whose project is no longer in the host file as not on this Board', async () => {
+  const d = full();
+  d.panels.machine.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.repo = 'Workshop';
+  d.panels.rules.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.others = { Studio: { ...d.panels.rules.data, repo: 'Studio' } };
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, batch, batchFresh: true };
+  const w = v2({ query: '?tab=plan&project=Workshop' });
+  w.plansReply = reply([plan]);
+  deliver(w, d);
+  await settle(); await settle();
+  const scope = $(w, '#plan-scope');
+  scope.value = 'Studio';
+  scope.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(); await settle();
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+
+  assert.equal($(w, '.plan-head .plan-project-chip')?.textContent, 'Studio');
+
+  const studioCallsBefore = (w.plansAsks || []).filter((u) => u.includes('repo=Studio')).length;
+  const stale = full();
+  stale.panels.machine.data.repos = ['Workshop'];
+  stale.panels.rules.data.repo = 'Workshop';
+  stale.panels.rules.data.repos = ['Workshop'];
+  stale.panels.rules.data.others = {};
+  next(w, stale);
+  await settle(); await settle();
+
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
+    $(w, sel).click();
+    await settle();
+    const proj = $(w, '.plan-head .plan-project-chip');
+    const idChip = $(w, '.plan-head .plan-id-chip');
+    assert.ok(proj, `${stage}: stale project chip renders`);
+    assert.equal(proj.textContent, 'Studio (not on this Board)', `${stage}: names removed project`);
+    assert.ok(proj.classList.contains('chip-warn'), `${stage}: stale project chip uses warn tone`);
+    assert.equal(proj.nextElementSibling, idChip, `${stage}: stale project chip stays before plan id chip`);
+  }
+  for (const act of ['rename', 'copy', 'archive', 'delete']) {
+    assert.equal($(w, `#plan-${act}-${plan.id}`).disabled, true, `${act} is disabled when project left the host file`);
+  }
+  assert.equal((w.plansAsks || []).filter((u) => u.includes('repo=Studio')).length, studioCallsBefore, 'no further Studio plan fetches after removal');
+
+  // Leaving via 1. Brief returns to the live host project list.
+  $(w, '#plan-back').click();
+  await settle(); await settle();
+  assert.equal(w.document.querySelector('.plan-studio')?.dataset.repo, 'Workshop');
+});
