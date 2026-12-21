@@ -734,6 +734,9 @@ class LinearTracker(TrackerBase):
         *,
         label_names: list[str] | None,
         previous_labels: list[str] | None = None,
+        current_priority: int | None = None,
+        replace_labels: bool = False,
+        added_labels: list[str] | None = None,
         removed_labels: list[str] | None = None,
         priority: int | str | None,
         cycle: str | int | None,
@@ -748,6 +751,9 @@ class LinearTracker(TrackerBase):
             priority=priority,
             label_names=label_names,
             previous_labels=previous_labels,
+            current_priority=current_priority,
+            replace_labels=replace_labels,
+            added_labels=added_labels,
             removed_labels=removed_labels,
         )
         if prio is not None:
@@ -802,6 +808,8 @@ class LinearTracker(TrackerBase):
             inp["title"] = title
         if body is not None:
             inp["description"] = body
+        raw_priority = node.get("priority")
+        current_priority = raw_priority if isinstance(raw_priority, int) and not isinstance(raw_priority, bool) else None
         prev_labels = label_names_from_node(node)
         merged = (
             merge_label_names(node, labels=labels, add_labels=add_labels, remove_labels=remove_labels)
@@ -812,6 +820,9 @@ class LinearTracker(TrackerBase):
             inp,
             label_names=merged,
             previous_labels=prev_labels,
+            current_priority=current_priority,
+            replace_labels=labels is not None,
+            added_labels=add_labels,
             removed_labels=remove_labels,
             priority=priority,
             cycle=cycle,

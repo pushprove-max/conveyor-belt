@@ -501,8 +501,9 @@ class LinearTrackerOperationsTests(unittest.TestCase):
         self.assertLess(calls.index("issueUpdate"), calls.index("commentCreate"))
 
     def test_bidirectional_priority_sync(self):
-        # Bug caught: real P0-P3 labels overriding Linear's priority field on read, or remove_labels/labels
-        # clearing priority labels without setting priority=0 on write.
+        # Bug caught: real P0-P3 labels overriding Linear's priority field on read, remove_labels/labels
+        # clearing priority labels without setting priority=0 on write, or stale P0-P3 labels overwriting
+        # Linear's priority during unrelated add_labels/remove_labels/labels edits (and overriding an added P label).
         labels_p0, prio_p0 = normalize_issue_labels(
             {"priority": 1, "labels": {"nodes": [{"name": "P1"}]}},
             sync_priority=True,
@@ -539,6 +540,7 @@ class LinearTrackerOperationsTests(unittest.TestCase):
                     {"id": "lb-bug", "name": "bug"},
                     {"id": "lb-p1", "name": "P1"},
                     {"id": "lb-p0", "name": "P0"},
+                    {"id": "lb-p2", "name": "P2"},
                     {"id": "lb-docs", "name": "docs"},
                 ])}}})
             raise AssertionError(f"unexpected query: {q}")
@@ -553,12 +555,22 @@ class LinearTrackerOperationsTests(unittest.TestCase):
             current_node[:] = [_issue_node(42, priority=2, labels=[{"id": "lb-bug", "name": "bug"}])]
             tr.edit_issue(42, remove_labels=["P1"])
             tr.edit_issue(42, add_labels=["docs"])
+            current_node[:] = [_issue_node(42, priority=1, labels=[{"id": "lb-p1", "name": "P1"}])]
+            tr.edit_issue(42, add_labels=["docs"])
+            tr.edit_issue(42, add_labels=["P2"])
+            current_node[:] = [_issue_node(42, priority=1, labels=[{"id": "lb-bug", "name": "bug"}, {"id": "lb-p1", "name": "P1"}])]
+            tr.edit_issue(42, remove_labels=["bug"])
+            tr.edit_issue(42, labels=["bug", "P1", "docs"])
 
         self.assertEqual(updates[0]["priority"], 0)
         self.assertEqual(updates[1]["priority"], 0)
         self.assertEqual(updates[2]["priority"], 1)
         self.assertEqual(updates[3]["priority"], 0)
         self.assertNotIn("priority", updates[4])
+        self.assertNotIn("priority", updates[5])
+        self.assertEqual(updates[6]["priority"], 3)
+        self.assertNotIn("priority", updates[7])
+        self.assertNotIn("priority", updates[8])
 
     def test_rate_limit_ms_reset_and_429_error(self):
         # Bug caught: X-RateLimit-Requests-Reset in milliseconds treated as seconds or dropped on HTTP 429.

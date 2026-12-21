@@ -694,12 +694,40 @@ def label_names_from_node(node: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _priority_label_keys(labels: list[str] | None) -> set[str]:
+    if not labels:
+        return set()
+    return {name.strip().lower() for name in labels if isinstance(name, str) and name.strip().lower() in LABEL_TO_PRIORITY}
+
+
+def _removed_priority_update(
+    removed_labels: list[str] | None,
+    *,
+    prev_keys: set[str],
+    label_names: list[str],
+    current_priority: int | None,
+) -> int | None:
+    removed_keys = _priority_label_keys(removed_labels)
+    if not removed_keys:
+        return None
+    if isinstance(current_priority, int) and not isinstance(current_priority, bool):
+        current_label = PRIORITY_TO_LABEL.get(current_priority)
+        return 0 if current_label is not None and current_label.lower() in removed_keys else None
+    if removed_keys & prev_keys:
+        mapped = priority_from_labels(label_names)
+        return mapped if mapped is not None else 0
+    return None
+
+
 def resolve_priority_update(
     *,
     sync_priority: bool,
     priority: int | str | None,
     label_names: list[str] | None,
     previous_labels: list[str] | None = None,
+    current_priority: int | None = None,
+    replace_labels: bool = False,
+    added_labels: list[str] | None = None,
     removed_labels: list[str] | None = None,
 ) -> int | None:
     """Return the Linear priority int to write (0 clears priority), or None to leave it unchanged."""
@@ -707,14 +735,23 @@ def resolve_priority_update(
         return normalize_priority_arg(priority)
     if not sync_priority or label_names is None:
         return None
+    if previous_labels is None:
+        return priority_from_labels(label_names)
+    prev_keys = _priority_label_keys(previous_labels)
+    next_keys = _priority_label_keys(label_names)
+    if added_keys := _priority_label_keys(added_labels) & next_keys:
+        return priority_from_labels(list(added_keys))
+    if replace_labels and (new_keys := next_keys - prev_keys):
+        return priority_from_labels(list(new_keys))
+    rem_prio = _removed_priority_update(
+        removed_labels, prev_keys=prev_keys, label_names=label_names, current_priority=current_priority,
+    )
+    if rem_prio is not None:
+        return rem_prio
+    if not replace_labels or prev_keys == next_keys:
+        return None
     mapped = priority_from_labels(label_names)
-    if mapped is not None:
-        return mapped
-    if (previous_labels is not None and priority_from_labels(previous_labels) is not None) or (
-        removed_labels is not None and priority_from_labels(removed_labels) is not None
-    ):
-        return 0
-    return None
+    return mapped if mapped is not None else (0 if prev_keys else None)
 
 
 def merge_label_names(
