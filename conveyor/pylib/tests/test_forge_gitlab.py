@@ -2,6 +2,7 @@
 # unit: conveyor/pylib/forge/gitlab.py
 # unit: conveyor/pylib/forge/__init__.py
 # unit: conveyor/pylib/tracker/__init__.py
+# unit: conveyor/pylib/tests/httphelp.py
 """Unit tests for GitLab Forge driver, shared HTTP/auth/addressing helpers, and factory wiring.
 
 Run by conveyor/unit/unit.sh when pylib/forge/gitlab.py, pylib/forge/__init__.py, or
@@ -11,14 +12,12 @@ PYTHONPATH=conveyor python3 -S -m unittest pylib.tests.test_forge_gitlab.
 from __future__ import annotations
 
 import contextlib
-import email.message
 import io
 import json
 import os
 import subprocess
 import tempfile
 import unittest
-import urllib.error
 import urllib.parse
 from typing import Any, cast
 from unittest import mock
@@ -26,54 +25,11 @@ from unittest import mock
 from pylib import forge as forge_pkg
 from pylib.forge import gitlab as forge_gitlab
 from pylib.forge.base import ForgeError
+from pylib.tests.httphelp import FakeResponse, OpenerRecorder, http_error
 from pylib.tracker import __main__ as tracker_main
 from pylib.tracker import auth as tracker_auth
 from pylib.tracker import get_forge, get_tracker, resolve_tracker_config
 from pylib.tracker.base import TrackerError
-
-
-class _FakeResponse:
-    def __init__(self, body: Any, headers: dict[str, str] | None = None, status: int = 200) -> None:
-        raw = body if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode("utf-8")
-        self._buf = io.BytesIO(raw)
-        self.headers = headers or {}
-        self.status = status
-
-    def read(self, n: int = -1) -> bytes:
-        return self._buf.read(n)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        return None
-
-
-def _http_error(url: str, code: int, body: str, headers: dict[str, str] | None = None) -> urllib.error.HTTPError:
-    msg = email.message.Message()
-    for key, value in (headers or {}).items():
-        msg[key] = value
-    return urllib.error.HTTPError(url, code, "Error", msg, io.BytesIO(body.encode("utf-8")))
-
-
-class _OpenerRecorder:
-    def __init__(self, handler) -> None:
-        self._handler = handler
-        self.requests: list[tuple[str, str, dict[str, str], Any]] = []
-        self.handlers: list[Any] = []
-
-    def build(self, *handlers):
-        self.handlers.extend(handlers)
-        recorder = self
-
-        class _Opener:
-            def open(self, req, timeout=None):
-                body = json.loads(req.data.decode("utf-8")) if req.data is not None else None
-                headers = {k.lower(): v for k, v in req.header_items()}
-                recorder.requests.append((req.get_method(), req.full_url, headers, body))
-                return recorder._handler(req.get_method(), req.full_url, headers, body, timeout)
-
-        return _Opener()
 
 
 def _completed(stdout: str = "", stderr: str = "", returncode: int = 0) -> subprocess.CompletedProcess[str]:
@@ -249,7 +205,7 @@ class GitLabHttpClientTests(unittest.TestCase):
         # Bug caught: redirect forwarding Authorization, OAuth token rejected via PRIVATE-TOKEN,
         # HTTP error leaking token, or GraphQL base path blocked.
         secret = "glpat-never-leak-token"
-        rec = _OpenerRecorder(lambda *_a: _FakeResponse({"data": {"ok": True}}))
+        rec = OpenerRecorder(lambda *_a: FakeResponse({"data": {"ok": True}}))
         with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
             headers, data = forge_gitlab.api_request(
                 "POST",
@@ -272,13 +228,13 @@ class GitLabHttpClientTests(unittest.TestCase):
 
         # Verify HTTP error preserves status/headers and redacts echoed token.
         err_url = "https://gitlab.example.com/api/v4/projects/a%2Fb"
-        err = _http_error(
+        err = http_error(
             err_url,
             429,
             json.dumps({"message": f"rate limited for {secret}"}),
             headers={"Retry-After": "30"},
         )
-        rec_err = _OpenerRecorder(lambda *_a: (_ for _ in ()).throw(err))
+        rec_err = OpenerRecorder(lambda *_a: (_ for _ in ()).throw(err))
         with (
             mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec_err.build),
             self.assertRaises(forge_gitlab.GitLabHTTPError) as ctx2,
@@ -316,14 +272,14 @@ class GitLabForgeDriverTests(unittest.TestCase):
             ({"visibility": "private", "merge_method": "ff"}, "private", False),
         ]
         for payload, want_vis, want_mc in cases:
-            rec = _OpenerRecorder(lambda *_a, p=payload: _FakeResponse(p))
+            rec = OpenerRecorder(lambda *_a, p=payload: FakeResponse(p))
             with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
                 forge = self._forge()
                 self.assertEqual(forge.repo_visibility(), want_vis)
                 self.assertIs(forge.merge_commit_allowed(), want_mc)
             self.assertEqual(rec.requests[0][1], f"https://{self.host}/api/v4/projects/{self.enc}")
 
-        rec_bad = _OpenerRecorder(lambda *_a: _FakeResponse({"visibility": "mystery", "merge_method": "unknown"}))
+        rec_bad = OpenerRecorder(lambda *_a: FakeResponse({"visibility": "mystery", "merge_method": "unknown"}))
         with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec_bad.build):
             forge = self._forge()
             with self.assertRaises(ForgeError):
@@ -339,7 +295,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
             if method == "GET" and parsed.path == f"/api/v4/projects/{self.enc}/merge_requests":
                 page = qs.get("page", ["1"])[0]
                 if page == "1":
-                    return _FakeResponse(
+                    return FakeResponse(
                         [{
                             "iid": 7,
                             "title": "First",
@@ -352,7 +308,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                         }],
                         headers={"X-Next-Page": "2"},
                     )
-                return _FakeResponse([{
+                return FakeResponse([{
                     "iid": 8,
                     "title": "Second",
                     "state": "merged",
@@ -364,7 +320,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                     "web_url": f"https://{self.host}/{self.repo}/-/merge_requests/8",
                 }])
             if method == "GET" and parsed.path == f"/api/v4/projects/{self.enc}/merge_requests/7":
-                return _FakeResponse({
+                return FakeResponse({
                     "iid": 7,
                     "title": "First",
                     "description": "Body text",
@@ -373,14 +329,14 @@ class GitLabForgeDriverTests(unittest.TestCase):
                     "target_branch": "main",
                 })
             if method == "POST" and parsed.path == f"/api/v4/projects/{self.enc}/merge_requests":
-                return _FakeResponse({"iid": 12})
+                return FakeResponse({"iid": 12})
             if method == "PUT" and parsed.path == f"/api/v4/projects/{self.enc}/merge_requests/12":
-                return _FakeResponse({"iid": 12, "title": body.get("title")})
+                return FakeResponse({"iid": 12, "title": body.get("title")})
             if method == "PUT" and parsed.path == f"/api/v4/projects/{self.enc}/merge_requests/12/merge":
-                return _FakeResponse({"iid": 12, "state": "merged"})
+                return FakeResponse({"iid": 12, "state": "merged"})
             raise AssertionError(f"unexpected request: {method} {url}")
 
-        rec = _OpenerRecorder(handler)
+        rec = OpenerRecorder(handler)
         with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
             forge = self._forge()
             mrs = forge.pr_list(state="open", head="feat-1", base="main")
@@ -415,7 +371,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                 forge.pr_merge(12, method="fast-forward")
 
         # Bug caught: pr_list silently dropping non-object rows instead of failing.
-        rec_bad_mr = _OpenerRecorder(lambda *_a: _FakeResponse(["not-an-object"]))
+        rec_bad_mr = OpenerRecorder(lambda *_a: FakeResponse(["not-an-object"]))
         with (
             mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec_bad_mr.build),
             self.assertRaisesRegex(ForgeError, "non-object"),
@@ -428,17 +384,17 @@ class GitLabForgeDriverTests(unittest.TestCase):
         def handler(method, url, _headers, body, _timeout):
             parsed = urllib.parse.urlsplit(url)
             if method == "GET" and parsed.path == f"/api/v4/projects/{self.enc}/repository/commits/abc123/statuses":
-                return _FakeResponse([{"status": "failed", "name": "ci/unit"}])
+                return FakeResponse([{"status": "failed", "name": "ci/unit"}])
             if method == "POST" and parsed.path == f"/api/v4/projects/{self.enc}/statuses/abc123":
-                return _FakeResponse({"status": body["state"], "name": body["name"], "description": body["description"]})
+                return FakeResponse({"status": body["state"], "name": body["name"], "description": body["description"]})
             if method == "POST" and parsed.path == f"/api/v4/projects/{self.enc}/releases":
-                return _FakeResponse({
+                return FakeResponse({
                     "tag_name": body["tag_name"],
                     "_links": {"self": f"https://{self.host}/{self.repo}/-/releases/{body['tag_name']}"},
                 })
             raise AssertionError(f"unexpected request: {method} {url}")
 
-        rec = _OpenerRecorder(handler)
+        rec = OpenerRecorder(handler)
         with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
             forge = self._forge()
             got = forge.commit_status_get("abc123")
@@ -478,7 +434,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                 forge.release_create("v1.0.2", prerelease=True)
 
         # Bug caught: commit_status_get silently dropping non-object rows instead of failing.
-        rec_bad_status = _OpenerRecorder(lambda *_a: _FakeResponse([123]))
+        rec_bad_status = OpenerRecorder(lambda *_a: FakeResponse([123]))
         with (
             mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec_bad_status.build),
             self.assertRaisesRegex(ForgeError, "non-object"),
@@ -554,7 +510,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
                     f,
                 )
             subprocess.run(["git", "init", "-q", repo_dir], check=True)
-            rec = _OpenerRecorder(lambda *_a: _FakeResponse({"visibility": "internal"}))
+            rec = OpenerRecorder(lambda *_a: FakeResponse({"visibility": "internal"}))
             out, err = io.StringIO(), io.StringIO()
             orig_cwd = os.getcwd()
             os.chdir(repo_dir)
