@@ -31,6 +31,7 @@ import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
 import dashboard_server_testsreset as _testsreset
+import dashboard_server_update as _update
 import segno
 from dashboard_server_auth import (
     Refused,
@@ -103,7 +104,7 @@ def dash_env(directory):
     return env
 
 
-class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Plans: /api/plans
+class Handler(_pages.Pages, _term.Terms, _plans.Plans, _update.Updates, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Plans: /api/plans; Updates: /api/update
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.
@@ -350,6 +351,8 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPReq
             return self.users_get(path)
         if path == '/me/qr':
             return self.mfa_qr()
+        if path in ('/api/update', '/api/update/versions'):
+            return self.update_get(path)
         return super().do_GET()
 
     def logout(self):
@@ -915,6 +918,8 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, http.server.SimpleHTTPReq
             return self.save_release_notes()
         if path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(path[len('/plugin-'):])
+        if path.startswith('/api/update/'):
+            return self.update_post(path)
         if path != '/answer' or not self.own_page():
             return self.send_error(403) if path == '/answer' else super().do_POST()  # Terms', then Plans' routes, else 403
         user = self.authed()

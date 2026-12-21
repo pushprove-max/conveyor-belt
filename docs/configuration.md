@@ -1761,6 +1761,47 @@ and writes an id only after the webhook answers with a 2xx code. When the send f
 code that is not 2xx), the engine logs one line that does not hold the address, and sends the notice again in the next
 pass.
 
+### Board update endpoints
+
+The Board serves HTTP endpoints under `/api/update` for machine-wide Conveyor updates. The handlers run
+`conveyor.sh self-update` locally on one machine, or over SSH on a separate build host.
+
+Any signed-in user can read status and versions:
+
+- `GET /api/update`: returns `self-update status --json` with `skipped` read from `update-dismissed.json` in the Board
+  output folder. It returns `500` if `update-dismissed.json` is a symlink, not a regular file, or invalid JSON with
+  anything other than the single key `skipped` (`vX.Y.Z` or `null`).
+- `GET /api/update/versions`: returns `self-update versions --json`. It accepts only `?limit=` from `1` to `50`.
+
+Only a Board admin can call `POST /api/update/*`. Each request needs a valid session, `Content-Type: application/json`,
+an allowed origin, and a JSON body of at most 4096 bytes. Signed-out requests return `401`, and non-admin members
+return `403` with `only an admin manages Conveyor updates`. Every accepted `POST` logs a ruling row with the acting
+admin user.
+
+- `POST /api/update/check`: runs `self-update check --json`. Accepts optional `channel` (`releases` or `main`) and
+  `force` (boolean).
+- `POST /api/update/apply`: runs `self-update apply`. Accepts optional `target` (40-character lowercase hex commit id),
+  `mode` (`idle` or `now`), `reason` (0 to 240 printable characters), and `scope` (`machine` or `board-only`).
+  `scope: "board-only"` requires `target` and updates only this device's Board, `conveyor-term`, and
+  `$HOME/.local/bin/conveyor`. `self-update apply` has no `--reason` flag, so `reason` is recorded in the ruling row
+  and server log.
+- `POST /api/update/rollback`: runs `self-update rollback`. Accepts optional `target`, `mode`, and `reason`.
+- `POST /api/update/pin`: runs `self-update pin`. Requires `target`, with optional `version` (1 to 128 printable
+  characters), `mode`, and `reason`. Pinning the commit already running returns `200` synchronously. Switching to a
+  different commit returns `202` before the worker runs.
+- `POST /api/update/unpin`: runs `self-update unpin`. Takes an empty JSON object.
+- `POST /api/update/cancel`: runs `self-update cancel`. Takes an empty JSON object.
+- `POST /api/update/skip`: atomically writes `{"skipped": "vX.Y.Z"}` or `{"skipped": null}` to
+  `update-dismissed.json` in the Board output folder. Refuses symlinks with `409`.
+- `POST /api/update/policy`: runs `self-update policy`. Requires at least one of `mode` (`auto`, `notify`, or `off`),
+  `channel` (`releases` or `main`), `when` (`idle` or `window`), `windowUtc` (`HH:MM-HH:MM`), `checkMinutes` (15 to
+  1440), or `keepVersions` (2 to 10).
+
+`apply`, `rollback`, and a switching `pin` flush HTTP `202` before the switch runs. On two machines, the Board runs
+the update on the build host first and waits for the build host's drain window and update stages to finish. Only after
+remote `servicecheck` passes does it install the commit on this device, refresh `$HOME/.local/bin/conveyor`, and run
+`conveyor.sh board` to renew the Board and `conveyor-term`.
+
 ## Standalone terminals
 
 Browser terminals on `/terminal` default to `local` mode when `dashboard-term.json` is absent. In `local` mode,

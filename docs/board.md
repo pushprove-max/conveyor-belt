@@ -1729,7 +1729,8 @@ The Board records each successful action in the ruling log.
   `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, and `updates.when`
   allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`,
   `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks
-  again.
+  again. Admins manage updates, pins, rollbacks, skips in `update-dismissed.json`, and policy over HTTPS through the
+  `/api/update` endpoints ([Board update endpoints](configuration.md#board-update-endpoints)).
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
   **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
   project is under way, as in Push and tests. When they are on, click one, then click again. A click
