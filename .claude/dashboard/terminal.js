@@ -347,7 +347,8 @@
       setEntryError(entry, 'Terminal adapter failed to load.');
       return Promise.resolve(false);
     }
-    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document });
+    const session = state.sessions.find((s) => s.id === entry.id);
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document, sessionId: entry.id, sessionHost: session && session.host });
     const promise = (async () => {
       let dims;
       try {

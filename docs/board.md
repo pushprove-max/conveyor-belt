@@ -174,8 +174,10 @@ local and remote sessions, the rail header shows each label separated by a comma
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
-- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Dragging to select text does
-  not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
+- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. A `file://` link that a CLI
+  prints opens the file from that session's machine in a new tab through the Board when its host is empty, `localhost`,
+  or the session's host name. Dragging to select text does not open the link, and links with `javascript:`, `data:` or
+  other schemes are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse

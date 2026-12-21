@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // xterm.js terminal adapter for the standalone /terminal page (#3754).
-// Isolates vendored @xterm/xterm setup, safe single-click http(s) links with drag-select suppression,
+// Isolates vendored @xterm/xterm setup, safe single-click http(s)/file links with drag-select suppression,
 // Shift+Enter (legacy/modifyOtherKeys/Kitty) handling, long-press touch selection, one-finger touch scrolling, title forwarding,
 // bounded write-only OSC 52 copy (wrapped base64 + clipboard clear), hidden-tab write draining without stall,
 // 16 KiB chunked writes with 256 KiB / 64 KiB credit backpressure, dimension clamping,
@@ -73,25 +73,32 @@
     return false;
   }
 
-  function safeHttpUrl(raw) {
+  function safeFileUrl(parsed, sessionId, sessionHost) {
+    if (!sessionId) return null;
+    const host = parsed.hostname.toLowerCase();
+    const want = typeof sessionHost === 'string' ? sessionHost.trim().toLowerCase() : '';
+    if (host && host !== 'localhost' && (!want || host !== want)) return null;
+    let filePath;
+    try { filePath = decodeURIComponent(parsed.pathname); } catch { return null; }
+    if (!filePath.startsWith('/') || hasControlChar(filePath)) return null;
+    return `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+  }
+
+  function safeLinkUrl(raw, state) {
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
     if (!trimmed || hasControlChar(trimmed)) return null;
     let parsed;
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      return null;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    if (!parsed.hostname) return null;
+    try { parsed = new URL(trimmed); } catch { return null; }
+    if (parsed.protocol === 'file:') return safeFileUrl(parsed, state.sessionId, state.sessionHost);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
     return parsed.href;
   }
 
   function openSafeLink(state, ev, rawUri) {
     if (state.disposed || state.linkDragged) return;
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
-    const safeHref = safeHttpUrl(rawUri);
+    const safeHref = safeLinkUrl(rawUri, state);
     if (!safeHref) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
@@ -522,7 +529,7 @@
       base.allowProposedApi = true;
     }
     base.linkHandler = {
-      allowNonHttpProtocols: false,
+      allowNonHttpProtocols: true,
       activate: (ev, uri) => openSafeLink(state, ev, uri),
     };
     return base;
@@ -909,6 +916,8 @@
       deps: deps || {},
       win,
       doc: (deps && deps.doc) || win.document || document,
+      sessionId: deps && typeof deps.sessionId === 'string' ? deps.sessionId : '',
+      sessionHost: deps && typeof deps.sessionHost === 'string' ? deps.sessionHost : '',
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
       term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,

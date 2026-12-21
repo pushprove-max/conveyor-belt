@@ -16,6 +16,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term_create as _term_create
+import dashboard_server_term_file as _term_file
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
@@ -200,7 +201,7 @@ def term_list_sessions(*, require_service=False, auto_start=False):
             term_ensure_service()
             return term_list_sessions(require_service=True, auto_start=False)
         return _handle_rc(run)
-    sessions = [item for line in run.stdout.splitlines() if (item := _term_parse_session_line(line)) is not None]
+    sessions = _term_file.term_local_sessions(run.stdout, _term_parse_session_line)
     return _term_reconcile_dead_sessions(sessions, term_tmux_run, on_error=_handle_rc)
 
 
@@ -348,7 +349,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         'createdAt': created_at,
         'attached': 0,
     }
-    session.update(extra)
+    session.update({'host': _term_file.term_local_host(), **extra})
     try:
         sock_run = term_tmux_run(action='socket-path')
     except _auth.Refused as e:
@@ -663,8 +664,10 @@ class Terms:
         return _term_ws.term_ws_serve(self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); local mode grants direct access from
-        Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
+        """GET /api/terms, /api/terms/<id>/history, and /api/terms/<id>/file: behind authed(); local mode grants
+        direct access from Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
+        if _term_file.term_is_file_path(path):
+            return _term_file.term_file_get(self, path)
         history_sid = _term_subpath_session_id(path, '/history')
         action = 'term-history' if history_sid is not None else 'term-status'
         store = _auth.read_store()
