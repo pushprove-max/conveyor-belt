@@ -41,6 +41,12 @@ planarchive() {
   [ "$2" != archive ] || at='$now'
   planidle "$1" && plansave "$1" ".archivedAt = $at"
 }
+# <id> <dollars>: set planusd on an idle plan. Caller holds index.lock and the plan's lock (planlocked() + planat()).
+planbudget() {
+  [[ $2 =~ ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,6})?$ ]] && jq -en --argjson c "$2" '$c > 0' > /dev/null \
+    || { plandie "plan budget dollars must be a positive number up to 999999.999999, not $2; nothing changed"; return; }
+  planidle "$1" && plansave "$1" '. + {planusd: $u}' --argjson u "$2"
+}
 planidle() {
   local id=$1 filing
   filing=$(planfiling "$id") || return 1

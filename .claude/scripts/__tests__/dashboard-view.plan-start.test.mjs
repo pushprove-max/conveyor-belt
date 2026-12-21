@@ -794,18 +794,18 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   assert.deepEqual(cardActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
   $(w, `#plan-resume-${PLAN.id}`).click();
   const headerActs = [...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(headerActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
+  assert.deepEqual(headerActs, ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
   // Archive and Unarchive work directly from the open-plan header.
   $(w, `#plan-archive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/archive`, { repo: 'sample', rev: 1 }]]);
   assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
-    ['Rename', 'Duplicate', 'Unarchive', 'Delete']);
+    ['Rename', 'Move to…', 'Duplicate', 'Unarchive', 'Delete']);
   $(w, `#plan-unarchive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/unarchive`, { repo: 'sample', rev: 2 }]]);
   assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
-    ['Rename', 'Duplicate', 'Archive', 'Delete']);
+    ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
 });
 
 // Bug it catches: after POST api/plans returns 202 and before reread() resolves, Plan flashed "No plan open yet"
@@ -1156,12 +1156,12 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
   assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft Plan -> shows estimated run cost');
   choose(w, '#plan-planner-effort', 'medium');
   assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft Plan -> drops stale runUsd after reseat');
-  // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and keeps it after reseat because resume uses plan's seat.
+  // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and drops stale runUsd after reseat.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${resumable.id}`).click();
   assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn shows runUsd');
   choose(w, '#plan-planner-effort', 'medium');
-  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn keeps plan seat runUsd');
+  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, 'Paid run', 'bar Retry last turn drops stale runUsd after reseat');
   // Retry last turn in .run-banner (dead running process) shows ~$0.08.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${deadRun.id}`).click();

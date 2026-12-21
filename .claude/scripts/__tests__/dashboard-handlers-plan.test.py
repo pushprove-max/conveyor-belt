@@ -55,6 +55,7 @@ case $2 in
   move) [ ! -e "F/move-refuse" ] || { echo "conveyor: Plan $3 has a filed issue and cannot move to another project; nothing moved" >&2; exit 2; }
     echo "conveyor: plan $3 moved to $5" ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
+  budget) echo "conveyor: plan $3: budget set to $4; planRev $(($6 + 1))" ;;
   shots)
     d="F/state/plans/$4/attachments"
     if [[ $3 = add ]]; then
@@ -76,7 +77,7 @@ POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 're
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'rev': 3, 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.', 'round': 1}
-POSTS += ((f'/api/plans/{ID}/review', REVIEW), (f'/api/plans/{ID}/decide', DECLINE))
+POSTS += ((f'/api/plans/{ID}/review', REVIEW), (f'/api/plans/{ID}/decide', DECLINE), (f'/api/plans/{ID}/budget', {'repo': 'sample', 'rev': 3, 'usd': 12.5}))
 LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
 EVENTS = os.path.join(F, 'state', 'plans', ID, 'events.jsonl')
 MOCKUP = os.path.join(F, 'state', 'plans', ID, 'artifacts', 'mockup', 'page.html')
@@ -203,6 +204,27 @@ class PlanRoutes(unittest.TestCase):
         refused = dh.post(path, {'repo': 'sample', 'to': 'widgetshop', 'rev': 3}, self.adm)
         self.assertEqual(refused.status, 409)
         self.assertIn('filed issue', refused.text)
+
+    def test_budget_validates_usd_and_invokes_plan_budget(self):
+        # Bug it catches (#3903): POST /api/plans/<id>/budget accepted invalid usd/rev/extra keys or omitted usd/--rev when calling plan budget.
+        path = f'/api/plans/{ID}/budget'
+        for bad_usd in (0, 0.0, -5, -0.01, True, False, '12.5', None, 'abc', 1000000, 1.1234567):
+            r = dh.post(path, {'repo': 'sample', 'rev': 3, 'usd': bad_usd}, self.adm)
+            self.assertEqual(r.status, 400, f'bad usd {bad_usd!r} answered {r!r}')
+        for bad in ({'repo': 'sample', 'rev': 3}, {'repo': 'sample', 'usd': 12.5},
+                    {'repo': 'sample', 'rev': '3', 'usd': 12.5},
+                    {'repo': 'sample', 'rev': 3, 'usd': 12.5, 'extra': 1}):
+            r = dh.post(path, bad, self.adm)
+            self.assertEqual(r.status, 400, f'bad body {bad!r} answered {r!r}')
+        self.assert_nothing_ran('invalid_budget_runs_nothing')
+        limits = self.launch_limits()
+        r = dh.post(path, {'repo': 'sample', 'rev': 3, 'usd': 12.5}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: budget set to 12.5; planRev 4'))
+        r = dh.post(path, {'repo': 'sample', 'rev': 4, 'usd': 15}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: budget set to 15; planRev 5'))
+        self.assertEqual(calls().splitlines(), [f'CONVEYOR_MAIN={HM} plan budget {ID} 12.5 --rev 3',
+                                                f'CONVEYOR_MAIN={HM} plan budget {ID} 15 --rev 4'])
+        self.assertEqual(limits, [ds.PLAN_READ_LIMIT, ds.PLAN_READ_LIMIT])
 
     def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
         path = f'/api/plans/{ID}/rename'
@@ -446,6 +468,18 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_seat_202: POST step with a seat answered {r!r}')
         self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low --rev 3 -', calls(), 'step_seat_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Why B?', 'step_seat_message_on_stdin')
+
+    def test_resume_with_a_seat_runs_plan_resume_on_it(self):
+        # Issue 3902. Bug it catches: POST /api/plans/<id>/resume rejected a seat override or dropped it before
+        # calling `plan resume`, or let an invalid seat shape reach the host.
+        base = {'repo': 'sample', 'rev': 3}
+        for seat in (dict(SEAT, model='a b'), {'cli': 'codex', 'model': 'gpt-6.2-sol'}, dict(SEAT, lens='ux'), 'codex'):
+            r = dh.post(f'/api/plans/{ID}/resume', dict(base, seat=seat), self.adm)
+            self.assertEqual(r.status, 400, f'bad_resume_seat_refused: POST resume with seat {seat!r} answered {r!r}')
+        self.assert_nothing_ran('bad_resume_seats_run_nothing')
+        r = dh.post(f'/api/plans/{ID}/resume', dict(base, seat={'cli': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'low'}), self.adm)
+        self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'resume_seat_202: POST resume with a seat answered {r!r}')
+        self.assertIn(f'plan resume {ID} --cli codex --model gpt-6.2-sol --effort low --rev 3', calls(), 'resume_seat_command')
 
     def test_stop_names_only_the_requested_run(self):
         for run in ('2', True, 0, 2.0):

@@ -47,7 +47,7 @@ function phoneLaidOut(query) {
   return w;
 }
 // The reader's finger moves the page to y: the browser's touch and scroll events, each named.
-const swipe = (w, y, events = ['touchmove', 'scroll']) => { w.y = y; events.forEach((t) => w.dispatchEvent(new w.Event(t))); };
+const swipe = (w, y, events = ['touchmove', 'scroll', 'touchend']) => { w.y = y; events.forEach((t) => w.dispatchEvent(new w.Event(t))); };
 
 // Bug: each resize of the height alone (the address bar shown again on a scroll up) laid every panel out again and
 // fitted the head and the tab list, mid-scroll: the page jumped. A height-only resize now changes nothing; a new width

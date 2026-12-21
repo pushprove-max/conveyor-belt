@@ -191,8 +191,13 @@
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
   // The host checks both the revision and the exact run or round after the Board's last read.
-  const armOn = (act, p, label, body = {}, more = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
-    act === 'resume' ? { ...more, retryRun: CT().planDeadRun(p) } : more);
+  function armOn(act, p, label, body = {}, more = {}) {
+    if (act !== 'resume') return armNewest(act, { ...body, rev: p.planRev }, label, more);
+    const dr = draftOf(view.repo);
+    const got = window.PLAN_ACTIONS.resumeArm(p, dr, roleOf(), label, body, more);
+    if (got.error) { dr.armed = null; say(view.repo, 'error', got.error, p.id); return paint(); }
+    armNewest(got.act, got.body, got.label, got.more);
+  }
   function dismissNote() {
     const dr = draftOf(view.repo);
     if (!dr.note) return;
@@ -209,8 +214,10 @@
     const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
     if (window.PLAN_ACTIONS.barOffScreen(box.getBoundingClientRect(), vh)) box.scrollIntoView?.({ block: 'nearest' });
   }
+  const budgetHost = () => ({ ctx: view.ctx, repo: view.repo, dr: draftOf(view.repo), r: readOf(view.repo), planOf, roleOf, reread, send, say, paint, redraw });
   function bar(h, ctx, dr) {
-    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight });
+    const locked = Boolean(dr.busy || readOf(view.repo).failed || readOf(view.repo).readOnly || view?.missingHost);
+    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight, locked, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from) });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
@@ -549,21 +556,10 @@
     goDecision(target.id);
   });
   function armDraft(p, message) {
-    const { repo } = view, dr = draftOf(repo), reseat = dr.reseat[p.id];
-    const got = CT().planDraftBody(p, reseat, roleOf(), message);
+    const { repo } = view, dr = draftOf(repo);
+    const got = window.PLAN_ACTIONS.draftArm(p, dr, roleOf(), message);
     if (got.error) { dr.armed = null; say(repo, 'error', got.error, p.id); return paint(); }
-    const D = window.PLAN_DEC;
-    const unsent = D.unsentCustom(D.stateOf(dr, p.id), D.decisionsOf(p).list);
-    const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
-    const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
-    const warning = p.batch != null ? ' This replaces the existing draft.' : '';
-    const label = got.body.message
-      ? `Revise the draft of plan ${p.id}.${warning} No estimate. No review will start.`
-      : `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`;
-    armOn('draft', p, label, got.body, {
-      title: got.body.message ? 'Revise plan' : undefined,
-      reseat, unsent, hadReview: D.staleKind(p) === 'review',
-    });
+    armOn(got.act, p, got.label, got.body, got.more);
   }
   // Read the recorded disposition before enabling the next decision.
   function decideFinding(body) {
@@ -655,7 +651,7 @@
   function screen(name, id = null, stage) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
@@ -792,7 +788,7 @@
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
     const locked = Boolean(dr.busy || r.failed || r.readOnly || view?.missingHost);
-    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -814,6 +810,7 @@
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
+      if (dr.budgetDialog && plan && dr.budgetDialog.id === plan.id) canvas.append(window.PLAN_ACTIONS.budgetDialog(h, ctx, repo, plan, dr, api));
       if (r.failed || r.readOnly || view?.missingHost) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
@@ -876,6 +873,7 @@
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
     seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),
+    budget: dr.budgetDialog ? [dr.budgetDialog.id, dr.budgetDialog.mode, Boolean(dr.budgetDialog.saving), dr.budgetDialog.error || ''] : null,
     refusedRetry: active ? (dr.refusedRetry?.[active.id] ?? null) : null,
   });
   // Structural render signature: identical idle polls and live-tick/spend-only polls share the same key so paint()
@@ -905,7 +903,7 @@
       dr.missing = dr.open;
       dr.screen = 'list';
       dr.open = null;
-      dr.armed = null;
+      dr.armed = null; dr.budgetDialog = null;
     }
     view.drawnRepos = JSON.stringify([view.repos, view.hostRepos]);
     view.drawnLocalPicker = view.localPicker;
@@ -917,6 +915,7 @@
     }
     const savedFocus = patch.captureFocus(el);
     const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el);
+    const savedScroll = window.DASH_APP.holdScroll?.();
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
     const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
@@ -931,6 +930,7 @@
     restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
     patch.restoreFocus(ctx, el, savedFocus);
+    window.DASH_APP.putScroll?.(savedScroll);
     scrollBar(dr);
     const afterParts = partsOf(repo, dr, r, plan, selected, now);
     view.renderParts = afterParts;
@@ -949,7 +949,7 @@
     const same = sameView(el, next.repo, global, machine, next.d);
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
     if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
-    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false });
+    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false, budgetDialog: null });
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
     view = { el, ctx, ...next, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };

@@ -12,10 +12,10 @@
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, arrange, doc, now;
   const bindNames = () => ({ arrange, doc, now } = app);
-  const SCROLL_MS = 200;
+  const SCROLL_MS = 400;
   const held = new Map();
-  let scrolledAt = null, timer = null, releasing = false, arrangeHeld = false;
-  const scrolling = () => scrolledAt !== null && now() - scrolledAt < SCROLL_MS;
+  let scrolledAt = null, timer = null, releasing = false, arrangeHeld = false, touching = false;
+  const scrolling = () => touching || (scrolledAt !== null && now() - scrolledAt < SCROLL_MS);
   // A key press the browser scrolls the page with is part of the scroll, not the owner's action: Page Down held down
   // would otherwise draw at each repeat. In a field the key moves the caret, so it is an action there. A checkbox or a
   // radio button is no such field: the page scrolls. Space on a button, a checkbox or a radio button is a click as
@@ -44,8 +44,9 @@
     return true;
   }
   function holdSoon() {
-    if (timer !== null) return;
-    timer = window.setTimeout(holdDone, Math.max(0, SCROLL_MS - (now() - scrolledAt)));
+    if (timer !== null || touching) return;
+    const left = scrolledAt === null ? SCROLL_MS : Math.max(0, SCROLL_MS - (now() - scrolledAt));
+    timer = window.setTimeout(holdDone, left);
   }
   // A scroll after the timer was set moves the end of the hold.
   function holdDone() {
@@ -54,6 +55,7 @@
   }
   function release() {
     scrolledAt = null;
+    touching = false;
     if (timer !== null) { window.clearTimeout(timer); timer = null; }
     if (!held.size && !arrangeHeld) return;
     const fns = Array.from(held.values());
@@ -67,12 +69,24 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    window.addEventListener('scroll', () => { scrolledAt = now(); }, { passive: true });
+    const onScroll = () => { if (!releasing) scrolledAt = now(); };
+    const onTouch = () => { touching = true; scrolledAt = now(); };
+    const onTouchEnd = (e) => {
+      touching = Boolean(e && e.type === 'touchend' && e.touches && e.touches.length > 0);
+      scrolledAt = now();
+      if (!touching && (held.size || arrangeHeld)) holdSoon();
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    doc.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('touchstart', onTouch, { capture: true, passive: true });
+    window.addEventListener('touchmove', onTouch, { capture: true, passive: true });
+    window.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
     // Before the control's own handler, which then draws with what the hold kept.
     doc.addEventListener('click', release, true);
     doc.addEventListener('keydown', (e) => { if (!scrollsPage(e)) release(); }, true);
     // A control that takes a scroll key (the length grip: app.js, lengthKey) says so with preventDefault, after the above.
     window.addEventListener('keydown', (e) => { if (e.defaultPrevented) release(); });
-    return { hold, dropHeld, holdArrange };
+    return { hold, dropHeld, holdArrange, scrolling };
   });
 })();

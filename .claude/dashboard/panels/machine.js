@@ -213,6 +213,8 @@
   // AP.sent: the limit saved, shown until a part reads another limit than the one it was saved over (was); AP.read:
   // the limit the last part read (0 for off); AP.out: a Save sent and not answered yet, which keeps Save and Enter off.
   const AP = { draft: null, sent: null, note: '', read: 0, out: false };
+  // Latest {d, ctx} passed to allProjects() per element, so handlers kept across in-place spend patches never redraw older data.
+  const AP_LAST = new WeakMap();
   const projectsOf = (d) => (Array.isArray(d.projects) ? d.projects.filter((p) => p && typeof p === 'object') : []);
   const usdOf = (dr) => (dr.on ? window.DASH_APP.usd.whole(dr.value) : 'off');  // the Rules part's check (parts/rules-moves.js)
   function apRow(ctx, label, what, ...ctl) {
@@ -223,10 +225,20 @@
     return r;
   }
   // Today's spend of every project against the limit in force (set, null for off).
+  const spendSetOf = (d) => (AP.sent ? AP.sent.usd || null : num(d.dayUsd) && d.dayUsd > 0 ? d.dayUsd : null);
+  function spendTextOf(d, ctx) {
+    const spent = num(d.todayUsd) ? d.todayUsd : null, est = num(d.todayEstimate) && d.todayEstimate > 0;
+    return spent === null ? 'not priced' : ctx.money(spent, est);
+  }
+  const projectSpendTextOf = (p, ctx) => (num(p.todayUsd) ? ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0) : 'not priced');
   function apSpend(d, set, ctx) {
-    const h = ctx.h, spent = num(d.todayUsd) ? d.todayUsd : null, est = num(d.todayEstimate) && d.todayEstimate > 0;
-    const said = spent === null ? 'not priced' : ctx.money(spent, est);
-    if (set === null) return [h('span', 'board-from num', `Off: no project waits for an all-projects limit. Today ${said}, every project.`)];
+    const h = ctx.h, spent = num(d.todayUsd) ? d.todayUsd : null;
+    const said = spendTextOf(d, ctx);
+    if (set === null) {
+      const off = h('span', 'board-from num', `Off: no project waits for an all-projects limit. Today ${said}, every project.`);
+      off.dataset.spend = 'off';
+      return [off];
+    }
     const at = set * PAUSE_AT, pct = spent === null ? null : (spent / set) * 100;
     const meter = h('span', 'board-meter allp-meter'), track = h('span', 'meter'), fill = h('span', 'meter-fill'), mark = h('span', 'board-guard');
     fill.style.transform = `scaleX(${pct === null ? 0 : Math.min(100, pct) / 100})`;
@@ -241,7 +253,16 @@
     meter.setAttribute('aria-label', `Today ${said} of ${ctx.money(set)}, the pause at ${ctx.money(at)}`);
     // Its figures as measures (ctx.text), the meter above their one bar: it marks where the pause comes.
     const row = h('span', 'fact-row allp-figures'), measure = ctx.text.measure;
-    row.append(measure('Today', `${said} of ${ctx.money(set)}`), ...(pct === null ? [] : [measure('Of the limit', `${Math.round(pct)}%`)]), measure('The pause comes at', ctx.money(at)));
+    const today = measure('Today', `${said} of ${ctx.money(set)}`);
+    today.dataset.spend = 'today';
+    const parts = [today];
+    if (pct !== null) {
+      const ofLimit = measure('Of the limit', `${Math.round(pct)}%`);
+      ofLimit.dataset.spend = 'pct';
+      parts.push(ofLimit);
+    }
+    parts.push(measure('The pause comes at', ctx.money(at)));
+    row.append(...parts);
     return [meter, row];
   }
   // Save sends the choice shown (cur: {on, value}); apLimit keeps Save and Enter off while it is the limit in force.
@@ -263,7 +284,7 @@
   }
   function apLimit(d, ctx, again) {
     const h = ctx.h;
-    const set = AP.sent ? AP.sent.usd || null : num(d.dayUsd) && d.dayUsd > 0 ? d.dayUsd : null;
+    const set = spendSetOf(d);
     const on = AP.draft ? AP.draft.on : set !== null, value = AP.draft ? AP.draft.value : set !== null ? String(set) : '';
     const draft = () => { AP.draft = AP.draft || { on, value }; return AP.draft; };
     // A change not saved: the choice differs from the limit in force (set, null for off), and no Save is out. With none, Save is off.
@@ -304,7 +325,9 @@
       edit.type = 'button'; edit.dataset.act = 'allp-edit'; edit.dataset.project = p.repo; edit.setAttribute('aria-label', `Edit the own limit of ${p.repo}`);
       edit.addEventListener('click', () => { ctx.goTo('rules', { view: 'rules', rule: 'dayusd' }); ctx.pickRepo(p.repo); });
       act.append(edit);
-      tr.append(name, h('td', 'num', num(p.todayUsd) ? ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0) : 'not priced'),
+      const spentTd = h('td', 'num', projectSpendTextOf(p, ctx));
+      spentTd.dataset.spendRepo = p.repo;
+      tr.append(name, spentTd,
         h('td', 'num', r === null ? 'not read' : num(r.dayusd) && r.dayusd > 0 ? ctx.money(r.dayusd) : 'Off'), act);
       body.append(tr);
     });
@@ -500,13 +523,39 @@
   }
 
   function allProjectsKey(d, ctx, cu, admin) {
-    const rows = projectsOf(d).map((p) => [p.repo, p.todayUsd, p.todayEstimate, p.rules && p.rules.dayusd]);
-    return JSON.stringify([d.dayUsd, d.state, d.todayUsd, d.todayEstimate, rows,
-      ctx.machine, AP.draft && AP.draft.on, AP.sent, AP.note, admin, UP.note, UP.busy, UP.sentPol, Boolean(UP.winDraft), cu]);
+    const rows = projectsOf(d).map((p) => [p.repo, p.rules && p.rules.dayusd]);
+    const on = AP.draft ? AP.draft.on : spendSetOf(d) !== null;
+    return JSON.stringify([d.dayUsd, d.state, num(d.todayUsd), rows,
+      ctx.machine, on, AP.sent, AP.note, admin, UP.note, UP.busy, UP.sentPol, Boolean(UP.winDraft), cu]);
+  }
+
+  function patchAllProjectsSpend(el, d, ctx) {
+    const set = spendSetOf(d), spent = num(d.todayUsd) ? d.todayUsd : null, said = spendTextOf(d, ctx);
+    if (set === null) {
+      const off = el.querySelector('[data-spend="off"]');
+      if (off) ctx.setText(off, `Off: no project waits for an all-projects limit. Today ${said}, every project.`);
+    } else {
+      const at = set * PAUSE_AT, pct = spent === null ? null : (spent / set) * 100;
+      const meter = el.querySelector('.allp-meter');
+      if (meter) {
+        const fill = meter.querySelector('.meter-fill'), next = `scaleX(${pct === null ? 0 : Math.min(100, pct) / 100})`;
+        if (fill && fill.style.transform !== next) fill.style.transform = next;
+        meter.classList.toggle('over', meterOver(d.state, AP.sent, d.todayExact, set));
+        ctx.setAttr(meter, 'aria-label', `Today ${said} of ${ctx.money(set)}, the pause at ${ctx.money(at)}`);
+      }
+      const today = el.querySelector('[data-spend="today"] .fact-value');
+      if (today) ctx.setText(today, `${said} of ${ctx.money(set)}`);
+      const ofLimit = el.querySelector('[data-spend="pct"] .fact-value');
+      if (ofLimit && pct !== null) ctx.setText(ofLimit, `${Math.round(pct)}%`);
+    }
+    const byRepo = new Map(projectsOf(d).map((p) => [p.repo, projectSpendTextOf(p, ctx)]));
+    el.querySelectorAll('td[data-spend-repo]').forEach((td) => {
+      if (byRepo.has(td.dataset.spendRepo)) ctx.setText(td, byRepo.get(td.dataset.spendRepo));
+    });
   }
 
   // Drawn again only when what it shows changed (each refresh draws every panel), so a limit being typed keeps its
-  // field; a change made here (again) draws it at once.
+  // field; a change made here (again) draws it at once. Live spend ticks patch text and meter in place.
   function allProjects(el, d, ctx, force) {
     // The control in focus, by its act, project (for project rows), and value (for segmented buttons).
     const h = ctx.h, held = heldFocusOf(el);
@@ -519,10 +568,18 @@
       const incoming = R.policyDetailsOf(cu);
       if (Object.entries(UP.sentPol).every(([k, v]) => incoming[k] === v)) UP.sentPol = null;
     }
+    // Keep the latest snapshot for handlers wired during an earlier full draw.
+    AP_LAST.set(el, { d, ctx });
     const key = allProjectsKey(d, ctx, cu, admin);
-    if (!force && el.dataset.key === key && el.querySelector('.allp')) return;  // drawn, and not replaced since by an error or empty state
+    if (!force && el.dataset.key === key && el.querySelector('.allp')) {
+      patchAllProjectsSpend(el, d, ctx);
+      return;  // drawn, and not replaced since by an error or empty state
+    }
     el.dataset.key = key;
-    const again = () => allProjects(el, d, ctx, true);
+    const again = () => {
+      const last = AP_LAST.get(el);
+      allProjects(el, last ? last.d : d, last ? last.ctx : ctx, true);
+    };
     const top = h('p', 'allp-top'), box = h('div', 'allp');
     top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'));
     box.append(apLimit(d, ctx, again));

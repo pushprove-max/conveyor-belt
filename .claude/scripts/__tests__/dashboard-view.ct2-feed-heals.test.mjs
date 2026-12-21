@@ -3,8 +3,8 @@
 // shows changed, a read error keeps what a panel read last, and a typed draft holds a newer copy of the page.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { $, panel, expand, full, clone, cases, seen, newCopy, settle, frames, advance, T0 } from './dashboard-view.helpers.mjs';
-import { v2, live, snap, two, showAt, shown, coreOf } from './dashboard-view.ct2-helpers.mjs';
+import { $, panel, expand, full, clone, cases, seen, newCopy, settle, frames, advance, tick, T0 } from './dashboard-view.helpers.mjs';
+import { v2, live, snap, two, showAt, shown, coreOf, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The page with the feed open and its first snapshot drawn; es sends the test's events.
@@ -448,4 +448,477 @@ test('Waiting to build KPI tile sums all projects from scoped Board SSE openSpli
   advance(w, 1000);
   frames(w);
   assert.equal(queuedTile().querySelector('.stat-value').textContent.trim(), '—', 'missing project split shows a dash');
+});
+
+// Bug it catches (#3905 D3): app-hold.js only held for 200 ms on window scroll, missed touch gestures and
+// non-bubbling capture-phase container scrolls, and could re-arm its hold from scroll events fired during release().
+test('app-hold.js holds for active touches, 400 ms tail, and capture-phase inner scrolls while ignoring scrolls during release', () => {
+  const { w } = fed();
+  const app = coreOf(w);
+  assert.equal(app.scrolling(), false, 'idle page reports scrolling() === false');
+
+  // Touch gesture keeps scrolling() true beyond 400 ms while held, then holds for the 400 ms tail after touchend.
+  const inner = w.document.createElement('div');
+  inner.className = 'needs-deck-canvas';
+  w.document.body.append(inner);
+  inner.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+  assert.equal(app.scrolling(), true, 'touchstart marks app.scrolling() true');
+  let touchRan = 0;
+  app.hold('test:touch', () => { touchRan += 1; });
+  advance(w, 500);
+  assert.equal(touchRan, 0, 'finger still held past 400 ms: queued draw stays held without spinning');
+  assert.equal(app.scrolling(), true, 'finger still held past 400 ms: scrolling() remains true');
+  const end = new w.Event('touchend', { bubbles: true });
+  end.touches = [];
+  inner.dispatchEvent(end);
+  advance(w, 300);
+  assert.equal(touchRan, 0, '300 ms after touchend: 400 ms SCROLL_MS tail still holds the draw');
+  assert.equal(app.scrolling(), true, '300 ms after touchend: scrolling() remains true');
+  advance(w, 100);
+  assert.equal(touchRan, 1, '400 ms after touchend: queued draw runs');
+  assert.equal(app.scrolling(), false, '400 ms after touchend: scrolling() clears');
+
+  // touchcancel clears active touch and starts the 400 ms tail.
+  inner.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+  let cancelRan = 0;
+  app.hold('test:cancel', () => { cancelRan += 1; });
+  inner.dispatchEvent(new w.Event('touchcancel', { bubbles: true }));
+  advance(w, 300);
+  assert.equal(cancelRan, 0, '300 ms after touchcancel: draw stays held');
+  advance(w, 100);
+  assert.equal(cancelRan, 1, '400 ms after touchcancel: draw runs');
+
+  // Non-bubbling scroll inside an inner container holds via capture phase; scroll fired while releasing is ignored.
+  inner.dispatchEvent(new w.Event('scroll', { bubbles: false }));
+  assert.equal(app.scrolling(), true, 'capture-phase inner scroll marks app.scrolling() true');
+  let capRan = 0;
+  app.hold('test:cap', () => {
+    capRan += 1;
+    inner.dispatchEvent(new w.Event('scroll', { bubbles: false }));
+  });
+  advance(w, 300);
+  assert.equal(capRan, 0, '300 ms after inner scroll: draw stays held');
+  advance(w, 100);
+  assert.equal(capRan, 1, '400 ms after inner scroll: draw runs');
+  assert.equal(app.scrolling(), false, 'scroll fired during release() does not restart the hold');
+});
+
+// Bug it catches (#3905 D3): redrawParts() in app-tabs.js bypassed app.hold() and forced p.drawn = undefined, so
+// background GET /part replies redrew panels mid-scroll/touch gesture.
+test('redrawParts() defers background GET /part redraws until active scroll/touch hold ends', async () => {
+  const first = scopedSnap('sample', 'run-a', { declined: 2 }, { partRevs: { declined: { heals: 2 } } });
+  const healsV2 = [healList('sample', [healEntry('sample', 's1', '[P2] src/a.js:10 detail v2')])];
+  const healsV3 = [healList('sample', [healEntry('sample', 's1', '[P2] src/a.js:10 detail v3')])];
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
+  let releaseV3;
+  const gateV3 = new Promise((r) => { releaseV3 = r; });
+  let call = 0;
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === 'part?repo=sample&tab=heals') {
+      call += 1;
+      if (call === 2) {
+        return gateV3.then(() => ({ ok: true, status: 200, json: () => Promise.resolve({ panels: { declined: { error: null, data: { heals: healsV3 } } } }) }));
+      }
+    }
+    return baseFetch(url, opt);
+  };
+  w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: healsV2 } } } } : null);
+  w.sources[0].readyState = 1; w.sources[0].emit('open'); snap(w, first);
+  await settle(); await settle();
+  frames(w);
+  w.document.querySelector('.sh-entries .sh-row .sh-open').click();
+  assert.ok(w.document.querySelector('.sh-detail').textContent.includes('detail v2'), 'initial detail loaded');
+
+  // Trigger a heals partRev bump while idle so GET /part is in flight before the touch starts.
+  const v3 = scopedSnap('sample', 'run-a', { declined: 3 }, { healsSummary: { active: 1, byRepo: { sample: 1 } } }).panels.declined;
+  w.sources[0].emit('panel', { id: 'declined', rev: 3, partRevs: { heals: 3 }, part: v3, updatedAt: first.updatedAt });
+  await settle();
+  assert.equal(call, 2, 'second GET /part is in flight');
+
+  // Start a touch gesture and let the GET /part response arrive: redrawParts() must hold it.
+  w.document.body.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+  releaseV3();
+  await settle(); await settle();
+  frames(w);
+  assert.ok(w.document.querySelector('.sh-detail').textContent.includes('detail v2'), 'held GET /part reply does not redraw during active touch');
+
+  // Release touch: still held at +300 ms, redrawn at +400 ms.
+  const end = new w.Event('touchend', { bubbles: true });
+  end.touches = [];
+  w.document.body.dispatchEvent(end);
+  advance(w, 300);
+  frames(w);
+  assert.ok(w.document.querySelector('.sh-detail').textContent.includes('detail v2'), '300 ms after touchend: GET /part redraw still held');
+  advance(w, 100);
+  frames(w);
+  assert.ok(w.document.querySelector('.sh-detail').textContent.includes('detail v3'), '400 ms after touchend: GET /part redraw runs');
+});
+
+// Bug it catches (#3905 D3): ct-shell.js and heals-detail.js did not guard their window resize listeners with
+// DASH_APP.heightOnlyWatch(), so mobile address-bar height-only resizes re-ran resize work mid-scroll.
+test('ct-shell.js and heals-detail.js ignore height-only window resizes and run on width changes', async () => {
+  const w = live({ query: '?tab=overview&view=active', width: 800, height: 600 }, two());
+  frames(w);
+  resizeTo(w, 800, 600);
+  let mediaCalls = 0;
+  const resizeSpy = (width, height) => {
+    Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
+    Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
+    const origMatch = w.matchMedia;
+    w.matchMedia = (q) => { mediaCalls += 1; return origMatch(q); };
+    w.dispatchEvent(new w.Event('resize'));
+    w.matchMedia = origMatch;
+  };
+  resizeSpy(800, 540);
+  assert.equal(mediaCalls, 0, 'height-only resize does not re-run ct-shell drawScope/drawNav');
+  resizeSpy(600, 540);
+  assert.ok(mediaCalls > 0, 'width resize re-runs ct-shell drawScope/drawNav');
+  // Re-run with a real matchMedia at 600px so Scope switches to phone layout.
+  resizeTo(w, 600, 540);
+  assert.ok($(w, '#pill-scope .scope-arrow'), 'width resize into phone width switches Scope pill layout');
+
+  // heals-detail.js: wide viewport ignores height-only window resize and redraws on width change.
+  const first = scopedSnap('sample', 'run-a', { declined: 1 });
+  const heals = [healList('sample', [healEntry('sample', 's1', '[P2] src/a.js:10 resize detail')])];
+  const hw = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true, width: 1200, height: 700 });
+  hw.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals } } } } : null);
+  hw.sources[0].readyState = 1; hw.sources[0].emit('open'); snap(hw, first);
+  await settle(); await settle();
+  frames(hw);
+  hw.document.querySelector('.sh-entries .sh-row .sh-open').click();
+  const detail = hw.document.querySelector('.sh-detail');
+  const sig = detail.dataset.sig;
+  assert.ok(sig, 'inline detail has a selection signature');
+  resizeTo(hw, 1200, 700);
+  detail.dataset.sig = 'stale';
+  resizeTo(hw, 1200, 620);
+  assert.equal(detail.dataset.sig, 'stale', 'height-only window resize does not re-run heals-detail onResize');
+  resizeTo(hw, 1100, 620);
+  assert.equal(detail.dataset.sig, sig, 'width window resize re-runs heals-detail onResize and restores detail');
+});
+
+// Bug it catches (#3905 D3): drawAlerts() in ct-shell.js inserted and removed the Polling alert row immediately,
+// bouncing #alert-strip on brief mobile SSE reconnects.
+test('drawAlerts() debounces Polling alert row by 4 seconds and clears the timer on reconnect', () => {
+  const { w, es } = fed();
+  const strip = () => $(w, '#alert-strip');
+  const pollingRow = () => $(w, '#ct-alerts').textContent.includes('Polling');
+  assert.equal(strip().hidden, true, 'Live feed starts with #alert-strip hidden');
+
+  // Brief flicker under 4 s never inserts #alert-strip.
+  es.readyState = 0; es.emit('error');
+  tick(w, 1000);  // tick calls drawAlerts() and starts the 4 s timer
+  assert.equal(strip().hidden, true, 'entering Polling keeps #alert-strip hidden initially');
+  advance(w, 3000);
+  assert.equal(strip().hidden, true, 'Polling for 3 s does not show #alert-strip');
+  es.readyState = 1; es.emit('open');
+  tick(w, 1000);  // clears the timer
+  advance(w, 2000);
+  assert.equal(strip().hidden, true, 'reconnecting to Live before 4 s cancels timer and keeps #alert-strip hidden');
+  assert.equal(pollingRow(), false, 'no Polling row inserted after brief flicker');
+
+  // Sustained Polling shows #alert-strip at 4 s and reconnect clears it immediately.
+  es.readyState = 0; es.emit('error');
+  tick(w, 1000);  // starts the 4 s timer
+  advance(w, 3000);
+  assert.equal(strip().hidden, true, 'sustained Polling still hidden before 4 s');
+  advance(w, 1000);
+  assert.equal(strip().hidden, false, 'sustained Polling shows #alert-strip at 4 s');
+  assert.equal(strip().dataset.tone, 'warn', 'Polling alert strip uses warn tone');
+  assert.equal(pollingRow(), true, 'Polling alert row is inserted at 4 s');
+  es.readyState = 1; es.emit('open');
+  tick(w, 1000);
+  assert.equal(strip().hidden, true, 'reconnecting to Live removes #alert-strip immediately');
+  assert.equal(pollingRow(), false, 'Polling alert row is removed on reconnect');
+});
+
+// Bug it catches (#3905 D3): allProjects() in panels/machine.js included todayUsd/todayEstimate in allProjectsKey(),
+// replacing the whole .allp DOM (and input/focus/scroll) on every cent change, and retained a stale `again` closure
+// so clicking Off/On after an in-place spend tick redrew the older spend figures.
+test('allProjects() updates todayUsd, meter, estimate mark, and per-project spend in place without replacing .allp', () => {
+  const makeSnap = (m, pSample, pWidget) => {
+    const d = two();
+    d.panels.machine.data = {
+      ...d.panels.machine.data,
+      state: 'running',
+      dayUsd: 500,
+      todayUsd: 100,
+      todayEstimate: 0,
+      todayExact: 100,
+      repos: ['sample', 'widgetshop'],
+      projects: [
+        { ...d.panels.machine.data.projects[0], repo: 'sample', todayUsd: 60, todayEstimate: 0, rules: { dayusd: 900 }, ...pSample },
+        { ...d.panels.machine.data.projects[0], repo: 'widgetshop', todayUsd: 40, todayEstimate: 0, rules: { dayusd: 300 }, ...pWidget },
+      ],
+      ...m,
+    };
+    return d;
+  };
+  const w = live({ query: '?tab=rules&repo=sample' }, makeSnap());
+  frames(w);
+  const p = panel(w, 'machine-all');
+  const allp0 = p.querySelector('.allp');
+  const input0 = p.querySelector('#allp-usd');
+  input0.focus();
+  input0.value = '550';
+  input0.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  w.sources[0].emit('snapshot', makeSnap(
+    { todayUsd: 460, todayEstimate: 1, todayExact: 455 },
+    { todayUsd: 360, todayEstimate: 0 },
+    { todayUsd: 100, todayEstimate: 1 },
+  ));
+  frames(w);
+  assert.equal(p.querySelector('.allp'), allp0, 'todayUsd update keeps the same .allp DOM node');
+  assert.equal(p.querySelector('#allp-usd'), input0, 'todayUsd update keeps the same #allp-usd input node');
+  assert.equal(w.document.activeElement, input0, 'todayUsd update preserves focus on #allp-usd');
+  assert.equal(input0.value, '550', 'todayUsd update preserves unsaved input value');
+  assert.equal(p.querySelector('.allp-meter .meter-fill').style.transform, 'scaleX(0.92)', 'meter fill updates in place');
+  assert.match(p.querySelector('.allp-meter').getAttribute('aria-label'), /~\$460\.00 of \$500\.00/, 'meter aria-label updates in place');
+  assert.equal(p.querySelector('[data-spend="today"] .fact-value').textContent, '~$460.00 of $500.00', 'Today measure updates in place');
+  assert.equal(p.querySelector('[data-spend="pct"] .fact-value').textContent, '92%', 'Of the limit measure updates in place');
+  assert.equal(p.querySelector('td[data-spend-repo="sample"]').textContent, '$360.00', 'sample spend cell updates in place');
+  assert.equal(p.querySelector('td[data-spend-repo="widgetshop"]').textContent, '~$100.00', 'widgetshop spend cell updates in place');
+
+  // Off limit (dayUsd: 0) also patches [data-spend="off"] in place without replacing .allp.
+  w.sources[0].emit('snapshot', makeSnap({ dayUsd: 0, todayUsd: 120, todayEstimate: 0 }, { todayUsd: 70 }, { todayUsd: 50 }));
+  frames(w);
+  const offAllp = p.querySelector('.allp');
+  assert.notEqual(offAllp, allp0, 'switching limit on -> off rebuilds .allp');
+  w.sources[0].emit('snapshot', makeSnap({ dayUsd: 0, todayUsd: 145, todayEstimate: 1 }, { todayUsd: 95 }, { todayUsd: 50 }));
+  frames(w);
+  assert.equal(p.querySelector('.allp'), offAllp, 'todayUsd update with limit off keeps the same .allp DOM node');
+  assert.match(p.querySelector('[data-spend="off"]').textContent, /Today ~\$145\.00, every project\./, 'limit-off spend line updates in place');
+
+  // After an in-place spend tick, Off/On (which call again()) must redraw using the latest spend figures, not the old draw's data.
+  w.sources[0].emit('snapshot', makeSnap({ dayUsd: 500, todayUsd: 100, todayEstimate: 0, todayExact: 100 }, { todayUsd: 60 }, { todayUsd: 40 }));
+  frames(w);
+  w.sources[0].emit('snapshot', makeSnap(
+    { dayUsd: 500, todayUsd: 460, todayEstimate: 1, todayExact: 455 },
+    { todayUsd: 360, todayEstimate: 0 },
+    { todayUsd: 100, todayEstimate: 1 },
+  ));
+  frames(w);
+  assert.equal(p.querySelector('[data-spend="today"] .fact-value').textContent, '~$460.00 of $500.00', 'in-place tick updates Today before Off/On');
+  p.querySelector('[data-act="allp-off"]').click();
+  assert.equal(p.querySelector('[data-spend="today"] .fact-value').textContent, '~$460.00 of $500.00', 'clicking Off keeps latest Today figure');
+  p.querySelector('[data-act="allp-on"]').click();
+  assert.equal(p.querySelector('[data-spend="today"] .fact-value').textContent, '~$460.00 of $500.00', 'clicking On keeps latest Today figure');
+  assert.equal(p.querySelector('[data-spend="pct"] .fact-value').textContent, '92%', 'clicking On keeps latest Of the limit figure');
+  assert.equal(p.querySelector('.allp-meter .meter-fill').style.transform, 'scaleX(0.92)', 'clicking On keeps latest meter fill');
+  assert.equal(p.querySelector('td[data-spend-repo="sample"]').textContent, '$360.00', 'clicking On keeps latest sample spend');
+  assert.equal(p.querySelector('td[data-spend-repo="widgetshop"]').textContent, '~$100.00', 'clicking On keeps latest widgetshop spend');
+});
+
+// Bug it catches (#3905 D1): holdInner()/putInner() only saved panel body scrollTop, and redrawParts() did not preserve
+// scroll at all, so window.scrollY and .needs-deck-canvas.scrollTop were clamped to 0 across apply(), applyPanel(), and
+// GET /part redraws.
+test('apply(), applyPanel(), and redrawParts() preserve window.scrollX/Y and .needs-deck-canvas.scrollTop', async () => {
+  const first = scopedSnap('sample', 'run-a', { declined: 2 }, { partRevs: { declined: { heals: 2 } } });
+  const makeHeals = (text) => [healList('sample', [healEntry('sample', 's1', `[P2] src/a.js:10 ${text}`)])];
+  const w = v2({ query: '?tab=selfheals&view=entries&project=sample&repo=sample', feed: true });
+  let releaseV4;
+  const gateV4 = new Promise((r) => { releaseV4 = r; });
+  let fetchCount = 0;
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === 'part?repo=sample&tab=heals') {
+      fetchCount += 1;
+      if (fetchCount === 2) {
+        return gateV4.then(() => ({ ok: true, status: 200, json: () => Promise.resolve({ panels: { declined: { error: null, data: { heals: makeHeals('detail v4') } } } }) }));
+      }
+    }
+    return baseFetch(url, opt);
+  };
+  w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: makeHeals('detail v2') } } } } : null);
+
+  let sx = 0, sy = 0, clampOnReplace = false, clamped = 0;
+  const calls = [];
+  Object.defineProperty(w, 'scrollX', { configurable: true, get: () => sx });
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => sy });
+  w.scrollTo = (x, y) => { calls.push([x, y]); sx = x; sy = y; };
+  let deck = w.document.querySelector('.needs-deck-canvas');
+  if (!deck) {
+    deck = w.document.createElement('div');
+    deck.className = 'needs-deck-canvas';
+    w.document.body.append(deck);
+  }
+  const origReplace = w.Element.prototype.replaceChildren;
+  const origReplaceWith = w.Element.prototype.replaceWith;
+  const maybeClamp = (el) => {
+    if (clampOnReplace && el.closest?.('#panel-selfheals')) {
+      sx = 0; sy = 0; deck.scrollTop = 0; clamped += 1;
+    }
+  };
+  w.Element.prototype.replaceChildren = function (...args) {
+    maybeClamp(this);
+    return origReplace.apply(this, args);
+  };
+  w.Element.prototype.replaceWith = function (...args) {
+    maybeClamp(this);
+    return origReplaceWith.apply(this, args);
+  };
+
+  try {
+    // At (0, 0), apply() never calls window.scrollTo.
+    w.sources[0].readyState = 1; w.sources[0].emit('open'); snap(w, first);
+    await settle(); await settle();
+    frames(w);
+    w.document.querySelector('.sh-entries .sh-row .sh-open').click();
+    assert.deepEqual(calls, [], 'at scroll (0, 0), initial apply() never calls window.scrollTo');
+
+    // apply(): when redraw clamps window and deck scroll, both are restored.
+    sx = 12; sy = 420; deck.scrollTop = 180; calls.length = 0; clamped = 0; clampOnReplace = true;
+    const snapV3 = scopedSnap('sample', 'run-a', { declined: 3 }, { partRevs: { declined: { heals: 2 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } });
+    snapV3.panels.declined.data.heals = makeHeals('detail v3a');
+    snap(w, snapV3);
+    frames(w);
+    assert.ok(clamped > 0, 'apply() triggered a DOM replacement that clamped scroll');
+    assert.equal(sx, 12, 'apply() restores window.scrollX');
+    assert.equal(sy, 420, 'apply() restores window.scrollY');
+    assert.equal(deck.scrollTop, 180, 'apply() restores .needs-deck-canvas.scrollTop');
+    assert.deepEqual(calls.at(-1), [12, 420], 'apply() calls window.scrollTo with saved coordinates');
+
+    // When redraw does not move scroll, window.scrollTo is not called.
+    clampOnReplace = false; calls.length = 0;
+    const snapNoClamp = scopedSnap('sample', 'run-a', { declined: 4 }, { partRevs: { declined: { heals: 2 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } });
+    snapNoClamp.panels.declined.data.heals = makeHeals('detail v3b');
+    snap(w, snapNoClamp);
+    frames(w);
+    assert.deepEqual(calls, [], 'apply() does not call window.scrollTo when scroll did not move');
+
+    // applyPanel(): clamps during panel update and restores both window and deck scroll.
+    sx = 12; sy = 420; deck.scrollTop = 180; calls.length = 0; clamped = 0; clampOnReplace = true;
+    const partV3c = scopedSnap('sample', 'run-a', { declined: 5 }, { partRevs: { declined: { heals: 2 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } }).panels.declined;
+    partV3c.data.heals = makeHeals('detail v3c');
+    w.sources[0].emit('panel', { id: 'declined', rev: 5, partRevs: { heals: 2 }, part: partV3c, updatedAt: first.updatedAt });
+    frames(w);
+    assert.ok(clamped > 0, 'applyPanel() triggered a DOM replacement that clamped scroll');
+    assert.equal(sx, 12, 'applyPanel() restores window.scrollX');
+    assert.equal(sy, 420, 'applyPanel() restores window.scrollY');
+    assert.equal(deck.scrollTop, 180, 'applyPanel() restores .needs-deck-canvas.scrollTop');
+    assert.deepEqual(calls.at(-1), [12, 420], 'applyPanel() calls window.scrollTo with saved coordinates');
+
+    // redrawParts(): trigger a gated GET /part, then enable clamping only when the part reply runs redrawParts().
+    clampOnReplace = false;
+    const partV4 = scopedSnap('sample', 'run-a', { declined: 6 }, { partRevs: { declined: { heals: 4 } }, healsSummary: { active: 1, byRepo: { sample: 1 } } }).panels.declined;
+    w.sources[0].emit('panel', { id: 'declined', rev: 6, partRevs: { heals: 4 }, part: partV4, updatedAt: first.updatedAt });
+    await settle();
+    assert.equal(fetchCount, 2, 'second GET /part is in flight for redrawParts()');
+    sx = 12; sy = 420; deck.scrollTop = 180; calls.length = 0; clamped = 0; clampOnReplace = true;
+    releaseV4();
+    await settle(); await settle();
+    frames(w);
+    assert.ok(clamped > 0, 'redrawParts() triggered a DOM replacement that clamped scroll');
+    assert.equal(sx, 12, 'redrawParts() restores window.scrollX');
+    assert.equal(sy, 420, 'redrawParts() restores window.scrollY');
+    assert.equal(deck.scrollTop, 180, 'redrawParts() restores .needs-deck-canvas.scrollTop');
+    assert.deepEqual(calls.at(-1), [12, 420], 'redrawParts() calls window.scrollTo with saved coordinates');
+  } finally {
+    w.Element.prototype.replaceChildren = origReplace;
+    w.Element.prototype.replaceWith = origReplaceWith;
+  }
+});
+
+// Bug it catches (#3905 D2): newView() only checked busy(), so a newer Board deploy reloaded the page mid-scroll,
+// mid-touch, or while an overlay or dialog was open.
+test('newView() defers auto-reload for scrollY, deck scrollTop, active touch, #overlay-bg, and dialog[open], then reloads when idle', async () => {
+  const { w } = fed();
+  await settle();
+  let sy = 120;
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => sy });
+  let deck = w.document.querySelector('.needs-deck-canvas');
+  if (!deck) {
+    deck = w.document.createElement('div');
+    deck.className = 'needs-deck-canvas';
+    w.document.body.append(deck);
+  }
+  const bg = $(w, '#overlay-bg');
+
+  // window.scrollY > 0 defers auto-reload and reveals #new-view.
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'window.scrollY > 0 defers auto-reload');
+  assert.equal($(w, '#new-view').hidden, false, '#new-view is revealed while scrolled down');
+
+  // .needs-deck-canvas.scrollTop > 0 defers auto-reload.
+  sy = 0;
+  deck.scrollTop = 50;
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, '.needs-deck-canvas.scrollTop > 0 defers auto-reload');
+
+  // Active touch/scroll gesture (app.scrolling()) defers auto-reload.
+  deck.scrollTop = 0;
+  w.document.body.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+  assert.equal(coreOf(w).scrolling(), true, 'touchstart sets app.scrolling() true');
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'active touch gesture defers auto-reload');
+
+  // Clear touch hold, then open #overlay-bg: still deferred.
+  const end = new w.Event('touchend', { bubbles: true });
+  end.touches = [];
+  w.document.body.dispatchEvent(end);
+  advance(w, 400);
+  assert.equal(coreOf(w).scrolling(), false, 'app.scrolling() clears 400 ms after touchend');
+  bg.hidden = false;
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'open #overlay-bg defers auto-reload');
+
+  // Hide #overlay-bg, then open <dialog open>: still deferred.
+  bg.hidden = true;
+  const dlg = w.document.createElement('dialog');
+  dlg.setAttribute('open', '');
+  w.document.body.append(dlg);
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'open <dialog open> defers auto-reload');
+
+  // Returning to idle at scrollY === 0 with no overlay/dialog lets tick() auto-reload.
+  dlg.remove();
+  tick(w, 1000);
+  assert.equal(w.navigations, 1, 'idle page at scrollY === 0 auto-reloads on tick');
+});
+
+// Bug it catches (#3905 D2): readingBusy() must not block background-tab auto-reloads when doc.hidden is true.
+test('newView() still auto-reloads when the page is hidden even while scrolled down with an overlay open', async () => {
+  const { w } = fed();
+  await settle();
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => 200 });
+  $(w, '#overlay-bg').hidden = false;
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'visible scrolled page with open overlay defers auto-reload');
+  assert.equal($(w, '#new-view').hidden, false, '#new-view is revealed while deferred');
+  seen(w, false);
+  assert.equal(w.navigations, 1, 'hiding the tab auto-reloads despite readingBusy()');
+});
+
+// Bug it catches (#3905 D2): adding readingBusy() to busy() or the #reload handler would block explicit Reload clicks
+// while scrolled down or viewing an overlay; Reload must check only busy() and holds.
+test('manual #reload click ignores readingBusy() but still waits on busy()', async () => {
+  const { w } = fed();
+  await settle();
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => 200 });
+  $(w, '#overlay-bg').hidden = false;
+  const input = w.document.createElement('input');
+  input.type = 'text';
+  input.setAttribute('aria-label', 'Draft note');
+  w.document.body.append(input);
+  input.value = 'unsaved text';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'typed draft and readingBusy() defer auto-reload');
+  assert.equal($(w, '#new-view').hidden, false, '#new-view is revealed');
+
+  // While busy() is true, manual #reload still blocks and explains why.
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 0, 'manual #reload still waits while busy() is true');
+  assert.match($(w, '#new-view').textContent, /loads once you finish/, 'notice explains busy() blocked manual #reload');
+
+  // Clearing busy() while keeping scrollY > 0 and #overlay-bg open lets manual #reload reload immediately.
+  input.value = '';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  input.blur();
+  assert.equal(w.navigations, 0, 'clearing busy() still defers auto-reload while scrolled with open overlay');
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 1, 'manual #reload reloads immediately while only readingBusy() is true');
 });

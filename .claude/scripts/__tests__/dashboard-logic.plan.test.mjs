@@ -84,6 +84,29 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
 });
 
+// Bug it catches (#3902): draftWhy() stayed clear for a non-draft unanswered turn, allowing a guaranteed-refused /draft,
+// while blocking a failed draft turn that Draft Plan & Issues should resume instead.
+test('draftWhy blocks non-draft unanswered turns and keeps failed draft turns enabled', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: false };
+  assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 1, state: 'failed' }), 'Retry the unanswered turn first.');
+  assert.equal(RV.draftWhy({ ...p, run: 2, state: 'stopped' }), 'Retry the unanswered turn first.');
+  assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 2, state: 'failed' }), '');
+});
+
+// Bug it catches (#3902): resumeArm() dropped dr.reseat[plan.id] or let an incomplete reseat arm POST /resume.
+test('PLAN_ACTIONS.resumeArm validates dr.reseat and attaches seat and retryRun', () => {
+  const { resumeArm } = ctx.window.PLAN_ACTIONS;
+  const role = { clis: { claude: { models: ['claude-opus-5-5'], efforts: ['low', 'medium', 'high'] } } };
+  const plan = { id: '0123456789ab', planRev: 3, state: 'failed', run: 2, cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
+  const bad = resumeArm(plan, { reseat: { [plan.id]: { cli: 'claude', model: '', effort: 'high' } } }, role, 'Retry');
+  assert.match(bad.error, /Pick the Planner's CLI and model before you retry/);
+  const reseat = { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' };
+  const ok = resumeArm(plan, { reseat: { [plan.id]: reseat } }, role, 'Retry');
+  assert.deepEqual(plain(ok.body), { rev: 3, seat: reseat });
+  assert.deepEqual(plain(ok.more.reseat), reseat);
+  assert.equal(ok.act, 'resume');
+});
+
 // Bug it catches (#3603): Review with Another Model stayed enabled before a draft existed or while a run was active,
 // or blocked access to an existing review round when the draft became stale or another run started.
 test('reviewDrawerWhy blocks opening before a fresh draft or during a run unless a prior review round exists', () => {
@@ -882,14 +905,33 @@ test('plan file currentPreflight and preflightSummary: summarizes passed checks 
   assert.equal(PF.preflightSummary({ ...single, filing: { state: 'done', issues: [] } }, singleBatch, curOk, {}).state, 'filed');
 });
 
-// Bug it catches (#3607): Plan spend ($X.XX / $5.00) had no tooltip explaining budget cap behavior matching planAtCap.
+// Bug it catches (#3607, #3903): Plan spend ($X.XX / $5.00) tooltip must explain budget cap behavior and raising the limit to continue.
 test('plan actions spendTip: explains budget cap behavior under cap, at cap, unpriced, and uncapped', () => {
   const { spendTip } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendTip({ money }, null), '');
-  assert.match(spendTip({ money }, { spent: 0.12, planusd: 5 }), /\$5\.00.*stop/i);
-  assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*new plan/i);
+  assert.match(spendTip({ money }, { spent: 0.12, planusd: 5 }), /\$5\.00.*stop.*raise.*continue/i);
+  assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*raise.*continue.*new plan/i);
   assert.match(spendTip({ money }, { spent: null, planusd: 5 }), /not priced.*\$5\.00/i);
   assert.match(spendTip({ money }, { spent: 1, planusd: 0 }), /No budget cap/i);
+});
+
+// Bug it catches (#3903): budget dialog default/validation must reject invalid amounts, >6 decimals, and <= spent when continuing.
+test('plan actions budgetDefault and parseBudgetUsd: enforce decimal contract and spent floor', () => {
+  const { budgetDefault, parseBudgetUsd } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
+  assert.equal(budgetDefault({ spent: 5.12, planusd: 5 }, true), '11');
+  assert.equal(budgetDefault({ spent: 5, planusd: 5 }, true), '10');
+  assert.equal(budgetDefault({ spent: 0.12, planusd: 7.5 }, false), '7.5');
+  assert.equal(budgetDefault({ spent: 0.12, planusd: 0 }, false), '6');
+  assert.deepEqual(plain(parseBudgetUsd('12.50', 5, true, money)), { usd: 12.5 });
+  assert.deepEqual(plain(parseBudgetUsd('10.123456', 5, false, money)), { usd: 10.123456 });
+  assert.match(parseBudgetUsd('0', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('0.0001', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('5.1234567', 0, false, money).error, /6 decimal/);
+  assert.match(parseBudgetUsd('abc', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('05', 0, false, money).error, /\$0\.01/);
+  assert.match(parseBudgetUsd('5', 5, true, money).error, /above.*\$5\.00/);
+  assert.match(parseBudgetUsd('4.99', 5, true, money).error, /above.*\$5\.00/);
+  assert.deepEqual(plain(parseBudgetUsd('5', 5, false, money)), { usd: 5 });
 });
 
 // Bug it catches (#3611): Copy Markdown enabled without loaded rev-matched Markdown, dropped its 2-second confirmation

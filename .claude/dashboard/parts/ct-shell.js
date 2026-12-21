@@ -10,8 +10,8 @@
 // popovers, Preferences and Keys take the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS).
 (() => {
   'use strict';
-  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM, CT_UPD = window.CT_SHELL_UPDATE, UPD_R = window.UPDATE_RULES;  // TOP: parts/ct-top.js, the top row's figures
-  if (!CT || !OV || !TOP || !CT_TERM || !CT_UPD || !UPD_R || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
+  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM, CT_UPD = window.CT_SHELL_UPDATE, CT_ALERTS = window.CT_SHELL_ALERTS, UPD_R = window.UPDATE_RULES;  // TOP: parts/ct-top.js, the top row's figures
+  if (!CT || !OV || !TOP || !CT_TERM || !CT_UPD || !CT_ALERTS || !UPD_R || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawTabs and tick, which the shell's wrap.
   let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null,
@@ -395,43 +395,9 @@
     b.setAttribute('aria-label', n === null ? 'Needs you: not read' : `Needs you: ${n}`);
   }
   // ---- the alert strip, the view ribbon and the steering bar ----
-  // A line of the alert strip; its button runs fn, on a second click when twice (a restart costs the collector's time).
-  function alertRow(word, text, label, fn, twice) {
-    const row = h('div', 'ct-row-wrap ct-alert'), b = h('button', 'btn btn-primary', label);
-    b.type = 'button';
-    if (twice) app.twice(b, 'spend', 'Click again to restart the Board\'s feed', fn); else b.addEventListener('click', fn);
-    row.append(app.chip(word, 'warn'), h('span', null, text), b);
-    return row;
-  }
-  // A control of the machine head, pressed from the strip; Machine Pulse opens on what the host answered.
-  const pressHead = (act) => () => { const el = headEl().querySelector(`[data-act="${act}"]`); if (el) el.click(); if (act === 'machine-resume') toggle('pill-pulse', true); };
-  // The feed restarted (the strip, Machine Pulse or Menu): what the host answers goes in the strip's note, which shows it
-  // and places the top row right away (and again when the reply arrives), so a phone dock moves below the KPI row at once.
-  function restartFeed() {
-    const sync = () => { drawAlerts(); if (TOP.place(app)) tileLinks(); };
-    app.restart().then(sync);
-    sync();
-  }
-  function drawAlerts() {
-    const box = byId('ct-alerts'), paused = app.machinePart() !== null && app.machineState() === 'paused', limit = limited();
-    const why = headEl().querySelector('.machine-paused'), text = why ? why.textContent : '';
-    // Polling (app-feed.js status()): fresh data with no live feed, which index.html does not count a fault.
-    const polling = byId('status').dataset.word === 'Polling';
-    const updRow = upd.alertNode();
-    if (keyed(box, [paused, limit, text, polling, updRow ? updRow.key : null])) {
-      const rows = [];
-      if (paused) rows.push(alertRow('Machine paused', text || app.pausedSaid('paused', null, null), 'Resume all projects', pressHead('machine-resume')));
-      if (limit) rows.push(alertRow('Paused by the all-projects daily limit', text, 'Raise or turn off the limit', pressHead('machine-raise')));
-      if (polling) rows.push(alertRow('Polling', 'The live feed is not open. The page reads the Board\'s data again at each refresh.', 'Restart the Board\'s feed', restartFeed, true));
-      if (updRow) rows.push(updRow.node);
-      box.replaceChildren(...rows);
-    }
-    const banner = byId('banner'), feed = !banner.hidden || !byId('restart').hidden, fresh = !byId('new-view').hidden;
-    const noted = byId('restart-note').textContent.trim() !== '';
-    const hasWarn = paused || limit || polling;
-    app.setHidden(byId('alert-strip'), !(box.childElementCount || feed || fresh || noted));
-    app.setData(byId('alert-strip'), 'tone', hasWarn ? 'warn' : feed ? banner.dataset.tone || 'bad' : updRow ? updRow.tone : 'info');
-  }
+  const alerts = CT_ALERTS.create({ app: () => app, byId, headEl, limited, toggle, keyed, TOP, tileLinks, upd: () => upd, isStarted: () => started });
+  const restartFeed = () => alerts.restartFeed();
+  const drawAlerts = () => alerts.drawAlerts();
   // The count a panel's head shows (app-feed.js putCount()), or null.
   const panelCount = (id) => { const p = app.panels.get(id); return p && p.count && !p.count.hidden && p.count.textContent !== '' ? p.count.textContent : null; };
   // The count Rules' own bar gives view k (parts/rules-studio.js, its buttons hidden here: ct-shell.css), or null.
@@ -926,7 +892,8 @@
     if (typeof window.ResizeObserver === 'function') new window.ResizeObserver(() => navFit()).observe(nav);
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
-    window.addEventListener('resize', () => { drawScope(); drawNav(); });  // Scope's words for the width, before TOP.start's resize places it
+    const heightOnly = DA.heightOnlyWatch();
+    window.addEventListener('resize', () => { if (!heightOnly()) { drawScope(); drawNav(); } });  // Scope's words for the width, before TOP.start's resize places it
     TOP.start(app, { before: onTileBefore, after: onTileAfter, placed: tileLinks, narrow });
     document.querySelector('.ct-brand').addEventListener('click', onNav);
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });

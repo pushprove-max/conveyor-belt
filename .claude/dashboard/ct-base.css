@@ -349,6 +349,7 @@ button, input { font: inherit; color: inherit; }
 .plan-head .btn { min-height: 28px; padding: 3px 9px; font-size: var(--fs-xs); }
 .plan-id-chip { font-family: var(--mono); }
 .plan-tools > .fact-measure { margin-left: auto; flex: none; white-space: nowrap; }
+.plan-budget-edit { flex: none; white-space: nowrap; }
 .plan-title { font-size: var(--fs-md); overflow-wrap: anywhere; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-resume { overflow-wrap: anywhere; }
@@ -521,6 +522,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-name-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plan-confirm [role="alert"] { color: var(--bad); }
 .plan-confirm [role="alert"]:empty { display: none; }
+.plan-budget-adds { gap: 6px; }
 dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw; max-height: 90dvh; }
 .plan-edit-modal .plan-start-foot { align-items: center; }
 .plan-edit-tools { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }

@@ -928,11 +928,15 @@ When the Board gets a new version, an open page loads it again by itself if you 
 using it when a field has the cursor, a field has text that you typed (also on another tab), the release notes box
 has an edit (also when you cleared the text), a button or a question
 waits for you to confirm (a button in a collapsed panel does not count), or a request has no answer yet. The read of **Open at start** is the one request that does
-not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
+not count, as the new version reads it again as it loads. It also waits to reload by itself while the page or the
+Needs You deck is scrolled down, while a scroll or touch gesture is active, or while an overlay or dialog is open.
+While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for
-example when you clear a text field (other than the release notes box) and move focus off it, or when you go to another
+example when you clear a text field (other than the release notes box) and move focus off it, when you return to the
+top and close the overlay, or when you go to another
 browser tab. For the release notes box, clearing the text keeps waiting until you click **Save and check** or
-**Cancel** (or go to another browser tab). Click **Reload** to load the new version at once when nothing is lost.
+**Cancel** (or go to another browser tab). Click **Reload** to load the new version at once when nothing is lost
+(being scrolled down or having an overlay open does not block **Reload**).
 While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
 request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.
@@ -1237,7 +1241,7 @@ Before you open a plan, the later steps target only an active plan: a running ac
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
-The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions and **Plan spend**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
+The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
 
 In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
@@ -1265,13 +1269,13 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat (or the plan's own seat for **Retry last turn**). On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
 Until the Board reads the new plan, the workspace shows **Starting plan…** with a ring and a preview of the brief.
 The Board opens **2. Decisions** when it reads the new plan. **1. Brief** returns to the list.
-At the cap, **New plan** opens the project's draft.
+When spend reaches the cost limit, the bar shows **Cost limit reached** with spent versus limit. Click **Raise limit & continue** to open the cost limit dialog. It asks to raise the limit and continue, pre-fills a limit above current spend and offers **+$5**, **+$10** and **+$25** buttons. Enter a limit above current spend and confirm to save the new limit. If the refreshed plan still has an unanswered turn, the Board automatically resumes it on the selected **Planner** seat. **New plan** still opens the project's draft.
 Status notices above the workspace match their tone: green for success, amber for warnings and red for errors. Click **Close** to dismiss a notice when no action is running. When an error notice appears off-screen, the Board scrolls it into view.
 
 The running bar tells you what the run makes, when it started and how long it has run. The time
@@ -1290,7 +1294,7 @@ written the styles and started the page body. Conveyor discards the preview when
 If the planner stops before it answers, the bar says “the run's process is gone”.
 Below the plan's spending cap, **Retry last turn** replaces **Stop**.
 If the CLI still runs, Conveyor refuses the retry. Choose **Stop** to stop the CLI.
-**Retry last turn** runs an unanswered turn again on the same plan. You pay for the new run.
+**Retry last turn** runs an unanswered turn again on the same plan. If you changed the **Planner** menus in the open plan, the retry uses that seat. You pay for the new run.
 Click **Stop** beside the planner run or review round to end it. Both can run at the same time.
 You still pay for work already done. Only an admin can start, retry or stop a run.
 
@@ -1357,7 +1361,11 @@ If the Board cannot read a decision, it tells you how many it left out. It also 
 
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
-Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat. If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
+Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat.
+After a failed draft, **Draft Plan & Issues** resumes the unanswered draft and uses the selected Planner seat.
+If a draft already exists, **Re-draft Plan & Issues** and **Re-draft** do the same.
+While a non-draft turn has no answer, those draft buttons stay off with "Retry the unanswered turn first."
+If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
 While a draft runs, the running bar reports that the planner is drafting the plan and issues, and **Implementation Tasks** shows that the draft is running.
 The draft shows your attached screenshots, settled decisions and numbered tasks.
 Click any row under **Settled Decisions** to open that decision directly in **Decisions**.
@@ -1413,8 +1421,8 @@ it in those panels. The rest of the page still shows every project. **Filter who
 project.
 
 The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
-the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
-feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled,
+the picks, after the page reads its data with no live feed (**Polling**) for about 4 seconds or when it has a feed
+fault, after a restart of the feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled,
 available (in **Notify only** mode), draining, applying, blocked, or pinned. Everyone sees the read-only view actions
 for that state: **What's new**, **Details**, **View progress**, **View details**, or **Versions & Rollback**. Admins
 also get the action buttons for that state: **Drain & update** (or **Update now**), **Cancel**, **Sync Board**,

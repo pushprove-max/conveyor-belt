@@ -64,7 +64,8 @@
   function wireResize() {
     if (resizeWired) return;
     resizeWired = true;
-    window.addEventListener('resize', onResize);
+    const heightOnly = window.DASH_APP.heightOnlyWatch();
+    window.addEventListener('resize', () => { if (!heightOnly()) onResize(); });
   }
   function detailDrawerEl() {
     if (detailDrawer) return detailDrawer;
