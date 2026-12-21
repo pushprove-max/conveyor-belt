@@ -1781,7 +1781,9 @@ The Board records each successful action in the ruling log.
   running and latest versions, the update policy, any pin, the launcher state, and any active worker progress. The
   Board also starts a machine-wide Conveyor update with `conveyor.sh self-update apply --auto` when all of these hold:
   `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
-  `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, and `updates.when`
+  `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, the target is not
+  an ancestor of the running commit and the commit order can be read (fetching the target into `mirror.git` first when
+  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), and `updates.when`
   allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`,
   `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks
   again. Admins manage updates, pins, rollbacks, skips in `update-dismissed.json`, and policy over HTTPS through the

@@ -300,10 +300,8 @@ LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_lim
 # (lib/card.sh) loads the card's files, so the paths set below name it; git -C "$HERE" and the loop's reads stay on HERE.
 # shellcheck disable=SC2034 # read by lib/records.sh, lib/claim.sh, lib/control.sh and the other files conveyor.sh sources beside this one
 CODE=${CONVEYOR_CODE:-$HERE}
-# Whether the plugin folder this engine is in is a clone of its own (not a copy inside a repository kept above it).
-# Here, as every command sources this file: jqran() below, which any command can run, calls it (a `pick replay`, which
-# sources no lib/install.sh, failed with `ownclone: command not found`); mainof() and releaseof() (lib/install.sh) too.
-ownclone() { [ "$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" = "${HERE%/*}" ]; }
+# Whether the plugin folder this engine is in is a clone of its own lives in ownclone() (lib/portable.sh), sourced by
+# conveyor.sh and dashboard.sh before this file and lib/install.sh.
 # jqran <variable> <file in jq/>: sets <variable> to that jq program file's text at RAN, the commit this process loaded,
 # read once per commit and kept in JQRAN (key <RAN>:<file>). A program run with shell defs the process loaded must be
 # the file of that same commit: a loop from its checkout, once a landing moves the checkout past RAN, reads the file

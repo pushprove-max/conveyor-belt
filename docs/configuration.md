@@ -1831,6 +1831,14 @@ in **Rules › All projects** on the Board (except `keepVersions`), with `convey
   `by` (actor name), and `reason` (0 to 240 characters). A non-null pin pauses auto-update until cleared. Rollback
   and version pinning write this object automatically.
 
+An automatic update never installs a commit that the running commit already contains. Before it starts an apply, the
+Board's update pass and `self-update apply --auto` run `git merge-base --is-ancestor <target> <running commit>` in the
+plugin repository (fetching the target into `mirror.git` first when local repositories do not hold it). If the target
+is an ancestor of the running commit, automatic update skips it with the reason `older`. If the commit order cannot be
+read (for example, the fetch fails, the history is shallow, or the running commit id is unavailable), automatic update
+skips it with the reason `unknown-order`. A manual `self-update apply` and `self-update rollback` can still target an
+older commit.
+
 On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
 policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board
 ([Board update endpoints](#board-update-endpoints)).

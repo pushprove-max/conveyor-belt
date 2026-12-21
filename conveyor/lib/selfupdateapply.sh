@@ -579,7 +579,7 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason>
 
 # `conveyor.sh self-update apply [--target <sha|tag>] [--now] [--auto]`
 selfupdate_apply() {
-  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved=''
+  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved='' order='' src=''
   while [ $# -gt 0 ]; do
     case $1 in
       --target) [ $# -ge 2 ] || { echo "conveyor: --target requires a value" >&2; return 2; }; target=$2; shift 2 ;;
@@ -616,6 +616,15 @@ selfupdate_apply() {
     run=$(_su_running_commit)
     if [ "$sha" = "$run" ]; then
       echo "conveyor: already on $ver (${sha:0:7})"
+      return 0
+    fi
+    order=$(p_commit_order "$sha" "$run" "${VERSIONS:-}" "${HERE:+${HERE%/*}}")
+    if [ "$order" = unknown-order ] && [[ $sha =~ ^[0-9a-f]{40}$ && $run =~ ^[0-9a-f]{40}$ ]] && [ -n "${VERSIONS:-}" ]; then
+      src=$(releaserepo 2>/dev/null || :)
+      [ -z "$src" ] || order=$(p_commit_order "$sha" "$run" "$VERSIONS" "${HERE:+${HERE%/*}}" "$src")
+    fi
+    if [ -n "$order" ]; then
+      echo "conveyor: auto-update skipped ($order) for $ver (${sha:0:7})"
       return 0
     fi
   fi

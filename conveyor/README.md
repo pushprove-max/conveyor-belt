@@ -4285,7 +4285,8 @@ Subcommands:
   and accepts `--limit` from `1` to `50`.
 - `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
   for cards when no release run is active. `--auto` returns `0` with no change when `updates.pin` is set, `updates.mode`
-  is not `auto`, or the machine already runs the target.
+  is not `auto`, the machine already runs the target, the target is an ancestor of the running commit (`older`), or the
+  commit order cannot be read (`unknown-order`).
 - `self-update rollback [<tag|sha>] [--now] [--reason <text>]`: switches to the given target or the previous taken
   local install and sets `updates.pin` automatically so auto-update stays paused.
 - `self-update cancel`: requests cancellation during `staging` or `precheck`, or cancels a waiting drain. It refuses

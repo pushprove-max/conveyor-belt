@@ -565,3 +565,47 @@ p_env() { # <pid> <name>
 }
 # Whether <zone> is a time zone as the Board sends it, its IANA name (America/New_York, Etc/GMT+5), safe to set as TZ.
 p_zone() { [[ ${#1} -le 64 && $1 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; } # <zone>
+
+# Whether the plugin folder this engine is in is a clone of its own (not a copy inside a repository kept above it).
+# Here, as conveyor.sh and dashboard.sh both source this file (jqran() in lib/paths.sh, lib/install.sh and
+# dashboard_service.sh call it).
+ownclone() { [ "$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" = "${HERE%/*}" ]; }
+
+# Initializes bare mirror <mirror> if needed and fetches refs from <src> when <commit> is missing.
+# Caller must hold <mirror>.lock.
+p_mirror_fetch_locked() { # <mirror> <commit> <src> [<timeout>]
+  local m=$1 c=$2 src=$3 tout=${4:-60}
+  git init -q --bare "$m" \
+    && { git --no-replace-objects -C "$m" cat-file -e "$c^{commit}" \
+      || timeout "$tout" git -C "$m" fetch -q --no-tags "$src" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'; } \
+    && git --no-replace-objects -C "$m" cat-file -e "$c^{commit}"
+}
+
+# Prints "older" when <target> is an ancestor of <running> in a plugin repository, "unknown-order" when the relation
+# cannot be read, or nothing when <target> is not older. With <fetch_src>, fetches <target> into mirror.git under
+# mirror.git.lock when local repositories do not yet hold it, then checks mirror.git.
+p_commit_order() { # <target> <running> <versions_dir> [<plugin_root>] [<fetch_src>]
+  local tc=$1 run=$2 vers=${3:-} root=${4:-} src=${5:-} repo='' rc=0 shallow='' m='' fetched=0
+  local -a repos=()
+  [[ $tc =~ ^[0-9a-f]{40}$ && $run =~ ^[0-9a-f]{40}$ ]] || { echo unknown-order; return 0; }
+  [ -z "$vers" ] || repos+=("$vers/mirror.git" "$vers/$run" "$vers/$tc")
+  [ -z "$root" ] || repos+=("$root")
+  while :; do
+    for repo in "${repos[@]}"; do
+      [ -d "$repo" ] && { [ -e "$repo/.git" ] || { [ -f "$repo/HEAD" ] && [ -d "$repo/objects" ]; }; } || continue
+      rc=0
+      git --no-replace-objects -C "$repo" merge-base --is-ancestor "$tc" "$run" >/dev/null 2>&1 || rc=$?
+      case $rc in
+        0) echo older; return 0 ;;
+        1) shallow=$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null) || shallow=true
+           [ "$shallow" != false ] || return 0 ;;
+      esac
+    done
+    [ "$fetched" = 0 ] && [ -n "$src" ] && [ -n "$vers" ] || break
+    fetched=1; m=$vers/mirror.git
+    mkdir -p "$vers" 2>/dev/null \
+      && ( flock -w 60 9 || exit 1; p_mirror_fetch_locked "$m" "$tc" "$src" 60 ) 9>>"$m.lock" 2>/dev/null || break
+    repos=("$m")
+  done
+  echo unknown-order
+}

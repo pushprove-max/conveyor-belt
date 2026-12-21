@@ -285,11 +285,20 @@ write_conveyor_update() {
   rm -f "$tmp"
   return 1
 }
+# _update_plugin_src -- prints the plugin repository URL using install.sh's releaserepo().
+_update_plugin_src() {
+  local root=${BOARD:+${BOARD%/*}}
+  [ -n "$root" ] && [ -f "$root/conveyor/lib/install.sh" ] || return 1
+  (
+    HERE=$(cd "$root/conveyor" && pwd -P) || exit 1
+    . "$HERE/lib/install.sh" && releaserepo
+  ) 2>/dev/null
+}
 # update_auto_skip <check_ok> <in_backoff> <status_ok> <status_json> <target_ver> <target_commit> <now> <dismissed_ok> <skipped>
 # Prints a short skip reason when auto-apply must not run, or prints nothing when all guards allow apply --auto.
 update_auto_skip() {
   local check_ok=$1 in_backoff=$2 status_ok=$3 sjson=$4 tver=$5 tcommit=$6 now=$7 d_ok=$8 skipped=$9
-  local mode pin_set when win run_commit
+  local mode pin_set when win run_commit vers=${XDG_DATA_HOME:-${HOME:-}/.local/share}/conveyor/versions root=${BOARD:+${BOARD%/*}} order='' src=''
   [ "$in_backoff" = 0 ] || { echo backoff; return 0; }
   [ "$check_ok" = 1 ] || { echo check-failed; return 0; }
   [ "$status_ok" = 1 ] || { echo status-failed; return 0; }
@@ -300,6 +309,8 @@ update_auto_skip() {
   [ "$pin_set" = 0 ] || { echo pinned; return 0; }
   [[ $tcommit =~ ^[0-9a-f]{40}$ ]] || { echo no-target; return 0; }
   [ "$tcommit" != "$run_commit" ] || { echo up-to-date; return 0; }
+  order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root")
+  [ "$order" != older ] || { echo older; return 0; }
   [ "$d_ok" = 1 ] || { echo dismissed-invalid; return 0; }
   [ -z "$skipped" ] || { [ "$tver" != "$skipped" ] && [ "$tcommit" != "$skipped" ]; } || { echo skipped; return 0; }
   if jq -e --arg tc "$tcommit" 'any(.projects[]?; (.refused | objects) and .refused.commit == $tc)' <<<"$sjson" >/dev/null 2>&1; then
@@ -309,6 +320,13 @@ update_auto_skip() {
     in_update_window "$win" "$now" || { echo outside-window; return 0; }
   elif [ "$when" != idle ]; then
     echo "when:${when:-unknown}"; return 0
+  fi
+  if [ "$order" = unknown-order ]; then
+    if [[ $run_commit =~ ^[0-9a-f]{40}$ ]]; then
+      src=$(_update_plugin_src) || src=''
+      [ -z "$src" ] || order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root" "$src")
+    fi
+    [ -z "$order" ] || { echo "$order"; return 0; }
   fi
 }
 # _update_worker_running <lock_file> -- 0 when a live self-update worker holds <lock_file> (matching selfupdateapply.sh).

@@ -574,9 +574,18 @@ grep -qF '"No login on this device" is off' <<<"$ns_out" \
 # did not schedule self-update apply --auto under policy/pin/skip/refused/quiet-window/backoff guards, while
 # checkout-mode Boards must keep origin/main fast-forward and RESTART_FILES restart unchanged.
 CU=$T/conveyor-update
-CU_SHA_OLD=$(printf '1%.0s' {1..40})
-CU_SHA_NEW=$(printf '2%.0s' {1..40})
-CU_SHA_OTH=$(printf '3%.0s' {1..40})
+mkdir -p "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions"
+git init -q -b main "$CU/plugin-src"
+git -C "$CU/plugin-src" config user.name test && git -C "$CU/plugin-src" config user.email test@example.com
+echo old > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" add v.txt && git -C "$CU/plugin-src" commit -qm old
+CU_SHA_OLD=$(git -C "$CU/plugin-src" rev-parse HEAD)
+echo new > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" commit -qam new
+CU_SHA_NEW=$(git -C "$CU/plugin-src" rev-parse HEAD)
+git -C "$CU/plugin-src" checkout -q -b oth "$CU_SHA_OLD"
+echo oth > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" commit -qam oth
+CU_SHA_OTH=$(git -C "$CU/plugin-src" rev-parse HEAD)
+CU_SHA_UNK=$(printf '4%.0s' {1..40})
+git clone -q --bare "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions/mirror.git"
 CU_INST=$CU/versions/$CU_SHA_OLD
 mkdir -p "$CU_INST/.claude/scripts" "$CU_INST/conveyor" "$CU/proj" "$CU/other" "$CU/out" "$CU/home" "$CU/xdg/conveyor/machine" "$CU/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_INST/.claude/scripts/"
@@ -624,16 +633,16 @@ esac
 EOF
 chmod +x "$CU_INST/conveyor/conveyor.sh"
 
-cu_fixtures() { # <mode> <when> <windowUtc> <pin_json> <refused_json> <latest_ver> <latest_commit> [check_err]
-  local mode=$1 when=$2 win=$3 pin=$4 ref=$5 lver=$6 lcom=$7 cerr=${8:-null}
-  jq -cn --arg v "1.0.0" --arg c "$CU_SHA_OLD" --arg m "$mode" --arg w "$when" --arg win "$win" \
+cu_fixtures() { # <mode> <when> <windowUtc> <pin_json> <refused_json> <latest_ver> <latest_commit> [check_err] [run_commit]
+  local mode=$1 when=$2 win=$3 pin=$4 ref=$5 lver=$6 lcom=$7 cerr=${8:-null} rcom=${9-$CU_SHA_OLD}
+  jq -cn --arg v "1.0.0" --arg c "$rcom" --arg m "$mode" --arg w "$when" --arg win "$win" \
     --argjson pin "$pin" --argjson ref "$ref" '{
-      running: {version: $v, commit: $c, source: "install", machineCommit: $c, defaultVersion: $c, defaultVersionPath: "/x/default-version"},
+      running: {version: $v, commit: (if $c == "" then null else $c end), source: "install", machineCommit: (if $c == "" then null else $c end), defaultVersion: (if $c == "" then null else $c end), defaultVersionPath: "/x/default-version"},
       policy: {mode: $m, channel: "releases", when: $w, windowUtc: $win, checkMinutes: 30, keepVersions: 3, pin: $pin},
       pin: $pin,
       launcher: {path: "/home/u/.local/bin/conveyor", state: "user-managed", target: null},
       cache: null,
-      installed: [{commit: $c, version: $v}],
+      installed: [{commit: (if $c == "" then null else $c end), version: $v}],
       activity: {activeCards: 0, releaseRunning: false, releaseRepo: null},
       projects: [{repo: "proj", main: "/proj", refused: $ref, activeCards: 0, releaseRunning: false}]
     }' > "$CU/status.json"
@@ -647,7 +656,7 @@ cu_fixtures() { # <mode> <when> <windowUtc> <pin_json> <refused_json> <latest_ve
 cu_run() { # <epoch> [extra env...]
   local now=$1; shift
   : > "$CU/conv.log"
-  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" PATH="$CU/bin:$PATH" \
+  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
     CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$now" \
     "$@" bash "$CU_INST/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err"
 }
@@ -800,7 +809,7 @@ cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_hist
 mkdir -p "$CU/proj/conveyor/lib"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$CU/proj/conveyor/lib/"
 rm -f "$CU/out/cache/update-fetched"
-env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" PATH="$CU/bin:$PATH" \
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
   CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
   bash "$CU/proj/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
   || fail "checkout-mode --update failed: $(cat "$CU/upd.err")"
@@ -808,6 +817,63 @@ env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" PATH="$C
 [ ! -e "$CU/out/conveyor-update.json" ] || fail "checkout-mode --update wrote conveyor-update.json"
 [ "$(jq -c '[.install, .error, .moved.to]' "$CU/out/update.json")" = "[null,null,\"${CU_HEAD_NEXT:0:12}\"]" ] \
   || fail "checkout-mode --update wrote wrong update.json: $(cat "$CU/out/update.json")"
+
+# 11. Bug it catches (#3921): in mode auto, a running commit newer than the release target started self-update apply
+# --auto instead of skipping with older, and unreadable/missing/shallow commit order did not fail closed with unknown-order.
+cu_fixtures auto idle 03:00-05:00 null null v1.0.0 "$CU_SHA_OLD" null "$CU_SHA_NEW"
+cu_run "$E_2330" || fail "installed --update failed for older target: $(cat "$CU/upd.err")"
+! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"older"]' ] \
+  || fail "older target was not skipped with older: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
+cu_fixtures auto idle 03:00-05:00 null null v1.2.0 "$CU_SHA_UNK" null "$CU_SHA_NEW"
+cu_run "$E_2330" || fail "installed --update failed for unknown target: $(cat "$CU/upd.err")"
+! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
+  || fail "missing target commit did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
+cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW" null ""
+cu_run "$E_2330" || fail "installed --update failed with missing running commit: $(cat "$CU/upd.err")"
+! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
+  || fail "missing running commit did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
+mkdir -p "$CU/shallow/conveyor/versions"
+git clone -q --depth 1 --branch main "file://$CU/plugin-src" "$CU/shallow/conveyor/versions/mirror.git"
+git -C "$CU/shallow/conveyor/versions/mirror.git" fetch -q --depth 1 origin oth
+sh_ord=$(bash -c 'source "$1" && p_commit_order "$2" "$3" "$4"' _ "$HERE/../../conveyor/lib/portable.sh" "$CU_SHA_OTH" "$CU_SHA_NEW" "$CU/shallow/conveyor/versions")
+[ "$sh_ord" = unknown-order ] || fail "shallow repo non-ancestor did not return unknown-order: got [$sh_ord]"
+# Unfetched newer commit on origin (missing from mirror.git, as when every project pins plugin.commit) must fetch into
+# mirror.git before checking order so automatic updates do not stall on unknown-order.
+git -C "$CU/plugin-src" checkout -q main
+echo unf > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" commit -qam unf
+CU_SHA_UNF=$(git -C "$CU/plugin-src" rev-parse HEAD)
+! git -C "$CU/home/.local/share/conveyor/versions/mirror.git" cat-file -e "$CU_SHA_UNF^{commit}" 2>/dev/null \
+  || fail "CU_SHA_UNF unexpectedly present in mirror.git before update"
+CU_UNF=$CU/unf/$CU_SHA_OLD
+mkdir -p "$CU_UNF/.claude/scripts" "$CU_UNF/conveyor/lib"
+git init -q -b main "$CU_UNF" && git -C "$CU_UNF" remote add origin "$CU/plugin-src"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_UNF/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" \
+  "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" \
+  "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$CU_UNF/conveyor/lib/"
+cp "$CU_INST/conveyor/conveyor.sh" "$CU_UNF/conveyor/conveyor.sh" && chmod +x "$CU_UNF/conveyor/conveyor.sh"
+cu_fixtures auto idle 03:00-05:00 null null v1.3.0 "$CU_SHA_UNF" null "$CU_SHA_OLD"
+: > "$CU/conv.log"
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/other" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
+  bash "$CU_UNF/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
+  || fail "installed --update failed for unfetched target: $(cat "$CU/upd.err")"
+git -C "$CU/home/.local/share/conveyor/versions/mirror.git" cat-file -e "$CU_SHA_UNF^{commit}" 2>/dev/null \
+  && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[true,null]' ] \
+  || fail "unfetched newer target was not fetched and applied: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
+cu_fixtures auto idle 03:00-05:00 null null v1.4.0 "$CU_SHA_UNK" null "$CU_SHA_OLD"
+: > "$CU/conv.log"
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/other" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
+  bash "$CU_UNF/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
+  || fail "installed --update failed for unreachable target: $(cat "$CU/upd.err")"
+! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
+  || fail "unreachable target after fetch did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
 
 # Moved from dashboard.test.sh (--update, #3227): it brings forward only the checkout the Board's code is in. Bug: a
 # Board installed for a project (its code outside the project, CONVEYOR_MAIN the project) fast-forwarded the project's

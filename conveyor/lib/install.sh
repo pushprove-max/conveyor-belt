@@ -49,10 +49,7 @@ install() { # <commit> [<repository>]
     # the first made (exit 3), where it took the first one's folder away before it was moved, or moved its own into it.
     ( flock -w 600 9 || exit 1
       [ ! -e "$d" ] || exit 3
-      git init -q --bare "$m" \
-        && { git --no-replace-objects -C "$m" cat-file -e "$c^{commit}" \
-          || timeout 600 git -C "$m" fetch -q --no-tags "$src" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'; } \
-        && git --no-replace-objects -C "$m" cat-file -e "$c^{commit}" || exit 1
+      p_mirror_fetch_locked "$m" "$c" "$src" 600 || exit 1
       # Made beside its place and moved in once read-only, so a version folder is never there half made. Each install
       # makes its own folder (<commit>.part.XXXXXX), its mode as mkdir gives it: an older engine builds in <commit>.part
       # and moves it in after it lets the lock go, so that folder is never removed or used here.

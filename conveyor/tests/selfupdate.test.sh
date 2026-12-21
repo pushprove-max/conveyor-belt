@@ -553,3 +553,38 @@ t_selfupdaterelrefuse() {
     || fail "apply --now did not refuse release run cleanly: sf=$(cat "$sf") svc=$(cat "$d/svc.log" 2>/dev/null)"
   chmod -R u+w "$V" 2>/dev/null || :
 }
+
+# Bug caught (#3921): self-update apply --auto installed an older commit already in running history or ran when commit
+# order could not be read; manual apply (and t_selfupdaterollback) must still accept older commits.
+t_selfupdateautoorder() {
+  local d=$T/$CASE SU_OLD SU_NEW host sf missing=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; sf=${host%/*}/machine/self-update.json
+  # 1. Newer running commit (SU_NEW) with --auto skips older target (SU_OLD) with reason 'older'.
+  bash "$D/conveyor/conveyor.sh" install "$SU_NEW" >/dev/null 2>&1 || fail "install SU_NEW failed"
+  jq -n --arg o "$SU_OLD" --arg n "$SU_NEW" '{commit: $n, taken: [$o, $n]}' > "$R/.git/conveyor-engine.json"
+  _su_serviced "$host" "$SU_NEW"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_OLD" --auto --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(older)'* ]] && [ ! -e "$sf" ] && [ "$(jq -r '.commit' "${host%/*}/machine/loop.json")" = "$SU_NEW" ] \
+    || fail "apply --auto did not skip older target (rc=$rc): $out sf=$(cat "$sf" 2>/dev/null)"
+  # 2. Missing commit order with --auto skips with reason 'unknown-order'.
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$missing" --auto --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(unknown-order)'* ]] && [ ! -e "$sf" ] \
+    || fail "apply --auto did not skip unknown-order target (rc=$rc): $out sf=$(cat "$sf" 2>/dev/null)"
+  # 3. Manual apply (no --auto) still switches to older target SU_OLD.
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_OLD" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_OLD" ] \
+    || fail "manual apply to older target failed (rc=$rc): $out sf=$(cat "$sf" 2>/dev/null)"
+  # 4. Running SU_OLD with --auto upgrades to newer target SU_NEW.
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW" ] \
+    || fail "apply --auto did not upgrade to newer target (rc=$rc): $out sf=$(cat "$sf" 2>/dev/null)"
+  # 5. Unfetched newer commit missing from mirror.git and installed copies fetches into mirror.git instead of skipping.
+  local unf
+  git -C "$D" commit -q --allow-empty -m unf && unf=$(git -C "$D" rev-parse HEAD) && git -C "$D" push -q origin main || fail "push unf failed"
+  ! git -C "$V/mirror.git" cat-file -e "$unf^{commit}" 2>/dev/null || fail "unf unexpectedly present in mirror.git"
+  out=$(CONVEYOR_MAIN=$R bash "$V/$SU_OLD/conveyor/conveyor.sh" self-update apply --target "$unf" --auto --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$unf" ] \
+    || fail "apply --auto skipped unfetched newer target (rc=$rc): $out sf=$(cat "$sf" 2>/dev/null)"
+  chmod -R u+w "$V" 2>/dev/null || :
+}
