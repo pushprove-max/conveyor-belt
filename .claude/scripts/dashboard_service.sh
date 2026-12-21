@@ -382,7 +382,7 @@ _conveyor_update_payload() {
 update_installed() {
   local inst=$1 conv=${BOARD%/*}/conveyor/conveyor.sh mach=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine now fail_at='' in_backoff=0 backoff_until=''
   local errf s_out='' s_rc=0 s_ok=0 sjson='{}' c_out='' c_rc=0 c_ok=0 cjson='null' c_err='' prev_check='null'
-  local tver='' tcommit='' skipped='' d_ok=1 skip_reason='' auto_applied=false apply_rc=0 errs=() err_txt='' _e=''
+  local tver='' tcommit='' skipped='' d_ok=1 skip_reason='' auto_applied=false apply_out='' apply_rc=0 errs=() err_txt='' _e=''
   now=$(date +%s)
   fail_at=$(cat "$CACHE/conveyor-update-failed-at" 2>/dev/null) || fail_at=''
   if [[ $fail_at =~ ^[0-9]+$ ]] && [ "$fail_at" -le "$now" ] && [ $((now - fail_at)) -lt "$UPDATE_FAIL_BACKOFF" ]; then
@@ -439,8 +439,11 @@ update_installed() {
     fi
     if [ -z "$skip_reason" ]; then
       : > "$errf"
-      if CONVEYOR_MAIN="$PP_MAIN" timeout 120 bash "$conv" self-update apply --auto >/dev/null 2>"$errf"; then
-        auto_applied=true
+      if apply_out=$(CONVEYOR_MAIN="$PP_MAIN" timeout 120 bash "$conv" self-update apply --auto 2>"$errf"); then
+        case $'\n'$apply_out in
+          *$'\n'"conveyor: auto-update deferred (belt-busy)"*) skip_reason=belt-busy ;;
+          *) auto_applied=true ;;
+        esac
       else
         apply_rc=$?
         c_err=$(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)

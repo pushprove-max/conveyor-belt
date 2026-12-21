@@ -18,5 +18,13 @@ case ${2:-} in
   rollback) selfupdate_rollback "${@:3}" ;;
   cancel) selfupdate_cancel "${@:3}" ;;
   _worker) selfupdate_worker "${@:3}" ;;
+  _ready)
+    . "$HERE/lib/control.sh" || exit 1
+    . "$HERE/lib/issues.sh" || exit 1
+    . "$HERE/lib/lane.sh" || exit 1
+    . "$HERE/lib/fulltest.sh" || exit 1
+    . "$HERE/lib/push.sh" || exit 1
+    . "$HERE/lib/testaction.sh" || exit 1
+    selfupdate_project_ready ;;
   *) echo "usage: conveyor.sh self-update policy [<key>=<value>...] | pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now] | unpin | check [--channel releases|main] [--force] [--json] | status [--json] | versions [--limit 20] [--json] | apply [--target <sha|tag>] [--now] [--auto] | rollback [<tag|sha>] [--now] [--reason <text>] | cancel" >&2; exit 2 ;;
 esac

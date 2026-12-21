@@ -1819,8 +1819,8 @@ in **Rules › All projects** on the Board (except `keepVersions`), with `convey
   Board still runs `self-update check --json` on each update pass.
 - `channel`: `"releases"` or `"main"` (default `"releases"`). `"releases"` follows published `vX.Y.Z` tags. `"main"`
   follows pushed `main` commits.
-- `when`: `"idle"` or `"window"` (default `"idle"`). Under `mode: "auto"`, `"idle"` updates whenever the belt is idle,
-  and `"window"` updates only inside `windowUtc`.
+- `when`: `"idle"` or `"window"` (default `"idle"`). Under `mode: "auto"`, `"idle"` starts an update only when the belt
+  is idle, and `"window"` starts one only inside `windowUtc` and when the belt is idle.
 - `windowUtc`: `"HH:MM-HH:MM"` in UTC (default `"03:00-05:00"`). Sets the quiet window used when `when` is `"window"`.
 - `checkMinutes`: integer from `15` to `1440` (default `30`). Sets how long a cached upstream check stays fresh.
 - `keepVersions`: integer from `2` to `10` (default `3`). Sets how many taken commits `prune` keeps in
@@ -1838,6 +1838,13 @@ is an ancestor of the running commit, automatic update skips it with the reason 
 read (for example, the fetch fails, the history is shallow, or the running commit id is unavailable), automatic update
 skips it with the reason `unknown-order`. A manual `self-update apply` and `self-update rollback` can still target an
 older commit.
+
+An automatic update never enters the waiting drain or holds back a ready card. With `when: "idle"`, and inside
+`windowUtc` with `when: "window"`, `self-update apply --auto` reads every project in `host.json` first and checks again
+before restarting. If a card is running, a release run is under way, a card waits for a machine slot, or a released
+issue or queued card is ready in any project, the update stops with state `idle` and reason `belt-busy` and writes no
+restart marker. The next update pass checks again. A manual `self-update apply` drains as before. A card that becomes
+ready during the short restart waits only for `RESTART_LIMIT`.
 
 On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
 policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board

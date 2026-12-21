@@ -627,6 +627,7 @@ case "\${1:-} \${2:-}" in
   "self-update apply")
     if [ "\${CU_APPLY_RC:-0}" -ne 0 ]; then echo "apply boom" >&2; exit "\$CU_APPLY_RC"; fi
     if [ -n "\${CU_APPLY_WORKER:-}" ]; then printf '%s\n' "\$CU_APPLY_WORKER" > "$CU/xdg/conveyor/machine/self-update.json"; fi
+    [ -z "\${CU_APPLY_OUT:-}" ] || printf '%s\n' "\$CU_APPLY_OUT"
     exit 0 ;;
   *) exit 99 ;;
 esac
@@ -781,6 +782,12 @@ grep -qxF 'self-update apply --auto' "$CU/conv.log" && [ "$(jq -r '.autoApplied'
 cu_run "$E_2330" CU_APPLY_RC=1 || fail "installed --update exited non-zero on apply error"
 [ "$(jq -c '[.autoApplied, ((.error // "") | contains("apply boom"))]' "$CU/out/conveyor-update.json")" = '[false,true]' ] \
   || fail "failed auto-apply hid error: $(cat "$CU/out/conveyor-update.json")"
+
+# 8b. Bug it catches (#3921 E2): deferred belt-busy exit 0 from apply --auto was recorded as autoApplied true.
+cu_run "$E_2330" CU_APPLY_OUT="conveyor: auto-update deferred (belt-busy) for v1.1.0 (${CU_SHA_NEW:0:7}): proj (issue #1 is ready)" \
+  CU_APPLY_WORKER='{"state":"idle","reason":"belt-busy"}' || fail "installed --update failed on belt-busy deferral"
+[ "$(jq -c '[.autoApplied, .autoSkipReason, .error, .worker.reason]' "$CU/out/conveyor-update.json")" = '[false,"belt-busy",null,"belt-busy"]' ] \
+  || fail "deferred belt-busy auto-apply was recorded as applied: $(cat "$CU/out/conveyor-update.json")"
 
 # 9. Failed auto-check backs off for 3600 s, retries at 3600 s, clears on success, and treats future stamp as expired.
 cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW" '"network unreachable"'

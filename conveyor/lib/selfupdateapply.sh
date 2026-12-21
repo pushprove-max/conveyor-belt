@@ -98,6 +98,104 @@ _su_write_phase() { # <state> <step> [busy_json] [error] [completed]
   [ "${5:-}" != 1 ] || _su_history_append "$js" || return 1
 }
 
+# Writes idle/belt-busy to self-update.json without appending to history (busy polls must not crowd history or look
+# like a failed or cancelled attempt).
+_su_write_belt_busy() { # <step> <from_ver> <from_sha> <ver> <sha> <busy_json> [started_at]
+  local step=$1 fv=$2 fc=$3 tv=$4 tc=$5 busy=$6 sa=${7:-} now js
+  now=$(_su_now_utc)
+  js=$(_su_state_build idle update "$step" "$fv" "$fc" "$tv" "$tc" false belt-busy "$busy" "" "${sa:-$now}" "$now") || return 1
+  _su_state_write "$js"
+}
+
+# Checks the current project ($MAIN) read-only for a ready released/unheld issue or queued card.
+# Returns 0 when none is ready, 1 with a short reason on stdout, or 2 with an error message on stdout.
+selfupdate_project_ready() {
+  local c='' ceff='' issues='' tmp_iss='' tmp_pp='' ready_iss='' drc=0 relonly='' tcards='' first=''
+  names >/dev/null 2>&1 || { printf 'pack could not be read\n'; return 2; }
+  c=$(ctl 2>/dev/null) || { printf 'control record could not be read\n'; return 2; }
+  [ -z "$(blocknow "$c")" ] || return 0
+  ceff=$(pauselift "$c") || { printf 'control record could not be read\n'; return 2; }
+  [ "$(state "$ceff" "$(guardread "$ceff")")" = running ] || return 0
+  if ! ghwait >/dev/null 2>&1 && issues=$(openissues "$FIELDS" 2>/dev/null) && jq -e 'arrays' <<<"$issues" >/dev/null 2>&1; then
+    :
+  elif [ -s "$ISSUES" ] && jq -e 'arrays' "$ISSUES" >/dev/null 2>&1; then
+    issues=$(<"$ISSUES")
+  elif [ -s "$ST/snapgh/issues" ] && jq -e 'arrays' "$ST/snapgh/issues" >/dev/null 2>&1; then
+    issues=$(<"$ST/snapgh/issues")
+  else
+    printf 'open issues could not be read\n'
+    return 2
+  fi
+  tmp_iss=$(mktemp) || { printf 'could not create temp file\n'; return 2; }
+  tmp_pp=$(mktemp) || { rm -f "$tmp_iss"; printf 'could not create temp file\n'; return 2; }
+  printf '%s\n' "$issues" > "$tmp_iss" || { rm -f "$tmp_iss" "$tmp_pp"; printf 'could not write temp file\n'; return 2; }
+  ready_iss=$(drypick "$tmp_iss" "$ST" 2>/dev/null) || drc=$?
+  if [ "$drc" != 0 ]; then
+    rm -f "$tmp_iss" "$tmp_pp"
+    printf 'could not check ready issues\n'
+    return 2
+  fi
+  if [ -n "$ready_iss" ]; then
+    rm -f "$tmp_iss" "$tmp_pp"
+    printf 'issue #%s is ready\n' "$ready_iss"
+    return 1
+  fi
+  if [ -s "$TACARDS" ]; then
+    relonly=$(DRYPICK=1 rellimit "$issues" 2>/dev/null) || { rm -f "$tmp_iss" "$tmp_pp"; printf 'could not read release limit\n'; return 2; }
+    tcards=$(DRYPICK=1 TCPROBE=id PICKPARENTS="$tmp_pp" RELONLY="$relonly" testpick "$issues" 2>/dev/null) || {
+      rm -f "$tmp_iss" "$tmp_pp"
+      printf 'could not check queued cards\n'
+      return 2
+    }
+    if [ -n "$tcards" ]; then
+      first=${tcards%%$'\n'*}
+      first=${first%% *}
+      rm -f "$tmp_iss" "$tmp_pp"
+      printf 'queued card %s is ready\n' "${first#c:}"
+      return 1
+    fi
+  fi
+  rm -f "$tmp_iss" "$tmp_pp"
+  return 0
+}
+
+# Checks every project in $HOST for running cards, release runs, waiting slots, ready released issues, or ready
+# queued cards. Returns 0 when idle, 1 with ", "-joined reasons on stdout, or 2 with an error message on stdout.
+_su_belt_busy() {
+  local b='' recs='' hrc=0 is_remote=0 r='' m='' eng='' p='' t='' w='' ready='' rrc=0 out=''
+  b=$(restartbusy) || { printf '%s\n' "${b:-could not inspect running cards}"; return 2; }
+  if [ -n "$b" ]; then
+    printf '%s\n' "$b"
+    return 1
+  fi
+  recs=$(projects) || { printf 'could not read host project records\n'; return 2; }
+  [ -n "$recs" ] || return 0
+  declare -F host_is_remote >/dev/null || . "${BASH_SOURCE[0]%/*}/hostlocal.sh" || { printf 'could not load hostlocal.sh\n'; return 2; }
+  host_is_remote "$HOST" || hrc=$?
+  case $hrc in 0) is_remote=1 ;; 1) is_remote=0 ;; *) printf 'could not read host config\n'; return 2 ;; esac
+  [ "$is_remote" = 0 ] || return 0
+  while IFS=$'\t' read -r r m eng; do
+    [ -n "$r" ] || continue
+    if [ -f "$MACH/slots/$r.json" ]; then
+      IFS=$'\037' read -r p t w <<<"$(jq -r '[.pid, .started, .wants] | map(if . == null then "" else tostring end) | join("\u001f")' "$MACH/slots/$r.json" 2>/dev/null)" || :
+      if [ -n "$p" ] && [ "$w" = true ] && p_alive "$p" "$t"; then
+        out+="${out:+, }$r (a card is waiting for a slot)"
+        continue
+      fi
+    fi
+    [ -d "$m" ] || continue
+    rrc=0
+    ready=$(CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" self-update _ready 2>/dev/null) || rrc=$?
+    case $rrc in
+      0) ;;
+      1) out+="${out:+, }$r (${ready:-a card is ready})" ;;
+      *) printf '%s\n' "$r: ${ready:-could not check ready cards}"; return 2 ;;
+    esac
+  done <<<"$recs"
+  [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
+  return 0
+}
+
 # Resolves <sha|tag> to "<40-hex commit>\t<version label>". Exits 2 on invalid syntax or unknown/ambiguous short sha, 1 on failed remote tag lookup.
 _su_resolve_target() { # <target>
   local raw=$1 ca='' hits=() d c h src='' m
@@ -287,6 +385,73 @@ _su_drain_go_locked() { # <mine marker> <going marker>
   return 0
 }
 
+# Writes a going restart marker directly for --auto under $MACH/lock without ever writing a waiting drain marker.
+# Returns 0 on success, 1 when busy (belt-busy), 2 when another restart stands, 3 on read/write error, 4 if cancelled.
+_su_auto_go_locked() { # <going marker>
+  local go=$1 b='' rrc=0
+  _su_close_lock
+  ! _su_cancel_requested || return 4
+  if [ -s "$RESTARTF" ] && restarting >/dev/null; then
+    echo "another machine restart is already waiting or going"
+    return 2
+  fi
+  b=$(restartbusy) || { echo "the projects of the host file could not be read"; return 3; }
+  [ -z "$b" ] || { echo "$b"; return 1; }
+  if relfreeze; then
+    :
+  else
+    rrc=$?
+    if [ "$rrc" = 1 ]; then
+      echo "$RELBUSY (a release run is under way)"
+      return 1
+    fi
+    echo "the projects of the host file could not be read"
+    return 3
+  fi
+  if ! { printf '%s\n' "$go" > "$RESTARTF.new" && mv -f "$RESTARTF.new" "$RESTARTF"; }; then
+    relthaw
+    echo "could not write restart marker"
+    return 3
+  fi
+  relthaw
+  return 0
+}
+
+# Auto-update phase 3: never enters the waiting drain loop. Re-checks every project and writes go:true directly when idle.
+_su_phase_drain_auto() { # <pid> <rrc> <rrel>
+  local me=$1 rrc=$2 rrel=$3 busy='' rc=0 mine='' go=''
+  busy=$(_su_belt_busy) || rc=$?
+  if [ "$rc" = 2 ]; then
+    _su_write_phase failed 3 '[]' "${busy:-could not inspect running cards}" 1
+    return 1
+  fi
+  if [ "$rc" = 1 ]; then
+    _su_write_belt_busy 3 "$SU_J_FROM_VER" "$SU_J_FROM_SHA" "$SU_J_VER" "$SU_J_SHA" "$(_su_busy_json "$busy")" "$SU_J_STARTED" || :
+    return 1
+  fi
+  if [ "$SU_J_NOW" = 1 ]; then
+    if [ "$rrc" = 0 ] && [ -n "$rrel" ]; then
+      _su_write_phase blocked 3 "$(_su_busy_json "$rrel (a release run is under way)")" "release run under way in $rrel; refusing to interrupt" 1
+      return 1
+    fi
+    if mlocked restartgoing; then
+      _su_write_phase failed 3 '[]' "another restart is already going" 1
+      return 1
+    fi
+    return 0
+  fi
+  mine=$(restartme "$me") || { _su_write_phase failed 3 '[]' "could not build restart marker" 1; return 1; }
+  go=$(jq -c '.go = true' <<<"$mine") || { _su_write_phase failed 3 '[]' "could not build restart marker" 1; return 1; }
+  busy=$(mlocked _su_auto_go_locked "$go"); rc=$?
+  case $rc in
+    0) SU_GO_MARKER=$go; return 0 ;;
+    1) _su_write_belt_busy 3 "$SU_J_FROM_VER" "$SU_J_FROM_SHA" "$SU_J_VER" "$SU_J_SHA" "$(_su_busy_json "$busy")" "$SU_J_STARTED" || :; return 1 ;;
+    2) _su_write_phase blocked 3 '[]' "${busy:-another machine restart is already waiting or going}" 1; return 1 ;;
+    4) rm -f "$SU_CANCEL"; _su_write_phase idle 3 '[]' "cancelled" 1; return 1 ;;
+    *) _su_write_phase failed 3 '[]' "${busy:-could not mark restart as going}" 1; return 1 ;;
+  esac
+}
+
 _su_phase_drain() {
   local me=$BASHPID mine='' go='' busy='' rrel='' rrc=0 rc=0 lim=${CONVEYOR_RESTART_LIMIT:-$RESTART_LIMIT} end
   [[ $lim =~ ^[1-9][0-9]*$ ]] || { _su_write_phase failed 3 '[]' "CONVEYOR_RESTART_LIMIT is \"$lim\", not a whole number of minutes" 1; return 1; }
@@ -295,12 +460,16 @@ _su_phase_drain() {
     _su_write_phase idle 3 '[]' "cancelled" 1
     return 1
   fi
-  _su_write_phase draining 3 || return 1
   rrel=$(relanywhere 2>/dev/null) || rrc=$?
   if [ "$rrc" = 2 ]; then
     _su_write_phase blocked 3 '[]' "the records of $HOST do not read: cannot verify no release run is under way" 1
     return 1
   fi
+  if [ "${SU_J_AUTO:-0}" = 1 ]; then
+    _su_phase_drain_auto "$me" "$rrc" "$rrel"
+    return $?
+  fi
+  _su_write_phase draining 3 || return 1
   if [ "$SU_J_NOW" = 1 ]; then
     if [ "$rrc" = 0 ] && [ -n "$rrel" ]; then
       _su_write_phase blocked 3 "$(_su_busy_json "$rrel (a release run is under way)")" "release run under way in $rrel; refusing to interrupt" 1
@@ -526,10 +695,11 @@ selfupdate_worker() { # <job_file>
   mkdir -p "$MACH" || return 1
   exec {fd}>>"$SU_LOCK" || return 1
   flock -n "$fd" || { echo "conveyor: another self-update worker holds $SU_LOCK" >&2; exec {fd}>&-; return 1; }
-  SU_LOCK_FD=$fd SU_MINE_MARKER='' SU_GO_MARKER='' SU_SVC_MAIN=''
+  SU_LOCK_FD=$fd SU_MINE_MARKER='' SU_GO_MARKER='' SU_SVC_MAIN='' SU_J_AUTO=0
   IFS=$'\037' read -r SU_J_KIND SU_J_SHA SU_J_VER SU_J_NOW SU_J_AUTOPIN SU_J_BY SU_J_FROM_SHA SU_J_FROM_VER SU_J_STARTED < <(
     jq -r '[.kind, .sha, .ver, (.now | tostring), (.autoPin | tostring), .by, (.fromSha // ""), (.fromVer // ""), .startedAt] | join("\u001f")' "$job"
   ) || { rm -f "$job"; exec {fd}>&-; return 1; }
+  SU_J_AUTO=$(jq -r 'if .auto == true then "1" else "0" end' "$job") || { rm -f "$job"; exec {fd}>&-; return 1; }
   SU_J_REASON=$(jq -r '.reason // ""' "$job") || { rm -f "$job"; exec {fd}>&-; return 1; }
   rm -f "$job"
   trap _su_worker_cleanup EXIT
@@ -542,9 +712,10 @@ selfupdate_worker() { # <job_file>
   return "$rc"
 }
 
-_su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason>
-  local kind=$1 sha=$2 ver=$3 now=$4 ap_n=$5 by=$6 reason=$7 ap=false from_sha='' from_ver='' started='' init='' job=''
+_su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> [auto:0|1]
+  local kind=$1 sha=$2 ver=$3 now=$4 ap_n=$5 by=$6 reason=$7 auto_n=${8:-0} ap=false is_auto=false from_sha='' from_ver='' started='' init='' job=''
   [ "$ap_n" != 1 ] || ap=true
+  [ "$auto_n" != 1 ] || is_auto=true
   if [ "$ap" = true ]; then
     local perr=''
     perr=$(jq -ne --arg v "$ver" --arg c "$sha" --arg b "$by" --arg r "$reason" \
@@ -564,9 +735,9 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason>
   _su_state_write "$init" || return 1
   job=$(mktemp "$MACH/self-update.job.XXXXXX") || return 1
   chmod 600 "$job" || { rm -f "$job"; return 1; }
-  jq -cn --arg k "$kind" --arg s "$sha" --arg v "$ver" --argjson n "$now" --argjson ap "$ap" \
+  jq -cn --arg k "$kind" --arg s "$sha" --arg v "$ver" --argjson n "$now" --argjson ap "$ap" --argjson au "$is_auto" \
     --arg b "$by" --arg r "$reason" --arg fs "$from_sha" --arg fv "$from_ver" --arg sa "$started" \
-    '{kind: $k, sha: $s, ver: $v, now: $n, autoPin: $ap, by: $b, reason: $r, fromSha: $fs, fromVer: $fv, startedAt: $sa}' > "$job" \
+    '{kind: $k, sha: $s, ver: $v, now: $n, autoPin: $ap, auto: $au, by: $b, reason: $r, fromSha: $fs, fromVer: $fv, startedAt: $sa}' > "$job" \
     || { rm -f "$job"; return 1; }
   (
     exec </dev/null >>"$SU_LOG" 2>&1 8>&-
@@ -579,7 +750,7 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason>
 
 # `conveyor.sh self-update apply [--target <sha|tag>] [--now] [--auto]`
 selfupdate_apply() {
-  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved='' order='' src=''
+  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved='' order='' src='' busy='' brc=0 from_ver=''
   while [ $# -gt 0 ]; do
     case $1 in
       --target) [ $# -ge 2 ] || { echo "conveyor: --target requires a value" >&2; return 2; }; target=$2; shift 2 ;;
@@ -627,8 +798,24 @@ selfupdate_apply() {
       echo "conveyor: auto-update skipped ($order) for $ver (${sha:0:7})"
       return 0
     fi
+    busy=$(_su_belt_busy) || brc=$?
+    if [ "$brc" = 2 ]; then
+      echo "conveyor: auto-update could not verify idle belt: ${busy:-unknown error}" >&2
+      return 1
+    fi
+    if [ "$brc" = 1 ]; then
+      mkdir -p "$MACH" || return 1
+      if ! ( flock -n 9 ) 9>>"$SU_LOCK"; then
+        echo "conveyor: a self-update is already running ($SU_LOCK)" >&2
+        return 1
+      fi
+      [ -z "$run" ] || from_ver=$(_su_commit_ver "$run")
+      _su_write_belt_busy 0 "$from_ver" "$run" "$ver" "$sha" "$(_su_busy_json "$busy")" || return 1
+      echo "conveyor: auto-update deferred (belt-busy) for $ver (${sha:0:7}): $busy"
+      return 0
+    fi
   fi
-  _su_start_switch update "$sha" "$ver" "$now" 0 "${USER:-cli}" ""
+  _su_start_switch update "$sha" "$ver" "$now" 0 "${USER:-cli}" "" "$auto"
 }
 
 # `conveyor.sh self-update rollback [<tag|sha>] [--now] [--reason <text>]`
