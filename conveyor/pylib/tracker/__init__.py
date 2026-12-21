@@ -65,8 +65,11 @@ def resolve_tracker_config(
     out["type"] = tracker_type
     if "remote" not in out:
         out["remote"] = cli._default_remote(pack)
-    if tracker_type == "github":
-        from ..forge.github import resolve_host, validate_repo
+    if tracker_type in ("github", "gitlab"):
+        if tracker_type == "github":
+            from ..forge.github import resolve_host, validate_repo
+        else:
+            from ..forge.gitlab import resolve_host, validate_repo
 
         raw_host = out.get("host")
         if raw_host is not None and not isinstance(raw_host, str):
@@ -129,6 +132,20 @@ def get_forge(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
+            repo_root=cfg.get("repoRoot"),
+            env=env,
+        )
+    if tracker_type == "gitlab":
+        from ..forge.gitlab import GitLabForge
+
+        auth_ref = cfg.get("authRef")
+        if auth_ref is not None and (not isinstance(auth_ref, str) or not auth_ref):
+            raise TrackerError("invalid tracker.authRef: expected a non-empty string")
+        return GitLabForge(
+            host=cfg["host"],
+            repo=cfg.get("repo"),
+            remote=cfg.get("remote", "origin"),
+            auth_ref=auth_ref,
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
