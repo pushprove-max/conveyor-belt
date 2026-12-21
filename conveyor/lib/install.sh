@@ -359,17 +359,11 @@ taken() { # [force: 1] [wait: 1]
     # An install that worked writes stderr only for the lean settings (leansettings(), lib/lean.sh) and auto-update
     # for Conveyor's marketplace (autoupdate(), lib/lean.sh): shown.
     [ -z "$why" ] || printf '%s\n' "$why"
-    if ! why=$("$VERSIONS/$tc/conveyor/lib/pack.sh" check "$PACK" 2>&1); then why="its check of the pack failed: ${why//$'\n'/; }"
-    elif why=$(hooksmissing "$VERSIONS/$tc") && [ -n "$why" ]; then why="it lacks hooks .claude/settings.json runs through shim.sh: ${why//$'\n'/, }"
-    else why=''; fi
+    why=$(targetcheck "$tc" "$MAIN" "$PACK") || :
     [ -n "$why" ] || [ -n "$pin_c" ] || default_version_set "$tc" || return 1
-    t=$(mktemp "$ENGINE.XXXXXX") || return 1
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
-    { cat "$ENGINE" 2>/dev/null || :; } | jq -n --arg c "$tc" --arg r "$why" --arg v "$rel" '(input? | objects) // {}
-      | if $r == "" then {commit: $c, taken: ((.taken // []) - [$c] + [$c]), head} + (if $v != "" then {release: $v} else {} end)
-      else . + {refused: ({commit: $c, reason: $r[0:1500], since: (now | todate)} + (if $v != "" then {release: $v} else {} end))} end' > "$t" \
-      && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
+    enginerecord "$ENGINE" "$tc" "$why" "$rel" || return 1
     if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop restarts on it at its next pick unless it changes no engine code"
       # The Board does not restart on it by itself: one on the commit before is started again on this one.
       [ -n "$held" ] || boardrenew

@@ -96,35 +96,87 @@ selfupdate_policy_set() { # [<key>=<value>...]
   selfupdate_policy
 }
 
-# Sets updates.pin in $HOST under $HOST.lock. Writes immediately without installing or restarting services when
-# <commit> matches the running commit (OWN, RAN, or ENGINE's .commit) or is already installed read-only.
-selfupdate_pin() { # <commit> [--version <tag|sha7>] [--by <actor>] [--reason <text>]
-  local c=${1:-} ver='' by=${USER:-cli} reason='' cur_eng pin_json err
-  [[ $c =~ ^[0-9a-f]{40}$ ]] \
-    || { echo "conveyor: self-update pin expects a 40-char lowercase hex commit id, got: ${c:-(empty)}" >&2; return 2; }
-  ver=${c:0:7}
-  shift
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --version) [ $# -ge 2 ] || { echo "conveyor: --version requires a value" >&2; return 2; }; ver=$2; shift 2 ;;
-      --by) [ $# -ge 2 ] || { echo "conveyor: --by requires a value" >&2; return 2; }; by=$2; shift 2 ;;
-      --reason) [ $# -ge 2 ] || { echo "conveyor: --reason requires a value" >&2; return 2; }; reason=$2; shift 2 ;;
-      *) echo "conveyor: unknown self-update pin option: $1" >&2; return 2 ;;
-    esac
-  done
+# Validates and writes updates.pin in $HOST under $HOST.lock without installing or restarting services.
+_su_write_pin() { # <commit> <version> <by> <reason>
+  local c=$1 ver=$2 by=$3 reason=$4 pin_json err
   pin_json=$(jq -cn --arg v "$ver" --arg c "$c" --arg b "$by" --arg r "$reason" \
     '{version: $v, commit: $c, at: (now | todate), by: $b, reason: $r}') || return 1
   err=$(jq -ne "${SELFUPDATE_VALIDATE_JQ} (\$ARGS.positional[0] | fromjson) | valid_pin" --args "$pin_json" 2>&1 >/dev/null) \
     || { echo "conveyor: ${err#jq: error (at *:): }" >&2; return 2; }
   selfupdate_policy >/dev/null || return $?
-  cur_eng=$(enginecommit "$ENGINE" 2>/dev/null || :)
-  if [ "$c" != "${OWN:-}" ] && [ "$c" != "${RAN:-}" ] && [ "$c" != "$cur_eng" ] && ! installed "$c" ro; then
-    echo "conveyor: commit $c is not the running commit and is not installed read-only in $VERSIONS/$c: run conveyor.sh install $c" >&2
-    return 1
-  fi
   # shellcheck disable=SC2016 # $a is expanded by jq inside hostset()
   hostset "${SELFUPDATE_VALIDATE_JQ} (.updates | valid_updates) as \$_ | ((.updates // {}) + {pin: (\$a | fromjson)}) as \$u | (\$u | valid_updates) as \$_2 | .updates = \$u" "$pin_json" || return 1
-  selfupdate_policy
+}
+
+# Sets updates.pin in $HOST under $HOST.lock. Writes immediately without installing or restarting services when
+# <tag|sha> resolves to the running commit. Otherwise launches the detached 5-phase switch with autoPin=true.
+selfupdate_pin() { # <tag|sha> [--version <tag|sha7>] [--by <actor>] [--reason <text>] [--now]
+  local raw=${1:-} c='' ver='' ver_set=0 by=${USER:-cli} reason='' now=0 cur_eng mc='' running='' rsrc='' resolved=''
+  [ -n "$raw" ] || { echo "conveyor: self-update pin expects a tag or commit id, got: (empty)" >&2; return 2; }
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --version) [ $# -ge 2 ] || { echo "conveyor: --version requires a value" >&2; return 2; }; ver=$2; ver_set=1; shift 2 ;;
+      --by) [ $# -ge 2 ] || { echo "conveyor: --by requires a value" >&2; return 2; }; by=$2; shift 2 ;;
+      --reason) [ $# -ge 2 ] || { echo "conveyor: --reason requires a value" >&2; return 2; }; reason=$2; shift 2 ;;
+      --now) now=1; shift ;;
+      *) echo "conveyor: unknown self-update pin option: $1" >&2; return 2 ;;
+    esac
+  done
+  if [[ $raw =~ ^[0-9a-f]{40}$ ]]; then
+    c=$raw
+    [ "$ver_set" = 1 ] || ver=${c:0:7}
+  else
+    declare -F _su_resolve_target >/dev/null || . "${BASH_SOURCE[0]%/*}/selfupdateapply.sh" || return 1
+    resolved=$(_su_resolve_target "$raw") || return $?
+    IFS=$'\t' read -r c rsrc <<<"$resolved"
+    [ "$ver_set" = 1 ] || ver=${rsrc:-${c:0:7}}
+  fi
+  # Validate pin fields before checking running state or starting a switch so malformed inputs exit 2.
+  jq -ne --arg v "$ver" --arg c "$c" --arg b "$by" --arg r "$reason" \
+    "${SELFUPDATE_VALIDATE_JQ} {version: \$v, commit: \$c, at: (now | todate), by: \$b, reason: \$r} | valid_pin" >/dev/null 2>&1 \
+    || { _su_write_pin "$c" "$ver" "$by" "$reason"; return $?; }
+  selfupdate_policy >/dev/null || return $?
+  mc=$(machinecommit 2>/dev/null || :)
+  cur_eng=$(enginecommit "$ENGINE" 2>/dev/null || :)
+  running=${mc:-${OWN:-${cur_eng:-${RAN:-}}}}
+  if [ "$c" = "$running" ]; then
+    _su_write_pin "$c" "$ver" "$by" "$reason" || return $?
+    selfupdate_policy
+    return $?
+  fi
+  declare -F _su_start_switch >/dev/null || . "${BASH_SOURCE[0]%/*}/selfupdateapply.sh" || return 1
+  _su_start_switch pin "$c" "$ver" "$now" 1 "$by" "$reason"
+}
+
+# Checks whether <commit>'s install accepts <main>'s pack and has every hook its .claude/settings.json runs through
+# shim.sh. Prints the refusal reason and returns 1 when refused; prints nothing and returns 0 when accepted.
+targetcheck() { # <commit> <main> [<pack>]
+  local tc=$1 m=$2 pack=${3:-$2/.conveyor/project.json} why=''
+  if ! why=$("$VERSIONS/$tc/conveyor/lib/pack.sh" check "$pack" 2>&1); then
+    printf 'its check of the pack failed: %s\n' "${why//$'\n'/; }"
+    return 1
+  elif why=$(MAIN=$m hooksmissing "$VERSIONS/$tc") && [ -n "$why" ]; then
+    printf 'it lacks hooks .claude/settings.json runs through shim.sh: %s\n' "${why//$'\n'/, }"
+    return 1
+  fi
+  return 0
+}
+
+# Atomically records a taken commit (when <reason> is empty) or a refusal (when non-empty) in <engine json>.
+# A record that is not there, empty or not JSON is begun again. Following releases, the release tag is kept beside it.
+enginerecord() { # <engine json> <commit> <reason> [<release tag>]
+  local eng=$1 c=$2 why=$3 rel=${4:-} t
+  mkdir -p "${eng%/*}" || return 1
+  t=$(mktemp "$eng.XXXXXX") || return 1
+  if { cat "$eng" 2>/dev/null || :; } | jq -n --arg c "$c" --arg r "$why" --arg v "$rel" '(input? | objects) // {}
+    | if $r == "" then {commit: $c, taken: ((.taken // []) - [$c] + [$c]), head} + (if $v != "" then {release: $v} else {} end)
+    else . + {refused: ({commit: $c, reason: $r[0:1500], since: (now | todate)} + (if $v != "" then {release: $v} else {} end))} end' > "$t" \
+    && mv -f "$t" "$eng"; then
+    return 0
+  fi
+  rm -f "$t"
+  return 1
 }
 
 # Clears updates.pin to null in $HOST under $HOST.lock, preserving all other policy keys.
@@ -539,6 +591,22 @@ selfupdate_status() {
   ' <<<"$out"
 }
 
+# Selects the previous local commit relative to <running> from $ENGINE's .taken (reversed), falling back to newest local install.
+_su_prev_commit() { # <running commit> <installs json>
+  local run=$1 installs=$2 prev=''
+  if [ -f "$ENGINE" ]; then
+    prev=$(jq -r --arg run "$run" --argjson inst "$installs" '
+      ($inst | map(.commit)) as $have |
+      [(.taken // []) | reverse[] | select(type == "string" and test("\\A[0-9a-f]{40}\\z") and . != $run and (. as $c | $have | index($c) != null))]
+      | first // empty
+    ' "$ENGINE" 2>/dev/null || :)
+  fi
+  if [ -z "$prev" ]; then
+    prev=$(jq -r --arg run "$run" '[.[] | select(.commit != $run) | .commit] | first // empty' <<<"$installs")
+  fi
+  [ -z "$prev" ] || printf '%s\n' "$prev"
+}
+
 # `conveyor.sh self-update versions [--limit 20] [--json]` (zero network calls).
 selfupdate_versions() {
   local limit=20 as_json=0 pol pin_c='' mc='' dv='' ec='' running='' prev='' installs cached='null' out
@@ -565,16 +633,7 @@ selfupdate_versions() {
   elif [[ ${RAN:-} =~ ^[0-9a-f]{40}$ ]]; then running=$RAN
   fi
   installs=$(_su_local_installs)
-  if [ -f "$ENGINE" ]; then
-    prev=$(jq -r --arg run "$running" --argjson inst "$installs" '
-      ($inst | map(.commit)) as $have |
-      [(.taken // []) | reverse[] | select(type == "string" and test("\\A[0-9a-f]{40}\\z") and . != $run and (. as $c | $have | index($c) != null))]
-      | first // empty
-    ' "$ENGINE" 2>/dev/null || :)
-  fi
-  if [ -z "$prev" ]; then
-    prev=$(jq -r --arg run "$running" '[.[] | select(.commit != $run) | .commit] | first // empty' <<<"$installs")
-  fi
+  prev=$(_su_prev_commit "$running" "$installs")
   cached=$(_su_cache_read "$(_su_cache_path)") || cached=null
   out=$(jq -cn --arg run "$running" --arg prev "$prev" --arg pin "$pin_c" --arg dv "$dv" \
     --argjson lim "$limit" --argjson inst "$installs" --argjson ca "$cached" '

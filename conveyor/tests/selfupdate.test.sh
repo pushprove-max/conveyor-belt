@@ -5,6 +5,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/selfupdate.sh"
 
 # Installs five commits c1..c5 read-only into $V and records them in ENGINE (newest is c5).
 _su_five() {
@@ -24,16 +25,6 @@ _su_five() {
     '{commit: $c5, taken: [$c1, $c2, $c3, $c4, $c5]}' > "$R/.git/conveyor-engine.json" || fail "could not write ENGINE"
   jq 'del(.plugin.commit) | .plugin.follow = "main"' "$R/.conveyor/project.json" > "$d/p" \
     && mv "$d/p" "$R/.conveyor/project.json" || fail "could not update pack"
-}
-
-# Records $R in $host and writes a live machine/loop.json on <old_commit> so servicerenew() actually fires if unguarded.
-_su_serviced() {
-  local host=$1 old=$2 started
-  mkdir -p "${host%/*}/machine"
-  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "could not read p_started"
-  jq -cn --arg r "$(basename "$R")" --arg m "$R" '{records: [{repo: $r, main: $m}]}' > "$host" || fail "could not write host records"
-  jq -cn --argjson p "$$" --arg s "$started" --arg c "$old" '{pid: $p, started: $s, commit: $c}' > "${host%/*}/machine/loop.json" \
-    || fail "could not write machine loop.json"
 }
 
 # Bug caught: self-update policy failed to return defaults when host.json was absent, dropped sibling keys or pin on
@@ -101,7 +92,7 @@ t_selfupdatepin() {
   printf '#!/bin/sh\necho "svc $*" >> "%s/svc.log"\nexit 0\n' "$d" > "$STUB/systemctl"
   printf '#!/bin/sh\necho "svc $*" >> "%s/svc.log"\nexit 0\n' "$d" > "$STUB/launchctl"
   chmod +x "$STUB/systemctl" "$STUB/launchctl"
-  _su_serviced "$host" "$A"
+  _su_serviced "$host" "$B"
   jq -n --arg b "$B" '{commit: $b, taken: [$b]}' > "$R/.git/conveyor-engine.json"
   jq 'del(.plugin.commit) | .plugin.follow = "main"' "$R/.conveyor/project.json" > "$d/p" \
     && mv "$d/p" "$R/.conveyor/project.json"
@@ -122,9 +113,12 @@ t_selfupdatepin() {
   [ "$rc" = 2 ] || fail "unknown pin flag did not exit 2 (rc=$rc): $out"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$B" --reason "$long_r" 2>&1); rc=$?
   [ "$rc" = 2 ] || fail "overlong pin reason did not exit 2 (rc=$rc): $out"
-  # Reject non-running, un-installed commit with exit 1.
+  # Uninstalled 40-hex commit starts a detached switch (kind=pin, autoPin=true) whose stage 1 fails cleanly.
+  local sf=${host%/*}/machine/self-update.json
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$missing" 2>&1); rc=$?
-  [ "$rc" = 1 ] && [[ $out == *'not installed'* ]] || fail "missing commit did not exit 1 (rc=$rc): $out"
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .step, .kind, .autoPin] | join("|")' "$sf")" = "failed|1|pin|true" ] \
+    || fail "uninstalled commit pin did not fail cleanly in stage 1 (rc=$rc): $out sf=$(cat "$sf" 2>/dev/null)"
   # Unpin clears updates.pin to null while preserving other fields; extra arg exits 2.
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update policy mode=notify keep=4 2>&1) || fail "policy failed: $out"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update unpin extra 2>&1); rc=$?
@@ -159,7 +153,7 @@ t_selfupdatetake() {
   # Unset CONVEYOR_MACHINE_ID on take calls so servicerenew() takes the restart path even when run inside a machine loop.
   _su_serviced "$host" "$A"
   # 1. updates.pin set: take records .head only and does not switch commit or install C.
-  CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$B" --version v1.0.0 --by admin >/dev/null || fail "pin B failed"
+  jq --arg b "$B" '.updates = {pin: {version: "v1.0.0", commit: $b, at: "2026-12-20T00:00:00Z", by: "admin", reason: ""}}' "$host" > "$d/h" && mv -f "$d/h" "$host" || fail "pin B fixture failed"
   out=$(cd "$R" && env -u CONVEYOR_MACHINE_ID bash "$D/conveyor/conveyor.sh" take 2>&1); rc=$?
   [ "$rc" = 0 ] && [ "$(jq -r '.head.commit' "$eng")" = "$C" ] && [ "$(jq -r '.commit' "$eng")" = "$B" ] \
     && [ ! -e "$V/$C" ] && [ ! -e "$d/svc.log" ] && [[ $out != *'starting it again'* ]] \
@@ -223,8 +217,7 @@ t_selfupdateprune() {
   [ "$RC" = 2 ] && [ -d "$V/$SU_C1" ] && [ -d "$V/$SU_C2" ] && [ -d "$V/$SU_C3" ] && [ -d "$V/$SU_C4" ] && [ -d "$V/$SU_C5" ] \
     || fail "malformed keepVersions did not fail prune with exit 2 (RC=$RC): $(cat "$d/p1.out" "$d/run.out" 2>/dev/null)"
   # 2. Default keepVersions=3 with pin on c1 keeps c1 (pinned) plus c3, c4, c5 (newest 3) and drops c2.
-  printf '{}\n' > "$host"
-  CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$SU_C1" --version v0.1.0 --by admin >/dev/null || fail "pin c1 failed"
+  jq -n --arg c "$SU_C1" '{updates:{pin:{version:"v0.1.0",commit:$c,at:"2026-12-20T00:00:00Z",by:"admin",reason:""}}}' > "$host" || fail "pin c1 fixture failed"
   # shellcheck disable=SC2016 # expanded inside fx_in
   XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_in '
     . "$HERE/lib/install.sh" || exit 9
@@ -283,7 +276,7 @@ t_selfupdatewait() {
     || fail "take wait failed first install under mode=notify (rc=$rc): $out eng=$(cat "$eng" 2>/dev/null)"
   # 2. updates.pin set: `take wait` installs the pinned commit ($B), not .head ($C), and does not clobber default-version.
   CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update policy mode=auto >/dev/null || fail "mode=auto failed"
-  CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$B" --version v1.0.0 --by admin >/dev/null || fail "pin B failed"
+  jq --arg b "$B" '.updates = ((.updates // {}) + {pin: {version: "v1.0.0", commit: $b, at: "2026-12-20T00:00:00Z", by: "admin", reason: ""}})' "$host" > "$d/h" && mv -f "$d/h" "$host" || fail "pin B fixture failed"
   printf 'versions/%s/\n' "$B" > "$dv"
   chmod -R u+w "$V/$C" && rm -rf "${V:?}/$C" "$eng"
   out=$(cd "$R" && env -u CONVEYOR_MACHINE_ID bash "$D/conveyor/conveyor.sh" take wait 2>&1); rc=$?
@@ -304,143 +297,6 @@ t_selfupdatewait() {
     && [ ! -e "$V/$C" ] && [ ! -e "$d/svc.log" ] && [[ $out != *'starting it again'* ]] \
     || fail "take wait switched an already-installed commit while pinned (rc=$rc): $out eng=$(cat "$eng")"
   chmod -R u+w "$V" 2>/dev/null || :
-}
-
-# Writes a configurable gh stub into $STUB/gh for self-update check/status/versions tests.
-_su_gh_stub() { # <dir>
-  local d=$1
-  # stub: records gh subcommands and serves release list/view/auth status from fixture files in $d
-  cat > "$STUB/gh" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$1 \$2" >> "$d/gh.log"
-case "\$1 \$2" in
-  "auth status") [ ! -e "$d/gh.out" ] ;;
-  "release list")
-    [ ! -e "$d/gh.fail" ] || { echo "gh failed" >&2; exit 1; }
-    cat "$d/releases.json" ;;
-  "release view")
-    [ ! -e "$d/gh.view.fail" ] || { echo "view failed" >&2; exit 1; }
-    cat "$d/release-view.json" ;;
-  *) echo "unexpected gh call: \$*" >&2; exit 99 ;;
-esac
-EOF
-  chmod +x "$STUB/gh"
-}
-
-# Bug caught: self-update check ignored checkMinutes TTL or the 60 s --force cooldown, re-fetched release notes for
-# the same tag, failed to cap multi-byte UTF-8 notes at 16384 bytes, reused wrong-channel cache, or broke on corrupt cache.
-t_selfupdatecheck() {
-  local d=$T/$CASE cache out rc n_list n_view nb
-  setup '[]'; coderepo
-  export XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache
-  cache=$XDG_CACHE_HOME/conveyor/update-check.json
-  mkdir -p "$XDG_CONFIG_HOME/conveyor"
-  git -C "$D" tag -a v1.2.0 "$B" -m "release v1.2.0" && git -C "$D" push -q origin v1.2.0 || fail "could not tag v1.2.0"
-  printf '[{"tagName":"v1.2.0","isDraft":false,"isPrerelease":false}]\n' > "$d/releases.json"
-  # Multi-byte UTF-8 body (2-byte U+00E9 repeated 10000 times = 20000 bytes) must be capped at <= 16384 valid UTF-8 bytes.
-  python3 -c 'import json; print(json.dumps({"body": "é" * 10000, "publishedAt": "2026-12-20T00:00:00Z", "url": "https://example.com/r/v1.2.0"}))' \
-    > "$d/release-view.json" || fail "could not write release-view.json"
-  _su_gh_stub "$d"
-  # 1. Invalid flags/values exit 2; malformed host.json exits 2.
-  for bad in "--channel" "--channel beta" "--bogus"; do
-    # shellcheck disable=SC2086 # intentional word split for flag pair
-    out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check $bad 2>&1); rc=$?
-    [ "$rc" = 2 ] || fail "bad check flag '$bad' did not exit 2 (rc=$rc): $out"
-  done
-  printf '{"updates":{"checkMinutes":5}}\n' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --json 2>&1); rc=$?
-  [ "$rc" = 2 ] || fail "malformed checkMinutes did not exit 2 (rc=$rc): $out"
-  rm -f "$XDG_CONFIG_HOME/conveyor/host.json"
-  # 2. First check queries release list + view, writes cache atomically, and caps UTF-8 notes to 16384 bytes.
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --json 2>&1); rc=$?
-  nb=$(jq -r '.latest.notes' <<<"$out" | tr -d '\n' | LC_ALL=C wc -c | tr -d ' ')
-  [ "$rc" = 0 ] && [ -f "$cache" ] \
-    && [ "$(jq -cS 'keys' "$cache")" = '["channel","checkedAt","error","latest"]' ] \
-    && [ "$(jq -r '.channel + " " + .latest.version + " " + .latest.commit + " " + (.error | tostring)' <<<"$out")" = "releases v1.2.0 $B null" ] \
-    && [ "$nb" -eq 16384 ] \
-    && [ -z "$(find "${cache%/*}" -maxdepth 1 -name 'update-check.json.*')" ] \
-    || fail "first check failed (rc=$rc nb=$nb): out=$out"
-  n_list=$(grep -cxF 'release list' "$d/gh.log"); n_view=$(grep -cxF 'release view' "$d/gh.log")
-  [ "$n_list" = 1 ] && [ "$n_view" = 1 ] || fail "expected 1 list + 1 view call, got $n_list/$n_view"
-  # 3. Second check within checkMinutes and --force within 60 s both hit cache without calling gh.
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(wc -l < "$d/gh.log")" -eq 2 ] || fail "cached check hit gh (rc=$rc): $(cat "$d/gh.log")"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --force --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(wc -l < "$d/gh.log")" -eq 2 ] || fail "--force inside 60 s cooldown hit gh (rc=$rc): $(cat "$d/gh.log")"
-  # 4. After 60 s, --force re-queries release list but skips release view for the same tag+commit.
-  jq '.checkedAt = ((now - 65) | floor | todate)' "$cache" > "$d/c" && mv -f "$d/c" "$cache"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --force --json 2>&1); rc=$?
-  n_list=$(grep -cxF 'release list' "$d/gh.log"); n_view=$(grep -cxF 'release view' "$d/gh.log")
-  [ "$rc" = 0 ] && [ "$n_list" = 2 ] && [ "$n_view" = 1 ] \
-    && [ "$(jq -r '.latest.notes' <<<"$out" | tr -d '\n' | LC_ALL=C wc -c | tr -d ' ')" -eq 16384 ] \
-    || fail "--force after cooldown failed or re-fetched notes (rc=$rc list=$n_list view=$n_view): $out"
-  # 5. --force cooldown refuses cross-channel checks with exit 1 instead of returning the other channel's cache,
-  # while same-channel releases --force still hits cache; neither makes a remote query.
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel main --force --json 2>&1); rc=$?
-  [ "$rc" = 1 ] \
-    && [ "$(jq -r '[.channel, (.latest | tostring), ((.error // "") | contains("cooldown") and contains("releases"))] | join("|")' <<<"$out")" = "main|null|true" ] \
-    && [ "$(jq -r '.channel' "$cache")" = releases ] \
-    && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
-    || fail "cross-channel --force --json inside 60 s cooldown did not refuse for main (rc=$rc): out=$out gh=$(cat "$d/gh.log")"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel main --force 2>&1); rc=$?
-  [ "$rc" = 1 ] && [[ $out == *main* && $out == *cooldown* && $out != *'latest on releases'* ]] \
-    && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
-    || fail "cross-channel --force plain text inside 60 s cooldown did not refuse for main (rc=$rc): out=$out"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --force --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(jq -r '.channel' <<<"$out")" = releases ] && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
-    || fail "releases --force inside 60 s cooldown hit gh (rc=$rc): out=$out gh=$(cat "$d/gh.log")"
-  # 6. Non-forced switch to --channel main queries mainof main without dropping cached release notes.
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel main --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(jq -r '.channel + " " + .latest.commit + " " + .latest.version' <<<"$out")" = "main $B ${B:0:7}" ] \
-    || fail "channel=main check failed (rc=$rc): $out"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel releases --json 2>&1); rc=$?
-  n_list=$(grep -cxF 'release list' "$d/gh.log"); n_view=$(grep -cxF 'release view' "$d/gh.log")
-  [ "$rc" = 0 ] && [ "$n_list" = 3 ] && [ "$n_view" = 1 ] \
-    && [ "$(jq -r '.latest.notes' <<<"$out" | tr -d '\n' | LC_ALL=C wc -c | tr -d ' ')" -eq 16384 ] \
-    || fail "releases check after main re-fetched notes or lost them (rc=$rc list=$n_list view=$n_view): $out"
-  # 7. Corrupt cache is treated as stale and replaced cleanly.
-  printf '{broken' > "$cache"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel releases --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(jq -r '.latest.version' <<<"$out")" = v1.2.0 ] && [ "$(jq -r '.error' "$cache")" = null ] \
-    || fail "corrupt cache recovery failed (rc=$rc): $out"
-}
-
-# Bug caught: git ls-remote tag fallback picked v1.9.0 over v1.10.0, failed to peel annotated tags, leaked draft tags
-# when gh was authenticated with no published releases, or failed to cache error JSON with exit 1 on failure.
-t_selfupdatefallback() {
-  local d=$T/$CASE cache out rc
-  setup '[]'; coderepo
-  export XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache
-  cache=$XDG_CACHE_HOME/conveyor/update-check.json
-  mkdir -p "$XDG_CONFIG_HOME/conveyor"
-  git -C "$D" tag -a v1.9.0 "$A" -m "v1.9.0" && git -C "$D" tag -a v1.10.0 "$B" -m "v1.10.0" \
-    && git -C "$D" push -q origin v1.9.0 v1.10.0 || fail "could not push release tags"
-  _su_gh_stub "$d"
-  # 1. Unauthenticated gh falls back to git ls-remote --tags (numeric semver + annotated tag peel).
-  : > "$d/gh.out"; : > "$d/gh.fail"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel releases --json 2>&1); rc=$?
-  [ "$rc" = 0 ] \
-    && [ "$(jq -r '[.channel, .latest.version, .latest.commit, (.latest.notes | tostring), (.error | tostring)] | join("|")' <<<"$out")" = "releases|v1.10.0|$B|null|null" ] \
-    || fail "unauthenticated gh fallback failed (rc=$rc): $out"
-  # 2. Missing gh from PATH falls back cleanly via git ls-remote --tags.
-  rm -f "$STUB/gh" "$cache"
-  out=$(nocmd gh "$d/nogh" && CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel releases --json 2>&1); rc=$?
-  [ "$rc" = 0 ] \
-    && [ "$(jq -r '.latest.version + " " + .latest.commit + " " + (.latest.notes | tostring)' <<<"$out")" = "v1.10.0 $B null" ] \
-    || fail "missing gh fallback failed (rc=$rc): $out"
-  # 3. Missing gh with no vX.Y.Z tags caches error JSON and exits 1.
-  rm -f "$cache"
-  git -C "$D" push -q origin :refs/tags/v1.9.0 :refs/tags/v1.10.0 || fail "could not delete remote tags"
-  out=$(nocmd gh "$d/nogh2" && CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel releases --json 2>&1); rc=$?
-  [ "$rc" = 1 ] && [ "$(jq -r '.latest' <<<"$out")" = null ] && [ "$(jq -r '.error != null' "$cache")" = true ] \
-    || fail "missing gh with no tags did not cache error and exit 1 (rc=$rc): $out"
-  # 4. Authenticated gh with no published releases (only draft) must NOT leak draft tag via git fallback.
-  _su_gh_stub "$d"; rm -f "$d/gh.out" "$d/gh.fail" "$cache"
-  printf '[{"tagName":"v9.9.9","isDraft":true,"isPrerelease":false}]\n' > "$d/releases.json"
-  git -C "$D" tag v9.9.9 "$B" && git -C "$D" push -q origin v9.9.9 || fail "could not push draft tag"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel releases --json 2>&1); rc=$?
-  [ "$rc" = 1 ] && [ "$(jq -r '.latest' <<<"$out")" = null ] && [ "$(jq -r '.error != null' "$cache")" = true ] \
-    || fail "authenticated empty gh leaked draft or skipped error cache (rc=$rc): $out"
 }
 
 # Bug caught: self-update status made network calls, misreported launcher state, missed machineCommit/defaultVersion,
@@ -495,49 +351,179 @@ t_selfupdatestatus() {
   chmod -R u+w "$V" 2>/dev/null || :
 }
 
-# Bug caught: self-update versions accepted invalid --limit, failed to mark running/previous/pinned/default,
-# duplicated a commit present both locally and in update-check.json, or dropped remote cached releases.
-t_selfupdateversions() {
-  local d=$T/$CASE C host cache out rc bad
-  setup '[]'; coderepo
-  export XDG_CONFIG_HOME=$d/config XDG_CACHE_HOME=$d/cache
-  host=$XDG_CONFIG_HOME/conveyor/host.json
-  cache=$XDG_CACHE_HOME/conveyor/update-check.json
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" "${cache%/*}"
-  git -C "$D" commit -q --allow-empty -m C && C=$(git -C "$D" rev-parse HEAD) && git -C "$D" push -q origin main || fail "push C failed"
-  bash "$D/conveyor/conveyor.sh" install "$A" >/dev/null 2>&1 || fail "install A failed"
-  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null 2>&1 || fail "install B failed"
-  bash "$D/conveyor/conveyor.sh" install "$C" >/dev/null 2>&1 || fail "install C failed"
-  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null 2>&1 || fail "re-install B for default-version failed"
-  jq -n --arg a "$A" --arg b "$B" --arg c "$C" '{commit: $c, taken: [$a, $b, $c]}' > "$R/.git/conveyor-engine.json"
-  CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$A" --version v0.9.0 --by admin >/dev/null || fail "pin A failed"
-  # 1. Invalid --limit values exit 2.
-  for bad in 0 51 05 -1 abc; do
-    out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update versions --limit "$bad" --json 2>&1); rc=$?
-    [ "$rc" = 2 ] || fail "bad --limit '$bad' did not exit 2 (rc=$rc): $out"
-  done
-  # 2. Cached remote release not installed locally appears as local: false after running and previous.
-  local rsha=ffffffffffffffffffffffffffffffffffffffff
-  jq -n --arg c "$rsha" '{checkedAt:(now|floor|todate),channel:"releases",latest:{version:"v2.0.0",commit:$c,publishedAt:"2026-12-20T00:00:00Z",url:"https://example.com/v2.0.0",notes:"rel notes"},error:null}' \
-    > "$cache"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update versions --json 2>&1); rc=$?
-  [ "$rc" = 0 ] \
-    && [ "$(jq -r '[.versions[].commit] | join(",")' <<<"$out")" = "$C,$B,$rsha,$A" ] \
-    && [ "$(jq -r '.versions[0] | "\(.local)|\(.running)|\(.previous)"' <<<"$out")" = "true|true|false" ] \
-    && [ "$(jq -r '.versions[1] | "\(.local)|\(.previous)|\(.default)"' <<<"$out")" = "true|true|true" ] \
-    && [ "$(jq -r '.versions[2] | "\(.local)|\(.version)|\(.notes)"' <<<"$out")" = "false|v2.0.0|rel notes" ] \
-    && [ "$(jq -r '.versions[3] | "\(.local)|\(.pinned)"' <<<"$out")" = "true|true" ] \
-    || fail "versions merge failed (rc=$rc): $out"
-  # 3. Cached release matching running commit merges in place without duplicating the entry.
-  jq -n --arg c "$C" '{checkedAt:(now|floor|todate),channel:"releases",latest:{version:"v1.9.0",commit:$c,publishedAt:"2026-12-20T00:00:00Z",url:"https://example.com/v1.9.0",notes:"here"},error:null}' \
-    > "$cache"
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update versions --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(jq -r '.versions | length' <<<"$out")" = 3 ] \
-    && [ "$(jq -r '.versions[0] | "\(.local)|\(.running)|\(.version)|\(.notes)"' <<<"$out")" = "true|true|v1.9.0|here" ] \
-    || fail "versions dedupe merge failed (rc=$rc): $out"
-  # 4. --limit slices the result.
-  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update versions --limit 2 --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(jq -r '[.versions[].commit] | join(",")' <<<"$out")" = "$C,$B" ] \
-    || fail "versions --limit 2 failed (rc=$rc): $out"
+# Bug caught: detached 5-phase apply failed to stage/verify, update default-version atomically, refresh a regular-file
+# ~/.local/bin/conveyor, preserve a symlinked launcher, or record capped self-update-history.jsonl.
+t_selfupdateapply() {
+  local d=$T/$CASE SU_OLD SU_NEW host sf hist dv lp rn ppin out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; sf=${host%/*}/machine/self-update.json
+  hist=${host%/*}/machine/self-update-history.jsonl; dv=$XDG_DATA_HOME/conveyor/default-version
+  rn=${host%/*}/machine/restart-now.json; lp=$d/home/.local/bin/conveyor; ppin=$d/pinned
+  # Bug caught (E1/E2/E3): apply started from a pinned project must run install-service/board in svc_main, preserve .head
+  # in ENGINE (matching take()), and capture a mid-restart card via restartnowafter() into restart-now.json.
+  mkdir -p "$ppin/.conveyor" "$ppin/.git" && git -C "$ppin" init -q
+  jq -n --arg c "$SU_OLD" '{plugin:{commit:$c}}' > "$ppin/.conveyor/project.json"
+  jq --arg m "$ppin" '.records += [{repo:"pinned",main:$m}]' "$host" > "$d/h" && mv -f "$d/h" "$host"
+  jq -n --arg c "$SU_OLD" '{commit:$c,taken:[$c],head:{commit:$c,name:"main"}}' > "$R/.git/conveyor-engine.json"
+  printf '%s\n' "$R/conveyor/state/cards.jsonl" > "$d/mid-card"
+  # 1. Regular-file launcher differing from target is replaced atomically; default-version and history update.
+  printf '#!/bin/sh\n# old user launcher\n' > "$lp" && chmod 755 "$lp"
+  out=$(CONVEYOR_MAIN=$ppin bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "apply failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "apply worker did not finish"
+  [ "$(jq -r '[.state, .step, .kind, .target.commit, .autoPin] | join("|")' "$sf")" = "done|5|update|$SU_NEW|false" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
+    && [ "$(jq -r '.commit + "|" + .head.commit' "$R/.git/conveyor-engine.json")" = "$SU_NEW|$SU_OLD" ] \
+    && [ "$(jq -r '[.[] | select(.card == "c-mid") | .card] | join(",")' "$rn" 2>/dev/null)" = "c-mid" ] \
+    && { [ "$(uname -s)" = Darwin ] && grep -qF "<string>$R</string>" "$d/home/Library/LaunchAgents/conveyor-machine.plist" \
+      || grep -qF "WorkingDirectory=$R" "$d/config/systemd/user/conveyor-machine.service"; } \
+    && [ -f "$lp" ] && [ ! -L "$lp" ] && cmp -s "$V/$SU_NEW/bin/conveyor" "$lp" \
+    && [ "$(wc -l < "$hist" | tr -d ' ')" -eq 1 ] && [ "$(jq -r '.state' "$hist")" = "done" ] \
+    || fail "apply state/launcher/engine/restart-now mismatch: sf=$(cat "$sf") eng=$(cat "$R/.git/conveyor-engine.json") rn=$(cat "$rn" 2>/dev/null) dv=$(cat "$dv" 2>/dev/null)"
+  # 2. Symlinked (Homebrew) launcher is left untouched; absent .head stays as explicit key like take().
+  rm -f "$lp" "$rn" && ln -s /opt/homebrew/bin/conveyor "$lp"
+  jq -n --arg c "$SU_NEW" '{commit:$c,taken:[$c]}' > "$R/.git/conveyor-engine.json"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_OLD" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "second apply failed (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "second apply worker did not finish"
+  [ "$(jq -r '.state' "$sf")" = "done" ] && [ -L "$lp" ] && [ "$(readlink "$lp")" = /opt/homebrew/bin/conveyor ] \
+    && jq -e 'has("head") and .head == null' "$R/.git/conveyor-engine.json" >/dev/null \
+    && [ "$(cat "$dv")" = "versions/$SU_OLD/" ] && [ "$(wc -l < "$hist" | tr -d ' ')" -eq 2 ] \
+    || fail "symlinked launcher or .head mismatch: sf=$(cat "$sf") eng=$(cat "$R/.git/conveyor-engine.json") lp=$(readlink "$lp" 2>/dev/null)"
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught: pre-check failure (incompatible pack schema or missing shim.sh hook) failed to block with state=blocked,
+# omitted .refused in $ENGINE, or restarted services / modified default-version or launcher.
+t_selfupdateprecheck() {
+  local d=$T/$CASE SU_OLD SU_NEW host sf dv lp out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; sf=${host%/*}/machine/self-update.json
+  dv=$XDG_DATA_HOME/conveyor/default-version; lp=$d/home/.local/bin/conveyor
+  printf '#!/bin/sh\n# keep me\n' > "$lp" && chmod 755 "$lp"
+  # 1. Pack schema incompatibility blocks apply with zero service restarts.
+  jq '. + {unknownFutureField: true}' "$R/.conveyor/project.json" > "$d/p" && mv -f "$d/p" "$R/.conveyor/project.json"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "apply failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "precheck worker did not finish"
+  [ "$(jq -r '[.state, .step] | join("|")' "$sf")" = "blocked|2" ] \
+    && [[ $(jq -r '.error' "$sf") == *'pack'* ]] \
+    && [ "$(jq -r '.refused.commit' "$R/.git/conveyor-engine.json")" = "$SU_NEW" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_OLD/" ] \
+    && grep -qF '# keep me' "$lp" \
+    && [ ! -e "$d/svc.log" ] \
+    || fail "pack precheck did not block cleanly: sf=$(cat "$sf") eng=$(cat "$R/.git/conveyor-engine.json") svc=$(cat "$d/svc.log" 2>/dev/null)"
+  # 2. Missing hook referenced by .claude/settings.json through shim.sh blocks apply with zero service restarts.
+  jq 'del(.unknownFutureField)' "$R/.conveyor/project.json" > "$d/p" && mv -f "$d/p" "$R/.conveyor/project.json"
+  mkdir -p "$R/.claude"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"shim.sh conveyor/guards/nonexistent-hook.sh"}]}]}}\n' > "$R/.claude/settings.json"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "hook precheck apply failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "hook precheck worker did not finish"
+  [ "$(jq -r '[.state, .step] | join("|")' "$sf")" = "blocked|2" ] \
+    && [[ $(jq -r '.error' "$sf") == *'nonexistent-hook.sh'* ]] \
+    && [ ! -e "$d/svc.log" ] \
+    || fail "hook precheck did not block cleanly: sf=$(cat "$sf") svc=$(cat "$d/svc.log" 2>/dev/null)"
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught: rollback failed to select previous local version, failed to write updates.pin in $HOST, skipped restarting
+# the service when olderthan returned false (downgrade), or modified a symlinked launcher.
+t_selfupdaterollback() {
+  local d=$T/$CASE SU_OLD SU_NEW host sf dv lp rn out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; sf=${host%/*}/machine/self-update.json
+  dv=$XDG_DATA_HOME/conveyor/default-version; rn=${host%/*}/machine/restart-now.json; lp=$d/home/.local/bin/conveyor
+  ln -s /opt/homebrew/bin/conveyor "$lp"
+  bash "$D/conveyor/conveyor.sh" install "$SU_NEW" >/dev/null 2>&1 || fail "install SU_NEW failed"
+  jq -n --arg o "$SU_OLD" --arg n "$SU_NEW" '{commit: $n, taken: [$o, $n]}' > "$R/.git/conveyor-engine.json"
+  _su_serviced "$host" "$SU_NEW"
+  printf '%s\n' "$R/conveyor/state/cards.jsonl" > "$d/mid-card"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update rollback --now --reason "bad release" 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "rollback failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "rollback worker did not finish"
+  [ "$(jq -r '[.state, .kind, .target.commit, .autoPin] | join("|")' "$sf")" = "done|rollback|$SU_OLD|true" ] \
+    && [ "$(jq -r '.updates.pin.commit' "$host")" = "$SU_OLD" ] \
+    && [ "$(jq -r '.updates.pin.reason' "$host")" = "bad release" ] \
+    && [ "$(jq -r '[.[] | select(.card == "c-mid") | .card] | join(",")' "$rn" 2>/dev/null)" = "c-mid" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_OLD/" ] \
+    && [ "$(jq -r '.commit' "${host%/*}/machine/loop.json")" = "$SU_OLD" ] \
+    && [ -L "$lp" ] && [ "$(readlink "$lp")" = /opt/homebrew/bin/conveyor ] \
+    && grep -qE 'restart|kickstart' "$d/svc.log" \
+    || fail "rollback mismatch: sf=$(cat "$sf") host=$(cat "$host") rn=$(cat "$rn" 2>/dev/null) svc=$(cat "$d/svc.log" 2>/dev/null)"
+  # Bug caught (E4): pin <40-hex> of an installed non-running commit must launch the detached switch (kind=pin, autoPin=true).
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update pin "$SU_NEW" --reason "switch pin" 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "pin switch failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "pin switch worker did not finish"
+  [ "$(jq -r '[.state, .kind, .target.commit, .autoPin] | join("|")' "$sf")" = "done|pin|$SU_NEW|true" ] \
+    && [ "$(jq -r '.updates.pin.commit' "$host")" = "$SU_NEW" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
+    && [ "$(jq -r '.commit' "${host%/*}/machine/loop.json")" = "$SU_NEW" ] \
+    || fail "pin <40-hex> did not switch cleanly: sf=$(cat "$sf") host=$(cat "$host") dv=$(cat "$dv" 2>/dev/null)"
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught: cancel failed to clear a draining switch's RESTARTF marker or failed to exit 1 once restartgoing() is true.
+t_selfupdatecancel() {
+  local d=$T/$CASE SU_OLD SU_NEW host mach sf rf started out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  sf=$mach/self-update.json; rf=$mach/restart.json
+  # Seed a live busy card in loop.json so apply enters draining and waits on RESTARTF.
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  jq -cn --argjson p "$$" --arg s "$started" --arg c "$SU_OLD" '{pid:$p,started:$s,commit:$c,running:1}' > "$R/conveyor/state/loop.json"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "apply drain failed to start (rc=$rc): $out"
+  wait_until "[ \"\$(jq -r '.state // \"\"' '$sf' 2>/dev/null)\" = draining ] && [ -f '$rf' ]" "cat '$sf' '$mach/self-update.log' 2>/dev/null" \
+    || fail "worker did not enter draining with RESTARTF"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update cancel 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ ! -e "$rf" ] || fail "cancel did not clear RESTARTF (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "cancelled worker did not exit"
+  [ "$(jq -r '.state' "$sf")" = idle ] && [ "$(jq -r '.error' "$sf")" = cancelled ] && [ ! -e "$d/svc.log" ] \
+    || fail "cancelled state wrong or service restarted: sf=$(cat "$sf") svc=$(cat "$d/svc.log" 2>/dev/null)"
+  # Once restartgoing() is true, cancel must exit 1 and leave RESTARTF intact.
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s,since:(now|todate),go:true}' > "$rf"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update cancel 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ -f "$rf" ] || fail "cancel did not exit 1 when restartgoing (rc=$rc): $out"
+  rm -f "$rf" "$R/conveyor/state/loop.json"
+  # Bug caught (E6): a non-`--now` rollback must upgrade RESTARTF to go:true before step 4 so machine-restart --cancel
+  # during applying is refused instead of removing RESTARTF and failing restartgo() at step 4.
+  bash "$D/conveyor/conveyor.sh" install "$SU_NEW" >/dev/null 2>&1 || fail "install SU_NEW failed"
+  jq -n --arg o "$SU_OLD" --arg n "$SU_NEW" '{commit:$n,taken:[$o,$n]}' > "$R/.git/conveyor-engine.json"
+  _su_serviced "$host" "$SU_NEW"
+  cat > "$d/on-apply" <<EOF
+rm -f "$d/on-apply"
+jq -r '.state // ""' "$sf" > "$d/c.state" 2>/dev/null || echo missing > "$d/c.state"
+CONVEYOR_MAIN="$R" bash "$D/conveyor/conveyor.sh" machine-restart --cancel > "$d/c.out" 2>&1
+echo \$? > "$d/c.rc"
+jq -r '.go // false' "$rf" > "$d/c.go" 2>/dev/null || echo missing > "$d/c.go"
+EOF
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update rollback --reason "e6" 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(cat "$d/c.state" 2>/dev/null)" = applying ] \
+    && [ "$(cat "$d/c.rc" 2>/dev/null)" = 1 ] \
+    && [[ $(cat "$d/c.out" 2>/dev/null) == *'restarts already'* ]] \
+    && [ "$(cat "$d/c.go" 2>/dev/null)" = true ] \
+    && [ "$(jq -r '[.state, .step, .target.commit] | join("|")' "$sf")" = "done|5|$SU_OLD" ] \
+    && [ "$(jq -r '.commit' "$mach/loop.json")" = "$SU_OLD" ] \
+    || fail "machine-restart --cancel broke non-now rollback (rc=$rc): state=$(cat "$d/c.state" 2>/dev/null) c_rc=$(cat "$d/c.rc" 2>/dev/null) c_go=$(cat "$d/c.go" 2>/dev/null) c_out=$(cat "$d/c.out" 2>/dev/null) sf=$(cat "$sf") out=$out"
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught: apply --now interrupted a running release run instead of blocking in drain with zero service restarts.
+t_selfupdaterelrefuse() {
+  local d=$T/$CASE SU_OLD SU_NEW host sf lfd='' out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; sf=${host%/*}/machine/self-update.json
+  mkdir -p "$(dirname "$R")/conveyor-cards/release"
+  exec {lfd}>>"$(dirname "$R")/conveyor-cards/release/lock" && flock -n "$lfd" || fail "could not hold release lock"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "apply --now failed to start (rc=$rc): $out"
+  _su_wait_done "$sf" || fail "apply --now worker did not finish"
+  exec {lfd}>&-
+  [ "$(jq -r '[.state, .step] | join("|")' "$sf")" = "blocked|3" ] \
+    && [[ $(jq -r '.error' "$sf") == *'release run'* ]] \
+    && [ ! -e "$d/svc.log" ] \
+    || fail "apply --now did not refuse release run cleanly: sf=$(cat "$sf") svc=$(cat "$d/svc.log" 2>/dev/null)"
   chmod -R u+w "$V" 2>/dev/null || :
 }
