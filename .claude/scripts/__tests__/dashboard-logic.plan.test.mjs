@@ -1436,3 +1436,57 @@ test('PLAN_ACTIONS.dropLive clears only the matching live handle and its own log
   assert.equal(drLog.live, null);
   assert.equal(drLog.note, null, 'forLog note owned by the dropped handle is cleared');
 });
+
+// Bug it catches (#3910): review Start rows dropped seat lens/role, liveSigOf/liveEventsSig mixed planner
+// dr.liveEvents into review rounds that share the same run number instead of ignoring them and tracking review fields,
+// and planActivitySummary let seat-prefixed tool or thinking lines shadow the writing or thinking phase.
+test('planActivityItems formats review seat lens/role, planActivitySummary handles seat prefixes, and PLAN_PATCH.liveSigOf isolates review rounds from planner liveEvents', () => {
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 3, recent: ['[scope] Writing answer', '[security] Reading auth.js'] } }),
+    'Writing answer · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 3, recent: ['[scope] Writing answer', '[security] Thinking'] } }),
+    'Writing answer · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 3, recent: ['[scope] Writing answer', '[judge] Thinking: Checking'] } }),
+    'Writing answer · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 3, recent: ['[seat 1] Searching foo'] } }),
+    'Writing answer · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 3, recent: ['[security] Reading auth.js', '[scope] Writing answer'] } }),
+    '[scope] Writing answer · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 2, recent: ['[security] Reading auth.js', '[judge] Thinking: Checking'] } }),
+    '[judge] Thinking: Checking · 2 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 2, recent: ['[security] Reading auth.js'] } }),
+    'Thinking · 2 reads');
+
+  const events = [
+    { kind: 'start', time: '2026-12-16T10:00:00Z', cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: '  security  ', role: 'reviewer' },
+    { kind: 'start', time: '2026-12-16T10:00:00Z', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: null, role: 'judge' },
+    { kind: 'start', time: '2026-12-16T10:00:00Z', cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: '   ', role: 'judge' },
+    { kind: 'start', time: '2026-12-16T10:00:00Z', cli: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+  ];
+  const items = plain(CT.planActivityItems({ activity: { phase: 'reading', reads: 2, recent: ['[security] Reading a.js'] } }, events));
+  assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail]), [
+    ['start', 'Start', 'security · codex · gpt-6.1-sol · low'],
+    ['start', 'Start', 'judge · claude · claude-opus-5-5 · high'],
+    ['start', 'Start', 'judge · codex · gpt-6.1-sol · low'],
+    ['start', 'Start', 'claude · claude-opus-5-5 · high'],
+    ['activity', 'Activity', '[security] Reading a.js'],
+  ]);
+
+  const patchCtx = { window: {} };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-patch.js', import.meta.url), 'utf8'), patchCtx);
+  const { liveSigOf } = patchCtx.window.PLAN_PATCH;
+  const revLive = {
+    kind: 'review', run: 1, startedAt: '2026-12-16T12:00:00Z', alive: true,
+    lastOutputAt: '2026-12-16T12:00:05Z', usd: 0.12, activity: { phase: 'reading', reads: 1, recent: ['Reading a.js'] },
+  };
+  const revPlan = { id: '0123456789ab', live: revLive };
+  const drEmpty = { liveEvents: {} };
+  const drSameRun = { liveEvents: { [revPlan.id]: { run: 1, items: [{ kind: 'note', text: 'planner note' }] } } };
+  const sigRev = liveSigOf(revPlan, drEmpty);
+  assert.equal(liveSigOf(revPlan, drSameRun), sigRev, 'planner liveEvents for run 1 do not change review round 1 signature');
+  assert.notEqual(liveSigOf({ ...revPlan, live: { ...revLive, lastOutputAt: '2026-12-16T12:00:09Z' } }, drEmpty), sigRev);
+  assert.notEqual(liveSigOf({ ...revPlan, live: { ...revLive, usd: 0.25 } }, drEmpty), sigRev);
+  assert.notEqual(liveSigOf({ ...revPlan, live: { ...revLive, activity: { phase: 'writing', reads: 2, recent: ['Writing answer'] } } }, drEmpty), sigRev);
+
+  const startPlan = { id: revPlan.id, live: { ...revLive, kind: 'start' } };
+  assert.notEqual(liveSigOf(startPlan, drSameRun), liveSigOf(startPlan, drEmpty), 'planner runs still reflect liveEvents');
+});

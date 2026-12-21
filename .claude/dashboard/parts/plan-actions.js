@@ -378,8 +378,21 @@
   }
   const ACTIVITY_TONE = { start: 'info', saved: 'ok', note: 'warn', activity: 'quiet' };
   function activityEl(h, ctx, plan, live, dr) {
-    const bucket = dr.liveEvents?.[plan.id];
-    const events = bucket && bucket.run === live.run ? bucket.items : [];
+    const isReview = live.kind === 'review';
+    const bucket = !isReview ? dr.liveEvents?.[plan.id] : null;
+    const events = isReview
+      ? (Array.isArray(plan.round?.seats) ? plan.round.seats : [])
+        .filter((seat) => seat && typeof seat === 'object')
+        .map((seat) => ({
+          kind: 'start',
+          time: live.startedAt || '',
+          cli: seat.cli,
+          model: seat.model,
+          effort: seat.effort,
+          lens: seat.lens,
+          role: seat.role,
+        }))
+      : (bucket && bucket.run === live.run ? bucket.items : []);
     const items = CT().planActivityItems(live, events);
     const details = h('details', 'plan-activity');
     details.open = Boolean(dr.activityOpen?.[plan.id]);
@@ -387,10 +400,10 @@
     const summary = h('summary', 'plan-activity-toggle', items.length ? `Activity (${items.length})` : 'Activity');
     const body = h('div', 'plan-activity-body');
     if (!items.length) {
-      body.append(h('p', 'plan-activity-empty', 'Waiting for planner activity…'));
+      body.append(h('p', 'plan-activity-empty', isReview ? 'Waiting for reviewer activity…' : 'Waiting for planner activity…'));
     } else {
       const list = h('ul', 'plan-activity-list');
-      list.dataset.activityKey = `${plan.id}:${live.run}`;
+      list.dataset.activityKey = `${plan.id}:${live.kind || 'run'}:${live.run}`;
       for (const item of items) {
         const li = h('li', 'plan-activity-item');
         li.append(ctx.chip(item.label, ACTIVITY_TONE[item.kind] || 'quiet'),
@@ -455,7 +468,7 @@
     const live = plan.live;
     const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
     if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
-    const summary = match && s.body.run ? CT().planActivitySummary(live) : '';
+    const summary = match ? CT().planActivitySummary(live) : '';
     if (summary) text.append(' · ', ctx.text.fill(h('span', 'plan-activity-inline'), summary, '', new Set(), 'why'));
     return text;
   }
@@ -476,7 +489,7 @@
       const text = bannerText(h, ctx, plan, dr, s, match);
       row.append(spinner, text, bannerAction(h, ctx, plan, dr, r, s, api));
       if (match && typeof api.toggleNotify === 'function') row.append(notifyToggleEl(h, dr, s, api));
-      if (match && s.body.run) row.append(activityEl(h, ctx, plan, live, dr));
+      if (match) row.append(activityEl(h, ctx, plan, live, dr));
       return row;
     });
   }

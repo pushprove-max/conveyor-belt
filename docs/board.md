@@ -1279,12 +1279,15 @@ When spend reaches the cost limit, the bar shows **Cost limit reached** with spe
 Status notices above the workspace match their tone: green for success, amber for warnings and red for errors. Click **Close** to dismiss a notice when no action is running. When an error notice appears off-screen, the Board scrolls it into view.
 
 The running bar tells you what the run makes, when it started and how long it has run. The time
-updates each second. For a live process, the bar shows when it last wrote output,
-the cost so far if known, and the latest planner activity with the read count.
-Open **Activity** in the running bar to inspect recent start events, file reads or tool calls, saved artifacts and warnings while the planner works.
+updates each second. For a live `start`, `chat`, `draft`, `mockup` or `review` run, the bar shows when it last wrote output,
+the cost so far if known, and the latest activity with the read count.
+Open **Activity** in the running bar to inspect recent activity while the run works.
+For `start`, `chat`, `draft` and `mockup` runs, **Activity** lists start events, file reads or tool calls, saved artifacts and warnings.
+For a `review` round, **Activity** lists the seat start rows (with lens or role), blind-safe phase or tool labels for reviewer seats, and the judge's phase, tool, status or reasoning lines when the judge runs. It omits planner events and reviewer prose.
 Check **Notify when done** to opt into browser notifications when the browser grants permission. If browser notifications are unavailable or denied, the Board falls back to its own toast.
 You can switch views while you wait. When a run finishes, the Board shows a completion toast with **Open** to jump straight to the plan, even from another tab or sub-view.
-During a `start`, `chat`, `draft` or `mockup` run, `plan list` reports the current phase (`live.activity.phase`), read count (`live.activity.reads`) and up to 15 recent activity lines (`live.activity.recent`) in `live.activity`.
+During a `start`, `chat`, `draft`, `mockup` or `review` run, `plan list` reports the current phase (`live.activity.phase`), read count (`live.activity.reads`) and up to 15 recent activity lines (`live.activity.recent`) in `live.activity`.
+For a multi-seat review, `plan list` sums reads, chooses the most active phase and prefixes each recent line with the seat label (such as `[security]` or `[judge]`).
 During a mockup run, `live.activity.files` lists the last five file paths from the root of the checkout.
 `live.streams` tells you whether the planner can show a live preview.
 With Claude Code, Antigravity or the Codex app-server, `plan list` gives the live preview in `live.preview` once the planner has

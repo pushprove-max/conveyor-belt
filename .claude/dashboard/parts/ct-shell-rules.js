@@ -852,11 +852,9 @@
       const recent = a.recent.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
       const latest = recent.length ? recent[recent.length - 1] : '';
       const phase = typeof a.phase === 'string' ? a.phase : '';
-      if (phase === 'thinking') return join(latest.startsWith('Thinking') ? latest : PLAN_PHASE_LABEL.thinking);
-      if (phase === 'writing') {
-        const stale = !latest || PLAN_TOOL_LABEL.test(latest) || latest.startsWith('Thinking');
-        return join(stale ? PLAN_PHASE_LABEL.writing : latest);
-      }
+      const body = latest.replace(/^\[[^\]]+\]\s+/, '');
+      if (phase === 'thinking') return join(body.startsWith('Thinking') ? latest : PLAN_PHASE_LABEL.thinking);
+      if (phase === 'writing') return join(!body || PLAN_TOOL_LABEL.test(body) || body.startsWith('Thinking') ? PLAN_PHASE_LABEL.writing : latest);
       return join(latest || PLAN_PHASE_LABEL[phase] || '');
     }
     if (Array.isArray(a.files)) {
@@ -870,7 +868,7 @@
     if (!obj(e)) return null;
     const time = typeof e.time === 'string' ? e.time : '';
     if (e.kind === 'start') {
-      const seat = [e.cli, e.model, e.effort].filter((x) => typeof x === 'string' && x).join(' · ');
+      const seat = [(typeof e.lens === 'string' && e.lens.trim()) || e.role, e.cli, e.model, e.effort].map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean).join(' · ');
       const detail = e.sharedAccount ? (seat ? `${seat} · shared account` : 'shared account') : seat;
       return { kind: 'start', label: 'Start', detail: detail || 'Run started', time };
     }

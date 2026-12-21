@@ -3,7 +3,8 @@
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_PATCH at each draw.
 (() => {
   'use strict';
-  function liveEventsSig(plan, dr, run) {
+  function liveEventsSig(plan, dr, run, kind) {
+    if (kind === 'review') return [0, null];
     const ev = plan?.id && dr?.liveEvents?.[plan.id];
     const items = ev && ev.run === run && Array.isArray(ev.items) ? ev.items : null;
     return [items ? items.length : 0, items?.length ? items[items.length - 1] : null];
@@ -12,7 +13,7 @@
     const l = plan?.live;
     if (!l || typeof l !== 'object') return '';
     return JSON.stringify([l.kind || '', l.run ?? null, l.startedAt || '', l.alive ?? null, l.lastOutputAt || '',
-      Number.isFinite(l.usd) ? l.usd : null, l.activity || null, ...liveEventsSig(plan, dr, l.run),
+      Number.isFinite(l.usd) ? l.usd : null, l.activity || null, ...liveEventsSig(plan, dr, l.run, l.kind),
       Boolean(dr?.notifyWhenDone)]);
   }
   const sameButton = (a, b) => Boolean(a && b) && a.id === b.id && a.textContent === b.textContent

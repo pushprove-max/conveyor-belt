@@ -1168,3 +1168,92 @@ test('issue disclosures, ambiguous receipts, and task summaries render formatted
   assert.equal(nextDisclosures[0].open, true);
   assert.equal(nextDisclosures[1].open, true);
 });
+
+// Bug it catches (#3910): running review banners gated inline activity and the Activity drawer behind s.body.run,
+// collided on dataset.activityKey with planner run N, leaked planner dr.liveEvents into review round N, showed
+// "Waiting for planner activity…" when empty, or remounted the Activity drawer on live polls.
+test('running review round banner shows live activity, isolates planner liveEvents, handles empty state, and patches in place', async () => {
+  const t0 = new Date(Date.now() - 8000).toISOString();
+  const t1 = new Date(Date.now() - 2000).toISOString();
+  const t2 = new Date(Date.now() - 1000).toISOString();
+  const seats = [
+    { seat: 1, role: 'reviewer', cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'security', status: 'running', reason: null },
+    { seat: 2, role: 'judge', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: null, status: 'running', reason: null },
+  ];
+  const plannerRun1 = {
+    ...PLAN, state: 'running', run: 1, round: null,
+    live: { kind: 'start', run: 1, startedAt: t0, alive: true, lastOutputAt: t1, usd: 0.05, activity: { phase: 'reading', reads: 1, recent: ['Reading planner.js'] } },
+  };
+  const reviewRound1 = (lastOutputAt, usd, activity, roundSeats = seats) => ({
+    ...PLAN, state: 'done', run: 1,
+    round: { round: 1, state: 'running', seats: roundSeats, findings: [], stale: false, staleWhy: null, reason: null },
+    live: { kind: 'review', run: 1, startedAt: t0, alive: true, lastOutputAt, usd, activity },
+  });
+  let current = plannerRun1;
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([current]) });
+  w.logReply = {
+    events: [
+      { run: 1, kind: 'start', time: t0, cli: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+      { run: 1, kind: 'note', time: t0, level: 'error', text: 'PLANNER_LEAK_TOKEN' },
+    ],
+    cursor: 2,
+    more: false,
+  };
+  w.fetch = (url, opt) => {
+    if (url.startsWith(`api/plans/${ID}/draft`)) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ rev: PLAN.planRev, markdown: '# Saved\n', issues: [], mockup: 'v1' }) });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  await settle(); await settle();
+  assert.equal($(w, '.run-banner .plan-activity-list').dataset.activityKey, `${ID}:start:1`);
+
+  // Transition to review round 1 (same numeric run as planner run 1).
+  current = reviewRound1(t1, 0.23, { phase: 'reading', reads: 3, recent: ['[security] Reading auth.js', '[judge] Waiting'] });
+  advance(w, 2000);
+  await settle(); await settle();
+  const banner = $(w, '.run-banner');
+  assert.match(banner.textContent, /Review round 1 is running/);
+  assert.match(banner.textContent, /last output \d+ s ago/);
+  assert.match(banner.textContent, /\$0\.23 so far/);
+  assert.match(banner.textContent, /\[judge\] Waiting · 3 reads/);
+  assert.equal(banner.querySelector('button').id, `plan-stop-review-${ID}`);
+
+  const details = banner.querySelector('.plan-activity');
+  assert.ok(details, 'Activity drawer renders on running review banner');
+  assert.equal(details.open, false);
+  details.open = true;
+  details.dispatchEvent(new w.Event('toggle'));
+  const list = details.querySelector('.plan-activity-list');
+  assert.equal(list.dataset.activityKey, `${ID}:review:1`);
+  assert.match(details.textContent, /security · codex · gpt-6\.1-sol · low/);
+  assert.match(details.textContent, /judge · claude · claude-opus-5-5 · high/);
+  assert.ok(details.querySelector('time.plan-activity-time'), 'synthesized Start rows carry live.startedAt');
+  assert.doesNotMatch(details.textContent, /PLANNER_LEAK_TOKEN/, 'planner liveEvents for run 1 do not leak into review round 1');
+
+  // Live poll updates last output, spend, inline summary, and drawer items in place without remounting.
+  const studio = $(w, '.plan-studio');
+  list.scrollTop = 40;
+  current = reviewRound1(t2, 0.41, { phase: 'writing', reads: 5, recent: ['[security] Reading auth.js', '[security] Writing answer'] });
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'review live poll patches in place');
+  assert.equal($(w, '.run-banner .plan-activity'), details, 'Activity drawer stays mounted');
+  assert.equal(details.open, true);
+  assert.equal($(w, '.run-banner .plan-activity-list'), list, 'Activity list stays mounted');
+  assert.equal(list.scrollTop, 40, 'Activity list keeps scrollTop');
+  assert.match($(w, '.run-banner').textContent, /\$0\.41 so far/);
+  assert.match($(w, '.run-banner').textContent, /\[security\] Writing answer · 5 reads/);
+  assert.match(details.textContent, /\[security\] Writing answer/);
+  assert.doesNotMatch(details.textContent, /PLANNER_LEAK_TOKEN/);
+
+  // Empty seats and empty activity show reviewer-specific waiting text.
+  current = reviewRound1(t2, 0.41, { phase: 'starting', reads: 0, recent: [] }, []);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.run-banner .plan-activity-empty')?.textContent, 'Waiting for reviewer activity…');
+});
