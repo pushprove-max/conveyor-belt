@@ -378,29 +378,24 @@ ssotheld() { # <cards json>
 # Per-card or per-batch lock + hold check during `ssot-audit file` (delegates to pscardok() in lib/patternscan.sh).
 ssotcardok() { pscardok "$1" "$2" "$SSOTSTORE" "$SSOTLOCK" ssotheld "${3:-}" "${4:-}"; }
 
-# Mark finding <pairId> as Filed in $TESTACTS/ssot/findings.json (under pslockfd when called from spfile()).
+# Mark finding <pairId> as Filed in $TESTACTS/ssot/findings.json (delegates to psstoreupdate() in lib/patternscan.sh).
 ssotmark() { # <scan id> <pairId> filed <ref>
-  local f=$TESTACTS/$SSOTSTORE lock='' cur new p=null rc=1
+  local p=null
   mkdir -p "$TESTACTS/$SSOTSUB" 2>/dev/null || return 1
   p=$(jq -c --arg p "$2" '(.area | if type == "string" then . else null end) as $a | (.commit | strings // null) as $s | (.id | strings // null) as $id
     | (.cards | arrays // [] | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
     | first(.findings | arrays | .[] | objects | select(.pairId == $p) | . + {area: $a, scanId: $id, scanSha: $s, card: ($cs[$p] // null)}) // null' "$TESTACTS/$1.json" 2>/dev/null) && [ -n "$p" ] || p=null
-  [ -n "${pslockfd:-}" ] || { { exec {lock}>>"$TESTACTS/$SSOTLOCK"; } 2>/dev/null && flock "$lock"; } || return 1
-  if [ ! -e "$f" ]; then cur=$SSOTEMPTY; else cur=$(jq -cse "$SSOTSTOREOK" "$f" 2>/dev/null) || cur=''; fi
-  if [ -n "$cur" ] && new=$(jq -ce --arg p "$2" --arg v "$4" --argjson rec "$p" --arg t "$(clock)" '
+  psstoreupdate "$SSOTSTORE" "$SSOTLOCK" "$SSOTEMPTY" "$SSOTSTOREOK" "$PSMARK"'
     any(.findings[]; .pairId == $p) as $had
     | if $had then . elif $rec == null then null
       else .findings += [$rec + {status: "Open", writtenAt: $t, dismissReason: null, dismissedAt: null, restoredAt: null,
         filedIssue: null, filedIssues: [], landedSha: null, landedAt: null, verifiedSha: null, verifiedAt: null, verifyReason: null}] end
     | objects | .findings |= map(if .pairId != $p then . else
-        (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) as $r
+        ($v | psref) as $r
         | (if .status | IN("Landed", "Dismissed", "Verified") then . else .status = "Filed" end)
-        | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
-        | .filedIssue = $r end)' <<<"$cur"); then
-    taput "$f" "$new" && rc=0
-  fi
-  [ -z "$lock" ] || exec {lock}>&-
-  return "$rc"
+        | .filedIssues = psaddissue($r)
+        | .filedIssue = $r end)' \
+    --arg p "$2" --arg v "$4" --argjson rec "$p" --arg t "$(clock)"
 }
 
 # `conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`:
