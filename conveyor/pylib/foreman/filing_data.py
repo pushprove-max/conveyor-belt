@@ -24,7 +24,7 @@ top-level `## Done when` bullet holds the data name and the word "again" (_no_ag
 the bullet forms in that shape (_form). It reads the sections by the filing checks' one reader, common.sections(), reads the checkout at the filing and keeps no data. Each text of the body
 a refusal shows goes through _shown, so no caller that reads a filed issue's link from gh_write's output (cardnew(),
 testissue(), lib/testaction.sh) reads one from a refusal.
-Run on its own as `filing_data <main> [<part> <parts>]` with a body on stdin (issueform()), it prints that body's
+Run on its own as `filing_data <main> [<part> <parts>] [--project <name>]` with a body on stdin (issueform()), it prints that body's
 refusal and exits 1, or exits 0 when it passes; 2 on a usage error or a body the fence reader refuses."""
 import inspect
 import os
@@ -50,10 +50,12 @@ NO_PARTS = ('Not run: the `## Data` bullet "<bullet>" names a part, and only a p
             '`- <data name>: written by #<issue number>`.')
 TEST = ('Not run: a test is not a writer: `<path>`, in the `## Data` bullet "<bullet>". Name the file and function that '
         'write the data in a real run, in the form `- <data name>: written by <file>:<function>`.')
-NO_FILE = ('Not run: the `## Data` bullet "<bullet>" names `<path>`, which is not a file of the main checkout: name it '
-           'by its path from the checkout\'s top folder, in the form `- <data name>: written by <file>:<function>`.')
-NO_FUNC = ('Not run: the `## Data` bullet "<bullet>" names `<function>`, which is not in `<path>`: name the function '
-           'of that file that writes the data, in the form `- <data name>: written by <file>:<function>`.')
+NO_FILE = ('Not run: the `## Data` bullet "<bullet>" names `<path>`, which is not a file of the main checkout '
+           '`<main>` (<project>): name it by its path from the checkout\'s top folder, in the form '
+           '`- <data name>: written by <file>:<function>`.')
+NO_FUNC = ('Not run: the `## Data` bullet "<bullet>" names `<function>`, which is not in `<path>` of the main '
+           'checkout `<main>` (<project>): name the function of that file that writes the data, in the form '
+           '`- <data name>: written by <file>:<function>`.')
 NO_MAIN = ('Not run: the `## Data` bullet "<bullet>" names a file, and the main checkout is not known (CONVEYOR_MAIN '
            'is not set): run the check as `conveyor.sh foreman check-issue` or through foreman.sh.')
 NOT_HERE = ('Not run: the `## Data` bullet "<bullet>" names a file, and the main checkout <main> is not on this '
@@ -156,17 +158,18 @@ def _host_read():
                       "sys.exit(_kind(os.open('.', os.O_RDONLY | os.O_DIRECTORY), p, f, ls))", ""])
 
 
-def _on_host(t, main, b, path, func, mock=False):
+def _on_host(t, main, b, path, func, mock=False, project=""):
     """_writer's refusal of the bullet b's writer <path>:<function>, read in main on the build host t (common.askrun,
     10 s), its forms those of a mockup issue when mock (_form); None when it is one. A host that does not answer, or
     has no such folder, refuses (HOST_UNREAD)."""
     c = (f"cd -- {shlex.quote(main)} 2>/dev/null || exit 3; "
          f"python3 -I -c {shlex.quote(_host_read())} {shlex.quote(path)} {shlex.quote(func)}")
     rc, _ = common.askrun(c, 10)
+    proj = project or os.path.basename(main.rstrip("/"))
     if rc == 1:
-        return _why(_form(NO_FILE, mock), path=path, bullet=b)
+        return _why(_form(NO_FILE, mock), path=path, main=main, project=proj, bullet=b)
     if rc == 2:
-        return _why(_form(NO_FUNC, mock), function=func, path=path, bullet=b)
+        return _why(_form(NO_FUNC, mock), function=func, path=path, main=main, project=proj, bullet=b)
     return None if rc == 0 else _why(_form(HOST_UNREAD, mock), bullet=b, main=main, host=t, rc=rc)
 
 
@@ -181,7 +184,7 @@ def _test(path):
     return ".test." in os.path.basename(path) or bool({"tests", "__tests__"} & set(path.split("/")[:-1]))
 
 
-def _writer(main, b, path, func, mock=False):
+def _writer(main, b, path, func, mock=False, project=""):
     """The refusal of the bullet b's writer <path>:<function>, read in the checkout main, its forms those of a mockup
     issue when mock (_form); None when it is one. With main None (an ask, here()) only the test rule is checked here,
     and the engine on the build host checks the rest when it files (issueform()). With the host file's ssh target, main
@@ -194,7 +197,7 @@ def _writer(main, b, path, func, mock=False):
         return _why(NO_MAIN, bullet=b)
     t = common.host_ssh()
     if t:
-        return _on_host(t, main, b, path, func, mock)
+        return _on_host(t, main, b, path, func, mock, project)
     try:
         top = os.open(main, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -203,10 +206,11 @@ def _writer(main, b, path, func, mock=False):
         k = _kind(top, path, func, common._out(["git", "-C", main] + _LS[1:] + [":(literal)" + path]))
     finally:
         os.close(top)
+    proj = project or os.path.basename(main.rstrip("/"))
     if k == 1:
-        return _why(_form(NO_FILE, mock), path=path, bullet=b)
+        return _why(_form(NO_FILE, mock), path=path, main=main, project=proj, bullet=b)
     if k == 2:
-        return _why(_form(NO_FUNC, mock), function=func, path=path, bullet=b)
+        return _why(_form(NO_FUNC, mock), function=func, path=path, main=main, project=proj, bullet=b)
     return None
 
 
@@ -282,10 +286,10 @@ def _holds(d, name):
     return any(w.end() <= a or w.start() >= z for w in _AGAINWORD.finditer(d) for a, z in names)
 
 
-def issue_no_data(text, main, part=0, parts=0):
+def issue_no_data(text, main, part=0, parts=0, project=""):
     """The refusal text of text (a body with its fenced code out, common.unfenced), read against the main checkout
     main (None: on the build host, _writer); part is its place (from 1) in a parts or planissues filing of parts bodies,
-    0 and 0 for one issue. None when it passes, or draws no data."""
+    0 and 0 for one issue; project is the checkout's record name (else main's folder name). None when it passes, or draws no data."""
     if not draws(text):
         return None
     got = [ls for n, ls in common.sections(text) if n == "Data"]
@@ -306,32 +310,35 @@ def issue_no_data(text, main, part=0, parts=0):
             why, ref = _refresh(text, b, m.group(1), ref, again)
             if why:
                 return why
-        why = None if m and _ISSUE.fullmatch(ref) else _ref(b, ref, main, part, parts, mock)
+        why = None if m and _ISSUE.fullmatch(ref) else _ref(b, ref, main, part, parts, mock, project)
         if why:
             return why
     return _no_again(text, again)
 
 
-def _ref(b, ref, main, part, parts, mock=False):
+def _ref(b, ref, main, part, parts, mock=False, project=""):
     """The refusal of the bullet b's writer ref, a part or a <path>:<function> (an issue is checked before); FORM when
     it is neither; None when it is one. Its forms are those of a mockup issue when mock (_form)."""
     k, f = _PART.fullmatch(ref), _FILE.fullmatch(ref)
     if k:
         return _part(b, int(k.group(1)), part, parts, mock)
-    return _writer(main, b, *f.groups(), mock) if f else _why(_form(FORM, mock), bullet=b)
+    return _writer(main, b, *f.groups(), mock, project) if f else _why(_form(FORM, mock), bullet=b)
 
 
 def main(argv):
+    project = ""
+    if len(argv) >= 2 and argv[-2] == "--project":
+        project, argv = argv[-1], argv[:-2]
     n = [a for a in argv[1:] if re.fullmatch(r"0|[1-9][0-9]{0,5}", a)]
     if len(argv) not in (1, 3) or len(n) != len(argv) - 1 or len(n) == 2 and int(n[0]) > int(n[1]):
-        print("usage: filing_data <main> [<part> <parts>] < <body>", file=sys.stderr)
+        print("usage: filing_data <main> [<part> <parts>] [--project <name>] < <body>", file=sys.stderr)
         return 2
     try:
         text = common.unfenced(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     except fences.Unparsed as e:
         print(f"the fence reader cannot read the body ({e})", file=sys.stderr)
         return 2
-    why = issue_no_data(text, argv[0], *map(int, n))
+    why = issue_no_data(text, argv[0], *map(int, n), project=project)
     if why:
         print(why)
         return 1

@@ -13,9 +13,10 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest import mock
 
@@ -62,12 +63,30 @@ class Ask(unittest.TestCase):
         self.assertEqual((rc, got), (2, []), err)
         self.assertIn("a test is not a writer: `lib/store.test.sh`", err)
 
+    def test_no_file_and_no_func_name_checkout_path_and_project_record(self):
+        # Bug caught (#3891): NO_FILE and NO_FUNC omitted the checkout path and project record name, so a plan filed in
+        # the wrong project said "the main checkout" with no hint which checkout it read.
+        h = checkout(self)
+        for k, want in (
+            ("lib/no-writer.sh:store_put", f"which is not a file of the main checkout `{h}` (alpha-build)"),
+            ("lib/store.sh:store_get", f"which is not in `lib/store.sh` of the main checkout `{h}` (alpha-build)"),
+        ):
+            err = io.StringIO()
+            with mock.patch.object(common_filing, "askfiling", return_value=0), \
+                    mock.patch.object(plugin_issue, "refusal", return_value=("", "")), \
+                    mock.patch.object(common, "host_ssh", return_value=""), \
+                    mock.patch.dict(os.environ, {"ASK_LIMIT": "45"}), redirect_stderr(err):
+                os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+                rc, _ = common_filing.ask("alpha-build", h, "parts", "41", "--new", "Store", ONE, "Panel", TWO.replace("<k>", k))
+            self.assertEqual(rc, 2)
+            self.assertIn(want, err.getvalue())
+
 
 class Hook(unittest.TestCase):
     def setUp(self):
         self.h = checkout(self)
 
-    def data(self, k, line=RUN):
+    def data(self, k, line=RUN, repo="example/alpha"):
         """The hook's _data of a `gh issue create -R` filing in a record whose main is on the build host "build", its
         writer k; ssh is a stub of line. The Foreman's session and the filing the hook reads are the seams."""
         f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(TWO.replace("<k>", k)))
@@ -75,14 +94,15 @@ class Hook(unittest.TestCase):
                 mock.patch.object(filing, "filing_read", return_value=f), \
                 mock.patch.object(common, "host_ssh", return_value="build"), \
                 mock.patch.dict(os.environ, {"PATH": ssh(self, line) + ":" + os.environ["PATH"]}):
-            return filing._data([("example/alpha", self.h)])
+            return filing._data([(repo, self.h)])
 
     def test_the_hook_reads_the_writer_on_the_build_host(self):
         # Bug caught: with the host file's ssh target, the hook checked a writer's test rule alone, so a direct
         # `gh issue create -R` filing (no issueform() runs on it) named a file the build host's checkout does not have.
-        self.assertIn("names `lib/no-writer.sh`, which is not a file of the main checkout",
-                      self.data("lib/no-writer.sh:store_put"))
-        self.assertIn("names `store_get`, which is not in `lib/store.sh`", self.data("lib/store.sh:store_get"))
+        self.assertIn(f"names `lib/no-writer.sh`, which is not a file of the main checkout `{self.h}` (alpha-build)",
+                      self.data("lib/no-writer.sh:store_put", repo="alpha-build"))
+        self.assertIn(f"names `store_get`, which is not in `lib/store.sh` of the main checkout `{self.h}` (alpha-build)",
+                      self.data("lib/store.sh:store_get", repo="alpha-build"))
         self.assertIn("a test is not a writer: `lib/store.test.sh`", self.data("lib/store.test.sh:store_put"))
         self.assertEqual(self.data("lib/store.sh:store_put"), "")
 
@@ -157,6 +177,41 @@ class CheckIssue(unittest.TestCase):
         self.assertIsNotNone(why)
         self.assertIn("Mockup lines: M3-5", why)
         self.assertIn("Mockup lines: M7-9", why)
+
+    def test_check_issue_and_cli_name_checkout_path_and_project_record(self):
+        # Bug caught (#3891): check-issue and the filing_data CLI omitted the checkout path and project record name, and
+        # the CLI must read locally without touching HOSTF or SSH even when host.json names an ssh target.
+        from pylib.foreman import filing_data
+        h = checkout(self)
+        with tempfile.TemporaryDirectory() as cfg, \
+                mock.patch.object(common, "HOSTF", ""), mock.patch.object(common, "CONVEYOR_MAIN", ""), \
+                mock.patch.dict(os.environ, {"CONVEYOR_MAIN": h, "XDG_CONFIG_HOME": cfg}):
+            os.mkdir(cfg + "/conveyor")
+            with open(cfg + "/conveyor/host.json", "w") as f:
+                json.dump({"records": [{"repo": "alpha-build", "main": h}]}, f)
+            for k, want in (
+                ("lib/no-writer.sh:store_put", f"which is not a file of the main checkout `{h}` (alpha-build)"),
+                ("lib/store.sh:store_get", f"which is not in `lib/store.sh` of the main checkout `{h}` (alpha-build)"),
+            ):
+                body = cfg + "/body.md"
+                with open(body, "w") as f:
+                    f.write(TWO.replace("<k>", k))
+                with redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(check_issue.main([body]), 1)
+                self.assertIn(want, err.getvalue())
+            # Also verify CLI uses --project and reads locally (no ssh) even when host.json has an ssh target.
+            with open(cfg + "/conveyor/host.json", "w") as f:
+                json.dump({"ssh": "build", "records": [{"repo": "alpha-build", "main": h}]}, f)
+            for k, want in (
+                ("lib/no-writer.sh:store_put", f"which is not a file of the main checkout `{h}` (alpha-build)"),
+                ("lib/store.sh:store_get", f"which is not in `lib/store.sh` of the main checkout `{h}` (alpha-build)"),
+            ):
+                with mock.patch.object(common, "askrun", side_effect=AssertionError("CLI must not SSH")), \
+                        mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(TWO.replace("<k>", k).encode()))), \
+                        redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(filing_data.main([h, "--project", "alpha-build"]), 1)
+                self.assertIn(want, out.getvalue())
+                self.assertEqual(common.HOSTF, "")
 
 
 if __name__ == "__main__":

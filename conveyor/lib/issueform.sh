@@ -241,11 +241,12 @@ issueform() { # <body> [<main> [<part> <parts>]]
 # Foreman's filing checks run): a body with a `Mockup lines:` line or a `## Controls` section names in a `## Data`
 # section what writes each piece of data in a real run, a file git tracks in the checkout <main> and a function in it, an issue, or in a
 # filing of <parts> bodies (<part> is this one's place, from 1) another part. 0 when it passes; else prints the refusal
-# (the check's own text, which names the bullet) on one line and returns 1. The body goes on stdin. heldcheck()
+# (the check's own text, which names the bullet, and <main> with REPO for a missing file or function) on one line and returns 1. The body goes on stdin. heldcheck()
 # (commands/parts.sh) runs it on its own, after the mockup Controls check, as the Foreman's checks order the two.
 issuedata() {
-  local w
-  w=$(printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_data "$2" "$3" "$4" 2>&1) && return 0
+  local w p=()
+  [ -z "${REPO:-}" ] || p=(--project "$REPO")
+  w=$(printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_data "$2" "$3" "$4" "${p[@]}" 2>&1) && return 0
   printf '%s\n' "${w//$'\n'/; }"; return 1
 }
 # pluginissue <owner/name | -> <text file>: the path check of an issue gh_write() files (pylib/foreman/plugin_issue.py,

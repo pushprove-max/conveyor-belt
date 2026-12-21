@@ -156,7 +156,7 @@ def _data(pairs):
     f = filing_read(run.IN)
     if f is None or f.card or f.ti:
         return ""
-    return f.refuse or filing_data.issue_no_data(f.text, pairs[0][1]) or ""
+    return f.refuse or filing_data.issue_no_data(f.text, pairs[0][1], project=pairs[0][0]) or ""
 
 
 def _enter():
