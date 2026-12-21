@@ -1727,9 +1727,10 @@ The Board records each successful action in the ruling log.
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
-- **Issue tracker** in Health shows `Issue tracker (<provider>)` for each project. It reports whether the build machine
-  is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time reported by the
-  tracker. Click **Configure** to open **Rules → Issue tracker** for that project.
+- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project. It reports whether
+  the build machine is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time
+  reported by the tracker. Status chips are **Reachable**, **Offline** (for Local Markdown), **Not signed in**,
+  **Not reached**, and **Rate limited**. Click **Configure** to open **Rules → Issue tracker** for that project.
 - **Lint check** in Health counts the cards that landed with a lint command skipped because its tool is missing, as
   "2 unchecked". That command did not check their change. With no such card, the row does not show.
 - **Test times** in Health warns when the last card test runs recorded no test times. Its next step says what
@@ -2115,23 +2116,29 @@ Each row shows the rule name, one short line on what it does, and its control. A
 one control, and the value in force is the selected part.
 
 **Issue tracker** (before **Queue & intake**) sets the tracker for the selected project. Projects with no `tracker`
-block in `.conveyor/project.json` show as **GitHub**.
+block in `.conveyor/project.json` show as **GitHub**. See [Choosing an issue tracker](setup.md#choosing-an-issue-tracker)
+for the capability comparison table.
 
 - Pick from **GitHub**, **GitLab**, **Azure DevOps**, **Linear**, or **Local Markdown**, or click **Auto-detect from
   git remote** to pre-fill coordinates from `origin`.
 - Fill in the provider's connection fields, choose a sign-in method (CLI session, local token store, or environment
-  variable), and open **Advanced mapping & defaults** for state maps and optional settings. For standalone trackers
-  (**Linear** and **Local Markdown**), choose whether to pair a git forge or push plain git commits.
+  variable), and open **Advanced mapping & defaults** for state maps and optional settings. For **Linear**, choose
+  whether to pair a Git forge (**Auto from git remote**) or push plain Git commits (**Plain Git push only (Main)**).
+  For **Local Markdown**, use **Plain Git push only (Main)** because no paired forge driver is implemented for `local`
+  yet.
 - Click **Test connection** to check auth, access, labels, and visibility without saving.
 - The preview separates what saves to `.conveyor/project.json` (no secrets) from what saves locally in
-  `tracker-auth.json` (mode `0600`). Admins can remove unused credential profiles. Non-admin users see a read-only
-  summary with no token inputs, save buttons, or remove buttons.
-- Switching `tracker.type` asks for a second click, refuses to switch while cards run on that project, and holds open
-  issues on the new tracker so nothing starts until you release them.
-- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to write an issue directly in the
-  Board. The composer checks the `## Done when` section as you type and lets admins pick **Create in Held** or
-  **Create & Queue**. Clicking any `#N` issue opens the inline Local Issue Drawer to view, edit title, body, labels, or
-  milestone, post comments, close, or reopen the issue. Local issue reads and edits require admin access.
+  `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`, mode `0600`).
+  Admins can click **Save tracker settings**, **Discard**, or **Remove** on unused credential profiles. Non-admin users
+  see a read-only summary with no token inputs, save buttons, or remove buttons.
+- Switching `tracker.type` uses a two-click confirmation: the button reads **Switch to <Provider>…**, and the first
+  click changes it to **Confirm switch to <Provider> (holds existing issues)**. Conveyor refuses to switch
+  while cards run on that project and holds open issues on the new tracker so nothing starts until you release them.
+- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to open the **New local issue**
+  composer drawer. It includes **Title**, **Body (Markdown)**, **Labels**, and **Milestone**, checks the `## Done when`
+  section as you type, and lets admins pick **Create in Held** or **Create & Queue**. Clicking any `#N` issue opens
+  the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
+  comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at
