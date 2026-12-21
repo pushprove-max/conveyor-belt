@@ -149,7 +149,7 @@ def heldrow(s, x, u, mine):
     r = {"issue": n, "title": alt(x.get("title"), "")[:200], "priority": level(ls, i["prio"]), "followup": isfu(ls, i["fu"]), "labels": ls,
          "created": x.get("createdAt"), "parent": None if pm is None else tonumber(pm["n"]), "reasons": why,
          "released": rel.get("at") if isinstance(rel, dict) else rel, "umbrella": alt(fl, pn or None), "sliceCards": sc,
-         "landedOpen": landedopen(why), **s.byis(x)}
+         "landedOpen": landedopen(why), **s.byis(x), **s.issmeta(x, n)}
     if isinstance(rel, dict) and rel.get("changed") is not None and jin(n, mine):
         r["changed"] = {"by": rel["changed"], "before": alt(i["rb"].get(tostring(n)), None), "now": alt(x.get("body"), "")}
     return r
@@ -222,10 +222,10 @@ def openpart(s):
             "done": sum(bt[tostring(x.get("number"))]), "all": len(x["parts"]),
             "notClosed": len(bl[tostring(x.get("number"))]), "built": bl[tostring(x.get("number"))],
             "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
-            "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
+            "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))], **s.issmeta(x, x.get("number"))} for x in op if alt(x.get("parts"), []) != []]
     iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "lead": lead(x.get("body")), "priority": level(labels(x), i["prio"]), "labels": labels(x),
                    "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], "countIn": ("belt" if jin(x.get("number"), ob) else "queued" if jin(x.get("number"), qd) else hc[tostring(x.get("number"))]),
-                   **s.byis(x)} for x in op],
+                   **s.byis(x), **s.issmeta(x, x.get("number"))} for x in op],
                  key=lambda r: r["issue"])
     return {"count": len(op), "held": hl, "umbrellas": ums, "issues": iss,
             "split": {k: sum(1 for x in iss if x["countIn"] == k) for k in ("queued", "you", "labelOrRule", "landed", "landedOpen", "belt")}}

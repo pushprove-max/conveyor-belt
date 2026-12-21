@@ -35,7 +35,8 @@ def part(rows, mine=(), splits=None, **ctl):
     i = {"iss": [{"number": n, "title": f"t{n}", "labels": [], "body": ""} for n in nums], "ua": [], "q": {"order": []},
          "fu": "follow-up", "builtl": "built", "nobenefit": "no live benefit", "ow": [], "prio": ["P0", "P1", "P2"],
          "shuts": ["shut", "owner shut", "engine shut"], "soff": [], "rb": {}}
-    s = types.SimpleNamespace(i=i, c=rows, ctl={**ctl, "held": list(mine)}, splits=splits or {}, tid={}, byis=lambda x: {})
+    s = types.SimpleNamespace(i=i, c=rows, ctl={**ctl, "held": list(mine)}, splits=splits or {}, tid={}, byis=lambda x: {},
+                              issmeta=lambda x, num=None: {})
     return snapopen.openpart(s)
 
 
@@ -134,6 +135,59 @@ class NewHeld(unittest.TestCase):
         hs = held([row(71), row(72), row(73)], mine=[71, 72, 73], startSeen=[71, 73], released={"73": "2026-12-01T00:00:00Z"})
         you = {n: [w for w in h["reasons"] if w["kind"] == "you"] for n, h in hs.items()}
         self.assertEqual(you, {71: [{"kind": "you", "new": True}], 72: [{"kind": "you"}], 73: [{"kind": "you"}]})
+
+    # Bug it catches: snapopen.py did not emit issueKey/issueUrl on open.held, open.umbrellas, or open.issues (while
+    # snapbelt.py and snapdefs.py did), so non-GitHub/local snapshots lost tracker keys and URLs on open entries.
+    def test_tracker_issue_meta_in_open_belt_queue_and_landed(self):
+        snapmain = importlib.import_module("pylib.snapshot.snapmain")
+        snapfix = importlib.import_module("pylib.tests.snapfix")
+        lin_url = "https://linear.example.com/issue/ENG-{n}"
+        iss = [
+            {"number": 4, "key": "ENG-4", "url": lin_url.format(n=4), "title": "held", "labels": [], "body": "",
+             "parts": [{"ref": "#5", "number": 5, "open": True}]},
+            {"number": 5, "key": "ENG-5", "url": lin_url.format(n=5), "title": "belt", "labels": [], "body": ""},
+            {"number": 11, "key": "ENG-11", "url": lin_url.format(n=11), "title": "queued", "labels": [], "body": ""},
+        ]
+        cards = [
+            snapfix.card("c5", 5, "build", "2026-11-10T08:00:00Z", None),
+            row(6, "landed", card="c6"),
+        ]
+        i = snapfix.inputs(cards, [])
+        i["hs"]["trackerType"] = "linear"
+        i["iss"] = [*iss, {"number": 6, "key": "ENG-6", "url": lin_url.format(n=6), "title": "landed", "labels": [], "body": ""}]
+        i["next"] = [{"issue": 11, "title": "queued"}]
+        i["q"] = {
+            "order": [{"issue": 11, "title": "queued"}],
+            "holding": [{"issue": 4, "title": "held"}],
+            "skipped": [{"issue": 4, "title": "held"}],
+            "waiting": [{"issue": 4, "title": "held", "waitsFor": []}],
+        }
+        out = snapmain.out(i)
+        self.assertEqual((out["open"]["issues"][0]["issue"], out["open"]["issues"][0]["issueKey"], out["open"]["issues"][0]["issueUrl"]),
+                         (4, "ENG-4", lin_url.format(n=4)))
+        self.assertEqual((out["open"]["held"][0]["issue"], out["open"]["held"][0]["issueKey"], out["open"]["held"][0]["issueUrl"]),
+                         (4, "ENG-4", lin_url.format(n=4)))
+        self.assertEqual((out["open"]["umbrellas"][0]["issue"], out["open"]["umbrellas"][0]["issueKey"], out["open"]["umbrellas"][0]["issueUrl"]),
+                         (4, "ENG-4", lin_url.format(n=4)))
+        self.assertEqual((out["belt"][0]["issue"], out["belt"][0]["issueKey"], out["belt"][0]["issueUrl"]),
+                         (5, "ENG-5", lin_url.format(n=5)))
+        self.assertEqual((out["landed"][0]["issue"], out["landed"][0]["issueKey"], out["landed"][0]["issueUrl"]),
+                         (6, "ENG-6", lin_url.format(n=6)))
+        for k in ("next", "order", "holding", "skipped", "waiting"):
+            e = out["queue"][k][0]
+            expected_n = 11 if k in ("next", "order") else 4
+            self.assertEqual((e["issue"], e["issueKey"], e["issueUrl"]),
+                             (expected_n, f"ENG-{expected_n}", lin_url.format(n=expected_n)), k)
+
+        # Local tracker omits remote URL -> explicit issueUrl: None alongside integer issue and issueKey.
+        i_local = snapfix.inputs([snapfix.card("c5", 5, "build", "2026-11-10T08:00:00Z", None)], [])
+        i_local["hs"]["trackerType"] = "local"
+        i_local["iss"] = [{"number": 5, "key": "LOC-5", "title": "local", "labels": [], "body": ""}]
+        out_local = snapmain.out(i_local)
+        self.assertEqual((out_local["open"]["issues"][0]["issue"], out_local["open"]["issues"][0]["issueKey"],
+                          out_local["open"]["issues"][0]["issueUrl"]), (5, "LOC-5", None))
+        self.assertEqual((out_local["belt"][0]["issue"], out_local["belt"][0]["issueKey"],
+                          out_local["belt"][0]["issueUrl"]), (5, "LOC-5", None))
 
 
 if __name__ == "__main__":

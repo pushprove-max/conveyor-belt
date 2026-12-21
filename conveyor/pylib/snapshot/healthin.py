@@ -390,7 +390,7 @@ def trackerhealth(f, gh_tuple=None):
             reached = None
     except (TrackerError, OSError, ValueError, TypeError) as e:
         ok, reached, why = False, None, str(e).replace("\n", " ")[:300]
-    return tt, {"type": tt, "ok": ok, "reached": reached, "why": None if ok else (str(why)[:300] if why else None), "readAt": rd}
+    return tt, {"type": tt, "ok": ok, "reached": reached, "why": None if (ok and reached is not False) else (str(why)[:300] if why else None), "readAt": rd}
 
 
 def says(f):

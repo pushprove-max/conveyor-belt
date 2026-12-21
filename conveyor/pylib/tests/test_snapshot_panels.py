@@ -807,6 +807,98 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual([i.get("benefitYes") for i in got], [True, False, True, False])
         self.assertEqual([snap_bw.benefitwait(i) for i in got], [False, True, False, True])
 
+    def test_trackerhealth_preserves_why_on_reach_failure(self):
+        """Bug caught: healthin.trackerhealth() dropped reach_check's why/error whenever auth_status returned ok=True."""
+        from unittest import mock
+
+        from pylib.snapshot import healthin as snap_healthin
+
+        fake_f = mock.Mock(main="/repo")
+        fake_f.get.return_value = "linear"
+        fake_drv = mock.Mock()
+        fake_drv.auth_status.return_value = {"ok": True}
+        fake_drv.reach_check.return_value = {"ok": False, "why": "API endpoint unreachable"}
+        with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
+            tt, th = snap_healthin.trackerhealth(fake_f)
+        self.assertEqual(tt, "linear")
+        self.assertEqual((th["ok"], th["reached"], th["why"]), (True, False, "API endpoint unreachable"))
+
+    def test_healthrun_emits_tracker_type_health_and_before_meta(self):
+        """Bug caught: healthrun.py omitted trackerType/trackerHealth from the health record or dropped
+        issueKey/issueUrl on before entries for non-GitHub trackers."""
+        from unittest import mock
+
+        from pylib.snapshot import healthin as snap_healthin
+        from pylib.snapshot import healthrun as snap_healthrun
+
+        fake_f = mock.Mock(main="/repo", cards="/nonexistent", st="/nonexistent", repo="example/ex", nowmax=3)
+        fake_f.get.side_effect = lambda key: "gitlab" if key == "tracker.type" else [] if key == "labels.nonProductAreas" else None
+        fake_f.o = {}
+        fake_f.tun.return_value = 60
+        fake_f.names.return_value = (None, "", "")
+        fake_f.path.return_value = "/nonexistent-file"
+
+        issues = [{
+            "number": 12,
+            "key": "GL-12",
+            "url": "https://gitlab.example.com/grp/proj/-/issues/12",
+            "title": "Visible change",
+            "body": "## What customers or staff will see\n\nA new status badge.\n",
+            "labels": [],
+            "createdAt": AT,
+        }]
+        bf = snap_healthrun.befores(fake_f, issues, [], {})
+        self.assertEqual([(b["issue"], b["issueKey"], b["issueUrl"]) for b in bf],
+                         [(12, "GL-12", "https://gitlab.example.com/grp/proj/-/issues/12")])
+
+        fake_th = {"type": "gitlab", "ok": True, "reached": True, "why": None, "readAt": "123"}
+        quiet = {k: mock.Mock(return_value=None) for k in ("blocknow", "pushing", "pushlast", "mhost", "guardhold", "capnow")}
+        with mock.patch.multiple(snap_healthin, loopruns=mock.Mock(return_value=False),
+                                 machinedaywhy=mock.Mock(return_value=None),
+                                 trackerhealth=mock.Mock(return_value=("gitlab", fake_th)),
+                                 machineinfo=mock.Mock(return_value=(None, None)),
+                                 machinerefuses=mock.Mock(return_value=False),
+                                 **quiet), \
+                mock.patch.multiple(snap_healthrun.procs, snaphook=mock.Mock(), dfk=mock.Mock(return_value=None)), \
+                mock.patch.multiple(snap_healthrun.hostcli, inforce=mock.Mock(return_value={"models": {}, "efforts": {}}),
+                                    homes=mock.Mock(return_value=[]), routesnow=mock.Mock(return_value={})), \
+                mock.patch.object(snap_healthrun, "timesadd", side_effect=lambda _f, d: d):
+            m = snap_healthrun.Machine(fake_f, {}, None, lambda: None, NOW)
+            k = mock.Mock(redpush=[], cards="", unknown=None)
+            v = {"m": m, "now": NOW, "files": {"live": {}, "proof": {}, "testout": {}}, "gone": [],
+                 "st": {"engine": None, "cards": {}}, "ahead": [], "carry": [], "own": {}, "guard": None,
+                 "pool": None, "host": None, "cyc": [], "bf": bf, "pl": None, "lp": None, "lm": None}
+            out = snap_healthrun.body(fake_f, k, {}, [], [], v)
+        self.assertEqual(out["trackerType"], "gitlab")
+        self.assertEqual(out["trackerHealth"], fake_th)
+        self.assertEqual(out["before"], bf)
+
+    def test_benefit_edit_history_false_ignores_body_edits(self):
+        """Bug caught: benefit.benefityes(..., edit_history=False) still fell through to bytext() and accepted
+        body-only approvals when a tracker had no edit history."""
+        from pylib.snapshot import benefit as snap_benefit
+
+        body_approval = "Benefit: Not measured\nBenefit approved: owner ok"
+        iss = [{"number": 10, "body": "Benefit: Not measured"}]
+        r = {
+            "data": {
+                "viewer": {"login": "owner"},
+                "repository": {
+                    "owner": {"login": "owner"},
+                    "i10": {
+                        "number": 10,
+                        "body": body_approval,
+                        "author": {"login": "owner"},
+                        "userContentEdits": {"totalCount": 0, "nodes": []},
+                        "comments": {"nodes": []},
+                        "timelineItems": {"nodes": []},
+                    },
+                },
+            },
+        }
+        self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=True)[0]["benefitYes"], True)
+        self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=False)[0]["benefitYes"], False)
+
 
 if __name__ == "__main__":
     unittest.main()
