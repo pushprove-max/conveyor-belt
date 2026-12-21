@@ -20,10 +20,11 @@ import unittest
 from typing import Any
 from unittest import mock
 
+from pylib.forge import AzdoForge, GitHubForge, GitLabForge
 from pylib.snapshot.cards import baddeps, needs
 from pylib.tests.httphelp import FakeResponse, OpenerRecorder, http_error
 from pylib.tracker import auth as tracker_auth
-from pylib.tracker import get_tracker, resolve_tracker_config
+from pylib.tracker import get_forge, get_tracker, resolve_tracker_config
 from pylib.tracker.azdo import _NoRedirect
 from pylib.tracker.base import CAPABILITY_KEYS, TrackerError, UnsupportedCapabilityError
 from pylib.tracker.linear import LinearTracker
@@ -591,6 +592,80 @@ class LinearTrackerOperationsTests(unittest.TestCase):
         self.assertEqual(rl["remaining"], 0)
         self.assertEqual(rl["retryAfter"], 12)
         self.assertEqual(rl["resetEpoch"], 1766188800)
+
+
+class LinearForgePairingTests(unittest.TestCase):
+    api_key = "lin_api_forge_2222"
+
+    def test_get_forge_pairs_github_gitlab_and_azdo_without_forwarding_auth_ref(self):
+        # Bug caught: get_forge() rejecting linear, misrouting GitHub/GitLab/Azure Repos remotes,
+        # or forwarding Linear's authRef to the paired Forge driver.
+        cases = [
+            ("https://github.com/acme/widget.git", GitHubForge, {"host": "github.com", "_repo": "acme/widget", "_remote": "upstream"}),
+            ("https://github.corp.example.com/acme/widget.git", GitHubForge, {"host": "github.corp.example.com", "_repo": "acme/widget"}),
+            ("https://gitlab.example.com/group/sub/app.git", GitLabForge, {"host": "gitlab.example.com", "_repo": "group/sub/app", "_auth_ref": None}),
+            ("https://dev.azure.com/acme/My%20Proj/_git/My%20Repo", AzdoForge, {"host": "dev.azure.com", "org": "acme", "project": "my proj", "_repo": "my repo", "auth_ref": None}),
+            ("git@ssh.dev.azure.com:v3/acme/proj/repo.git", AzdoForge, {"host": "dev.azure.com", "org": "acme", "project": "proj", "_repo": "repo", "auth_ref": None}),
+        ]
+        for url, cls, attrs in cases:
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as repo:
+                _init_repo(repo, remote_url=url, remote="upstream")
+                cfg = {
+                    "type": "linear",
+                    "team": "ENG",
+                    "remote": "upstream",
+                    "forge": "auto",
+                    "authRef": "lin-ref",
+                }
+                forge = get_forge(cfg, repo_root=repo, env={"LINEAR_API_KEY": self.api_key})
+                self.assertIsInstance(forge, cls)
+                for attr, expected in attrs.items():
+                    self.assertEqual(getattr(forge, attr), expected)
+                self.assertIsNone(get_forge({**cfg, "forge": "none"}, repo_root=repo, env={"LINEAR_API_KEY": self.api_key}))
+
+    def test_get_forge_and_reach_check_fail_closed_for_bad_or_unsupported_remotes(self):
+        # Bug caught: unsupported/missing/unparseable remotes silently succeeding, or reach_check omitting
+        # visibility (breaking tracker_write forge.* pairing on private repos or failing open on auth error).
+        def handler(_m, _u, _h, body, _t):
+            q = body["query"]
+            if "viewer" in q:
+                return FakeResponse({"data": {"viewer": {"id": "u-1", "displayName": "owner"}}})
+            if "teams(" in q:
+                return FakeResponse({"data": {"teams": _conn([{"id": TEAM_ID, "key": "ENG", "name": "Eng"}])}})
+            if "states(" in q:
+                return FakeResponse({"data": {"team": {"states": _conn([STATE_TODO, STATE_DONE, STATE_CANC])}}})
+            if "labels(" in q:
+                return FakeResponse({"data": {"team": {"labels": _conn([])}}})
+            raise AssertionError(f"unexpected query: {q}")
+
+        with tempfile.TemporaryDirectory() as repo:
+            _init_repo(repo, remote_url=None)
+            with self.assertRaisesRegex(TrackerError, "not found"):
+                get_forge({"type": "linear", "team": "ENG", "forge": "auto"}, repo_root=repo)
+            subprocess.run(["git", "-C", repo, "remote", "add", "origin", "not-a-valid-url"], check=True)
+            with self.assertRaisesRegex(TrackerError, "could not parse"):
+                get_forge({"type": "linear", "team": "ENG", "forge": "auto"}, repo_root=repo)
+            subprocess.run(["git", "-C", repo, "remote", "set-url", "origin", "git@git.example.com:widget.git"], check=True)
+            with self.assertRaisesRegex(TrackerError, "unsupported forge provider 'ssh'"):
+                get_forge({"type": "linear", "team": "ENG", "forge": "auto"}, repo_root=repo)
+            subprocess.run(["git", "-C", repo, "remote", "set-url", "origin", "https://git.example.com/acme/widget.git"], check=True)
+            with self.assertRaisesRegex(TrackerError, "unsupported forge provider 'unknown'"):
+                get_forge({"type": "linear", "team": "ENG", "forge": "auto"}, repo_root=repo)
+
+            rec = OpenerRecorder(handler)
+            with mock.patch("pylib.tracker.linear.urllib.request.build_opener", side_effect=rec.build):
+                tr_ok = LinearTracker(team="ENG", forge_mode="auto", repo_root=repo, env={"LINEAR_API_KEY": self.api_key})
+                res_ok = tr_ok.reach_check()
+                self.assertEqual(res_ok["visibility"], "private")
+                self.assertFalse(res_ok["ok"])
+                by_name = {c["name"]: c for c in res_ok["checks"]}
+                self.assertFalse(by_name["forge"]["ok"])
+                self.assertIn("unsupported forge provider", by_name["forge"]["detail"])
+
+                tr_noauth = LinearTracker(team="ENG", forge_mode="auto", repo_root=repo, env={})
+                res_noauth = tr_noauth.reach_check()
+                self.assertFalse(res_noauth["ok"])
+                self.assertIsNone(res_noauth["visibility"])
 
 
 if __name__ == "__main__":

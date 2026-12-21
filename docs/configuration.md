@@ -2552,9 +2552,20 @@ At each push, Conveyor writes the pull request's body again. It lists every card
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 In the title and the `D<n>` lines, an issue after a closing word shows without its `#`: `Fixes #7` shows as
 `Fixes issue 7`. The merge then closes only the issues of the `Closes #N` lines.
-When the repository is public on GitHub, a line of a card's report that the privacy check flags is left out of the
-pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
-`(no title)`. The card records keep the whole line, and the push does not stop.
+When the repository is public on GitHub (or on the paired GitHub, GitLab, or Azure Repos remote when `tracker.type` is
+`linear` and `tracker.forge` is `auto` or `same`), a line of a card's report that the privacy check flags is left out of
+the pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags
+shows `(no title)`. The card records keep the whole line, and the push does not stop.
+
+When `tracker.type` is `linear`:
+
+- With `tracker.forge` set to `auto` or `same`, Land as `pr` opens, updates, reads, and merges the pull or merge
+  request through the paired GitHub, GitLab, or Azure Repos driver. Each card uses its Linear key (such as `ENG-42`)
+  in its heading and `Closes ENG-N` line, so merging does not close `#N` in the paired repository. Conveyor closes
+  those issues in Linear after the pull or merge request merges, whether Conveyor merged it or you merged it on the
+  forge.
+- With `tracker.forge` set to `none`, Land as `main` pushes directly with no forge calls, and Land as `pr` fails
+  because no forge is configured.
 
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
 Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`

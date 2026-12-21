@@ -16,8 +16,6 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from .. import local_checkout
-from ..forge.slug import parse_remote
 from . import auth
 from .azdo import _NoRedirect
 from .azdo_config import _load_owners
@@ -70,6 +68,7 @@ from .linear_config import (
     parse_linear_endpoint,
     parse_rate_limit_headers,
     positive_int,
+    resolve_paired_forge,
     resolve_priority_update,
     resolve_state_map,
     validate_forge_mode,
@@ -584,15 +583,10 @@ class LinearTracker(TrackerBase):
     def _check_forge_pairing(self) -> dict[str, Any]:
         if self.forge_mode == "none":
             return {"name": "forge", "ok": True, "mode": "none", "detail": "forge disabled (tracker.forge=none)"}
-        root = self.repo_root or local_checkout._run(["git", "rev-parse", "--show-toplevel"])
-        if not root:
-            return {"name": "forge", "ok": False, "mode": self.forge_mode, "detail": "not inside a git repository; set tracker.forge=none or run in a checkout"}
-        url = local_checkout._run(["git", "-C", root, "remote", "get-url", "--", self._remote])
-        if not url:
-            return {"name": "forge", "ok": False, "mode": self.forge_mode, "remote": self._remote, "detail": f"git remote {self._remote!r} not found"}
-        parsed = parse_remote(url)
-        if parsed is None:
-            return {"name": "forge", "ok": False, "mode": self.forge_mode, "remote": self._remote, "detail": f"could not parse git remote {self._remote!r}"}
+        try:
+            _root, parsed = resolve_paired_forge(self._remote, self.repo_root)
+        except TrackerError as err:
+            return {"name": "forge", "ok": False, "mode": self.forge_mode, "remote": self._remote, "detail": str(err)}
         return {
             "name": "forge",
             "ok": True,
@@ -629,7 +623,7 @@ class LinearTracker(TrackerBase):
         auth_res = self.auth_status()
         checks: list[dict[str, Any]] = [{"name": "auth", **auth_res}]
         if not auth_res["ok"]:
-            return {"ok": False, "type": "linear", "host": self.host, "team": self.team, "checks": checks}
+            return {"ok": False, "type": "linear", "host": self.host, "team": self.team, "visibility": None, "checks": checks}
         try:
             team = self._require_team()
             checks.append({"name": "team", "ok": True, "team": team.get("key"), "id": team.get("id"), "detail": f"resolved team {team.get('key')} ({team.get('name') or team.get('key')})"})
@@ -638,7 +632,7 @@ class LinearTracker(TrackerBase):
             checks.append({"name": "states", "ok": False, "detail": "team not resolved"})
             checks.append({"name": "labels", "ok": False, "detail": "team not resolved"})
             checks.append(self._check_forge_pairing())
-            return {"ok": False, "type": "linear", "host": self.host, "team": self.team, "checks": checks}
+            return {"ok": False, "type": "linear", "host": self.host, "team": self.team, "visibility": "private", "checks": checks}
 
         if self.project:
             try:
@@ -674,6 +668,7 @@ class LinearTracker(TrackerBase):
             "host": self.host,
             "team": team.get("key"),
             "project": self.project,
+            "visibility": "private",
             "checks": checks,
         }
 

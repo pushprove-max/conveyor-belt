@@ -293,6 +293,42 @@ def get_tracker(
     raise TrackerError(f"tracker driver for {tracker_type!r} is not implemented yet")
 
 
+def _resolve_linear_forge(
+    cfg: Mapping[str, Any],
+    env: Mapping[str, str] | None,
+) -> ForgeBase:
+    from .base import TrackerError
+    from .linear_config import resolve_paired_forge
+
+    remote = cfg.get("remote") or "origin"
+    root, parsed = resolve_paired_forge(remote, cfg.get("repoRoot"))
+    # Never forward Linear's tracker.authRef to a paired Git forge driver.
+    try:
+        if parsed.provider == "github":
+            from ..forge.github import GitHubForge
+
+            return GitHubForge(host=parsed.host, repo=parsed.repo, remote=remote, repo_root=root, env=env)
+        if parsed.provider == "gitlab":
+            from ..forge.gitlab import GitLabForge
+
+            return GitLabForge(host=parsed.host, repo=parsed.repo, remote=remote, repo_root=root, env=env)
+        if parsed.provider == "azure-devops":
+            from ..forge.azdo import AzdoForge
+
+            return AzdoForge(
+                host=parsed.host,
+                org=parsed.org,
+                project=parsed.project,
+                repo=parsed.repo,
+                remote=remote,
+                repo_root=root,
+                env=env,
+            )
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+    raise TrackerError(f"unsupported forge provider {parsed.provider!r} for remote {remote!r}; set tracker.forge=none")
+
+
 def get_forge(
     config: Mapping[str, Any] | None = None,
     *,
@@ -343,4 +379,6 @@ def get_forge(
             )
         except (ValueError, TypeError) as err:
             raise TrackerError(str(err)) from None
+    if tracker_type == "linear":
+        return _resolve_linear_forge(cfg, env)
     raise TrackerError(f"forge driver for {tracker_type!r} is not implemented yet")

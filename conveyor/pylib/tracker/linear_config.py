@@ -7,7 +7,9 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from .. import local_checkout
 from ..forge.github import parse_number
+from ..forge.slug import RemoteSlug, parse_remote
 from ..snapshot.cards import needs as parse_depends_on
 from . import auth
 from .azdo_config import _parse_int_header, parse_base_url
@@ -24,6 +26,7 @@ OPEN_STATE_PREFERENCE = ("unstarted", "backlog", "triage", "started")
 ALLOWED_ISSUE_STATES = frozenset({"open", "closed", "all"})
 ALLOWED_CLOSE_REASONS = frozenset({"completed", "not planned", "not_planned"})
 ALLOWED_FORGE_MODES = frozenset({"auto", "same", "none"})
+SUPPORTED_FORGE_PROVIDERS = frozenset({"github", "gitlab", "azure-devops"})
 ALLOWED_STATE_MAP_KEYS = frozenset({"done", "canceled"})
 
 # Linear priority ints: 1=Urgent, 2=High, 3=Medium, 4=Low, 0=No priority.
@@ -299,6 +302,27 @@ def validate_forge_mode(raw: object) -> str:
         allowed = ", ".join(sorted(ALLOWED_FORGE_MODES))
         raise ValueError(f"invalid tracker.forge {raw!r} (expected one of {allowed})")
     return raw
+
+
+def resolve_paired_forge(remote: str = "origin", repo_root: str | None = None) -> tuple[str, RemoteSlug]:
+    """Resolve and validate the paired Git forge coordinates for a Linear checkout."""
+    root = repo_root or local_checkout._run(["git", "rev-parse", "--show-toplevel"])
+    if not root:
+        raise TrackerError("not inside a git repository; set tracker.forge=none or run in a checkout")
+    eff_remote = remote or "origin"
+    url = local_checkout._run(["git", "-C", root, "remote", "get-url", "--", eff_remote])
+    if not url:
+        raise TrackerError(f"git remote {eff_remote!r} not found; set tracker.forge=none or configure the remote")
+    parsed = parse_remote(url)
+    if parsed is None:
+        raise TrackerError(f"could not parse git remote {eff_remote!r}; set tracker.forge=none or use a supported remote URL")
+    if parsed.provider not in SUPPORTED_FORGE_PROVIDERS:
+        allowed = ", ".join(sorted(SUPPORTED_FORGE_PROVIDERS))
+        raise TrackerError(
+            f"unsupported forge provider {parsed.provider!r} for remote {eff_remote!r} "
+            f"(supported: {allowed}); set tracker.forge=none"
+        )
+    return root, parsed
 
 
 def validate_opt_text(raw: object, field: str) -> str | None:
