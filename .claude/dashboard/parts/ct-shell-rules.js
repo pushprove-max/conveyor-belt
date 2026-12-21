@@ -836,25 +836,29 @@
     return output ? `${sec} s ago` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
   }
   const PLAN_PHASE_LABEL = { reading: 'Reading files', thinking: 'Thinking', writing: 'Writing answer' };
+  const PLAN_TOOL_LABEL = /^(?:Reading|Searching|Running|Listing|Editing) /;
   const planReadCount = (n) => (Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? 'read' : 'reads'}` : '');
   // Short inline activity line from live.activity ({phase, reads, recent} for start/chat/draft or {reads, files} for mockup).
   function planActivitySummary(live) {
     const a = obj(live) && obj(live.activity) ? live.activity : null;
     if (!a) return '';
     const count = planReadCount(a.reads);
+    const join = (text) => (text && count ? `${text} · ${count}` : text || count);
     if (Array.isArray(a.recent)) {
       const recent = a.recent.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
       const latest = recent.length ? recent[recent.length - 1] : '';
-      if (latest) return count ? `${latest} · ${count}` : latest;
-      const phase = typeof a.phase === 'string' ? PLAN_PHASE_LABEL[a.phase] || '' : '';
-      if (phase) return count ? `${phase} · ${count}` : phase;
-      return count;
+      const phase = typeof a.phase === 'string' ? a.phase : '';
+      if (phase === 'thinking') return join(latest.startsWith('Thinking') ? latest : PLAN_PHASE_LABEL.thinking);
+      if (phase === 'writing') {
+        const stale = !latest || PLAN_TOOL_LABEL.test(latest) || latest.startsWith('Thinking');
+        return join(stale ? PLAN_PHASE_LABEL.writing : latest);
+      }
+      return join(latest || PLAN_PHASE_LABEL[phase] || '');
     }
     if (Array.isArray(a.files)) {
       const files = a.files.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
       const latest = files.length ? `Reading ${files[files.length - 1]}` : '';
-      if (latest) return count ? `${latest} · ${count}` : latest;
-      return count;
+      return join(latest);
     }
     return count;
   }
@@ -879,7 +883,7 @@
     const a = obj(live) && obj(live.activity) ? live.activity : null;
     if (!a) return [];
     if (Array.isArray(a.recent)) {
-      return a.recent.slice(-5).filter((s) => typeof s === 'string' && s.trim())
+      return a.recent.slice(-15).filter((s) => typeof s === 'string' && s.trim())
         .map((s) => ({ kind: 'activity', label: 'Activity', detail: s.trim(), time: '' }));
     }
     if (Array.isArray(a.files)) {
