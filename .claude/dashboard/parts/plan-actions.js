@@ -232,10 +232,48 @@
     }
     return row;
   }
-  function retryButton(h, ctx, plan, off, api) {
+  function resumeArm(plan, dr, role, label, body = {}, more = {}) {
+    const nextBody = { ...body, rev: plan.planRev };
+    const nextMore = { ...more, retryRun: CT().planDeadRun(plan) };
+    const reseat = nextMore.reseat ?? dr.reseat[plan.id];
+    if (reseat && !nextBody.seat) {
+      const got = CT().planSeatSent(reseat, role, 'Planner', 'retry');
+      if (got.error) return { error: got.error };
+      nextBody.seat = got.seat;
+      nextMore.reseat = reseat;
+    }
+    return { act: 'resume', label, body: nextBody, more: nextMore };
+  }
+  function draftArm(p, dr, role, message) {
+    const reseat = dr.reseat[p.id];
+    const got = CT().planDraftBody(p, reseat, role, message);
+    if (got.error) return { error: got.error };
+    const D = window.PLAN_DEC;
+    const unsent = D.unsentCustom(D.stateOf(dr, p.id), D.decisionsOf(p).list);
+    const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
+    const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
+    const warning = p.batch != null ? ' This replaces the existing draft.' : '';
+    const resumeDraft = Boolean(p.run && p.draftRun === p.run && CT().planResumable(p) && !got.body.message);
+    const label = resumeDraft
+      ? `Resume the unanswered draft of plan ${p.id}.${warning} No estimate. No review will start.`
+      : got.body.message
+        ? `Revise the draft of plan ${p.id}.${warning} No estimate. No review will start.`
+        : `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`;
+    return {
+      act: resumeDraft ? 'resume' : 'draft',
+      label,
+      body: got.body,
+      more: {
+        title: got.body.message ? 'Revise plan' : undefined,
+        reseat, unsent, hadReview: D.staleKind(p) === 'review',
+      },
+    };
+  }
+  function retryButton(h, ctx, plan, off, api, dr) {
+    const reseat = dr.reseat[plan.id];
     const retry = api.button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, off,
-      () => api.armOn('resume', plan, `Run the last turn of plan ${plan.id} again`));
-    retry.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, plan));
+      () => api.armOn('resume', plan, `Run the last turn of plan ${plan.id} again`, {}, reseat ? { reseat } : {}));
+    retry.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, reseat || plan));
     return retry;
   }
   function noteShowsReason(dr, plan) {
@@ -256,7 +294,7 @@
       box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),
         button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
     } else if (CT().planResumable(plan)) {
-      box.append(retryButton(h, ctx, plan, dr.busy, api));
+      box.append(retryButton(h, ctx, plan, dr.busy, api, dr));
     }
     if (dr.note) box.append(noteRow(h, ctx, dr, api));
     if (api.inFlight(plan)) window.PLAN_LIST.lockRun(box);
@@ -381,7 +419,7 @@
     const off = Boolean(dr.busy || r.failed || r.readOnly);
     const refused = dr.refusedRetry?.[plan.id];
     const actBtn = dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)
-      ? retryButton(h, ctx, plan, off, api)
+      ? retryButton(h, ctx, plan, off, api, dr)
       : api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s));
     actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
     return actBtn;
@@ -398,5 +436,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, started, dropLive, discardDialog };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, started, dropLive, discardDialog, resumeArm, draftArm };
 })();

@@ -84,6 +84,29 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
 });
 
+// Bug it catches (#3902): draftWhy() stayed clear for a non-draft unanswered turn, allowing a guaranteed-refused /draft,
+// while blocking a failed draft turn that Draft Plan & Issues should resume instead.
+test('draftWhy blocks non-draft unanswered turns and keeps failed draft turns enabled', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: false };
+  assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 1, state: 'failed' }), 'Retry the unanswered turn first.');
+  assert.equal(RV.draftWhy({ ...p, run: 2, state: 'stopped' }), 'Retry the unanswered turn first.');
+  assert.equal(RV.draftWhy({ ...p, run: 2, draftRun: 2, state: 'failed' }), '');
+});
+
+// Bug it catches (#3902): resumeArm() dropped dr.reseat[plan.id] or let an incomplete reseat arm POST /resume.
+test('PLAN_ACTIONS.resumeArm validates dr.reseat and attaches seat and retryRun', () => {
+  const { resumeArm } = ctx.window.PLAN_ACTIONS;
+  const role = { clis: { claude: { models: ['claude-opus-5-5'], efforts: ['low', 'medium', 'high'] } } };
+  const plan = { id: '0123456789ab', planRev: 3, state: 'failed', run: 2, cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
+  const bad = resumeArm(plan, { reseat: { [plan.id]: { cli: 'claude', model: '', effort: 'high' } } }, role, 'Retry');
+  assert.match(bad.error, /Pick the Planner's CLI and model before you retry/);
+  const reseat = { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' };
+  const ok = resumeArm(plan, { reseat: { [plan.id]: reseat } }, role, 'Retry');
+  assert.deepEqual(plain(ok.body), { rev: 3, seat: reseat });
+  assert.deepEqual(plain(ok.more.reseat), reseat);
+  assert.equal(ok.act, 'resume');
+});
+
 // Bug it catches (#3603): Review with Another Model stayed enabled before a draft existed or while a run was active,
 // or blocked access to an existing review round when the draft became stale or another run started.
 test('reviewDrawerWhy blocks opening before a fresh draft or during a run unless a prior review round exists', () => {

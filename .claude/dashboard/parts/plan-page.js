@@ -191,8 +191,13 @@
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
   // The host checks both the revision and the exact run or round after the Board's last read.
-  const armOn = (act, p, label, body = {}, more = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
-    act === 'resume' ? { ...more, retryRun: CT().planDeadRun(p) } : more);
+  function armOn(act, p, label, body = {}, more = {}) {
+    if (act !== 'resume') return armNewest(act, { ...body, rev: p.planRev }, label, more);
+    const dr = draftOf(view.repo);
+    const got = window.PLAN_ACTIONS.resumeArm(p, dr, roleOf(), label, body, more);
+    if (got.error) { dr.armed = null; say(view.repo, 'error', got.error, p.id); return paint(); }
+    armNewest(got.act, got.body, got.label, got.more);
+  }
   function dismissNote() {
     const dr = draftOf(view.repo);
     if (!dr.note) return;
@@ -549,21 +554,10 @@
     goDecision(target.id);
   });
   function armDraft(p, message) {
-    const { repo } = view, dr = draftOf(repo), reseat = dr.reseat[p.id];
-    const got = CT().planDraftBody(p, reseat, roleOf(), message);
+    const { repo } = view, dr = draftOf(repo);
+    const got = window.PLAN_ACTIONS.draftArm(p, dr, roleOf(), message);
     if (got.error) { dr.armed = null; say(repo, 'error', got.error, p.id); return paint(); }
-    const D = window.PLAN_DEC;
-    const unsent = D.unsentCustom(D.stateOf(dr, p.id), D.decisionsOf(p).list);
-    const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
-    const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
-    const warning = p.batch != null ? ' This replaces the existing draft.' : '';
-    const label = got.body.message
-      ? `Revise the draft of plan ${p.id}.${warning} No estimate. No review will start.`
-      : `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`;
-    armOn('draft', p, label, got.body, {
-      title: got.body.message ? 'Revise plan' : undefined,
-      reseat, unsent, hadReview: D.staleKind(p) === 'review',
-    });
+    armOn(got.act, p, got.label, got.body, got.more);
   }
   // Read the recorded disposition before enabling the next decision.
   function decideFinding(body) {

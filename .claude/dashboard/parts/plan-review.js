@@ -135,9 +135,11 @@
   }
   // saved.decision is the host's nonempty, all-picked check. Talk can raise planRev without changing batchFresh.
   function draftWhy(p) {
-    if (!window.CT_SHELL.planSaved(p).decision) return 'Save each decision first.';
+    const ct = window.CT_SHELL;
+    if (!ct.planSaved(p).decision) return 'Save each decision first.';
     if (p.filing) return 'Filing has started.';
-    if (window.CT_SHELL.planBusy([p])) return 'Wait for the run to finish.';
+    if (ct.planBusy([p])) return 'Wait for the run to finish.';
+    if (ct.planResumable(p) && !(p.run && p.draftRun === p.run)) return 'Retry the unanswered turn first.';
     return '';
   }
   function reviewWhy(p) {

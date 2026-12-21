@@ -1156,12 +1156,12 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
   assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft Plan -> shows estimated run cost');
   choose(w, '#plan-planner-effort', 'medium');
   assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft Plan -> drops stale runUsd after reseat');
-  // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and keeps it after reseat because resume uses plan's seat.
+  // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and drops stale runUsd after reseat.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${resumable.id}`).click();
   assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn shows runUsd');
   choose(w, '#plan-planner-effort', 'medium');
-  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn keeps plan seat runUsd');
+  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, 'Paid run', 'bar Retry last turn drops stale runUsd after reseat');
   // Retry last turn in .run-banner (dead running process) shows ~$0.08.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${deadRun.id}`).click();

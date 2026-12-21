@@ -1038,3 +1038,56 @@ test('#plan-bar does not duplicate the draft failure reason while the run-end no
   assert.doesNotMatch(bar(), /The run ended failed:/);
   assert.match(bar(), /Draft · the answer has no plan block/);
 });
+
+// Bug it catches (#3902): clicking Draft Plan & Issues after a failed draft sent POST /draft, which plango() refuses
+// because the last turn has no answer, instead of resuming the failed draft (with any selected reseat).
+test('Draft Plan & Issues resumes a failed draft instead of calling /draft and forwards a changed seat', async () => {
+  const plan = { ...PLAN, batch: null, run: 2, draftRun: 2, state: 'failed', reason: 'the answer has no plan block' };
+  const w = await page(plan);
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 3 }) };
+  const draftBtn = $(w, '#plan-rv-draft');
+  assert.equal(draftBtn.disabled, false);
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  $(w, '#plan-rv-draft').click();
+  const dialog = $(w, '.plan-confirm');
+  assert.match(dialog.textContent, /Resume the unanswered draft/);
+  assert.match(dialog.textContent, /claude · claude-opus-5-5 · medium/);
+  $(w, '#plan-confirm').click();
+  await settle();
+  const seat = { cli: PLAN.cli, model: PLAN.model, effort: 'medium' };
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/resume`, body: { repo: 'sample', rev: PLAN.planRev, seat } }]);
+});
+
+// Bug it catches (#3902): Retry last turn ignored dr.reseat[plan.id] in its cost cue, confirmation dialog, and POST body.
+test('Retry last turn updates cost cue and confirmation seat, and sends seat on resume', async () => {
+  const plan = { ...PLAN, batch: null, run: 2, draftRun: 1, state: 'failed', reason: 'turn failed', runUsd: 0.08 };
+  const w = await page(plan);
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 3 }) };
+  assert.equal($(w, `#plan-rerun-${ID} .cost-hint`).textContent, '~$0.08');
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal($(w, `#plan-rerun-${ID} .cost-hint`).textContent, 'Paid run');
+  $(w, `#plan-rerun-${ID}`).click();
+  assert.match($(w, '.plan-confirm').textContent, /claude · claude-opus-5-5 · medium/);
+  $(w, '#plan-confirm').click();
+  await settle();
+  const seat = { cli: PLAN.cli, model: PLAN.model, effort: 'medium' };
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/resume`, body: { repo: 'sample', rev: PLAN.planRev, seat } }]);
+});
+
+// Bug it catches (#3902): draftWhy() allowed Draft Plan & Issues when a non-draft turn was unanswered, firing a
+// guaranteed-refused POST /draft instead of telling the user to retry the unanswered turn first.
+test('Draft Plan & Issues is disabled with a clear message when a non-draft turn is unanswered', async () => {
+  const plan = { ...PLAN, batch: null, run: 2, draftRun: 1, state: 'failed', reason: 'turn failed' };
+  const w = await page(plan);
+  const draftBtn = $(w, '#plan-rv-draft');
+  assert.equal(draftBtn.disabled, true);
+  assert.match($(w, '.plan-doc-head').textContent, /Retry the unanswered turn first\./);
+  draftBtn.click();
+  await settle();
+  assert.equal($(w, '.plan-confirm'), null);
+  assert.deepEqual(w.planPosts, []);
+});
