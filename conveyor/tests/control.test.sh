@@ -140,7 +140,7 @@ t_controlpick() {
   [ "$RC" = 0 ] && grep -qx 'paused: \[\] paused' "$T/$CASE/run.out" || fail "a paused loop picked, or health did not say paused (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[(.queue.order | map(.issue)), (.queue.holding | map(del(.since))), .queue.skipped, .control.held, (.queue.next | map(.issue))]' <<<"$out")" \
-    = '[[5,9],[{"issue":8,"title":"title 8","priority":"P2","followup":false,"retried":false,"created":"2026-03-01","cardKind":"issue","waitsFor":[],"by":{"login":"o","role":"you","pastContributor":false}}],[{"issue":6,"title":"title 6","rule":"P1","by":{"login":"o","role":"you","pastContributor":false}}],[8],[5,9]]' ] || fail "snapshot queue and record: $(jq -c '[.queue, .control]' <<<"$out")"
+    = '[[5,9],[{"issue":8,"title":"title 8","priority":"P2","followup":false,"retried":false,"created":"2026-03-01","cardKind":"issue","waitsFor":[],"by":{"login":"o","role":"you","pastContributor":false},"issueKey":"#8"}],[{"issue":6,"title":"title 6","rule":"P1","by":{"login":"o","role":"you","pastContributor":false},"issueKey":"#6"}],[8],[5,9]]' ] || fail "snapshot queue and record: $(jq -c '[.queue, .control]' <<<"$out")"
   # Held by you and skipped by a rule are both in Held, each with its reason; the four counts add up.
   [ "$(jq -c '.open | [.split, (.held | map([.issue, (.reasons | map(.rule // .kind) | join(","))]))]' <<<"$out")" = '[{"queued":2,"you":1,"labelOrRule":1,"landed":0,"landedOpen":0,"belt":0},[[6,"P1"],[8,"you"]]]' ] \
     || fail "the held issues and their reasons: $(jq -c .open <<<"$out")"
