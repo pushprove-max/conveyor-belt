@@ -21,7 +21,11 @@ _tracker_py() {
       || { echo "conveyor: tracker: no PYMOD in lib/records.sh" >&2; return 1; }
   fi
   command -v python3 >/dev/null 2>&1 || { echo "conveyor: python3 is required for tracker" >&2; return 1; }
-  PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker "$@"
+  if [ -n "${TRACKER_TIMEOUT:-}" ]; then
+    PYTHONPATH="$root" timeout "$TRACKER_TIMEOUT" python3 -S -c "$PYMOD" pylib.tracker "$@"
+  else
+    PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker "$@"
+  fi
 }
 
 # Call an allowlisted normalized operation on the active tracker (or `forge.<op>` on the active forge).
@@ -55,6 +59,13 @@ UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if 
     if .b then .b | hex | ch elif .p then (.p | hex) as $p | .q | hex | 65536 + ($p - 55296) * 1024 + . - 56320 | ch
     elif .h then .h | hex | ch else .c as $c | {n: "\n", t: "\t", r: "\r", b: "\b", f: "\f"}[$c] // $c end);
   def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
+
+# Tracker issue key pattern (e.g. ENG-42): uppercase prefix starting with a letter, hyphen, positive integer.
+# shellcheck disable=SC2034 # read by commands/release-prep.sh
+TRACKER_KEY_RE='[A-Z][A-Z0-9]*-[1-9][0-9]*'
+# jq filter normalizing one trimmed line to a tracker key, positive integer string, or empty.
+# shellcheck disable=SC2034 # read by commands/release-prep.sh
+TRACKER_REF_JQ='if test("^'"$TRACKER_KEY_RE"'$") then . elif test("^[0-9]+$") then (tonumber | select(. >= 1) | tostring) else empty end'
 
 # Print the active tracker's configured type (default "github").
 _tracker_type() {

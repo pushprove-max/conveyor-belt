@@ -361,3 +361,82 @@ t_trackerkeys() {
     and .[$c2].issueKey == "#43" and (.[$c2] | has("issueUrl")) and .[$c2].issueUrl == null
   ' <<<"$out" >/dev/null || fail "unexpected busy_cards output: $out"
 }
+
+# Bug caught (F1 follow-up to #3883): relnotes() only matched/stripped `#N`, relissues()/issuesread() only called
+# GitHub GraphQL/gh issue view, and reltrace() only accepted `[#N]`. So keyed commits (`(ENG-42)` / `Closes ENG-42`)
+# found no issues on non-GitHub trackers, and matching line 177 alone would query unrelated GitHub issue `#42`.
+t_trackerrelnotes() {
+  local TS_BIN TS_DIR out=$T/$CASE/notes.md direct
+  setup '[]'
+  ts_install_tracker_stub
+  # Plant GitHub #42 so any GitHub query for ENG-42 is immediately caught.
+  jq -cn '[{number:42,title:"Unrelated GH 42",body:"wrong tracker"}]' > "$STUB/closed-issues.json"
+  git -C "$R" tag v1.0.0 \
+    && git -C "$R" commit -q --allow-empty -m $'feat(product): Add widget (ENG-42)\n\nCloses ENG-42' \
+    && git -C "$R" commit -q --allow-empty -m $'feat(product): Local item (#43)\n\nCloses #43' \
+    && git -C "$R" commit -q --allow-empty -m $'fix(product): Missing key (ENG-99)\n\nCloses ENG-99' \
+    && git -C "$R" commit -q --allow-empty -m $'chore(product): Bad key (ENG-0)\n\nCloses ENG-0' \
+    || fail "fixture commits failed"
+
+  # 1. Default GitHub tracker: ENG-42 is neither stripped from subj nor queried as GitHub #42.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relsrc.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relstyle() { :; }; relsections() { :; }; relsources() { :; }; relfix() { :; }; reltested() { :; }; relheadsrefuse() { :; }
+    relask() { printf "%s" "$1" > "'"$T/$CASE"'/gh-prompt"; printf "# 1.1.0\n\n- Notes. [#43]\n" > "$2"; }
+    cd "'"$R"'" && relnotes 1.1.0 v1.0.0 HEAD "'"$T/$CASE"'/gh-notes.md"'
+  ! grep -qwE '42|99' "$STUB/view-batch" "$STUB/viewed" 2>/dev/null \
+    || fail "GitHub tracker queried gh for ENG-42/ENG-99: batch=$(cat "$STUB/view-batch" 2>/dev/null) viewed=$(cat "$STUB/viewed" 2>/dev/null)"
+  grep -qF 'feat(product): Add widget (ENG-42)' "$T/$CASE/gh-prompt" \
+    && ! grep -qF 'Unrelated GH 42' "$T/$CASE/gh-prompt" \
+    || fail "GitHub tracker stripped ENG-42 or leaked unrelated #42 into prompt: $(cat "$T/$CASE/gh-prompt" 2>/dev/null)"
+
+  # 2. Non-GitHub tracker: extracts ENG-42 and #43, queries tracker get_issue (never gh), rejects empty {} for ENG-99,
+  # ignores ENG-0, strips (ENG-42)/(#43) from subjects, and traces [ENG-42] + [#43] into sources.json.
+  ts_install_gh_spy
+  jq '.tracker = {"type": "linear"}' "$R/.conveyor/project.json" > "$T/$CASE/p.json" && mv "$T/$CASE/p.json" "$R/.conveyor/project.json"
+  printf '{"number":42,"key":"ENG-42","title":"Add widget","body":"widget body"}\n' > "$TS_DIR/issue.ENG-42.json"
+  printf '{"number":43,"key":"","title":"Local item","body":"local body"}\n' > "$TS_DIR/issue.43.json"
+  rm -f "$TS_DIR/calls.log" "$TS_DIR/gh.log"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" fx_in '. "$HERE/lib/relsrc.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relstyle() { :; }; relsections() { :; }; relsources() { :; }; relfix() { :; }; reltested() { :; }; relheadsrefuse() { :; }
+    relask() {
+      local k; k=$(( $(cat "'"$T/$CASE"'/ask.n" 2>/dev/null || echo 0) + 1 )); echo "$k" > "'"$T/$CASE"'/ask.n"
+      printf "%s" "$1" > "'"$T/$CASE"'/ask.$k"
+      if [ "$k" = 1 ]; then
+        printf "# 1.1.0\n\n## Features\n\n- Added widget. [ENG-42]\n- Added local item. [#43]\n" > "$2"
+      else
+        printf "none\n" > "$2"
+      fi
+    }
+    cd "'"$R"'" && relnotes 1.1.0 v1.0.0 HEAD "'"$out"'"'
+  [ "$RC" = 0 ] || fail "non-GitHub relnotes failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$TS_DIR/gh.log" ] || fail "non-GitHub relnotes called gh: $(cat "$TS_DIR/gh.log")"
+  grep -q '^get_issue	{"number":"ENG-42"}$' "$TS_DIR/calls.log" \
+    && grep -q '^get_issue	{"number":43}$' "$TS_DIR/calls.log" \
+    && grep -q '^get_issue	{"number":"ENG-99"}$' "$TS_DIR/calls.log" \
+    && ! grep -q 'ENG-0' "$TS_DIR/calls.log" \
+    || fail "unexpected get_issue calls: $(cat "$TS_DIR/calls.log" 2>/dev/null)"
+  grep -qF 'conveyor: release-prep: issue ENG-99 could not be read; the notes are written without it' "$T/$CASE/run.out" \
+    && ! grep -qF 'issue ENG-0 could not be read' "$T/$CASE/run.out" \
+    || fail "unexpected unread warnings: $(cat "$T/$CASE/run.out")"
+  grep -qF '## ENG-42: Add widget' "$T/$CASE/ask.1" && grep -qF '## #43: Local item' "$T/$CASE/ask.1" \
+    && grep -qF 'feat(product): Add widget' "$T/$CASE/ask.1" && ! grep -qF '(ENG-42)' "$T/$CASE/ask.1" \
+    && ! grep -qF '(#43)' "$T/$CASE/ask.1" \
+    || fail "relnotes prompt missing keyed headings or kept trailing refs: $(cat "$T/$CASE/ask.1" 2>/dev/null)"
+  grep -qF '### Issue ENG-42: Add widget' "$T/$CASE/ask.2" \
+    && grep -qF '### Issue #43: Local item' "$T/$CASE/ask.2" \
+    || fail "reltrace prompt did not include keyed issue ENG-42 or #43: $(cat "$T/$CASE/ask.2" 2>/dev/null)"
+  jq -e 'map(.issues) == [[42], [43]]' "${out%.md}.sources.json" >/dev/null \
+    || fail "sources.json did not record [42] and [43]: $(cat "${out%.md}.sources.json" 2>/dev/null)"
+
+  # Direct relissues() preserves requested order and omits missing {}.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" fx_in 'eval "$(sed -n "/^relissues() {/,/^}/p" "$HERE/commands/release-prep.sh")"
+    cd "'"$R"'" && relissues "$(printf "ENG-42\n43\nENG-99")"'
+  direct=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(grep -v '^conveyor: ' <<<"$direct")" = '[{"number":42,"key":"ENG-42","title":"Add widget","body":"widget body"},{"number":43,"key":"","title":"Local item","body":"local body"}]' ] \
+    || fail "relissues did not preserve order or drop empty {} (rc=$RC): $direct"
+}
