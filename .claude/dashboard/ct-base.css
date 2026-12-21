@@ -693,26 +693,49 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
 .cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
 .plan-dec-btns { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .cli-msg-body { font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
-/* The planner's answer as Markdown (parts/plan-md.js): its blocks one under the other in the chat's monospace font,
-   its tables in the Board's table look (.cmp-table), its code blocks on the surface the console has. */
-.plan-md { display: flex; flex-direction: column; gap: var(--sp-1); }
-.plan-md p, .plan-md ul, .plan-md ol, .plan-md li, .plan-md hr, .plan-md-h, .plan-md-pre { margin: 0; }
+/* Formatted Markdown (parts/plan-md.js): proportional document typography, monospace reserved for code spans and fenced
+   blocks, scrollable table wrapper, styled blockquotes, task-list items, and clear h1-h6 hierarchy. */
+.plan-md {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  font-family: var(--font, inherit); font-size: var(--fs-sm); line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.plan-md p, .plan-md ul, .plan-md ol, .plan-md li, .plan-md hr, .plan-md blockquote, .plan-md-h, .plan-md-pre { margin: 0; }
 /* The page's reset (ul, ol above) hides list marks: an answer's lists show theirs, at both levels. */
-.plan-md ul, .plan-md ol { padding-left: 3ch; }
+.plan-md ul, .plan-md ol { padding-left: 1.6em; display: flex; flex-direction: column; gap: var(--sp-1); }
 .plan-md ul { list-style: disc; }
 .plan-md ol { list-style: decimal; }
-.plan-md ul ul, .plan-md ol ul { list-style: circle; }
-.plan-md-h { font-family: var(--mono); font-weight: 700; line-height: 1.3; }
-h1.plan-md-h { font-size: var(--fs-lg); }
-h2.plan-md-h { font-size: var(--fs-md); }
-h3.plan-md-h, h4.plan-md-h { font-size: var(--fs-sm); }
-h4.plan-md-h { color: var(--muted); }
-.plan-md hr { border: 0; border-top: 1px solid var(--border); }
-.plan-md-pre { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
-  font-family: var(--mono); white-space: pre; overflow-x: auto; }
-.plan-md .cmp-table { font-family: var(--mono); white-space: normal; }
-.plan-md .cmp-table th { background: var(--surface-2); }
-.plan-md .why-code { font-style: normal; padding: 1px 5px; border: 1px solid var(--border); }
+.plan-md ul ul, .plan-md ol ul { list-style: circle; margin-top: var(--sp-1); }
+.plan-md ol ol, .plan-md ul ol { margin-top: var(--sp-1); }
+.plan-md-task { list-style: none; }
+.plan-md-check {
+  width: 1em; height: 1em; margin: 0 0.5em 0 -1.5em; vertical-align: -0.15em;
+  accent-color: var(--accent); cursor: default;
+}
+.plan-md-h { font-family: var(--font, inherit); font-weight: 700; line-height: 1.3; margin-top: var(--sp-2); }
+.plan-md > .plan-md-h:first-child, .plan-md blockquote > .plan-md-h:first-child { margin-top: 0; }
+h1.plan-md-h { font-size: var(--fs-xl); padding-bottom: var(--sp-1); border-bottom: 1px solid var(--border); }
+h2.plan-md-h { font-size: var(--fs-lg); padding-bottom: var(--sp-1); border-bottom: 1px solid var(--border); }
+h3.plan-md-h { font-size: var(--fs-md); }
+h4.plan-md-h { font-size: var(--fs-sm); }
+h5.plan-md-h { font-size: var(--fs-xs); color: var(--muted); }
+h6.plan-md-h { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.plan-md blockquote {
+  display: flex; flex-direction: column; gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3); border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--surface-2); color: var(--muted);
+}
+.plan-md del { color: var(--muted); }
+.plan-md hr { border: 0; border-top: 1px solid var(--border); margin: var(--sp-1) 0; }
+.plan-md-pre {
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5;
+  white-space: pre; overflow-x: auto;
+}
+.plan-md-table-wrap { max-width: 100%; overflow-wrap: normal; overflow-x: auto; }
+.plan-md .cmp-table { font-family: var(--font, inherit); white-space: normal; }
+.plan-md .cmp-table th { background: var(--surface-2); font-weight: 700; }
+.plan-md .why-code { font-family: var(--mono); font-style: normal; padding: 1px 5px; border: 1px solid var(--border); }
 .plan-doc, .plan-source, .plan-file-preview {
   width: 100%; max-width: 1080px; min-width: 0; margin: 0 auto; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 22px 24px; box-shadow: var(--shadow);
@@ -780,7 +803,11 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
   border-radius: var(--radius-sm); }
 .plan-file-umbrella { border-color: var(--accent); }
-.plan-file-body { margin: 0; font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-file-body {
+  margin: var(--sp-2) 0 0; padding: var(--sp-3); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--bg);
+  font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .onboard-bar { width: 100%; height: 8px; accent-color: var(--accent); }
 @media (max-width: 900px) {
   .onboard-studio { grid-template-columns: minmax(0, 1fr); }
