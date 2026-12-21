@@ -965,11 +965,18 @@ On the right of the strip:
   Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
 - **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
   **Show** filters to, or of every project when **Show** is at all projects.
-- **⌘K** opens the command palette. Type a few words to find a view, such as **Tests › Diff Scan** or **Rules ›
-  Lanes**, a card on the belt by its label on the Board (its `#` number, or a name such as **Main is red** for a card
-  with no issue) or its title, a Rules group, such as **Rule Group: Belt & lanes**, or an
-  action, such as the theme. Use `↑` and `↓` to move and `↵` to open. `⌘K` or `Ctrl+K` opens it from
-  any place on the page, unless a busy modal such as Bulk Optimize while filing is open.
+- **⌘K** opens the command palette. Type a few words to find a view (such as **Tests › Diff Scan** or **Rules ›
+  Lanes**), a Rules group (such as **Rule Group: Belt & lanes**), or a card or issue by its Board label (its `#`
+  number, or a name such as **Main is red** for a card with no issue) or its title across **On the Belt**, **Needs
+  you**, **Queue**, **Held** and **Landed Today**. Queries like `#42` or `42` put matching cards ahead of other
+  labels. Select a **Needs you** card to open the Action Dock and focus it, a **Queue** or **Held** issue to open
+  **Queue › Held & Queued** and focus it (filtering the column if it is hidden), or a **Landed Today** card to open
+  **Live Floor › Landed Today** and its Card Inspector. You can also run quick actions: pause or resume the steered
+  project (or all projects) with an **Undo** toast, jump to **Push landed** on **Push & Checks** with focus on its
+  confirm button (no push runs on one press), switch project scope, open a Foreman, Fast lane or Research lane
+  terminal when terminals are enabled, open **Pulse** in a new tab, toggle the theme or density, or open **Account**.
+  Use `↑` and `↓` to move and `↵` to run. `⌘K` or `Ctrl+K` opens it from any place on the page, unless a busy modal
+  such as Bulk Optimize while filing is open.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off

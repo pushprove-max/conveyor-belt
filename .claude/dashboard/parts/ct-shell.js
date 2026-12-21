@@ -598,13 +598,39 @@
     row.append(left, right);
     return row;
   }
-  function quickPause(repo, act, note) {
-    const who = app.answerer(), say = (text) => { pauseSaid = text; const now = byId('pulse-more').querySelector('.pulse-note'); app.setText(now || note, text); };
+  function quickPause(repo, act, note, onToast = false) {
+    const who = app.answerer(), say = (text) => {
+      pauseSaid = text;
+      const pulseMore = byId('pulse-more'), now = (pulseMore && pulseMore.querySelector('.pulse-note')) || note;
+      if (now) app.setText(now, text);
+    };
     say(`Asking ${who} to ${act} ${repo}…`);
-    app.post('control', { action: act, args: [], repo }).then((r) => r.text().then((t) => (r.ok
-      ? `${act === 'pause' ? `Paused ${repo} after current` : `Resumed ${repo}`}. The Board shows it in about a minute.`
-      : `Not changed: ${String(t).trim() || `${who} answered ${r.status}`}`)), () => `Not changed: ${who} did not answer. Check it is on, then try again.`)
-      .then(say);
+    app.post('control', { action: act, args: [], repo }).then((r) => r.text().then((t) => {
+      const said = String(t).trim();
+      if (r.ok) {
+        let rec = null;
+        try { rec = JSON.parse(said); } catch { /* text answer */ }
+        if (rec && typeof rec === 'object' && typeof rec.mode === 'string') DA.control.answered(null, repo, rec, DA.answeredAt(r), true);
+        const msg = `${act === 'pause' ? `Paused ${repo} after current` : `Resumed ${repo}`}. The Board shows it in about a minute.`;
+        if (onToast) OV.toast(msg, 'ok', () => quickPause(repo, act === 'pause' ? 'resume' : 'pause', null, true));
+        return msg;
+      }
+      const err = `Not changed: ${said || `${who} answered ${r.status}`}`;
+      if (onToast) OV.toast(err, 'bad');
+      return err;
+    }), () => {
+      const err = `Not changed: ${who} did not answer. Check it is on, then try again.`;
+      if (onToast) OV.toast(err, 'bad');
+      return err;
+    }).then(say);
+  }
+  function pauseMachine(act, back = false) {
+    const send = app.headMod && app.headMod.machine && app.headMod.machine.send;
+    if (typeof send !== 'function' || !send(act, back, (msg, undo, ok) => {
+      OV.toast(msg, ok ? 'ok' : 'bad', undo ? () => pauseMachine(undo, true) : null);
+    })) {
+      OV.toast(`Not changed: ${app.answerer()} state is not ready.`, 'bad');
+    }
   }
   // The feed's state as the status mark says it, and its restart: two clicks, as the costed restart is on index.html.
   function feedBlock() {
@@ -798,12 +824,13 @@
     drawSections(counts);
     p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
   }
-  // Shows (on) or hides the dock. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
-  function showDock(on) {
+  // Shows (on) or hides the dock, optionally switching its filter. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
+  function showDock(on, filter) {
     const el = byId('action-dock'), p = docked();
     if (!p) return;
     const inside = el.contains(document.activeElement);
     dock.open = on;
+    if (typeof filter === 'string' && filter) dock.filter = filter;
     drawDock();
     if (on) { TOP.dockTop(); p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
@@ -930,7 +957,7 @@
     apply();
     openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
-    OV.start({ app, go });
+    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine });
     window.CT_ACCOUNT.start(app, OV);
     wire();
     watchRestart();

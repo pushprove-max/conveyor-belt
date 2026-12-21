@@ -182,13 +182,43 @@
     find('');
     dialog(byId('cmdk'), 'modal', input, from);
   }
-  // The views and actions, each card on the belt as the Belt panel shows it (cut to the project Scope shows) and each
-  // Rules group.
+  function scopedPart(app, id) {
+    const m = app.modules.get(id), d = app.partData(id);
+    return m && d ? app.shownData(m, d) : d;
+  }
+  function steeredProject(app, board, repos) {
+    const machine = app.machinePart ? app.machinePart() : null;
+    const repo = (board && typeof board.repo === 'string' && board.repo) || repos[0] || null;
+    const list = machine && Array.isArray(machine.projects) ? machine.projects : [];
+    const proj = list.find((p) => p && p.repo === repo)
+      || (repo ? { repo, state: board?.state, mode: board?.control?.mode } : null);
+    return proj ? { ...proj, unpushed: board && board.repo === proj.repo ? board.unpushed : null } : null;
+  }
+  function blockedNeeds(needsD) {
+    const cards = needsD?.cards;
+    if (!cards || typeof cards !== 'object') return [];
+    const arr = (v) => (Array.isArray(v) ? v : []);
+    return [...arr(cards.waiting), ...arr(cards.blocked)];
+  }
+  // The views, cards across belt/needs/queue/held/landed (scoped to Show), Rules groups and quick actions.
   function entries() {
-    const app = env.app, belt = app.modules.get('belt'), d = app.partData('belt'), groups = window.DASH_APP.ruleGroups;
-    const shown = belt && d ? app.shownData(belt, d) : d;
-    const base = app.terminalsOn && !app.terminalsOn() ? CT.PALETTE.filter((e) => e.dest !== 'terminal') : CT.PALETTE;
-    return CT.paletteEntries(base, shown && shown.cards, groups && groups.list, app.issueLabel);
+    const app = env.app, groups = window.DASH_APP.ruleGroups;
+    const bd = app.lacks?.('board') ? null : app.partData('board');
+    const board = bd ? app.project(bd) : null;
+    const repos = app.repoNames ? app.repoNames() : [];
+    const terminalsOn = Boolean(!app.terminalsOn || app.terminalsOn());
+    const base = terminalsOn ? CT.PALETTE : CT.PALETTE.filter((e) => e.dest !== 'terminal');
+    return CT.paletteEntries(base, {
+      belt: scopedPart(app, 'belt')?.cards,
+      blocked: blockedNeeds(scopedPart(app, 'needs')),
+      queue: board?.queue,
+      held: board?.held,
+      landed: scopedPart(app, 'landed')?.cards,
+      repos,
+      steered: steeredProject(app, board, repos),
+      terminalsOn,
+      machineState: app.machineState ? app.machineState() : null,
+    }, groups?.list, app.issueLabel);
   }
   function find(q) { hits = CT.paletteHits(all, q); at = 0; paint(); }
   // An entry's text is drawn by the Board's shared text part (app-text.js fill: a `code` span shows as code); a card's
@@ -212,21 +242,77 @@
     at = i;
     byId('cmdk-list').querySelectorAll('.cmdk-item').forEach((b, j) => b.classList.toggle('cmdk-active', j === at));
   }
+  const focusRow = (row) => {
+    if (!row) return;
+    row.tabIndex = -1;
+    if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
+    DASH_FOCUS.focusQuiet(row);
+  };
   const ACTS = {
     theme: () => pref('theme', 'Theme'),
     density: () => pref('density', 'Density'),
     account: () => byId('btn-account').click(),
+    pulse: () => window.open('/pulse', '_blank', 'noopener'),
+    scope: (e) => env.app.setProject(e.repo || null),
+    'project-toggle': (e) => env.pauseProject?.(e.repo, e.doAct),
+    'machine-toggle': (e) => env.pauseMachine?.(e.doAct),
+    'terminal-open': (e) => env.go('terminal', null, true, false, { open: e.open, repo: e.repo }),
+    'push-landed': (e) => {
+      env.go('live', 'push');
+      const secs = Array.from(document.querySelectorAll('.board-pushes > section.board-push'));
+      const sec = (e.repo && secs.find((x) => x.dataset.repo === e.repo)) || secs[0] || byId('panel-board-push');
+      const btn = sec && sec.querySelector('button[data-act="push-landed"]');
+      if (btn) {
+        if (typeof btn.scrollIntoView === 'function') btn.scrollIntoView({ block: 'center' });
+        DASH_FOCUS.focusInto(btn);
+      }
+    },
   };
-  // Entry e of the palette: the palette closes (the focus back to its opener), then the view opens or the action runs.
-  // A group (e.set) opens Rules at that group (parts/rules-studio.js); then the card's row (e.card: "repo:card")
-  // scrolls into view.
+  function openNeeds(e) {
+    env.showDock?.(true);
+    const dock = byId('action-dock');
+    const findNeeds = () => dock && Array.from(dock.querySelectorAll('li[data-card], li[data-key]')).find((x) =>
+      x.dataset.card === `${e.repo}\n${e.card}` || x.dataset.key === `waiting:${e.card}` || x.dataset.key === `blocked:${e.card}`);
+    let row = findNeeds();
+    if (!row && dock) {
+      const more = dock.querySelectorAll('[data-group="blocked"] .show-more button');
+      if (more.length) { more[more.length - 1].click(); row = findNeeds(); }
+    }
+    if (row && row.closest('[data-dock-off]')) { env.showDock?.(true, 'all'); row = findNeeds(); }
+    focusRow(row);
+  }
+  function focusQueuedCard(e) {
+    const cards = () => Array.from(document.querySelectorAll('#grid .bcard'));
+    const findCard = () => cards().find((x) => x.dataset.col === e.col && x.dataset.issue === String(e.issue))
+      || cards().find((x) => x.dataset.issue === String(e.issue));
+    let row = findCard();
+    if (!row) {
+      const box = document.querySelector('#grid input[data-filter="text"]');
+      if (box) { box.value = `#${e.issue}`; box.dispatchEvent(new window.Event('input', { bubbles: true })); row = findCard(); }
+    }
+    if (row) { const grp = row.closest('details.board-group'); if (grp && !grp.open) grp.open = true; }
+    focusRow(row);
+  }
+  function inspectLanded(e) {
+    const findLanded = () => Array.from(document.querySelectorAll('#panel-landed [data-key]')).find((x) => x.dataset.key === e.landed);
+    let row = findLanded();
+    if (!row) {
+      const more = document.querySelectorAll('#panel-landed .show-more button');
+      if (more.length) { more[more.length - 1].click(); row = findLanded(); }
+    }
+    row?.querySelector('button[data-act="inspect"]')?.click();
+  }
+  // Entry e of the palette: close first (focus back to opener), then run the action or navigate and focus its target.
   function run(e) {
     if (!e) return;
     close(true);
-    if (e.act) { ACTS[e.act](); return; }
+    if (e.act) { ACTS[e.act]?.(e); return; }
+    if (e.section === 'needs') { openNeeds(e); return; }
     const groups = window.DASH_APP.ruleGroups;
     env.go(e.dest, e.sub);
     if (e.set && groups) groups.show(e.set);
+    if (e.col === 'queue' || e.col === 'held') { focusQueuedCard(e); return; }
+    if (e.landed) { inspectLanded(e); return; }
     const row = e.card && Array.from(document.querySelectorAll('#grid [data-key]')).find((x) => x.dataset.key === e.card);
     if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
   }

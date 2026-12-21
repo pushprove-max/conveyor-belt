@@ -50,7 +50,29 @@
     return `Paused: today's spend of every project${spent} reached 90% of the${n(d.dayUsd) > 0 ? ` ${ctx.money(d.dayUsd)}` : ''} all-projects daily limit. ${running} No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.`;
   }
   let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null}
+  let lastMachine = null;
+  // Pause and resume undo each other: one click, and the line that says it was done has Undo. While the change waits
+  // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
+  // through takes back a change the loop never showed: the state read is right again, so the button comes back.
+  function sendMachine(act, back, onDone) {
+    if (!lastMachine) return false;
+    const { el, d, ctx } = lastMachine;
+    // A refused or unanswered change leaves the machine as the host last took it: that state stays (to).
+    const was = (sent && sent.state === d.state && sent.to) || null;
+    const say = (text, undo, to, ok) => {
+      sent = { text, state: d.state, undo, to: to || was };
+      el.dataset.key = '';
+      machine(el, d, ctx);
+      if (typeof onDone === 'function') onDone(text, undo, ok);
+    };
+    ctx.post('machine', { action: act }).then((r) => r.text().then((t) => (r.ok
+      ? [`${act === 'pause' ? 'Paused' : 'Resumed'} every project. The head shows it in about a minute.`, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running', true]
+      : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null, false])),
+    () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null, false]).then(([text, undo, to, ok]) => say(text, undo, to, ok));
+    return true;
+  }
   function machine(el, d, ctx) {
+    lastMachine = { el, d, ctx };
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
     if (sent && sent.state !== d.state) sent = null;
     // "Build machine" only when one is set up; on one machine Conveyor runs on this one (#112).
@@ -82,25 +104,13 @@
     cost.title = `Today's cost of every project: ${spent}${limit ? ` of the ${limit} all-projects limit` : ''}`;
     const gap = () => (n(d.todayLeftOut) > 0 ? [ctx.chip(`${plural(d.todayLeftOut, 'step has', 'steps have')} no price`, 'warn')] : []);
     const parts = [name, state(), slots, cost, ...gap()];
-    // Pause and resume undo each other: one click, and the line that says it was done has Undo. While the change waits
-    // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
-    // through takes back a change the loop never showed: the state read is right again, so the button comes back.
-    const send = (act, back) => {
-      // A refused or unanswered change leaves the machine as the host last took it: that state stays (to).
-      const was = (sent && sent.state === d.state && sent.to) || null;
-      const say = (text, undo, to) => { sent = { text, state: d.state, undo, to: to || was }; el.dataset.key = ''; machine(el, d, ctx); };
-      ctx.post('machine', { action: act }).then((r) => r.text().then((t) => (r.ok
-        ? [`${act === 'pause' ? 'Paused' : 'Resumed'} every project. The head shows it in about a minute.`, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running']
-        : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null])),
-      () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null]).then(([text, undo, to]) => say(text, undo, to));
-    };
     if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped' || d.state === LIMIT) && !(sent && sent.undo)) {
       const act = d.state === 'paused' ? 'resume' : 'pause';
       // Named by its scope, so it is not taken for one project's pause or the Board's.
       const b = h('button', 'btn', act === 'pause' ? 'Pause all projects' : 'Resume all projects');
       b.type = 'button'; b.dataset.act = `machine-${act}`;
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
-      b.addEventListener('click', () => { b.disabled = true; send(act); });
+      b.addEventListener('click', () => { b.disabled = true; sendMachine(act); });
       // What it does, printed at phone width (ct-base.css, .phone-note), where no hover text shows.
       parts.push(b, h('span', 'phone-note', b.title));
     }
@@ -130,7 +140,7 @@
       parts.push(pick, sort);
     }
     const note = h('span', 'machine-note');
-    if (sent) note.append(sent.undo ? ctx.undoLine(sent.text, () => send(sent.undo, true)) : sent.text);
+    if (sent) note.append(sent.undo ? ctx.undoLine(sent.text, () => sendMachine(sent.undo, true)) : sent.text);
     note.setAttribute('role', 'status');
     parts.push(note);
     el.replaceChildren(...parts);
@@ -148,7 +158,12 @@
     label: 'At a glance',
     // set(read): the state the host took the machine to, while the state read is still the one it was sent in, or null
     // (machineState in parts/app-tabs.js): the panels see a pause the host took before the snapshot shows it.
-    machine: { part: 'machine', draw: machine, set: (read) => (sent && sent.to && sent.state === read ? sent.to : null) },
+    machine: {
+      part: 'machine',
+      draw: machine,
+      set: (read) => (sent && sent.to && sent.state === read ? sent.to : null),
+      send: (act, back, onDone) => sendMachine(act, back, onDone),
+    },
     tiles: [
       // With the all-projects daily limit on (the machine part's dayUsd), "of $<limit>" after the figure, in the warning
       // colour once that limit paused the picks.
