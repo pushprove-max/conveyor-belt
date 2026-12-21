@@ -183,3 +183,196 @@ test('the rebuilding note ages between stream writes', () => {
   tick(w, 1000);
   assert.equal(behind(), '5m', 'Behind kept the lag of the last write');
 });
+
+// Bug it catches (#3871): Health kept the opaque Dashboard code row when conveyorUpdate was present, broke checkout Dashboard code when absent, showed raw ISO pin timestamps, inflated Telemetry faults for Up to date/Pinned states, or exposed mutating buttons to non-admins.
+test('Health renders Conveyor version checks when conveyorUpdate is present and preserves checkout Dashboard code when absent', () => {
+  const SHA_OLD = 'a'.repeat(40);
+  const SHA_NEW = 'b'.repeat(40);
+  const SHA_PIN = 'c'.repeat(40);
+  // Checkout-mode Board without conveyorUpdate preserves Dashboard code unchanged.
+  const dCheckout = full();
+  delete health(dCheckout).conveyorUpdate;
+  health(dCheckout).update = { checkedAt: iso(T0), head: 'abc1234', error: null, ahead: null, moved: null, install: null };
+  const wCheckout = page(dCheckout);
+  assert.ok(panel(wCheckout, 'health').querySelector('dt[data-check="Dashboard code"]'), 'checkout Dashboard code preserved');
+  assert.equal(panel(wCheckout, 'health').querySelector('dt[data-check="Conveyor version"]'), null, 'no Conveyor version row without conveyorUpdate');
+  assert.match(dd(wCheckout, 'Dashboard code').textContent, /main at abc1234/);
+
+  const cu = {
+    checkedAt: iso(T0 - 120000),
+    install: SHA_OLD.slice(0, 12),
+    channel: 'releases',
+    current: { version: '1.61.0', commit: SHA_OLD, source: 'install', machineCommit: SHA_OLD, defaultVersion: SHA_OLD },
+    latest: { version: '1.62.0', commit: SHA_NEW },
+    policy: { mode: 'auto', channel: 'releases', when: 'idle', windowUtc: '03:00-05:00', pin: null },
+    pin: { version: '1.60.0', commit: SHA_PIN, at: iso(T0 - 300000), by: 'owner', reason: 'Hold' },
+    launcher: { path: '$HOME/.local/bin/conveyor', state: 'user-managed', target: null },
+    projects: [{ repo: 'payments-core', pinned: true, pluginCommit: SHA_PIN, release: '1.59.0' }],
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: SHA_OLD },
+    drift: false,
+  };
+  const d = full();
+  health(d).update = { checkedAt: iso(T0), head: null, error: null, ahead: null, moved: null, install: SHA_OLD.slice(0, 12) };
+  health(d).conveyorUpdate = cu;
+  const w = page(d);
+  assert.equal(panel(w, 'health').querySelector('dt[data-check="Dashboard code"]'), null, 'Dashboard code replaced');
+  const ver = dd(w, 'Conveyor version');
+  assert.match(ver.textContent, /Pinned \(v1\.60\.0\)/);
+  assert.match(ver.textContent, /Pinned by owner \(5 min ago\)/, 'relative pin age shown instead of raw ISO timestamp');
+  assert.doesNotMatch(ver.textContent, /\d{4}-\d{2}-\d{2}T/, 'no raw ISO timestamp in Conveyor version row');
+  assert.match(ver.textContent, /Admin only/);
+  assert.equal(ver.querySelector('button[data-act="update-unpin"]'), null, 'non-admin sees no Unpin button');
+  assert.equal(ver.querySelector('button[data-act="update-check"]'), null, 'non-admin sees no Check now button');
+  assert.ok(ver.querySelector('code'), 'backtick identifiers rendered as code spans');
+  assert.doesNotMatch(ver.textContent, /`/, 'no raw backticks left in Conveyor version row');
+  assert.match(dd(w, 'CLI launcher').textContent, /Synced/);
+  assert.match(dd(w, 'Pinned projects').textContent, /payments-core/);
+  assert.equal(dd(w, 'Conveyor version').closest('details.checks-fine'), null, 'Conveyor version stays visible outside fold');
+  const faultsWithoutDrift = Number(panel(w, 'health').dataset.faults);
+
+  w.DASH_APP.update.setMe({ user: 'owner', role: 'admin' });
+  w.DASH_APP.update.act('hide', cu, null);
+  const admVer = dd(w, 'Conveyor version');
+  assert.ok(admVer.querySelector('button[data-act="update-unpin"]'), 'admin sees Unpin button');
+  assert.ok(admVer.querySelector('button[data-act="update-check"]'), 'admin sees Check now button');
+
+  const dDrift = full();
+  health(dDrift).conveyorUpdate = { ...cu, board: { version: '1.59.0', commit: SHA_PIN }, drift: true };
+  const wDrift = page(dDrift);
+  assert.equal(Number(panel(wDrift, 'health').dataset.faults), faultsWithoutDrift + 1, 'drift adds 1 warning fault');
+  assert.match(dd(wDrift, 'Host / Board drift').textContent, /Version mismatch/);
+  assert.equal(dd(wDrift, 'Host / Board drift').querySelector('button[data-act="update-sync-board"]'), null, 'non-admin sees no Sync Board button');
+
+  // Verify ⌘K Command Palette shows read-only status for non-admin and admin actions for admin.
+  const searchCmdk = (win, q) => {
+    win.CT_OVERLAYS.palette();
+    const input = win.document.getElementById('cmdk-in');
+    input.value = q;
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    return win.document.getElementById('cmdk-list').textContent;
+  };
+  const memCmdk = searchCmdk(wDrift, 'conveyor');
+  assert.match(memCmdk, /Open Conveyor Update details.*Pinned at v1\.60\.0/);
+  assert.doesNotMatch(memCmdk, /Rollback Conveyor|Pin Conveyor|Unpin Conveyor|Check for Conveyor updates|Sync Board/);
+  assert.match(searchCmdk(wDrift, 'open telemetry'), /Open Telemetry › Health/);
+  wDrift.CT_OVERLAYS.close(false);
+  wDrift.DASH_APP.update.setMe({ user: 'owner', role: 'admin' });
+  const admCmdk = searchCmdk(wDrift, 'conveyor');
+  assert.match(admCmdk, /Rollback Conveyor/);
+  assert.match(admCmdk, /Pin Conveyor/);
+  assert.match(admCmdk, /Unpin Conveyor/);
+  assert.match(admCmdk, /Check for Conveyor updates now/);
+  assert.match(searchCmdk(wDrift, 'sync board'), /Sync Board to v1\.61\.0/);
+});
+
+// Bug it catches (E1): ⌘K Rollback/Pin and Health Versions / Rollback / View details only navigated back to Health without opening a dialog or posting to /api/update/rollback or /api/update/pin.
+test('⌘K Rollback/Pin and Health update buttons open Versions modal and post rollback/pin for admins only', async () => {
+  const SHA_OLD = 'a'.repeat(40);
+  const SHA_NEW = 'b'.repeat(40);
+  const SHA_PREV = 'c'.repeat(40);
+  const versionsResp = {
+    running: SHA_OLD,
+    previous: SHA_PREV,
+    limit: 20,
+    versions: [
+      { version: '1.62.0', commit: SHA_NEW, local: false, running: false, previous: false, pinned: false, notes: 'Latest' },
+      { version: '1.61.0', commit: SHA_OLD, local: true, running: true, previous: false, pinned: false, notes: 'Running' },
+      { version: '1.60.0', commit: SHA_PREV, local: true, running: false, previous: true, pinned: false, notes: 'Previous' },
+    ],
+  };
+  const cu = {
+    checkedAt: iso(T0 - 60000),
+    install: SHA_OLD.slice(0, 12),
+    channel: 'releases',
+    current: { version: '1.61.0', commit: SHA_OLD, source: 'install', machineCommit: SHA_OLD, defaultVersion: SHA_OLD },
+    latest: { version: '1.62.0', commit: SHA_NEW, notes: 'New release notes' },
+    policy: { mode: 'auto', channel: 'releases', when: 'idle', windowUtc: '03:00-05:00', pin: null },
+    pin: null,
+    activity: { activeCards: 0, releaseRunning: false, releaseRepo: null },
+    projects: [{ repo: 'acme-api', refused: { commit: SHA_NEW, reason: 'legacyRunner removed' } }],
+    host: { name: 'build-linux', version: '1.61.0', commit: SHA_OLD },
+    board: { version: '1.61.0', commit: SHA_OLD },
+    drift: false,
+  };
+  const posts = [];
+  const d = full();
+  health(d).conveyorUpdate = cu;
+  const w = page(d, { before: 'window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: "viewer", role: "member" }) };' });
+  const origFetch = w.fetch;
+  w.fetch = (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    if (u === 'api/update/versions') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versionsResp) });
+    }
+    if (method === 'POST' && u.startsWith('api/update/')) {
+      posts.push({ url: u, body: JSON.parse(init.body || '{}') });
+      return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve('{"status":"started"}') });
+    }
+    return origFetch ? origFetch(url, init) : Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  await settle();
+
+  // Non-admin clicking View details sees blocked output with no mutating buttons and read-only Versions tab.
+  dd(w, 'Conveyor version').querySelector('button[data-act="update-details"]').click();
+  let modal = w.document.getElementById('update-modal');
+  assert.ok(modal && !modal.hidden, 'Details modal opened');
+  assert.match(modal.textContent, /legacyRunner removed/);
+  assert.equal(modal.querySelector('button[data-act="update-retry"]'), null, 'non-admin sees no Retry button');
+  Array.from(modal.querySelectorAll('[role="tab"]')).find((b) => /Versions/.test(b.textContent)).click();
+  await settle();
+  assert.match(modal.textContent, /v1\.60\.0/);
+  assert.equal(modal.querySelector('button[data-act="update-ver-rollback"]'), null, 'non-admin sees no Rollback button');
+  assert.equal(modal.querySelector('button[data-act="update-pin-sha"]'), null, 'non-admin sees no Pin SHA button');
+  w.CT_OVERLAYS.close(false);
+
+  // Bug it catches (E6): ⌘K "Open Conveyor Update details" navigated to Health instead of opening the Details modal.
+  w.CT_OVERLAYS.palette();
+  const cmdIn = w.document.getElementById('cmdk-in');
+  cmdIn.value = 'Open Conveyor Update details';
+  cmdIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.document.querySelector('#cmdk-list .cmdk-item').click();
+  await settle();
+  modal = w.document.getElementById('update-modal');
+  assert.ok(modal && !modal.hidden, '⌘K Open Conveyor Update details opened modal');
+  assert.equal(modal.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Details');
+  w.CT_OVERLAYS.close(false);
+
+  // Admin selects Rollback from ⌘K -> opens Versions modal -> posts /api/update/rollback.
+  w.DASH_APP.update.setMe({ user: 'owner', role: 'admin' });
+  w.CT_OVERLAYS.palette();
+  cmdIn.value = 'Rollback Conveyor';
+  cmdIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.document.querySelector('#cmdk-list .cmdk-item').click();
+  await settle();
+  modal = w.document.getElementById('update-modal');
+  assert.ok(modal && !modal.hidden, '⌘K Rollback opened Versions modal');
+  modal.querySelector(`button[data-act="update-ver-rollback"][data-commit="${SHA_PREV}"]`).click();
+  const reasonIn = modal.querySelector('#upd-reason');
+  reasonIn.value = 'regression';
+  reasonIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  modal.querySelector('button[data-act="update-confirm-idle"]').click();
+  await settle();
+  assert.deepEqual(posts[0], {
+    url: 'api/update/rollback',
+    body: { target: SHA_PREV, mode: 'idle', reason: 'regression' },
+  });
+
+  // Admin opens Versions via ⌘K Pin entry -> enters full 40-char SHA -> posts /api/update/pin.
+  w.CT_OVERLAYS.palette();
+  cmdIn.value = 'Pin Conveyor';
+  cmdIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.document.querySelector('#cmdk-list .cmdk-item').click();
+  await settle();
+  const shaIn = modal.querySelector('#upd-custom-sha');
+  shaIn.value = SHA_NEW;
+  shaIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  modal.querySelector('button[data-act="update-pin-sha"]').click();
+  modal.querySelector('button[data-act="update-confirm-idle"]').click();
+  await settle();
+  assert.deepEqual(posts[1], {
+    url: 'api/update/pin',
+    body: { target: SHA_NEW, mode: 'idle', reason: '' },
+  });
+});

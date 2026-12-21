@@ -518,3 +518,13 @@ test('paletteHits ranks exact issue-number queries ahead of prefixes, title ment
     'Rules › 42 settings',
   ]);
 });
+
+// Bug it catches: Command Palette search ignoring entry hint text (e.g. "Pinned at v1.60.0" or "Drift") when filtering update entries.
+test('paletteHits matches hint text with backticks stripped', () => {
+  const entries = [
+    { label: 'Open Conveyor Update details', hint: 'Pinned at `v1.60.0` · Drift', group: 'Update' },
+    { label: 'Rules › All projects', group: 'Configure' },
+  ];
+  assert.deepEqual(plain(CT.paletteHits(entries, 'v1.60.0').map((e) => e.label)), ['Open Conveyor Update details']);
+  assert.deepEqual(plain(CT.paletteHits(entries, 'drift').map((e) => e.label)), ['Open Conveyor Update details']);
+});

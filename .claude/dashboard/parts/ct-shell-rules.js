@@ -337,7 +337,7 @@
   // A label's `code` span backticks are stripped during matching; issue-number queries rank matching cards first.
   function paletteHits(entries, q, max = 16) {
     const want = String(q || '').trim().toLowerCase();
-    const list = (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.replace(/`/g, '').toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want)));
+    const list = (Array.isArray(entries) ? entries : []).filter((e) => obj(e) && typeof e.label === 'string' && (!want || e.label.replace(/`/g, '').toLowerCase().includes(want) || String(e.group || '').toLowerCase().includes(want) || String(e.hint || '').replace(/`/g, '').toLowerCase().includes(want)));
     const numQ = /^#?(\d+)$/.exec(want);
     if (!numQ) return list.slice(0, max);
     const digits = numQ[1];

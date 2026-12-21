@@ -529,6 +529,275 @@
     };
   }
 
+  function healthVerChip(state, pin, w) {
+    if (state === 'blocked') return { label: 'Update blocked', tone: 'bad', spinner: false };
+    if (state === 'pinned' && pin) return { label: `Pinned (${pin.version})`, tone: 'purple', spinner: false };
+    if (state === 'draining' && w) return { label: w.kind === 'rollback' ? 'Draining for rollback' : 'Draining for update', tone: 'info', spinner: false };
+    if (state === 'applying' && w) return { label: `${opVerb(w.kind)}…`, tone: 'info', spinner: true };
+    if (state === 'off') return { label: 'Auto-update off', tone: 'quiet', spinner: false };
+    if (state === 'uptodate') return { label: 'Up to date', tone: 'ok', spinner: false };
+    return { label: 'Update available', tone: 'info', spinner: false };
+  }
+
+  function healthHostLabel(drift, run) {
+    if (drift.host.name && drift.board.version && (drift.drift || drift.host.version)) {
+      const hSha = shortSha(drift.host.commit);
+      const hVer = drift.host.version || hSha || 'unknown';
+      const shaPart = drift.host.version && hSha ? ` (\`${hSha}\`)` : '';
+      return `Build host \`${hVer}\`${shaPart} · Board \`${drift.board.version}\``;
+    }
+    if (run.version) {
+      return `Installed \`${run.version}\`${run.commit ? ` (\`${shortSha(run.commit)}\`)` : ''}`;
+    }
+    return 'Installed version not read';
+  }
+
+  function healthVerText(cu, state, pin, drift, run, lat, w, upd) {
+    const base = healthHostLabel(drift, run);
+    const ch = channelLabel(policyOf(cu).channel);
+    const tVer = (w && w.target.version) || (lat ? lat.version : '');
+    if (state === 'pinned' && pin) {
+      return `${base} · Auto-update paused while pinned${upd && lat && lat.version ? ` · \`${lat.version}\` is out` : ''}`;
+    }
+    if (state === 'uptodate' || state === 'off') return `${base} · Machine-wide channel: ${ch}`;
+    if (state === 'blocked') return tVer ? `${base} · \`${tVer}\` stopped` : base;
+    if (state === 'draining' || state === 'applying') return tVer ? `${base} · Target \`${tVer}\`` : base;
+    return lat && lat.version ? `${base} · \`${lat.version}\` is out` : base;
+  }
+
+  function healthBlockedNext(pin, ref, w, run, lat) {
+    const tVer = (isBlockedLive(w, run, lat, pin) && w.target.version) || (lat ? lat.version : 'the update');
+    const stayed = run.version ? ` Running services stayed on \`${run.version}\`.` : '';
+    return ref && ref.repo
+      ? `Fix the pack issue in \`${ref.repo}/.conveyor/project.json\`, then retry \`${tVer}\`.${stayed}`
+      : `Resolve the update error, then retry \`${tVer}\`.${stayed}`;
+  }
+
+  function healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo) {
+    if (state === 'blocked') return healthBlockedNext(pin, ref, w, run, lat);
+    if (state === 'pinned' && pin) {
+      const when = typeof pinAgo === 'string' && pinAgo ? ` (${pinAgo})` : '';
+      return `Pinned${pin.by ? ` by ${pin.by}` : ''}${when}. Unpin to resume ${pol.mode}.`;
+    }
+    if (state === 'draining') return `Draining active work before switching to \`${(w && w.target.version) || (lat ? lat.version : 'the update')}\`.`;
+    if (state === 'applying' && w) return `Step ${w.step || 1} of 5 is running.`;
+    if (state === 'off') return `${checkedPart}. Auto-update is off.`;
+    if (state === 'uptodate') return `${checkedPart}. Auto-update is ${pol.mode}.`;
+    const whenText = pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle';
+    return pol.mode === 'auto' ? `Auto-update is auto (${whenText}). ${checkedPart}.` : `Auto-update is ${pol.mode}. ${checkedPart}.`;
+  }
+
+  const healthRow = (key, label, chip, text, opts = {}) => ({
+    key,
+    label,
+    chip,
+    text,
+    actions: opts.actions || [],
+    next: opts.next || null,
+    output: opts.output || null,
+    readonlyNote: opts.readonlyNote || null,
+    alwaysShow: opts.alwaysShow !== false,
+  });
+
+  function healthLauncherRow(cu, run) {
+    const l = isObj(cu.launcher) ? cu.launcher : null;
+    const lp = (l && nonEmpty(l.path)) || '~/.local/bin/conveyor';
+    if (!l || !nonEmpty(l.state)) {
+      return healthRow('cli-launcher', 'CLI launcher', { label: 'Not read', tone: 'quiet', spinner: false }, 'CLI launcher state was not read.');
+    }
+    if (l.state === 'user-managed') {
+      const dv = isObj(cu.current) ? nonEmpty(cu.current.defaultVersion) : '';
+      const dvVer = dv && run.commit && sameCommit(dv, run.commit) && run.version ? run.version : (fmtVersion(dv) || run.version || shortSha(dv) || 'current install');
+      return healthRow('cli-launcher', 'CLI launcher', { label: 'Synced', tone: 'ok', spinner: false }, `\`${lp}\` and \`default-version\` point to \`${dvVer}\` (refreshed on each Conveyor update).`);
+    }
+    if (l.state === 'homebrew') {
+      const target = nonEmpty(l.target);
+      return healthRow('cli-launcher', 'CLI launcher', { label: 'Homebrew', tone: 'quiet', spinner: false }, `\`${lp}\` is a symlink${target ? ` to \`${target}\`` : ''}. Conveyor leaves it unchanged.`);
+    }
+    if (l.state === 'absent') {
+      return healthRow('cli-launcher', 'CLI launcher', { label: 'Not found', tone: 'quiet', spinner: false }, `\`${lp}\` does not exist on this machine.`);
+    }
+    return healthRow('cli-launcher', 'CLI launcher', { label: 'Unmanaged', tone: 'warn', spinner: false }, `\`${lp}\` is not a regular file or symlink. Conveyor leaves it unchanged.`, {
+      next: `Check \`${lp}\` on the host if you expect Conveyor to refresh it on updates.`,
+    });
+  }
+
+  function healthServiceRow(cu, run) {
+    const bRaw = isObj(cu.board) ? cu.board : {};
+    const inst = nonEmpty(cu.install);
+    const bCommit = nonEmpty(bRaw.commit);
+    const bVer = fmtVersion(bRaw.version) || run.version;
+    if (!inst && !bCommit && !fmtVersion(bRaw.version)) return null;
+    const instRef = shortSha(bCommit) || shortSha(inst) || inst || bVer;
+    const verPart = bVer && instRef !== bVer ? ` (\`${bVer}\`)` : '';
+    return healthRow('board-terminal-service', 'Board & Terminal service', { label: 'Installed', tone: 'ok', spinner: false },
+      `Board and \`conveyor-term\` run from read-only install \`${instRef}\`${verPart}. Active tmux sessions survive updates.`);
+  }
+
+  function healthPinnedRow(cu) {
+    const pinned = Array.isArray(cu.projects) ? cu.projects.filter((p) => isObj(p) && p.pinned === true && nonEmpty(p.repo)) : [];
+    if (!pinned.length) {
+      return healthRow('pinned-projects', 'Pinned projects', { label: 'None', tone: 'ok', spinner: false },
+        'No project pins a Conveyor commit in `.conveyor/project.json`.');
+    }
+    const items = pinned.map((p) => {
+      const rel = fmtVersion(p.release);
+      const sha = shortSha(p.pluginCommit);
+      const ref = rel ? `\`${rel}\`${sha ? ` (\`${sha}\`)` : ''}` : (sha ? `\`${sha}\`` : 'a pinned commit');
+      return `\`${nonEmpty(p.repo)}\` pins ${ref}`;
+    });
+    const tail = pinned.length === 1 ? 'Machine-wide updates leave it unchanged.' : 'Machine-wide updates leave pinned projects unchanged.';
+    return healthRow('pinned-projects', 'Pinned projects', { label: `${pinned.length} pinned`, tone: 'quiet', spinner: false },
+      `${items.join('; ')} in \`.conveyor/project.json\`. ${tail}`);
+  }
+
+  function healthVerRow(cu, state, ctx) {
+    const { admin, run, lat, pin, pol, w, drift, checking, upd, ref, checkedPart, pinAgo } = ctx;
+    const outputText = state === 'blocked' ? ((ref && ref.reason) || (isBlockedLive(w, run, lat, pin) && w.error) || nonEmpty(cu.error)) : '';
+    const actions = filterActions([
+      { id: state === 'blocked' ? 'details' : 'versions', label: state === 'blocked' ? 'View details' : 'Versions / Rollback', primary: state === 'blocked' || (upd && !pin && state !== 'off') },
+      ...(pin ? [{ id: 'unpin', label: 'Unpin', primary: true }] : []),
+      { id: 'check', label: checking ? 'Checking…' : 'Check now', primary: false, disabled: checking },
+    ], admin);
+    return healthRow('conveyor-version', 'Conveyor version', healthVerChip(state, pin, w),
+      healthVerText(cu, state, pin, drift, run, lat, w, upd), {
+        actions,
+        next: healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo),
+        output: outputText ? { tail: outputText, label: 'Show output' } : null,
+        readonlyNote: admin ? null : 'Admin only',
+      });
+  }
+
+  // Computes ordered Health Status check descriptors from conveyorUpdate (null when absent).
+  function healthChecksOf(cu, opts = {}) {
+    if (!isObj(cu)) return null;
+    const state = stateOf(cu);
+    const admin = resolveAdmin(opts);
+    const run = runningOf(cu);
+    const lat = latestOf(cu);
+    const drift = driftOf(cu);
+    const checkedPart = typeof opts.checkedAgo === 'string' && opts.checkedAgo
+      ? `Checked ${opts.checkedAgo}`
+      : (nonEmpty(cu.checkedAt) ? 'Checked recently' : 'Not checked yet');
+    const pinAgo = typeof opts.pinAgo === 'string' ? opts.pinAgo.trim() : '';
+    const rows = [healthVerRow(cu, state, {
+      admin, run, lat, pin: pinOf(cu), pol: policyOf(cu), w: workerOf(cu), drift,
+      checking: opts.checking === true, upd: hasUpdate(cu),
+      ref: lat ? refusedProjectOf(cu, lat.commit) : null, checkedPart, pinAgo,
+    })];
+    if (drift.drift) {
+      rows.push(healthRow('host-board-drift', 'Host / Board drift', { label: 'Version mismatch', tone: 'warn', spinner: false }, drift.summary, {
+        actions: filterActions([{ id: 'sync-board', label: run.version ? `Sync Board to ${run.version}` : 'Sync Board', primary: false }], admin),
+        next: 'Sync this device\'s Board, `conveyor-term`, and `~/.local/bin/conveyor` to match the build host.',
+        readonlyNote: admin ? null : 'Admin only',
+        alwaysShow: false,
+      }));
+    }
+    rows.push(healthLauncherRow(cu, run));
+    const svc = healthServiceRow(cu, run);
+    if (svc) rows.push(svc);
+    rows.push(healthPinnedRow(cu));
+    return rows;
+  }
+
+  function paletteStatusHint(state, pin, drift, w, lat, run, upd) {
+    let hint;
+    if (state === 'blocked') hint = 'Update blocked';
+    else if (pin) hint = `Pinned at ${pin.version}`;
+    else if (state === 'draining') hint = 'Draining';
+    else if (state === 'applying' && w) hint = `${opVerb(w.kind)}…`;
+    else if (upd && lat) hint = `${lat.version} available`;
+    else if (drift.drift) hint = 'Host / Board drift';
+    else hint = run.version ? `Up to date (${run.version})` : 'Up to date';
+    if (drift.drift && state !== 'uptodate' && hint !== 'Host / Board drift') hint += ' · Drift';
+    return hint;
+  }
+
+  // Computes Command Palette (⌘K) entries backed by conveyorUpdate. Non-admins get read-only entries only.
+  function paletteEntriesOf(cu, opts = {}) {
+    if (!isObj(cu)) return [];
+    const state = stateOf(cu);
+    const admin = resolveAdmin(opts);
+    const run = runningOf(cu);
+    const lat = latestOf(cu);
+    const pin = pinOf(cu);
+    const pol = policyOf(cu);
+    const w = workerOf(cu);
+    const drift = driftOf(cu);
+    const upd = hasUpdate(cu);
+    const activeN = activeCardsOf(cu, opts);
+    const out = [
+      { label: 'Open Conveyor Update details', hint: paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
+      { label: 'Auto-update settings (Rules › All projects)', hint: `Mode: ${pol.mode} · ${pol.channel}`, group: 'Update', dest: 'rules', sub: 'projects' },
+      { label: 'Open Telemetry › Health', hint: 'Version, launcher & service checks', group: 'Update', dest: 'telemetry', sub: 'health' },
+    ];
+    if (!admin) return out;
+    out.push(
+      { label: 'Rollback Conveyor to a previous version…', hint: 'Admin only · machine-wide + auto-pin', group: 'Update', act: 'update-versions' },
+      { label: 'Pin Conveyor to a specific version…', hint: 'Admin only · release tag or 40-char SHA', group: 'Update', act: 'update-versions' },
+    );
+    if (pin) out.push({ label: 'Unpin Conveyor (resume auto-update)', hint: `Currently pinned at ${pin.version}`, group: 'Update', act: 'update-unpin' });
+    if (drift.drift) out.push({ label: `Sync Board to ${run.version || 'build host'}`, hint: 'Admin only · match build host', group: 'Update', act: 'update-sync-board' });
+    out.push({ label: 'Check for Conveyor updates now', hint: 'Admin only · GitHub releases', group: 'Update', act: 'update-check' });
+    if (upd && !pin && state !== 'applying' && state !== 'draining') {
+      out.push({
+        label: activeN > 0 ? 'Drain & update Conveyor' : 'Update Conveyor now',
+        hint: activeN > 0 ? 'Admin only · drains active cards' : `Admin only · ${lat ? lat.version : 'latest'}`,
+        group: 'Update',
+        act: 'update-apply-idle',
+      });
+    }
+    if (state === 'draining') out.push({ label: 'Cancel pending Conveyor update', hint: 'Admin only', group: 'Update', act: 'update-cancel' });
+    if (state === 'blocked') out.push({ label: 'Retry Conveyor update', hint: 'Admin only', group: 'Update', act: 'update-retry' });
+    return out;
+  }
+
+  function validatePinSha(raw) {
+    const s = nonEmpty(raw).toLowerCase();
+    if (!FULL_SHA_RE.test(s)) return { ok: false, error: 'Enter a 40-character hexadecimal commit SHA.' };
+    return { ok: true, sha: s };
+  }
+
+  function versionActionFor(admin, isRunning, isPinned, isPrevious, fullSha, runningIdx, idx) {
+    if (!admin) return null;
+    if (isRunning && isPinned) return { kind: 'unpin', label: 'Unpin', primary: false };
+    if (isRunning) return fullSha ? { kind: 'pin-current', label: 'Pin here', primary: false } : null;
+    if (!fullSha) return null;
+    if (isPrevious || (runningIdx >= 0 && idx > runningIdx)) return { kind: 'rollback', label: 'Rollback & pin', primary: false };
+    return { kind: 'pin', label: 'Switch & pin', primary: true };
+  }
+
+  function versionMatchesQuery(version, commit, notes, q) {
+    if (!q) return true;
+    return version.toLowerCase().includes(q) || commit.includes(q) || notes.toLowerCase().includes(q);
+  }
+
+  // Maps a GET /api/update/versions response to filtered table rows with admin-gated actions.
+  function versionsRowsOf(resp, cu, opts = {}) {
+    if (!isObj(resp) || !Array.isArray(resp.versions)) return [];
+    const admin = resolveAdmin(opts);
+    const q = nonEmpty(opts.query).toLowerCase();
+    const run = runningOf(cu);
+    const pin = pinOf(cu);
+    const runningCommit = nonEmpty(resp.running).toLowerCase() || run.commit.toLowerCase();
+    const prevCommit = nonEmpty(resp.previous).toLowerCase();
+    const rawList = resp.versions.filter((v) => isObj(v) && (nonEmpty(v.commit) || nonEmpty(v.version)));
+    const runningIdx = rawList.findIndex((v) => v.running === true || (runningCommit && sameCommit(nonEmpty(v.commit).toLowerCase(), runningCommit)));
+    const out = [];
+    rawList.forEach((v, idx) => {
+      const commit = nonEmpty(v.commit).toLowerCase();
+      const version = fmtVersion(v.version) || shortSha(commit);
+      const notes = typeof v.notes === 'string' ? v.notes.trim() : '';
+      if (!versionMatchesQuery(version, commit, notes, q)) return;
+      const isRunning = idx === runningIdx;
+      const isPinned = Boolean(v.pinned === true || (pin && pin.commit && sameCommit(commit, pin.commit.toLowerCase())));
+      const isPrevious = Boolean(v.previous === true || (prevCommit && sameCommit(commit, prevCommit)));
+      const action = versionActionFor(admin, isRunning, isPinned, isPrevious, FULL_SHA_RE.test(commit), runningIdx, idx);
+      out.push({ version, rawVersion: nonEmpty(v.version), commit, shortCommit: shortSha(commit), local: v.local === true, isRunning, isPinned, isPrevious, notes, action });
+    });
+    return out;
+  }
+
   window.UPDATE_RULES = Object.freeze({
     isAdmin,
     shortSha,
@@ -540,6 +809,10 @@
     bannerOf,
     pulsePipOf,
     pulseBlockOf,
+    healthChecksOf,
+    paletteEntriesOf,
+    validatePinSha,
+    versionsRowsOf,
     MUTATING_ACTS: Array.from(MUTATING_ACTS),
   });
 })();

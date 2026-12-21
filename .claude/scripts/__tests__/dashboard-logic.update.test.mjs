@@ -306,3 +306,141 @@ test('stale completed blocked or failed worker does not mask a pin, newer releas
   });
   assert.equal(R.stateOf(alreadyRunning), 'uptodate');
 });
+
+// Bug it catches: Health checks missing Conveyor version/drift/launcher/pinned rows, showing mutating actions to non-admins, or omitting refusal output when blocked.
+test('healthChecksOf covers update states, drift, launcher modes, pinned projects, and non-admin gating', () => {
+  assert.equal(R.healthChecksOf(null), null);
+
+  const up = plain(R.healthChecksOf(baseCu({ latest: { version: '1.61.0', commit: SHA_OLD } }), { me: ADMIN, checkedAgo: '3 min ago' }));
+  assert.deepEqual(up.map((r) => r.label), ['Conveyor version', 'CLI launcher', 'Board & Terminal service', 'Pinned projects']);
+  assert.equal(up[0].chip.label, 'Up to date');
+  assert.equal(up[0].chip.tone, 'ok');
+  assert.equal(up[0].alwaysShow, true);
+  assert.deepEqual(up[0].actions.map((a) => a.id), ['versions', 'check']);
+  assert.equal(up[1].chip.label, 'Synced');
+  assert.match(up[1].text, /`\$HOME\/\.local\/bin\/conveyor`.*`default-version`.*`v1\.61\.0`/);
+  assert.equal(up[2].chip.label, 'Installed');
+  assert.equal(up[3].chip.label, 'None');
+
+  const blockedDriftPinned = baseCu({
+    board: { version: '1.60.0', commit: SHA_PIN },
+    drift: true,
+    launcher: { path: '/opt/homebrew/bin/conveyor', state: 'homebrew', target: '../Cellar/conveyor/1.61.0/bin/conveyor' },
+    projects: [
+      { repo: 'payments-core', pinned: true, pluginCommit: SHA_PIN, release: '1.59.0' },
+      { repo: 'acme-api', pinned: false, refused: { commit: SHA_NEW, reason: 'legacyRunner removed' } },
+    ],
+  });
+  const admRows = plain(R.healthChecksOf(blockedDriftPinned, { me: ADMIN, checkedAgo: '1 min ago' }));
+  assert.deepEqual(admRows.map((r) => r.label), ['Conveyor version', 'Host / Board drift', 'CLI launcher', 'Board & Terminal service', 'Pinned projects']);
+  assert.equal(admRows[0].chip.tone, 'bad');
+  assert.equal(admRows[0].output.tail, 'legacyRunner removed');
+  assert.deepEqual(admRows[0].actions.map((a) => a.id), ['details', 'check']);
+  assert.equal(admRows[1].chip.tone, 'warn');
+  assert.deepEqual(admRows[1].actions.map((a) => a.id), ['sync-board']);
+  assert.equal(admRows[2].chip.label, 'Homebrew');
+  assert.match(admRows[2].text, /Cellar\/conveyor/);
+  assert.equal(admRows[4].chip.label, '1 pinned');
+  assert.match(admRows[4].text, /`payments-core` pins `v1\.59\.0` \(`ccccccc`\)/);
+
+  const memRows = plain(R.healthChecksOf(blockedDriftPinned, { me: MEMBER }));
+  assert.equal(memRows[0].readonlyNote, 'Admin only');
+  assert.deepEqual(memRows[0].actions.map((a) => a.id), ['details']);
+  assert.equal(memRows[1].readonlyNote, 'Admin only');
+  assert.deepEqual(memRows[1].actions, []);
+
+  const absentLauncher = plain(R.healthChecksOf(baseCu({ launcher: { path: '$HOME/.local/bin/conveyor', state: 'absent', target: null } }), { me: ADMIN }));
+  assert.equal(absentLauncher[1].chip.label, 'Not found');
+
+  const otherLauncher = plain(R.healthChecksOf(baseCu({ launcher: { path: '$HOME/.local/bin/conveyor', state: 'other', target: null } }), { me: ADMIN }));
+  assert.equal(otherLauncher[1].chip.label, 'Unmanaged');
+  assert.equal(otherLauncher[1].chip.tone, 'warn');
+
+  const pinnedCu = baseCu({
+    pin: { version: '1.60.0', commit: SHA_PIN, at: '2026-12-20T11:00:00Z', by: 'owner', reason: 'Hold' },
+  });
+  const pinAdm = plain(R.healthChecksOf(pinnedCu, { me: ADMIN, pinAgo: '5 min ago' }));
+  assert.equal(pinAdm[0].chip.tone, 'purple');
+  assert.equal(pinAdm[0].chip.label, 'Pinned (v1.60.0)');
+  assert.match(pinAdm[0].next, /Pinned by owner \(5 min ago\)/);
+  assert.doesNotMatch(pinAdm[0].next, /2026-12-20T11:00:00Z/);
+  assert.deepEqual(pinAdm[0].actions.map((a) => a.id), ['versions', 'unpin', 'check']);
+  const pinNoAgo = plain(R.healthChecksOf(pinnedCu, { me: ADMIN }));
+  assert.match(pinNoAgo[0].next, /Pinned by owner\. Unpin to resume auto\./);
+  assert.doesNotMatch(pinNoAgo[0].next, /2026-12-20T11:00:00Z/);
+  const pinMem = plain(R.healthChecksOf(pinnedCu, { me: MEMBER }));
+  assert.deepEqual(pinMem[0].actions.map((a) => a.id), ['versions']);
+});
+
+// Bug it catches: Command Palette exposing mutating update/rollback/pin/unpin entries to non-admins or omitting read-only pin/drift status hints.
+test('paletteEntriesOf exposes read-only status to non-admins and full update/rollback/pin entries to admins', () => {
+  assert.deepEqual(plain(R.paletteEntriesOf(null, { me: ADMIN })), []);
+
+  const pinnedDrift = baseCu({
+    pin: { version: '1.60.0', commit: SHA_PIN, at: '2026-12-20T11:00:00Z', by: 'owner', reason: '' },
+    board: { version: '1.59.0', commit: SHA_PIN },
+    drift: true,
+  });
+  const mem = plain(R.paletteEntriesOf(pinnedDrift, { me: MEMBER }));
+  assert.equal(mem.length, 3);
+  assert.equal(mem[0].label, 'Open Conveyor Update details');
+  assert.equal(mem[0].act, 'update-details');
+  assert.match(mem[0].hint, /Pinned at v1\.60\.0.*Drift/);
+  assert.equal(mem[1].dest, 'rules');
+  assert.equal(mem[1].sub, 'projects');
+  assert.equal(mem[2].label, 'Open Telemetry › Health');
+  assert.equal(mem[2].dest, 'telemetry');
+  assert.equal(mem[2].sub, 'health');
+
+  const adm = plain(R.paletteEntriesOf(pinnedDrift, { me: ADMIN }));
+  const acts = adm.map((e) => e.act || e.dest);
+  assert.ok(acts.includes('update-versions'));
+  assert.ok(acts.includes('update-unpin'));
+  assert.ok(acts.includes('update-sync-board'));
+  assert.ok(acts.includes('update-check'));
+  assert.equal(acts.includes('update-apply-idle'), false, 'no apply-idle while pinned');
+
+  const draining = plain(R.paletteEntriesOf(baseCu({
+    worker: { state: 'draining', kind: 'update', step: 3, target: { version: '1.62.0', commit: SHA_NEW }, busyCards: ['#1'], completedAt: null },
+  }), { me: ADMIN }));
+  assert.ok(draining.some((e) => e.act === 'update-cancel'));
+  assert.equal(draining.some((e) => e.act === 'update-apply-idle'), false);
+
+  const blocked = plain(R.paletteEntriesOf(baseCu({
+    projects: [{ repo: 'acme-api', refused: { commit: SHA_NEW, reason: 'bad pack' } }],
+  }), { me: ADMIN }));
+  assert.ok(blocked.some((e) => e.act === 'update-retry'));
+});
+
+// Bug it catches: Versions modal accepting malformed commit SHAs or offering rollback/pin actions to non-admins or on truncated SHAs.
+test('validatePinSha and versionsRowsOf enforce full SHAs, filtering, and admin-only actions', () => {
+  assert.deepEqual(plain(R.validatePinSha(`  ${SHA_NEW.toUpperCase()}  `)), { ok: true, sha: SHA_NEW });
+  assert.equal(R.validatePinSha(SHA_NEW.slice(0, 12)).ok, false);
+  assert.equal(R.validatePinSha('z'.repeat(40)).ok, false);
+  assert.equal(R.validatePinSha('').ok, false);
+
+  const resp = {
+    running: SHA_OLD,
+    previous: SHA_PIN,
+    versions: [
+      { version: '1.62.0', commit: SHA_NEW, local: false, running: false, previous: false, pinned: false, notes: 'New release' },
+      { version: '1.61.0', commit: SHA_OLD, local: true, running: true, previous: false, pinned: false, notes: 'Current' },
+      { version: '1.60.0', commit: SHA_PIN, local: true, running: false, previous: true, pinned: false, notes: 'Rollback target' },
+      { version: '1.59.0', commit: 'deadbee', local: true, running: false, previous: false, pinned: false, notes: 'Truncated' },
+    ],
+  };
+  const adm = plain(R.versionsRowsOf(resp, baseCu(), { me: ADMIN }));
+  assert.deepEqual(adm.map((r) => r.action && r.action.kind), ['pin', 'pin-current', 'rollback', null]);
+  assert.equal(adm[0].action.label, 'Switch & pin');
+  assert.equal(adm[2].action.label, 'Rollback & pin');
+
+  const pinnedCur = plain(R.versionsRowsOf(resp, baseCu({ pin: { version: '1.61.0', commit: SHA_OLD } }), { me: ADMIN }));
+  assert.equal(pinnedCur[1].action.kind, 'unpin');
+
+  const mem = plain(R.versionsRowsOf(resp, baseCu(), { me: MEMBER }));
+  assert.deepEqual(mem.map((r) => r.action), [null, null, null, null]);
+
+  const filtered = plain(R.versionsRowsOf(resp, baseCu(), { me: ADMIN, query: 'rollback' }));
+  assert.deepEqual(filtered.map((r) => r.version), ['v1.60.0']);
+  assert.deepEqual(plain(R.versionsRowsOf(null, baseCu(), { me: ADMIN })), []);
+});

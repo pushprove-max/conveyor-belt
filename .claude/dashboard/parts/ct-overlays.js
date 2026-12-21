@@ -208,6 +208,12 @@
     const repos = app.repoNames ? app.repoNames() : [];
     const terminalsOn = Boolean(!app.terminalsOn || app.terminalsOn());
     const base = terminalsOn ? CT.PALETTE : CT.PALETTE.filter((e) => e.dest !== 'terminal');
+    const upd = env.update;
+    const cu = upd && typeof upd.cu === 'function' ? upd.cu() : null;
+    const me = upd && typeof upd.me === 'function' ? upd.me() : null;
+    const updItems = cu && window.UPDATE_RULES && typeof window.UPDATE_RULES.paletteEntriesOf === 'function'
+      ? window.UPDATE_RULES.paletteEntriesOf(cu, { me })
+      : [];
     return CT.paletteEntries(base, {
       belt: scopedPart(app, 'belt')?.cards,
       blocked: blockedNeeds(scopedPart(app, 'needs')),
@@ -218,7 +224,7 @@
       steered: steeredProject(app, board, repos),
       terminalsOn,
       machineState: app.machineState ? app.machineState() : null,
-    }, groups?.list, app.issueLabel);
+    }, groups?.list, app.issueLabel).concat(updItems);
   }
   function find(q) { hits = CT.paletteHits(all, q); at = 0; paint(); }
   // An entry's text is drawn by the Board's shared text part (app-text.js fill: a `code` span shows as code); a card's
@@ -230,7 +236,13 @@
       b.type = 'button'; b.dataset.cmd = String(i);
       if (typeof e.ref === 'string') text.append(h('span', 'issue', e.ref), ' ');
       fill(text, typeof e.ref === 'string' ? e.title : e.label, null, new Set(), 'declined');
-      b.append(text, h('span', 'chip chip-quiet', e.group));
+      if (typeof e.hint === 'string' && e.hint) {
+        const meta = h('span', 'cmdk-meta');
+        meta.append(h('span', 'ct-mono ct-muted cmdk-hint', e.hint), h('span', 'chip chip-quiet', e.group));
+        b.append(text, meta);
+      } else {
+        b.append(text, h('span', 'chip chip-quiet', e.group));
+      }
       return b;
     }));
     if (!hits.length) list.append(h('p', 'ct-muted cmdk-none', 'No view, card, rule group or action matches.'));
@@ -256,6 +268,14 @@
     scope: (e) => env.app.setProject(e.repo || null),
     'project-toggle': (e) => env.pauseProject?.(e.repo, e.doAct),
     'machine-toggle': (e) => env.pauseMachine?.(e.doAct),
+    'update-details': () => { const u = env.update; if (u) u.act('details', u.cu(), null); else env.go('telemetry', 'health'); },
+    'update-versions': () => { const u = env.update; if (u) u.act('versions', u.cu(), null); else env.go('telemetry', 'health'); },
+    'update-check': () => { const u = env.update; if (u) u.act('check', u.cu(), null); },
+    'update-apply-idle': () => { const u = env.update; if (u) u.act('apply-idle', u.cu(), null); },
+    'update-retry': () => { const u = env.update; if (u) u.act('retry', u.cu(), null); },
+    'update-cancel': () => { const u = env.update; if (u) u.act('cancel', u.cu(), null); },
+    'update-sync-board': () => { const u = env.update; if (u) u.act('sync-board', u.cu(), null); },
+    'update-unpin': () => { const u = env.update; if (u) u.act('unpin', u.cu(), null); },
     'terminal-open': (e) => env.go('terminal', null, true, false, { open: e.open, repo: e.repo }),
     'push-landed': (e) => {
       env.go('live', 'push');

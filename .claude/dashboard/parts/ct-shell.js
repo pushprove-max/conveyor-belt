@@ -850,7 +850,13 @@
   }
   // ---- the page's clicks and keys ----
   const plain = (e) => !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
-  const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => { if (started) draw(); } });
+  const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
+    if (!started) return;
+    draw();
+    const hp = app.panels.get('health');
+    if (hp && hp.ctx && hp.state === 'ready' && !hp.body.hidden && !hp.el.hasAttribute('data-ct-off')) hp.ctx.redraw();
+  } });
+  DA.update = upd;
   const term = CT_TERM.create({
     app: () => app,
     CT,
@@ -971,7 +977,7 @@
     apply();
     openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
-    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine });
+    OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine, update: upd });
     window.CT_NOTIFY?.start?.({ app, go, openNeeds });
     window.CT_ACCOUNT.start(app, OV);
     wire();
