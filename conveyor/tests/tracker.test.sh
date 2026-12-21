@@ -135,3 +135,80 @@ t_trackerauthrefusals() {
   [ "$rc" = 0 ] && [ ! -e "$marker" ] \
     || fail "tracker auth imported planted module from cwd: rc=$rc marker=$([ -e "$marker" ] && cat "$marker" || echo none) out=$out"
 }
+
+# Bug caught: `conveyor.sh tracker detect --json` mis-parsed GitHub, GHES, GitLab nested subgroups, Azure Repos,
+# or bare SSH remotes, or created a state folder / required host.json.
+t_trackerdetect() {
+  local TR_NOGIT TR_HOME TR_XDG repo out rc
+  tr_setup_iso
+  repo=$T/$CASE/repo
+  mkdir -p "$repo"
+  git init -q "$repo"
+  git -C "$repo" remote add origin https://github.com/Acme/Alpha.git
+
+  check_detect() { # <url> <jq-expr> <label>
+    git -C "$repo" remote set-url origin "$1"
+    out=$(cd "$repo" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
+      bash "$SRC/conveyor.sh" tracker detect --json 2>&1); rc=$?
+    [ "$rc" = 0 ] && jq -e "$2" <<<"$out" >/dev/null \
+      || fail "tracker detect ($3) failed: rc=$rc out=$out"
+  }
+
+  check_detect 'https://github.com/Acme/Alpha.git' \
+    '.provider == "github" and .host == "github.com" and .repo == "acme/alpha" and .tracker.type == "github" and .forge.mode == "same"' \
+    'github-https'
+  check_detect 'git@ghe.example.com:Acme/Beta.git' \
+    '.provider == "github" and .host == "ghe.example.com" and .repo == "acme/beta" and .tracker.host == "ghe.example.com"' \
+    'ghes-ssh'
+  check_detect 'https://gitlab.example.com/group/sub/repo.git' \
+    '.provider == "gitlab" and .host == "gitlab.example.com" and .repo == "group/sub/repo"' \
+    'gitlab-nested'
+  check_detect 'https://dev.azure.com/Acme/MyProj/_git/App' \
+    '.provider == "azure-devops" and .host == "dev.azure.com" and .org == "acme" and .project == "myproj" and .repo == "app"' \
+    'azure-https'
+  check_detect 'git@ssh.dev.azure.com:v3/Acme/MyProj/App' \
+    '.provider == "azure-devops" and .host == "dev.azure.com" and .org == "acme" and .project == "myproj" and .repo == "app"' \
+    'azure-ssh'
+  check_detect 'git@box.example.com:project.git' \
+    '.provider == "ssh" and .host == "box.example.com" and .repo == "project" and .tracker.type == "local" and .forge.mode == "none"' \
+    'bare-ssh'
+
+  # Missing remote fails cleanly without creating any state directory.
+  out=$(cd "$repo" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
+    bash "$SRC/conveyor.sh" tracker detect --remote nonexistent --json 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *'not found'* ]] || fail "missing remote not refused: rc=$rc out=$out"
+  [ ! -e "$repo/.conveyor" ] || fail "tracker detect created $repo/.conveyor"
+}
+
+# Bug caught: `conveyor.sh tracker capabilities` or `tracker test` failed pre-init, ignored pack tracker config,
+# or leaked raw secrets.
+t_trackercapabilitiesandtest() {
+  local TR_NOGIT TR_HOME TR_XDG repo out rc secret
+  tr_setup_iso
+  repo=$T/$CASE/repo
+  mkdir -p "$repo/.conveyor"
+  git init -q "$repo"
+  secret='glpat-cli-secret-2468'
+
+  out=$(cd "$TR_NOGIT" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
+    bash "$SRC/conveyor.sh" tracker capabilities --type gitlab --json 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.type == "gitlab" and .capabilities.close_on_push == true and .capabilities.forge == true' <<<"$out" >/dev/null \
+    || fail "capabilities gitlab --json failed: rc=$rc out=$out"
+
+  printf '{"tracker":{"type":"local","storage":"state"}}\n' > "$repo/.conveyor/project.json"
+  out=$(cd "$repo" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
+    bash "$SRC/conveyor.sh" tracker test --json 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.ok == true and .type == "local"' <<<"$out" >/dev/null \
+    || fail "tracker test local failed: rc=$rc out=$out"
+
+  out=$(cd "$TR_NOGIT" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gl-ref --type gitlab --method token --host gitlab.example.com --token-stdin <<<"$secret" 2>&1); rc=$?
+  [ "$rc" = 0 ] || fail "setup auth set failed: rc=$rc out=$out"
+
+  printf '{"tracker":{"type":"gitlab","host":"gitlab.example.com","authRef":"gl-ref"}}\n' > "$repo/.conveyor/project.json"
+  out=$(cd "$repo" && env -u CONVEYOR_MAIN HOME="$TR_HOME" XDG_CONFIG_HOME="$TR_XDG" \
+    bash "$SRC/conveyor.sh" tracker test --json 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$secret"* ]] && [[ $out == *'****2468'* ]] \
+    && jq -e '.ok == true and .type == "gitlab" and .authRef == "gl-ref"' <<<"$out" >/dev/null \
+    || fail "tracker test gitlab token failed or leaked secret: rc=$rc out=$out"
+}
