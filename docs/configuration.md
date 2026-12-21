@@ -2799,9 +2799,12 @@ can read, list and search the files of the folder it runs in ([Commands](command
 Conveyor also puts the staged change and any review files in a separate folder beside the worktree (`<worktree>.rv`)
 and gives `agy` read access to it (`--add-dir`). The seat can also run one search command at a time in those folders, in
 the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or (in the worktree alone) `git diff` (with `--cached` or
-two revisions), `show`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a
-flag that writes or a path outside those folders, and every other tool call. A path that is a symbolic link to a file
-outside those folders is refused.
+two revisions), `show`, `log` or `grep`. When a prompt is too long to send inline, Conveyor writes it to
+`<worktree>.in/prompt.md` and gives `agy` read access to `<worktree>.in` (`--add-dir`). The guard lets `read_file` and
+`view_file` read that one file when neither `<worktree>.in` nor `prompt.md` is a symbolic link, and Conveyor removes
+`<worktree>.in` when `agy` ends. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
+that writes or a path outside the worktree and `<worktree>.rv`, and every other tool call. A path that is a symbolic
+link to a file outside the worktree and `<worktree>.rv` is refused.
 
 For an Antigravity, Claude or OpenCode review, Conveyor also checks `AGENTS.md` in the worktree first. If `AGENTS.md`
 is a symbolic link to a file outside the worktree, cannot be read, or changes while Conveyor reads it, Conveyor stops

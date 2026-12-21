@@ -16,7 +16,9 @@
 // With --readonly in place of the settings file (a review, a judge call, a test action or an ask: agyro(), lib/agy.sh),
 // no card hook runs: a read (read_file, view_file), a listing (list_dir) or a search (find_by_name, grep_search) that
 // names its path, inside the worktree or the folder <worktree>.rv beside it (noshell(), lib/review.sh) once its
-// symbolic links are followed, is {"decision": "auto_approve"}, as is a command (run_command) that is one search the
+// symbolic links are followed, is {"decision": "auto_approve"}, as is a read (read_file, view_file) of the one
+// oversized prompt file <worktree>.in/prompt.md (agyexec(), lib/agy.sh) when neither folder nor file is a symbolic
+// link, as is a command (run_command) that is one search the
 // read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, log or grep, with only
 // the flags it lists and its paths and folder in the worktree or <worktree>.rv, as is an MCP call of a tool of the
 // Serena Conveyor gave the session (./mcp.mjs). Only a session with an answer form can submit it with finish.
@@ -221,6 +223,21 @@ const readcmd = (c, cwd, root, roots) => {
   return out === undefined ? "" : `the path ${out} is not in ${root} or ${root}.rv`
 }
 
+// Whether a call reads the one oversized prompt file <worktree>.in/prompt.md (agyexec(), lib/agy.sh), neither the
+// folder nor the file a symbolic link, checked both as given and with `..` taken off.
+const promptfile = (tool, cwd, root, forms) => {
+  if (tool !== "read_file" && tool !== "view_file") return false
+  if (forms.length < 2) return false
+  const d = root + ".in", f = d + "/prompt.md"
+  let pid
+  try {
+    if (lstatSync(d).isSymbolicLink() || lstatSync(f).isSymbolicLink()) return false
+    const s = statSync(f)
+    if (!s.isFile()) return false
+    pid = `${s.dev}:${s.ino}`
+  } catch { return false }
+  return forms.every((x) => { const w = lead(cwd, x); return w !== null && id(w) === pid })
+}
 // The answer to the call read() gives, for the settings file (or --readonly) and worktree dir: a refusal
 // {decision: "deny", reason}, an approval {decision: "auto_approve"[, overwrite]}, or null, a call the card's guards
 // allowed.
@@ -259,6 +276,7 @@ export const decide = (settings, dir, read) => { try {
     const p = input.file_path ?? input.path, g = given.file_path ?? given.path
     const forms = [p, g].filter((x) => typeof x === "string" && x !== "")
     const to = [...new Set(forms.map((x) => lead(cwd, x)).filter((x) => x !== null && x !== p))]
+    if (promptfile(tool, cwd, root, forms)) yes()
     if (forms.length < 2 || forms.some((x) => { const w = lead(cwd, x); return w === null || id(w) === null || through(cwd, x, roots) !== true }))
       no(`conveyor: this session reads only in ${root} and ${root}.rv, and this ${tool} call names ${typeof p === "string" && p !== "" ? p : "no path"}${to.length ? `, which leads to ${to.join(" and ")}` : ""}: refused`)
     yes()

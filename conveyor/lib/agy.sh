@@ -73,10 +73,14 @@ agyeffortsuffix() { # <model>
 # commands are off, and its settings (AGYSETTINGS) ask nothing of a user: in print mode nobody answers. Its time limit
 # (--print-timeout) is the one given, under which timeout also ends it, as it ends the other CLIs: a tool call that
 # would ask for a permission can stall agy's print mode with no output and no end. The guards run before each of its
-# tool calls: the hooks file agyready() wrote in that folder.
+# tool calls: the hooks file agyready() wrote in that folder. A prompt over AGYPROMPTMAX bytes (agy 1.6.1 cuts a
+# stream-JSON user message at 191,583 bytes) is written whole to <folder>.in/prompt.md beside the run's folder, passed
+# with --add-dir, and agy gets a short message telling it to read that file first; traps remove <folder>.in when agy
+# ends, on success, failure or signal.
 AGYSETTINGS='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
+AGYPROMPTMAX=180000
 agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin())> [effort] [flag ...]
-  local m e=() mo=() t=$1 s; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
+  local m e=() mo=() t=$1 s tmp len in='' p='' rc flag strip=0
   [ -z "$2" ] || mo=(--model "$2")
   if [ -n "${3:-}" ] && ! { s=$(agyeffortsuffix "$2") && [ "$s" != "$3" ]; }; then
     e=(--effort "$3")
@@ -84,8 +88,41 @@ agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin
   shift $(($# < 3 ? $# : 3))
   clifallback antigravity || exit 1
   unset CONVEYOR_AGY_FORM
-  local flag
   for flag in "$@"; do [ "$flag" != --json-schema ] || export CONVEYOR_AGY_FORM=1; done
+  tmp=$(mktemp) || exit 1
+  # Read stdin verbatim and strip at most one trailing newline added by <<< (avoids jq 1.8's -Rs multibyte bug).
+  cat > "$tmp" || { rm -f "$tmp"; exit 1; }
+  len=$(wc -c < "$tmp") || { rm -f "$tmp"; exit 1; }
+  len=${len//[[:space:]]/}
+  if [ "$len" -gt 0 ] && [ "$(tail -c 1 "$tmp" | od -An -tx1 | tr -d ' \n')" = 0a ]; then
+    len=$((len - 1)); strip=1
+  fi
+  if [ "$len" -gt "$AGYPROMPTMAX" ]; then
+    in=$(pwd -P).in || { rm -f "$tmp"; exit 1; }
+    rm -rf "$in" && mkdir "$in" || { rm -rf "$tmp" "$in"; exit 1; }
+    if [ "$strip" = 1 ]; then
+      head -c "$len" "$tmp" > "$in/prompt.md" && rm -f "$tmp" || { rm -rf "$tmp" "$in"; exit 1; }
+    else
+      mv -f "$tmp" "$in/prompt.md" || { rm -rf "$tmp" "$in"; exit 1; }
+    fi
+    m=$(jq -cn --arg f "$in/prompt.md" --arg n "$len" \
+      '{event: "user", message: {content: "Your full instructions are in \($f) (\($n) bytes, too long to send here). Read all of that file first, in parts if needed, then do exactly what it says."}}') \
+      || { rm -rf "$in"; exit 1; }
+    # No exec: the traps remove .in when agy ends, on success, failure or signal.
+    trap 'rm -rf "$in"' EXIT
+    trap 'trap "" TERM; [ -z "$p" ] || kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -rf "$in"; exit 143' TERM
+    trap 'trap "" INT; [ -z "$p" ] || kill -INT "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -rf "$in"; exit 130' INT
+    "${KEEP[@]}" timeout --kill-after=30 "$t" agy -p '' --input-format stream-json --output-format stream-json \
+      --disable-slash-commands --settings "$AGYSETTINGS" --print-timeout "${t}s" "${mo[@]}" "${e[@]}" --add-dir "$in" "$@" <<<"$m" &
+    p=$!
+    wait "$p"; rc=$?
+    rm -rf "$in"
+    trap - EXIT TERM INT
+    exit "$rc"
+  fi
+  m=$(jq -nc --rawfile x "$tmp" '{event: "user", message: {content: ($x | sub("\n$"; ""))}}'); rc=$?
+  rm -f "$tmp"
+  [ "$rc" = 0 ] || exit 1
   exec "${KEEP[@]}" timeout --kill-after=30 "$t" agy -p '' --input-format stream-json --output-format stream-json \
     --disable-slash-commands --settings "$AGYSETTINGS" --print-timeout "${t}s" "${mo[@]}" "${e[@]}" "$@" <<<"$m"
 }
@@ -103,7 +140,8 @@ agyrun() { # <worktree> <prompt> <model> [effort] [conversation id to resume]
 # (lib/review.sh) runs an OpenCode one: in <folder>, under REVIEW_TIMEOUT, its prompt on stdin and its events on
 # stdout, the flags given after the effort passed on to agy (a review's and a judge's --add-dir <folder>.rv). The
 # caller has written its read-only hooks file first (agyready <folder> readonly): every call but a read, a search or a
-# listing in <folder> or <folder>.rv (noshell()), or a search command the guard screens (readcmd(), agy/guard.mjs), is
+# listing in <folder> or <folder>.rv (noshell()), a read_file or view_file of <folder>.in/prompt.md when neither is a
+# symbolic link (promptfile(), agy/guard.mjs), or a search command the guard screens (readcmd(), agy/guard.mjs), is
 # refused. agy runs its commands in its sandbox (--sandbox), with the plugin's bin/ first on PATH when ast-grep is
 # installed (sgbindir()), as reviewtools() (lib/review.sh) gives a Claude review REVIEW_BIN, for cb-ast. Each
 # caller runs it in a subshell: the cd and PATH stay there.
