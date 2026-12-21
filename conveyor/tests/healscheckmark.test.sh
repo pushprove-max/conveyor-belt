@@ -146,3 +146,13 @@ t_healscheckdocsfail() {
   [ "$(jq -c '.counts | [.fixedUnchanged, .docs.fixedUnchanged]' "$ST/healscheck.json")" = '[1,0]' ] \
     || fail "the failed check's counts do not say it marked h-1: $(jq -c .counts "$ST/healscheck.json")"
 }
+
+# Bug it catches: healsdefault() returns claude-sonnet-5-5 or claude-opus-5-5 when control-defaults.json or default
+# MODELS0 falls back to 5.5 instead of 5.6.
+t_healscheckdefaults() {
+  setup '[]'
+  tune 'del(.models.allowed)'
+  fx_in 'printf "%s,%s\n" "$(healsdefault check.second)" "$(healsdefault fix.second)"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'claude-sonnet-5-6,claude-opus-5-6' ] \
+    || fail "healsdefault did not return Claude 5.6 defaults (rc $RC): $(cat "$T/$CASE/run.out")"
+}

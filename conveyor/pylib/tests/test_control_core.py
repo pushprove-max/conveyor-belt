@@ -856,18 +856,18 @@ class Parity(Base):
         each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
         holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "f6f118069ffad933"), ("release 5 3", "902d47306c35e8e3"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "f0efaba489e76f14"), ("CONVEYOR_UNLABELED=1 release 9", "0718e559baaac13c"),
-                   ("now 7", "776b8afcdf964794"), ("order 9 c20260101T000000-p-9 9", "83f1cc0945ac1476"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "d9688d64eb882274"), ("unpin 4 8", "e4a819f31540f25a"),
-                   ("cap 2 keep", "f2d0ae5dc85a2ffa"), ("cap 2", "dc2489e3d1b65f65"), ("cap off", "8539dd4ec5350183"),
-                   ("guard 40", "7110138ef22604d5"), ("guard off", "4da0cfe55c7f0c09"), ("pause", "50966903b0bea025"),
-                   ("stop", "c7356b20fca23c65"), ("resume", "5ae06fd0b05dd7b3"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "fbafab14288737c9"),
-                   ("rules pick=shadow teststeponly=on", "044f9c59511d0fc3"), ("rules teststeponly=on testskip=on", "3b5159dd119dbd66"),
-                   ("rules teststep=solo", "3b5159dd119dbd66"), ("rules teststeponly=off", "4af3a06a37ab1b0d"),
-                   ("CTLSYNC=1 hold 6", "4aea96d0d7d0cbee"), ("order --was '[\"1\"]' 4", "c4dea1c134232e6b"), ("cap 0", "c4dea1c134232e6b"),
-                   ("hold 0", "c4dea1c134232e6b"), ("rules P4=on", "c4dea1c134232e6b"), ("order x", "c4dea1c134232e6b")]
+        actions = [("hold 8 4 5", "99432373a7505523"), ("release 5 3", "a6330bbcd5e2bc30"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "af1609ff7f32a5fe"), ("CONVEYOR_UNLABELED=1 release 9", "6b69f3f537019d76"),
+                   ("now 7", "3049a652c125203a"), ("order 9 c20260101T000000-p-9 9", "df66fe4f5a8e9041"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "1bcc7b8d2a81e999"), ("unpin 4 8", "fcbdd636ce98b998"),
+                   ("cap 2 keep", "d0b4fc9f1cfa9559"), ("cap 2", "8b815dac800f9365"), ("cap off", "2eb9c7c2afa9f8de"),
+                   ("guard 40", "2552fb79eb6df646"), ("guard off", "a17efcc3537d9aa0"), ("pause", "09d3ccaf83e78010"),
+                   ("stop", "ec8c42f174f9650c"), ("resume", "6664eeffc2f172d7"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "84f55122395d1ed0"),
+                   ("rules pick=shadow teststeponly=on", "95b28d33aac8d226"), ("rules teststeponly=on testskip=on", "dbb67f54548653ad"),
+                   ("rules teststep=solo", "dbb67f54548653ad"), ("rules teststeponly=off", "341f686588c3e221"),
+                   ("CTLSYNC=1 hold 6", "fadc0ddb3f7f872c"), ("order --was '[\"1\"]' 4", "ecb3f130f597224c"), ("cap 0", "ecb3f130f597224c"),
+                   ("hold 0", "ecb3f130f597224c"), ("rules P4=on", "ecb3f130f597224c"), ("order x", "ecb3f130f597224c")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -885,8 +885,8 @@ class Parity(Base):
         and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "532b60eb6b8ee688"), ("hold 5 4", "d378dc0d784c5957"), ("order --was '[\"5.0\"]' 5 9", "5f3fe560ec1ff74b"),
-                   ("release 5", "c1b9d12f9ca4535e"), ("now 7", "5a7ad97a9a347ca4")]
+        actions = [("pause", "2d8e15f400c9c681"), ("hold 5 4", "5e256c4d2cabfcfd"), ("order --was '[\"5.0\"]' 5 9", "de704922b260d8ae"),
+                   ("release 5", "3152555665f4cc57"), ("now 7", "e37c12ae81ca1f37")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

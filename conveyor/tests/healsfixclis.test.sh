@@ -164,10 +164,10 @@ t_healsfixclis() {
     && loop control heals fix.second default > /dev/null && [ "$(loop control | jq -c .heals)" = null ] \
     || fail "control heals fix.second did not save {model, effort}, or default did not take it off: $(loop control 2>&1 | jq -c .heals)"
   # The fixer on OpenCode, the judge on Codex, the second model absent: each step on its CLI, and the larger model is
-  # claude-opus-5-5.
+  # claude-opus-5-6.
   loop control heals fix.fixer opencode:prov/mod-1 > /dev/null && loop control heals fix.judge gpt-6.1-sol > /dev/null || fail "the settings were not saved"
   hfc_run
-  [ "$(jq -c '[.state, .models.fixer, .models.judge, .models.second, (.usd | type)]' "$ST/healsfix.json")" = '["done","opencode:prov/mod-1","gpt-6.1-sol","claude-opus-5-5","number"]' ] \
+  [ "$(jq -c '[.state, .models.fixer, .models.judge, .models.second, (.usd | type)]' "$ST/healsfix.json")" = '["done","opencode:prov/mod-1","gpt-6.1-sol","claude-opus-5-6","number"]' ] \
     || fail "the run did not end done with the three models and a known cost: $(hfc_why)"
   [ "$(jq -c '[.fixer.verdict, .proof.pass, .judge.grade, .second.verdict, .result]' "$ST"/healsfix-*.jsonl)" = '["FIXED",true,"missed","STALE","stale"]' ] \
     || fail "the run's file does not give each step's answer: $(hfc_why)"
@@ -177,8 +177,8 @@ t_healsfixclis() {
   [ "$(wc -l < "$STUB/cx-args")" = 1 ] && grep -q -- '-m gpt-6.1-sol' "$STUB/cx-args" && [[ $(cat "$STUB/cx-dirs") == */clean ]] \
     && [ "$(cat "$STUB/cx-writes")" = "refused $(cat "$STUB/cx-dirs")/src/a.sh" ] \
     || fail "the judge did not run once on codex with gpt-6.1-sol in the clean worktree, unable to write: $(cat "$STUB"/cx-* 2>&1)"
-  [ "$(grep -c -- '--model claude-' "$STUB/sessions")" = 1 ] && grep -q -- '--model claude-opus-5-5 --effort medium --permission-mode acceptEdits --tools Read,Grep,Glob,Edit ' "$STUB/sessions" \
-    && [[ $(cat "$STUB/cl-dirs") == */wt.0 ]] || fail "the second model did not run once on claude-opus-5-5, with Edit, in its worktree: $(cat "$STUB/sessions" 2>&1)"
+  [ "$(grep -c -- '--model claude-' "$STUB/sessions")" = 1 ] && grep -q -- '--model claude-opus-5-6 --effort medium --permission-mode acceptEdits --tools Read,Grep,Glob,Edit ' "$STUB/sessions" \
+    && [[ $(cat "$STUB/cl-dirs") == */wt.0 ]] || fail "the second model did not run once on claude-opus-5-6, with Edit, in its worktree: $(cat "$STUB/sessions" 2>&1)"
   # The larger model, absent from the control record, is the pack's heals.fix.second when it names one.
   tune '.heals.fix.second = "claude-sonnet-5-5"'
   hfc_run
@@ -195,9 +195,9 @@ t_healsfixclis() {
 # Board priced the next run from a run at medium effort. The record must keep the effort each step ran at.
 t_healsfixefforts() {
   hfc_setup
-  loop control heals fix.second claude-opus-5-5 high > /dev/null || fail "control heals fix.second claude-opus-5-5 high was refused"
+  loop control heals fix.second claude-opus-5-6 high > /dev/null || fail "control heals fix.second claude-opus-5-6 high was refused"
   hfc_run
-  [ "$(jq -c '[.models.second, .efforts.fixer, .efforts.second]' "$ST/healsfix.json")" = '["claude-opus-5-5","medium","high"]' ] \
+  [ "$(jq -c '[.models.second, .efforts.fixer, .efforts.second]' "$ST/healsfix.json")" = '["claude-opus-5-6","medium","high"]' ] \
     || fail "the fix record does not keep each step's effort: $(hfc_why)"
   # Bug it catches: the start's receipt priced a run off its default (here the second model at high) at the default
   # models' estimate, "at most $...", which the Board showed after its ask said "no estimate for this model".

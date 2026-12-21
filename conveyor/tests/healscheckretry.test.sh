@@ -252,11 +252,11 @@ t_healscheckclis() {
   # priced the next check from a check on other models.
   [ "$(jq -c '[.models.first.model, .models.second.model]' "$ST/healscheck.json")" = '["gpt-6.1-sol","opencode:prov/mod-1"]' ] \
     || fail "the record does not keep the model each reader ran on: $(jq -c .models "$ST/healscheck.json")"
-  # With both settings absent, the same check calls claude with claude-haiku-5-5, then claude-sonnet-5-5.
+  # With both settings absent, the same check calls claude with claude-haiku-5-5, then claude-sonnet-5-6.
   loop control heals check.first default > /dev/null && loop control heals check.second default > /dev/null || fail "default was refused"
   echo FIXED > "$STUB/clverdict"; : > "$STUB/sessions"
   hcr_check
-  [ "$(grep -c -- '--model claude-haiku-5-5 ' "$STUB/sessions")" = 3 ] && [ "$(grep -c -- '--model claude-sonnet-5-5 ' "$STUB/sessions")" = 3 ] \
+  [ "$(grep -c -- '--model claude-haiku-5-5 ' "$STUB/sessions")" = 3 ] && [ "$(grep -c -- '--model claude-sonnet-5-6 ' "$STUB/sessions")" = 3 ] \
     && grep -q -- '--tools Read,Grep,Glob' "$STUB/sessions" || fail "claude was not called with the two default models: $(cat "$STUB/sessions")"
   # A read-only step on each CLI tried a write in the copy of main, and the copy is unchanged.
   for out in claude codex opencode; do

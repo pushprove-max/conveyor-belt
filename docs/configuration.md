@@ -1402,15 +1402,15 @@ seat. Each effort must be one that the model's CLI takes: Claude takes `low`, `m
 Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. An Antigravity model takes the efforts that `agy models`
 lists for it: `agy models` lists `gemini-4-neon-low` to `gemini-4-neon-xhigh`, so `gemini-4-neon-high` takes no
 `max`. A model that `agy models` lists no efforts for takes each effort that `agy` takes. You can leave out `min` or `max`: then the range has no
-limit on that side. For example, `"builder": {"claude-opus-5-5": {"min": "medium", "max": "high"}}` changes a choice
-of Sonnet 5.5 at `low` to Opus 5.5 at `medium`.
+limit on that side. For example, `"builder": {"claude-opus-5-6": {"min": "medium", "max": "high"}}` changes a choice
+of Sonnet 5.6 at `low` to Opus 5.6 at `medium`.
 
 On the Board's Rules tab, the **Pick settings** row shows each seat on its own lines, with its pick list or **All
 models, any effort**. Each model that `models.allowed` lists for the seat has a checkbox. Select the models that the
 judge can give the seat. For each selected model, choose the lowest and the highest effort, or **Any** for no limit.
 Then click **Save** for the seat. When you clear all the checkboxes of a seat and click **Save**, Conveyor removes its
 list. `conveyor.sh pick models <builder|reviewer|judge> <model>[=<min>-<max>]...` and `conveyor.sh pick models
-<seat> clear` do the same, for example `pick models builder claude-opus-5-5=medium-high claude-sonnet-5-5=-low`.
+<seat> clear` do the same, for example `pick models builder claude-opus-5-6=medium-high claude-sonnet-5-6=-low`.
 Conveyor refuses a model that the seat does not allow, an effort that the model does not take, and a lowest
 effort that comes after the highest effort. Then the pack does not change.
 

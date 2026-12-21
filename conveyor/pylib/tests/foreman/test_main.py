@@ -734,6 +734,7 @@ class SubagentModel(unittest.TestCase):
         # Bug it catches: a setup with no setting leaving the subagents on the Foreman's own top model.
         with open(os.path.join(common.CODE, "lib", "control-defaults.json"), encoding="utf-8") as f:
             default = json.load(f)["defaults"]["foremanSubagent"]
+        self.assertEqual(default, "claude-sonnet-5-6")
         for v, reply in ((..., (1, "")), (None, (0, json.dumps(
                 {"modelSettings": {"builder": {"allowed": {"claude": ["other", default]}}}})))):
             with mock.patch.object(common, "ask", return_value=reply):

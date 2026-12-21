@@ -510,6 +510,26 @@ class Parity(Base):
         # The lines that change nothing exit 0, but for a name or preset there is none of, or a version not in force.
         self.assertEqual([x[0] for x in got if x[1] != "0"], ["acctenv nobody", "presetget nope", "presetapply mine --version 1"])
 
+    def test_default_seats_and_models_seed_use_claude_5_6(self):
+        """Bug caught: a new control record or a new pack's MODELS0 seed (or repo pack models) starts on
+        Claude 5.5 instead of 5.6, or drops 5.5 from the allowed list."""
+        core = importlib.import_module("pylib.control.core")
+        rec, _ = core.read(os.path.join(self.dir, "missing.json"), core.defaults(DEFAULTS), FACTS)
+        self.assertEqual((rec["model"]["model"], rec["judge"]["model"]), ("claude-opus-5-6", "claude-opus-5-6"))
+        with open(os.path.join(CONVEYOR, "lib", "paths.sh"), encoding="utf-8") as f:
+            line = next(x.strip() for x in f if x.startswith("MODELS0='"))
+        models0 = line[len("MODELS0='"):-1]
+        seeded = json.loads(seats.allowed("", "", models0))
+        with open(os.path.join(os.path.dirname(CONVEYOR), ".conveyor", "project.json"), encoding="utf-8") as f:
+            pack = json.load(f)
+        for label, allowed in (("MODELS0", seeded), ("project.json", pack["models"]["allowed"])):
+            for key in ("claude", "claude-reviewer"):
+                lst = allowed[key]
+                self.assertEqual(lst[0], "claude-opus-5-6", f"{label} {key} seed")
+                self.assertIn("claude-opus-5-5", lst, f"{label} {key} must keep opus 5.5")
+                self.assertLess(lst.index("claude-sonnet-5-6"), lst.index("claude-sonnet-5-5"),
+                                f"{label} {key} sonnet order")
+
 
 if __name__ == "__main__":
     unittest.main()

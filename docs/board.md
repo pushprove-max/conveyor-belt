@@ -794,7 +794,7 @@ A running card's step and its action change on the Board at once. Its cost, toke
 last output can be up to 15 s behind. If the page cannot keep its live connection open, it reads the Board's data
 every 15 s, and these figures can be up to 30 s behind.
 
-On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.5 at
+On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.6 at
 high". When the effort is not known, it shows the model alone. The head of the card's row shows two measures:
 **Started**, the time Conveyor picked the card, and **Overall**, its time from then to now. Beside the model, the
 measure **Cost so far** shows the card's dollars, and a count tile shows its tokens, for example **412k tokens**.
@@ -2921,7 +2921,7 @@ the project shown in On the belt and in Needs you shows its builder, reviewer an
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
-"claude-opus-5-5 · high"), and who chose the seat:
+"claude-opus-5-6 · high"), and who chose the seat:
 
 - **this card**: you set the seat for the card. Your setting always wins.
 - **Judge's pick**: the rule Auto-pick models by card group is On and the Judge chose the seat.
@@ -3262,7 +3262,7 @@ issue number, as a link, and the issue title.
   bar and its time at the right. A step with no time shows no time and no bar. The time of a running step counts on.
   On a phone, the name, chip and time are on one line, the pills are on the next line, and the bar is under them.
 - A step that ran a model (Build, Judge, Review, Fix) has up to three pills, in this order:
-  - The model, without a leading `claude-` (for example `opus-5-5`). Its colour is the colour of the CLI that ran it:
+  - The model, without a leading `claude-` (for example `opus-5-6`). Its colour is the colour of the CLI that ran it:
     orange for Claude Code, magenta for Codex, blue for Gemini, and grey for another CLI or a step recorded before the
     CLI was recorded.
   - The effort: grey for low, light blue for medium, amber for high, and red for xhigh and max.
