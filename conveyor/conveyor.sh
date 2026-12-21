@@ -86,7 +86,7 @@ esac
 # no RAN: the plugin copy, in no git checkout, that /units falls back to) counts as older than any commit. A command
 # run from a checkout (no OWN, RAN its HEAD), a card's own command (CONVEYOR_CARDRUN: a card ends on the engine it
 # started on), a re-run made here (CONVEYOR_RERAN: one hand-on at most), no command (the usage line) and the commands
-# below, which choose or start their engine themselves (or, for self-update, only read and write the host file), run on this copy. The regex has no empty alternative: the
+# below, which choose or start their engine themselves (or, for self-update, manage host policy, cache and inspection), run on this copy. The regex has no empty alternative: the
 # macOS regex library refuses one.
 if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] && [ -n "${1:-}" ] \
   && ! [[ $1 =~ ^(install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|self-update|state-dir)$ ]]; then
@@ -157,7 +157,7 @@ cmd product product.sh 'product <sha>'
 cmd pushable pushable.sh 'pushable'
 cmd install install.sh 'install <commit>'
 cmd take take.sh 'take [wait] [--force] | stale'
-cmd self-update self-update.sh 'self-update policy [<key>=<value>...] | pin <commit> [--version <v>] [--by <actor>] [--reason <text>] | unpin'
+cmd self-update self-update.sh 'self-update policy [<key>=<value>...] | pin <commit> [--version <v>] [--by <actor>] [--reason <text>] | unpin | check [--channel releases|main] [--force] [--json] | status [--json] | versions [--limit 20] [--json]'
 cmd install-service install-service.sh 'install-service'
 cmd board board.sh 'board [--password-file <file>] [--open]'
 cmd machine machine.sh 'machine [pause | resume | daylimit <1-100000 | off>]'

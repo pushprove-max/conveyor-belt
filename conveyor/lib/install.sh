@@ -248,6 +248,20 @@ mainof() { # <branch>
   h=$(timeout 60 git ls-remote "$src" "refs/heads/$1" 2>/dev/null) && h=${h%%[[:space:]]*} && [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s\t%s\n' "$src" "$h"
 }
+# The plugin's repository URL: the origin of this engine's clone, or what its manifest names (manifestrepo).
+releaserepo() {
+  local src
+  { ownclone && src=$(git -C "$HERE" remote get-url origin 2>/dev/null); } || src=$(manifestrepo) || return 1
+  printf '%s\n' "$src"
+}
+# The commit that tag <tag> names on repository <src>; an annotated tag names it on the peeled line (^{}).
+tagcommit() { # <src> <tag>
+  local h
+  h=$(timeout 60 git ls-remote -- "$1" "refs/tags/$2" "refs/tags/$2^{}" 2>/dev/null \
+    | awk -v t="refs/tags/$2" '$2 == t && !h {h = $1} $2 == t "^{}" {p = $1} END {print (p != "" ? p : h)}') \
+    && [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s\n' "$h"
+}
 # The plugin's newest release: "<repository> TAB <commit> TAB <tag>". The repository is the origin of the plugin
 # checkout this engine was installed from (an install's origin; run from a checkout, that checkout's origin), or, for
 # a plugin folder that is no clone or has no origin, the one its manifest names (manifestrepo); the
@@ -255,13 +269,11 @@ mainof() { # <branch>
 # the commit is the one that tag names on the repository.
 releaseof() {
   local src t h
-  { ownclone && src=$(git -C "$HERE" remote get-url origin 2>/dev/null); } || src=$(manifestrepo) || return 1
+  src=$(releaserepo) || return 1
   t=$(timeout 60 gh release list -R "$src" --limit 100 --json tagName,isDraft,isPrerelease 2>/dev/null \
     | jq -r '[.[] | select((.isDraft or .isPrerelease) | not) | .tagName | strings | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
         | max_by(ltrimstr("v") | split(".") | map(tonumber)) // empty' 2>/dev/null) && [ -n "$t" ] || return 1
-  # An annotated tag names its commit on the peeled line (^{}).
-  h=$(timeout 60 git ls-remote "$src" "refs/tags/$t" "refs/tags/$t^{}" 2>/dev/null | awk -v t="refs/tags/$t" '$2 == t && !h {h = $1} $2 == t "^{}" {p = $1} END {print (p != "" ? p : h)}') \
-    && [[ $h =~ ^[0-9a-f]{40}$ ]] || return 1
+  h=$(tagcommit "$src" "$t") || return 1
   printf '%s\t%s\t%s\n' "$src" "$h" "$t"
 }
 # What a pack following <follow> (main or releases) would take now: "<repository> TAB <commit> TAB <name>", the name
