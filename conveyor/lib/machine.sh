@@ -204,7 +204,7 @@ machineerr() {
   done
 }
 machineloop() {
-  local -A kid=() at=() rec=(); local recs known r m e p o nap='' why told=''
+  local -A kid=() at=() rec=(); local recs known r m e p o nap='' why told='' pu=''
   # On Linux this process is the child subreaper of all it starts (prctl, set through python3 and kept by the bash it
   # then becomes: this file, run again): a process left with no parent, whatever group or session it made and
   # whatever it took out of its environment, is this process's own child, and is ended with it (machinestop).
@@ -235,6 +235,8 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/pr
   MACHINE_WHY=''; trap 'machinenostop || machinedown' TERM; trap 'machineend "$?" "$BASH_COMMAND"' EXIT
   trap 'machinesig INT' INT; trap 'machinesig HUP' HUP; trap 'machinesig QUIT' QUIT; trap 'machinesig USR1' USR1; trap 'machinesig USR2' USR2; trap 'machinesig ALRM' ALRM
   while :; do
+    # Clear an expired machine-wide timed pause before checking records and starting loops.
+    pu=''; ! pu=$(machinepauseexpire) || [ -z "$pu" ] || echo "conveyor: timed pause ended at $pu; resuming" >&2
     # Records that do not read stop no loop (the file may be half written); records read as none stop every loop.
     # Why they do not is said when it changes, never at every turn (as the loop's own reason is: run, told).
     known=1 why=''; recs=$(projects 2>/dev/null) || { known=''; why=$(projects 2>&1 >/dev/null) || :; why=${why:-$told}; }
@@ -262,11 +264,12 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/pr
     sleep "$MACHINE_POLL" 8>&- & nap=$!; wait $nap
   done
 }
-# conveyor.sh machine pause | resume: the whole machine's pause, the host file's mode (mhost()): paused, no project
-# starts a new card (room()); cards already running finish. No project's own control record is touched. Under the
-# machine's lock, as hostput, and under the host file's own ($HOST.lock, which a lane's note holds while it reads and
-# replaces the file: lanenote), so neither writes its older reading over the other's change: the host file read and
-# written whole (made, as {}, when there is none); one that does not read as an object is left as it is.
+# conveyor.sh machine pause [--for <duration> | --until <UTC|HH:MM>] | resume: the whole machine's pause, the host
+# file's mode (mhost()) and pauseUntil: paused, no project starts a new card (room()); cards already running finish.
+# No project's own control record is touched. Under the machine's lock, as hostput, and under the host file's own
+# ($HOST.lock, which a lane's note holds while it reads and replaces the file: lanenote), so neither writes its older
+# reading over the other's change: the host file read and written whole (made, as {}, when there is none); one that
+# does not read as an object is left as it is.
 hostset() { # <jq filter, given $a> <a>
   mkdir -p "${HOST%/*}" || return 1
   ( flock -w 30 9 || exit 1
@@ -287,10 +290,37 @@ machinedaylimit() { # <1-100000 | off>
   if [ "$u" = 0 ]; then echo "conveyor: the all-projects daily dollar limit is off"
   else echo "conveyor: the all-projects daily dollar limit is \$$u: at 90% of it no project starts a new card (cards running finish)"; fi
 }
-machinemode() { # <pause | resume>
-  hostset 'if $a == "pause" then .mode = "pause" else del(.mode) end' "$1" || return 1
+machinemode() { # <pause [--for <dur> | --until <UTC|HH:MM>] | resume>
+  local pu=''
+  if [ "$1" = pause ] && [ $# = 3 ]; then
+    pu=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.control.__main__ "${STATE%/*}" ask pauseuntil flag="$2" val="$3" clock="${CONVEYOR_NOW:-}" cmd="machine pause") || return $?
+    hostset '.mode = "pause" | .pauseUntil = $a' "$pu" || return 1
+    echo "conveyor: the machine's Conveyor is paused until $pu: no project starts a new card (cards running finish)"
+    return 0
+  fi
+  [ $# = 1 ] || { echo "usage: conveyor.sh machine [pause [--for <duration> | --until <UTC|HH:MM>] | resume | daylimit <1-100000 | off>]" >&2; return 2; }
+  hostset 'if $a == "pause" then .mode = "pause" | del(.pauseUntil) else del(.mode, .pauseUntil) end' "$1" || return 1
   if [ "$1" = pause ]; then echo "conveyor: the machine's Conveyor is paused: no project starts a new card (cards running finish)"
   else echo "conveyor: the machine's Conveyor runs again: each project picks as its own record says"; fi
+}
+# Under $HOST.lock: if host.json is in a timed pause (mode == "pause" and pauseUntil <= now), clear mode and
+# pauseUntil atomically and print the ended pauseUntil timestamp.
+machinepauseexpire() {
+  local pu t
+  [ -f "$HOST" ] || return 0
+  grep -q '"pauseUntil"' "$HOST" 2>/dev/null || return 0
+  ( flock -w 30 9 || exit 1
+    [ -f "$HOST" ] || exit 0
+    pu=$(jq -ers 'select(length == 1 and (.[0] | type) == "object") | .[0]
+      | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor) as $now
+      | select(.mode == "pause" and (.pauseUntil | type) == "string"
+        and (try (.pauseUntil | fromdate) catch null) != null
+        and (.pauseUntil | fromdate) <= $now)
+      | .pauseUntil' "$HOST" 2>/dev/null) || exit 0
+    t=$(mktemp "$HOST.XXXXXX") || exit 1
+    jq 'del(.mode, .pauseUntil)' "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; exit 1; }
+    printf '%s\n' "$pu"
+  ) 9>>"$HOST.lock"
 }
 # conveyor.sh machine-restart [--now | --cancel] (docs/setup.md, Run): a restart of the machine's Conveyor that ends no
 # card. It writes the restart's marker (RESTARTF, lib/pick.sh) under the machine's lock, where each current loop's room()

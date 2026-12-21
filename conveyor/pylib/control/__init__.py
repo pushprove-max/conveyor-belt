@@ -184,6 +184,8 @@ QUESTIONS = {
     "codexroute": (("host", "role", "now"), lambda q, mine: (nul(routes.codexroute(mine(q["host"]), q["role"], q["now"]) or []), 0)),
     "acctdir": (("host", "name", "home"), lambda q, mine: account(q, mine, False)),
     "acctenv": (("host", "name", "home"), lambda q, mine: account(q, mine, True)),
+    "pauseuntil": (("flag", "val", "clock", "cmd"),
+                   lambda q, mine: (line(core.pauseuntil([q["flag"], q["val"]], q["clock"], q["cmd"])), 0)),
 }
 
 

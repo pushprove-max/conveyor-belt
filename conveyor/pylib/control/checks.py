@@ -108,6 +108,7 @@ def tests(f):
         ("released", lambda c: all(test(ISSUEKEY, k) and (isinstance(x, str) or test("^[0-9a-f]{64}$", x["sum"])) for k, x in c["released"].items())),
         ("suiteAtOnce", lambda c: within(c["suiteAtOnce"], 1, step=True)),
         ("testsFrom", lambda c: nullor(c.get("testsFrom"), utc)),
+        ("pauseUntil", lambda c: nullor(c.get("pauseUntil"), utc)),
         ("suiteMachine", lambda c: machine(c["suiteMachine"])),
         ("account", lambda c: all(nullor(c.get(k), lambda v: test(acct, v)) for k in ("account", "reviewAccount"))),
     )

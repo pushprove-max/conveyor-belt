@@ -122,7 +122,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       | map(join(".") | gsub("[^A-Za-z0-9_.-]"; "?")) | select(length > 0)
       | "check \(if length == 1 then "the entry" else "the entries" end) \(.[:5] | join(", "))\(if length > 5 then ", and more" else "" end)" end'; }
   # The cap's most (`.cap ... . <= 100`) is LANESMAX's number: a lane for each card at once.
-  jq "${o[@]}" --argjson d "$CTL0" --arg cid "$CARDIDRE" --argjson lk "$LANEKINDS" --argjson lm "$LANESMAX" --argjson nm "$NOWMAX" 'def whole: (.mode | IN("run", "pause", "stop")) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
+  jq "${o[@]}" --argjson d "$CTL0" --arg cid "$CARDIDRE" --argjson lk "$LANEKINDS" --argjson lm "$LANESMAX" --argjson nm "$NOWMAX" 'def whole: (.mode | IN("run", "pause", "stop")) and (.pauseUntil == null or (.pauseUntil | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$") and (try fromdate catch null) != null)) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
       and (.lanes == null or (.lanes | type == "array" and length <= $lm and all(type == "array" and all(IN($lk[])) and length == (unique | length))))
       and (.laneLend == null or (.laneLend | type == "boolean"))
       and (.usdraise == null or (.usdraise | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . <= 100000 and . == floor))))
@@ -2042,14 +2042,15 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
     echo "conveyor: a main-red fix card, shown as \"Main is red (<commit>)\", has no issue to $a ($x). Give back a blocked one with \`conveyor.sh retry <card id>\`, or close it with \`conveyor.sh shut <card id>\`; nothing changed" >&2; return 2; }; done ;; esac
   case $a in
     '') [ $# = 0 ] || { bad; return; } ;;
-    pause | resume | stop) [ $# = 0 ] || { bad; return; }; f='.mode = {pause: "pause", resume: "run", stop: "stop"}[$a] | if $a == "resume" then .signin = null else . end' ;;
+    pause) { [ $# = 0 ] || { [ $# = 2 ] && { [ "$1" = --for ] || [ "$1" = --until ]; }; }; } || { bad; return; } ;;
+    resume | stop) [ $# = 0 ] || { bad; return; }; f='.mode = {resume: "run", stop: "stop"}[$a] | .pauseUntil = null | if $a == "resume" then .signin = null else . end' ;;
     # A lower cap drops the lanes past it, their kinds with them (cap off: past the seed's, CAP0); a higher one adds
     # open lanes, as a lane the record does not list is open. With keep (the Board's setup Next and its Undo of a
     # Cards at once change, which read the lanes from a snapshot or an answer that can be older than the record), a
@@ -2633,6 +2634,19 @@ wakeloop() {
   ) 2>/dev/null 9>> "${SAYS%.json}.wake"
   return 0
 }
+# Under the lock: a timed pause whose pauseUntil has passed (and signin is null) transitions back to mode "run" and
+# clears pauseUntil atomically, printing the ended pauseUntil timestamp.
+pauseexpire() {
+  local c new pu t
+  t=$(clock) || return 1
+  c=$(ctl) || return 1
+  pu=$(jq -r --arg t "$t" 'select(.mode == "pause" and .signin == null and (.pauseUntil | type) == "string"
+    and (try (.pauseUntil | fromdate) catch null) != null
+    and (.pauseUntil | fromdate) <= ($t | fromdate)) | .pauseUntil' <<<"$c") || return 0
+  [ -n "$pu" ] || return 0
+  new=$(jq -c '.mode = "run" | .pauseUntil = null' <<<"$c") && ctlput "$c" "$new" "timed pause" || return 1
+  printf '%s\n' "$pu"
+}
 # Under the lock: a step whose session never began its work because its sign-in failed (nostart(): NOSTART_SIGNIN),
 # with no fallback route left, pauses the loop as `control pause` does, so no further card meets the same failure;
 # signin holds the reason, the first one while it stands. Cards already started go on. A stopped loop stays stopped.
@@ -2729,9 +2743,10 @@ depends() ( # <issue> <add|remove> <issue>...
 # from before stamps) is stamped at the record file's own time, which its lists are no newer than. Bug: `control cap`
 # after an upgrade left no stamp and made the file newer than a list read before it, so the snapshot kept a closed
 # issue in startSeen.
-# The write is made under the control record's own lock (ctllocked(), below), and keeps the mode on disk when it
-# differs from <the record as read>'s and <the new record> keeps the one read: a `control pause` saved after this
-# writer's read (it takes no card records' lock) is not undone by it. A writer that sets the mode itself wins.
+# The write is made under the control record's own lock (ctllocked(), below), and keeps the mode and pauseUntil on
+# disk when they differ from <the record as read>'s and <the new record> keeps the ones read: a `control pause` saved
+# after this writer's read (it takes no card records' lock) is not undone by it. A writer that sets the mode or
+# pauseUntil itself wins.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
   set -- "$1" "$2" "${3:-${FUNCNAME[1]:-the engine}}"
@@ -2746,10 +2761,17 @@ ctllocked() {
     export CTLHELD=1; "$@" )
 }
 ctlwrite() { # ctlput()'s write, under the control record's lock: <the record as read> <the new record> <who or what drops a hold>
-  local d ch t new=$2 m f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
-  m=$(jq -rn --slurpfile o "$CONTROL" --argjson a "$1" --argjson n "$2" \
-    '$o[0].mode | strings | select(. != $a.mode and $n.mode == $a.mode)' 2>/dev/null) || m=''
-  [ -z "$m" ] || new=$(jq -c --arg m "$m" '.mode = $m' <<<"$2") || return 1
+  local d ch t new=$2 mp f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
+  if mp=$(jq -ces --argjson a "$1" --argjson n "$2" '
+      if length != 1 or (.[0] | type) != "object" or $n.mode != $a.mode then empty
+      else .[0] | .mode as $dm | .pauseUntil as $dp
+        | {}
+        | if ($dm | type) == "string" and $dm != $a.mode then .mode = $dm else . end
+        | if ($dp == null or ($dp | type) == "string") and $dp != ($a.pauseUntil // null) and ($n.pauseUntil // null) == ($a.pauseUntil // null) then .pauseUntil = $dp else . end
+        | select(length > 0)
+      end' "$CONTROL" 2>/dev/null); then
+    new=$(jq -c --argjson p "$mp" '. + $p' <<<"$2") || return 1
+  fi
   # handHeld keeps only the issues held still, as handheld() (pylib/control/core.py) does: a writer that drops a hold
   # (adopted()'s closed issue, splitplace()) drops it there too.
   [[ $new != *'"handHeld"'* ]] \

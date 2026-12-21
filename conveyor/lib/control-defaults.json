@@ -12,6 +12,7 @@
     "suiteMachine": {"size": "4x8", "idleStop": "15m", "dir": "~/conveyor-suite"}
   },
   "mode": "run",
+  "pauseUntil": null,
   "cap": 6,
   "guard": 98,
   "guard5h": null,

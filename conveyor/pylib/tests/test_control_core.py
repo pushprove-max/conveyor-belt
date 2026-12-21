@@ -59,11 +59,11 @@ class Base(unittest.TestCase):
         with open(self.path, "rb") as f:
             return f.read()
 
-    def act(self, *args, keys=()):
+    def act(self, *args, keys=(), clock="1767225600"):
         """pylib.control's main() on args, in-process: (exit, stdout, stderr)."""
         out, err = io.StringIO(), io.StringIO()
         argv = ["pylib.control", self.dir, "apply", self.path, DEFAULTS, *FACTS, f"holdlog={self.log}", "by=control x",
-                "clock=1767225600", *keys, "--", *args]
+                f"clock={clock}", *keys, "--", *args]
         with mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
             rc = control.main(argv)
         return rc, out.getvalue(), err.getvalue()
@@ -75,8 +75,8 @@ class Base(unittest.TestCase):
             env.pop(k, None)
         return env
 
-    def rec(self, *args, keys=()):
-        rc, out, err = self.act(*args, keys=keys)
+    def rec(self, *args, keys=(), clock="1767225600"):
+        rc, out, err = self.act(*args, keys=keys, clock=clock)
         self.assertEqual(rc, 0, f"control {' '.join(args)} {keys}: {err}")
         return json.loads(out)
 
@@ -313,6 +313,64 @@ class Actions(Base):
         for args in (("cap", "0"), ("cap", "08"), ("guard", "101"), ("pause", "now"), ("hold",), ("hold", "0")):
             with self.subTest(args=args):
                 self.assertEqual(self.act(*args)[0], 2)
+
+    def test_timed_pause_and_clear(self):
+        """Bug caught: pause --for/--until accepted invalid durations, units, dates or out-of-range times, computed
+        the wrong UTC pauseUntil, or plain pause/resume/stop failed to clear pauseUntil to None."""
+        # Base clock from Base.act is 1767225600 (2026-01-01T00:00:00Z).
+        self.assertEqual(self.rec("pause", "--for", "1m")["pauseUntil"], "2026-01-01T00:01:00Z")
+        self.assertEqual(self.rec("pause", "--for", "1440m")["pauseUntil"], "2026-01-02T00:00:00Z")
+        self.assertEqual(self.rec("pause", "--for", "1h")["pauseUntil"], "2026-01-01T01:00:00Z")
+        self.assertEqual(self.rec("pause", "--for", "168h")["pauseUntil"], "2026-01-08T00:00:00Z")
+        self.assertEqual(self.rec("pause", "--until", "2026-01-03T12:34:56Z")["pauseUntil"], "2026-01-03T12:34:56Z")
+        self.assertEqual(self.rec("pause", "--until", "2026-01-08T00:00:00Z")["pauseUntil"], "2026-01-08T00:00:00Z")
+        # HH:MM later today stays on the same UTC date; equal/earlier wraps to the next UTC date.
+        self.assertEqual(self.rec("pause", "--until", "05:30")["pauseUntil"], "2026-01-01T05:30:00Z")
+        self.assertEqual(self.rec("pause", "--until", "00:00")["pauseUntil"], "2026-01-02T00:00:00Z")
+        self.assertEqual(self.rec("pause", "--until", "00:00", clock="1767225630")["pauseUntil"], "2026-01-02T00:00:00Z")
+        before = self.file()
+        for args in (
+            ("pause", "--for"), ("pause", "--for", "0m"), ("pause", "--for", "05m"),
+            ("pause", "--for", "1441m"), ("pause", "--for", "169h"), ("pause", "--for", "30s"),
+            ("pause", "--for", "2d"), ("pause", "--for", "-1h"), ("pause", "--until", "2026-01-01T00:00:00Z"),
+            ("pause", "--until", "2025-12-31T23:59:59Z"), ("pause", "--until", "2026-01-08T00:00:01Z"),
+            ("pause", "--until", "2026-02-30T00:00:00Z"), ("pause", "--until", "24:00"),
+            ("pause", "--until", "12:60"), ("pause", "--bad", "1h"), ("pause", "--for", "1h", "extra"),
+            ("resume", "--for", "1h"), ("stop", "--for", "1h"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.act(*args)[0], 2)
+                self.assertEqual(self.file(), before)
+        self.assertEqual([self.rec("pause")[k] for k in ("mode", "pauseUntil")], ["pause", None])
+        self.rec("pause", "--for", "30m")
+        self.put(json.dumps({**json.loads(self.file()), "signin": "auth failed"}))
+        self.assertEqual([self.rec("resume")[k] for k in ("mode", "pauseUntil", "signin")], ["run", None, None])
+        self.rec("pause", "--for", "30m")
+        self.assertEqual([self.rec("stop")[k] for k in ("mode", "pauseUntil")], ["stop", None])
+
+    def test_keepmode_preserves_pause_until(self):
+        """Bug caught: keepmode() dropped a concurrent pauseUntil change (or overwrote a writer that changed mode
+        or pauseUntil itself) under CONTROL.lock."""
+        cases = (
+            ("run->timed pause", {"mode": "run", "pauseUntil": None}, {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"},
+             {"mode": "run", "pauseUntil": None}, ("pause", "2026-01-01T01:00:00Z")),
+            ("paused->extended pauseUntil", {"mode": "pause", "pauseUntil": None}, {"mode": "pause", "pauseUntil": "2026-01-01T02:00:00Z"},
+             {"mode": "pause", "pauseUntil": None}, ("pause", "2026-01-01T02:00:00Z")),
+            ("timed pause->plain pause clear", {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"}, {"mode": "pause", "pauseUntil": None},
+             {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"}, ("pause", None)),
+            ("writer changing mode wins", {"mode": "run", "pauseUntil": None}, {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"},
+             {"mode": "stop", "pauseUntil": None}, ("stop", None)),
+            ("writer changing pauseUntil wins", {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"}, {"mode": "pause", "pauseUntil": "2026-01-01T02:00:00Z"},
+             {"mode": "pause", "pauseUntil": None}, ("pause", None)),
+            ("non-string disk pauseUntil ignored", {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"}, {"mode": "pause", "pauseUntil": 123},
+             {"mode": "pause", "pauseUntil": "2026-01-01T01:00:00Z"}, ("pause", "2026-01-01T01:00:00Z")),
+        )
+        for name, was, disk, rec, want in cases:
+            with self.subTest(name=name):
+                self.put(disk)
+                got = dict(rec)
+                core.keepmode(self.path, was, got)
+                self.assertEqual((got.get("mode"), got.get("pauseUntil")), want)
 
     def test_rules(self):
         """Bug caught: a rule set otherwise than control() sets it (an area rule in never, a number, a dollar limit
@@ -777,18 +835,18 @@ class Parity(Base):
         each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
         holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "fd61e4ea6c3dc2f5"), ("release 5 3", "4bd11e766e600099"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "a4715d23a842f830"), ("CONVEYOR_UNLABELED=1 release 9", "e2390cae2217e7ac"),
-                   ("now 7", "41c70bd0de03ec4b"), ("order 9 c20260101T000000-p-9 9", "60eda2d3ba62481d"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "236dbc80e4cbf304"), ("unpin 4 8", "7785e1bed46ddaaf"),
-                   ("cap 2 keep", "e8461e53f9a093d6"), ("cap 2", "0ff5e5c75c39448f"), ("cap off", "58b347f0df63a984"),
-                   ("guard 40", "dfb8e4fc834db6a4"), ("guard off", "6874cea343966358"), ("pause", "8832c0db440bc52c"),
-                   ("stop", "b3e7966e95aed9b7"), ("resume", "6e30487204f79239"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "7b77403e5a375c59"),
-                   ("rules pick=shadow teststeponly=on", "ebd6af3a37033a8b"), ("rules teststeponly=on testskip=on", "24e59ae99e9bbff2"),
-                   ("rules teststep=solo", "24e59ae99e9bbff2"), ("rules teststeponly=off", "f869401fd90d14f3"),
-                   ("CTLSYNC=1 hold 6", "9e17337c2f25ae7a"), ("order --was '[\"1\"]' 4", "a7ef99da3126683e"), ("cap 0", "a7ef99da3126683e"),
-                   ("hold 0", "a7ef99da3126683e"), ("rules P4=on", "a7ef99da3126683e"), ("order x", "a7ef99da3126683e")]
+        actions = [("hold 8 4 5", "abbe9b24143d0dcf"), ("release 5 3", "142b3b542f70ac8a"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "4226700cc924c83a"), ("CONVEYOR_UNLABELED=1 release 9", "43957bd99a5ae6ea"),
+                   ("now 7", "9ef7c19854b93096"), ("order 9 c20260101T000000-p-9 9", "ad0c0a856b80194f"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "a55cf592f15e136d"), ("unpin 4 8", "1173784104399089"),
+                   ("cap 2 keep", "3339175c76a2dccf"), ("cap 2", "107b4edc18c30b9b"), ("cap off", "bbf3d9247d67280c"),
+                   ("guard 40", "27211160292f87b7"), ("guard off", "df5ea929d7401266"), ("pause", "68e47296045ee3bc"),
+                   ("stop", "6e9b21214f8e262e"), ("resume", "11433d74ef093a2f"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "e2a169b9abc89992"),
+                   ("rules pick=shadow teststeponly=on", "8b42c881951a994e"), ("rules teststeponly=on testskip=on", "322c0586130be2e2"),
+                   ("rules teststep=solo", "322c0586130be2e2"), ("rules teststeponly=off", "8f85dc6bb559cc31"),
+                   ("CTLSYNC=1 hold 6", "a8a13f9fcfc0ff85"), ("order --was '[\"1\"]' 4", "9d89d0f181b97d2a"), ("cap 0", "9d89d0f181b97d2a"),
+                   ("hold 0", "9d89d0f181b97d2a"), ("rules P4=on", "9d89d0f181b97d2a"), ("order x", "9d89d0f181b97d2a")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -806,8 +864,8 @@ class Parity(Base):
         and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "980254fe68c10bd8"), ("hold 5 4", "401fe7f974275f88"), ("order --was '[\"5.0\"]' 5 9", "364e45d5955fa36a"),
-                   ("release 5", "ade19103a64a5264"), ("now 7", "3c8ee5e8629c35b6")]
+        actions = [("pause", "1090a115de046b79"), ("hold 5 4", "9f42d4833fb77914"), ("order --was '[\"5.0\"]' 5 9", "5e2f38bdc3f844a6"),
+                   ("release 5", "8b30f351afffedad"), ("now 7", "f2cd5631641f7a93")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

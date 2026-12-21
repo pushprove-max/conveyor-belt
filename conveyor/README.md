@@ -8,6 +8,14 @@ the line of a hold on an issue with a card in flight, goes to stderr. To see the
 the change, run `conveyor.sh control`. A refused action prints nothing on stdout: its error is on stderr. A new project starts
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
+`conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` sets `mode` to `"pause"` so the loop starts no new
+cards while cards in progress finish. `--for` accepts `<N>m` (1 to 1440) or `<N>h` (1 to 168). `--until` accepts a UTC
+time `YYYY-MM-DDTHH:MM:SSZ` within 7 days, or `HH:MM` for the next UTC time of that clock hour. A timed pause saves
+that UTC ISO-8601 time in `pauseUntil`. Plain `control pause`, `control resume` and `control stop` clear `pauseUntil`
+to `null`. At the start of a turn, when `pauseUntil` has passed and no sign-in pause is active (`signin` is `null`),
+the loop sets `mode` back to `"run"`, clears `pauseUntil`, and logs `conveyor: timed pause ended at <time>; resuming`.
+A timed pause never clears a sign-in pause.
+
 `conveyor.sh control hold <issue>...` puts issues on the held list of the record. When Conveyor reads the open issues
 and an issue is closed, its number leaves the held list when an open issue has a higher number. A number above every
 open issue stays: that issue can be newer than the list. If you hold or release an issue after Conveyor started that

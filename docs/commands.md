@@ -301,7 +301,9 @@
 - `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
   `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
   Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
-- `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
+- `conveyor.sh control pause [--for <duration> | --until <UTC|HH:MM>]` pauses new picks until you resume or until the
+  set time passes (`conveyor/README.md`, Control). `conveyor.sh control` with no action prints the control record. Its
+  other actions (cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
   succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
   `conveyor.sh control hold 12` prints `conveyor: control hold 12: saved`. A hold or release of card IDs alone prints a
@@ -383,8 +385,13 @@ The loop:
   chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
   issue that the turn did not read, the turn stops at the wake. The next turn then starts at once, and reads that issue.
   With no wake, a turn fills every free slot.
-- `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
-  `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
+- `machine` runs the machine's one Conveyor, a loop for every record of the host file.
+  `machine pause [--for <duration> | --until <UTC|HH:MM>]` and `machine resume` pause and resume every project.
+  With `--for`, give `<N>m` (1 to 1440) or `<N>h` (1 to 168). With `--until`, give a UTC time `YYYY-MM-DDTHH:MM:SSZ`
+  within 7 days, or `HH:MM` for the next UTC time of that clock hour. A timed pause writes `pauseUntil` in the host
+  file. Plain `machine pause` and `machine resume` clear `pauseUntil`. Once that time passes, the machine's Conveyor
+  clears `mode` and `pauseUntil`, resumes, and logs `conveyor: timed pause ended at <time>; resuming`.
+  `machine daylimit <1-100000 | off>` sets the all-projects daily
   dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
   has a card or release run in progress ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card

@@ -871,8 +871,12 @@ The host file holds the machine's settings. Each is unset by default:
 
 - `cap`: the most cards that build, review or test at once on this machine, across every project. Projects with work
   waiting take the free slots in turn.
-- `"mode": "pause"` pauses every project. `conveyor.sh machine pause` and `machine resume` write it, and so does the
-  Board's machine head.
+- `"mode": "pause"` pauses every project. `conveyor.sh machine pause [--for <duration> | --until <UTC|HH:MM>]` and
+  `machine resume` write it, and so does the Board's machine head.
+- `pauseUntil`: the UTC ISO-8601 time when a timed machine pause ends. `conveyor.sh machine pause --for <N>m|<N>h`
+  (1 to 1440 minutes, or 1 to 168 hours) and `--until <YYYY-MM-DDTHH:MM:SSZ|HH:MM>` set it beside `"mode": "pause"`.
+  Plain `machine pause` and `machine resume` clear it. Once that time passes, the machine's Conveyor clears `mode` and
+  `pauseUntil`, resumes, and logs `conveyor: timed pause ended at <time>; resuming`.
 - `testSlots`: the size of the machine's pool of test slots, one core each (`conveyor/README.md`, Test slots).
 - `testTmpMB`: 2048 when unset. The share of the temp space, in MB, that each test file of this repository's full
   suite and of a card's test step can write ([Releases](releases.md)).

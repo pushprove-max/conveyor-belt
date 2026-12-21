@@ -149,6 +149,7 @@ class ControlRecord(Shape):
     """The control record. Each field may be left out: the engine reads the seed's in its place."""
     OPEN = True
     mode: Literal["run", "pause", "stop"] = ABSENT
+    pauseUntil: str | None = ABSENT
     cap: float | None = ABSENT
     lanes: list[list[str]] | None = ABSENT
     laneLend: bool | None = ABSENT
