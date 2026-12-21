@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of antigravity-opt.test.sh and antigravity.test.sh (agyruns() of healsengine39.test.sh too), kept apart so that the case files stay under their size limit.
+# Case helpers of antigravity-opt.test.sh, antigravity-resume.test.sh and antigravity.test.sh (agyruns() of healsengine39.test.sh too), kept apart so that the case files stay under their size limit.
 
 # Check the MCP calls in both session modes through the real guard in one Node process.
 agymcpcheck() {
@@ -164,4 +164,17 @@ agywatched() {
     watch $! "$W.out" "$W.live" build gem-1 antigravity > /dev/null 2>&1; echo "$?"; printf '%s\n' "$WATCHED" )
   # shellcheck disable=SC2034 # REC is read by t_agylive and t_agystall (antigravity-opt.test.sh)
   RC=${o%%$'\n'*} REC=${o#*$'\n'}
+}
+
+# Asserts watch()'s live .turns and .action for one agy tool step_update followed by a DONE "other" step, so a bad
+# parameter shape that dropped the batch leaves turns at 0 instead of 1.
+agywatchact() {
+  local ev=$1 want=$2 got
+  agywatched <<SH
+printf '%s\n' '$ev'
+echo '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"other"}}'
+exec sleep 20 # sleep: agy that stalls after its events, ended by watch()
+SH
+  got=$(jq -c '[.turns, .action]' <<<"$REC" 2>/dev/null)
+  [ "$got" = "$want" ] || fail "watch() of agy tool event $ev: expected $want, got $got ($REC)"
 }
