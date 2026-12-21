@@ -262,19 +262,70 @@ prvpipe() {
   exec {t}>&-
   rm -f "$1"
 }
+# <cli> <model> <effort>: serve planuse() requests for prvwatch() over stdin (one temp path a line) and stdout (one
+# JSON line a request). Reuses planuse() directly so live reviewer spend matches settled spend across all four CLIs.
+prvusage() {
+  local p u
+  while IFS= read -r p; do
+    u='{}'
+    if [ -f "$p" ] && [ ! -L "$p" ]; then
+      u=$(planuse "$1" "$2" "$3" "$p" 2> /dev/null) || u='{}'
+      u=${u%%$'\n'*}
+      [ -n "$u" ] || u='{}'
+    fi
+    printf '%s\n' "$u"
+  done
+}
+# <live json> <seat> <role> <cli> <model> <effort> <worktree> [watch flags...]: forward stdin to stdout unchanged while
+# updating mode-0600 live progress JSON via pylib.planreads.
+prvwatch() {
+  local live=$1 k=$2 role=$3 cli=$4 model=$5 effort=$6 wt=$7
+  shift 7
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.planreads --watch "$live" --seat "$k" --role "$role" --cli "$cli" --model "$model" --effort "$effort" --checkout "$wt" "$@"
+}
 # <done pipe> <output pipe> <errors pipe> <seat> <prvseat()'s arguments>: a seat's own process (prvblind()). The seat
 # runs (prvseat()) with its output and errors in two temporary files deleted at once, which this process alone holds,
-# and the seat holds none of the three pipes. Once it has ended, "<seat> <exit>" goes to the done pipe, which all seats
-# share, then its output and its errors, each to its own pipe.
+# and the seat holds none of the three pipes. When the seats directory exists, stdout streams through prvwatch() in
+# blind mode so seats/<k>.live.json updates while seats/*.out stays absent until the round finishes. prvseat() runs in
+# this shell so its TERM trap handles plan stop directly; once it returns, late TERM is ignored until prvwatch() drains
+# and "<seat> <exit>" plus output and errors are sent to the pipes.
 prvreport() {
-  local dw=$1 po=$2 pe=$3 k=$4 f t wo ro we re rc
+  local dw=$1 po=$2 pe=$3 k=$4 f t wo ro we re rc s=$5 c=$7 m=$8 e=$9 wt=${10} d='' wr='' ww='' wp='' qr='' qw='' ar='' aw='' up='' prvr='' prvw=''
   shift 4
   for f in o e; do
     t=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
     if [ "$f" = o ]; then exec {wo}> "$t" {ro}< "$t"; else exec {we}> "$t" {re}< "$t"; fi || { rm -f "$t"; return 1; }
     rm -f "$t"
   done
-  prvseat "$@" 1>&"$wo" 2>&"$we" {dw}>&- {po}>&- {pe}>&-; rc=$?
+  if [ -d "$s" ] && d=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-pipe.XXXXXX") && prvpipe "$d/w"; then
+    wr=$prvr ww=$prvw
+    if prvpipe "$d/q" && qr=$prvr qw=$prvw && prvpipe "$d/a" && ar=$prvr aw=$prvw; then
+      rmdir "$d"
+      prvusage "$c" "$m" "$e" <&"$qr" >&"$aw" \
+        {dw}>&- {po}>&- {pe}>&- {ro}>&- {re}>&- {wo}>&- {we}>&- {wr}>&- {ww}>&- {qw}>&- {ar}>&- {qr}>&- {aw}>&- & up=$!
+      exec {qr}>&- {aw}>&-
+      prvwatch "$s/$k.live.json" "$k" reviewer "$c" "$m" "$e" "$wt" --blind --usage-req-fd 3 --usage-res-fd 4 \
+        <&"$wr" 1>&"$wo" 2>&"$we" 3>&"$qw" 4<&"$ar" \
+        {dw}>&- {po}>&- {pe}>&- {ro}>&- {re}>&- {wr}>&- {wo}>&- {ww}>&- {qw}>&- {ar}>&- & wp=$!
+      exec {wr}>&- {qw}>&- {ar}>&-
+    else
+      [ -z "$qr" ] || exec {qr}<&- {qw}>&-
+      rmdir "$d"
+      prvwatch "$s/$k.live.json" "$k" reviewer "$c" "$m" "$e" "$wt" --blind <&"$wr" 1>&"$wo" 2>&"$we" \
+        {dw}>&- {po}>&- {pe}>&- {ro}>&- {re}>&- {wr}>&- {wo}>&- {ww}>&- & wp=$!
+      exec {wr}>&-
+    fi
+    prvseat "$@" 1>&"$ww" 2>&"$we" {dw}>&- {po}>&- {pe}>&- {ro}>&- {re}>&- {wo}>&-; rc=$?
+    trap '' TERM
+    exec {ww}>&-
+    wait "$wp" 2> /dev/null || :
+    [ -z "$up" ] || wait "$up" 2> /dev/null || :
+  else
+    [ -z "$d" ] || rm -rf "$d"
+    prvseat "$@" 1>&"$wo" 2>&"$we" {dw}>&- {po}>&- {pe}>&- {ro}>&- {re}>&-; rc=$?
+  fi
+  exec {wo}>&- {we}>&-
   echo "$k $rc" >&"$dw"
   cat <&"$ro" >&"$po" && exec {po}>&- && cat <&"$re" >&"$pe"
 }
@@ -339,7 +390,7 @@ prvspend() {
 }
 # <id> <round> <worktree> <reviewer seat json>...: those reviewers run at once (prvblind()), then each one's spend
 # added to the ledger (prvspend()), from a temporary file of its output deleted at once, as the seats folder gets the
-# outputs only after the Judge. So each spend is kept by a stop while the Judge runs, and the session file of a Codex
+# outputs only after the Judge, and each live sidecar removed once settled. So each spend is kept by a stop while the Judge runs, and the session file of a Codex
 # seat is gone before the next group starts. Sets the caller's prvo, prve and prvrc as prvblind() does.
 prvgroup() {
   local id=$1 n=$2 wt=$3 x k y
@@ -350,7 +401,7 @@ prvgroup() {
     [ -n "${prvrc[k]+set}" ] || continue # a seat a stop kept from starting: it spent nothing
     y=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
     printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$y" && prvspend "$id" "$n" "$x" "$y" || { rm -f "$y"; return 1; }
-    rm -f "$y"
+    rm -f "$y" "$PLANS/$id/reviews/$n/seats/$k.live.json" "$PLANS/$id/reviews/$n/seats/$k.live.json".*
   done
 }
 # <seats> <seat> <why, or "" when ok>: the seats with that one's status set.
@@ -393,6 +444,28 @@ prvquotes() {
   printf '%s\n' "${res[@]}" | jq -cs --slurpfile fs <(printf '%s\n' "$3") '$fs[0] as $fs | reduce .[] as $r ($fs; .[$r.f].quotes[$r.q].match = $r.m)
     | map(. + {quoteMatch: (if (.quotes | length) == 0 then "none" elif all(.quotes[]; .match == "match") then "verified" else "failed" end)})'
 }
+# <seats folder> <seat> <cli> <model> <effort> <worktree>: the Judge's seat run with stdout streamed through
+# prvwatch() (non-blind) into seats/<k>.out while prvseat() keeps its own shell and TERM trap for plan stop.
+prvjudgeseat() {
+  local s=$1 k=$2 c=$3 m=$4 e=$5 wt=$6 wo='' we='' d='' wr='' ww='' wp='' prvr='' prvw='' rc
+  exec {wo}> "$s/$k.out" {we}> "$s/$k.err" || return 1
+  if [ -d "$s" ] && d=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-pipe.XXXXXX") && prvpipe "$d/w"; then
+    wr=$prvr ww=$prvw
+    rmdir "$d"
+    prvwatch "$s/$k.live.json" "$k" judge "$c" "$m" "$e" "$wt" <&"$wr" 1>&"$wo" 2>&"$we" \
+      {wr}>&- {wo}>&- {we}>&- {ww}>&- & wp=$!
+    exec {wr}>&-
+    prvseat "$@" 1>&"$ww" 2>&"$we" {wo}>&-; rc=$?
+    trap '' TERM
+    exec {ww}>&-
+    wait "$wp" 2> /dev/null || :
+  else
+    [ -z "$d" ] || rm -rf "$d"
+    prvseat "$@" 1>&"$wo" 2>&"$we"; rc=$?
+  fi
+  exec {wo}>&- {we}>&-
+  return "$rc"
+}
 # <id> <round> <seats> <findings> <commit> <worktree>: the Judge's seat, if the round has one, run on the findings
 # with no seat named, after each reviewer has ended; sets the caller's prvjv to {seats (the Judge's status set),
 # verdicts}. A round with no finding skips the Judge, and so does a round stopped before it. It runs in the caller's
@@ -408,7 +481,7 @@ prvjudge() {
     elif [ "$(jq length <<<"$4")" = 0 ]; then why="skipped: no finding to judge"
     else
       prvjudgeask "$PLANS/$1/reviews/$2/packet" "$4" "$5" > "$s/$k.prompt" || return 1
-      prvseat "$s" "$k" "$c" "$m" "$e" "$6" > "$s/$k.out" 2> "$s/$k.err" & rc=$!; prvlive+=("$rc")
+      prvjudgeseat "$s" "$k" "$c" "$m" "$e" "$6" & rc=$!; prvlive+=("$rc")
       prvwait "$rc"; rc=$?
       why=$(prvwhy "$rc" "$(cat "$s/$k.err" 2> /dev/null)")
       [ -z "$why" ] || [ "$rc" != "$PRVCUT" ] || why="stopped by plan stop"
@@ -474,6 +547,7 @@ prvreview() {
   fi
   prvseated || rc=$?
   [ "$rc" != 0 ] || return 0
+  rm -f "$s"/*.live.json "$s"/*.live.json.*
   planwtdrop "$wt"
   planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then . + {state: "failed", pid: null, pstart: null, reason: $w} else . end' \
     --arg w "the review command failed (exit $rc) before the round's end" || return 1
@@ -518,6 +592,7 @@ prvseated() {
   while IFS= read -r y; do
     k=$(jq .seat <<<"$y") && { [ ! -f "$s/$k.out" ] || prvspend "$id" "$n" "$y"; } || return 1
   done < <(jq -c '.[] | select(.role == "judge")' <<<"$seats")
+  rm -f "$s"/*.live.json "$s"/*.live.json.*
   if [ -n "$prvstopped" ]; then
     planlocked "$id" prvsave "$id" "$n" '.seats = $jf[0].seats | '"$PRVSTOP" --slurpfile jf <(printf '%s\n' "$x") || return 1
     echo "conveyor: plan $id: review round $n stopped"; return 143
@@ -551,6 +626,7 @@ prvhalt() {
     ! p_alive "$pid" "$ps" || taend "$pid"
   fi
   planwtdrop "$CARDS/plans/$id.review$n"
+  rm -f "$PLANS/$id/reviews/$n/seats"/*.live.json "$PLANS/$id/reviews/$n/seats"/*.live.json.*
   planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then '"$PRVSTOP"' else . end' || return 1
   state=$(jq -r .state "$f") || return 1
   if [ "$state" = stopped ]; then echo "conveyor: plan $id: review round $n stopped"
