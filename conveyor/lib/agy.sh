@@ -62,7 +62,7 @@ AGYPLAN='reduce (inputs | fromjson? | objects) as $e ({text: "", step: null, res
 | if $stream != "" and ($res == "" or ($stream | contains($res)) or ($stream | length) > ($res | length))
   then $stream else $res end'
 # The effort suffix of an Antigravity model name (minimal, low, medium, high, xhigh or max), or fails when it has none.
-# Single source of the effort-suffix rule for agyexec() and lanes/research.sh.
+# Single source of the effort-suffix rule for agyexec(), askmodel() (lib/pick.sh), and lanes/research.sh.
 agyeffortsuffix() { # <model>
   [[ ${1:-} =~ .+-(minimal|low|medium|high|xhigh|max)$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
 }

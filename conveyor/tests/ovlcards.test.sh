@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
 OVB=c20261101T000000-p-0 # the card with no GitHub issue on the belt (a split part), of entry eB
 # No issue queued; card OVB on the belt, picked from entry eB (blocked before as c20261031T000000-p-0, so a block now
@@ -351,4 +352,32 @@ t_ovlmodel() {
   grep -q -- '--model claude-opus-4-6' "$STUB/ask-args" || fail "askmodel() did not run claude-opus-4-6: $(cat "$STUB/ask-args" 2>&1)"
   jq -e '.model == "claude-opus-4-6" and .cli == "claude"' "$ST/overlap.jsonl" >/dev/null \
     || fail "overlap.jsonl did not record askmodel()'s model claude-opus-4-6: $(cat "$ST/overlap.jsonl")"
+}
+
+# Bug it catches (#3916): with an Antigravity builder listed low..xhigh, askmodel() took the last entry (-xhigh) and
+# agyexec() dropped --effort low, so overlapcall() ran at xhigh and logged effort "low". It must use -low when allowed
+# and keep the last model when -low is not allowed.
+t_ovlmodelagy() {
+  ovlcsetup 'echo NONE'; agystub
+  unset CONVEYOR_OVERLAP_CMD
+  printf '%s\n' 'echo '\''{"event":"result","result":{"status":"SUCCESS","response":"NONE","num_turns":1,"usage":{"input_tokens":10,"output_tokens":2}}}'\''' > "$STUB/agy-cmd"
+  jq -c '.models.allowed.antigravity = ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]' "$R/.conveyor/project.json" > "$R/.conveyor/project.new" \
+    && mv "$R/.conveyor/project.new" "$R/.conveyor/project.json" || fail "pack models not updated"
+  jq -c '.model = {cli: "antigravity", model: "gemini-4-neon-xhigh"}' "$ST/control.json" > "$ST/control.new" \
+    && mv "$ST/control.new" "$ST/control.json" || fail "control model not updated"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlapcall "[]" "[]" "$is" "$c" '\''["cQ"]'\'' '\''[{"card":"'"$OVB"'","title":"Split part B","entry":"eB"}]'\'''
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with agy stub (-low allowed) failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(awk '$0 == "--model" { getline; print }' "$STUB/agy-args")" = gemini-4-neon-low ] \
+    || fail "agy stub did not get gemini-4-neon-low: $(cat "$STUB/agy-args" 2>&1)"
+  jq -e '.model == "gemini-4-neon-low" and .cli == "antigravity" and .rc == 0' "$ST/overlap.jsonl" >/dev/null \
+    || fail "overlap.jsonl did not record gemini-4-neon-low: $(cat "$ST/overlap.jsonl")"
+  rm -f "$ST/overlap.jsonl" "$STUB/agy-args"
+  jq -c '.models.allowed.antigravity = ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]' "$R/.conveyor/project.json" > "$R/.conveyor/project.new" \
+    && mv "$R/.conveyor/project.new" "$R/.conveyor/project.json" || fail "pack models not updated"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlapcall "[]" "[]" "$is" "$c" '\''["cQ"]'\'' '\''[{"card":"'"$OVB"'","title":"Split part B","entry":"eB"}]'\'''
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with agy stub (no -low) failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(awk '$0 == "--model" { getline; print }' "$STUB/agy-args")" = gemini-4-neon-xhigh ] \
+    || fail "agy stub did not keep last model gemini-4-neon-xhigh when -low is not allowed: $(cat "$STUB/agy-args" 2>&1)"
+  jq -e '.model == "gemini-4-neon-xhigh" and .cli == "antigravity" and .rc == 0' "$ST/overlap.jsonl" >/dev/null \
+    || fail "overlap.jsonl did not record gemini-4-neon-xhigh: $(cat "$ST/overlap.jsonl")"
 }
