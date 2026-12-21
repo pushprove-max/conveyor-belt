@@ -108,7 +108,8 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   ];
   open.split.belt = 1;
   data.open = open;
-  // Non-enumerable getters skip bareOf()'s JSON serialization so only lanes() reads skipped and only ownCols() reads waiting.
+  // Non-enumerable getters skip bareOf()'s JSON serialization so only lanes() (and FIGURES.queue.board() in drawSub())
+  // reads skipped and only ownCols() reads waiting.
   let lanesRuns = 0, ownColsRuns = 0;
   const skipped = data.skipped, waiting = data.waiting;
   delete data.skipped;
@@ -121,7 +122,7 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   const board = shown(w, 'board');
   assert.ok(board.querySelector('.board-slices'), 'sliceList() ran on the held umbrella card');
   assert.ok(board.querySelector('.board-parent[data-issue="40"]'), 'parents() ran on the open umbrella');
-  assert.equal(lanesRuns, 1, 'initial cards() draw computes lanes() once across all helpers');
+  assert.equal(lanesRuns, 2, 'initial cards() draw computes lanes() once across all helpers (plus one read by FIGURES.queue.board())');
   assert.equal(ownColsRuns, 2, 'unshaped() runs once during cards() (plus once in footChanged())');
 
   // count:belt exercises countLine()'s belt list and Queue filter typing redraws PART; both reuse cached lanes()/unshaped().
@@ -134,7 +135,7 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   assert.deepEqual(inCol(w, 'queue'), [20]);
   input.value = '';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.equal(lanesRuns, 1, 'count:belt and Queue filter typing reuse memoized lanes()');
+  assert.equal(lanesRuns, 2, 'count:belt and Queue filter typing reuse memoized lanes()');
   assert.equal(ownColsRuns, 2, 'count:belt and Queue filter typing reuse memoized unshaped()');
 
   // Control moves (hold -> hold -> release -> release) must invalidate lanes() on both S.ctl and S.moved mutations so
@@ -224,4 +225,42 @@ test('Board: Queue filter input redraws only PART and preserves lock() on text a
   finish({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'pause', held: [76], order: [] })) });
   await settle();
   assert.equal(bcard(w, 21).querySelector('[data-act="hold"]').disabled, false, 'card button re-enables after in-flight control finishes');
+});
+
+// Bug it catches (#3908, E1): FIGURES.queue.board summed only b.queue.length + b.held.length and then omitted pinned
+// card ids counted by pinCount(), so Held & Queued showed 0 or undercounted when split/waiting/skipped issues appeared
+// only in b.open.held, b.waits, or b.skipped, when issues overlapped across lists, when held issue-less cards were in
+// b.cards, or when live unheld issue-less card ids were pinned in b.control.order.
+test('Queue: Held & Queued sub-tab badge matches deduplicated lanesOf(), held cards, and pinned card ids', () => {
+  const d = queueCards(full(), ['held-a', 'pinned-c', 'free-b']), data = d.panels.board.data, open = clone(OPEN);
+  data.held = [];
+  data.control.held = [];
+  data.control.order = ['pinned-c', 'pinned-c', 'alias-c', 'held-a', 'stale-pin', 20];
+  open.held = [
+    { issue: 81, title: 'Split umbrella', url: `${P}/81`, reasons: [{ kind: 'split', cards: ['ca', 'cb'], waiting: 2 }], sliceCards: [{ card: 'ca', state: 'waiting' }, { card: 'cb', state: 'waiting' }] },
+    { issue: 82, title: 'Waiting issue', url: `${P}/82`, reasons: [{ kind: 'waits', waitsFor: [81] }] },
+  ];
+  data.open = open;
+  data.queue = [{ issue: 20, title: 'Ready', url: `${P}/20` }];
+  data.waits = [
+    { issue: 82, title: 'Waiting issue', url: `${P}/82`, waitsFor: [81] },
+    { issue: 83, title: 'Also waiting', url: `${P}/83`, waitsFor: [81] },
+  ];
+  data.skipped = [
+    { issue: 81, title: 'Split umbrella', url: `${P}/81`, rule: 'skip' },
+    { issue: 84, title: 'Skipped', url: `${P}/84`, rule: 'never' },
+  ];
+  data.cards[0].held = true;
+  data.cards[1].pins = ['alias-c'];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const heldCount = Number(column(w, 'held').querySelector('.board-head .panel-count').textContent);
+  const queueCount = Number(column(w, 'queue').querySelector('.board-head .panel-count').textContent);
+  assert.deepEqual([heldCount, queueCount], [4, 4], 'lanesOf() + heldCardsOf() renders 3 held issues + 1 held card; Queue renders 2 queued/waiting issues + 2 live pinned card ids');
+  assert.equal($(w, '#sub-board .sub-count')?.textContent, String(heldCount + queueCount), 'sub-tab badge matches deduplicated lanesOf() + held issue-less cards + live pinned card ids');
+  const unread = clone(d);
+  unread.panels.board.data.queue = null;
+  unread.panels.board.data.held = null;
+  next(w, unread);
+  assert.equal($(w, '#sub-board .sub-count'), null, 'sub-tab badge stays hidden when queue or held is not listed');
 });
