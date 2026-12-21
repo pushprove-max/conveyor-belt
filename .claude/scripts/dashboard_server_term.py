@@ -307,7 +307,7 @@ def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_
 
 
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
-                         extra_fields=None):
+                         extra_fields=None, engine_main=None, env_args=()):
     """Under TERM_LOCAL_SESSIONS_LOCK: inspect existing sessions via before_create(existing) before evicting any
     session, auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, spawn a detached tmux session
     with optional command and @conveyor_* options, map tmux errors, and return the session dict."""
@@ -331,6 +331,9 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         sid = f'ct-{secrets.token_hex(6)}'
         while sid in existing_ids:
             sid = f'ct-{secrets.token_hex(6)}'
+        command = _term_create.term_prepend_path_cmd(
+            _term_create.term_engine_bin_dir(engine_main or cwd), command, env_args=env_args,
+        )
         args = _term_host._term_new_session_args(sid, cwd, kind, repo, owner, label, command=command,
                                            extra_options=extra_options)
         run = term_tmux_run(*args)

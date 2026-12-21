@@ -87,10 +87,12 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
 - `termaid` is bundled in `conveyor/vendor/termaid/` (pure Python, requires Python 3.9 or later). It draws Mermaid
   diagrams as Unicode or ASCII box-drawing art with no `@xterm/addon-image`, no Chromium, and no separate install. In a
   Conveyor project, the plugin's `MessageDisplay` hook draws fenced Mermaid blocks in Claude Code replies
-  automatically. Do not install the separate `termaid` Claude Code plugin, or the same blocks are drawn twice. You can
-  also run the bundled launcher directly with
-  `python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py"` (with a file, stdin, `--ascii` for
-  terminals without box-drawing characters, or `--theme` for themes). See
+  automatically. Do not install the separate `termaid` Claude Code plugin, or the same blocks are drawn twice. Each
+  `/terminal` session (shell, Foreman, Fast lane, Research lane, and remote shell-host) puts the project's engine
+  install `bin/` folder first on `PATH`, so Codex, Antigravity, OpenCode, and shells can run `termaid`, `ast-grep`,
+  `cb-ast`, and `conveyor` directly (for example, `termaid diagram.mmd`, `--ascii` for terminals without box-drawing
+  characters, or `--theme` for themes). Outside `/terminal` and Claude Code, run
+  `python3 "<plugin root>/conveyor/vendor/termaid/scripts/termaid.py"` with the same arguments. See
   [fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` checks `PATH` for
   `termaid` without running `termaid` or `uvx`. It prints the path or `not installed (optional)` without failing or
   warning.

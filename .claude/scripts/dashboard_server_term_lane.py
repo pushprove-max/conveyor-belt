@@ -311,8 +311,10 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
     env_args = _term_lane_env_args(main_real)
     extra_options = (('@conveyor_cli', cli),)
     extra_fields = {'cli': cli}
+    session_env_args = ()
     if cli == 'shell-local':
-        command = shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
+        command = None
+        session_env_args = env_args
     else:
         perm_mode = mode_mod.TERM_DEFAULT_MODE if mode is None else mode
         binary = 'agy' if cli == 'antigravity' else cli
@@ -335,6 +337,8 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
         command=command,
         extra_options=extra_options,
         extra_fields=extra_fields,
+        engine_main=main_real,
+        env_args=session_env_args,
     )
 
 
@@ -502,6 +506,7 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
         command=command,
         extra_options=extra_options,
         extra_fields=extra_fields,
+        engine_main=main_real,
     )
 
 

@@ -788,7 +788,7 @@ class TerminalForemanLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['mode'], want_mode)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
-            self.assertIn(f'foreman --cli claude {want_flag} ; set-option', launch)
+            self.assertIn(f"foreman --cli claude {want_flag}' ; set-option", launch)
             self.assertIn(f'@conveyor_mode {want_mode}', launch)
             self.assertNotIn(' -- --permission-mode', launch)
             self.assertNotIn('--dangerously-bypass-hook-trust', launch)
@@ -807,7 +807,7 @@ class TerminalForemanLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['mode'], 'auto')
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} ' in ln), '')
-            self.assertIn(f'foreman --cli {cli} ; set-option', launch)
+            self.assertIn(f"foreman --cli {cli}' ; set-option", launch)
             self.assertIn('@conveyor_mode auto', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 

@@ -16,6 +16,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term as _term
+import dashboard_server_term_create as _term_create
 import dashboard_server_term_grants as _term_grants
 
 TERM_HOST_SESSION_PREFIX = 'host-'
@@ -511,10 +512,42 @@ def term_host_status_sessions():
         return [], str(e)
 
 
+def _term_host_shell_cmd(cwd, engine=None):
+    """Remote shell command that resolves the project's engine install bin/ via conveyor/lib/pluginpin.sh, puts it
+    first on PATH (preserving it after login profile scripts), and execs a login shell."""
+    q_cwd = shlex.quote(cwd)
+    q_eng = shlex.quote(engine) if (
+        isinstance(engine, str) and engine.startswith('/') and not _base.CONTROL_CHAR.search(engine)
+    ) else "''"
+    login_exec = _term_create.term_login_shell_exec_sh('"$b"')
+    script = (
+        f'cwd={q_cwd}; eng={q_eng}; '
+        'p="$cwd/.conveyor/project.json"; e="$cwd/.git/conveyor-engine.json"; '
+        'pin_res=""; b=""; '
+        'if [ ! -e "$p" ] && [ ! -L "$p" ]; then '
+        '[ -n "$eng" ] && [ -f "$eng/conveyor/conveyor.sh" ] && b="$eng/bin"; '
+        'elif [ ! -L "$p" ] && [ -f "$p" ] && [ -n "$eng" ] && [ -f "$eng/conveyor/lib/pluginpin.sh" ]; then '
+        f'pin_res=$(bash -c {shlex.quote(_term_create.TERM_PLUGINPIN_SH)} _ '
+        '"$eng/conveyor/lib/pluginpin.sh" "$p" "$e" 2>/dev/null) || pin_res=""; '
+        'case "$pin_res" in '
+        'none) [ -f "$eng/conveyor/conveyor.sh" ] && b="$eng/bin" ;; '
+        'commit:*) c=${pin_res#commit:}; '
+        '[ -n "$c" ] && b="${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$c/bin" ;; '
+        'esac; '
+        'fi; '
+        "case \"$b\" in \"\"|*:*|*$'\\n'*) b=\"\" ;; *) [ -d \"$b\" ] || b=\"\" ;; esac; "
+        'if [ -n "$b" ]; then '
+        f'{login_exec}; '
+        'fi; '
+        'exec "${SHELL:-/bin/sh}" -l'
+    )
+    return shlex.join(['bash', '-c', script])
+
+
 def term_create_host_shell(repo, owner):
     """Create a detached shell-host tmux session on the remote build host over isolated non-multiplexed SSH."""
     refuse = _term_grants._term_refuse
-    host, target, _, records = _term_require_remote_host()
+    host, target, engine, records = _term_require_remote_host()
     cwd = records.get(repo)
     if cwd is None:
         raise refuse(f'conveyor/host.json has no record {repo}; nothing changed', 409, 'invalid-repo')
@@ -539,7 +572,8 @@ def term_create_host_shell(repo, owner):
         raw_sid = f'ct-{secrets.token_hex(6)}'
         while raw_sid in existing_raw:
             raw_sid = f'ct-{secrets.token_hex(6)}'
-        args = _term_new_session_args(raw_sid, cwd, 'shell-host', repo, owner, label)
+        args = _term_new_session_args(raw_sid, cwd, 'shell-host', repo, owner, label,
+                                      command=_term_host_shell_cmd(cwd, engine))
         run = term_tmux_host_run(target, remote_sock, args)
     _term_host_check_rc(run, None, target, f'could not create remote terminal session on {target}')
     created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()

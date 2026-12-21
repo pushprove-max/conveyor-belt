@@ -33,6 +33,10 @@ def lane_env_args(main_real):
     return args
 
 
+def wrap_lane_cmd(cmd):
+    return ds.term_prepend_path_cmd(os.path.join(ds.PLUGIN_ROOT, 'bin'), cmd)
+
+
 def unlock_local(jar):
     return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
@@ -63,7 +67,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
     def setUp(self):
         dh.fresh()
 
-    def _start_tmux_fixture(self):
+    def _start_tmux_fixture(self, extra_env=None):
         if not REAL_TMUX:
             self.skipTest('tmux not installed')
         sock_dir = tempfile.mkdtemp(prefix='ctl.')
@@ -85,6 +89,8 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         for cli in ('claude', 'codex', 'opencode', 'agy'):
             dh.write(os.path.join(dh.BIN, cli), '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
         env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        if extra_env:
+            env.update(extra_env)
         res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
                              env=env, capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
@@ -170,7 +176,13 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 self.assertNotIn('@conveyor_mode', launch)
             else:
                 self.assertIn('@conveyor_mode auto', launch)
-            self.assertIn(f'-c {real_wt} {env_prefix} {expect_cmd} ; set-option', launch)
+            if cli == 'shell-local':
+                want_shell = ds.term_prepend_path_cmd(
+                    os.path.join(ds.PLUGIN_ROOT, 'bin'), None, env_args=lane_env_args(os.path.realpath(api)),
+                )
+                self.assertIn(f'-c {real_wt} {want_shell} ; set-option', launch)
+            else:
+                self.assertIn(f'-c {real_wt} {wrap_lane_cmd(f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # Explicit records[].lanes.fast.worktree is also honored when it is a verified linked worktree on fast-lane.
@@ -360,7 +372,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 self.assertNotIn('effort', sess)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
             expected = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} {want_flags} --mode auto'
-            self.assertIn(f'-c {wt_real} {expected} ; set-option', launch)
+            self.assertIn(f'-c {wt_real} {wrap_lane_cmd(expected)} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # Empty or omitted model passes no --model or --effort flag.
@@ -373,7 +385,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             sess = r.json()
             self.assertNotIn('model', sess)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
-            self.assertIn(f'{conveyor_sh} lane research exec --cli codex --mode auto ; set-option', launch)
+            self.assertIn(f"{conveyor_sh} lane research exec --cli codex --mode auto' ; set-option", launch)
             self.assertNotIn('--model', launch)
             self.assertNotIn('--effort', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
@@ -441,7 +453,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['model'], model)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
-            self.assertIn(f'-c {fast_real} {env_prefix} {want_cmd} ; set-option', launch)
+            self.assertIn(f'-c {fast_real} {wrap_lane_cmd(f"{env_prefix} {want_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # CLI default (omitted or empty model) passes no --model / -m / --effort flag.
@@ -514,7 +526,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {wt_real}' in ln), '')
             self.assertTrue(launch, f'expected tmux launch in {wt_real} for {cli}: {tmux_lines!r}')
             expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode auto'
-            self.assertIn(f'-c {wt_real} {expected_cmd} ; set-option', launch)
+            self.assertIn(f'-c {wt_real} {wrap_lane_cmd(expected_cmd)} ; set-option', launch)
             self.assertIn('@conveyor_kind lane-research', launch)
             self.assertIn('@conveyor_repo api', launch)
             self.assertIn(f'@conveyor_cli {cli}', launch)
@@ -611,7 +623,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(r.status, 201, r.body)
         sess_id = r.json()['id']
         launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
-        self.assertIn(f'{env_prefix} bash {plugin_conv} lane research exec --cli codex --mode auto ; set-option', launch)
+        self.assertIn(
+            f'{wrap_lane_cmd(f"{env_prefix} bash {plugin_conv} lane research exec --cli codex --mode auto")} ; set-option',
+            launch,
+        )
         self.assertNotIn(local_conv, launch)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
 
@@ -779,7 +794,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['mode'], mode)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
-            self.assertIn(f'-c {fast_real} {env_prefix} {expect_cmd} ; set-option', launch)
+            self.assertIn(f'-c {fast_real} {wrap_lane_cmd(f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertIn(f'@conveyor_mode {mode}', launch)
             self.assertNotIn('--dangerously-bypass-hook-trust', launch)
             self.assertNotIn('--bare', launch)
@@ -806,11 +821,172 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 self.assertEqual(sess['mode'], mode)
                 launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {res_real}' in ln), '')
                 expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode {mode}'
-                self.assertIn(f'-c {res_real} {expected_cmd} ; set-option', launch)
+                self.assertIn(f'-c {res_real} {wrap_lane_cmd(expected_cmd)} ; set-option', launch)
                 self.assertIn(f'@conveyor_mode {mode}', launch)
                 self.assertNotIn('--dangerously-bypass-hook-trust', launch)
                 self.assertNotIn('--bare', launch)
                 self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+
+    def test_session_prepends_engine_bin_to_path(self):
+        # Bug (#3857): /terminal sessions did not prepend the project's engine install bin/ folder to PATH,
+        # and tmux 3.6 ignores PATH passed via `new-session -e PATH=...` or `set-environment -t`.
+        fifo_dir = tempfile.mkdtemp(prefix='ctp.')
+        fifo = os.path.join(fifo_dir, 'path.fifo')
+        os.mkfifo(fifo)
+        probe_sh = os.path.join(fifo_dir, 'probe-shell')
+        dh.write(
+            probe_sh,
+            f'#!/usr/bin/env sh\n'
+            f'if [ "${{1:-}}" = "-c" ]; then shift; exec sh -c "$@"; fi\n'
+            f'printf "%s\\n" "$PATH" > "{fifo}"\n'
+            f'exec cat\n',
+            mode=0o755,
+        )
+        self.addCleanup(shutil.rmtree, fifo_dir, True)
+
+        log = self._start_tmux_fixture(extra_env={'SHELL': probe_sh})
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        lanes_dir = os.path.join(dh.M, 'lanes')
+        os.makedirs(lanes_dir, exist_ok=True)
+        add_worktree(api, os.path.join(lanes_dir, 'api-fast-lane'), 'fast-lane')
+        self._write_host([{'repo': 'api', 'main': api}], extra={'lanesDir': lanes_dir})
+        jar = self._enroll_and_unlock()
+
+        def read_path(body):
+            r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 201, r.body)
+            with open(fifo, encoding='utf-8') as f:
+                val = f.readline().strip()
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+            return val
+
+        plugin_bin = os.path.join(ds.PLUGIN_ROOT, 'bin')
+        # 1) Default pack (no plugin key) uses PLUGIN_ROOT/bin.
+        self.assertEqual(read_path({'kind': 'shell-local', 'repo': 'api'}).split(':')[0], plugin_bin)
+
+        # 2) Explicit plugin.commit and plugin.follow use $XDG_DATA_HOME/conveyor/versions/<commit>/bin (also from lane).
+        xdg = os.path.join(dh.M, 'xdg-data')
+        commit_a, commit_b = 'a' * 40, 'b' * 40
+        bin_a = os.path.join(xdg, 'conveyor', 'versions', commit_a, 'bin')
+        bin_b = os.path.join(xdg, 'conveyor', 'versions', commit_b, 'bin')
+        os.makedirs(bin_a, exist_ok=True)
+        os.makedirs(bin_b, exist_ok=True)
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': xdg}):
+            dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+            self.assertEqual(read_path({'kind': 'shell-local', 'repo': 'api'}).split(':')[0], bin_a)
+
+            dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({'plugin': {'follow': 'main'}}))
+            dh.write(os.path.join(api, '.git', 'conveyor-engine.json'), json.dumps({'commit': commit_b}))
+            self.assertEqual(read_path({'kind': 'shell-local', 'repo': 'api'}).split(':')[0], bin_b)
+            # Fast lane resolves bin/ from main_real, not the linked worktree (which has no .git/conveyor-engine.json).
+            self.assertEqual(
+                read_path({'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local'}).split(':')[0],
+                bin_b,
+            )
+
+            # 3) Invalid, ambiguous, symlink, or missing-bin pinned packs never fall back to PLUGIN_ROOT/bin.
+            for label, payload in (
+                ('bad json', '{'),
+                ('non-object', '[]'),
+                ('bad plugin type', json.dumps({'plugin': 'bad'})),
+                ('both commit and follow', json.dumps({'plugin': {'commit': commit_a, 'follow': 'main'}})),
+                ('bad commit', json.dumps({'plugin': {'commit': 'short'}})),
+                ('bad follow', json.dumps({'plugin': {'follow': 'dev'}})),
+                ('missing bin', json.dumps({'plugin': {'commit': 'c' * 40}})),
+                ('empty plugin obj', json.dumps({'plugin': {}})),
+            ):
+                dh.write(os.path.join(api, '.conveyor', 'project.json'), payload)
+                self.assertIsNone(ds.term_engine_bin_dir(api), f'{label} must not fall back')
+
+            sym_repo = os.path.join(dh.M, 'sym-repo')
+            os.makedirs(os.path.join(sym_repo, '.conveyor'), exist_ok=True)
+            os.symlink(os.path.join(api, '.conveyor', 'project.json'),
+                       os.path.join(sym_repo, '.conveyor', 'project.json'))
+            self.assertIsNone(ds.term_engine_bin_dir(sym_repo), 'symlink pack must not fall back')
+
+        # Path containing ':' would split PATH into bogus segments and must be rejected.
+        colon_xdg = os.path.join(dh.M, 'xdg:colon')
+        os.makedirs(os.path.join(colon_xdg, 'conveyor', 'versions', commit_a, 'bin'), exist_ok=True)
+        dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': colon_xdg}):
+            self.assertIsNone(ds.term_engine_bin_dir(api), 'colon in bin dir must be rejected')
+
+        self.assertTrue(any('__cv_bin=' in ln for ln in dh.lines(log)))
+
+    def test_login_zsh_keeps_engine_bin_first_after_profile_rewrite(self):
+        # Bug (E2, #3857): login zsh (macOS path_helper + ~/.zprofile brew shellenv) rewrites PATH after env setup.
+        # Bug (E5, #3857): /etc/zshrc sets HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history while ZDOTDIR is the temp dir.
+        base = tempfile.mkdtemp(prefix='ctl-zsh.')
+        self.addCleanup(shutil.rmtree, base, True)
+        home_dir, zdot_dir, tmp_dir = (os.path.join(base, n) for n in ('home', 'zdot', 'tmp'))
+        fake_brew, out_file = os.path.join(base, 'fake-brew', 'bin'), os.path.join(base, 'probe.out')
+        for d in (home_dir, zdot_dir, tmp_dir, fake_brew):
+            os.makedirs(d)
+        fake_zsh = os.path.join(base, 'zsh')
+        dh.write(fake_zsh, '#!/bin/sh\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zshenv" ] && . "${ZDOTDIR:-$HOME}/.zshenv"\n'
+                 'PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zprofile" ] && . "${ZDOTDIR:-$HOME}/.zprofile"\n'
+                 'HISTFILE="${ZDOTDIR:-$HOME}/.zsh_history"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zlogin" ] && . "${ZDOTDIR:-$HOME}/.zlogin"\n'
+                 'printf "PATH=%s\\nZDOTDIR=%s\\nHISTFILE=%s\\nRC_HISTFILE=%s\\nMARK=%s\\n" '
+                 '"$PATH" "${ZDOTDIR-<unset>}" "${HISTFILE-<unset>}" "${CV_RC_HF-<unset>}" "${CV_MARK:-}" > "$CV_PROBE_OUT"\n',
+                 mode=0o755)
+        dh.write(os.path.join(zdot_dir, '.zshenv'), 'CV_MARK="env"\n')
+        dh.write(os.path.join(zdot_dir, '.zprofile'), f'PATH="{fake_brew}:$PATH"; export PATH; CV_MARK="${{CV_MARK}},prof"\n')
+        dh.write(os.path.join(zdot_dir, '.zshrc'), f'CV_RC_HF="${{HISTFILE-<unset>}}"; PATH="{fake_brew}:$PATH"; export PATH; CV_MARK="${{CV_MARK}},rc"\n')
+        dh.write(os.path.join(zdot_dir, '.zlogin'), 'CV_MARK="${CV_MARK},login"\n')
+        eng_bin = os.path.join(ds.PLUGIN_ROOT, 'bin')
+        res = subprocess.run(
+            ['/bin/sh', '-c', ds.term_prepend_path_cmd(eng_bin, None)],
+            env={'PATH': '/usr/bin:/bin', 'HOME': home_dir, 'ZDOTDIR': zdot_dir,
+                 'TMPDIR': tmp_dir, 'SHELL': fake_zsh, 'CV_PROBE_OUT': out_file},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(out_file, encoding='utf-8') as f:
+            kv = dict(line.strip().split('=', 1) for line in f if '=' in line)
+        expected_hf = os.path.join(zdot_dir, '.zsh_history')
+        self.assertEqual(kv.get('PATH', '').split(':')[0], eng_bin)
+        self.assertIn(fake_brew, kv.get('PATH', '').split(':'))
+        self.assertEqual(kv.get('ZDOTDIR'), zdot_dir)
+        self.assertEqual(kv.get('RC_HISTFILE'), expected_hf)
+        self.assertEqual(kv.get('HISTFILE'), expected_hf)
+        self.assertEqual(kv.get('MARK'), 'env,prof,rc,login')
+        self.assertEqual(os.listdir(tmp_dir), [], 'temporary ZDOTDIR must be removed in .zlogin')
+
+    def test_login_bash_lane_shell_keeps_engine_bin_first(self):
+        # Bug (E2, #3857): interactive login bash (~/.bash_profile) rewrites PATH on Fast lane shell-local.
+        bash_bin = shutil.which('bash')
+        if not (bash_bin and REAL_TMUX):
+            self.skipTest('bash or tmux not installed')
+        base = tempfile.mkdtemp(prefix='ctl-bash.')
+        self.addCleanup(shutil.rmtree, base, True)
+        home_dir, bash_tmp, fake_brew = (os.path.join(base, n) for n in ('home', 'tmp', 'fake-brew/bin'))
+        for d in (home_dir, bash_tmp, fake_brew):
+            os.makedirs(d)
+        fifo = os.path.join(base, 'bash.fifo')
+        os.mkfifo(fifo)
+        dh.write(os.path.join(home_dir, '.bash_profile'),
+                 f'PATH="{fake_brew}:$PATH"; export PATH\n'
+                 f'PROMPT_COMMAND=\'printf "%s\\n" "$PATH" > "{fifo}"; unset PROMPT_COMMAND\'\n')
+        self._start_tmux_fixture(extra_env={'SHELL': bash_bin, 'HOME': home_dir, 'TMPDIR': bash_tmp})
+        api = init_main_repo(os.path.join(dh.M, 'api-bash'))
+        lanes_dir = os.path.join(dh.M, 'lanes-bash')
+        os.makedirs(lanes_dir, exist_ok=True)
+        add_worktree(api, os.path.join(lanes_dir, 'api-bash-fast-lane'), 'fast-lane')
+        self._write_host([{'repo': 'api-bash', 'main': api}], extra={'lanesDir': lanes_dir})
+        jar = self._enroll_and_unlock()
+        r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api-bash', 'cli': 'shell-local'}, jar)
+        self.assertEqual(r.status, 201, r.body)
+        with open(fifo, encoding='utf-8') as f:
+            got_path = f.readline().strip()
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+        self.assertEqual(got_path.split(':')[0], os.path.join(ds.PLUGIN_ROOT, 'bin'))
+        self.assertIn(fake_brew, got_path.split(':'))
+        self.assertEqual(os.listdir(bash_tmp), [], 'temporary bash --rcfile must be removed')
 
 
 if __name__ == '__main__':

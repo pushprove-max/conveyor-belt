@@ -258,14 +258,19 @@ In a Conveyor project, the plugin's `MessageDisplay` hook draws fenced Mermaid b
 Unicode box-drawing art automatically. Do not install the separate `termaid` Claude Code plugin, or the same blocks
 are drawn twice. The bundled `mermaid` skill guides Claude to write diagrams as fenced Mermaid blocks.
 
-You can also run the bundled launcher directly from Claude Code, Codex, Antigravity, OpenCode, or a plain shell:
+Each `/terminal` session (shell, Foreman, Fast lane, Research lane, and remote shell-host) puts the project's engine
+install `bin/` folder first on `PATH`. That lets Codex, Antigravity, OpenCode, and shells run `termaid`, `ast-grep`,
+`cb-ast`, and `conveyor` directly, with no path or separate install:
 
 ```sh
-python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py" diagram.mmd
-echo "graph LR; A-->B" | python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py"
-python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py" --ascii diagram.mmd
-python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py" --theme <name> diagram.mmd
+termaid diagram.mmd
+echo "graph LR; A-->B" | termaid
+termaid --ascii diagram.mmd
+termaid --theme <name> diagram.mmd
 ```
+
+Outside `/terminal` and Claude Code, run `python3 "<plugin root>/conveyor/vendor/termaid/scripts/termaid.py"` with
+the same arguments.
 
 Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. See
 [fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` reports the path to

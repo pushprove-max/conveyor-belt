@@ -1,11 +1,178 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: single-entry POST /api/terms body validation and dispatch.
+# Part of dashboard_server.py: single-entry POST /api/terms body validation, dispatch, and engine bin/ PATH helpers.
+import os
+import shlex
+import stat
+import subprocess
+
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
+import dashboard_server_control as _control
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_lane as _term_lane
+
+# Shared bash 3.2+ snippet reusing conveyor/lib/pluginpin.sh (pluginpin and enginecommit) as the single pin parser.
+# Args: $1=pluginpin.sh, $2=project.json, $3=conveyor-engine.json. Prints "none" or "commit:<40-hex>" on stdout.
+TERM_PLUGINPIN_SH = (
+    '. "$1" || exit 1; '
+    'PATH="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin"; '
+    'm=""; c=""; '
+    'pluginpin "$2" m c "" "" || exit 1; '
+    'case "$m" in '
+    'none) printf "none\\n" ;; '
+    'commit) printf "commit:%s\\n" "$c" ;; '
+    'follow) '
+    '[ ! -L "$3" ] && [ -f "$3" ] || exit 1; '
+    'c=$(enginecommit "$3") || exit 1; '
+    '[ -n "$c" ] || exit 1; '
+    'printf "commit:%s\\n" "$c" ;; '
+    '*) exit 1 ;; '
+    'esac'
+)
+
+
+def term_login_shell_exec_sh(bin_expr):
+    """POSIX sh snippet that puts bin_expr first on PATH and execs a login shell without losing it to profile scripts.
+
+    Handles macOS/Linux login zsh (via a temporary ZDOTDIR that runs the user's startup files around /etc/zprofile's
+    path_helper and ~/.zprofile's brew shellenv, restores ZDOTDIR and any HISTFILE derived from it by /etc/zshrc,
+    and removes itself in .zlogin) and interactive login bash (via a temporary --rcfile that runs /etc/profile and
+    the first login profile file, then removes itself).
+    """
+    return (
+        f'__cv_bin={bin_expr}; '
+        'PATH="$__cv_bin${PATH:+:$PATH}"; export PATH; '
+        '__cv_sh="${SHELL:-/bin/sh}"; '
+        'case "${__cv_sh##*/}" in '
+        'zsh) '
+        '__cv_zd=$(mktemp -d "${TMPDIR:-/tmp}/cv-zdot.XXXXXX" 2>/dev/null) || __cv_zd=""; '
+        'if [ -n "$__cv_zd" ]; then '
+        'export __cv_bin __cv_zd; '
+        'export __cv_had_zd="${ZDOTDIR+1}" __cv_orig_zd="${ZDOTDIR-}"; '
+        'printf \'%s\\n\' '
+        '\'if [ -n "${__cv_had_zd:-}" ]; then ZDOTDIR=$__cv_orig_zd; else unset ZDOTDIR; fi\' '
+        '\'if [ -r "${ZDOTDIR:-$HOME}/.zshenv" ]; then . "${ZDOTDIR:-$HOME}/.zshenv"; fi\' '
+        '\'__cv_user_zd=${ZDOTDIR-}; __cv_user_had_zd=${ZDOTDIR+1}; ZDOTDIR=$__cv_zd\' > "$__cv_zd/.zshenv"; '
+        'printf \'%s\\n\' '
+        '\'if [ -n "${__cv_user_had_zd:-}" ]; then ZDOTDIR=$__cv_user_zd; else unset ZDOTDIR; fi\' '
+        '\'if [ -r "${ZDOTDIR:-$HOME}/.zprofile" ]; then . "${ZDOTDIR:-$HOME}/.zprofile"; fi\' '
+        '\'case "$PATH:" in "$__cv_bin:"*) ;; *) PATH="$__cv_bin${PATH:+:$PATH}"; export PATH ;; esac\' '
+        '\'__cv_user_zd=${ZDOTDIR-}; __cv_user_had_zd=${ZDOTDIR+1}; ZDOTDIR=$__cv_zd\' > "$__cv_zd/.zprofile"; '
+        'printf \'%s\\n\' '
+        '\'if [ -n "${__cv_user_had_zd:-}" ]; then ZDOTDIR=$__cv_user_zd; else unset ZDOTDIR; fi\' '
+        '\'case "${HISTFILE-}" in "$__cv_zd/"*) HISTFILE="${ZDOTDIR:-$HOME}/${HISTFILE#"$__cv_zd/"}" ;; esac\' '
+        '\'if [ -r "${ZDOTDIR:-$HOME}/.zshrc" ]; then . "${ZDOTDIR:-$HOME}/.zshrc"; fi\' '
+        '\'case "$PATH:" in "$__cv_bin:"*) ;; *) PATH="$__cv_bin${PATH:+:$PATH}"; export PATH ;; esac\' '
+        '\'__cv_user_zd=${ZDOTDIR-}; __cv_user_had_zd=${ZDOTDIR+1}; ZDOTDIR=$__cv_zd\' > "$__cv_zd/.zshrc"; '
+        'printf \'%s\\n\' '
+        '\'command rm -rf -- "$__cv_zd" 2>/dev/null || :\' '
+        '\'if [ -n "${__cv_user_had_zd:-}" ]; then ZDOTDIR=$__cv_user_zd; else unset ZDOTDIR; fi\' '
+        '\'if [ -r "${ZDOTDIR:-$HOME}/.zlogin" ]; then . "${ZDOTDIR:-$HOME}/.zlogin"; fi\' '
+        '\'case "$PATH:" in "$__cv_bin:"*) ;; *) PATH="$__cv_bin${PATH:+:$PATH}"; export PATH ;; esac\' '
+        '\'unset __cv_zd __cv_bin __cv_user_zd __cv_user_had_zd __cv_orig_zd __cv_had_zd\' > "$__cv_zd/.zlogin"; '
+        'ZDOTDIR="$__cv_zd"; export ZDOTDIR; '
+        'exec "$__cv_sh" -l; '
+        'fi ;; '
+        'bash) '
+        'if [ -t 0 ]; then '
+        '__cv_rc=$(mktemp "${TMPDIR:-/tmp}/cv-brc.XXXXXX" 2>/dev/null) || __cv_rc=""; '
+        'if [ -n "$__cv_rc" ]; then '
+        'export __cv_bin __cv_rc; '
+        'printf \'%s\\n\' '
+        '\'command rm -f -- "$__cv_rc" 2>/dev/null || :\' '
+        '\'if [ -r /etc/profile ]; then . /etc/profile; fi\' '
+        '\'if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"; '
+        'elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"; '
+        'elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"; fi\' '
+        '\'case "$PATH:" in "$__cv_bin:"*) ;; *) PATH="$__cv_bin${PATH:+:$PATH}"; export PATH ;; esac\' '
+        '\'unset __cv_bin __cv_rc\' > "$__cv_rc"; '
+        'exec "$__cv_sh" --rcfile "$__cv_rc"; '
+        'fi; '
+        'fi ;; '
+        'esac; '
+        'exec "$__cv_sh" -l'
+    )
+
+
+def _valid_bin_dir(path):
+    return (
+        isinstance(path, str)
+        and os.path.isabs(path)
+        and not _base.CONTROL_CHAR.search(path)
+        and ':' not in path
+        and os.path.isdir(path)
+    )
+
+
+def _versions_bin_dir(commit):
+    cdir = _term_foreman._term_local_checkout_mod().cache_dir()
+    if not cdir:
+        return None
+    bin_dir = os.path.join(cdir, 'versions', commit, 'bin')
+    return bin_dir if _valid_bin_dir(bin_dir) else None
+
+
+def _default_bin_dir():
+    bin_dir = os.path.join(_control.PLUGIN_ROOT, 'bin')
+    return bin_dir if _valid_bin_dir(bin_dir) else None
+
+
+def term_engine_bin_dir(main_dir=None):
+    """Return the plugin bin/ folder of main_dir's Conveyor engine install, or None when absent.
+
+    Delegates pin parsing to conveyor/lib/pluginpin.sh:
+    - plugin.commit (40 lowercase hex) -> $XDG_DATA_HOME/conveyor/versions/<commit>/bin
+    - plugin.follow ("main"|"releases") -> .commit from <main_dir>/.git/conveyor-engine.json -> .../versions/<commit>/bin
+    - missing pack, no plugin key, or plugin is null -> _control.PLUGIN_ROOT/bin
+    Returns None (never falling back to another version) on an unreadable/symlink/invalid pack or missing pinned bin/.
+    """
+    if not (isinstance(main_dir, str) and main_dir):
+        return _default_bin_dir()
+    pack_path = os.path.join(main_dir, '.conveyor', 'project.json')
+    if not os.path.lexists(pack_path):
+        return _default_bin_dir()
+    try:
+        st = os.lstat(pack_path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None
+    pin_sh = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'lib', 'pluginpin.sh')
+    if not os.path.isfile(pin_sh):
+        return None
+    eng_path = os.path.join(main_dir, '.git', 'conveyor-engine.json')
+    try:
+        run = _control.run_script(['bash', '-c', TERM_PLUGINPIN_SH, '_', pin_sh, pack_path, eng_path], timeout=5, stdin='')
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if run.returncode != 0:
+        return None
+    out = run.stdout.strip()
+    if out == 'none':
+        return _default_bin_dir()
+    if out.startswith('commit:'):
+        commit = out[len('commit:'):]
+        return _versions_bin_dir(commit) if commit else None
+    return None
+
+
+def term_prepend_path_cmd(bin_dir, command=None, env_args=()):
+    """Wrap a tmux session command in POSIX sh so bin_dir is first on PATH (preserving the tmux server's PATH).
+
+    When command is None, starts a login shell via term_login_shell_exec_sh() so macOS path_helper and login profiles
+    cannot move bin_dir behind system or Homebrew directories. env_args (e.g. Fast lane env -u ... VAR=val) wrap the
+    launched shell directly so they apply without bypassing the login-shell wrapper.
+    """
+    if not bin_dir:
+        if command is None and env_args:
+            return shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
+        return command
+    if command is None:
+        return shlex.join([*env_args, 'sh', '-c', term_login_shell_exec_sh(shlex.quote(bin_dir))])
+    script = f'PATH={shlex.quote(bin_dir)}${{PATH:+:$PATH}}; export PATH; '
+    return shlex.join([*env_args, 'sh', '-c', f'{script}exec sh -c "$1"', '_', command])
 
 
 def _parse_model(body):
