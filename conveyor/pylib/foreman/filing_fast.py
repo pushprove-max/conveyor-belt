@@ -25,7 +25,12 @@ from .filing_cause import (
 
 _ENV_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 _FAST_ISSUE_NUM = re.compile(r"[1-9][0-9]{0,8}")
-_FAST_CMD_RE = re.compile(r"\bgh[\"']*\s+[\"']*issue[\"']*\s+[\"']*edit\b|\bcontrol[\"']*\s+[\"']*release\b")
+_FAST_STRIP_QUOTES = re.compile(r"""\\\n|["'\\]+""")
+_FAST_GH_RE = re.compile(r"\bgh\b")
+_FAST_EDIT_RE = re.compile(r"\bedit\b")
+_FAST_CONTROL_RE = re.compile(r"\bcontrol\b")
+_FAST_RELEASE_RE = re.compile(r"\brelease\b")
+_FAST_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash", "fish", "eval"})
 _FAST_EDIT_OPTS = {
     "--title", "-t", "--body", "-b", "--body-file", "-F", "--repo", "-R",
     "--add-label", "--remove-label", "--add-assignee", "--remove-assignee",
@@ -110,6 +115,38 @@ def _fast_edit_opt(words, i):
     if o not in _FAST_EDIT_OPTS:
         return "", "", ni, f"Not run: in the fast lane, gh issue edit does not accept {o[:40]}."
     return o, v, ni, None
+
+
+def _fast_mentions(text):
+    """True when quote/backslash/continuation-stripped text mentions both gh+edit or both control+release."""
+    norm = _FAST_STRIP_QUOTES.sub("", text)
+    return bool(
+        (_FAST_GH_RE.search(norm) and _FAST_EDIT_RE.search(norm))
+        or (_FAST_CONTROL_RE.search(norm) and _FAST_RELEASE_RE.search(norm))
+    )
+
+
+def _skip_repo_opts(words, i):
+    """Advance i past -R/--repo option pairs; returns None on malformed or invalid repo option."""
+    while i < len(words) and words[i].startswith(("-R", "--repo")):
+        o, v, ni, err = _fast_edit_opt(words, i)
+        if err or o not in ("-R", "--repo") or not REPO.fullmatch(v):
+            return None
+        i = ni
+    return i
+
+
+def parse_gh_edit(words):
+    """For `gh [-R r] issue [-R r] edit <n> [opts]`, return (number, rest_opts) or None."""
+    if not words or words[0] != "gh":
+        return None
+    i = _skip_repo_opts(words, 1)
+    if i is None or i >= len(words) or words[i] != "issue":
+        return None
+    i = _skip_repo_opts(words, i + 1)
+    if i is None or i + 1 >= len(words) or words[i] != "edit":
+        return None
+    return words[i + 1], words[i + 2:]
 
 
 def _fast_edit_repo(words):
@@ -242,29 +279,64 @@ def _fast_is_data_cmd(rest, *, single):
     return exe is not None and args[:3] == ["lane", "fast", "tell"]
 
 
-def _fast_part_unsafe(part, *, single):
-    """True when a single shell part may invoke or wrap gh issue edit / control release (or runs a heredoc)."""
+def _is_shell_exec(pr, *, piped):
+    """True when pr runs a shell with -c (or a short flag cluster containing c), eval, or a shell reading a pipe."""
+    if not pr:
+        return False
+    name = os.path.basename(pr[0])
+    if name not in _FAST_SHELLS:
+        return False
+    if name == "eval" or piped:
+        return True
+    for w in pr[1:]:
+        if w == "--":
+            break
+        if w == "--command" or (w.startswith("-") and not w.startswith("--") and "c" in w[1:]):
+            return True
+    return False
+
+
+def _fast_words_unsafe(pr, envs, *, single, piped):
+    """True when parsed env/words of one shell part may invoke or wrap gh issue edit or control release."""
+    if not pr:
+        return bool(envs) and (_fast_mentions(" ".join(f"{k}={v}" for k, v in envs.items()))
+                               or any(_FAST_HEREDOC in v for v in envs.values()))
+    if _is_shell_exec(pr, piped=piped):
+        return True
+    exe, args = _is_fast_release_cmd(pr)
+    if exe is not None:
+        if args[:2] == ["control", "release"]:
+            return True
+        if args[:3] == ["lane", "fast", "tell"]:
+            return False
+        return "release" in args or any(_FAST_HEREDOC in w for w in pr)
+    if os.path.basename(pr[0]) in ("gh", "gh-write"):
+        if pr[0] == "gh" and _fast_is_data_cmd(pr, single=single):
+            return False
+        return parse_gh_edit(pr) is not None or pr[:3] == ["gh", "issue", "edit"] or "edit" in pr
+    if _fast_is_data_cmd(pr, single=single):
+        return False
+    joined = " ".join([*(f"{k}={v}" for k, v in envs.items()), *pr])
+    return _fast_mentions(joined) or _FAST_HEREDOC in joined
+
+
+def _fast_part_unsafe(part, *, single, piped=False):
+    """True when a single shell part cannot be parsed cleanly or may invoke/wrap gh issue edit or control release."""
     try:
         pw = _part_words(part)
     except Refused:
-        return bool(_FAST_CMD_RE.search(part)) or _FAST_HEREDOC in part
+        return True
     envs, pr = _split_env(pw)
-    exe, args = _is_fast_release_cmd(pr)
-    if pr[:3] == ["gh", "issue", "edit"] or (exe is not None and args[:2] == ["control", "release"]):
-        return True
-    joined = " ".join(pw)
-    if not _FAST_CMD_RE.search(joined) and _FAST_HEREDOC not in joined:
-        return False
-    if envs and not pr:
-        return True
-    return not _fast_is_data_cmd(pr, single=single)
+    return _fast_words_unsafe(pr, envs, single=single, piped=piped)
 
 
 def _fast_check_unparsed(cmd, err, deny):
     stripped = _fast_strip_cat_heredocs(cmd)
     scan = cmd if stripped is None else stripped
-    parts = _command_parts(scan.strip())
-    if parts and not any(_fast_part_unsafe(p, single=len(parts) == 1) for p in parts):
+    seps = []
+    parts = _command_parts(scan.strip(), seps=seps)
+    if parts and not any(_fast_part_unsafe(p, single=len(parts) == 1, piped=i > 0 and seps[i - 1] == "|")
+                         for i, p in enumerate(parts)):
         return None
     deny(f"Not run: in the fast lane, gh issue edit and control release must be a single plain command ({err}).")
     return False
@@ -274,16 +346,13 @@ def fast_check(deny):
     """Scope gh issue edit and control release in a Fast lane session to its own project.
     Returns None when not a Fast lane edit/release, True when allowed, False when denied."""
     got = hook_command(run.IN)
-    if got is None or not _FAST_CMD_RE.search(got[1]):
+    if got is None:
         return None
     event, cmd = got
     fast = fast_lane_context(event)
     if fast is None:
         return None
     fast_main, fast_slug = fast
-    if not fast_main:
-        deny("Not run: could not determine the fast lane's project checkout.")
-        return False
     try:
         words = strict_words(cmd)
     except Refused as e:
@@ -293,9 +362,16 @@ def fast_check(deny):
     is_edit = rest[:3] == ["gh", "issue", "edit"] and bool(_FAST_PLAIN_EDIT_RE.match(cmd))
     is_release = exe is not None and args[:2] == ["control", "release"]
     if not is_edit and not is_release:
-        if _fast_is_data_cmd(rest, single=True):
+        if not _fast_words_unsafe(rest, envs, single=True, piped=False):
             return None
-        deny("Not run: in the fast lane, run gh issue edit or conveyor.sh control release directly without a wrapper.")
+        if not fast_main:
+            deny("Not run: could not determine the fast lane's project checkout.")
+            return False
+        deny("Not run: in the fast lane, run gh issue edit <n> or conveyor.sh control release <n> directly, "
+             "with no wrapper or flags before the subcommand.")
+        return False
+    if not fast_main:
+        deny("Not run: could not determine the fast lane's project checkout.")
         return False
     ti = opt(event, "tool_input")
     workdir = opt(ti, "workdir") if isinstance(ti, dict) else None

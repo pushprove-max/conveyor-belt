@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 . "${BASH_SOURCE[0]%/*}/lanenote.sh" || return 1 # lanenote(), shared with lanes/research.sh
+. "${BASH_SOURCE[0]%/*}/../foreman/lanefast.sh" || return 1 # lanefastmain(), shared with foreman/filing-hook.sh
 # What stands in for the issue of a branch that names none: its first commit's subject as the title, and its commit
 # messages as the body, so the reviewer has something to hold the change against and the owner's
 # `Visible change approved:` line has a place to be. Its one label is the area of the first file the card lands, the
@@ -502,16 +503,6 @@ lanefind() {
     || { echo "conveyor: no fast lane of $MAIN at $LANE: make it with conveyor.sh lane fast create" >&2; return 2; }
   LBR=$(git -C "$LANE" symbolic-ref -q --short HEAD) && [ "$LBR" = "$LANEBR" ] \
     || { echo "conveyor: the lane $LANE is on ${LBR:-no branch}, not $LANEBR: switch it back to $LANEBR" >&2; return 2; }
-}
-# lanefastmain [<dir>]: prints the main checkout path of <dir> (default: $CALLED or $PWD) when it is a fast lane
-# linked worktree (protocol.allow never in its own config); returns 1 otherwise.
-lanefastmain() {
-  local d=${1:-${CALLED:-$PWD}} top gd gc
-  top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) || return 1
-  gd=$(git -C "$top" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
-  gc=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  [ "$gd" != "$gc" ] && [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ] || return 1
-  printf '%s\n' "${gc%/.git}"
 }
 # lanefastcheck <main> <var>: sets <var> to 1 when called from a fast lane worktree or with CONVEYOR_LANE=fast (else 0).
 # Returns 2 (leaving nothing changed) when a fast lane targets another project than <main>.

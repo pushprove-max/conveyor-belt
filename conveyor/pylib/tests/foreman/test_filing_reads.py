@@ -6,6 +6,7 @@ refusal when the checks stop on an error (filing.py _cause). Run by conveyor/uni
 # unit: conveyor/pylib/foreman/filing_exceptions.py
 # unit: conveyor/pylib/foreman/filing_donewhen.py
 # unit: conveyor/pylib/foreman/filing.py
+# unit: conveyor/pylib/foreman/filing_fast.py
 import io
 import json
 import os
@@ -21,6 +22,7 @@ from pylib.foreman import (
     filing_cause,
     filing_donewhen,
     filing_exceptions,
+    filing_fast,
     main,
     run,
 )
@@ -177,6 +179,43 @@ class InProcess(unittest.TestCase):
         d = json.loads(out.getvalue())["hookSpecificOutput"]
         self.assertEqual(d["permissionDecision"], "deny", d)
         self.assertIn("the filing checks did not run (ValueError: bad body)", d["permissionDecisionReason"])
+
+    def test_fast_check_no_regex_bypass(self):
+        # Bug caught (follow-up #0 E1): fast_check() skipped parsing when _fast_mentions() found no plain-text
+        # gh+edit or control+release words, letting $'...' quotes, ${...} expansions, or piped shells bypass scoping.
+        denied_cmds = [
+            "gh issue -R other/beta edit 5 --body x",
+            "gh -R other/beta issue edit 5 --body x",
+            'g"h" issue edit 5 -R other/beta --body x',
+            r"gh issue -R other/beta $'\x65dit' 5 --body x",
+            "e=ed; gh issue -R other/beta ${e}it 5 --body x",
+            r"g$''h issue -R other/beta $'\x65dit' 5 --body x",
+            "g=g; e=ed; ${g}h issue -R other/beta ${e}it 5 --body x",
+            r"printf '\x67h issue -R other/beta \x65dit 5 --body x' | bash",
+            "bash -c 'conveyor.sh control release 5'",
+            "eval 'gh issue -R other/beta edit 5 --body x'",
+        ]
+        allowed_cmds = [
+            ("gh issue edit 5 --body-file b.md", True),
+            ("gh issue edit 5 -R example/alpha --title 'Updated'", True),
+            ("ls -la", None),
+            ('git commit -m "document gh issue edit"', None),
+            ("git add -A && git commit -m \"$(cat <<'EOF'\nfix: scope control release\nEOF\n)\"", None),
+            ("gh issue view 5", None),
+        ]
+        with mock.patch.object(filing_fast, "fast_lane_context", lambda _ev: ("/tmp/alpha", "example/alpha")), \
+                mock.patch.object(filing_fast, "_git_main", lambda _d: "/tmp/alpha"):
+            for cmd in denied_cmds:
+                reasons = []
+                with mock.patch.object(run, "IN", hook(cmd)):
+                    got = filing_fast.fast_check(reasons.append)
+                self.assertIs(got, False, f"expected deny for {cmd!r}, got {got!r}")
+                self.assertTrue(reasons, f"missing deny reason for {cmd!r}")
+            for cmd, want in allowed_cmds:
+                reasons = []
+                with mock.patch.object(run, "IN", hook(cmd)):
+                    got = filing_fast.fast_check(reasons.append)
+                self.assertIs(got, want, f"for {cmd!r}: got {got!r} want {want!r} reasons={reasons}")
 
 
 if __name__ == "__main__":

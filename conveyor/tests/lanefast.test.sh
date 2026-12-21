@@ -98,6 +98,55 @@ t_lanefastrelease() {
   jq -e '.held == []' "$ST/control.json" >/dev/null || fail "issue 6 should still be released: $(cat "$ST/control.json")"
 }
 
+# PostToolUse assertions for t_lanefastedit (kept in a helper so t_lanefastedit stays under the 100-line lint cap).
+fl_check_edit_post() {
+  local out cmd
+  # 4. PostToolUse body edit refreshes release record and logs source lane-fast with issues: [5].
+  out=$(fl_post "gh issue edit 5 --body-file b.md" $'https://github.com/example/alpha/issues/5\n')
+  [ -z "$out" ] || fail "unexpected PostToolUse block on valid body edit: $out"
+  grep -qxF 'alpha control refresh 5' "$FL_ASKLOG" \
+    || fail "_edited() did not refresh release for fast lane body edit: $(cat "$FL_ASKLOG" 2>/dev/null)"
+  jq -e '.source == "lane-fast" and .pick == "lane-fast" and .action == "edit" and .issues == [5] and (.id | test("^r-[0-9]{8}-[0-9]{6}-lf-[0-9a-f]{6}$"))' "$FL_RL" >/dev/null \
+    || fail "unexpected fast lane body edit ruling row: $(cat "$FL_RL")"
+
+  # 5. PostToolUse title-only edit skips control refresh but still logs source lane-fast.
+  : > "$FL_ASKLOG"; : > "$FL_RL"
+  out=$(fl_post "gh issue edit 6 --title 'New title'" $'https://github.com/example/alpha/issues/6\n')
+  [ -z "$out" ] || fail "unexpected PostToolUse block on valid title edit: $out"
+  [ ! -s "$FL_ASKLOG" ] || fail "title-only edit unexpectedly triggered control refresh: $(cat "$FL_ASKLOG")"
+  jq -e '.source == "lane-fast" and .action == "edit" and .issues == [6]' "$FL_RL" >/dev/null \
+    || fail "fast lane title-only edit was not logged: $(cat "$FL_RL")"
+
+  # 5b. PostToolUse logs and refreshes own-project edits written with -R before subcommand (follow-up #0 / #3890).
+  for cmd in \
+    'gh issue -R example/alpha edit 5 --body x' \
+    'gh -R example/alpha issue edit 5 --body x'; do
+    : > "$FL_ASKLOG"; : > "$FL_RL"
+    out=$(fl_post "$cmd" $'https://github.com/example/alpha/issues/5\n')
+    [ -z "$out" ] || fail "unexpected PostToolUse block for '$cmd': $out"
+    grep -qxF 'alpha control refresh 5' "$FL_ASKLOG" \
+      || fail "_edited() did not refresh release for '$cmd': $(cat "$FL_ASKLOG" 2>/dev/null)"
+    jq -e '.source == "lane-fast" and .action == "edit" and .issues == [5]' "$FL_RL" >/dev/null \
+      || fail "fast lane edit '$cmd' was not logged: $(cat "$FL_RL")"
+  done
+
+  # 6. PostToolUse refuses foreign returned URL (transferred issue) without refresh or ruling log.
+  for cmd in 'gh issue edit 5 --body-file b.md' 'gh issue -R example/alpha edit 5 --body x'; do
+    : > "$FL_ASKLOG"; : > "$FL_RL"
+    out=$(fl_post "$cmd" $'https://github.com/other/beta/issues/5\n')
+    jq -e '.decision == "block" and (.reason | contains("fast lane"))' <<<"$out" >/dev/null \
+      || fail "expected block for foreign returned URL ('$cmd'), got: $out"
+    [ ! -s "$FL_ASKLOG" ] || fail "foreign returned URL ('$cmd') triggered control refresh: $(cat "$FL_ASKLOG")"
+    [ ! -s "$FL_RL" ] || fail "foreign returned URL ('$cmd') logged a ruling: $(cat "$FL_RL")"
+  done
+
+  # 7. Failed edit (exitCode 1) logs no ruling and triggers no refresh.
+  : > "$FL_ASKLOG"; : > "$FL_RL"
+  out=$(fl_post "gh issue edit 5 --body-file b.md" "" 1)
+  [ -z "$out" ] && [ ! -s "$FL_ASKLOG" ] && [ ! -s "$FL_RL" ] \
+    || fail "failed edit refreshed or logged: out=$out"
+}
+
 # Bug caught (#3890 slice 2): in a Fast lane session, gh issue edit was neither scoped to the Fast lane's own
 # repository nor logged with source lane-fast in rulings.jsonl, and PostToolUse skipped fast lane release refresh.
 t_lanefastedit() {
@@ -126,8 +175,13 @@ t_lanefastedit() {
   ! jq -e '.hookSpecificOutput.permissionDecisionReason // "" | contains("single plain command")' <<<"$out" >/dev/null \
     || fail "gh issue create heredoc mentioning gh issue edit was falsely refused as fast lane command: $out"
 
+  # 2b. Benign Fast lane commands remain allowed quietly even when PreToolUse forwards them.
+  out=$(fl_pre "ls -la")
+  [ -z "$out" ] || fail "benign Fast lane command was refused: $out"
+
   # 3. PreToolUse refuses gh issue edit targeting another repo, env overrides, foreign URLs, unknown flags, wrappers,
-  #    path prefixes, quoted gh, shell pipes, heredoc substitutions, or chains (E1).
+  #    path prefixes, quoted gh, shell pipes, heredoc substitutions, chains, flags before subcommand, intra-token quotes,
+  #    backslash escapes, or variable subcommands (E1, follow-up #0 / #3890).
   for bad in \
     "gh issue edit 5 -R other/beta --body-file b.md" \
     "gh issue edit 5 --repo=other/beta --title x" \
@@ -143,7 +197,16 @@ t_lanefastedit() {
     "\"gh\" issue edit 5 -R other/beta --body x" \
     "echo \"gh issue edit 5 -R other/beta --body x\" | bash" \
     $'bash -c "$(cat <<\'EOF\'\ngh issue edit 5 -R other/beta --body x\nEOF\n)"' \
-    $'git commit -m "$(cat <<EOF\n$(gh issue edit 5 -R other/beta --body x)\nEOF\n)"'; do
+    $'git commit -m "$(cat <<EOF\n$(gh issue edit 5 -R other/beta --body x)\nEOF\n)"' \
+    'gh issue -R other/beta edit 5 --body x' \
+    'gh -R other/beta issue edit 5 --body x' \
+    'g"h" issue edit 5 -R other/beta --body x' \
+    $'gh iss\'u\'e e"d"it 5 -R other/beta --body x' \
+    'g\h issue edit 5 -R other/beta --body x' \
+    'gh issue -R example/alpha edit 5 --body x' \
+    'echo ok && gh issue -R other/beta edit 5 --body x' \
+    'x=edit; gh issue $x 5 -R other/beta --body x' \
+    $'bash -c \'g\'\\\'\'h issue edit 5 -R other/beta --body x\''; do
     out=$(fl_pre "$bad")
     jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
       || fail "expected deny for '$bad', got: $out"
@@ -152,33 +215,5 @@ t_lanefastedit() {
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
     || fail "expected deny when GH_REPO=other/beta is in env, got: $out"
 
-  # 4. PostToolUse body edit refreshes release record and logs source lane-fast with issues: [5].
-  out=$(fl_post "gh issue edit 5 --body-file b.md" $'https://github.com/example/alpha/issues/5\n')
-  [ -z "$out" ] || fail "unexpected PostToolUse block on valid body edit: $out"
-  grep -qxF 'alpha control refresh 5' "$FL_ASKLOG" \
-    || fail "_edited() did not refresh release for fast lane body edit: $(cat "$FL_ASKLOG" 2>/dev/null)"
-  jq -e '.source == "lane-fast" and .pick == "lane-fast" and .action == "edit" and .issues == [5] and (.id | test("^r-[0-9]{8}-[0-9]{6}-lf-[0-9a-f]{6}$"))' "$FL_RL" >/dev/null \
-    || fail "unexpected fast lane body edit ruling row: $(cat "$FL_RL")"
-
-  # 5. PostToolUse title-only edit skips control refresh but still logs source lane-fast.
-  : > "$FL_ASKLOG"; : > "$FL_RL"
-  out=$(fl_post "gh issue edit 6 --title 'New title'" $'https://github.com/example/alpha/issues/6\n')
-  [ -z "$out" ] || fail "unexpected PostToolUse block on valid title edit: $out"
-  [ ! -s "$FL_ASKLOG" ] || fail "title-only edit unexpectedly triggered control refresh: $(cat "$FL_ASKLOG")"
-  jq -e '.source == "lane-fast" and .action == "edit" and .issues == [6]' "$FL_RL" >/dev/null \
-    || fail "fast lane title-only edit was not logged: $(cat "$FL_RL")"
-
-  # 6. PostToolUse refuses foreign returned URL (transferred issue) without refresh or ruling log.
-  : > "$FL_ASKLOG"; : > "$FL_RL"
-  out=$(fl_post "gh issue edit 5 --body-file b.md" $'https://github.com/other/beta/issues/5\n')
-  jq -e '.decision == "block" and (.reason | contains("fast lane"))' <<<"$out" >/dev/null \
-    || fail "expected block for foreign returned URL, got: $out"
-  [ ! -s "$FL_ASKLOG" ] || fail "foreign returned URL triggered control refresh: $(cat "$FL_ASKLOG")"
-  [ ! -s "$FL_RL" ] || fail "foreign returned URL logged a ruling: $(cat "$FL_RL")"
-
-  # 7. Failed edit (exitCode 1) logs no ruling and triggers no refresh.
-  : > "$FL_ASKLOG"; : > "$FL_RL"
-  out=$(fl_post "gh issue edit 5 --body-file b.md" "" 1)
-  [ -z "$out" ] && [ ! -s "$FL_ASKLOG" ] && [ ! -s "$FL_RL" ] \
-    || fail "failed edit refreshed or logged: out=$out"
+  fl_check_edit_post
 }

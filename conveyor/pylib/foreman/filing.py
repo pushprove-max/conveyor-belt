@@ -546,20 +546,22 @@ def _hold(gh, nums, pairs, bad, lists):
 
 
 def _edited_target(cmd, response):
-    """Parse a successful `gh issue edit <n>` call and stdout URL into (slug, number, url, has_body), or None."""
+    """Parse a successful `gh [-R r] issue [-R r] edit <n>` call and stdout URL into (slug, number, url, has_body), or None."""
     try:
         words = strict_words(cmd)
     except Refused:
         return None
+    parsed = filing_fast.parse_gh_edit(words)
     stdout = response.get("stdout")
     url = stdout.strip() if isinstance(stdout, str) else ""
-    if (words[:3] != ["gh", "issue", "edit"] or len(words) < 5
+    if (parsed is None or not parsed[1]
             or not url.startswith("https://") or not ISSUE.fullmatch(url.removeprefix("https://"))):
         return None
+    target_num, rest_opts = parsed
     owner, repo, _, number = url.split("/")[-4:]
-    if number != words[3]:
+    if number != target_num:
         return None
-    has_body = any(w.split("=")[0] in ("--body", "--body-file", "-b", "-F") for w in words[4:])
+    has_body = any(w.split("=")[0] in ("--body", "--body-file", "-b", "-F") for w in rest_opts)
     return f"{owner}/{repo}", number, url, has_body
 
 
