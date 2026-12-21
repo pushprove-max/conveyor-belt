@@ -111,3 +111,179 @@ t_planfilinglegacyready() {
   got=$(loop plan list | jq -c '.[0].filing | [.state, (.issues | map(.ready))]')
   [ "$got" = '["stopped",[null,null,null]]' ] || fail "non-done journal without ready should keep ready: null: $got"
 }
+
+# D1. Bug it catches: `plan file <id> --queue` released before all issues were held, attached and had mockups, released
+# children in separate writes, skipped a child with Depends on:, or released the parent umbrella.
+t_planfilequeue() {
+  local out=$T/$CASE/out snap got
+  pf_setup
+  pf_batch "$PFB2" "$PFB3"$'\n\nDepends on: @2'
+  # stub: snapshot state inside control release's openissues() read (one call per control release write)
+  cat > "$STUB/list-cmd" <<EOF
+echo "\$*" >> "\$STUB/rel-list"
+sub=\$(cat "\$STUB/subs" 2>/dev/null || :)
+mk=false; [ ! -f "$ST/mockups/100103.html" ] || mk=true
+jq -cn --slurpfile c "$ST/control.json" --slurpfile f "\$STUB/filed" --arg s "\$sub" --argjson m "\$mk" \
+  '{held: \$c[0].held, filed: (\$f | map(.number)), subs: (\$s | split("\n") | map(select(. != ""))), mockup: \$m}' >> "\$STUB/rel-snap"
+EOF
+  loop plan file "$PFID" --queue > "$out" 2>&1 || fail "plan file --queue failed: $(cat "$out")"
+  [ "$(wc -l < "$STUB/rel-list")" = 1 ] || fail "control release did not run in one write: $(wc -l < "$STUB/rel-list")"
+  snap=$(cat "$STUB/rel-snap")
+  jq -e '(.filed == [100101, 100102, 100103]) and (([100101, 100102, 100103] - .held) == []) and (.subs == ["100101 100102", "100101 100103"]) and .mockup' <<<"$snap" > /dev/null \
+    || fail "release ran before all issues were created held, attached and had mockups: $snap"
+  got=$(jq -c '[.held, (.released | keys), (.released["100102"] == .released["100103"]), (([100102, 100103] - .startSeen) == [])]' "$ST/control.json")
+  [ "$got" = '[[100101],["100102","100103"],true,true]' ] || fail "control record after --queue is wrong: $got ($(cat "$ST/control.json"))"
+  got=$(jq -sc '[map([.issue, .by])]' "$ST/holds-dropped.jsonl")
+  [ "$got" = '[[[100102,"owner"],[100103,"owner"]]]' ] || fail "holds-dropped.jsonl did not record both children released by owner: $got"
+  got=$(loop plan list | jq -c '.[0].filing | [.state, .queue, (.queued | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))]')
+  [ "$got" = '["done",true,true]' ] || fail "plan list filing fields wrong after --queue: $got"
+  grep -q '#100101 held as the parent, 2 queued' "$out" || fail "receipt missing parent/queued summary: $(cat "$out")"
+}
+
+# Bug it catches: a single-issue batch filed with --queue was treated as a parent umbrella and stayed held.
+t_planfilequeuesingle() {
+  local out=$T/$CASE/out b got
+  pf_setup_plain
+  printf '%s\n' '# Plan' '' '## Work items' '' '- Store the plan batch.' > "$T/$CASE/one.md"
+  loop plan artifact "$PFID" decision one "$T/$CASE/one.md" > /dev/null || fail "one.md could not be stored"
+  b=$(jq -cn --arg b "$PFB2" '{plan: "one", issues: [{title: "Plan batch store", body: $b}]}')
+  printf '%s\n' "$b" > "$T/$CASE/batch.json"
+  pf_put decision batch "$T/$CASE/batch.json"
+  pf_round '[]'
+  loop plan file "$PFID" --queue > "$out" 2>&1 || fail "single-issue plan file --queue failed: $(cat "$out")"
+  got=$(jq -c '[.held, (.released | keys), (([100101] - .startSeen) == [])]' "$ST/control.json")
+  [ "$got" = '[[],["100101"],true]' ] || fail "single issue was not released: $got"
+  got=$(pf_journal '[.state, .queue, (.queued != null)]')
+  [ "$got" = '["done",true,true]' ] || fail "single-issue journal wrong: $got"
+  grep -q '1 issue queued' "$out" || fail "single-issue receipt missing queued: $(cat "$out")"
+}
+
+# Bug it catches: `plan file --queue` released an issue stating no live benefit, or failed to name it in the receipt.
+t_planfilequeuebenefit() {
+  local out=$T/$CASE/out got
+  pf_setup
+  pf_batch "${PFB2/'Benefit: no batch is lost.'/'Benefit: Not measured.'}" "$PFB3"
+  loop plan file "$PFID" --queue > "$out" 2>&1 || fail "plan file --queue with benefit hold failed: $(cat "$out")"
+  got=$(jq -c '[.held, (.released | keys)]' "$ST/control.json")
+  [ "$got" = '[[100101,100102],["100103"]]' ] || fail "benefit-hold issue @2 was released or @3 was not: $got"
+  got=$(pf_journal '[.state, .queue, (.queued != null)]')
+  [ "$got" = '["done",true,true]' ] || fail "journal not done with queued set after benefit hold: $got"
+  grep -q 'held for no live benefit: @2 (#100102)' "$out" && grep -q '1 queued' "$out" \
+    || fail "receipt did not name @2 as held for no live benefit and 1 queued: $(cat "$out")"
+}
+
+# D2. Bug it catches: when the second create failed, an earlier issue was released, or continuing the filing without
+# --queue lost the journal's queue: true value or duplicated a create.
+t_planfilequeuecreatefail() {
+  local out=$T/$CASE/out got
+  pf_setup
+  # stub: time out on the second create so @2 is ambiguous on the first run
+  echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" --queue > "$out" 2>&1 || fail "expected stop when second create failed"
+  got=$(pf_journal '[.state, .queue, .queued, [.issues[] | .state]]')
+  [ "$got" = '["stopped",true,null,["filed","ambiguous","unfiled"]]' ] || fail "journal wrong after create failure: $got"
+  got=$(jq -c '[.held, .released]' "$ST/control.json")
+  [ "$got" = '[[100101],{}]' ] || fail "@1 did not stay held with nothing released on failed create: $got"
+  [ ! -e "$ST/holds-dropped.jsonl" ] || fail "something was released after create failure"
+  rm -f "$STUB/create-cmd"
+  loop plan file "$PFID" --not-filed > "$out" 2>&1 || fail "continue filing failed: $(cat "$out")"
+  [ "$(wc -l < "$STUB/filed")" = 3 ] || fail "continue filing duplicated a create: $(cat "$STUB/filed")"
+  got=$(jq -c '[.held, (.released | keys)]' "$ST/control.json")
+  [ "$got" = '[[100101],["100102","100103"]]' ] || fail "continue filing did not keep queue: true and release children: $got"
+  got=$(pf_journal '[.state, .queue, (.queued != null)]')
+  [ "$got" = '["done",true,true]' ] || fail "journal wrong after continue filing: $got"
+}
+
+# D3. Bug it catches: when `control release` was refused, the journal did not record stopped with the reason, issues
+# were unheld, or the next run re-filed them instead of retrying only the release.
+t_planfilequeuerefused() {
+  local out=$T/$CASE/out got
+  pf_setup
+  # stub: fail gh issue list so control release refuses in relsums() with a readable reason
+  echo 'echo "release blocked by test stub" >&2; exit 1' > "$STUB/list-cmd"
+  ! loop plan file "$PFID" --queue > "$out" 2>&1 || fail "expected failure when control release is refused"
+  got=$(pf_journal '[.state, .queue, .queued, (.reason | contains("could not release #100102, #100103") and contains("cannot read the open issues"))]')
+  [ "$got" = '["stopped",true,null,true]' ] || fail "journal did not stop with refusal reason: $(pf_journal .)"
+  got=$(jq -c '[.held, .released]' "$ST/control.json")
+  [ "$got" = '[[100101,100102,100103],{}]' ] || fail "issues did not stay held after release refusal: $got"
+  rm -f "$STUB/list-cmd"
+  loop plan file "$PFID" > "$out" 2>&1 || fail "retry after release refusal failed: $(cat "$out")"
+  [ "$(wc -l < "$STUB/filed")" = 3 ] || fail "retry filed issues again: $(wc -l < "$STUB/filed")"
+  got=$(jq -c '[.held, (.released | keys)]' "$ST/control.json")
+  [ "$got" = '[[100101],["100102","100103"]]' ] || fail "retry did not release children while keeping parent held: $got"
+  got=$(pf_journal '[.state, .queue, (.queued != null), .reason]')
+  [ "$got" = '["done",true,true,null]' ] || fail "journal not done after retry release: $got"
+}
+
+# D4. Bug it catches: `plan file <id>` without --queue released issues, wrote queue: true, or silently accepted
+# --queue when resuming or retrying a filing that started without --queue.
+t_planfilequeueno() {
+  local out=$T/$CASE/out got
+  pf_setup
+  # stub: fail edit of #100103 once so we can verify --queue is refused on a stopped queue: false filing
+  echo '[ "$n" != 100103 ] || [ ! -e "$STUB/edit-fail" ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd"
+  touch "$STUB/edit-fail"
+  ! loop plan file "$PFID" > "$out" 2>&1 || fail "expected stop on edit failure"
+  ! loop plan file "$PFID" --queue > "$out" 2>&1 && grep -q 'started without --queue' "$out" \
+    || fail "--queue was not refused on a stopped queue: false filing: $(cat "$out")"
+  rm -f "$STUB/edit-fail"
+  loop plan file "$PFID" > "$out" 2>&1 || fail "plan file without --queue failed: $(cat "$out")"
+  got=$(jq -c '[.held, .released]' "$ST/control.json")
+  [ "$got" = '[[100101,100102,100103],{}]' ] || fail "plan file without --queue released something: $got"
+  [ ! -e "$ST/holds-dropped.jsonl" ] || fail "holds-dropped.jsonl written without --queue"
+  got=$(loop plan list | jq -c '.[0].filing | [.state, .queue, .queued]')
+  [ "$got" = '["done",false,null]' ] || fail "plan list filing wrong without --queue: $got"
+  ! loop plan file "$PFID" --queue > "$out" 2>&1 && grep -q 'filed already without --queue' "$out" \
+    || fail "--queue was not refused on a done queue: false filing: $(cat "$out")"
+}
+
+# Bug it catches (planfiling(), lib/planrun.sh): legacy journals missing queue/queued did not default to false/null,
+# or a journal marked done with queue: true and queued: null was reported as done instead of stopped.
+t_planfilingqueued() {
+  local j got
+  pf_setup
+  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "initial filing failed: $(cat "$T/$CASE/out")"
+  j=$ST/plans/$PFID/filing/journal.json
+  jq -c 'del(.queue, .queued)' "$j" > "$j.new" && mv -f "$j.new" "$j" || fail "strip queue/queued"
+  got=$(loop plan list | jq -c '.[0].filing | [.state, .queue, .queued]')
+  [ "$got" = '["done",false,null]' ] || fail "legacy journal missing queue/queued did not default: $got"
+  jq -c '.queue = true | .queued = null' "$j" > "$j.new" && mv -f "$j.new" "$j" || fail "set queue true queued null"
+  got=$(loop plan list | jq -c '.[0].filing | [.state, .queue, .queued]')
+  [ "$got" = '["stopped",true,null]' ] || fail "done journal with queue: true and queued: null should read stopped: $got"
+}
+
+# Bug it catches (E1): `plan file <id> --queue` ran its child `control release` from $MAIN instead of $CALLED, so in a
+# Fast lane worktree it skipped both lanefastcheck()'s project check and lanefastlog()'s rulings.jsonl row.
+t_planfilequeuefast() {
+  local out=$T/$CASE/out fl other=$T/$CASE/other ofl=$T/$CASE/other-fast-lane rl got
+  pf_setup
+  rl=$ST/foreman/rulings.jsonl
+  fl=$R-fast-lane
+  git -C "$R" config extensions.worktreeConfig true || fail "worktreeConfig failed"
+  git -C "$R" worktree add -q -b fast-lane "$fl" HEAD || fail "fast lane worktree add failed"
+  git -C "$fl" config --worktree protocol.allow never || fail "fast lane protocol.allow failed"
+  mkdir -p "$other"
+  git -C "$other" init -q && git -C "$other" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init || fail "other init failed"
+  git -C "$other" config extensions.worktreeConfig true || fail "other worktreeConfig failed"
+  git -C "$other" worktree add -q -b fast-lane "$ofl" HEAD || fail "other fast lane worktree add failed"
+  git -C "$ofl" config --worktree protocol.allow never || fail "other fast lane protocol.allow failed"
+
+  # 1. From another project's Fast lane, the release step is refused and nothing is released or logged.
+  ! (cd "$ofl" && loop plan file "$PFID" --queue) > "$out" 2>&1 || fail "foreign fast lane plan file --queue should fail: $(cat "$out")"
+  got=$(pf_journal '[.state, .queue, .queued, (.reason | contains("only for its own project"))]')
+  [ "$got" = '["stopped",true,null,true]' ] || fail "foreign fast lane release did not stop with project refusal: $(pf_journal .)"
+  got=$(jq -c '[.held, .released]' "$ST/control.json")
+  [ "$got" = '[[100101,100102,100103],{}]' ] || fail "issues did not stay held on foreign fast lane refusal: $got"
+  [ ! -e "$rl" ] || fail "foreign fast lane refusal wrote rulings.jsonl: $(cat "$rl")"
+
+  # 2. From this project's own Fast lane, retry releases the children without re-filing and logs source lane-fast.
+  (cd "$fl" && loop plan file "$PFID") > "$out" 2>&1 || fail "own fast lane retry failed: $(cat "$out")"
+  [ "$(wc -l < "$STUB/filed")" = 3 ] || fail "own fast lane retry filed issues again: $(wc -l < "$STUB/filed")"
+  got=$(jq -c '[.held, (.released | keys)]' "$ST/control.json")
+  [ "$got" = '[[100101],["100102","100103"]]' ] || fail "own fast lane did not release children: $got"
+  [ -s "$rl" ] || fail "own fast lane release was not logged to $rl"
+  jq -e '.source == "lane-fast" and .pick == "lane-fast" and .action == "release" and .issues == [100102, 100103]' "$rl" > /dev/null \
+    || fail "unexpected fast lane release ruling row: $(cat "$rl")"
+  got=$(pf_journal '[.state, .queue, (.queued != null), .reason]')
+  [ "$got" = '["done",true,true,null]' ] || fail "journal not done after own fast lane release: $got"
+}

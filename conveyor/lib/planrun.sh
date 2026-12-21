@@ -831,9 +831,10 @@ planbatch() {
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
 }
 # <id> [list]: the plan's filing journal as the Board reads it (parts/plan-file.js filingOf): {state, reason,
-# repo, digest, running, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
-# command its journal names runs (a filing whose command ended is stopped by the next `plan file`, pfclaim()), mockup
-# true once the issue's mockup is stored; null with no journal.
+# repo, digest, running, queue, queued, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
+# command its journal names runs (a filing whose command ended is stopped by the next `plan file`, pfclaim()), queue
+# defaulting to false and queued to null when missing, mockup true once the issue's mockup is stored; null with no journal.
+# A filing is done only when each issue has ready != false and, with queue true, queued is set.
 planfiling() {
   local j=$PLANS/$1/filing/journal.json st pid ps r=false digest='' repo=''
   [ -f "$j" ] || { echo null; return 0; }
@@ -842,8 +843,11 @@ planfiling() {
   if [ "${2-}" = list ]; then
     digest=$(p_sha256 < "$j") && repo=$(pfrepo "$j" known) || return 1
   fi
-  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '(.state == "done") as $done | {state, reason, $repo, $digest, running: $r,
-    issues: [.issues[] | {at, title, state, url, number, ready: (if $done and (has("ready") | not) then true else .ready end), attached, ui, mockup: (.mockup != null)}]}' "$j"
+  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '(.queue == true) as $q | (.queued // null) as $qd
+    | (.state == "done" and all(.issues[]; .ready != false) and (($q | not) or $qd != null)) as $done
+    | {state: (if .state == "done" and ($done | not) then "stopped" else .state end), reason, $repo, $digest, running: $r,
+      queue: $q, queued: $qd,
+      issues: [.issues[] | {at, title, state, url, number, ready: (if $done and (has("ready") | not) then true else .ready end), attached, ui, mockup: (.mockup != null)}]}' "$j"
 }
 # <id>: true when the plan's newest start event has sharedAccount (its run spends the cards' Claude account, plango()),
 # else false, as the Board's Plan page reads it after a reload. A line still being added is not JSON yet: it is
@@ -891,7 +895,7 @@ plancmd() {
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
-    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-5] | file:[89])
+    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -929,7 +933,7 @@ plancmd() {
         || { plandie "plan budget takes <id> <dollars> [--rev <planRev>], not: $*; nothing changed"; return; }
       # A filing's --rev comes first, then pfclaim()'s own words; with no --rev, a fourth word is refused there.
       [[ $c != file || ${2-} != --rev || ${3-} =~ ^(0|[1-9][0-9]{0,8})$ ]] \
-        || { plandie "plan file takes <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: $*; nothing filed"; return; }
+        || { plandie "plan file takes <id> [--rev <planRev>] [--found <issue link> | --not-filed] [--queue], not: $*; nothing filed"; return; }
       [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
       [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
@@ -965,6 +969,6 @@ plancmd() {
         preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

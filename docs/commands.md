@@ -1200,7 +1200,8 @@ Plans:
   (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
   It is `"refused"` for a decision `batch` that a filing does not take (with `batchMissingMockup` when a valid unfrozen
   batch names a mockup the plan no longer has), and `null` when there is neither. Its `filing`
-  gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
+  gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), `queue`
+  (`true` or `false`), `queued` (the UTC time of the release, or `null`), and the
   state of each issue: `null` before a filing.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
@@ -1244,7 +1245,7 @@ Plans:
   needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
-- `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
+- `plan file <id> [--rev <planRev>] [--queue]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
   artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
   plan is at another revision: for example, when another session drafted the batch again after you checked it. The
   Board's **File** gives the revision you confirmed. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
@@ -1255,9 +1256,15 @@ Plans:
   first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
   (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
   child to `@1` (`parts`), and stores the mockup for each issue with a `Mockup lines:` line (`mockup`). The command
-  ignores examples in fenced code blocks. The plan's `filing/journal.json` records each issue's link,
-  its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
-  go on. When a filing goes on with at least one issue already filed and `planissues` refuses the issues left before it
+  ignores examples in fenced code blocks. With `--queue`, after all issues are ready, attached and have their mockups,
+  the command releases the batch's single issue, or all children (including those with `Depends on:`), in one write as
+  `control release` does. The parent stays held. An issue with no live benefit stays held and is named in the receipt.
+  The plan's `filing/journal.json` records each issue's link, its digest (sha256), `queue` (true or false), `queued`
+  (the UTC time of the release, or null) and each step done. A journal with neither field reads as `queue` false and
+  `queued` null. A filing is `done` only when each issue is ready and, with `queue` true, `queued` is set. When a
+  step fails after each issue is filed, run `plan file <id>` again to go on: it keeps the journal's `queue` value, and
+  if only the release failed, the issues stay held and the next run releases them without filing again. Passing
+  `--queue` for a filing that started without `--queue` is refused. When a filing goes on with at least one issue already filed and `planissues` refuses the issues left before it
   asks GitHub for one, the filing stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause
   is fixed. When no issue is filed yet, a refusal removes the filing folder and exits 2, so you can fix the batch and
   run `plan file <id>` again.
