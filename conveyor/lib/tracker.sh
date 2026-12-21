@@ -61,7 +61,7 @@ UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if 
   def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
 
 # Tracker issue key pattern (e.g. ENG-42): uppercase prefix starting with a letter, hyphen, positive integer.
-# shellcheck disable=SC2034 # read by commands/release-prep.sh
+# shellcheck disable=SC2034 # read by commands/release-prep.sh, lib/claim.sh and lib/push.sh
 TRACKER_KEY_RE='[A-Z][A-Z0-9]*-[1-9][0-9]*'
 # jq filter normalizing one trimmed line to a tracker key, positive integer string, or empty.
 # shellcheck disable=SC2034 # read by commands/release-prep.sh

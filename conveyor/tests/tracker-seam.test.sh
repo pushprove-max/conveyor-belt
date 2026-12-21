@@ -440,3 +440,24 @@ t_trackerrelnotes() {
   [ "$RC" = 0 ] && [ "$(grep -v '^conveyor: ' <<<"$direct")" = '[{"number":42,"key":"ENG-42","title":"Add widget","body":"widget body"},{"number":43,"key":"","title":"Local item","body":"local body"}]' ] \
     || fail "relissues did not preserve order or drop empty {} (rc=$RC): $direct"
 }
+
+# Bug caught (E3): conflictof() matched [A-Z][A-Z0-9]*-[0-9]+ instead of TRACKER_KEY_RE, so it accepted invalid
+# "Closes ENG-0" trailers that release-prep.sh refuses.
+t_trackerconflict() {
+  local base why='rebase onto main conflicts: CONFLICT (content): Merge conflict in a.txt' got
+  setup '[]'
+  echo v0 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm 'base' || fail "base commit failed"
+  base=$(git -C "$R" rev-parse HEAD)
+  echo v1 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'feat: widget\n\nCloses ENG-42' || fail "ENG-42 commit failed"
+  got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
+  [ "$got" = '{"reason":"Conflict in a.txt with ENG-42"}' ] || fail "conflictof missed Closes ENG-42: $got"
+  echo v2 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'feat: bad key\n\nCloses ENG-0' || fail "ENG-0 commit failed"
+  got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
+  [ "$got" = '{"reason":"Conflict in a.txt"}' ] || fail "conflictof accepted invalid Closes ENG-0: $got"
+  echo v3 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'fix: local\n\nCloses #43' || fail "#43 commit failed"
+  got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
+  [ "$got" = '{"reason":"Conflict in a.txt with #43"}' ] || fail "conflictof missed Closes #43: $got"
+  echo v4 > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm $'chore: card\n\nConveyor card c1-1' || fail "card commit failed"
+  got=$(fx_in 'conflictof "'"$R"'" "'"$base"'" "'"$why"'"' >/dev/null; cat "$T/$CASE/run.out")
+  [ "$got" = '{"reason":"Conflict in a.txt with card c1-1"}' ] || fail "conflictof missed Conveyor card trailer: $got"
+}

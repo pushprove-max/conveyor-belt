@@ -219,7 +219,6 @@ def get_tracker(
     env: Mapping[str, str] | None = None,
 ) -> TrackerBase:
     """Instantiate the active tracker driver for the project or explicit config."""
-    from . import cli
     from .base import TrackerError
 
     cfg, pack = _resolve_with_pack(config, repo_root=repo_root, env=env)
@@ -257,7 +256,7 @@ def get_tracker(
 
         owners = None
         if config is None:
-            raw_owners = cli._read_pack(cfg.get("repoRoot")).get("owners")
+            raw_owners = pack.get("owners")
             if isinstance(raw_owners, list):
                 owners = [x for x in raw_owners if isinstance(x, str)]
         try:

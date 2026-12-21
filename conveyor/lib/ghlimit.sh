@@ -101,11 +101,12 @@ ghresetsay() { # [<zone> [rest]]
 }
 # Keeps <ISO time> as GHLIMIT's until, written whole (a reader never sees half a file).
 ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$f" && mv -f "$f" "$GHLIMIT"; } # <ISO time>
-# The issue a card's brief is built from (cardissueof(), lib/card.sh), as gh issue view prints it: from the open issues
-# the pick read (ISSUES, asked() in lib/issues.sh) when that list holds its body, else asked of GitHub, gh's error on
-# stderr. Fails with 3 when GitHub's limit refused that read. Bug: each card asked GitHub again for the issue it was picked from.
-# With fresh, always asked of GitHub: a slice's parent (sliceget(), lib/paths.sh) is not the issue the pick read, and the
-# list can be older than the owner's last edit of it (land-branch reads no list). Bug: a part missed a ruling saved since.
+# The issue a card's brief is built from (cardissueof(), lib/card.sh), with {number, title, body, labels, milestone} and
+# optional key (when non-empty): from the open issues the pick read (ISSUES, asked() in lib/issues.sh) when that list
+# holds its body, else from tracker_call get_issue for a non-GitHub tracker or from GitHub (gh issue view), error on
+# stderr. Fails with 3 when a rate limit refused that read. Bug: each card asked GitHub again for the issue it was picked from.
+# With fresh, always asked of the active tracker: a slice's parent (sliceget(), lib/paths.sh) is not the issue the pick
+# read, and the list can be older than the owner's last edit of it (land-branch reads no list). Bug: a part missed a ruling saved since.
 ghissue() { # <issue> [fresh]
   local v f rc err a tt=github
   [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone} + (if (.key | type) == "string" and .key != "" then {key} else {} end)' "$ISSUES" 2>/dev/null) \

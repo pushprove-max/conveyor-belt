@@ -550,8 +550,9 @@ pickslices() { # <issue> <the open issues>
   { endedrecs; recs; olds; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
 }
 # The fields of <issue>'s picked line (pickrun()), from <the open issues>: its title, created time, origin
-# (cardorigin(), with the slices pickslices() reads), what it depends on, beyond the cap why (BEYOND), and with the
-# lanes (LANEOF) its kind and lane. Fails when they do not read as JSON.
+# (cardorigin(), with the slices pickslices() reads), what it depends on, optional key (when non-empty), url (when
+# present; null when empty or non-string), beyond the cap why (BEYOND), and with the lanes (LANEOF) its kind and lane.
+# Fails when they do not read as JSON.
 pickfields() { # <issue> <the open issues>
   local sp is
   is=$(jq -c --argjson n "$1" 'map(select(.number == $n))' <<<"$2") && is=$(ownbodied "$is") || return 1
