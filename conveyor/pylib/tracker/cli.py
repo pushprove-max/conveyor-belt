@@ -166,10 +166,17 @@ def _cmd_capabilities(args: list[str]) -> int:
     as_json, type_opt = _parse_capabilities_args(args)
     if type_opt is not None:
         tracker_type = type_opt
+        caps = capabilities_for(tracker_type)
     else:
         pack = _read_pack(_git_toplevel())
-        tracker_type = _tracker_block(pack)["type"]
-    caps = capabilities_for(tracker_type)
+        tracker = _tracker_block(pack)
+        tracker_type = tracker["type"]
+        if tracker_type == "github":
+            from . import get_tracker
+
+            caps = get_tracker(tracker).capabilities()
+        else:
+            caps = capabilities_for(tracker_type)
     if as_json:
         sys.stdout.write(json.dumps({"type": tracker_type, "capabilities": caps}, indent=2, sort_keys=True) + "\n")
     else:
@@ -248,6 +255,64 @@ def _check_auth_ref(tracker_type: str, auth_ref: str) -> dict[str, Any]:
     return {**_check_cli(tracker_type), "authRef": auth_ref}
 
 
+def _local_auth_check(tracker: dict[str, Any]) -> dict[str, Any]:
+    storage = tracker.get("storage", "state")
+    location = tracker.get("path")
+    detail = f"local tracker needs no credentials (storage={storage}"
+    if isinstance(location, str) and location:
+        detail += f", path={location}"
+    return {"name": "auth", "ok": True, "method": "none", "detail": f"{detail})"}
+
+
+def _github_reach(
+    tracker: dict[str, Any], root: str | None, *, include_auth: bool, remote: str | None = None
+) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
+    from . import get_tracker
+
+    cfg = tracker if remote is None or "remote" in tracker else {**tracker, "remote": remote}
+    reach = get_tracker(cfg, repo_root=root).reach_check()
+    items = reach.get("checks", [])
+    if not include_auth:
+        items = [item for item in items if item.get("name") != "auth"]
+    return (
+        reach.get("host") or tracker.get("host"),
+        reach.get("repo") or tracker.get("repo"),
+        reach.get("visibility"),
+        items,
+    )
+
+
+def _run_test_checks(
+    tracker: dict[str, Any], root: str | None, *, remote: str | None = None
+) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
+    tracker_type = tracker["type"]
+    auth_ref = tracker.get("authRef")
+    checks: list[dict[str, Any]] = [{"name": "config", "ok": True, "detail": f"tracker type {tracker_type}"}]
+    resolved_host = tracker.get("host")
+    resolved_repo = tracker.get("repo")
+    visibility: str | None = None
+    if tracker_type == "local":
+        checks.append(_local_auth_check(tracker))
+    elif "authRef" in tracker:
+        if not isinstance(auth_ref, str) or not auth_ref:
+            raise TrackerError("invalid tracker.authRef: expected a non-empty string")
+        auth_check = _check_auth_ref(tracker_type, auth_ref)
+        checks.append(auth_check)
+        if tracker_type == "github" and auth_check["ok"] and auth_check.get("method") == "cli":
+            resolved_host, resolved_repo, visibility, extra = _github_reach(
+                tracker, root, include_auth=False, remote=remote
+            )
+            checks.extend(extra)
+    elif tracker_type == "github":
+        resolved_host, resolved_repo, visibility, extra = _github_reach(
+            tracker, root, include_auth=True, remote=remote
+        )
+        checks.extend(extra)
+    else:
+        checks.append(_check_cli(tracker_type))
+    return resolved_host, resolved_repo, visibility, checks
+
+
 def _cmd_test(args: list[str]) -> int:
     if args == ["--json"]:
         as_json = True
@@ -255,34 +320,24 @@ def _cmd_test(args: list[str]) -> int:
         as_json = False
     else:
         raise _UsageError("tracker test accepts only optional --json")
-    pack = _read_pack(_git_toplevel())
+    root = _git_toplevel()
+    pack = _read_pack(root)
     tracker = _tracker_block(pack)
     tracker_type = tracker["type"]
-    auth_ref = tracker.get("authRef")
-    checks: list[dict[str, Any]] = [{"name": "config", "ok": True, "detail": f"tracker type {tracker_type}"}]
-    if tracker_type == "local":
-        storage = tracker.get("storage", "state")
-        location = tracker.get("path")
-        detail = f"local tracker needs no credentials (storage={storage}"
-        if isinstance(location, str) and location:
-            detail += f", path={location}"
-        detail += ")"
-        checks.append({"name": "auth", "ok": True, "method": "none", "detail": detail})
-    elif "authRef" in tracker:
-        if not isinstance(auth_ref, str) or not auth_ref:
-            raise TrackerError("invalid tracker.authRef: expected a non-empty string")
-        checks.append(_check_auth_ref(tracker_type, auth_ref))
-    else:
-        checks.append(_check_cli(tracker_type))
+    resolved_host, resolved_repo, visibility, checks = _run_test_checks(
+        tracker, root, remote=_default_remote(pack)
+    )
     ok = all(item["ok"] for item in checks)
     payload: dict[str, Any] = {
         "ok": ok,
         "type": tracker_type,
-        "host": tracker.get("host"),
-        "repo": tracker.get("repo"),
-        "authRef": auth_ref,
+        "host": resolved_host,
+        "repo": resolved_repo,
+        "authRef": tracker.get("authRef"),
         "checks": checks,
     }
+    if visibility is not None:
+        payload["visibility"] = visibility
     if as_json:
         sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     else:
