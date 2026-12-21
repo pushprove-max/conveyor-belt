@@ -172,7 +172,7 @@ def need_item($k; $title):
      reason: ((.reason // .title // "The engine is stopped") | squeeze)}
   elif $k == "tests" then
     {kind: $k, card: null, issue: (.issue // null), name: null,
-     reason: (("the whole test fails on main (\(if (.issue | numbers | select(. > 0)) then "#\(.issue)" else "no issue filed" end)): \((.cases | arrays | map(tostring) | select(. != []) | join(", ")) // "no case named")") | squeeze)}
+     reason: (("the whole test fails on main (\((.issue | numbers | select(. > 0) | "#\(.)") // "no issue filed")): \((.cases | arrays | map(tostring) | select(. != []) | join(", ")) // "no case named")") | squeeze)}
   elif $k == "engines" then
     {kind: $k, card: null, issue: null, name: null,
      reason: (("the plugin commit \(.commit // "") was not taken: \(.reason // "")") | squeeze)}

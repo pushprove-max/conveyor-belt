@@ -279,7 +279,8 @@ t_statuskept() {
 }
 
 # Bug caught (E1): status dropped Needs-you kinds defined in .claude/scripts/dashboard_needs.json (tests/mainTest,
-# engines, testRules, prices, unserved, pick), or emitted empty prices / zero-count unserved items.
+# including when mainTest.issue is null or 0, engines, testRules, prices, unserved, pick), or emitted empty prices /
+# zero-count unserved items.
 t_statusneeds() {
   local out snap_t err=$T/$CASE/err rc
   setup '[]'
@@ -318,6 +319,19 @@ t_statusneeds() {
   out=$(loop status --json 2>"$err") || fail "status empty prices failed: $(cat "$err")"
   jq -e '.needsYou.count == 5 and (any(.needsYou.items[]; .kind == "prices") | not)' <<<"$out" >/dev/null \
     || fail "empty prices should emit no item: $out"
+
+  # Bug caught: mainTest with issue null or 0 (before an issue is filed) must still emit a tests item
+  local no_iss expect
+  for no_iss in null 0; do
+    expect='the whole test fails on main (no issue filed): t_foo, t_bar'
+    jq -c --argjson iss "$no_iss" '.mainTest = {issue: $iss, cases: ["t_foo", "t_bar"]}' "$ST/snapshot.json" > "$ST/snapshot.json.new" \
+      && mv -f "$ST/snapshot.json.new" "$ST/snapshot.json" || fail "could not set mainTest.issue=$no_iss"
+    out=$(loop status --json 2>"$err") || fail "status mainTest.issue=$no_iss failed: $(cat "$err")"
+    jq -e --argjson iss "$no_iss" --arg reason "$expect" '
+      .needsYou.count == 5
+      and any(.needsYou.items[]; .kind == "tests" and .issue == $iss and .reason == $reason)
+    ' <<<"$out" >/dev/null || fail "mainTest.issue=$no_iss dropped or misformatted tests item: $out"
+  done
 }
 
 # Bug caught (E2): an issue forced past its dependencies appeared in both queue.order and queue.waiting, so status
