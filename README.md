@@ -590,7 +590,7 @@ Setup holds every open issue and starts new issues held by default, so Conveyor 
 
 ## Commands
 
-From a terminal, use `conveyor setup` (or `conveyor setup --board-only`), `conveyor login <claude|codex|opencode|agy|gh>`, `conveyor board --open` and `conveyor doctor`. See [Commands](docs/commands.md) for every `conveyor.sh` shell command.
+From a terminal, use `conveyor help` (or `conveyor help <command>`) to list commands and view usage. Use `conveyor setup` (or `conveyor setup --board-only`), `conveyor login <claude|codex|opencode|agy|gh>`, `conveyor board --open` and `conveyor doctor` to configure and check a project. See [Commands](docs/commands.md) for every `conveyor.sh` shell command.
 
 With the optional Claude Code plugin installed, you can run these slash commands inside Claude Code:
 

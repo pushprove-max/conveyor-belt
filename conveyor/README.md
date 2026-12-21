@@ -4236,3 +4236,16 @@ and Enter to answer in the picker. Waiting costs no model turns. Each action can
 release runs to finish before it restarts `conveyor-machine`. Set `CONVEYOR_RESTART_LIMIT` in the environment to a
 positive whole number of minutes. When cards or a release run still run at that limit, the command removes the restart
 marker, leaves the service running, names each busy project and exits with an error.
+
+## Help
+
+`conveyor.sh help`, `-h`, `--help`, and no arguments source `commands/help.sh` before `lib/paths.sh`, the older-copy
+handoff check, and `lib/records.sh`. They work outside a git checkout and create no state files. `help.sh` reads the
+`cmd` lines from `conveyor.sh` and prints the public commands in seven groups (`Core loop`, `Issues & cards`,
+`Rules & control`, `Tests & releases`, `Lanes & Foreman`, `Board & diagnostics`, and `Setup & login`), with an
+`Other` group for any unmapped public command. Internal commands with usage `-` are left out.
+
+`conveyor.sh help <command>` and `conveyor.sh <command> --help` print each usage line from the `cmd` table for that
+command, a short description, and a pointer to `docs/commands.md`. They exit 2 for unknown or internal commands and for
+extra arguments. `bin/conveyor` and `conveyor.sh` skip early `--help` dispatch for `release`, `gh-write`, and
+`foreman` because those commands handle or forward `--help` themselves. Use `help <command>` for them.

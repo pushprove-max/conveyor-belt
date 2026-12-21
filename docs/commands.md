@@ -352,13 +352,13 @@
 
 `conveyor.sh` is the `conveyor/conveyor.sh` of the release setup installed ([Install](setup.md#install)). Run it in
 the project's checkout. If you run it outside a git checkout or inside an install folder, it stops with exit 1 and says
-it cannot find the project's main checkout. `version` runs before checkout lookup, handoff checks, and state folder
-creation, so it works outside any git checkout and prints this copy's version and commit.
-`login <claude|codex|opencode|agy|gh> [--account <name>]` uses the same early dispatch so it runs outside any git
-checkout. It starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`,
-`opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's
-`configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets
-`CLAUDE_CONFIG_DIR`.
+it cannot find the project's main checkout. `version`, `login`, and `help` run before checkout lookup, handoff checks,
+and state folder creation, so they work outside any git checkout and create no state files.
+
+- `help` (also `-h`, `--help`, or no arguments) prints a grouped summary of commands from `conveyor.sh`'s command table and exits 0.
+- `help <command>` (also `<command> --help`) prints the exact usage lines for that command, a short description, and a pointer to `docs/commands.md`. It exits 2 for an unknown command. `release`, `gh-write`, and `foreman` keep their own `--help` handling, so use `help <command>` for them.
+- `version` prints this copy's version and commit.
+- `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the

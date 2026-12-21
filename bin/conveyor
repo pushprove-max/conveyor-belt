@@ -4,7 +4,7 @@
 # Reads the per-user default-version pointer (versions/<40-hex>/), sources portable.sh and the shared plain-JSON pin
 # reader (conveyor/lib/pluginpin.sh) from that installed version, and execs the project's pinned or taken commit (never
 # falling back to default-version on a missing, unreadable, malformed, or uninstalled explicit pin), or the default
-# version outside a configured project or for checkout-independent commands (version, login).
+# version outside a configured project or for checkout-independent commands (version, login, help).
 # Must parse in macOS's bash 3.2; conveyor.sh jumps to bash 5.1+ after exec.
 set -uo pipefail
 
@@ -45,10 +45,19 @@ fi
 . "$def_dir/conveyor/lib/pluginpin.sh" || exit 1
 command -v jq >/dev/null 2>&1 || { echo "conveyor: jq is required; run install.sh or install jq" >&2; exit 1; }
 
+if [ $# -eq 0 ]; then
+  exec "$BASH" "$def_dir/conveyor/conveyor.sh"
+fi
 case ${1:-} in
-  version | login)
+  version | login | help | -h | --help)
     exec "$BASH" "$def_dir/conveyor/conveyor.sh" "$@" ;;
 esac
+if [ $# -eq 2 ] && [ "${2:-}" = --help ]; then
+  case ${1:-} in
+    release | gh-write | foreman) ;;
+    *) exec "$BASH" "$def_dir/conveyor/conveyor.sh" "$@" ;;
+  esac
+fi
 
 top='' main='' pack=''
 if [ -n "${CONVEYOR_MAIN:-}" ]; then

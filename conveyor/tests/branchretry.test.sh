@@ -147,9 +147,9 @@ t_branchretryfresh() {
   brsetup keep part
   out=$(loopstdb retry "$BRC" nonsense 2>&1); grep -qF 'split part' <<<"$out" && grep -qF -- '--fresh' <<<"$out" \
     || fail "the usage line of a bad retry call (retry $BRC nonsense) does not name split parts and --fresh: $out"
-  # The list of commands, printed for a call with no command, says `--fresh` takes a card id as it takes an issue (review E8).
-  out=$(loop 2>&1); grep -qF 'retry <issue | card id> [--fresh]' <<<"$out" \
-    || fail "the usage message of a call with no command (conveyor.sh) does not say retry takes --fresh with a card id: $out"
+  # `help retry` prints the exact usage line showing `--fresh` takes a card id as it takes an issue (review E8).
+  out=$(loop help retry 2>&1); grep -qF 'retry <issue | card id> [--fresh]' <<<"$out" \
+    || fail "conveyor.sh help retry does not say retry takes --fresh with a card id: $out"
   out=$(loopstdb retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked split part $PART failed: $out"
   [ -z "$(st "select(.card == \"$BRC\")")" ] && [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] \
     || fail "retry $BRC --fresh did not give the card back with its kept patch moved under kept-dropped: $out $(find "$ST" -name "$BRC*" 2>&1)"
