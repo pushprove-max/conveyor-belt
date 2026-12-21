@@ -417,15 +417,10 @@
       || (dr.live && dr.live.id === p.id && dr.live.run === p.run) || (dr.ran && dr.ran[p.id] === p.run)) return;
     follow(repo, p.id, p.run);
   }
-  function started(dr, live, mine) {
-    const start = mine.filter((e) => e.kind === 'start').pop();
-    if (!dr.shared) dr.shared = {};
-    const was = (dr.shared[live.id] || {}).on === true;
-    if (start) dr.shared[live.id] = { run: live.run, on: start.sharedAccount === true };
-    return was;
-  }
   function readLog(repo, live) {
-    const dr = draftOf(repo), reading = () => dr.live === live && !(view?.repo === repo && view.missingHost), stop = (text) => {
+    const dr = draftOf(repo), missing = () => view?.repo === repo && view.missingHost;
+    const clear = () => { if (window.PLAN_ACTIONS.dropLive(dr, live)) redraw(repo); };
+    const reading = () => dr.live === live && !missing(), stop = (text) => {
       if (dr.live === live) dr.live = null;
       if (text) say(repo, 'error', text, live.id);
       else if ((dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) || dr.note?.forLog === live) dr.note = null;
@@ -434,17 +429,19 @@
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
       reread(repo);
     };
+    if (missing()) return clear();
     if (!reading() || typeof window.fetch !== 'function') return;
     window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
       .then((j) => {
+        if (missing()) return clear();
         if (!reading()) return;
         if (!j || !Array.isArray(j.events) || !Number.isInteger(j.cursor) || j.cursor < live.cursor) throw new Error('the server gave no log of the shape the Board reads');
         const mine = j.events.filter((e) => e && typeof e === 'object' && e.run === live.run);
         live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
         const cleared = dr.note?.forLog === live;
         if (cleared) dr.note = null;
-        const was = started(dr, live, mine);
+        const was = window.PLAN_ACTIONS.started(dr, live, mine);
         const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
         if (end) {
@@ -455,6 +452,7 @@
         if (cleared || evChanged || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
       })
       .catch((e) => {
+        if (missing()) return clear();
         if (!reading()) return;
         const text = `The Board could not read the planner's answer: ${(e && e.message) || e}`;
         const r = readOf(repo), inList = plansIn(r).find((x) => x.id === live.id);
@@ -949,7 +947,9 @@
     if (!global && !next.keep) return false;
     const host = window.DASH_APP.partData('health')?.host, machine = host?.local ? 'local' : host?.name;
     const same = sameView(el, next.repo, global, machine, next.d);
-    if (view && (!same || (next.missingHost && !view.missingHost))) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false });
+    const lostHost = Boolean(view && next.missingHost && !view.missingHost);
+    if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
+    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false });
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
     view = { el, ctx, ...next, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };

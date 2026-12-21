@@ -277,6 +277,20 @@
     dr.liveEvents[live.id] = bucket;
     return changed;
   }
+  function started(dr, live, mine) {
+    const start = mine.filter((e) => e.kind === 'start').pop();
+    if (!dr.shared) dr.shared = {};
+    const was = (dr.shared[live.id] || {}).on === true;
+    if (start) dr.shared[live.id] = { run: live.run, on: start.sharedAccount === true };
+    return was;
+  }
+  // Clear a live log handle (and any error note owned by it) without disturbing cursor, ran, or liveEvents.
+  function dropLive(dr, live = dr?.live) {
+    if (!dr || !live || dr.live !== live) return false;
+    dr.live = null;
+    if (dr.note?.forLog === live) dr.note = null;
+    return true;
+  }
   const ACTIVITY_TONE = { start: 'info', saved: 'ok', note: 'warn', activity: 'quiet' };
   function activityEl(h, ctx, plan, live, dr) {
     const bucket = dr.liveEvents?.[plan.id];
@@ -381,5 +395,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, briefPreview, keepEvents, started, dropLive, discardDialog };
 })();

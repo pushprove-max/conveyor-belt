@@ -2021,3 +2021,97 @@ test('plan header shows Move to… beside Rename and gates filed, running, and m
   const wRunning = await openWith({ ...PLAN, state: 'running', live: { run: 1, kind: 'chat' } });
   assert.equal($(wRunning, `#plan-move-${PLAN.id}`).disabled, true, 'running plan disables Move to…');
 });
+
+function hostSnap(repos) {
+  const d = full();
+  d.panels.machine.data.repos = repos;
+  d.panels.rules.data.repo = 'Workshop';
+  d.panels.rules.data.repos = repos;
+  d.panels.rules.data.others = Object.fromEntries(repos.filter((r) => r !== 'Workshop').map((r) => [r, { ...d.panels.rules.data, repo: r }]));
+  return d;
+}
+
+async function openStudioRunning(plan) {
+  const w = v2({ query: '?tab=plan&project=Workshop' });
+  w.listNow = [plan];
+  w.plansReply = () => reply(w.listNow)();
+  w.logReply = { events: [], cursor: 1, more: false };
+  deliver(w, hostSnap(['Workshop', 'Studio']));
+  await settle(); await settle();
+  const scope = $(w, '#plan-scope');
+  scope.value = 'Studio';
+  scope.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(); await settle();
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+  return w;
+}
+
+// Bug it catches (follow-up of #3891): when view.missingHost made reading() false in readLog, readLog returned without
+// clearing dr.live, so after the project returned and the run ended, followLive skipped that run and turnCannot kept
+// refusing questions with "The planner is still writing its answer" until reload.
+test('a running plan cleared by missingHost allows planner turns after the project returns and the run ends', async () => {
+  const running = { ...RUNNING, live: { kind: 'chat', run: 2, alive: true, startedAt: new Date(Date.now() - 5000).toISOString() } };
+  const w = await openStudioRunning(running);
+  assert.deepEqual(w.logAsks, [`api/plans/${running.id}/log?repo=Studio&cursor=0`]);
+
+  // Remove Studio from the host file and let readLog's timer fire while missingHost is true.
+  next(w, hostSnap(['Workshop']));
+  await settle(); await settle();
+  assert.equal($(w, '.plan-head .plan-project-chip')?.textContent, 'Studio (not on this Board)');
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(w.logAsks.length, 1, 'no log fetch runs while the project is missing from the host file');
+
+  // Add Studio back and let the run finish.
+  w.listNow = [{ ...running, state: 'done', planRev: 2, live: null }];
+  next(w, hostSnap(['Workshop', 'Studio']));
+  await settle(); await settle();
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-head .plan-project-chip')?.textContent, 'Studio');
+
+  const custom = $(w, '#plan-dec-custom');
+  custom.value = 'Keep the compact layout';
+  custom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-apply').click();
+  await settle();
+  assert.doesNotMatch($(w, '#plan-bar')?.textContent || '', /still writing/i, 'turnCannot no longer blocks after missingHost clears dr.live');
+  assert.ok($(w, '#plan-confirm'), 'Apply arms the planner turn confirmation once the run has ended');
+});
+
+// Bug it catches (follow-up of #3891): dropping dr.live on missingHost must preserve the saved log cursor and must not
+// mark dr.ran, so if the project returns while the run is still active, followLive resumes reading /log from the saved
+// cursor and clears dr.live when the end event arrives.
+test('a running plan resumes log polling from its saved cursor when its project returns mid-run', async () => {
+  const running = { ...RUNNING, live: { kind: 'chat', run: 2, alive: true, startedAt: new Date(Date.now() - 5000).toISOString() } };
+  const w = await openStudioRunning(running);
+  assert.deepEqual(w.logAsks, [`api/plans/${running.id}/log?repo=Studio&cursor=0`]);
+
+  next(w, hostSnap(['Workshop']));
+  await settle(); await settle();
+  advance(w, 2000);
+  await settle(); await settle();
+
+  // Studio returns while run 2 is still active; the next log read should resume from cursor=1 and deliver end.
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  next(w, hostSnap(['Workshop', 'Studio']));
+  await settle(); await settle();
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.deepEqual(w.logAsks, [
+    `api/plans/${running.id}/log?repo=Studio&cursor=0`,
+    `api/plans/${running.id}/log?repo=Studio&cursor=1`,
+  ], 'followLive resumes /log from the saved cursor after missingHost clears dr.live');
+
+  w.listNow = [{ ...running, state: 'done', planRev: 2, live: null }];
+  advance(w, 2000);
+  await settle(); await settle();
+  const custom = $(w, '#plan-dec-custom');
+  custom.value = 'Keep the compact layout';
+  custom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-apply').click();
+  await settle();
+  assert.doesNotMatch($(w, '#plan-bar')?.textContent || '', /still writing/i);
+  assert.ok($(w, '#plan-confirm'));
+});

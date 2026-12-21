@@ -1347,3 +1347,29 @@ test('PLAN_ACTIONS.otherProjects and moveState gate moving plans between project
   assert.equal(moveState({ ...idle, filing: { state: 'stopped', issues: [{ state: 'ambiguous' }] } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'unfinished filing disables move');
   assert.equal(moveState({ ...idle, saved: { decision: false, filed: true, mockup: false, review: false } }, 'Workshop', ['Workshop', 'Studio']).disabled, true, 'saved filed flag disables move');
 });
+
+// Bug it catches (follow-up of #3891): clearing dr.live when missingHost interrupts readLog must not clobber a newer
+// live handle, must clear only a log-read error note owned by that handle, and must preserve cursor, ran, and liveEvents.
+test('PLAN_ACTIONS.dropLive clears only the matching live handle and its own log error note', () => {
+  const { dropLive } = ctx.window.PLAN_ACTIONS;
+  const oldLive = { id: '0123456789ab', run: 2, cursor: 3 };
+  const newLive = { id: '0123456789ab', run: 3, cursor: 0 };
+  const otherNote = { word: 'error', tone: 'bad', text: 'unrelated', forRun: { id: oldLive.id, run: 2 } };
+  const dr = { live: newLive, note: otherNote, cursor: { [oldLive.id]: 3 }, ran: {}, liveEvents: { [oldLive.id]: { run: 2, items: [1] } }, shared: { [oldLive.id]: { run: 2, on: true } } };
+
+  assert.equal(dropLive(dr, oldLive), false, 'stale live handle cannot clear a newer handle');
+  assert.equal(dr.live, newLive);
+  assert.equal(dr.note, otherNote);
+
+  assert.equal(dropLive(dr), true, 'omitting live clears the current handle');
+  assert.equal(dr.live, null);
+  assert.equal(dr.note, otherNote, 'forRun note is preserved');
+  assert.equal(dr.cursor[oldLive.id], 3, 'saved cursor is preserved');
+  assert.deepEqual(plain(dr.liveEvents[oldLive.id]), { run: 2, items: [1] }, 'live events are preserved');
+  assert.deepEqual(plain(dr.shared[oldLive.id]), { run: 2, on: true }, 'shared flag is preserved');
+
+  const drLog = { live: oldLive, note: { word: 'error', tone: 'bad', text: 'log failed', forLog: oldLive } };
+  assert.equal(dropLive(drLog, oldLive), true);
+  assert.equal(drLog.live, null);
+  assert.equal(drLog.note, null, 'forLog note owned by the dropped handle is cleared');
+});
