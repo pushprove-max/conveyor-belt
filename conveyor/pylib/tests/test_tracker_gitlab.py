@@ -1,0 +1,491 @@
+# SPDX-License-Identifier: Apache-2.0
+# unit: conveyor/pylib/tracker/gitlab.py
+# unit: conveyor/pylib/tracker/base.py
+# unit: conveyor/pylib/tracker/__init__.py
+# unit: conveyor/pylib/tracker/cli.py
+"""Unit tests for GitLab Tracker driver, factory wiring, and `tracker test` integration.
+
+Run by conveyor/unit/unit.sh when pylib/tracker/gitlab.py, pylib/tracker/base.py,
+pylib/tracker/__init__.py, or pylib/tracker/cli.py changes:
+PYTHONPATH=conveyor python3 -S -m unittest pylib.tests.test_tracker_gitlab.
+"""
+from __future__ import annotations
+
+import contextlib
+import email.message
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+import urllib.error
+import urllib.parse
+from typing import Any
+from unittest import mock
+
+from pylib.tracker import auth as tracker_auth
+from pylib.tracker import cli, get_tracker
+from pylib.tracker.base import CAPABILITY_KEYS, TrackerError, UnsupportedCapabilityError
+from pylib.tracker.gitlab import WITHDRAWN_LABEL, GitLabTracker
+
+
+class _FakeResponse:
+    def __init__(self, body: Any, headers: dict[str, str] | None = None, status: int = 200) -> None:
+        raw = body if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode("utf-8")
+        self._buf = io.BytesIO(raw)
+        self.headers = headers or {}
+        self.status = status
+
+    def read(self, n: int = -1) -> bytes:
+        return self._buf.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+def _http_error(url: str, code: int, body: str, headers: dict[str, str] | None = None) -> urllib.error.HTTPError:
+    msg = email.message.Message()
+    for key, value in (headers or {}).items():
+        msg[key] = value
+    return urllib.error.HTTPError(url, code, "Error", msg, io.BytesIO(body.encode("utf-8")))
+
+
+class _OpenerRecorder:
+    def __init__(self, handler) -> None:
+        self._handler = handler
+        self.requests: list[tuple[str, str, dict[str, str], Any]] = []
+
+    def build(self, *_handlers):
+        recorder = self
+
+        class _Opener:
+            def open(self, req, timeout=None):
+                body = json.loads(req.data.decode("utf-8")) if req.data is not None else None
+                headers = {k.lower(): v for k, v in req.header_items()}
+                recorder.requests.append((req.get_method(), req.full_url, headers, body))
+                return recorder._handler(req.get_method(), req.full_url, headers, body, timeout)
+
+        return _Opener()
+
+
+def _parse_url(url: str) -> tuple[str, dict[str, str]]:
+    parsed = urllib.parse.urlparse(url)
+    qs = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+    return parsed.path, qs
+
+
+def _init_git_repo(path: str, *, remote_url: str | None = None, pack: dict[str, Any] | None = None, remote: str = "origin") -> None:
+    os.makedirs(path, exist_ok=True)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    if remote_url is not None:
+        subprocess.run(["git", "-C", path, "remote", "add", remote, remote_url], check=True)
+    if pack is not None:
+        os.makedirs(os.path.join(path, ".conveyor"), exist_ok=True)
+        with open(os.path.join(path, ".conveyor", "project.json"), "w", encoding="utf-8") as f:
+            json.dump(pack, f)
+
+
+class GitLabTrackerContractTests(unittest.TestCase):
+    host = "gitlab.corp.example.com"
+    repo = "platform/core/infra-api"
+    encoded = "platform%2Fcore%2Finfra-api"
+    token = "glpat-unit-secret-8765"
+
+    def _tracker(self, **kw: Any) -> GitLabTracker:
+        env = kw.pop("env", {"GITLAB_TOKEN": self.token})
+        return GitLabTracker(host=kw.pop("host", self.host), repo=kw.pop("repo", self.repo), env=env, **kw)
+
+    def test_capabilities_edit_history_false_and_nested_url(self):
+        # Bug caught: GitLab advertising edit_history=True, close_on_push=False, or dropping nested subgroup slashes in URLs.
+        tr = self._tracker()
+        caps = tr.capabilities()
+        self.assertEqual(tuple(caps.keys()), CAPABILITY_KEYS)
+        self.assertFalse(caps["edit_history"])
+        self.assertTrue(caps["close_on_push"])
+        self.assertTrue(caps["subissues"])
+        self.assertTrue(caps["label_events"])
+        self.assertTrue(caps["forge"])
+        with self.assertRaises(UnsupportedCapabilityError):
+            tr.edit_history(1)
+        self.assertEqual(tr.issue_url("#42"), f"https://{self.host}/{self.repo}/-/issues/42")
+        self.assertEqual(
+            self._tracker(host="gitlab.com", repo="org/sub/app").issue_url(7),
+            "https://gitlab.com/org/sub/app/-/issues/7",
+        )
+        with self.assertRaises(ValueError):
+            tr.issue_url(0)
+
+    def test_auth_status_and_reach_check_visibility_and_failures(self):
+        # Bug caught: reach_check leaking tokens, mis-mapping internal visibility, or reporting ok=True when labels fail.
+        def ok_handler(method, url, _headers, _body, _timeout):
+            path, _qs = _parse_url(url)
+            if path == "/api/v4/user":
+                return _FakeResponse({"username": "alice"})
+            if path == f"/api/v4/projects/{self.encoded}":
+                return _FakeResponse({"path_with_namespace": self.repo, "visibility": "internal"})
+            if path == f"/api/v4/projects/{self.encoded}/labels":
+                return _FakeResponse([{"name": "P1"}])
+            raise AssertionError(f"unexpected {method} {url}")
+
+        rec = _OpenerRecorder(ok_handler)
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            res = self._tracker().reach_check()
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["visibility"], "private")
+        self.assertEqual(res["repo"], self.repo)
+        self.assertNotIn(self.token, json.dumps(res))
+        auth_check = next(c for c in res["checks"] if c["name"] == "auth")
+        self.assertEqual(auth_check["login"], "alice")
+
+        # 403 on labels must fail reach_check.
+        def bad_labels(method, url, _headers, _body, _timeout):
+            path, _qs = _parse_url(url)
+            if path == "/api/v4/user":
+                return _FakeResponse({"username": "alice"})
+            if path == f"/api/v4/projects/{self.encoded}":
+                return _FakeResponse({"path_with_namespace": self.repo, "visibility": "public"})
+            if path == f"/api/v4/projects/{self.encoded}/labels":
+                raise _http_error(url, 403, json.dumps({"message": "Forbidden"}))
+            raise AssertionError(f"unexpected {method} {url}")
+
+        rec2 = _OpenerRecorder(bad_labels)
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec2.build):
+            res2 = self._tracker().reach_check()
+        self.assertFalse(res2["ok"])
+        self.assertEqual(res2["visibility"], "public")
+        self.assertFalse(next(c for c in res2["checks"] if c["name"] == "labels")["ok"])
+
+        # 401 on /user must fail auth_status without leaking token.
+        rec3 = _OpenerRecorder(
+            lambda _m, u, *_a: (_ for _ in ()).throw(
+                _http_error(u, 401, json.dumps({"message": f"invalid token {self.token}"}))
+            )
+        )
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec3.build):
+            res3 = self._tracker().reach_check()
+        self.assertFalse(res3["ok"])
+        self.assertNotIn(self.token, json.dumps(res3))
+
+    def test_list_get_reopened_detection_comments_and_author_association(self):
+        # Bug caught: missed pagination, uncached members/all, system notes leaked into comments,
+        # edited comments missing lastEditedAt, or reopened system note missed when user_notes_count == 0.
+        member_calls = 0
+        notes_by_iid = {
+            "1": [
+                {"id": 10, "system": True, "body": "closed", "author": {"username": "owner_gl"}},
+                {"id": 11, "system": True, "body": "reopened", "author": {"username": "owner_gl"}},
+                {
+                    "id": 12,
+                    "system": False,
+                    "body": "Benefit approved: yes",
+                    "author": {"username": "owner_gl"},
+                    "created_at": "2026-12-20T01:00:00Z",
+                    "updated_at": "2026-12-20T01:00:00Z",
+                },
+                {
+                    "id": 13,
+                    "system": False,
+                    "body": "Edited note",
+                    "author": {"username": "owner_gl"},
+                    "created_at": "2026-12-20T02:00:00Z",
+                    "updated_at": "2026-12-20T02:05:00Z",
+                },
+            ],
+            # Even with user_notes_count == 0, system reopen note must be detected.
+            "2": [{"id": 20, "system": True, "body": "reopened"}],
+            "3": [
+                {"id": 30, "system": True, "body": "reopened"},
+                {"id": 31, "system": True, "body": "closed"},
+                {"id": 32, "system": False, "body": "reopened"},
+            ],
+            "4": [],
+        }
+        pages = {
+            "1": (
+                [
+                    {"iid": 1, "title": "One", "description": "desc", "labels": ["P1"], "state": "opened", "author": {"username": "owner_gl"}},
+                    {"iid": 2, "title": "Two", "description": "Follow-up of #1", "labels": [], "state": "opened", "author": {"username": "dev_gl"}, "user_notes_count": 0},
+                ],
+                {"X-Next-Page": "2"},
+            ),
+            "2": (
+                [
+                    {"iid": 3, "title": "Three", "description": "", "labels": [], "state": "opened", "author": {"username": "listed_owner"}},
+                    {"iid": 4, "title": "Four", "description": "", "labels": [], "state": "opened", "author": {"username": "guest_gl"}},
+                ],
+                {},
+            ),
+        }
+
+        def handler(method, url, _headers, body, _timeout):
+            nonlocal member_calls
+            path, qs = _parse_url(url)
+            if path == f"/api/v4/projects/{self.encoded}/members/all":
+                member_calls += 1
+                return _FakeResponse([
+                    {"username": "owner_gl", "access_level": 50},
+                    {"username": "dev_gl", "access_level": 30},
+                    {"username": "guest_gl", "access_level": 10},
+                ])
+            if path == f"/api/v4/projects/{self.encoded}/issues" and method == "GET":
+                self.assertEqual(qs.get("state"), "opened")
+                rows, hdrs = pages[qs["page"]]
+                return _FakeResponse(rows, headers=hdrs)
+            if path.endswith("/notes"):
+                iid = path.rsplit("/", 2)[-2]
+                return _FakeResponse(notes_by_iid[iid])
+            if path == f"/api/v4/projects/{self.encoded}/issues/1" and method == "GET":
+                return _FakeResponse({"iid": 1, "title": "One", "description": "desc", "labels": ["P1"], "state": "opened", "author": {"username": "owner_gl"}, "milestone": {"title": "v1.0"}})
+            if path == "/api/graphql":
+                return _FakeResponse({"data": {"project": {"workItems": {"nodes": [{"iid": "1", "state": "OPEN", "widgets": [{"parent": None, "children": {"nodes": [{"iid": "2", "state": "OPEN"}]}}]}], "pageInfo": {"hasNextPage": False, "endCursor": None}}}}})
+            raise AssertionError(f"unexpected {method} {url} {body}")
+
+        rec = _OpenerRecorder(handler)
+        tr = self._tracker(env={"GITLAB_TOKEN": self.token, "PACKOWNERS": json.dumps(["listed_owner"])})
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            issues = tr.list_issues(state="open")
+            detail = tr.get_issue(1)
+
+        self.assertEqual(member_calls, 1)
+        by_num = {i["number"]: i for i in issues}
+        self.assertEqual(by_num[1]["authorAssociation"], "OWNER")
+        self.assertEqual(by_num[1]["stateReason"], "REOPENED")
+        self.assertEqual(by_num[1]["parts"], [{"ref": "#2", "number": 2, "open": True}])
+        self.assertEqual(by_num[1]["labels"], [{"name": "P1"}])
+        self.assertEqual(by_num[2]["authorAssociation"], "COLLABORATOR")
+        self.assertEqual(by_num[2]["stateReason"], "REOPENED")
+        self.assertEqual(by_num[2]["umbrella"], 1)
+        self.assertEqual(by_num[3]["authorAssociation"], "OWNER")
+        # Latest system note was 'closed' and non-system 'reopened' must not trigger REOPENED.
+        self.assertIsNone(by_num[3]["stateReason"])
+        self.assertEqual(by_num[4]["authorAssociation"], "NONE")
+
+        self.assertEqual(detail["milestone"], {"title": "v1.0"})
+        self.assertEqual(len(detail["comments"]), 2)
+        self.assertIsNone(detail["comments"][0]["lastEditedAt"])
+        self.assertEqual(detail["comments"][1]["lastEditedAt"], "2026-12-20T02:05:00Z")
+
+    def test_crud_close_not_planned_and_reopen(self):
+        # Bug caught: wrong REST payloads for create/edit/comment/close/reopen, or missing withdrawal comment
+        # and conveyor-withdrawn label on not_planned.
+        def handler(method, url, _headers, body, _timeout):
+            path, _qs = _parse_url(url)
+            if path == f"/api/v4/projects/{self.encoded}/members/all":
+                return _FakeResponse([{"username": "alice", "access_level": 50}])
+            if path == f"/api/v4/projects/{self.encoded}/issues" and method == "POST":
+                self.assertEqual(body, {"title": "New", "description": "Body", "labels": "P1,bug"})
+                return _FakeResponse({"iid": 9, "title": "New", "description": "Body", "state": "opened", "labels": ["P1", "bug"], "author": {"username": "alice"}})
+            if path == f"/api/v4/projects/{self.encoded}/issues/9" and method == "PUT":
+                if body.get("state_event") == "close":
+                    return _FakeResponse({"iid": 9, "state": "closed"})
+                if body.get("state_event") == "reopen":
+                    return _FakeResponse({"iid": 9, "state": "opened"})
+                return _FakeResponse({"iid": 9, "title": body.get("title", "New"), "description": body.get("description", ""), "labels": [], "state": "opened"})
+            if path == f"/api/v4/projects/{self.encoded}/issues/9/notes" and method == "POST":
+                return _FakeResponse({"id": 77, "body": body["body"], "created_at": "2026-12-20T03:00:00Z"})
+            raise AssertionError(f"unexpected {method} {url} {body}")
+
+        rec = _OpenerRecorder(handler)
+        tr = self._tracker()
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            created = tr.create_issue("New", "Body", labels=["P1", "bug"])
+            self.assertEqual(created["key"], "#9")
+            self.assertEqual(created["authorAssociation"], "OWNER")
+
+            edited = tr.edit_issue(9, labels=[])
+            self.assertEqual(edited["labels"], [])
+            put_edit = next(r for r in rec.requests if r[0] == "PUT" and r[3] == {"labels": ""})
+            self.assertIsNotNone(put_edit)
+
+            note = tr.comment_issue(9, "Hello")
+            self.assertEqual(note["url"], f"https://{self.host}/{self.repo}/-/issues/9#note_77")
+
+            closed = tr.close_issue(9, reason="not_planned", withdrawn_label=True)
+            self.assertEqual(closed["stateReason"], "not_planned")
+            close_req = [r for r in rec.requests if r[0] == "PUT" and r[3].get("state_event") == "close"][-1]
+            self.assertEqual(close_req[3]["add_labels"], WITHDRAWN_LABEL)
+            note_bodies = [r[3]["body"] for r in rec.requests if r[0] == "POST" and r[1].endswith("/notes")]
+            self.assertIn("Closed as not planned (withdrawn).", note_bodies)
+
+            reopened = tr.reopen_issue(9, comment="Back open")
+            self.assertEqual(reopened["stateReason"], "REOPENED")
+
+        with self.assertRaises(ValueError):
+            tr.close_issue(9, reason="duplicate")
+        with self.assertRaises(ValueError):
+            tr.edit_issue(9)
+
+    def test_labels_events_search_and_rate_limit(self):
+        # Bug caught: wrong REST payloads for labels/resource_label_events/description search, or dropped rate-limit headers.
+        def handler(method, url, _headers, body, _timeout):
+            path, qs = _parse_url(url)
+            if path == f"/api/v4/projects/{self.encoded}/members/all":
+                return _FakeResponse([{"username": "alice", "access_level": 50}])
+            if path == f"/api/v4/projects/{self.encoded}/labels" and method == "GET":
+                return _FakeResponse([{"name": "P1", "color": "#ff0000", "description": "urgent"}])
+            if path == f"/api/v4/projects/{self.encoded}/labels" and method == "POST":
+                return _FakeResponse({"name": body["name"], "color": body["color"], "description": body.get("description", "")})
+            if path == f"/api/v4/projects/{self.encoded}/issues/9/resource_label_events":
+                return _FakeResponse([
+                    {"action": "add", "created_at": "2026-12-20T04:00:00Z", "user": {"username": "alice"}, "label": {"name": "benefit-approved"}},
+                    {"action": "remove", "created_at": "2026-12-20T04:05:00Z", "user": {"username": "bob"}, "label": {"name": "benefit-approved"}},
+                ])
+            if path == f"/api/v4/projects/{self.encoded}/issues" and method == "GET":
+                self.assertEqual(qs, {"state": "all", "search": "needle", "in": "description", "per_page": "100", "page": "1"})
+                return _FakeResponse([{"iid": 9, "title": "Found", "description": "has needle", "state": "closed", "labels": [WITHDRAWN_LABEL]}])
+            if path == "/api/v4/user":
+                return _FakeResponse(
+                    {"username": "alice"},
+                    headers={"RateLimit-Remaining": "599", "RateLimit-Limit": "600", "RateLimit-Reset": "1800000000", "Retry-After": "12"},
+                )
+            raise AssertionError(f"unexpected {method} {url} {body}")
+
+        rec = _OpenerRecorder(handler)
+        tr = self._tracker()
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            self.assertEqual(tr.list_labels()[0]["name"], "P1")
+            self.assertEqual(tr.create_label("triage", color="123456", description="desc")["color"], "#123456")
+            self.assertEqual(tr.create_label("plain")["color"], "#6b7280")
+
+            evs = tr.label_events(9)
+            self.assertEqual((evs[0]["__typename"], evs[0]["actor"], evs[0]["label"]), ("LabeledEvent", {"login": "alice"}, {"name": "benefit-approved"}))
+            self.assertEqual((evs[1]["__typename"], evs[1]["event"]), ("UnlabeledEvent", "unlabeled"))
+
+            self.assertEqual(tr.search_issues("needle")[0]["stateReason"], "NOT_PLANNED")
+
+            rl = tr.rate_limit()
+            self.assertEqual((rl["remaining"], rl["limit"], rl["retryAfter"]), (599, 600, 12))
+            self.assertIsNotNone(rl["resetAt"])
+
+    def test_work_items_attach_and_followup_fallback_with_no_error_swallow(self):
+        # Bug caught: Work Item mutation sending wrong hierarchyWidget input, missing Follow-up of #N fallback on
+        # older GitLab, duplicating Follow-up marker, or swallowing HTTP 500 GraphQL errors as fallback.
+        def wi_handler(method, url, _headers, body, _timeout):
+            path, _qs = _parse_url(url)
+            if path == "/api/graphql" and "workItems(iids" in body["query"]:
+                return _FakeResponse({
+                    "data": {
+                        "project": {
+                            "workItems": {
+                                "nodes": [
+                                    {"id": "gid://gitlab/WorkItem/100", "iid": "10"},
+                                    {"id": "gid://gitlab/WorkItem/101", "iid": "11"},
+                                ]
+                            }
+                        }
+                    }
+                })
+            if path == "/api/graphql" and "workItemUpdate" in body["query"]:
+                self.assertEqual(
+                    body["variables"]["input"],
+                    {"id": "gid://gitlab/WorkItem/101", "hierarchyWidget": {"parentId": "gid://gitlab/WorkItem/100"}},
+                )
+                return _FakeResponse({
+                    "data": {"workItemUpdate": {"workItem": {"id": "gid://gitlab/WorkItem/101", "iid": "11"}, "errors": []}}
+                })
+            raise AssertionError(f"unexpected {method} {url} {body}")
+
+        rec = _OpenerRecorder(wi_handler)
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            res = self._tracker().attach_subissues(10, [11])
+        self.assertEqual(res, {"parent": "#10", "attached": ["#11"], "method": "work_items"})
+
+        # Older self-hosted GitLab lacks workItems field -> idempotent Follow-up of #N fallback.
+        edited_bodies: list[str] = []
+
+        def old_gl_handler(method, url, _headers, body, _timeout):
+            path, _qs = _parse_url(url)
+            if path == "/api/graphql":
+                return _FakeResponse({"errors": [{"message": "Field 'workItems' doesn't exist on type 'Project'"}]})
+            if path == f"/api/v4/projects/{self.encoded}/issues/11" and method == "GET":
+                return _FakeResponse({"iid": 11, "description": "Child body"})
+            if path == f"/api/v4/projects/{self.encoded}/issues/12" and method == "GET":
+                return _FakeResponse({"iid": 12, "description": "Follow-up of #10\n\nAlready linked"})
+            if path == f"/api/v4/projects/{self.encoded}/issues/11" and method == "PUT":
+                edited_bodies.append(body["description"])
+                return _FakeResponse({"iid": 11, "description": body["description"], "state": "opened"})
+            raise AssertionError(f"unexpected {method} {url} {body}")
+
+        rec_old = _OpenerRecorder(old_gl_handler)
+        with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec_old.build):
+            fb = self._tracker().attach_subissues(10, [11, 12])
+        self.assertEqual(fb, {"parent": "#10", "attached": ["#11", "#12"], "method": "followup_note"})
+        self.assertEqual(edited_bodies, ["Follow-up of #10\n\nChild body"])
+
+        # HTTP 500 must fail loudly, not fall back to Follow-up note.
+        rec_500 = _OpenerRecorder(
+            lambda _m, u, *_a: (_ for _ in ()).throw(_http_error(u, 500, json.dumps({"message": "boom"})))
+        )
+        with (
+            mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec_500.build),
+            self.assertRaises(TrackerError),
+        ):
+            self._tracker().attach_subissues(10, [11])
+
+    def _run_cli_test(self, env: dict[str, str], rec: _OpenerRecorder) -> tuple[int, dict[str, Any], str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=False),
+            mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            rc = cli.main(["test", "--json"])
+        return rc, json.loads(out.getvalue()), out.getvalue()
+
+    def test_factory_and_cli_test_with_auth_ref_and_pack_remote(self):
+        # Bug caught: get_tracker dropping owners/useWorkItems or cli `tracker test` skipping GitLab API probes,
+        # leaking authRef tokens, ignoring pack.remote, or hiding authRef host mismatches.
+        secret = "glpat-cli-check-4321"
+        with tempfile.TemporaryDirectory() as tmp:
+            xdg = os.path.join(tmp, "xdg")
+            env = {"XDG_CONFIG_HOME": xdg, "HOME": os.path.join(tmp, "home")}
+            store = os.path.join(xdg, "conveyor", tracker_auth.AUTH_FILE)
+            tracker_auth.set_ref("gl-ref", tracker_type="gitlab", method="token", host=self.host, token=secret, path=store)
+            repo_dir = os.path.join(tmp, "repo")
+            _init_git_repo(
+                repo_dir,
+                remote_url=f"https://{self.host}/fork/ignored.git",
+                pack={"remote": "upstream", "owners": ["pack_owner"], "tracker": {"type": "gitlab", "host": self.host, "authRef": "gl-ref", "useWorkItems": False}},
+            )
+            subprocess.run(["git", "-C", repo_dir, "remote", "add", "upstream", f"https://{self.host}/{self.repo}.git"], check=True)
+            routes = {
+                "/api/v4/user": {"username": "alice"},
+                f"/api/v4/projects/{self.encoded}": {"path_with_namespace": self.repo, "visibility": "internal"},
+                f"/api/v4/projects/{self.encoded}/labels": [{"name": "P1"}],
+            }
+            rec = _OpenerRecorder(lambda _m, u, *_a: _FakeResponse(routes[_parse_url(u)[0]]))
+            orig_cwd = os.getcwd()
+            os.chdir(repo_dir)
+            try:
+                with mock.patch.dict(os.environ, env, clear=False), mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+                    drv = get_tracker()
+                    self.assertIsInstance(drv, GitLabTracker)
+                    assert isinstance(drv, GitLabTracker)
+                    self.assertFalse(drv._use_work_items)
+                    self.assertIn("pack_owner", drv._owners)
+                rc, data, raw = self._run_cli_test(env, rec)
+                self.assertEqual(rc, 0, raw)
+                self.assertEqual((data["ok"], data["repo"], data["visibility"]), (True, self.repo, "private"))
+                self.assertNotIn(secret, raw)
+                self.assertIn("****4321", raw)
+                self.assertEqual({c["name"] for c in data["checks"]}, {"config", "auth", "repo", "visibility", "labels"})
+
+                # Host mismatch must fail the auth check.
+                with open(os.path.join(repo_dir, ".conveyor", "project.json"), "w", encoding="utf-8") as f:
+                    json.dump({"tracker": {"type": "gitlab", "host": "other.example.com", "repo": self.repo, "authRef": "gl-ref"}}, f)
+                rc2, data2, _raw2 = self._run_cli_test(env, rec)
+                self.assertEqual(rc2, 1)
+                auth_c = next(c for c in data2["checks"] if c["name"] == "auth")
+                self.assertFalse(auth_c["ok"])
+                self.assertIn("configured for host", auth_c["detail"])
+            finally:
+                os.chdir(orig_cwd)
+
+
+if __name__ == "__main__":
+    unittest.main()

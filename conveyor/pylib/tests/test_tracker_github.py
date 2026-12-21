@@ -83,7 +83,7 @@ class GitHubHostAndEnvTests(unittest.TestCase):
             get_forge({"type": "github", "host": "git.corp.example.com", "forge": "none"}, repo_root="/tmp/none")
         )
         with self.assertRaises(TrackerError):
-            get_tracker({"type": "gitlab"}, repo_root="/tmp/none")
+            get_tracker({"type": "linear"}, repo_root="/tmp/none")
         with self.assertRaises(TrackerError):
             get_tracker({"type": "github", "host": "https://bad.example.com"}, repo_root="/tmp/none")
 

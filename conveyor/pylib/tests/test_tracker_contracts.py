@@ -162,10 +162,10 @@ class TrackerCliTests(unittest.TestCase):
         # Bug caught: tracker test leaking raw tokens/env values or passing missing/mismatched/non-string authRef.
         repo = os.path.join(self.tmp.name, "repo")
         secret = "tok-very-secret-5678"
-        auth.set_ref("gl-tok", tracker_type="gitlab", method="token", host="gitlab.example.com", token=secret)
-        auth.set_ref("gl-env", tracker_type="gitlab", method="env", host="gitlab.example.com", env_var="TEST_GL_TOK")
+        auth.set_ref("lin-tok", tracker_type="linear", method="token", host="api.linear.app", token=secret)
+        auth.set_ref("lin-env", tracker_type="linear", method="env", host="api.linear.app", env_var="TEST_LIN_TOK")
 
-        _init_git_repo(repo, pack={"tracker": {"type": "gitlab", "host": "gitlab.example.com", "authRef": "gl-tok"}})
+        _init_git_repo(repo, pack={"tracker": {"type": "linear", "host": "api.linear.app", "authRef": "lin-tok"}})
         os.chdir(repo)
         rc, out, err = _capture_cli(["test", "--json"])
         self.assertEqual(rc, 0, err)
@@ -174,21 +174,21 @@ class TrackerCliTests(unittest.TestCase):
 
         # Missing env var fails, present env var passes without printing its value.
         with open(os.path.join(repo, ".conveyor", "project.json"), "w", encoding="utf-8") as f:
-            json.dump({"tracker": {"type": "gitlab", "authRef": "gl-env"}}, f)
+            json.dump({"tracker": {"type": "linear", "authRef": "lin-env"}}, f)
         env_secret = "env-val-never-print"
         with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("TEST_GL_TOK", None)
+            os.environ.pop("TEST_LIN_TOK", None)
             rc, out, _err = _capture_cli(["test", "--json"])
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["ok"])
-        with mock.patch.dict(os.environ, {"TEST_GL_TOK": env_secret}, clear=False):
+        with mock.patch.dict(os.environ, {"TEST_LIN_TOK": env_secret}, clear=False):
             rc, out, err = _capture_cli(["test", "--json"])
             self.assertEqual(rc, 0, err)
             self.assertNotIn(env_secret, out)
 
         # Mismatched tracker type fails.
         with open(os.path.join(repo, ".conveyor", "project.json"), "w", encoding="utf-8") as f:
-            json.dump({"tracker": {"type": "github", "authRef": "gl-tok"}}, f)
+            json.dump({"tracker": {"type": "github", "authRef": "lin-tok"}}, f)
         rc, out, _err = _capture_cli(["test", "--json"])
         self.assertEqual(rc, 1)
         self.assertIn("expected 'github'", out)

@@ -87,13 +87,12 @@ def _resolve_azdo_config(out: dict[str, Any]) -> None:
         raise TrackerError("invalid tracker.authRef: expected a non-empty string")
 
 
-def resolve_tracker_config(
+def _resolve_with_pack(
     config: Mapping[str, Any] | None = None,
     *,
     repo_root: str | None = None,
     env: Mapping[str, str] | None = None,
-) -> dict[str, Any]:
-    """Resolve effective tracker settings from explicit config or `.conveyor/project.json`."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
     from . import cli
     from .base import TRACKER_TYPES, TrackerError
 
@@ -131,7 +130,26 @@ def resolve_tracker_config(
         default_rel = DEFAULT_STATE_SUBDIR if out["storage"] == "state" else DEFAULT_REPO_PATH
         out["path"] = validate_rel_dir(out.get("path"), default_rel)
     out["repoRoot"] = root
-    return out
+    return out, pack
+
+
+def _gitlab_auth_ref(cfg: Mapping[str, Any]) -> str | None:
+    from .base import TrackerError
+
+    auth_ref = cfg.get("authRef")
+    if auth_ref is not None and (not isinstance(auth_ref, str) or not auth_ref):
+        raise TrackerError("invalid tracker.authRef: expected a non-empty string")
+    return auth_ref
+
+
+def resolve_tracker_config(
+    config: Mapping[str, Any] | None = None,
+    *,
+    repo_root: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Resolve effective tracker settings from explicit config or `.conveyor/project.json`."""
+    return _resolve_with_pack(config, repo_root=repo_root, env=env)[0]
 
 
 def get_tracker(
@@ -144,7 +162,7 @@ def get_tracker(
     from . import cli
     from .base import TrackerError
 
-    cfg = resolve_tracker_config(config, repo_root=repo_root, env=env)
+    cfg, pack = _resolve_with_pack(config, repo_root=repo_root, env=env)
     tracker_type = cfg["type"]
     if tracker_type == "github":
         from .github import GitHubTracker
@@ -153,6 +171,24 @@ def get_tracker(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
+            repo_root=cfg.get("repoRoot"),
+            env=env,
+        )
+    if tracker_type == "gitlab":
+        from .gitlab import GitLabTracker
+
+        raw_wi = cfg.get("useWorkItems", True)
+        if not isinstance(raw_wi, bool):
+            raise TrackerError(f"invalid tracker.useWorkItems {raw_wi!r}: expected a boolean")
+        raw_owners = pack.get("owners") if config is None else config.get("owners")
+        owners = raw_owners if isinstance(raw_owners, list) else None
+        return GitLabTracker(
+            host=cfg["host"],
+            repo=cfg.get("repo"),
+            remote=cfg.get("remote", "origin"),
+            auth_ref=_gitlab_auth_ref(cfg),
+            use_work_items=raw_wi,
+            owners=owners,
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
@@ -221,14 +257,11 @@ def get_forge(
     if tracker_type == "gitlab":
         from ..forge.gitlab import GitLabForge
 
-        auth_ref = cfg.get("authRef")
-        if auth_ref is not None and (not isinstance(auth_ref, str) or not auth_ref):
-            raise TrackerError("invalid tracker.authRef: expected a non-empty string")
         return GitLabForge(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
-            auth_ref=auth_ref,
+            auth_ref=_gitlab_auth_ref(cfg),
             repo_root=cfg.get("repoRoot"),
             env=env,
         )

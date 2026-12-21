@@ -486,7 +486,7 @@ class GitLabForgeDriverTests(unittest.TestCase):
             self._forge().commit_status_get("abc123")
 
     def test_factory_registration_and_lazy_export(self):
-        # Bug caught: GitLab missing from resolve_tracker_config/get_forge, or get_tracker enabled before slice 2.
+        # Bug caught: GitLab missing from resolve_tracker_config/get_forge/get_tracker, or unimplemented type passing.
         self.assertIs(forge_pkg.GitLabForge, forge_gitlab.GitLabForge)
         cfg = resolve_tracker_config(
             {"type": "gitlab", "host": "gitlab.corp.example.com", "repo": "Platform/Core/infra-api"},
@@ -516,8 +516,12 @@ class GitLabForgeDriverTests(unittest.TestCase):
             get_forge({"type": "gitlab", "host": "https://bad.example.com"}, repo_root="/tmp/none")
         with self.assertRaises(TrackerError):
             get_forge({"type": "gitlab", "authRef": ""}, repo_root="/tmp/none")
+        from pylib.tracker.gitlab import GitLabTracker
+
+        tracker = get_tracker({"type": "gitlab", "host": "gitlab.corp.example.com", "repo": "platform/core/infra-api"}, repo_root="/tmp/none")
+        self.assertIsInstance(tracker, GitLabTracker)
         with self.assertRaises(TrackerError):
-            get_tracker({"type": "gitlab"}, repo_root="/tmp/none")
+            get_tracker({"type": "linear"}, repo_root="/tmp/none")
 
     def test_bridge_call_passes_auth_ref_through_get_forge(self):
         # Bug caught: get_forge dropping tracker.authRef so calls silently fall back to GITLAB_TOKEN.
