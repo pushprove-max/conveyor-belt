@@ -60,6 +60,7 @@ _DEFAULT_CAPABILITIES: dict[str, dict[str, bool]] = {
         "edit_history": False,
         "subissues": True,
         "rate_limit": True,
+        # Keep false until cardsubject() emits Fixes #N and pushclosed() polls non-GitHub trackers.
         "close_on_push": False,
         "forge": True,
         "issue_url": True,

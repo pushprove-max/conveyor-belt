@@ -265,4 +265,20 @@ def get_forge(
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
+    if tracker_type == "azure-devops":
+        from ..forge.azdo import AzdoForge
+
+        try:
+            return AzdoForge(
+                host=cfg.get("host"),
+                org=cfg.get("org"),
+                project=cfg.get("project"),
+                repo=cfg.get("repo"),
+                remote=cfg.get("remote", "origin"),
+                auth_ref=cfg.get("authRef"),
+                repo_root=cfg.get("repoRoot"),
+                env=env,
+            )
+        except (ValueError, TypeError) as err:
+            raise TrackerError(str(err)) from None
     raise TrackerError(f"forge driver for {tracker_type!r} is not implemented yet")

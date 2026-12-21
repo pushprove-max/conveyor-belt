@@ -6,6 +6,8 @@
 # unit: conveyor/pylib/tracker/cli.py
 # unit: conveyor/pylib/tracker/auth.py
 # unit: conveyor/pylib/tracker/base.py
+# unit: conveyor/pylib/forge/azdo.py
+# unit: conveyor/pylib/forge/__init__.py
 """Unit tests for the Azure DevOps Boards Tracker driver, HTML->Markdown conversion, and factory wiring."""
 from __future__ import annotations
 
@@ -22,7 +24,15 @@ import unittest
 from typing import Self
 from unittest import mock
 
-from pylib.tracker import auth, cli, get_tracker, resolve_tracker_config
+from pylib import forge as forge_pkg
+from pylib.forge.azdo import (
+    AUTO_CLOSE_ON_PUSH,
+    EDIT_HISTORY,
+    AzdoForge,
+    format_close_trailer,
+)
+from pylib.forge.base import ForgeError
+from pylib.tracker import auth, cli, get_forge, get_tracker, resolve_tracker_config
 from pylib.tracker.azdo import (
     AZDO_RESOURCE_ID,
     STATE_MAP_PRESETS,
@@ -702,6 +712,228 @@ class AzdoDriverApiTests(unittest.TestCase):
         )
         self.assertIsNone(label_events[0]["actor"])
         self.assertEqual(label_events[1]["actor"], {"login": "stranger@example.com"})
+
+
+class AzdoForgeTests(unittest.TestCase):
+    def _make_forge(self, handler, *, repo: str | None = "app"):
+        calls: list[tuple[str, str, object, dict[str, str]]] = []
+
+        def fake_open(req, timeout=None):
+            body = json.loads(req.data.decode("utf-8")) if req.data is not None else None
+            headers = {k.lower(): v for k, v in req.header_items()}
+            calls.append((req.get_method(), req.full_url, body, headers))
+            return handler(req.get_method(), req.full_url, body, headers)
+
+        forge = AzdoForge(
+            host="http://127.0.0.1:45678",
+            org="acme",
+            project="My Proj",
+            repo=repo,
+            auth_ref="ado-tok",
+            env={"XDG_CONFIG_HOME": "/tmp/unused", "HOME": "/tmp/unused"},
+        )
+        auth_patcher = mock.patch.object(
+            forge._tracker,
+            "_resolve_auth",
+            return_value=("Basic dGVzdA==", {"ok": True, "method": "token"}),
+        )
+        open_patcher = mock.patch.object(forge._tracker._opener, "open", side_effect=fake_open)
+        auth_patcher.start()
+        open_patcher.start()
+        self.addCleanup(auth_patcher.stop)
+        self.addCleanup(open_patcher.stop)
+        return forge, calls
+
+    def test_factory_lazy_export_capabilities_and_close_trailer(self):
+        # Bug caught: AzdoForge missing from get_forge/pylib.forge, tracker close_on_push enabled before engine wiring, or bad Fixes #N trailer.
+        self.assertIs(forge_pkg.AzdoForge, AzdoForge)
+        self.assertFalse(EDIT_HISTORY)
+        self.assertTrue(AUTO_CLOSE_ON_PUSH)
+        cfg = resolve_tracker_config(
+            {"type": "azure-devops", "host": "http://127.0.0.1:9999", "org": "acme", "project": "proj", "repo": "app"},
+            repo_root="/tmp/none",
+        )
+        forge = get_forge(cfg, repo_root="/tmp/none", env={"AZDO_PAT": "pat-1234"})
+        self.assertIsInstance(forge, AzdoForge)
+        assert isinstance(forge, AzdoForge)
+        self.assertEqual(forge.repo_slug(), "acme/proj/app")
+        self.assertEqual(forge.close_trailer("#42"), "Fixes #42")
+        self.assertEqual(format_close_trailer(99), "Fixes #99")
+        self.assertFalse(forge._tracker.capabilities()["close_on_push"])
+        self.assertFalse(forge._tracker.capabilities()["edit_history"])
+        self.assertIsNone(get_forge({"type": "azure-devops", "forge": "none"}, repo_root="/tmp/none"))
+        with self.assertRaises(TrackerError):
+            get_forge({"type": "azure-devops", "org": "acme", "project": "proj", "repo": "bad/repo"}, repo_root="/tmp/none")
+        for bad in (0, -1, True, "abc"):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                format_close_trailer(bad)  # type: ignore[arg-type]
+
+    def test_repo_slug_remote_detection_and_visibility(self):
+        # Bug caught: omitted repo picking a remote from another org/project or visibility failing to reuse tracker check.
+        def handler(method, url, _body, _headers):
+            if "/_apis/projects/My%20Proj?" in url:
+                return _FakeResp({"name": "My Proj", "visibility": "private"})
+            raise AssertionError(f"unexpected {method} {url}")
+
+        forge, _calls = self._make_forge(handler, repo=None)
+        mismatch = {"host": "http://127.0.0.1:45678", "org": "other", "project": "My Proj", "repo": "wrong"}
+        match = {"host": "http://127.0.0.1:45678", "org": "acme", "project": "my proj", "repo": "detected-repo"}
+        with mock.patch("pylib.forge.azdo.detect_azdo_coords", return_value=mismatch), self.assertRaises(ForgeError):
+            forge.repo_slug()
+        with mock.patch("pylib.forge.azdo.detect_azdo_coords", return_value=match):
+            self.assertEqual(forge.repo_slug(), "acme/My Proj/detected-repo")
+        self.assertEqual(forge.repo_visibility(), "private")
+        self.assertTrue(forge.merge_commit_allowed())
+
+        bad_forge, _ = self._make_forge(lambda *_a: _FakeResp({"visibility": "mystery"}))
+        with self.assertRaises(ForgeError):
+            bad_forge.repo_visibility()
+
+    def test_pr_lifecycle_list_view_create_edit_merge(self):
+        # Bug caught: wrong Azure Repos PR endpoints/payloads, missing lastMergeSourceCommit on complete, or bad status guards.
+        def handler(method, url, _body, _headers):
+            if method == "GET" and "/pullrequests?" in url:
+                return _FakeResp({
+                    "value": [{
+                        "pullRequestId": 7,
+                        "title": "Add widget",
+                        "status": "active",
+                        "sourceRefName": "refs/heads/feat/widget",
+                        "targetRefName": "refs/heads/main",
+                        "lastMergeCommit": {"commitId": "deadbeef"},
+                        "_links": {"web": {"href": "https://example.com/pr/7"}},
+                    }]
+                })
+            if method == "GET" and "/pullrequests/7?" in url:
+                return _FakeResp({
+                    "pullRequestId": 7,
+                    "title": "Add widget",
+                    "description": "Body text",
+                    "status": "active",
+                    "sourceRefName": "refs/heads/feat/widget",
+                    "targetRefName": "refs/heads/main",
+                    "lastMergeSourceCommit": {"commitId": "srcsha123"},
+                    "forkSource": {"repository": {"id": "fork-1"}},
+                })
+            if method == "POST" and "/pullrequests?" in url:
+                return _FakeResp({"pullRequestId": 8})
+            if method == "PATCH" and "/pullrequests/7?" in url:
+                return _FakeResp({"pullRequestId": 7, "status": "completed"})
+            raise AssertionError(f"unexpected {method} {url}")
+
+        forge, calls = self._make_forge(handler)
+        prs = forge.pr_list(state="open", head="feat/widget", base="main", limit=10)
+        self.assertEqual(prs[0]["number"], 7)
+        self.assertEqual(prs[0]["state"], "OPEN")
+        self.assertEqual(prs[0]["headRefName"], "feat/widget")
+        self.assertEqual(prs[0]["baseRefName"], "main")
+        self.assertEqual(prs[0]["mergeCommit"], {"oid": "deadbeef"})
+        self.assertEqual(prs[0]["url"], "https://example.com/pr/7")
+        self.assertIn("searchCriteria.status=active", calls[0][1])
+        self.assertIn("searchCriteria.sourceRefName=refs%2Fheads%2Ffeat%2Fwidget", calls[0][1])
+
+        viewed = forge.pr_view(7)
+        self.assertEqual(viewed["body"], "Body text")
+        self.assertTrue(viewed["isCrossRepository"])
+        self.assertTrue(viewed["url"].endswith("/_git/app/pullrequest/7"))
+
+        created = forge.pr_create(title="New PR", body="Desc", head="feat/x", base="main", draft=True)
+        self.assertEqual(created["number"], 8)
+        self.assertEqual(calls[2][2]["sourceRefName"], "refs/heads/feat/x")
+        self.assertTrue(calls[2][2]["isDraft"])
+
+        self.assertEqual(forge.pr_edit(7, title="Updated"), {"number": 7, "updated": True})
+        self.assertEqual(calls[3][0], "PATCH")
+        self.assertEqual(calls[3][2], {"title": "Updated"})
+        with self.assertRaises(ValueError):
+            forge.pr_edit(7)
+
+        merged = forge.pr_merge(7, method="squash")
+        self.assertEqual(merged, {"number": 7, "merged": True, "method": "squash"})
+        self.assertEqual(calls[-1][2], {
+            "status": "completed",
+            "lastMergeSourceCommit": {"commitId": "srcsha123"},
+            "completionOptions": {"mergeStrategy": "squash"},
+        })
+
+        for bad_pr in (
+            {"pullRequestId": 9, "status": "abandoned", "lastMergeSourceCommit": {"commitId": "abc"}},
+            {"pullRequestId": 9, "status": "active"},
+        ):
+            bad_forge, _ = self._make_forge(lambda _m, _u, _b, _h, p=bad_pr: _FakeResp(p))
+            with self.assertRaises(ForgeError):
+                bad_forge.pr_merge(9)
+        bad_list, _ = self._make_forge(lambda *_a: _FakeResp({"value": [123]}))
+        with self.assertRaisesRegex(ForgeError, "non-object"):
+            bad_list.pr_list()
+
+    def test_commit_statuses_get_and_set(self):
+        # Bug caught: commit status genre/name or state mapping mismatch or non-object rows silently dropped.
+        def handler(method, url, _body, _headers):
+            if method == "POST" and "/commits/abc123/statuses?" in url:
+                return _FakeResp({"state": "succeeded", "context": {"genre": "ci", "name": "build"}})
+            if method == "GET" and "/commits/abc123/statuses?" in url:
+                return _FakeResp({
+                    "value": [
+                        {"state": "succeeded", "context": {"genre": "ci", "name": "build"}},
+                        {"state": "failed", "context": {"name": "lint"}},
+                        {"state": "notApplicable", "context": {"genre": "ops", "name": "deploy"}},
+                    ]
+                })
+            raise AssertionError(f"unexpected {method} {url}")
+
+        forge, calls = self._make_forge(handler)
+        res = forge.commit_status_set(
+            "abc123", state="success", context="ci/build", description="ok", target_url="https://example.com/run/1"
+        )
+        self.assertEqual(res["state"], "success")
+        self.assertEqual(res["context"], "ci/build")
+        self.assertEqual(calls[0][2], {
+            "state": "succeeded",
+            "description": "ok",
+            "context": {"name": "build", "genre": "ci"},
+            "targetUrl": "https://example.com/run/1",
+        })
+        items = forge.commit_status_get("abc123")
+        self.assertEqual(
+            [(i["state"], i["context"]) for i in items],
+            [("success", "ci/build"), ("failure", "lint"), ("skipped", "ops/deploy")],
+        )
+        with self.assertRaises(ValueError):
+            forge.commit_status_set("abc123", state="bogus", context="ci/build")
+        bad_status, _ = self._make_forge(lambda *_a: _FakeResp({"value": ["bad"]}))
+        with self.assertRaisesRegex(ForgeError, "non-object"):
+            bad_status.commit_status_get("abc123")
+
+    def test_release_create_annotated_tag_fallback_and_refusals(self):
+        # Bug caught: release_create failing to create annotated git tag or accepting draft/prerelease/option-like tags.
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            subprocess.run(["git", "-C", tmp, "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", tmp, "config", "user.name", "Test User"], check=True)
+            subprocess.run(["git", "-C", tmp, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+            forge = AzdoForge(host="http://127.0.0.1:45678", org="acme", project="My Proj", repo="app", repo_root=tmp)
+
+            rel = forge.release_create("v1.2.3", title="Release 1.2.3", notes="Shipped")
+            self.assertEqual(rel["tag"], "v1.2.3")
+            self.assertTrue(rel["url"].endswith("/_git/app?version=GTv1.2.3"))
+            obj_type = subprocess.run(
+                ["git", "-C", tmp, "cat-file", "-t", "v1.2.3"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            self.assertEqual(obj_type, "tag")
+            msg = subprocess.run(
+                ["git", "-C", tmp, "tag", "-l", "--format=%(contents)", "v1.2.3"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            self.assertEqual(msg, "Release 1.2.3\n\nShipped")
+
+            with self.assertRaises(ForgeError):
+                forge.release_create("v1.2.3", title="dup")
+            with self.assertRaises(ForgeError):
+                forge.release_create("v1.2.4", draft=True)
+            with self.assertRaises(ForgeError):
+                forge.release_create("v1.2.5", prerelease=True)
+            with self.assertRaises(ValueError):
+                forge.release_create("-bad")
 
 
 if __name__ == "__main__":

@@ -24,9 +24,50 @@ EOF
   chmod +x "$AZ_BIN/az"
 }
 
+az_write_forge_routes() {
+  cat > "$AZ_DIR/mock_azdo_forge.py" <<'PY'
+def handle_get(p):
+    if p.endswith("/_apis/git/repositories/app/pullrequests"):
+        return 200, {"value": [{
+            "pullRequestId": 7, "title": "Add widget", "status": "active",
+            "sourceRefName": "refs/heads/feat/widget", "targetRefName": "refs/heads/main",
+            "lastMergeCommit": {"commitId": "deadbeef"},
+        }]}
+    if p.endswith("/_apis/git/repositories/app/pullrequests/7"):
+        return 200, {
+            "pullRequestId": 7, "title": "Add widget", "description": "PR body",
+            "status": "active", "sourceRefName": "refs/heads/feat/widget",
+            "targetRefName": "refs/heads/main",
+            "lastMergeSourceCommit": {"commitId": "srcsha123"},
+        }
+    if p.endswith("/_apis/git/repositories/app/commits/abc123/statuses"):
+        return 200, {"value": [
+            {"state": "succeeded", "context": {"genre": "ci", "name": "build"}},
+        ]}
+    return None
+
+def handle_post(p, body):
+    if p.endswith("/_apis/git/repositories/app/pullrequests"):
+        return 201, {"pullRequestId": 7, "title": body.get("title", "")}
+    if p.endswith("/_apis/git/repositories/app/commits/abc123/statuses"):
+        return 201, {"state": body.get("state"), "context": body.get("context")}
+    return None
+
+def handle_patch(p, body):
+    if p.endswith("/_apis/git/repositories/app/pullrequests/7"):
+        return 200, {"pullRequestId": 7, "status": body.get("status", "active")}
+    return None
+
+def handle(method, p, body):
+    res = handle_get(p) if method == "GET" else (handle_post(p, body) if method == "POST" else handle_patch(p, body))
+    return res if res is not None else (404, {"message": f"unexpected {method} {p}"})
+PY
+}
+
 az_write_server() {
   cat > "$AZ_DIR/mock_azdo.py" <<'PY'
 import http.server, json, sys, urllib.parse
+import mock_azdo_forge as forge_routes
 
 port_file, log_file, visibility = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -41,6 +82,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _read_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
 
     def _record(self, body=None):
         with open(log_file, "a", encoding="utf-8") as f:
@@ -80,11 +125,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 },
             ]})
         else:
-            self._reply(404, {"message": f"unexpected GET {p}"})
+            self._reply(*forge_routes.handle("GET", p, {}))
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+        body = self._read_body()
         self._record(body)
         p = urllib.parse.urlsplit(self.path).path
         if p.endswith("/_apis/wit/wiql"):
@@ -105,7 +149,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "relations": [],
             }]})
         else:
-            self._reply(404, {"message": f"unexpected POST {p}"})
+            self._reply(*forge_routes.handle("POST", p, body))
+
+    def do_PATCH(self):
+        body = self._read_body()
+        self._record(body)
+        self._reply(*forge_routes.handle("PATCH", urllib.parse.urlsplit(self.path).path, body))
 
 srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 with open(port_file, "w", encoding="utf-8") as f:
@@ -129,6 +178,7 @@ az_start_mock() {
   git -C "$AZ_REPO" remote add origin https://dev.azure.com/wrongorg/wrongproj/_git/wrongrepo
   git -C "$AZ_REPO" remote add upstream https://dev.azure.com/acme/myproj/_git/app
   az_write_stub
+  az_write_forge_routes
   az_write_server
   python3 "$AZ_DIR/mock_azdo.py" "$AZ_PORT_FILE" "$AZ_REQ_LOG" "${AZ_VIS:-private}" >/dev/null 2>&1 &
   AZ_MOCK_PID=$!
@@ -209,7 +259,7 @@ t_trackerazdocli() {
 
   out=$(cd "$AZ_REPO" && env -u CONVEYOR_MAIN PATH="$AZ_BIN:$PATH" HOME="$AZ_HOME" XDG_CONFIG_HOME="$AZ_XDG" \
     AZDO_PAT="$pat_secret" bash "$SRC/conveyor.sh" tracker capabilities --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && jq -e '.type == "azure-devops" and .capabilities.label_events == true and .capabilities.edit_history == false and .capabilities.subissues == true' <<<"$out" >/dev/null \
+  [ "$rc" = 0 ] && jq -e '.type == "azure-devops" and .capabilities.label_events == true and .capabilities.edit_history == false and .capabilities.close_on_push == false and .capabilities.subissues == true' <<<"$out" >/dev/null \
     || fail "capabilities azure-devops failed: rc=$rc out=$out"
 
   out=$(cd "$AZ_REPO" && env -u CONVEYOR_MAIN PATH="$AZ_BIN:$PATH" HOME="$AZ_HOME" XDG_CONFIG_HOME="$AZ_XDG" \
@@ -272,4 +322,59 @@ t_trackerazdocli() {
 
   # 7. Host-mismatch protection checks.
   az_check_host_refusals "$pat_secret" "$entra_secret"
+}
+
+# Bug caught: `conveyor/lib/tracker.sh` forge.* bridge failed to dispatch Azure Repos PR create/edit/list/view/merge,
+# commit statuses, or repo visibility/slug through `get_forge`, sent malformed completion payloads, or leaked tokens.
+t_trackerazdoforge() {
+  local AZ_DIR AZ_BIN AZ_HOME AZ_XDG AZ_REPO AZ_PORT_FILE AZ_PID_FILE AZ_REQ_LOG AZ_PORT AZ_MOCK_PID
+  local out rc pat_secret
+  az_start_mock
+  trap 'az_stop_mock' RETURN
+  pat_secret='pat_forge_secret_4321'
+  az_seed_auth_refs "$pat_secret"
+  printf '{"tracker":{"type":"azure-devops","host":"http://127.0.0.1:%s","org":"acme","project":"myproj","repo":"app","authRef":"ado-pat"}}\n' \
+    "$AZ_PORT" > "$AZ_REPO/.conveyor/project.json"
+
+  az_forge_call() {
+    (cd "$AZ_REPO" && env -u CONVEYOR_MAIN PATH="$AZ_BIN:$PATH" HOME="$AZ_HOME" XDG_CONFIG_HOME="$AZ_XDG" \
+      AZDO_PAT="$pat_secret" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; tracker_call "$@"' _ "$@")
+  }
+
+  out=$(az_forge_call forge.repo_slug 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = '"acme/myproj/app"' ] || fail "forge.repo_slug failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.repo_visibility 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = '"private"' ] || fail "forge.repo_visibility failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.pr_create '{"title":"Add widget","body":"Desc","head":"feat/widget","base":"main"}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$pat_secret"* ]] && jq -e '.number == 7 and (.url | endswith("/_git/app/pullrequest/7"))' <<<"$out" >/dev/null \
+    || fail "forge.pr_create failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.pr_edit '{"number":7,"title":"Renamed"}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.number == 7 and .updated == true' <<<"$out" >/dev/null \
+    || fail "forge.pr_edit failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.pr_list '{"state":"open","head":"feat/widget","base":"main"}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e 'length == 1 and .[0].number == 7 and .[0].state == "OPEN" and .[0].headRefName == "feat/widget"' <<<"$out" >/dev/null \
+    || fail "forge.pr_list failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.pr_view '{"number":7}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.number == 7 and .body == "PR body"' <<<"$out" >/dev/null \
+    || fail "forge.pr_view failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.pr_merge '{"number":7,"method":"squash"}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.number == 7 and .merged == true and .method == "squash"' <<<"$out" >/dev/null \
+    || fail "forge.pr_merge failed: rc=$rc out=$out"
+  jq -e 'select(.method == "PATCH" and .body.status == "completed" and .body.lastMergeSourceCommit.commitId == "srcsha123" and .body.completionOptions.mergeStrategy == "squash")' \
+    "$AZ_REQ_LOG" >/dev/null || fail "missing PR completion PATCH payload in log: $(cat "$AZ_REQ_LOG")"
+
+  out=$(az_forge_call forge.commit_status_set '{"ref":"abc123","state":"success","context":"ci/build","description":"ok"}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.state == "success" and .context == "ci/build"' <<<"$out" >/dev/null \
+    || fail "forge.commit_status_set failed: rc=$rc out=$out"
+
+  out=$(az_forge_call forge.commit_status_get '{"ref":"abc123"}' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e 'length == 1 and .[0].state == "success" and .[0].context == "ci/build"' <<<"$out" >/dev/null \
+    || fail "forge.commit_status_get failed: rc=$rc out=$out"
+  grep -q '"auth": "Basic ' "$AZ_REQ_LOG" || fail "expected Basic auth header on forge requests"
 }
