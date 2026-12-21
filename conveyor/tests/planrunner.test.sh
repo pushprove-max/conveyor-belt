@@ -18,7 +18,7 @@ pl_delta() {
 
 # A saved page alone cannot show a torn snapshot or partial text counted a second time.
 pl_preview() {
-  local id d base fd seq doc first='<html><style>p{color:red}</style><body><p>'
+  local id d base fd seq doc first=$'<html><style>\n  :root { --bg: #000; }\n  p{color:red}\n</style><body><p>'
   doc="${first}one</p><p>two</p></body></html>"
   pl_setup
   id=$(loop plan start --cli "$1" --model "$2" --effort high "$STUB/pl-msg") || fail "start $1"
@@ -35,13 +35,14 @@ pl_preview() {
   mkfifo "$STUB/pl-stream"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "stream"
   exec {fd}>"$STUB/pl-stream"
-  pl_delta "$1" "${first}one</p" >&"$fd"
+  pl_delta "$1" $'<!-- From: a.txt -->\n'"${first}one</p" >&"$fd"
   for seq in 1 2; do
     # Only the asynchronous writer knows when the descriptor is visible during the pause.
     wait_until "jq -e '.seq == $seq' '$base.json' >/dev/null 2>&1" || fail "no preview $seq"
     [ "$(cat "$base.html")" = "$first" ] || fail "unsafe preview $seq"
     loop plan list | jq -e --slurpfile m "$base.json" '.[0].live |
-      .streams and .activity == {reads:1, files:["a.txt"]} and .preview == ($m[0] | del(.run, .activity))
+      .streams and .activity == {reads:1, files:["a.txt"], phase:"writing", recent:["I will read the page first.", "Reading a.txt"]}
+      and .preview == ($m[0] | del(.run, .activity))
       and $m[0].run == 3 and .lastOutputAt > "2001"' >/dev/null || fail "missing preview or stale output at $seq"
     if [ "$seq" = 1 ]; then
       # The next delta alone must refresh the bar even when the watcher gets no usage.
@@ -163,10 +164,21 @@ t_planactivity() {
   jq -cn '["a.txt","missing",".conveyor/test-links.json","a.txt"][] |
     {type:"tool_use",part:{tool:"bash",state:{status:"completed",input:{command:("cat " + .)},output:"private"}}}' >&"$fd"
   wait_until "jq -e '.activity.reads == 3' '$d/2.preview.json' >/dev/null 2>&1" || fail "no read activity"
-  jq -e 'keys == ["activity","run"] and .activity == {reads:3, files:["a.txt",".conveyor/test-links.json","a.txt"]}' \
+  jq -e 'keys == ["activity","run"] and .activity == {reads:3, files:["a.txt",".conveyor/test-links.json","a.txt"],
+    phase:"reading", recent:["Running cat a.txt","Running cat missing","Running cat .conveyor/test-links.json","Running cat a.txt"]}' \
     "$d/2.preview.json" >/dev/null || fail "unexpected descriptor data"
   loop plan list | jq -e --slurpfile m "$d/2.preview.json" '.[0].live |
     .streams == false and .activity == $m[0].activity and .preview == null' >/dev/null || fail "wrong live activity"
+  # Bug it catches: thinking events on a mockup turn did not publish phase and recent before the next read.
+  printf '%s\n' '{"type":"reasoning","part":{"text":"Checking layout"}}' >&"$fd"
+  wait_until "jq -e '.activity.phase == \"thinking\"' '$d/2.preview.json' >/dev/null 2>&1" || fail "no thinking activity"
+  loop plan list | jq -e --slurpfile m "$d/2.preview.json" '.[0].live |
+    .streams == false and .activity == $m[0].activity and .activity.recent[-1] == "Thinking: Checking layout" and .preview == null' >/dev/null \
+    || fail "wrong live thinking activity"
+  # Bug it catches: planlive() accepted malformed phase or oversized recent instead of falling back to the default shape.
+  jq '.activity.phase = "bogus"' "$d/2.preview.json" > "$T/$CASE/bad.json" && mv "$T/$CASE/bad.json" "$d/2.preview.json"
+  loop plan list | jq -e '.[0].live.activity == {reads:0, files:[], phase:"starting", recent:[]}' >/dev/null \
+    || fail "malformed mockup phase was not rejected"
   exec {fd}>&-
   pl_wait "$id" 'done'
 }

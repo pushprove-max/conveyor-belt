@@ -18,6 +18,7 @@ _REDACT = (
     (re.compile(r"\b(?:gh[psou]_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})\b"), "[redacted]"),
 )
 _LEAD_SKIP = re.compile(r"^(?:\{|\[|<|---)")
+_DOC_STOP = re.compile(r"(?:^|-->\s*)(?:<!doctype\s+html\b|<html(?=[\s>])|<style(?=[\s>]))", re.IGNORECASE)
 _LEAD_TRIM = re.compile(r"^[#*>\s-]+")
 
 
@@ -236,14 +237,34 @@ def _toollabel(name, inp, prefixes):
     return label[:79] + "…" if len(label) > 80 else label
 
 
-def _statusline(txt, prefixes):
+def _status_scan(txt, prefixes):
     if not isinstance(txt, str) or not txt:
-        return ""
+        return "", False
+    fence = "```" in txt
+    in_comment = False
     for raw in txt.split("```", 1)[0].splitlines():
         line = raw.strip()
-        if line and not _LEAD_SKIP.match(line):
-            return _clean(_LEAD_TRIM.sub("", line), prefixes)
-    return ""
+        if not line:
+            continue
+        if in_comment:
+            if "-->" not in line:
+                continue
+            line = line.split("-->", 1)[1].strip()
+            in_comment = False
+            if not line:
+                continue
+        if _DOC_STOP.search(line):
+            return "", True
+        if line.startswith("<!--") and "-->" not in line:
+            in_comment = True
+            continue
+        if not _LEAD_SKIP.match(line):
+            return _clean(_LEAD_TRIM.sub("", line), prefixes), False
+    return "", fence
+
+
+def _statusline(txt, prefixes):
+    return _status_scan(txt, prefixes)[0]
 
 
 def _wt_prefixes(checkout):
@@ -300,15 +321,17 @@ class _Activity:
         if isinstance(delta, str) and delta:
             buf += delta
         if done or "\n" in buf:
-            line = _statusline(buf, self.prefixes)
+            # Inspect only newline-terminated lines while streaming so an unfinished fragment is not published.
+            text = buf if done else buf.rsplit("\n", 1)[0]
+            line, stop = _status_scan(text, self.prefixes)
             if line:
                 self.push(line)
                 if persist:
                     self.agent_done.add(key)
                 self.agent_buf.pop(key, None)
                 return
-            if done or "```" in buf:
-                if persist and "```" in buf:
+            if done or stop:
+                if persist and stop:
                     self.agent_done.add(key)
                 self.agent_buf.pop(key, None)
                 return

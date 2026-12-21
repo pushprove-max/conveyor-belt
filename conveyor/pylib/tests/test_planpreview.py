@@ -73,7 +73,91 @@ class Preview(unittest.TestCase):
                 result = {"type": "tool_result", "tool_use_id": str(i), "is_error": i == 6}
                 run.event({"type": "user", "message": {"content": [result]}})
             meta = json.loads(Path(d, "2.preview.json").read_bytes())
-            self.assertEqual(meta["activity"], {"reads": 6, "files": list("12345")})
+            self.assertEqual(meta["activity"], {
+                "reads": 6,
+                "files": list("12345"),
+                "phase": "reading",
+                "recent": [f"Reading {i}" for i in range(7)],
+            })
+
+    def test_describe_tracks_phase_and_recent_across_tool_thinking_and_writing(self):
+        # Bug it catches: Preview.describe() published only completed reads ({reads, files}), leaving phase and
+        # recent missing during tool, thinking, and writing events, or rewriting preview.json on unchanged HTML deltas.
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "a.txt")).write_text("hi\n", encoding="utf-8")
+            run = preview.Preview(f"{d}/2", 1000, d)
+            desc = Path(d, "2.preview.json")
+            with patch.object(preview, "writeatomic", wraps=preview.writeatomic) as write:
+                # Pending tool publishes reading phase before the read completes.
+                run.event({"type": "tool_use", "part": {"id": "o1", "tool": "read", "state": {"status": "pending", "input": {}}}})
+                self.assertEqual(json.loads(desc.read_bytes())["activity"], {
+                    "reads": 0, "files": [], "phase": "reading", "recent": ["Reading files"],
+                })
+                self.assertEqual(write.call_count, 1)
+                # Completed read upgrades the label in place and records reads + files.
+                run.event({"type": "tool_use", "part": {"id": "o1", "tool": "read", "state": {"status": "completed", "input": {"file_path": str(Path(d, "a.txt"))}}}})
+                self.assertEqual(json.loads(desc.read_bytes())["activity"], {
+                    "reads": 1, "files": ["a.txt"], "phase": "reading", "recent": ["Reading a.txt"],
+                })
+                self.assertEqual(write.call_count, 2)
+                # Thinking event updates phase immediately.
+                run.event({"event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "thinking"}})
+                self.assertEqual(json.loads(desc.read_bytes())["activity"], {
+                    "reads": 1, "files": ["a.txt"], "phase": "thinking", "recent": ["Reading a.txt"],
+                })
+                self.assertEqual(write.call_count, 3)
+                # Streamed writing status line transitions phase and appends once.
+                run.event({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
+                self.assertEqual(json.loads(desc.read_bytes())["activity"]["phase"], "writing")
+                self.assertEqual(write.call_count, 4)
+                run.event({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Drafting mockup.\n"}}})
+                self.assertEqual(json.loads(desc.read_bytes())["activity"], {
+                    "reads": 1, "files": ["a.txt"], "phase": "writing", "recent": ["Reading a.txt", "Drafting mockup."],
+                })
+                self.assertEqual(write.call_count, 5)
+                # Unchanged HTML delta must not trigger another descriptor write.
+                run.event({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "<html><body>hi</body></html>"}}})
+                self.assertEqual(write.call_count, 5)
+
+    def test_mockup_html_and_css_deltas_do_not_leak_into_recent(self):
+        # Bug it catches: E1 — streamed or whole mockup HTML/CSS (after <!-- From: ... -->, <!doctype html>, or <html>)
+        # leaked CSS rules such as ":root { --bg" or body lines into activity.recent, including on unindexed deltas.
+        with tempfile.TemporaryDirectory() as d:
+            desc = Path(d, "2.preview.json")
+            # Case 1: Indexed Claude delta matching the exact E1 proof, followed by CSS/body deltas.
+            run = preview.Preview(f"{d}/2", 2000, d)
+            run.event({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "<!-- From: a.css -->\n<!doctype html>\n<html><head><style>\n  :root { --bg"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": ": #fff; }\n  body { color: #000; }\n</style></head>\n<body>\nHello\n</body></html>"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+            self.assertEqual(json.loads(desc.read_bytes())["activity"], {
+                "reads": 0, "files": [], "phase": "writing", "recent": [],
+            })
+
+            # Case 2: Unindexed deltas split across comment/doctype/CSS and a second block with multi-line comment.
+            run = preview.Preview(f"{d}/2", 2000, d)
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "<!-- From:\n"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "  a.css -->\n<!doctype html>\n<html><style>\n  :root { --bg"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": ": #000; }\n</style><body>Body line\n</body></html>"}}})
+            # Whole assistant message with same-line comment + HTML.
+            run.event({"type": "assistant", "message": {"content": [{"type": "text", "text": "<!-- From: a.css --><html><head><style>\n  :root { --x: 1; }\n</style></head><body>Hi</body></html>"}]}})
+            self.assertEqual(json.loads(desc.read_bytes())["activity"]["recent"], [])
+
+            # Case 3: Unfinished CSS fragment after a comment with no trailing newline (before HTML starts) is held.
+            run = preview.Preview(f"{d}/2", 2000, d)
+            run.event({"type": "stream_event", "event": {"type": "content_block_start", "index": 1, "content_block": {"type": "text"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "<!-- From: a.css -->\n  :root { --fg"}}})
+            self.assertEqual(json.loads(desc.read_bytes())["activity"]["recent"], [])
+
+            # Case 4: Prose before HTML is kept, and prose mentioning inline <html> is preserved.
+            run = preview.Preview(f"{d}/2", 2000, d)
+            run.event({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}})
+            run.event({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Drafting mockup.\n<!-- From: a.css -->\n<!doctype html>\n<html><style>\n  :root { --bg: #000; }\n"}}})
+            run.event({"type": "item.completed", "item": {"type": "agent_message", "text": "I will check the <html> element."}})
+            self.assertEqual(json.loads(desc.read_bytes())["activity"]["recent"], [
+                "Drafting mockup.",
+                "I will check the <html> element.",
+            ])
 
     def test_activity_counts_shell_and_step_reads_consistently_with_reads(self):
         # Bug it catches: E5 — Codex shell reads (sed/cat/rg) and Antigravity RUNNING->DONE reads were missed when

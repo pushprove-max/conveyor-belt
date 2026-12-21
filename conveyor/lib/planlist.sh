@@ -86,8 +86,10 @@ planlive() {
   if [[ $kind = mockup && $alive = true && -f ${o%.out}.preview.json && ! -L ${o%.out}.preview.json ]]; then
     preview=$(jq -ces --argjson n "$n" 'select(length == 1) | .[0] | select(.run == $n) |
       (if (.activity.reads | type == "number" and . >= 0 and . == floor) and
-          (.activity.files | type == "array" and length <= 5 and all(.[]; type == "string"))
-       then {activity: (.activity | {reads, files})} else {} end) +
+          (.activity.files | type == "array" and length <= 5 and all(.[]; type == "string")) and
+          (.activity.phase | type == "string" and IN("starting", "reading", "thinking", "writing")) and
+          (.activity.recent | type == "array" and length <= 15 and all(.[]; type == "string" and length <= 80))
+       then {activity: (.activity | {reads, files, phase, recent})} else {} end) +
       (if
       (.seq | type == "number" and . > 0 and . == floor) and (.bytes | type == "number" and . >= 0 and . == floor) and
       (.sha256 | test("^[0-9a-f]{64}$")) and (.at | type == "string")
@@ -114,7 +116,7 @@ planlive() {
   if [[ $cli = claude || $cli = antigravity || ( $cli = codex && -f ${o%.out}.streams ) ]]; then streams=true; fi
   jq -c --argjson streams "$streams" --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
     --argjson preview "$preview" --argjson activity "$activity" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
-      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: []}} + $preview
+      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: [], phase: "starting", recent: []}} + $preview
          elif $activity != null then {activity: $activity}
          else {} end))}' <<<"$r"
 }

@@ -1284,9 +1284,8 @@ the cost so far if known, and the latest planner activity with the read count.
 Open **Activity** in the running bar to inspect recent start events, file reads or tool calls, saved artifacts and warnings while the planner works.
 Check **Notify when done** to opt into browser notifications when the browser grants permission. If browser notifications are unavailable or denied, the Board falls back to its own toast.
 You can switch views while you wait. When a run finishes, the Board shows a completion toast with **Open** to jump straight to the plan, even from another tab or sub-view.
-During a `start`, `chat` or `draft` run, `plan list` reports the current phase, read count and up to 15 recent activity lines in `live.activity`.
-During a mockup run, `plan list` gives the number of successful project reads in `live.activity.reads`.
-`live.activity.files` lists the last five file paths from the root of the checkout.
+During a `start`, `chat`, `draft` or `mockup` run, `plan list` reports the current phase (`live.activity.phase`), read count (`live.activity.reads`) and up to 15 recent activity lines (`live.activity.recent`) in `live.activity`.
+During a mockup run, `live.activity.files` lists the last five file paths from the root of the checkout.
 `live.streams` tells you whether the planner can show a live preview.
 With Claude Code, Antigravity or the Codex app-server, `plan list` gives the live preview in `live.preview` once the planner has
 written the styles and started the page body. Conveyor discards the preview when the run ends.
