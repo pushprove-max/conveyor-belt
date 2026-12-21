@@ -431,7 +431,7 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None):
     main_real, lane_real = _term_resolve_research_lane(repo)
     if model:
         _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta())
-    conveyor_sh = _term_foreman._term_foreman_script(main_real)
+    conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
     _, cli_err = _term_read_research_cli(main_real)

@@ -418,10 +418,7 @@ def term_foreman_status_fields(sessions):
         return {'foremen': [], 'foremenError': str(e)}
 
 
-def _term_foreman_script(cwd):
-    local_conv = os.path.join(cwd, 'conveyor', 'conveyor.sh')
-    if os.path.isfile(local_conv):
-        return local_conv
+def _term_foreman_script():
     plugin_conv = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
     if os.path.isfile(plugin_conv):
         return plugin_conv
@@ -468,7 +465,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
     info = _term_resolve_foreman_checkout(repo)
-    conv_sh = _term_foreman_script(info['cwd'])
+    conv_sh = _term_foreman_script()
     if conv_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')
     primary = info['primaryRepo']

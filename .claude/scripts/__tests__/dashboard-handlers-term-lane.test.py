@@ -571,9 +571,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertIn('Research lane folder', str(ctx.exception))
             self.assertIn('not owned by this user', str(ctx.exception))
 
-    def test_lane_research_prefers_checkout_script_and_unsets_env(self):
-        # Bug: term_create_lane_research() hardcoded PLUGIN_ROOT/conveyor/conveyor.sh instead of reusing
-        # _term_foreman_script(main_real), and did not unset CONVEYOR_FOREMAN* / CONVEYOR_CARD.
+    def test_lane_research_uses_plugin_root_script_and_unsets_env(self):
+        # Bug (#3862): _term_foreman_script() returned <cwd>/conveyor/conveyor.sh before
+        # PLUGIN_ROOT/conveyor/conveyor.sh, so a stale main checkout ran an older conveyor.sh
+        # lacking --model/--mode; also verifies CONVEYOR_FOREMAN* / CONVEYOR_CARD are unset.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
@@ -585,30 +586,22 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         api_real = os.path.realpath(api)
         wt_real = os.path.realpath(wt)
         env_prefix = shlex.join(lane_env_args(api_real))
+        plugin_conv = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
 
         local_conv = os.path.join(api_real, 'conveyor', 'conveyor.sh')
         dh.write(local_conv, '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
-        # Prefer the checkout copy even when PLUGIN_ROOT also has conveyor/conveyor.sh.
-        r_pref = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
-        self.assertEqual(r_pref.status, 201, r_pref.body)
-        pref_id = r_pref.json()['id']
-        pref_launch = next((ln for ln in dh.lines(log) if f'-s {pref_id} -c {wt_real}' in ln), '')
-        self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex --mode auto ; set-option', pref_launch)
-        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': pref_id}, jar).status, 200)
+        # Always run PLUGIN_ROOT's script even when the main checkout has its own conveyor/conveyor.sh.
+        r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
+        self.assertEqual(r.status, 201, r.body)
+        sess_id = r.json()['id']
+        launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
+        self.assertIn(f'{env_prefix} bash {plugin_conv} lane research exec --cli codex --mode auto ; set-option', launch)
+        self.assertNotIn(local_conv, launch)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
 
-        # Also succeed when PLUGIN_ROOT has no conveyor.sh.
+        # When PLUGIN_ROOT has no conveyor.sh, return 503 even if the main checkout has one.
         fake_plugin = os.path.join(dh.M, 'empty-plugin')
         os.makedirs(fake_plugin, exist_ok=True)
-        with mock.patch.object(ds, 'PLUGIN_ROOT', fake_plugin):
-            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
-            self.assertEqual(r.status, 201, r.body)
-            sess_id = r.json()['id']
-            launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
-            self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex --mode auto ; set-option', launch)
-            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
-
-        # When neither checkout nor PLUGIN_ROOT has conveyor.sh, return 503.
-        os.remove(local_conv)
         with mock.patch.object(ds, 'PLUGIN_ROOT', fake_plugin):
             r_miss = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
             self.assertEqual(r_miss.status, 503)
