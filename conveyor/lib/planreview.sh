@@ -461,14 +461,18 @@ prvreview() {
   sha=$(jq -r .key.commitSha "$d/round.json") || return 1
   if ! x=$(mkdir -p "$CARDS/plans" 2>&1 && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null \
     && { ! jq -e 'any(.[]; .cli == "antigravity")' <<<"$seats" > /dev/null || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1); then
-    [ ! -e "$wt" ] || tadrop "$wt"
+    planwtdrop "$wt"
     x="the read-only worktree could not be made: ${x:0:400}"
+    planlocked "$id" prvsave "$id" "$n" '. + {state: "failed", pid: null, pstart: null, reason: $w}' --arg w "$x"
+    plandie "plan $id: review round $n: $x" 1; return
+  elif ! x=$(planshotcopy "$d/packet/plan.json" "$wt"); then
+    planwtdrop "$wt"
     planlocked "$id" prvsave "$id" "$n" '. + {state: "failed", pid: null, pstart: null, reason: $w}' --arg w "$x"
     plandie "plan $id: review round $n: $x" 1; return
   fi
   prvseated || rc=$?
   [ "$rc" != 0 ] || return 0
-  [ ! -e "$wt" ] || tadrop "$wt"
+  planwtdrop "$wt"
   planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then . + {state: "failed", pid: null, pstart: null, reason: $w} else . end' \
     --arg w "the review command failed (exit $rc) before the round's end" || return 1
   return "$rc"
@@ -501,7 +505,7 @@ prvseated() {
   done
   fs=$(jq -c 'to_entries | map({id: "F\(.key + 1)"} + .value)' <<<"$fs") && fs=$(prvquotes "$d" "$sha" "$fs") || return 1
   prvjudge "$id" "$n" "$seats" "$fs" "$sha" "$wt" && x=$prvjv || return 1
-  [ ! -e "$wt" ] || tadrop "$wt"
+  planwtdrop "$wt"
   # Each seat has ended: the reviewers' work is written to the seats folder only now, then the Judge's spend (the
   # reviewers' is in the ledger already).
   for y in "${ss[@]}"; do
@@ -544,7 +548,7 @@ prvhalt() {
     for ((i = 0; i < 1200; i++)); do p_alive "$pid" "$ps" || break; sleep 0.1; done
     ! p_alive "$pid" "$ps" || taend "$pid"
   fi
-  [ ! -e "$CARDS/plans/$id.review$n" ] || tadrop "$CARDS/plans/$id.review$n"
+  planwtdrop "$CARDS/plans/$id.review$n"
   planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then '"$PRVSTOP"' else . end' || return 1
   state=$(jq -r .state "$f") || return 1
   if [ "$state" = stopped ]; then echo "conveyor: plan $id: review round $n stopped"

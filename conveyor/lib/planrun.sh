@@ -205,7 +205,7 @@ plango() {
   if [ "$state" = running ]; then
     p=$(planclilive "$id" "$n")
     [ -z "$p" ] || { plandie "run $n of plan $id lost its runner, but its CLI (process $p) still runs: stop it (plan stop $id); nothing started"; return; }
-    [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
+    planwtdrop "$CARDS/plans/$id.$n"
     planfinish "$id" "$n" failed "its runner ended before the run did" || return 1
   fi
   if [ "$mk" = draft ]; then
@@ -262,7 +262,7 @@ plango() {
   # and its batch was still fresh. The runner reads this file and removes it (planrun()).
   local retry=''
   [ "${4:-}" != retry ] || retry=$(jq -r .reason <<<"$r") || return 1
-  planprompt "$id" "$mk" "$retry" > "$d/runs/$n.prompt" || return 1
+  planprompt "$id" "$mk" "$retry" "$CARDS/plans/$id.$n" > "$d/runs/$n.prompt" || return 1
   # Save a seat override before the runner starts: the runner reads its seat there (planrun()).
   [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
@@ -546,6 +546,8 @@ planrun() {
   if ! x=$( { [ -n "$sha" ] || { echo "$BRANCH has no commit"; false; }; } && mkdir -p "$CARDS/plans" \
     && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$cli" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1); then
     st=failed why="the read-only worktree could not be made: ${x:0:400}" gr=failed
+  elif ! x=$(planshotcopy "$d/plan.json" "$wt"); then
+    st=failed why=$x gr=failed
   else
     # A write that fails here leaves running, which the run's end sets again (planfinish()): the run goes on, as a
     # return would leave its worktree behind. Its error is in runs/<n>.err.
@@ -575,7 +577,7 @@ planrun() {
     if ! sources=$(planmockcheck "$wt" "$d/runs/$n.out"); then st=failed why=$PLANNOSAVE
     elif [[ $sources != "["* ]]; then st=refused why=$sources; fi
   fi
-  [ ! -e "$wt" ] || tadrop "$wt"
+  planwtdrop "$wt"
   rm -f "$d/runs/$n.prompt"
   planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4"
 }
@@ -608,7 +610,7 @@ planstop() {
   [ -z "${2:-}" ] || [ "$2" = "$n" ] || { plandie "run $2 is not the live run of plan $id (run $n is); nothing stopped"; return; }
   ! p_alive "$pid" "$ps" || taend "$pid"
   l=$(planclilive "$id" "$n"); [ -z "$l" ] || taend "$l" # the CLI of a run whose runner was killed alone
-  [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
+  planwtdrop "$CARDS/plans/$id.$n"
   planlocked "$id" planfinish "$id" "$n" stopped "stopped by plan stop" || return 1
   state=$(jq -rn --argjson n "$n" '[inputs | select(.run == $n and .kind == "end") | .state] | last // "running"' "$PLANS/$id/events.jsonl") || return 1
   if [ "$state" = stopped ]; then echo "conveyor: plan $id: run $n stopped"

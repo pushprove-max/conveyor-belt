@@ -54,3 +54,61 @@ planshotadd() (
     || { rm -f "$path"; return 1; }
   echo "$shot"
 )
+# <plan.json> <fn> [arg ...]: call <fn> <state> <name> <path> <base> [arg ...] for each shot in plan.json.
+# state is ok (regular non-symlink file with a safe basename), missing (no path or absent), or bad (anything else).
+# Returns 1 if .shots cannot be read, or <fn>'s status if it fails.
+planshoteach() {
+  local pj=$1 fn=$2 shots name path base state rc
+  shift 2
+  shots=$(jq -ce '(.shots // []) | if type == "array" and all(objects) then . else error("bad shots") end' "$pj" 2>/dev/null) || return 1
+  while IFS= read -r -d '' name && IFS= read -r -d '' path; do
+    base=${path##*/}
+    if [ -z "$path" ]; then
+      state=missing
+    elif [ -z "$base" ] || [ "$base" = . ] || [ "$base" = .. ] || [ -L "$path" ]; then
+      state=bad
+    elif [ ! -e "$path" ]; then
+      state=missing
+    elif [ -f "$path" ]; then
+      state=ok
+    else
+      state=bad
+    fi
+    "$fn" "$state" "$name" "$path" "$base" "$@" || { rc=$?; return "$rc"; }
+  done < <(jq -j '.[] | (.name // ""), "\u0000", (.path // ""), "\u0000"' <<<"$shots")
+}
+# <plan.json> <worktree>: copy each existing screenshot into <worktree>.rv/shots/ read-only for the session.
+# Missing files are skipped here and named as missing by planprompt(). Echoes the reason and returns 1 on failure.
+planshotcopy() {
+  local pj=$1 wt=$2 rc=0
+  if [ -e "$wt.rv" ] || [ -L "$wt.rv" ]; then
+    chmod -R u+w "$wt.rv" 2>/dev/null || :
+    rm -rf "$wt.rv" || { echo "the screenshot folder could not be cleared for the planner"; return 1; }
+  fi
+  mkdir -p "$wt.rv/shots" || { echo "the screenshot folder could not be made for the planner"; return 1; }
+  planshoteach "$pj" planshotcopyone "$wt" || rc=$?
+  if [ "$rc" = 1 ]; then
+    echo "the screenshot list could not be read for the planner"
+    return 1
+  elif [ "$rc" != 0 ]; then
+    return 1
+  fi
+  chmod -R a-w "$wt.rv/shots" 2>&1 || return 1
+}
+planshotcopyone() {
+  local state=$1 name=$2 path=$3 base=$4 wt=$5
+  case $state in
+    missing) return 0 ;;
+    ok) cp -- "$path" "$wt.rv/shots/$base" 2>/dev/null && return 0 ;;
+  esac
+  echo "the screenshot $name could not be copied for the planner"
+  return 2
+}
+# <worktree>: remove a plan or plan-review worktree and its read-only .rv folder.
+planwtdrop() {
+  [ ! -e "$1" ] || tadrop "$1"
+  if [ -e "$1.rv" ] || [ -L "$1.rv" ]; then
+    chmod -R u+w "$1.rv" 2>/dev/null || :
+    rm -rf "$1.rv"
+  fi
+}
